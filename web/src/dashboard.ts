@@ -143,6 +143,7 @@ export const defaultProtection: Protection = {
 const signalNames: Record<string, string> = {
   client_rate: "Client request rate",
   application_rate: "Application request rate",
+  endpoint_rate: "Endpoint rate override",
   fingerprint_rate: "Client fingerprint rate",
   flood_capacity_exceeded: "Flood limiter capacity exceeded",
   bot_rate_capacity_exceeded: "Bot limiter capacity exceeded",

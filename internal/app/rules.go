@@ -476,12 +476,17 @@ func (c compiledCondition) match(f Fact) string {
 	return "not_matched"
 }
 func (r compiledRule) evaluate(get func(string, string) Fact) string {
+	// Path-prefix surfaces match the normalized spelling (see matchPath), while
+	// the raw path stays in the facts for evidence capture and for every other
+	// operator: a traversal rule matching "\.\." or a regex anchored on the
+	// literal request target must keep seeing what the client sent.
+	path := func() Fact { return matchPathFact(get("path", "")) }
 	if r.GroupPrefix != "" {
-		path := get("path", "")
-		if path.State != "present" || len(path.Values) == 0 {
+		p := path()
+		if p.State != "present" || len(p.Values) == 0 {
 			return "unknown"
 		}
-		if !strings.HasPrefix(path.Values[0], r.GroupPrefix) {
+		if !strings.HasPrefix(p.Values[0], matchPath(r.GroupPrefix)) {
 			return "not_matched"
 		}
 	}
@@ -503,15 +508,19 @@ func (r compiledRule) evaluate(get func(string, string) Fact) string {
 
 	unknown := false
 	if r.Spec.Scope.PathPrefix != "" {
-		path := get("path", "")
-		if path.State != "present" || len(path.Values) == 0 {
+		p := path()
+		if p.State != "present" || len(p.Values) == 0 {
 			unknown = true
-		} else if !strings.HasPrefix(path.Values[0], r.Spec.Scope.PathPrefix) {
+		} else if !strings.HasPrefix(p.Values[0], matchPath(r.Spec.Scope.PathPrefix)) {
 			return "not_matched"
 		}
 	}
 	for _, c := range r.Conditions {
-		switch c.match(get(c.Field, c.Key)) {
+		f := get(c.Field, c.Key)
+		if c.Field == "path" && c.Op == "prefix" {
+			f = matchPathFact(f)
+		}
+		switch c.match(f) {
 		case "not_matched":
 			return "not_matched"
 		case "unknown":

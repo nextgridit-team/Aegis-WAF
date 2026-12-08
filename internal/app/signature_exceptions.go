@@ -127,8 +127,9 @@ func applySignatureExceptions(tx types.Transaction, values []signatureException,
 	if !ok {
 		return fmt.Errorf("transaction variables unavailable")
 	}
+	path := matchPath(r.URL.Path)
 	for n, v := range values {
-		if v.PathPrefix != "" && !strings.HasPrefix(r.URL.Path, v.PathPrefix) {
+		if v.PathPrefix != "" && !strings.HasPrefix(path, matchPath(v.PathPrefix)) {
 			continue
 		}
 		if len(v.ClientCIDRs) > 0 {
