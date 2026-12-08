@@ -155,6 +155,20 @@ func truncateUTF8(s string, n int) string {
 	}
 	return s
 }
+
+// hostField renders the host stored on an access row. requestHost's
+// strings.ToLower happens to rewrite invalid UTF-8 to U+FFFD, but that repair
+// is a side effect of case folding and NUL is valid UTF-8, so NUL survives it
+// unannounced. Either byte sequence fails the access_logs CopyFrom inside
+// storeAccessBatch (SQLSTATE 22021, invalid byte sequence for encoding
+// "UTF8") and takes the batch's sibling rows down with it. Every wire path
+// rejects such a Host today, so this is defence in depth: repair the bytes
+// explicitly here (#82) rather than relying on a second-order property of
+// ToLower.
+func hostField(raw string) string {
+	h := strings.ReplaceAll(requestHost(raw), "\x00", "")
+	return truncateUTF8(strings.ToValidUTF8(h, "\ufffd"), 253)
+}
 func capturedFact(field string, f Fact) Fact {
 	if f.State != "present" {
 		return f

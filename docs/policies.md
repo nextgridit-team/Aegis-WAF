@@ -77,7 +77,7 @@ Composition happens **at compile time**: the snapshot build merges the stacked p
 | Streaming window | Smallest non-zero member value |
 | Flood budgets, bot thresholds and risk budgets, connection limits | Most restrictive (minimum) among members enabling the control |
 | Bot, flood and empty-UA switches | Any member enabling the control enables it |
-| Network block lists and block-selected countries | Union — block if any member blocks |
+| Network block lists and block-selected countries | Union — block if any member blocks; block-selected countries union across the members enforcing Geo, since a member whose Geo is off contributes no countries |
 | Allow-selected countries | Intersection, matching CIDR allow lists — stacking only tightens the country allow surface |
 | Network allow lists and CIDR allow scope | Intersection; the most protective allow scope (Geo-only bypass) among members that allow anyone wins |
 | Custom rules and community mitigations | Union, de-duplicated by rule id — the first member selecting a rule owns its compiled group context and action |
