@@ -526,3 +526,32 @@ func TestPolicyStackDisjointAllowSelectedCountriesRejected(t *testing.T) {
 		t.Fatal("the rejected policy must not widen or narrow the live scope, got", composed)
 	}
 }
+
+// A member whose Geo is off enforces no country list, so its stale
+// block_selected residue must not enter the composed deny list either: the
+// deny-side mirror of the allow-side settle in #79. On main the union ran
+// across every member, so an inert [RU] list started blocking once another
+// member's Block mode raised the composed scope.
+func TestPolicyStackIgnoresGeoOffMemberDenyCountries(t *testing.T) {
+	a, api, site := compositionFixture(t)
+	seedGeoFixture(t, a)
+	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo deny CN", site, 10, "block", "block_selected", []string{"CN"}), 200))
+	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo off", site, 20, "off", "block_selected", []string{"RU"}), 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	binding := selectPolicy(a.active.Load().policyBindings[site], netip.MustParseAddr(geoFixtureCNIP), true)
+	if binding == nil || binding.Protection == nil || binding.Protection.network == nil {
+		t.Fatal("missing composed geo binding")
+	}
+	composed := binding.Protection.network.Settings.Countries
+	if len(composed) != 1 || composed[0] != "CN" {
+		t.Fatal("a member not enforcing Geo must contribute no countries to the deny list, got", composed)
+	}
+	if code := compositionRequest(a, "/", geoFixtureCNIP+":4000"); code != 403 {
+		t.Fatal("a CN client must stay blocked by the enforcing member's list, got", code)
+	}
+	if code := compositionRequest(a, "/", geoFixtureUSIP+":4000"); code != 202 {
+		t.Fatal("a US client must stay admitted when only the non-enforcing member would block it, got", code)
+	}
+}
