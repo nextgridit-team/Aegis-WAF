@@ -177,6 +177,8 @@ Aegis is under active development. Body inspection is bounded and response inspe
 
 Maintained by [nextgridit-team](https://github.com/nextgridit-team), best effort. Use [GitHub Issues](https://github.com/nextgridit-team/Aegis-WAF/issues) for bugs and feature requests; include your image tag/digest, reproduction steps and sanitized logs. Omit passwords, tokens, private keys and captured request secrets.
 
+For deployment planning, network placement or policy tuning, NextGridIT offers that work as a consulting engagement — see the [Aegis WAF product page](https://www.nextgridit.com/aegis/WAF/) or [contact NextGridIT](https://www.nextgridit.com/contact/). The software itself stays free and MIT licensed: there is no paid tier, no support plan and no upsell.
+
 Report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md) rather than in a public issue.
 
 Anyone can [submit a community rule](CONTRIBUTING.md) through a reviewed pull request; include compatibility notes and positive/negative regression cases. For code changes, follow the [development and testing guide](docs/development.md).
