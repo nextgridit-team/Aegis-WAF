@@ -132,18 +132,21 @@ func compileEndpointRates(rules []endpointRateRule) ([]compiledEndpointRate, err
 		if rule.RequestsPerSecond < 1 || rule.RequestsPerSecond > 100000 || rule.Burst < rule.RequestsPerSecond || rule.Burst > 1000000 {
 			return nil, invalid("endpoint rate overrides require positive limits and bursts at least as large as the requests per second limit")
 		}
-		out = append(out, compiledEndpointRate{Pattern: rule.PathPattern, Exact: rule.Match == "exact", Rate: rule.RequestsPerSecond, Burst: rule.Burst, SiteWide: rule.Scope == "site-wide", Index: n})
+		out = append(out, compiledEndpointRate{Pattern: matchPath(rule.PathPattern), Exact: rule.Match == "exact", Rate: rule.RequestsPerSecond, Burst: rule.Burst, SiteWide: rule.Scope == "site-wide", Index: n})
 	}
 	return out, nil
 }
 
 // matchEndpoint returns the first override whose pattern matches the request
-// path. Matching uses the scoped-exclusion semantics: raw prefix comparison
-// against the request path (an exact match compares the whole path).
+// path. Matching uses the scoped-exclusion semantics: the request path and the
+// stored pattern are compared in their normalized spelling (see matchPath), so
+// /./login and //login reach an override declared for /login. Patterns are
+// already normalized when compiled, so only the request path is repaired here.
 func (p *protectionPolicy) matchEndpoint(path string) (compiledEndpointRate, bool) {
 	if p == nil {
 		return compiledEndpointRate{}, false
 	}
+	path = matchPath(path)
 	for _, rule := range p.endpoints {
 		if rule.Exact {
 			if path == rule.Pattern {
@@ -176,6 +179,10 @@ func validateCachedEndpointRates(rules []compiledEndpointRate) ([]compiledEndpoi
 		if rule.Index != n {
 			return nil, invalid("cached endpoint rate order is invalid")
 		}
+		// Patterns compiled before path normalization was added (#63) are
+		// rewritten on restore so a stored cache cannot enforce the old
+		// raw-comparison semantics.
+		rules[n].Pattern = matchPath(rule.Pattern)
 	}
 	return rules, nil
 }
