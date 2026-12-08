@@ -48,7 +48,7 @@ String values compare case-sensitively. `in` takes an array of 1–32 strings; o
 
 ## Limits and incomplete inspection
 
-There are at most 100 saved rules per site, 1,000 total, 12 conditions per rule, 512 UTF-8 bytes per condition string, 32 `in` choices, and 32 regex capture groups. Named query/header keys are restricted to 64 ASCII letters, digits, dots, hyphens or underscores. JSON pointers support at most eight levels and 128 bytes.
+There are at most 100 saved rules per site, 1,000 total, 12 conditions per rule, 512 UTF-8 bytes per condition string, 32 `in` choices, and 32 regex capture groups. Named query/header keys are restricted to 64 ASCII letters, digits, dots, hyphens or underscores. JSON pointers support at most eight levels and 128 bytes and cannot contain NUL bytes; NUL is rejected when the rule or capture settings are saved because it cannot be stored in the evidence JSON.
 
 Facts over 4,096 bytes or 32 repeated values are unknown. JSON inspection accepts JSON media types, reads at most 64 KiB plus one overflow byte, limits nesting to 16 levels and parsing to about 512 value tokens, and rejects duplicate object keys and trailing data. Larger bodies, unsupported types, malformed JSON/query encoding, or exhausted inspection budgets produce unknown. Original request bytes remain available to the upstream; a body is only inspected when a rule or permitted capture needs it.
 

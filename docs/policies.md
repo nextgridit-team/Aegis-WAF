@@ -1,6 +1,6 @@
 # Protection policies
 
-Use **Policies** to create reusable protection and assign it to one or more applications. Each policy has Off, Observe or Block mode, independent bot/flood switches, configurable per-client and per-application flood budgets, and up to ten named rule groups. A group's optional path prefix and method list narrow all its signatures. The signature's own conditions and path prefix also apply.
+Use **Policies** to create reusable protection and assign it to one or more applications. Each policy has Off, Observe or Block mode, independent bot/flood switches, configurable per-client and per-application flood budgets, and up to ten named rule groups. Group names are unique within a policy, 1–120 bytes, and cannot contain NUL bytes because they are recorded with rule outcomes in evidence. A group's optional path prefix and method list narrow all its signatures. The signature's own conditions and path prefix also apply.
 
 Policy mode caps custom-rule enforcement: Off skips evaluation, Observe records matches without blocking, and Block honors each frozen rule's saved Observe or Block action. An Observe rule stays Observe inside a Block policy. If a different blocking rule or control rejects the same request, the request remains blocked and recorded rule results retain their individual actions.
 

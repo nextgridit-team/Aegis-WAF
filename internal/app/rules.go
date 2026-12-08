@@ -83,6 +83,13 @@ type requestFacts struct {
 var namedKey = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 var methodName = regexp.MustCompile(`^[A-Z]{1,24}$`)
 
+// Operator-saved text that reaches the evidence JSON must be NUL-free:
+// json.Marshal escapes NUL as \u0000 and PostgreSQL jsonb rejects that escape
+// (SQLSTATE 22P05), so an accepted value fails every evidence write instead of
+// the save that introduced it. Values are stripped at capture time (#81, #75);
+// configuration is rejected here, before it is stored.
+func containsNUL(s string) bool { return strings.IndexByte(s, 0) >= 0 }
+
 func sensitiveKey(key string) bool {
 	key = strings.ToLower(key)
 	for _, part := range []string{"password", "passwd", "secret", "token", "authorization", "cookie", "apikey", "api_key", "api-key", "session", "credential", "csrf", "xsrf"} {
@@ -106,6 +113,9 @@ func validSelector(field, key string) error {
 			return errors.New("referrer and forwarding headers cannot be selected")
 		}
 	case "json_body":
+		if containsNUL(key) {
+			return errors.New("JSON field must not contain NUL bytes")
+		}
 		if len(key) > 128 || !strings.HasPrefix(key, "/") || len(strings.Split(key, "/")) > 9 || sensitiveKey(key) {
 			return errors.New("JSON field must be a non-sensitive JSON pointer, at most eight levels")
 		}
