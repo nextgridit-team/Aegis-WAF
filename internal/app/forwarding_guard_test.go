@@ -166,3 +166,38 @@ func TestForwardingRefusalAudited(t *testing.T) {
 		t.Fatalf("refusal audit not deduplicated: count=%d err=%v", count, e)
 	}
 }
+
+// The per-site/host/class dedup may only suppress a duplicate once the event
+// is actually stored. An unconditional mark-then-insert dropped the refusal
+// for the lifetime of the process when the insert failed, so a replica that
+// was briefly out of database contact never recorded that its dial guard fired.
+func TestForwardingRefusalAuditRetriesAfterFailedWrite(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	ctx := context.Background()
+	const key = "9:fe80::1:link_local"
+	// Withhold the audit table so the insert fails the way it would while the
+	// database is unreachable; the replica keeps serving and keeps refusing.
+	if _, e := a.db.Exec(ctx, "ALTER TABLE audit_events RENAME TO audit_events_withheld"); e != nil {
+		t.Fatal("withhold audit table:", e)
+	}
+	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	if _, e := a.db.Exec(ctx, "ALTER TABLE audit_events_withheld RENAME TO audit_events"); e != nil {
+		t.Fatal("restore audit table:", e)
+	}
+	// The same refusal after recovery must be recorded, not suppressed by the
+	// claim taken for the failed attempt.
+	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	var count int
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil {
+		t.Fatal(e)
+	}
+	if count != 1 {
+		t.Fatalf("refusal not retried after a failed write: rows=%d", count)
+	}
+	// Deduplication still holds once the event exists.
+	a.noteForwardingRefusal(9, "fe80::1", "link_local")
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='forwarding.refused' AND resource=$1", key).Scan(&count); e != nil || count != 1 {
+		t.Fatalf("stored refusal not deduplicated: rows=%d err=%v", count, e)
+	}
+}
