@@ -1,43 +1,66 @@
 name: Tagged release
+# A named release is published from one tag commit and nothing else. Pushing a
+# v<major>.<minor>.<patch> tag is the only way to start this workflow: a manual
+# dispatch would check out a branch, and cosign's keyless identity would then
+# name that branch instead of the tag the release advertises. Re-running a
+# release means re-running its tag.
 on:
   push:
     tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Existing version tag to release (for example v0.1.0). Signatures from dispatch runs identify the branch, not the tag, so prefer a tag push.'
-        required: false
-        type: string
 permissions:
   contents: read
 jobs:
-  validate:
+  resolve:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.tag.outputs.sha }}
     steps:
-      - name: Require a version tag
-        env:
-          TAG: ${{ inputs.tag || github.ref_name }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+      - name: Refuse any trigger that is not a version tag push
         run: |
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*)
-              echo "Releasing $TAG"
-              ;;
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "::error::a named release publishes only from a pushed version tag (got ref $GITHUB_REF of type $GITHUB_REF_TYPE)"
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/tags/*) echo "Releasing from $GITHUB_REF" ;;
             *)
-              echo "::error::a release needs a pushed v<major>.<minor>.<patch> tag or a tag workflow_dispatch input (got '$TAG')"
+              echo "::error::a release needs a pushed version tag (got $GITHUB_REF)"
               exit 1
               ;;
           esac
+      - name: Resolve the tag to the one commit this release publishes
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/release-manifest.py resolve \
+            --tag "$TAG" \
+            --fetch-remote origin \
+            --expect-head \
+            --write-output "$GITHUB_OUTPUT" \
+            --write-evidence release-evidence/resolved-tag.json
+          cat release-evidence/resolved-tag.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the release pipeline bindings
+        run: python3 tests/release-integrity.py
   build:
-    needs: validate
+    needs: resolve
     uses: ./.github/workflows/image.yml
     permissions:
       contents: read
       packages: write
     with:
-      release_tag: ${{ inputs.tag || github.ref_name }}
+      release_tag: ${{ needs.resolve.outputs.tag }}
+      release_sha: ${{ needs.resolve.outputs.sha }}
   release:
-    needs: build
+    needs: [resolve, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -46,13 +69,30 @@ jobs:
       id-token: write
     env:
       IMAGE: ghcr.io/nextgridit-team/aegis-waf
-      TAG: ${{ inputs.tag || github.ref_name }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
       DIGEST: ${{ needs.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          # The resolved commit, not the triggering ref: the packaged rules and
+          # the descriptor must come from the commit the image was built from.
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+      - name: Bind the workspace and the published digest to that commit
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$SOURCE_SHA" ]; then
+            echo "::error::checked out $(git rev-parse HEAD) but the release resolves to $SOURCE_SHA"
+            exit 1
+          fi
+          case "$DIGEST" in
+            sha256:*) ;;
+            *)
+              echo "::error::the image build reported no digest for $TAG (got '$DIGEST')"
+              exit 1
+              ;;
+          esac
+          echo "Releasing $TAG from $SOURCE_SHA as $IMAGE@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -82,22 +122,36 @@ jobs:
       - name: Verify the artifacts this workflow just signed
         run: |
           cosign verify-blob --bundle rules/community/community-rules.zip.bundle \
-            --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/' \
+            --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/' \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
             rules/community/community-rules.zip
           cosign verify-blob --bundle release-assets/release.json.bundle \
-            --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/' \
+            --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/' \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
             release-assets/release.json
-          cosign verify --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/' \
+          cosign verify --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/' \
             --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
             "$IMAGE@$DIGEST"
-          echo "Verified the image digest, the packaged rules and the signed release descriptor with cosign." >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified the image digest, the packaged rules and the signed release descriptor with cosign under the tag-bound workflow identity." >> "$GITHUB_STEP_SUMMARY"
       - name: Verify the signed release with the feed client
         run: go test -count=1 -timeout=10m ./internal/app -run TestReleaseSignatureFromReleaseAssets
         env:
           AEGIS_SIGNED_RELEASE_FILE: ${{ github.workspace }}/release-assets/release.json
           AEGIS_SIGNED_PACKAGE_FILE: ${{ github.workspace }}/release-assets/community-rules.zip
+      - name: Record the release candidate evidence
+        run: |
+          python3 scripts/release-manifest.py evidence \
+            --tag "$TAG" \
+            --source-sha "$SOURCE_SHA" \
+            --digest "$DIGEST" \
+            --artifact release-assets/release.json \
+            --artifact release-assets/release.json.bundle \
+            --artifact release-assets/community-rules.zip \
+            --artifact release-assets/community-rules.zip.bundle \
+            --output release-assets/release-evidence.json
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          cat release-assets/release-evidence.json >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Render the release notes
         run: python3 scripts/release-notes.py --tag "$TAG" > release-notes.md
       - name: Create the GitHub release
@@ -111,18 +165,20 @@ jobs:
             release-assets/release.json \
             release-assets/community-rules.zip \
             release-assets/community-rules.zip.bundle \
-            release-assets/release.json.bundle
+            release-assets/release.json.bundle \
+            release-assets/release-evidence.json
       - name: Publish the signed descriptor branch for merge
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           branch="release/$TAG"
-          # Create the branch at the tagged commit and update the descriptor
-          # through the API, so no git credentials are handled on the runner.
+          # Create the branch at the resolved tag commit and update the
+          # descriptor through the API, so no git credentials are handled on
+          # the runner and the branch cannot drift from the released image.
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" >/dev/null 2>&1; then
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" >/dev/null
           fi
-          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" >/dev/null
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$SOURCE_SHA" >/dev/null
           old_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/rules/community/release.json?ref=$branch" --jq .sha)"
           gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/rules/community/release.json" \
             -f branch="$branch" \

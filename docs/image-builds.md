@@ -21,6 +21,24 @@ nightly build and is not a version. The release notes state the database
 schema version, the sealed recovery-cache format and the required upgrade
 order, and link [updates](updating.md).
 
+A named release is one commit. A tag push is the only way to start the release
+workflow: it resolves the tag once, refuses anything that is not exactly a
+`v<major>.<minor>.<patch>` tag naming the checked-out commit, and then hands that
+commit to every later job. The image is built from the tag commit rather than
+from the ref that triggered the run, the packaged rules and the signed
+descriptor are checked out at the same commit, and the `release/vX.Y.Z` branch is
+created at it, so the image, the rule package, the descriptor and the branch
+cannot come from different revisions. The workflow also refuses a release tag
+that arrives without its commit, and a release run publishes with the
+tag-bound cosign identity only. Re-running a release means re-running its tag;
+there is no manual-dispatch release path, because a dispatch identity names a
+branch rather than the tag. Pre-release and build suffixes are not release tags.
+
+Each release publishes `release-evidence.json` alongside the other assets. It
+records the tag, the expected source commit, the signed image digest and the
+SHA-256 of every artifact, and the same record appears in the run summary, so a
+candidate can be checked against the image and rules before the tag is adopted.
+
 The release workflow signs with cosign keyless OIDC, so no signing key is
 stored as a repository secret. The image digest, the community rule package and
 the signed release descriptor are signed by the repository's GitHub Actions

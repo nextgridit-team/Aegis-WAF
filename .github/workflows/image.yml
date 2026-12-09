@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: ''
+      release_sha:
+        description: 'Commit the release_tag names; the image is built from this commit, not from the triggering ref'
+        required: false
+        type: string
+        default: ''
     outputs:
       digest:
         description: "Digest of the published image"
@@ -62,9 +67,30 @@ jobs:
           --health-cmd "pg_isready -U aegis_ci -d aegis_ci"
           --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
+      - name: Refuse a release tag without its commit
+        run: |
+          if [ -n "$RELEASE_TAG" ] && [ -z "$RELEASE_SHA" ]; then
+            echo "::error::release tag '$RELEASE_TAG' was requested without the commit it names; refusing to publish an image from the triggering ref"
+            exit 1
+          fi
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A release builds the commit its tag names, never the branch that
+          # happened to start the run.
+          ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
+      - name: Confirm the checked-out commit is the release commit
+        if: inputs.release_sha != ''
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]; then
+            echo "::error::checked out $(git rev-parse HEAD) but the release tag names $RELEASE_SHA"
+            exit 1
+          fi
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -102,7 +128,7 @@ jobs:
             ${{ env.IMAGE }}:${{ steps.image.outputs.build_tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}
             org.opencontainers.image.licenses=MIT
           cache-from: type=gha
           cache-to: type=gha,mode=max
