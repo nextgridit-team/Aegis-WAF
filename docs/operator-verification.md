@@ -1,0 +1,220 @@
+# Release gate rehearsal
+
+Procedure version **1** (2026-12-08). Applies to any named Aegis-WAF release.
+
+This is the reproducible operator check for a published image: it starts the
+image by digest in disposable Compose projects, exercises the minimum set of
+behaviours an operator depends on, and records what was observed. It is
+deliberately narrower than the [verification evidence](verification.md) that
+backs a development change — it answers "does this published artifact still do
+the things we tell operators it does", not "is the current source correct".
+
+The executable halves live in the repository, so the procedure and the checks
+cannot drift apart:
+
+| Artifact                        | Purpose                                                                                                                          |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/release-rehearsal.py`    | Installs the image by digest and drives provenance, protection, backup/restore, upgrade/rollback, metrics and the agent boundary |
+| `tests/rehearsal-mcp/main.go`   | Drives the MCP agent surface with real bearer keys (`read`, `scoped`, `receipt`)                                                 |
+| `docs/operator-verification.md` | This procedure: the steps, the expected results and the known ceilings                                                           |
+
+## Recorded rehearsal
+
+One full run at procedure version 1, against the then-current published image:
+
+| Field                              | Value                                                                                                                                 |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Image (pinned by digest)           | `ghcr.io/nextgridit-team/aegis-waf@sha256:1c575c8b4025d5dae489daa06f6912abd521b80750da824badfdc783ae3b2f31`                           |
+| Source revision label              | `95885f151e20be6df8adbe0313be1704fbad82b2`                                                                                            |
+| Source label                       | `https://github.com/nextgridit-team/Aegis-WAF`                                                                                        |
+| Image build time                   | `2026-12-08T18:31:08Z`                                                                                                                |
+| Publishing workflow run            | `https://github.com/nextgridit-team/Aegis-WAF/actions/runs/48125519063`                                                               |
+| Previous release (rollback target) | `ghcr.io/nextgridit-team/aegis-waf@sha256:0d8100e73fb8a483e213b19f085d8d245cee7c245b3924120f7041dbd5092e9c` (revision `8d59851ef891`) |
+| Run window                         | `2026-12-09T01:36:09Z` – `2026-12-09T01:38:59Z`                                                                                       |
+| Checks                             | 48 passed, 0 failed                                                                                                                   |
+| Report file                        | `--report` path of your run (JSON, contains every check and its detail)                                                               |
+
+Fixtures used by that run: one site (`rehearsal.example.com`) with a self-signed
+P-256 certificate generated for the run, one upstream container on the project
+network, and one synthetic rule. No external host is contacted and no live
+deployment is read or modified.
+
+## Prerequisites
+
+- Docker Engine with Compose v2, a Go toolchain, `python3`, and `openssl`.
+- Pull access to the published package (`docker login ghcr.io`).
+- Roughly 4 GiB of free disk for two image sets and four throwaway databases.
+- Nothing else. The rehearsal generates its own bootstrap secret, administrator
+  password, encryption key, certificate and rule fixtures.
+
+## Run it
+
+```sh
+python3 tests/release-rehearsal.py \
+  --image   'ghcr.io/nextgridit-team/aegis-waf@sha256:<digest>' \
+  --previous 'ghcr.io/nextgridit-team/aegis-waf@sha256:<previous digest>' \
+  --workflow-url 'https://github.com/nextgridit-team/Aegis-WAF/actions/runs/<run>' \
+  --report /tmp/aegis-rehearsal.json
+```
+
+`--skip-upgrade`, `--skip-restore` and `--skip-mcp` exist for a partial check
+while iterating; a release gate needs the full run. The script exits non-zero if
+any check fails and always removes the containers, networks and volumes it
+created (by Compose project label), then deletes its temporary directory.
+
+Pin `--image` by digest, never by tag. A tag is a moving pointer: the whole
+point of the exercise is that the bytes you validated are the bytes operators
+pull.
+
+## What each check proves
+
+### 1. Provenance
+
+`docker image inspect` on the pinned digest, compared against the labels baked
+in at build time. Expect: the digest resolves to itself through `RepoDigests`;
+`org.opencontainers.image.revision` is a 40-character commit (not `local` or
+`unknown`); `org.opencontainers.image.source` is the project repository; the
+recorded workflow URL is a run on that repository.
+
+This is the link between "what I tested" and "what the release published". A
+row that resolves to a build with no revision label is not a release artifact.
+
+### 2. Clean install and authenticated management
+
+Fresh project, fresh volumes, fresh secrets from `scripts/bootstrap-secrets.py`.
+Expect: `aegis-waf healthcheck` inside the container passes; an unauthenticated
+request to `/api/policies` answers 401; `POST /api/setup` with the one-time
+bootstrap secret returns 201; signing in returns a CSRF token and `/api/me`
+reports the administrator created in that step; an unnamed host is not served
+(404/421).
+
+### 3. Protection on a local fixture
+
+Upload a self-signed certificate for `rehearsal.example.com`, create the site
+against a fixture upstream container, then create a synthetic rule that blocks
+one header value and activate it as `block`. Expect: the matching request is
+403, the same request without the header is 200 with the fixture body, and the
+access log records the block against that rule id.
+
+The rule is synthetic and scoped to the fixture site, so this proves the
+enforcement path (compile, activate, evaluate, log) without asserting anything
+about the shipped rule catalogue.
+
+### 4. Backup, restore and the deployment key
+
+`pg_dump -Fc` of the running database plus `GET /api/config-export`, with the
+deployment key copied out of the secrets directory — the dump alone cannot
+recover encrypted columns. Restore into a new project's fresh volumes with
+`pg_restore --no-owner --exit-on-error`, then start the app twice:
+
+1. With a **different** deployment key: the replica must not serve. In the
+   recorded run readiness and login both failed to answer at all, which
+   satisfies "does not serve the restored secrets" — treat any 200 login as a
+   failure of this check, not a curiosity.
+2. With the **original** key: the fixture administrator can sign in, the site
+   and rule are present, the audit log still contains `rule.activated.block`,
+   and the restored replica still blocks and allows the fixture requests.
+
+### 5. Upgrade and rollback
+
+Start the **previous** published digest on fresh volumes, complete setup, create
+a marker address object, then recreate the app container with the candidate
+image on the same database, then with the previous image again, then back to the
+candidate. Expect the marker to survive every swap, each replica to become
+ready and serve management sign-in, and the rollback to run the previous
+revision label. A rollback that fails to serve upgraded data is a held decision
+for the owner, not something to paper over.
+
+### 6. Agent boundary and the simulated receipt
+
+With agent access enabled and one address object covering the project subnet,
+three keys are issued — `read`, `read+configuration`, `read+enforce`. Each key
+is used from a second replica that serves management over TLS, because remote
+bearer authentication requires HTTPS:
+
+- `read`: sees the read tools, has no enforce tool, reads policies and metrics,
+  and cannot create a site.
+- `read+configuration`: writes an address object, but a policy save is refused
+  for lack of permission (the refusal must name a permission, not a payload
+  error), and it is not reported as an enforce key.
+- `read+enforce`: a live policy save without a receipt is refused with the
+  simulation requirement; `simulate_rule_impact` on the same candidate returns a
+  receipt; the save then applies exactly once and the reuse of that receipt is
+  refused.
+
+The boundaries those scenarios establish, as exercised on this digest:
+
+| Credential            | Permitted                                                                     | Refused                                                                                       |
+| --------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Read-only key         | List/read tools, policies, metrics through the agent surface                  | Any mutating operation; enforce tools are not listed                                          |
+| Read + configuration  | Read everything above, write configuration objects (address objects, groups)  | Saving a policy or anything the enforce scope owns; it is not reported as an enforce key      |
+| Read + enforce        | The same as configuration plus live protection mutations with a valid receipt | A live mutation without a receipt, a receipt bound to a different candidate, a reused receipt |
+| Administrator session | Everything the dashboard permits, including setup, accounts, certificates     | Nothing that the dashboard itself refuses; agents cannot create sessions, accounts or keys    |
+| No credential         | The public proxy listeners only                                               | Management API (401), metrics (401), agent endpoint (no bearer, or plaintext off loopback)    |
+
+Every agent operation runs the same handlers, validation, concurrency checks and
+audit writes as the dashboard; an agent cannot read stored secrets or escalate
+its own scope. The full scope catalogue is in the
+[agent access guide](agent-access.md).
+
+The simulation is given explicit synthetic payloads for the fixture host,
+because captured traffic facts are unavailable to a key without the evidence
+grant and an ineligible simulation issues no receipt.
+
+### 7. Metrics and management isolation
+
+Expect `/metrics` on the management listener to answer 401 anonymously, to
+refuse a bearer key over plaintext from a non-loopback peer (403 — remote
+scraping requires HTTPS), to serve `aegis_decisions_total` to that same key over
+management TLS, and to serve the authenticated session with `Cache-Control:
+no-store`. The public listener must proxy `/metrics` upstream and must never
+expose gateway metrics.
+
+## Known ceilings and unsupported modes
+
+- **Single-host Docker only.** The rehearsal assumes one host, published
+  loopback ports and a Compose-defined database. Multi-replica behaviour,
+  shared rate state and external PostgreSQL are out of scope; the agent checks
+  reach the second replica only over its own published TLS listener.
+- **Self-signed fixtures.** Certificates, the ACME client and expiry handling
+  are covered by the [verification evidence](verification.md), not here.
+- **No live origin.** The fixture upstream returns a fixed body. Proxy
+  correctness against real applications, streaming, HTTP/2 and WebSocket
+  behaviour are not exercised.
+- **Encrypted-column continuity depends on the deployment key.** The rehearsal
+  proves that the original key still serves and a different key does not.
+  Key rotation is a deployment procedure, not a rehearsal step.
+- **Rollback is one step.** The previous published digest is the only rollback
+  target tested; older digests and schema-forward changes are the owner's
+  decision per release.
+- **`community_mitigations` is read-only in a round trip.** The read view of a
+  policy expands each curated community rule into its full spec, which the save
+  endpoint rejects as an unknown field set. Read-modify-write of a policy that
+  has community mitigations must drop that key and re-enable mitigations
+  explicitly; the rehearsal does exactly that and reports it rather than hiding
+  it. See the held decision in the release notes.
+- **The agent-key payload is one-time.** The rehearsal redacts issued keys in
+  failure text; report files never contain a bearer value.
+
+## Held decisions
+
+Recorded for the release owner with the evidence above; the rehearsal does not
+decide them.
+
+1. Whether a named release should be gated on this rehearsal, and if so whether
+   it runs against the published digest only, or also against the previous
+   digest as the rollback target.
+2. Whether the `community_mitigations` read/write asymmetry is fixed in the
+   policy API, or documented as an editing constraint for operators and agents.
+3. How long the recorded values in this document should be treated as current
+   before the procedure must be re-run for the next release.
+
+## Report and evidence hygiene
+
+Use `--report` to keep the JSON report with the release notes. It contains the
+digest, labels, workflow URL, per-check results and fixture counters. It does
+not contain credentials: the bootstrap secret, administrator password,
+encryption key, certificate material and issued agent keys are generated per
+run, never printed, and replaced with `<one-time credential redacted>` in
+failure text. Do not add environment-specific hostnames, peer addresses or
+tokens to a report by hand.
