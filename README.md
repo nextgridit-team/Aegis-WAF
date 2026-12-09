@@ -136,6 +136,11 @@ Some upgrades change the PostgreSQL schema or the sealed cache format and requir
 All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [Methodology, reproduction and raw reports](docs/benchmarks.md) · [Comparison with other proxies](docs/proxy-comparison.md).
 
 ## Screenshots
+<!-- Demo GIF slot (cut from the product walkthrough before publication).
+     Insert here as: ![Aegis WAF: a blocked request and the matching audit entry](docs/media/demo.gif)
+     Rules: 15–20 s silent loop, 1200 px wide, <= 5 MB, poster frame = first frame,
+     no customer names, no real hostnames or IPs from outside the demo fixture.
+     Do not add the image until docs/media/demo.gif exists in the repository. -->
 
 ![Aegis dashboard showing application traffic, protection outcomes and system metrics](docs/screenshots/overview.png)
 
@@ -182,6 +187,10 @@ For deployment planning, network placement or policy tuning, NextGridIT offers t
 Report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md) rather than in a public issue.
 
 Anyone can [submit a community rule](CONTRIBUTING.md) through a reviewed pull request; include compatibility notes and positive/negative regression cases. For code changes, follow the [development and testing guide](docs/development.md).
+
+## NextGridIT
+
+Aegis WAF is part of the [NextGridIT](https://www.nextgridit.com) Aegis lineup, alongside SSH and HTTP access for AI agents, DNS policy and blocklist feeds — see [github.com/nextgridit-team](https://github.com/nextgridit-team) for all of them. Product page: [Aegis WAF](https://www.nextgridit.com/products/aegis-waf/). For deployment questions, [contact NextGridIT](https://www.nextgridit.com/contact/).
 
 ## License
 
