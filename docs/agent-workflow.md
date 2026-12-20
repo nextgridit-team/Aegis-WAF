@@ -34,8 +34,7 @@ flowchart LR
 ```
 
 1. **List.** All work is a GitHub issue with a problem statement and acceptance criteria. Gaps found in
-   reviews or [product reviews](product-completeness-review-2026-11-10.md) are filed as issues first.
-   Issues ready for work carry `status:ready`.
+   reviews or product reviews are filed as issues first. Issues ready for work carry `status:ready`.
 2. **Claim.** When a builder takes an issue, the issue gets `status:in-progress` and a comment naming the lane.
 3. **Pull request.** The builder branches `swarm/<issue>-<slug>` from `main` and opens a **draft** PR early.
    The body says `Closes #<issue>`, names the author lane and follows the
