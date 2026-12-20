@@ -214,7 +214,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             response = error
         with response:
             data = json.loads(response.read())
-            assert response.status == expected, f"{path}: HTTP {response.status}, expected {expected}"
+            assert response.status == expected, (f"{path}: HTTP {response.status}, expected {expected}"
+                                                  f" — {json.dumps(data)[:400]}")
             return data
 
     def public_request(method, path, body=None, headers=None, timeout=60):
@@ -242,10 +243,25 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             "upstream": "http://upstream:8000", "redirect_https": False, "preserve_host": True,
             "enabled": True})["id"]
         baseline = next(policy for policy in api("/api/policies") if policy["built_in"])
-        api(f"/api/policies/{baseline['id']}", "PUT", {"spec": baseline["spec"],
+        # The management API decodes policy writes with DisallowUnknownFields and
+        # expects ID lists (groups[].rule_ids, community_mitigations.rule_ids) where
+        # the stored view carries expanded rule records. Echoing the view verbatim
+        # is rejected with 400, so translate view -> write shape first.
+        spec = baseline["spec"]
+        write_spec = {key: value for key, value in spec.items()
+                     if key not in ("groups", "community_mitigations")}
+        write_spec["groups"] = [{"name": group.get("name"), "path_prefix": group.get("path_prefix"),
+                                 "methods": group.get("methods") or [],
+                                 "rule_ids": [rule["rule_id"] for rule in group.get("rules") or []]}
+                                for group in spec.get("groups") or []]
+        community = spec.get("community_mitigations")
+        if community is not None:
+            write_spec["community_mitigations"] = {"enabled": community.get("enabled"),
+                "mode": community.get("mode"), "update_mode": community.get("update_mode"),
+                "rule_ids": [rule["rule_id"] for rule in community.get("rules") or []]}
+        api(f"/api/policies/{baseline['id']}", "PUT", {"spec": write_spec,
             "revision": baseline["revision"],
             "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000}]})
-        spec = baseline["spec"]
         managed = spec.get("managed_signatures", {})
         paranoia = managed.get("paranoia_level")
 
@@ -254,7 +270,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 headers={"Host": SITE_HOST, "User-Agent": "Aegis-efficacy", "Accept": "text/plain"})
             assert status in (403, 413, 400), f"baseline policy canary not blocked (HTTP {status})"
         eventually(canary_blocked)
-        print(f"PASS: baseline policy applied (name={baseline['name']}, mode={managed.get('mode')}, "
+        print(f"PASS: baseline policy applied (name={spec['name']}, mode={managed.get('mode')}, "
               f"paranoia_level={paranoia}, inbound_threshold={managed.get('inbound_threshold')}); "
               "attack canary blocked", flush=True)
 
@@ -269,7 +285,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         assert total > 0, "GoTestWAF sent no attack requests"
         if unresolved or failed:
             print(f"WARNING: GoTestWAF left {unresolved} unresolved and {failed} failed attack tests", flush=True)
-        print(f"PASS: attack phase — GoTestWAF {total} requests: blocked {blocked}, bypassed {bypassed}, "
+        print(f"PASS: attack phase — GoTestWAF {total} test cases: blocked {blocked}, bypassed {bypassed}, "
               f"unresolved {unresolved}, failed {failed}", flush=True)
 
         results = []
@@ -293,7 +309,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             assert not missing, f"{len(missing)} corpus requests missing from Aegis logs"
             return events, lines
         app_events, upstream_lines = eventually(collect_logs, seconds=60)
-        by_request = {event["request_id"]: event for event in app_events}
+        # Request-scoped rows only: allowed traffic logs "http_access", WAF blocks
+        # log "waf_block"; other log lines (admin audit, operational warnings)
+        # carry no request_id.
+        by_request = {event["request_id"]: event for event in app_events if "request_id" in event}
         for result in results:
             event = by_request.get(result["aegis_request_id"])
             if event:
@@ -302,6 +321,21 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 result["signature_ids"] = event.get("signature_ids") or []
         allowed = [r for r in results if r["status"] == 200]
         blocked_legit = [r for r in results if r["status"] != 200]
+
+        def fp_kind(result):
+            rules = result.get("matched_rule_ids") or []
+            if "inspection:body_limit" in rules:
+                return "body_size_limit"
+            if "custom:99" in rules:
+                return "multipart_guard"
+            if any(rule.startswith("crs:") for rule in rules):
+                return "signature"
+            return "unattributed"
+        for result in blocked_legit:
+            result["kind"] = fp_kind(result)
+        kind_counts = {}
+        for result in blocked_legit:
+            kind_counts[result["kind"]] = kind_counts.get(result["kind"], 0) + 1
         reached = {line.get("efficacy_id") for line in upstream_lines if line.get("efficacy_id")}
         for result in allowed:
             assert result["id"] in reached, f"{result['id']}: allowed by Aegis but never reached the upstream"
@@ -313,9 +347,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             bucket = categories.setdefault(entry["category"], {"total": 0, "allowed": 0, "blocked": 0})
             bucket["total"] += 1
             bucket["allowed" if result["status"] == 200 else "blocked"] += 1
-        test_sets = {name: {"sent": counts["total_sent"], "blocked": counts["blocked_tests"],
-                            "bypassed": counts["bypassed_tests"]}
-                     for name, counts in tp["test_sets"].items()}
+        test_sets = {family: {"sent": sum(case["sent"] for case in cases.values()),
+                              "blocked": sum(case["blocked"] for case in cases.values()),
+                              "bypassed": sum(case["bypassed"] for case in cases.values())}
+                     for family, cases in tp["test_sets"].items()}
         attack_misses = [{"request_id": f"attack-{i+1}", "test_set": m["test_set"], "test_case": m["test_case"],
                           "encoder": m["encoder"], "placeholder": m["placeholder"], "status": m["status"],
                           "payload": m["payload"], "matched_rule_ids": [],
@@ -330,7 +365,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                       "image_id": image_info["Id"],
                       "source_revision": image_info["Config"].get("Labels", {}).get(
                           "org.opencontainers.image.revision", "local build")},
-            "policy": {"id": baseline["id"], "name": baseline["name"], "revision": baseline["revision"],
+            "policy": {"id": baseline["id"], "name": spec["name"], "revision": baseline["revision"],
                        "built_in": baseline["built_in"], "spec": spec},
             "paranoia_level": paranoia,
             "attack": {
@@ -338,8 +373,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                          "image": GOTESTWAF_IMAGE, "image_id": gtw_image_info["Id"],
                          "args": gtw.get("args"), "test_cases_fingerprint": gtw.get("fp"),
                          "block_status_codes": BLOCK_STATUS_CODES},
-                "requests": {"total_sent": total, "blocked": blocked, "bypassed": bypassed,
-                             "unresolved": unresolved, "failed": failed},
+                "test_cases": {"total_sent": total, "blocked": blocked, "bypassed": bypassed,
+                              "unresolved": unresolved, "failed": failed},
                 "true_positive_rate": round(blocked / total, 4) if total else None,
                 "bypass_rate": round(bypassed / total, 4) if total else None,
                 "per_test_set": test_sets,
@@ -358,10 +393,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "corpus": {"path": str(CORPUS.relative_to(ROOT)), "sha256": corpus_sha,
                            "requests": len(corpus["requests"]), "categories": categories},
                 "requests": {"total": len(results), "allowed": len(allowed), "blocked": len(blocked_legit)},
+                "blocked_by_kind": kind_counts,
                 "false_positive_rate": round(len(blocked_legit) / len(results), 4),
                 "false_positives": [{"request_id": r["id"], "aegis_request_id": r["aegis_request_id"],
                                      "category": r["category"], "method": r["method"], "path": r["path"],
-                                     "status": r["status"], "matched_rule_ids": r.get("matched_rule_ids", []),
+                                     "status": r["status"], "kind": r["kind"],
+                                     "matched_rule_ids": r.get("matched_rule_ids", []),
                                      "signature_ids": r.get("signature_ids", []), "note": r["note"]}
                                     for r in blocked_legit],
             },
@@ -380,11 +417,14 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             "# Aegis-WAF efficacy report", "",
             f"Generated {report['generated_at']} by `tests/efficacy.py`.",
             f"Aegis commit `{aegis_commit}` (image `{IMAGE}`, `{image_info['Id'][:19]}`), "
-            f"policy `{baseline['name']}` (built-in, revision {baseline['revision']}), "
+            f"policy `{spec['name']}` (built-in, revision {baseline['revision']}), "
             f"Coraza/CRS paranoia level {paranoia}, Block mode.", "",
             "## Attack traffic (GoTestWAF 0.5.8, workers=1)", "",
-            f"- Requests sent: **{total}** — blocked **{blocked}**, bypassed **{bypassed}**, "
+            f"- Attack test cases: **{total}** — blocked **{blocked}**, bypassed **{bypassed}**, "
             f"unresolved {unresolved}, failed {failed}",
+            "- GoTestWAF counts test cases, not individual HTTP requests: a case sends one payload",
+            "  across encoder/placeholder variants, and counts as blocked only when every variant",
+            "  is blocked. Request-level cross-checks are recorded in the JSON report.",
             f"- True-positive rate: **{tpr:.1%}** — bypass rate: **{bypass_rate:.1%}**",
             "- Per test set: " + ", ".join(f"`{name}` {d['blocked']}/{d['sent']} blocked"
                                            for name, d in test_sets.items()),
@@ -407,7 +447,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         lines += [f"## Legitimate traffic (synthetic corpus, {len(results)} requests "
                   f"across {len(categories)} categories)", "",
                   f"- Allowed **{len(allowed)}**, blocked **{len(blocked_legit)}** — "
-                  f"false-positive rate **{fpr:.1%}**", "",
+                  f"false-positive rate **{fpr:.1%}**",
+                  "- Blocked by kind: " + (", ".join(f"`{kind}` {count}" for kind, count
+                                                     in sorted(kind_counts.items())) or "none"), "",
                   "| Category | Total | Allowed | Blocked |", "| --- | ---: | ---: | ---: |"]
         for name in sorted(categories):
             bucket = categories[name]
@@ -415,11 +457,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         lines.append("")
         if blocked_legit:
             lines += [f"### False positives ({len(blocked_legit)})", "",
-                      "| corpus id | category | status | matched rule ids |", "| --- | --- | ---: | --- |"]
+                      "| corpus id | category | status | kind | matched rule ids |",
+                      "| --- | --- | ---: | --- | --- |"]
             for fp in report["legit"]["false_positives"]:
                 rules = ", ".join(fp["matched_rule_ids"]) or "(none recorded)"
-                lines.append(f"| {fp['request_id']} | {fp['category']} | {fp['status']} | {rules} |")
-            lines.append("")
+                lines.append(f"| {fp['request_id']} | {fp['category']} | {fp['status']} | "
+                             f"{fp['kind']} | {rules} |")
+            lines += ["",
+                      "`signature` = a CRS rule matched the payload. `multipart_guard` and",
+                      "`body_size_limit` are the baseline policy's documented upload guards, not",
+                      "payload signatures. `unattributed` = blocked with no rule recorded.", ""]
         else:
             lines += ["No false positives.", ""]
         lines += ["## Notes", "",
