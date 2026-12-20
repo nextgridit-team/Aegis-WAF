@@ -9,7 +9,11 @@
 //
 // Usage:
 //
-//	go run ./tests/rehearsal-mcp -endpoint http://127.0.0.1:PORT/mcp -key KEY -scenario read
+//	AEGIS_REHEARSAL_BEARER_KEY=KEY go run ./tests/rehearsal-mcp -host rehearsal.example.com -port PORT -scenario read
+//
+// The bearer key is read from the AEGIS_REHEARSAL_BEARER_KEY environment
+// variable so it never appears in argv or local process listings; -key remains
+// for interactive use.
 //
 // Scenarios: read, scoped, receipt.
 package main
@@ -116,14 +120,19 @@ func main() {
 	host := flag.String("host", "127.0.0.1", "management host name (TLS server name)")
 	port := flag.Int("port", 0, "published management TLS port on loopback")
 	caFile := flag.String("ca", "", "PEM certificate to trust (empty: system roots)")
-	key := flag.String("key", "", "bearer key for the rehearsal agent")
+	key := flag.String("key", "", "bearer key for the rehearsal agent (prefer the AEGIS_REHEARSAL_BEARER_KEY environment variable)")
 	siteHost := flag.String("site-host", "", "fixture site host used for synthetic simulation payloads")
 	blockPath := flag.String("block-path", "/rehearsal-block", "fixture path the rehearsal rule blocks")
 	blockHeader := flag.String("block-header", "X-Rehearsal: block", "fixture header the rehearsal rule matches")
 	scenario := flag.String("scenario", "read", "read, scoped or receipt")
 	flag.Parse()
+	// Prefer the environment over argv so the bearer key is absent from
+	// local process listings while the rehearsal runs.
+	if *key == "" {
+		*key = os.Getenv("AEGIS_REHEARSAL_BEARER_KEY")
+	}
 	if *port == 0 || *key == "" {
-		fmt.Fprintln(os.Stderr, "rehearsal-mcp: -port and -key are required")
+		fmt.Fprintln(os.Stderr, "rehearsal-mcp: -port and a key (-key or AEGIS_REHEARSAL_BEARER_KEY) are required")
 		os.Exit(2)
 	}
 
