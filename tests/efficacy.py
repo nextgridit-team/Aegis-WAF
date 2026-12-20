@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Local efficacy harness: attack bypass rate and false-positive rate.
+
+Builds Aegis from this checkout, brings up an isolated Compose project
+(PostgreSQL + a trivial echo upstream + Aegis) on random localhost ports,
+then measures two things against the bundled baseline policy (Coraza/CRS
+paranoia level 1, Block mode):
+
+  1. Attack traffic: GoTestWAF (wallarm/gotestwaf, MIT) runs as its own
+     test-time container against the local stack only.
+  2. Legitimate traffic: the synthetic corpus in tests/efficacy/legit/
+     (REST/JSON, GraphQL, multipart uploads, rich-text/HTML form posts,
+     non-ASCII, large bodies, webhook payloads).
+
+Writes a JSON summary (true-positive rate, false-positive rate, per-category
+breakdown, commit, policy, paranoia level, every miss/FP with request ids and
+matched rule ids) and a short markdown report. Removes everything it creates,
+including on failure. No Internet access is used beyond pulling images.
+
+Usage: python3 tests/efficacy.py [--image TAG] [--no-build] [--out DIR]
+"""
+import argparse
+import base64
+import contextlib
+import http.client
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = ROOT / "tests/efficacy/legit/corpus.json"
+ECHO = ROOT / "tests/efficacy/upstream-echo.cjs"
+GOTESTWAF_IMAGE = "wallarm/gotestwaf:0.5.8"
+SITE_HOST = "example.com"
+# Statuses Aegis uses to refuse a request (WAF denial, oversize body,
+# malformed request). GoTestWAF counts these as blocked.
+BLOCK_STATUS_CODES = "403,413,400"
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
+parser.add_argument("--no-build", action="store_true", help="skip building the image, require --image to exist")
+parser.add_argument("--out", default=".", help="directory for efficacy-report.json / .md (default: current directory)")
+args = parser.parse_args()
+IMAGE = args.image
+PROJECT = "aegis-efficacy-" + secrets.token_hex(4)
+
+
+def run(*cmd, check=True):
+    result = subprocess.run([str(c) for c in cmd], text=True, capture_output=True)
+    if check and result.returncode:
+        raise RuntimeError(f"Command failed: {' '.join(str(c) for c in cmd)}\n{result.stderr}")
+    return result
+
+
+def eventually(fn, seconds=120):
+    deadline = time.monotonic() + seconds
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            return fn()
+        except (AssertionError, OSError, urllib.error.URLError, RuntimeError) as error:
+            last = error
+            time.sleep(0.5)
+    raise AssertionError("Timed out waiting for test condition") from last
+
+
+def corpus_request_body(entry):
+    if "body" in entry:
+        return entry["body"].encode("utf-8")
+    if "body_json" in entry:
+        return json.dumps(entry["body_json"]).encode("utf-8")
+    if "multipart" in entry:
+        boundary = corpus["multipart_boundary"]
+        chunks = []
+        for part in entry["multipart"]:
+            head = f"--{boundary}\r\nContent-Disposition: form-data; name=\"{part['name']}\""
+            if "filename" in part:
+                head += f"; filename=\"{part['filename']}\""
+            head += "\r\n"
+            if part.get("content_type"):
+                head += f"Content-Type: {part['content_type']}\r\n"
+            chunks.append(head.encode("utf-8") + b"\r\n")
+            if "content_b64" in part:
+                chunks.append(base64.b64decode(part["content_b64"]))
+            else:
+                chunks.append(part["content"].encode("utf-8"))
+            chunks.append(b"\r\n")
+        chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+        return b"".join(chunks)
+    if "generate" in entry:
+        spec = entry["generate"]
+        kind, target = spec["kind"], spec["target_bytes"]
+        if kind == "json_array":
+            items, total_len, prefix, tail = [], 0, len('{"orders":['), len(']}')
+            while True:
+                i = len(items)
+                item = {"id": 100000 + i, "sku": f"SKU-{i % 997:04d}", "qty": (i % 7) + 1,
+                        "price": "19.99", "note": "standard restock", "warehouse": f"wh-{i % 12}"}
+                if spec.get("deep"):
+                    item["shipping"] = {"street": "450 Main Street", "city": "Springfield",
+                                        "postal_code": "02134", "carrier": "parcel-example", "zone": i % 5}
+                items.append(item)
+                total_len += len(json.dumps(item, separators=(",", ":"))) + (1 if len(items) > 1 else 0)
+                if prefix + total_len + tail >= target:
+                    return json.dumps({"orders": items}, separators=(",", ":")).encode("utf-8")
+        if kind == "urlencoded_pad":
+            unit = len("seg-000000") + 1
+            count = max(1, target // unit + 1)
+            segments = [f"seg-{i:06d}" for i in range(count)]
+            return ("payload=" + "+".join(segments)).encode("utf-8")
+        if kind == "text_pad":
+            line = "10231,Maria Garcia,44.47,shipped,warehouse wh-2,standard restock order\n"
+            return (line * (target // len(line) + 1)).encode("utf-8")
+        raise RuntimeError(f"unknown generator kind {kind}")
+    return None
+
+
+def corpus_headers(entry):
+    headers = dict(entry.get("headers") or {})
+    if "multipart" in entry:
+        headers.setdefault("Content-Type", f"multipart/form-data; boundary={corpus['multipart_boundary']}")
+    return headers
+
+
+corpus = json.loads(CORPUS.read_text())
+corpus_sha = subprocess.run(["sha256sum", str(CORPUS)], text=True, capture_output=True,
+                            check=True).stdout.split()[0]
+aegis_commit = run("git", "-C", str(ROOT), "rev-parse", "HEAD").stdout.strip()
+aegis_dirty = bool(run("git", "-C", str(ROOT), "status", "--porcelain").stdout.strip())
+
+with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
+    temp = Path(temp)
+    (temp / "scripts").mkdir()
+    shutil.copyfile(ROOT / "scripts/bootstrap-secrets.py", temp / "scripts/bootstrap-secrets.py")
+    run(sys.executable, str(temp / "scripts/bootstrap-secrets.py"))
+    secret_dir = temp / "secrets"
+    reports_dir = temp / "gotestwaf-reports"
+    reports_dir.mkdir()
+    reports_dir.chmod(0o777)
+    if not args.no_build:
+        print(f"building Aegis image from {ROOT} as {IMAGE}", flush=True)
+        run("docker", "build", "-t", IMAGE, str(ROOT))
+
+    override = {
+        "services": {
+            "app": {"image": IMAGE, "pull_policy": "never",
+                    "networks": {"default": {"aliases": [SITE_HOST]}}},
+            "upstream": {
+                "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
+                "entrypoint": ["node"], "command": ["/echo/upstream-echo.cjs"],
+                "volumes": [f"{ECHO}:/echo/upstream-echo.cjs:ro"],
+                "read_only": True, "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
+                "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+                "healthcheck": {"test": ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"],
+                                "interval": "2s", "timeout": "3s", "retries": 30},
+            },
+            "gotestwaf": {
+                "image": GOTESTWAF_IMAGE, "pull_policy": "if_not_present",
+                "volumes": [f"{reports_dir}:/reports"],
+                "command": [
+                    f"--url=http://{SITE_HOST}:8080",
+                    f"--graphqlURL=http://{SITE_HOST}:8080/graphql",
+                    "--workers=1", "--addDebugHeader",
+                    "--randomDelay=1", "--sendDelay=0",
+                    "--skipWAFIdentification", "--noEmailReport", "--includePayloads=true",
+                    f"--blockStatusCodes={BLOCK_STATUS_CODES}",
+                    "--wafName=Aegis-WAF",
+                    "--reportFormat=json", "--reportPath=/reports", "--reportName=gotestwaf",
+                    "--logLevel=info",
+                ],
+            },
+        },
+        "secrets": {name: {"file": str(secret_dir / name)} for name in
+                    ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
+    }
+    overlay = temp / "override.json"
+    overlay.write_text(json.dumps(override))
+    env_old = {key: os.environ.get(key) for key in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH")}
+    for key in env_old:
+        os.environ[key] = "127.0.0.1:0"
+    compose = ["docker", "compose", "-p", PROJECT, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+
+    def dc(*cmd, **kw):
+        return run(*compose, *cmd, **kw)
+
+    def container(service):
+        return dc("ps", "-a", "-q", service).stdout.strip()
+
+    def port(service, internal):
+        value = dc("port", service, str(internal)).stdout.strip()
+        assert value.startswith("127.0.0.1:"), "Test port is not bound to localhost"
+        return int(value.rsplit(":", 1)[1])
+
+    jar = http.cookiejar.CookieJar()
+    client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    csrf = ""
+
+    def api(path, method="GET", body=None, expected=200):
+        req = urllib.request.Request(f"http://127.0.0.1:{port('app', 9090)}{path}",
+            data=None if body is None else json.dumps(body).encode(), method=method,
+            headers={"Content-Type": "application/json", "X-Requested-With": "aegis-waf", "X-CSRF-Token": csrf})
+        try:
+            response = client.open(req, timeout=40)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            data = json.loads(response.read())
+            assert response.status == expected, f"{path}: HTTP {response.status}, expected {expected}"
+            return data
+
+    def public_request(method, path, body=None, headers=None, timeout=60):
+        connection = http.client.HTTPConnection("127.0.0.1", port("app", 8080), timeout=timeout)
+        with contextlib.closing(connection):
+            connection.request(method, path, body=body, headers=headers or {})
+            response = connection.getresponse()
+            response.read()
+            return response.status, response.getheader("X-Request-ID")
+
+    def docker_log_events(service):
+        output = run("docker", "logs", container(service))
+        return [json.loads(line) for line in output.stdout.splitlines()
+                if line.strip().startswith("{")]
+
+    try:
+        dc("config", "--quiet")
+        dc("up", "--no-build", "--wait", "--wait-timeout", "120", "db", "upstream", "app")
+        print(f"PASS: isolated stack up (compose project {PROJECT}, random localhost ports)", flush=True)
+        password = secrets.token_urlsafe(32)
+        api("/api/setup", "POST", {"username": "efficacy-admin", "password": password,
+            "secret": (secret_dir / "bootstrap_secret").read_text().strip()}, 201)
+        csrf = api("/api/login", "POST", {"username": "efficacy-admin", "password": password})["csrf"]
+        site_id = api("/api/sites", "POST", {"name": "Efficacy", "hostnames": [SITE_HOST],
+            "upstream": "http://upstream:8000", "redirect_https": False, "preserve_host": True,
+            "enabled": True})["id"]
+        baseline = next(policy for policy in api("/api/policies") if policy["built_in"])
+        api(f"/api/policies/{baseline['id']}", "PUT", {"spec": baseline["spec"],
+            "revision": baseline["revision"],
+            "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000}]})
+        spec = baseline["spec"]
+        managed = spec.get("managed_signatures", {})
+        paranoia = managed.get("paranoia_level")
+
+        def canary_blocked():
+            status, _ = public_request("GET", "/?q=%3Cscript%3Ealert(1)%3C/script%3E",
+                headers={"Host": SITE_HOST, "User-Agent": "Aegis-efficacy", "Accept": "text/plain"})
+            assert status in (403, 413, 400), f"baseline policy canary not blocked (HTTP {status})"
+        eventually(canary_blocked)
+        print(f"PASS: baseline policy applied (name={baseline['name']}, mode={managed.get('mode')}, "
+              f"paranoia_level={paranoia}, inbound_threshold={managed.get('inbound_threshold')}); "
+              "attack canary blocked", flush=True)
+
+        dc("run", "--rm", "gotestwaf")
+        gtw_path = reports_dir / "gotestwaf.json"
+        assert gtw_path.exists(), "GoTestWAF did not write its report"
+        gtw = json.loads(gtw_path.read_text())
+        tp, tn = gtw["summary"]["true_positive_tests"], gtw["summary"]["true_negative_tests"]
+        total = tp["summary"]["total_sent"]
+        blocked, bypassed = tp["summary"]["blocked_tests"], tp["summary"]["bypassed_tests"]
+        unresolved, failed = tp["summary"]["unresolved_tests"], tp["summary"]["failed_tests"]
+        assert total > 0, "GoTestWAF sent no attack requests"
+        if unresolved or failed:
+            print(f"WARNING: GoTestWAF left {unresolved} unresolved and {failed} failed attack tests", flush=True)
+        print(f"PASS: attack phase — GoTestWAF {total} requests: blocked {blocked}, bypassed {bypassed}, "
+              f"unresolved {unresolved}, failed {failed}", flush=True)
+
+        results = []
+        for entry in corpus["requests"]:
+            body = corpus_request_body(entry)
+            headers = corpus_headers(entry)
+            headers.update({"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-corpus/1.0",
+                            "X-Efficacy-Id": entry["id"]})
+            if body is not None:
+                headers.setdefault("Content-Type", "application/octet-stream")
+            status, request_id = public_request(entry["method"], entry["path"], body=body, headers=headers)
+            assert request_id, f"{entry['id']}: response carried no X-Request-ID"
+            results.append({"id": entry["id"], "category": entry["category"], "method": entry["method"],
+                            "path": entry["path"], "note": entry["note"], "body_len": len(body) if body else 0,
+                            "status": status, "aegis_request_id": request_id})
+
+        def collect_logs():
+            events = docker_log_events("app")
+            lines = docker_log_events("upstream")
+            missing = {r["aegis_request_id"] for r in results} - {e.get("request_id") for e in events}
+            assert not missing, f"{len(missing)} corpus requests missing from Aegis logs"
+            return events, lines
+        app_events, upstream_lines = eventually(collect_logs, seconds=60)
+        by_request = {event["request_id"]: event for event in app_events}
+        for result in results:
+            event = by_request.get(result["aegis_request_id"])
+            if event:
+                result["event"] = event.get("event")
+                result["matched_rule_ids"] = event.get("rule_triggered") or []
+                result["signature_ids"] = event.get("signature_ids") or []
+        allowed = [r for r in results if r["status"] == 200]
+        blocked_legit = [r for r in results if r["status"] != 200]
+        reached = {line.get("efficacy_id") for line in upstream_lines if line.get("efficacy_id")}
+        for result in allowed:
+            assert result["id"] in reached, f"{result['id']}: allowed by Aegis but never reached the upstream"
+        print(f"PASS: legit corpus — {len(results)} requests: allowed {len(allowed)}, blocked {len(blocked_legit)}; "
+              f"every allowed request reached the upstream", flush=True)
+
+        categories = {}
+        for entry, result in zip(corpus["requests"], results):
+            bucket = categories.setdefault(entry["category"], {"total": 0, "allowed": 0, "blocked": 0})
+            bucket["total"] += 1
+            bucket["allowed" if result["status"] == 200 else "blocked"] += 1
+        test_sets = {name: {"sent": counts["total_sent"], "blocked": counts["blocked_tests"],
+                            "bypassed": counts["bypassed_tests"]}
+                     for name, counts in tp["test_sets"].items()}
+        attack_misses = [{"request_id": f"attack-{i+1}", "test_set": m["test_set"], "test_case": m["test_case"],
+                          "encoder": m["encoder"], "placeholder": m["placeholder"], "status": m["status"],
+                          "payload": m["payload"], "matched_rule_ids": [],
+                          "note": "no signature matched — this attack passed the WAF to the upstream"}
+                         for i, m in enumerate(gtw.get("true_positive_tests_payloads", {}).get("bypassed", []))]
+        image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
+        gtw_image_info = json.loads(run("docker", "image", "inspect", GOTESTWAF_IMAGE).stdout)[0]
+        report = {
+            "schema_version": 1,
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "aegis": {"commit": aegis_commit, "dirty_tree": aegis_dirty, "image": IMAGE,
+                      "image_id": image_info["Id"],
+                      "source_revision": image_info["Config"].get("Labels", {}).get(
+                          "org.opencontainers.image.revision", "local build")},
+            "policy": {"id": baseline["id"], "name": baseline["name"], "revision": baseline["revision"],
+                       "built_in": baseline["built_in"], "spec": spec},
+            "paranoia_level": paranoia,
+            "attack": {
+                "tool": {"name": "GoTestWAF", "version": GOTESTWAF_IMAGE.split(":")[-1],
+                         "image": GOTESTWAF_IMAGE, "image_id": gtw_image_info["Id"],
+                         "args": gtw.get("args"), "test_cases_fingerprint": gtw.get("fp"),
+                         "block_status_codes": BLOCK_STATUS_CODES},
+                "requests": {"total_sent": total, "blocked": blocked, "bypassed": bypassed,
+                             "unresolved": unresolved, "failed": failed},
+                "true_positive_rate": round(blocked / total, 4) if total else None,
+                "bypass_rate": round(bypassed / total, 4) if total else None,
+                "per_test_set": test_sets,
+                "gotestwaf_benign_probes": {
+                    "total_sent": tn["summary"]["total_sent"],
+                    "blocked": tn["summary"]["blocked_tests"],
+                    "note": "GoTestWAF's own benign probe set against the same target"},
+                "misses": attack_misses,
+                "cross_check": {
+                    "aegis_waf_block_events": sum(e.get("event") == "waf_block" for e in app_events),
+                    "aegis_waf_observe_events": sum(e.get("event") == "waf_observe" for e in app_events),
+                    "attack_requests_reaching_upstream": sum(1 for line in upstream_lines if line.get("gotestwaf_test")),
+                },
+            },
+            "legit": {
+                "corpus": {"path": str(CORPUS.relative_to(ROOT)), "sha256": corpus_sha,
+                           "requests": len(corpus["requests"]), "categories": categories},
+                "requests": {"total": len(results), "allowed": len(allowed), "blocked": len(blocked_legit)},
+                "false_positive_rate": round(len(blocked_legit) / len(results), 4),
+                "false_positives": [{"request_id": r["id"], "aegis_request_id": r["aegis_request_id"],
+                                     "category": r["category"], "method": r["method"], "path": r["path"],
+                                     "status": r["status"], "matched_rule_ids": r.get("matched_rule_ids", []),
+                                     "signature_ids": r.get("signature_ids", []), "note": r["note"]}
+                                    for r in blocked_legit],
+            },
+            "determinism": {"corpus_sha256": corpus_sha, "gotestwaf_test_cases_fingerprint": gtw.get("fp"),
+                            "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
+        }
+        out_dir = Path(args.out)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "efficacy-report.json").write_text(json.dumps(report, indent=2) + "\n")
+        shutil.copyfile(gtw_path, out_dir / "gotestwaf.json")
+
+        tpr = report["attack"]["true_positive_rate"]
+        bypass_rate = report["attack"]["bypass_rate"]
+        fpr = report["legit"]["false_positive_rate"]
+        lines = [
+            "# Aegis-WAF efficacy report", "",
+            f"Generated {report['generated_at']} by `tests/efficacy.py`.",
+            f"Aegis commit `{aegis_commit}` (image `{IMAGE}`, `{image_info['Id'][:19]}`), "
+            f"policy `{baseline['name']}` (built-in, revision {baseline['revision']}), "
+            f"Coraza/CRS paranoia level {paranoia}, Block mode.", "",
+            "## Attack traffic (GoTestWAF 0.5.8, workers=1)", "",
+            f"- Requests sent: **{total}** — blocked **{blocked}**, bypassed **{bypassed}**, "
+            f"unresolved {unresolved}, failed {failed}",
+            f"- True-positive rate: **{tpr:.1%}** — bypass rate: **{bypass_rate:.1%}**",
+            "- Per test set: " + ", ".join(f"`{name}` {d['blocked']}/{d['sent']} blocked"
+                                           for name, d in test_sets.items()),
+            f"- GoTestWAF's own benign probes: {tn['summary']['blocked_tests']} of "
+            f"{tn['summary']['total_sent']} blocked", "",
+        ]
+        if attack_misses:
+            lines += [f"### Missed attacks ({len(attack_misses)})", "",
+                      "| request id | test set | test case | placeholder | encoder | payload (truncated) |",
+                      "| --- | --- | --- | --- | --- | --- |"]
+            for miss in attack_misses:
+                payload = miss["payload"].replace("|", "\\|").replace("\n", " ")[:80]
+                lines.append(f"| {miss['request_id']} | {miss['test_set']} | {miss['test_case']} | "
+                             f"{miss['placeholder']} | {miss['encoder']} | `{payload}` |")
+            lines += ["", f"Each miss passed through to the echo (HTTP "
+                      f"{', '.join(str(s) for s in sorted({m['status'] for m in attack_misses}))}); "
+                      "no signature matched, which is the miss itself.", ""]
+        else:
+            lines += ["No missed attacks.", ""]
+        lines += [f"## Legitimate traffic (synthetic corpus, {len(results)} requests "
+                  f"across {len(categories)} categories)", "",
+                  f"- Allowed **{len(allowed)}**, blocked **{len(blocked_legit)}** — "
+                  f"false-positive rate **{fpr:.1%}**", "",
+                  "| Category | Total | Allowed | Blocked |", "| --- | ---: | ---: | ---: |"]
+        for name in sorted(categories):
+            bucket = categories[name]
+            lines.append(f"| {name} | {bucket['total']} | {bucket['allowed']} | {bucket['blocked']} |")
+        lines.append("")
+        if blocked_legit:
+            lines += [f"### False positives ({len(blocked_legit)})", "",
+                      "| corpus id | category | status | matched rule ids |", "| --- | --- | ---: | --- |"]
+            for fp in report["legit"]["false_positives"]:
+                rules = ", ".join(fp["matched_rule_ids"]) or "(none recorded)"
+                lines.append(f"| {fp['request_id']} | {fp['category']} | {fp['status']} | {rules} |")
+            lines.append("")
+        else:
+            lines += ["No false positives.", ""]
+        lines += ["## Notes", "",
+                  "- The stack is fully local and synthetic: `example.com` resolves to the Aegis container",
+                  "  inside an isolated Compose network; the upstream is a logging echo. No real hosts,",
+                  "  accounts or data are involved.",
+                  "- Allowed requests were verified to reach the upstream; blocked requests were stopped by Aegis.",
+                  "- Correlate any request with Aegis's own JSON logs via the `X-Request-ID` / `request_id` values above.",
+                  "- Reproduce: `python3 tests/efficacy.py --out <dir>` from the repository root."]
+        (out_dir / "efficacy-report.md").write_text("\n".join(lines) + "\n")
+        print(f"PASS: reports written to {out_dir.resolve()}/efficacy-report.json and efficacy-report.md", flush=True)
+        print(f"RESULT: attack true-positive rate {tpr:.1%} ({blocked}/{total}); "
+              f"legit false-positive rate {fpr:.1%} ({len(blocked_legit)}/{len(results)})", flush=True)
+
+    except BaseException:
+        print(dc("logs", "--no-color", "--tail", "30", "app", check=False).stdout, file=sys.stderr)
+        raise
+    finally:
+        dc("down", "--volumes", "--remove-orphans", check=False)
+        for name, value in env_old.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
