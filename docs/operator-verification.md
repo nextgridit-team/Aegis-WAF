@@ -1,6 +1,6 @@
 # Release gate rehearsal
 
-Procedure version **1** (2026-12-08). Applies to any named Aegis-WAF release.
+Procedure version **2** (2026-12-20). Applies to any named Aegis-WAF release.
 
 This is the reproducible operator check for a published image: it starts the
 image by digest in disposable Compose projects, exercises the minimum set of
@@ -20,21 +20,23 @@ cannot drift apart:
 
 ## Recorded rehearsal
 
-One full run at procedure version 1, against the then-current published image:
+Two full runs at procedure version 1 and one at procedure version 2, against
+the same published image:
 
 | Field                              | Value                                                                                                                                 |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Image (pinned by digest)           | `ghcr.io/nextgridit-team/aegis-waf@sha256:1c575c8b4025d5dae489daa06f6912abd521b80750da824badfdc783ae3b2f31`                           |
 | Source revision label              | `95885f151e20be6df8adbe0313be1704fbad82b2`                                                                                            |
 | Source label                       | `https://github.com/nextgridit-team/Aegis-WAF`                                                                                        |
 | Image build time                   | `2026-12-08T18:31:08Z`                                                                                                                |
 | Publishing workflow run            | `https://github.com/nextgridit-team/Aegis-WAF/actions/runs/48125519063`                                                               |
 | Previous release (rollback target) | `ghcr.io/nextgridit-team/aegis-waf@sha256:0d8100e73fb8a483e213b19f085d8d245cee7c245b3924120f7041dbd5092e9c` (revision `8d59851ef891`) |
-| Run window                         | `2026-12-09T01:36:09Z` – `2026-12-09T01:38:59Z`                                                                                       |
-| Checks                             | 48 passed, 0 failed                                                                                                                   |
+| v1 run windows                     | `2026-12-09T01:36:09Z` – `01:38:59Z` and `2026-12-09T01:40:17Z` – `01:43:06Z`; each recorded 48/48. The document and the pull request each carried one of the two windows, which read as a contradiction — both are recorded here instead of one being silently corrected |
+| v2 run window                      | `2026-12-20T23:27:37Z` – `23:29:59Z`                                                                                                  |
+| v2 checks                          | 51 passed, 0 failed (three new serving-image assertions, one per swap)                                                                 |
 | Report file                        | `--report` path of your run (JSON, contains every check and its detail)                                                               |
 
-Fixtures used by that run: one site (`rehearsal.example.com`) with a self-signed
+Fixtures used by those runs: one site (`rehearsal.example.com`) with a self-signed
 P-256 certificate generated for the run, one upstream container on the project
 network, and one synthetic rule. No external host is contacted and no live
 deployment is read or modified.
@@ -86,7 +88,7 @@ Expect: `aegis-waf healthcheck` inside the container passes; an unauthenticated
 request to `/api/policies` answers 401; `POST /api/setup` with the one-time
 bootstrap secret returns 201; signing in returns a CSRF token and `/api/me`
 reports the administrator created in that step; an unnamed host is not served
-(404/421).
+(421, `unknown hostname`).
 
 ### 3. Protection on a local fixture
 
@@ -121,9 +123,11 @@ Start the **previous** published digest on fresh volumes, complete setup, create
 a marker address object, then recreate the app container with the candidate
 image on the same database, then with the previous image again, then back to the
 candidate. Expect the marker to survive every swap, each replica to become
-ready and serve management sign-in, and the rollback to run the previous
-revision label. A rollback that fails to serve upgraded data is a held decision
-for the owner, not something to paper over.
+ready and serve management sign-in, and every swap to be asserted against the
+container actually serving: the running container's image ID and revision label
+must equal the pinned image the swap intended, so a rollback demonstrably
+serves the previous revision. A rollback that fails to serve upgraded data is a
+held decision for the owner, not something to paper over.
 
 ### 6. Agent boundary and the simulated receipt
 
@@ -194,7 +198,9 @@ expose gateway metrics.
   explicitly; the rehearsal does exactly that and reports it rather than hiding
   it. See the held decision in the release notes.
 - **The agent-key payload is one-time.** The rehearsal redacts issued keys in
-  failure text; report files never contain a bearer value.
+  failure text; report files never contain a bearer value. The MCP driver takes
+  its key from the `AEGIS_REHEARSAL_BEARER_KEY` environment variable rather
+  than argv, so it is also absent from local process listings.
 
 ## Held decisions
 
