@@ -62,6 +62,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Recovery codes](#recovery-codes)
 - [Administrator roles](#admin-roles)
 - [Administrator sessions](#admin-sessions)
+- [Saved searches](#saved-searches)
 
 <a id="policy"></a>
 
@@ -642,3 +643,13 @@ See every signed-in browser for your account, with address, user agent, created 
 Sessions live in PostgreSQL, so revoking one takes effect on the next request from any replica. Revoking all sessions happens automatically when a password or MFA changes and after password recovery. Each session lasts twelve hours and is bound to a hashed cookie token with CSRF double-check.
 
 [Configuration guide](security.md)
+
+<a id="saved-searches"></a>
+
+## Saved searches
+
+Save the request filters you use often under a name, then apply them again with one click instead of re-entering each filter.
+
+A saved search stores the current request filters from the activity view exactly as they appear in the address bar, including the time range, application, decision, client network and request identifiers. Applying one re-enters those filters, which is identical to typing them yourself: the results stay live, load more pages the same way, and reloading the page keeps the filters. Saved searches are private to your administrator account and hold at most fifty names each. Read-only administrators can apply saved searches but cannot create, rename or delete them.
+
+[Configuration guide](request-investigation.md)

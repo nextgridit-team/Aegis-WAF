@@ -769,7 +769,11 @@ const alertsPage = makeAlertsPage({
   openEditor,
   closeEditor,
 });
-const activityPage = makeActivityPage({ api, handleError });
+const activityPage = makeActivityPage({
+  api,
+  handleError,
+  canManage: () => role !== "read_only",
+});
 const applicationAccessPage = makeApplicationAccess({
   api,
   formHandler,

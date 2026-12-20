@@ -786,5 +786,16 @@
       "Sign-in",
       "Administrator sessions"
     ]
+  },
+  {
+    "id": "saved-searches",
+    "title": "Saved searches",
+    "summary": "Save the request filters you use often under a name, then apply them again with one click instead of re-entering each filter.",
+    "detail": "A saved search stores the current request filters from the activity view exactly as they appear in the address bar, including the time range, application, decision, client network and request identifiers. Applying one re-enters those filters, which is identical to typing them yourself: the results stay live, load more pages the same way, and reloading the page keeps the filters. Saved searches are private to your administrator account and hold at most fifty names each. Read-only administrators can apply saved searches but cannot create, rename or delete them.",
+    "guide": "request-investigation.md",
+    "labels": [
+      "Saved searches",
+      "Save current request filters"
+    ]
   }
 ]
