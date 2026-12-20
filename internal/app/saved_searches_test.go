@@ -19,12 +19,6 @@ import (
 // them. Applying one resolves to exactly the query the same filters produce
 // when entered manually — the same parser validates both paths.
 
-type savedSearchView struct {
-	ID      int64             `json:"id"`
-	Name    string            `json:"name"`
-	Filters map[string]string `json:"filters"`
-}
-
 // The headline red case: on main there is no saved-search surface at all, so
 // every call below fails before the lifecycle can run.
 func TestSavedSearchLifecycle(t *testing.T) {

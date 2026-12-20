@@ -202,6 +202,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("GET /api/acme/jobs", a.wrap(true, a.listJobs))
 	m.HandleFunc("POST /api/acme/jobs/{id}/retry", a.wrap(true, a.retryJob))
 	m.HandleFunc("GET /api/audit", a.wrap(true, a.listAudit))
+	savedSearchAPI(a, m)
 	m.HandleFunc("GET /api/access-logs", a.wrap(true, a.listAccess))
 	m.HandleFunc("GET /api/access-logs/export", a.wrap(true, a.exportAccessLogs))
 	m.HandleFunc("GET /api/access-logs/{id}", a.wrap(true, a.requestDetails))
