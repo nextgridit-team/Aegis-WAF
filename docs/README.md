@@ -57,6 +57,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Build, test and inspect verification results                   | [Development](development.md) · [Verification](verification.md)                |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
 | Maintain accurate public documentation                         | [Documentation guidelines](maintaining-documentation.md)                       |
+| Follow how issues become reviewed, merged changes              | [Agent-assisted development workflow](agent-workflow.md)                       |
 
 ## Proposals and research
 
