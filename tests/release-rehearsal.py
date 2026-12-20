@@ -11,7 +11,9 @@ and fresh secrets, and records what it observed:
   backup/restore  database dump + configuration bundle restored into fresh
                   volumes with the original deployment key, and refused with a
                   different one
-  upgrade         previous published digest upgraded in place, then rolled back
+  upgrade         previous published digest upgraded in place, then rolled
+                  back, with the serving container's image asserted after every
+                  swap
   agent boundary  read-only key, scoped key denied outside its grant, and the
                   single-use simulation receipt before a live policy change
   metrics         management metrics require the key; the public listener never
@@ -49,8 +51,8 @@ PREVIOUS = "ghcr.io/nextgridit-team/aegis-waf@sha256:0d8100e73fb8a483e213b19f085
 UPSTREAM_BODY = "rehearsal upstream"
 
 
-def run(*args, check=True, stdin=None):
-    result = subprocess.run(args, text=True, capture_output=True, input=stdin)
+def run(*args, check=True, stdin=None, env=None):
+    result = subprocess.run(args, text=True, capture_output=True, input=stdin, env=env)
     if check and result.returncode:
         raise RuntimeError(f"Command failed: {' '.join(args)}\n{result.stderr}")
     return result
@@ -101,6 +103,12 @@ class Rehearsal:
 
     def container(self, project, overlay, service):
         return self.compose(project, overlay, "ps", "-a", "-q", service).stdout.strip()
+
+    def serving_image(self, project, overlay):
+        """Image ID and revision label of the container actually serving."""
+        info = json.loads(run("docker", "inspect", self.container(project, overlay, "app")).stdout)[0]
+        labels = json.loads(run("docker", "image", "inspect", info["Image"]).stdout)[0]["Config"].get("Labels") or {}
+        return info["Image"], labels.get("org.opencontainers.image.revision", "")
 
     def port(self, project, overlay, service, internal):
         value = self.compose(project, overlay, "port", service, str(internal)).stdout.strip()
@@ -230,7 +238,7 @@ class Rehearsal:
         self.records["install"] = {"ports": {"management": 9090, "http": 8080}, "image": self.args.image}
         self.install = (project, overlay, mgmt, web, password, secrets_dir)
         status, body = self.public(web, "rehearsal.example.com")
-        self.require("unnamed host is not served", status in (404, 421, 403, 502), f"HTTP {status}")
+        self.require("unnamed host is not served", status == 421, f"HTTP {status}")
         return project, overlay, mgmt, web, password, secrets_dir
 
     def _status(self, url):
@@ -408,12 +416,22 @@ class Rehearsal:
         def swap(image, label):
             nonlocal mgmt, web, overlay
             overlay = self.overlay_for(image, secrets_dir)
-            subprocess.run(["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay),
-                            "up", "-d", "--no-build", "--no-deps", "--force-recreate", "app"],
-                           text=True, capture_output=True, check=True)
+            # Through the compose helper: a docker failure raises RuntimeError,
+            # which main() records as a failed check instead of a traceback
+            # (cleanup still runs in the finally block).
+            self.compose(project, overlay, "up", "-d", "--no-build", "--no-deps", "--force-recreate", "app")
             mgmt = f"http://127.0.0.1:{eventually(lambda: self.port(project, overlay, 'app', 9090))}"
             web = self.port(project, overlay, "app", 8080)
             eventually(lambda: self.api(mgmt, "/readyz"), seconds=90)
+            # Assert the swap on the container actually serving, not just on
+            # what compose was asked to run: the running image ID and revision
+            # label must match the pinned image this swap intended.
+            running_id, running_revision = self.serving_image(project, overlay)
+            intended = json.loads(run("docker", "image", "inspect", image).stdout)[0]
+            intended_revision = (intended["Config"].get("Labels") or {}).get("org.opencontainers.image.revision", "")
+            self.require(f"{label} serves the pinned image",
+                         running_id == intended["Id"] and running_revision == intended_revision,
+                         f"container {running_id[:19]} revision {running_revision[:12] or 'missing'}")
             self.jar.clear()
             self.csrf = self.api(mgmt, "/api/login", "POST", {"username": "rehearsal-admin", "password": password})["csrf"]
             objects = self.api(mgmt, "/api/address-objects")
@@ -437,11 +455,11 @@ class Rehearsal:
             rolled_back = False
             detail = str(error)
         self.check("previous release can be rolled back onto upgraded data", rolled_back,
-                   detail if not rolled_back else f"previous revision {previous_revision[:12]} served after rollback")
+                   detail if not rolled_back else f"previous revision {previous_revision[:12]} asserted on the serving container")
         if rolled_back:
             swap(self.args.image, "final state")
         self.records["upgrade"] = {"previous_digest": self.args.previous, "previous_revision": previous_revision,
-                                   "upgraded": upgraded, "rollback_served": rolled_back,
+                                   "upgraded": upgraded, "rollback_served": rolled_back, "serving_image_asserted": True,
                                    "rollback_detail": detail if not rolled_back else "previous release served the upgraded database"}
 
     def agent_boundary(self):
@@ -460,9 +478,12 @@ class Rehearsal:
         run("go", "build", "-o", str(binary), "./tests/rehearsal-mcp", check=True)
         results = {}
         for scenario, key in (("read", "read"), ("scoped", "configuration"), ("receipt", "enforce")):
+            # The bearer key travels in the environment, never argv, so it is
+            # absent from local process listings.
             proc = run(str(binary), "-host", self.host, "-port", str(self.tls_port), "-ca", str(self.cert),
-                       "-key", keys[key], "-scenario", scenario, "-site-host", self.host,
-                       "-block-header", "X-Rehearsal: block", "-block-path", "/rehearsal-block", check=False)
+                       "-scenario", scenario, "-site-host", self.host,
+                       "-block-header", "X-Rehearsal: block", "-block-path", "/rehearsal-block", check=False,
+                       env={**os.environ, "AEGIS_REHEARSAL_BEARER_KEY": keys[key]})
             try:
                 report = json.loads(proc.stdout.strip().splitlines()[-1])
             except (ValueError, IndexError):
@@ -520,7 +541,7 @@ class Rehearsal:
                      f"HTTP {self._status(f'{mgmt}/metrics')}")
         # Documented boundary: remote bearer scraping requires HTTPS, so the
         # same key over plaintext from a non-loopback peer is refused.
-        plaintext = self._bearer_status(f"{mgmt}/metrics", self._read_key(), expected=(403,))
+        plaintext = self._bearer_status(f"{mgmt}/metrics", self._read_key())
         self.require("plaintext remote scraping is refused for a bearer key", plaintext == 403, f"HTTP {plaintext}")
         tls_status, tls_body, tls_headers = self.tls_status("/metrics", token=self._read_key_value)
         self.require("a read key collects metrics over management TLS", tls_status == 200 and b"aegis_decisions_total" in tls_body,
@@ -537,7 +558,7 @@ class Rehearsal:
                                    "management_authenticated": 200, "public_status": status,
                                    "gateway_metrics_on_public": False, "bytes": len(body)}
 
-    def _bearer_status(self, url, token, expected=(200,)):
+    def _bearer_status(self, url, token):
         req = urllib.request.Request(url)
         req.add_header("Authorization", f"Bearer {token}")
         try:
@@ -547,21 +568,6 @@ class Rehearsal:
             return error.code
         except (urllib.error.URLError, OSError, http.client.HTTPException):
             return 0
-
-    def anonymous(self, base, path, token=None, expected=200):
-        """Fetch without the administrator session, so a bearer key is the only credential."""
-        req = urllib.request.Request(f"{base}{path}")
-        if token:
-            req.add_header("Authorization", f"Bearer {token}")
-        try:
-            response = urllib.request.urlopen(req, timeout=20)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            body = response.read()
-            headers = dict(response.getheaders())
-        assert response.status == expected, f"{path}: HTTP {response.status}, expected {expected}"
-        return body, headers
 
     def _read_key(self):
         if getattr(self, "_read_key_value", None):
