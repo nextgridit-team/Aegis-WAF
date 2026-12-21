@@ -20,8 +20,10 @@ import (
 // hit is not counted when every value it matched is plain prose — words and
 // numbers separated by spaces and sentence punctuation, with no quote,
 // operator, bracket or markup — and libinjection finds neither SQLi nor XSS in
-// it. libinjection's own rules (941100, 941101, 942100) and every other
-// family (RCE, LFI, protocol, ...) always count.
+// it. Request arguments and the element content of parsed XML documents
+// (issue #165) qualify; XML attribute values never do. libinjection's own
+// rules (941100, 941101, 942100) and every other family (RCE, LFI,
+// protocol, ...) always count.
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -59,9 +61,21 @@ func isProse(value string) bool {
 }
 
 // proseArgument reports whether a matched variable is a request argument whose
-// raw values (before CRS transformations) are all prose.
+// raw values (before CRS transformations) are all prose, or an XML element
+// content match (issue #165: parsed documents carry prose too, and the same
+// regex-only SQLi/XSS families score it). XML content values share one
+// collection key, so the waiver is per matched value; a document whose other
+// elements are not prose keeps their weight. Attribute values are never
+// waived.
 func proseArgument(state plugintypes.TransactionState, data types.MatchData) bool {
 	name := data.Variable().Name()
+	if name == "REQUEST_XML" {
+		// Element content only: the matched value itself must be plain
+		// prose. isProse includes the libinjection checks, so a
+		// transformation that happens to reveal prose-looking text from a
+		// SQLi or XSS payload still counts.
+		return data.Key() == "/*" && isProse(data.Value())
+	}
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
 		return false
 	}
