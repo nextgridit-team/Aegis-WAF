@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 )
@@ -137,6 +138,62 @@ func TestNonPrefixPathOperatorsKeepRawPath(t *testing.T) {
 		r := httptest.NewRequest("GET", "http://app.test"+test.path, nil)
 		if got := c.evaluate(newRequestFacts(r).get); got != "matched" {
 			t.Fatalf("%s: %s evaluated %q", test.name, test.path, got)
+		}
+	}
+}
+
+// A prefix VALUE written with dot or duplicate-slash segments is compiled to
+// the same normalized spelling the request side matches: before this, a
+// stored /x/../login silently matched nothing, because the request path was
+// normalized while the stored value was compared as written.
+func TestRulePrefixValueUsesNormalizedSpelling(t *testing.T) {
+	c := mustCompileRule(t, probeRule("path", "", "prefix", "/x/../login"))
+	for _, path := range []string{"/login", "/login/step", "/./login", "//login", "/x/../login"} {
+		r := httptest.NewRequest("GET", "http://app.test"+path, nil)
+		if got := c.evaluate(newRequestFacts(r).get); got != "matched" {
+			t.Fatalf("%s evaluated %q against the stored prefix /x/../login", path, got)
+		}
+	}
+	// The normalized value is still only a prefix: paths outside /login do
+	// not match.
+	for _, path := range []string{"/blog", "/x/login"} {
+		r := httptest.NewRequest("GET", "http://app.test"+path, nil)
+		if got := c.evaluate(newRequestFacts(r).get); got != "not_matched" {
+			t.Fatalf("%s evaluated %q against the stored prefix /x/../login", path, got)
+		}
+	}
+}
+
+// The bot sensitive-path heuristic scores the same normalized spelling as
+// every other path surface: /x/../.env resolves to /.env and raises the
+// signal, while benign paths through the same normalization do not. Before
+// this the heuristic scored the lowercased raw path, so dot segments stepped
+// around the probe list.
+func TestBotSensitivePathProbeScoresNormalizedPath(t *testing.T) {
+	settings := defaultProtection()
+	settings.BotMode = "block"
+	settings.BotChallenge.Enabled = true
+	p, e := compileProtection(settings)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := &App{}
+	ip := netip.MustParseAddr("198.51.100.2")
+	request := func(path string) *http.Request {
+		r := httptest.NewRequest("GET", "https://bot.test"+path, nil)
+		r.Header.Set("User-Agent", "Mozilla/5.0 Chrome/144")
+		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Accept-Language", "en")
+		return r
+	}
+	for _, path := range []string{"/x/../.env", "//.env", "/x/../../.env", "/.git/config"} {
+		if result := a.botScore(p, 1, request(path), ip, time.Now()); !slices.Contains(result.Reasons, "sensitive_path_probe") {
+			t.Fatalf("%s evaded the sensitive-path probe: %+v", path, result)
+		}
+	}
+	for _, path := range []string{"/x/../about", "/x/.env", "/blog"} {
+		if result := a.botScore(p, 1, request(path), ip, time.Now()); result.Score != 0 || slices.Contains(result.Reasons, "sensitive_path_probe") {
+			t.Fatalf("benign path %s flagged: %+v", path, result)
 		}
 	}
 }
