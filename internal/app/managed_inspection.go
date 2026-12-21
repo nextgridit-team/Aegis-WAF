@@ -192,6 +192,11 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	if reject, code := managedInterruption(interruption); reject {
 		return result, true, code
 	}
+	if runtime.DecodeWAF != nil {
+		if reject, code := a.inspectDecoded(runtime, transaction, r, ip, reliable, &result); reject {
+			return result, true, code
+		}
+	}
 	if len(prefix) > 0 {
 		bodyRelease := release
 		if responseState != nil {
