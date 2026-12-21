@@ -48,6 +48,7 @@ type managedSignatureOptions struct {
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
 	XMLInspection           string               `json:"xml_inspection,omitempty"`
+	XMLInspectionStrict     string               `json:"xml_inspection_strict,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -207,6 +208,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.XMLInspection != "on" && o.XMLInspection != "off" {
 		return o, invalid("XML inspection must be on or off")
+	}
+	if o.XMLInspectionStrict == "" {
+		o.XMLInspectionStrict = "off"
+	}
+	if o.XMLInspectionStrict != "on" && o.XMLInspectionStrict != "off" {
+		return o, invalid("XML inspection strict must be on or off")
 	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")

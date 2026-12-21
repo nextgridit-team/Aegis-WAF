@@ -220,7 +220,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		}
 	}
 	if runtime.Options.XMLInspection == "on" {
-		finding, limit := inspectXML(transaction, requestContentType(r), inspected)
+		finding, limit := inspectXML(transaction, requestContentType(r), inspected, runtime.Options.XMLInspectionStrict == "on")
 		result.XML = finding
 		if limit {
 			result.Inspection = "xml_limit"

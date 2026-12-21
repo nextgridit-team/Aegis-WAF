@@ -65,7 +65,7 @@ func TestScanXML(t *testing.T) {
 		{"oversized document", append([]byte("<m>"), bytes.Repeat([]byte("a"), xmlMaxBytes)...), "limit"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := scanXML(test.data); got != test.want {
+			if got := scanXML(test.data, false); got != test.want {
 				t.Fatalf("scanXML = %q, want %q", got, test.want)
 			}
 		})
@@ -144,15 +144,15 @@ func TestXMLInspectionAllowsOrdinaryXML(t *testing.T) {
 	a, runtime := decodeRuntime(t, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
 	for name, test := range map[string]struct{ contentType, body, kind string }{
-		"soap":        {"text/xml", `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><q:find xmlns:q="urn:example:q"><q:id>9</q:id></q:find></s:Body></s:Envelope>`, ""},
-		"public dtd":  {"application/xml", `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "https://dtd.example.com/plist.dtd"><plist version="1.0"><dict><key>a</key><string>b</string></dict></plist>`, "public_dtd"},
+		"soap":       {"text/xml", `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><q:find xmlns:q="urn:example:q"><q:id>9</q:id></q:find></s:Body></s:Envelope>`, ""},
+		"public dtd": {"application/xml", `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "https://dtd.example.com/plist.dtd"><plist version="1.0"><dict><key>a</key><string>b</string></dict></plist>`, "public_dtd"},
 		// The reviewer's pinned probe (#171): a file: system literal on a
 		// PUBLIC no-subset DOCTYPE — allowed by default, refused only when
 		// the strict option is on (see TestXMLInspectionStrictOption).
 		"public dtd with file system literal": {"application/xml", `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "file:///etc/passwd"><plist version="1.0"><dict/></plist>`, "public_dtd"},
-		"references":  {"application/xml", `<p><n>A &amp; B &#169; &lt;3</n></p>`, ""},
-		"json prose":  {"application/json", `{"note":"the export begins with a DOCTYPE and an ENTITY list"}`, ""},
-		"form markup": {"application/x-www-form-urlencoded", "doc=" + url.QueryEscape("<order><id>4</id></order>"), ""},
+		"references":                          {"application/xml", `<p><n>A &amp; B &#169; &lt;3</n></p>`, ""},
+		"json prose":                          {"application/json", `{"note":"the export begins with a DOCTYPE and an ENTITY list"}`, ""},
+		"form markup":                         {"application/x-www-form-urlencoded", "doc=" + url.QueryEscape("<order><id>4</id></order>"), ""},
 	} {
 		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
 		if blocked {
@@ -165,6 +165,68 @@ func TestXMLInspectionAllowsOrdinaryXML(t *testing.T) {
 		if kind != test.kind {
 			t.Errorf("%s: recorded kind %q, want %q", name, kind, test.kind)
 		}
+	}
+}
+
+func TestScanXMLStrictPublicDTD(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		// The reviewer's pinned probe: the system literal is what a
+		// resolving parser fetches; strict refuses it like SYSTEM.
+		{"file system literal", []byte(`<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "file:///etc/passwd"><plist/>`), "external_dtd"},
+		{"https system literal", []byte(`<?xml version="1.0"?><!DOCTYPE m PUBLIC "-//Example//EN" "https://dtd.example.com/m.dtd"><m/>`), "external_dtd"},
+		{"single-quoted literals", []byte(`<!DOCTYPE m PUBLIC '-//Example//EN' 'https://dtd.example.com/m.dtd'><m/>`), "external_dtd"},
+		{"no system literal stays allowed", []byte(`<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN"><plist/>`), "public_dtd"},
+		{"bracket inside public literal", []byte(`<!DOCTYPE m PUBLIC "-//Example [v2]//EN" "https://dtd.example.com/m.dtd"><m/>`), "external_dtd"},
+		{"PUBLIC with subset still refused", []byte(`<!DOCTYPE m PUBLIC "-//Example//EN" "https://dtd.example.com/m.dtd" [<!ATTLIST m a CDATA "1">]><m/>`), "external_dtd"},
+		{"SYSTEM unchanged", []byte(`<!DOCTYPE m SYSTEM "https://dtd.example.com/m.dtd"><m/>`), "external_dtd"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := scanXML(test.data, true); got != test.want {
+				t.Fatalf("scanXML(strict) = %q, want %q", got, test.want)
+			}
+			// Default (strict off) keeps the recorded-not-blocked behavior.
+			if test.want == "public_dtd" {
+				if got := scanXML(test.data, false); got != "public_dtd" {
+					t.Fatalf("scanXML(default) = %q, want public_dtd", got)
+				}
+			}
+		})
+	}
+}
+
+func TestXMLInspectionStrictOption(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	probe := `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "file:///etc/passwd"><plist version="1.0"><dict/></plist>`
+	// Default off: the current behavior — recorded, not blocked.
+	a, runtime := decodeRuntime(t, "block", nil)
+	if runtime.Options.XMLInspectionStrict != "off" {
+		t.Fatal("xml_inspection_strict must default to off")
+	}
+	if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/api", "application/xml", probe, nil), ip); blocked || result.XML == nil || result.XML.Kind != "public_dtd" {
+		t.Fatalf("default must keep the recorded-not-blocked behavior: %v %+v", blocked, result)
+	}
+	// Strict on: refused by this layer alone, evidence preserved.
+	s, sRuntime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.XMLInspectionStrict = "on" })
+	result, blocked, status := s.inspectManaged(sRuntime, decodeRequest("POST", "/api", "application/xml", probe, nil), ip)
+	if !blocked || status != http.StatusForbidden || result.XML == nil || result.XML.Kind != "external_dtd" || len(result.RuleIDs) != 0 {
+		t.Fatalf("strict must refuse the system literal by this layer alone: %v %d %+v", blocked, status, result)
+	}
+	observer, observeRuntime := decodeRuntime(t, "observe", func(o *managedSignatureOptions) { o.XMLInspectionStrict = "on" })
+	if result, blocked, _ := observer.inspectManaged(observeRuntime, decodeRequest("POST", "/api", "application/xml", probe, nil), ip); blocked || result.XML == nil || result.XML.Kind != "external_dtd" {
+		t.Fatalf("observe must record the strict refusal: %v %+v", blocked, result)
+	}
+	// The xml_public_dtd log entry is preserved in strict mode for PUBLIC
+	// DOCTYPEs without a system literal (plist/XHTML compatibility).
+	benign := `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN"><plist version="1.0"><dict/></plist>`
+	if result, blocked, _ := s.inspectManaged(sRuntime, decodeRequest("POST", "/api", "application/xml", benign, nil), ip); blocked || result.XML == nil || result.XML.Kind != "public_dtd" {
+		t.Fatalf("strict must keep PUBLIC DOCTYPEs without a system literal allowed and logged: %v %+v", blocked, result)
+	}
+	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", XMLInspectionStrict: "maybe"}); e == nil {
+		t.Fatal("invalid xml_inspection_strict value accepted")
 	}
 }
 
@@ -197,7 +259,7 @@ func BenchmarkScanXML(b *testing.B) {
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
 	for b.Loop() {
-		if scanXML(data) != "" {
+		if scanXML(data, false) != "" {
 			b.Fatal("unexpected finding")
 		}
 	}
