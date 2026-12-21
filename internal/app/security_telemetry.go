@@ -95,6 +95,12 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		// decoded match, so an exception can be scoped to that parameter.
 		attrs = append(attrs, slog.Any("decoded", e.managed.Decoded))
 	}
+	if len(e.managed.HeaderFields) > 0 {
+		// Layer "header": the request headers whose values, inspected as
+		// arguments header.<name>, matched; an exception can name that
+		// parameter.
+		attrs = append(attrs, slog.Any("headers", e.managed.HeaderFields))
+	}
 	if e.managed.XML != nil {
 		// Layer "xml": the field and kind of declaration found, so an
 		// operator can see which document and why.
