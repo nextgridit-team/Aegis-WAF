@@ -395,6 +395,31 @@ const path = require("node:path");
       rule_ids: [942100],
       path_prefix: "/api",
     });
+    // The GraphQL preset fills the #119 shape in one click: the two rules that
+    // read query syntax as an attack, scoped to the query argument on a path.
+    await form()
+      .getByRole("button", { name: "Add GraphQL exception", exact: true })
+      .click();
+    const graphqlRow = form().locator(".policy-exception-row").last();
+    assert.deepEqual(JSON.parse(await raw.inputValue()).at(-1), {
+      rule_ids: [942190, 932235],
+      path_prefix: "/graphql",
+      parameters: ["query", "json.query"],
+    });
+    assert.match(
+      await form().locator("[data-exception-status]").textContent(),
+      /GraphQL exception added/,
+    );
+    await graphqlRow
+      .getByLabel("Request path prefix", { exact: true })
+      .fill("/api/graphql");
+    assert.equal(
+      JSON.parse(await raw.inputValue()).at(-1).path_prefix,
+      "/api/graphql",
+    );
+    await graphqlRow
+      .getByRole("button", { name: "Remove exception 4", exact: true })
+      .click();
     const firstRow = form().locator(".policy-exception-row").first();
     await firstRow
       .getByRole("button", { name: "Choose rules", exact: true })
