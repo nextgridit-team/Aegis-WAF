@@ -21,6 +21,16 @@
     {"id": "ben-question-bind", "expect": "allow", "method": "GET", "path": "/questions?q={{url:how does function bind work in javascript}}", "note": "Question about bind in plain words."},
     {"id": "ben-prose-alert-call", "expect": "allow", "method": "POST", "path": "/notes", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Alert: the call with the apply team moved to 3pm}}", "note": "Calendar note with alert, call and apply."},
     {"id": "ben-json-console-bind", "expect": "allow", "method": "POST", "path": "/api/snippets", "headers": {"Content-Type": "application/json"}, "body_json": {"code": "const log = console.log.bind(console);"}, "note": "Snippet binding console.log."},
-    {"id": "ben-docs-reflect-apply", "expect": "allow", "method": "GET", "path": "/docs/search?q={{url:Reflect.apply vs Function.prototype.apply}}", "note": "Docs search comparing Reflect.apply and Function.prototype.apply."}
+    {"id": "ben-docs-reflect-apply", "expect": "allow", "method": "GET", "path": "/docs/search?q={{url:Reflect.apply vs Function.prototype.apply}}", "note": "Docs search comparing Reflect.apply and Function.prototype.apply."},
+    {"id": "atk2-print-apply-self", "expect": "block", "method": "GET", "path": "/page?ref={{url:print.apply(self)}}", "note": "Added in the second batch (bare technique, no other attack signal): print invoked via .apply on self."},
+    {"id": "atk2-alert-bind-invoke", "expect": "block", "method": "GET", "path": "/view?v={{url:alert.bind()()}}", "note": "Second batch: alert bound with no arguments and invoked immediately."},
+    {"id": "atk2-paren-sink-call", "expect": "block", "method": "GET", "path": "/search?q={{url:(confirm).call(void 0,0)}}", "note": "Second batch: parenthesized sink invoked via .call with void 0 as receiver."},
+    {"id": "atk2-json-top-alert-apply", "expect": "block", "method": "POST", "path": "/api/search", "headers": {"Content-Type": "application/json"}, "body_json": {"q": "top.alert.apply(top,[0])"}, "note": "Second batch: alert on top invoked via .apply, in JSON."},
+    {"id": "atk2-form-eval-apply", "expect": "block", "method": "POST", "path": "/calc", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:eval.apply(null,['0'])}}", "note": "Second batch: eval invoked via .apply in a form field."},
+    {"id": "atk2-newline-prompt-call", "expect": "block", "method": "GET", "path": "/greet?name={{url:prompt\n.call(window)}}", "note": "Second batch: prompt with a newline before .call."},
+    {"id": "ben2-metric-name", "expect": "allow", "method": "POST", "path": "/api/metrics", "headers": {"Content-Type": "application/json"}, "body_json": {"metric": "api.alert.call_count"}, "note": "Second batch: metric name containing alert.call."},
+    {"id": "ben2-mail-subject", "expect": "allow", "method": "POST", "path": "/mail/compose", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "subject={{url:Re: confirm.apply deadline}}", "note": "Second batch: mail subject containing confirm.apply."},
+    {"id": "ben2-log-file", "expect": "allow", "method": "GET", "path": "/logs?file=print.apply.v2.log", "note": "Second batch: file name containing print.apply."},
+    {"id": "ben2-docs-call-signature", "expect": "allow", "method": "POST", "path": "/api/docs", "headers": {"Content-Type": "application/json"}, "body_json": {"docs": "Use Function.prototype.call(thisArg, ...args) to set this."}, "note": "Second batch: documentation sentence with a .call( signature on a non-sink."}
   ]
 }
