@@ -1,0 +1,582 @@
+{
+  "schema_version": 1,
+  "description": "Synthetic legitimate-traffic corpus for the local efficacy harness. Every request represents ordinary application traffic that a WAF must pass. All identifiers, tokens, hosts (example.com/.net/.org, *.example) and addresses (documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) are synthetic; no real data. 'note' documents why each request is legitimate.",
+  "multipart_boundary": "aegisEfficacyBoundary7d1f3c9b2e",
+  "requests": [
+    {
+      "id": "rest-001",
+      "category": "REST/JSON",
+      "method": "GET",
+      "path": "/api/v1/users?email=maria.garcia%40example.com&active=true&page=2&per_page=25",
+      "headers": {"Accept": "application/json"},
+      "note": "Standard paginated user listing with a query-string email filter; ordinary admin-dashboard traffic."
+    },
+    {
+      "id": "rest-002",
+      "category": "REST/JSON",
+      "method": "GET",
+      "path": "/api/v1/products?category=electronics&sort=price_asc&in_stock=true&limit=50",
+      "headers": {"Accept": "application/json"},
+      "note": "Product catalog listing with common query parameters."
+    },
+    {
+      "id": "rest-003",
+      "category": "REST/JSON",
+      "method": "POST",
+      "path": "/api/v1/orders",
+      "headers": {"Content-Type": "application/json", "Authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyLTQyIiwib3JnIjoiZXhhbXBsZS5jb20ifQ.signature-placeholder"},
+      "body_json": {"customer": {"name": "Maria Garcia", "email": "maria.garcia@example.com"}, "items": [{"sku": "SKU-10231", "qty": 2, "price": "19.99"}, {"sku": "SKU-09977", "qty": 1, "price": "5.49"}], "shipping_address": {"street": "450 Main Street", "city": "Springfield", "postal_code": "02134", "country": "US"}, "currency": "USD"},
+      "note": "Checkout order creation with nested customer, line items and address; everyday e-commerce traffic."
+    },
+    {
+      "id": "rest-004",
+      "category": "REST/JSON",
+      "method": "PUT",
+      "path": "/api/v1/users/123e4567-e89b-12d3-a456-426614174000",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"full_name": "Wei Zhang", "display_name": "wzhang", "bio": "Backend engineer. Coffee, distributed systems, and trail running.", "website": "https://www.example.com/~wzhang"},
+      "note": "Profile update with a personal bio and homepage URL; typical account-settings save."
+    },
+    {
+      "id": "rest-005",
+      "category": "REST/JSON",
+      "method": "PATCH",
+      "path": "/api/v1/orders/98214",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"status": "shipped", "tracking_number": "1Z999AA10123456784", "carrier": "parcel-example"},
+      "note": "Partial order status update with a carrier tracking number."
+    },
+    {
+      "id": "rest-006",
+      "category": "REST/JSON",
+      "method": "DELETE",
+      "path": "/api/v1/sessions/9f8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+      "headers": {"Accept": "application/json"},
+      "note": "Logout by deleting one session resource; normal auth lifecycle."
+    },
+    {
+      "id": "rest-007",
+      "category": "REST/JSON",
+      "method": "POST",
+      "path": "/api/v1/search",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "wireless noise cancelling headphones", "filters": [{"field": "price", "op": "lte", "value": 150}, {"field": "brand", "op": "in", "value": ["acme", "example-audio"]}], "page": 1},
+      "note": "Site search with structured filters; structured query DSLs are ordinary API traffic."
+    },
+    {
+      "id": "rest-008",
+      "category": "REST/JSON",
+      "method": "GET",
+      "path": "/api/v1/reports?from=2026-01-01&to=2026-02-01&format=csv&tz=America%2FNew_York",
+      "headers": {"Accept": "text/csv"},
+      "note": "Report export with date range parameters and a timezone name."
+    },
+    {
+      "id": "rest-009",
+      "category": "REST/JSON",
+      "method": "GET",
+      "path": "/api/v1/inventory?ids=10231,10232,10233&ids=10234&verbose=1",
+      "headers": {"Accept": "application/json"},
+      "note": "Batched item lookup using repeated and comma-separated id parameters."
+    },
+    {
+      "id": "rest-010",
+      "category": "REST/JSON",
+      "method": "POST",
+      "path": "/api/v1/feedback",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"subject": "Feature request: dark mode", "message": "The dashboard is great, but a dark mode would help evening shifts. Something like a simple toggle in settings.", "rating": 4},
+      "note": "Customer feedback submission; plain prose and a rating."
+    },
+    {
+      "id": "rest-011",
+      "category": "REST/JSON",
+      "method": "POST",
+      "path": "/api/v1/webhooks/register",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"url": "https://status.example.net/hooks/receiver", "events": ["incident.created", "incident.resolved"], "secret_ref": "vault://webhooks/status-example"},
+      "note": "Registering a webhook endpoint with an event list; the secret is a vault reference, not a secret value."
+    },
+    {
+      "id": "rest-012",
+      "category": "REST/JSON",
+      "method": "GET",
+      "path": "/api/v1/health/deps?probe=db,cache,queue&timeout_ms=2000",
+      "headers": {"Accept": "application/json"},
+      "note": "Dependency health probe with a component list and timeout."
+    },
+    {
+      "id": "gql-001",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query($id: ID!) { user(id: $id) { id name email posts(first: 10) { edges { node { title createdAt } } } } }", "variables": {"id": "42"}},
+      "note": "Standard GraphQL query with variables and nested pagination edges."
+    },
+    {
+      "id": "gql-002",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "mutation CreatePost($input: PostInput!) { createPost(input: $input) { id title slug publishedAt } }", "variables": {"input": {"title": "Release notes 2.4", "body": "See the changelog for details.", "tags": ["release", "notes"]}}},
+      "note": "GraphQL mutation creating a post with a nested input object."
+    },
+    {
+      "id": "gql-003",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ __schema { queryType { name } mutationType { name } } }"},
+      "note": "Schema introspection; development tooling sends these routinely."
+    },
+    {
+      "id": "gql-004",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query { first: user(id: 1) { name } second: user(id: 2) { name } }"},
+      "note": "Aliased fields fetching two users in one query."
+    },
+    {
+      "id": "gql-005",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query Feed($first: Int!) { posts(first: $first) { edges { node { ...PostSummary } } } } fragment PostSummary on Post { id title author { name } }", "variables": {"first": 20}},
+      "note": "Query using a fragment spread, as generated clients do."
+    },
+    {
+      "id": "gql-006",
+      "category": "GraphQL",
+      "method": "GET",
+      "path": "/graphql?query=%7B%20user(id%3A%2042)%20%7B%20name%20email%20%7D%20%7D",
+      "headers": {"Accept": "application/json"},
+      "note": "GraphQL over GET with a URL-encoded query string; part of the GraphQL spec."
+    },
+    {
+      "id": "gql-007",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json", "X-APQ-Hash": "4f3d9a1c8b7e2f6051a2b3c4d5e6f708"},
+      "body_json": {"extensions": {"persistedQuery": {"version": 1, "sha256Hash": "4f3d9a1c8b7e2f6051a2b3c4d5e6f708"}}},
+      "note": "Automatic persisted query (APQ) lookup by hash; standard generated-client behavior."
+    },
+    {
+      "id": "gql-008",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query Batch($ids: [ID!]!) { users(ids: $ids) { id lastSeenAt } }", "variables": {"ids": ["1", "2", "3", "4", "5"]}},
+      "note": "Batched entity fetch by id list."
+    },
+    {
+      "id": "mp-001",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/imports/orders",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "mode", "content": "upsert"},
+        {"name": "file", "filename": "orders.csv", "content_type": "text/csv", "content": "order_id,customer,total\n10231,Maria Garcia,44.47\n10232,Wei Zhang,5.49\n"}
+      ],
+      "note": "CSV import upload with a mode field; standard back-office bulk loading."
+    },
+    {
+      "id": "mp-002",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/assets/logo",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "description", "content": "Primary logo, light variant"},
+        {"name": "file", "filename": "logo.png", "content_type": "image/png", "content_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}
+      ],
+      "note": "PNG image upload; the bytes are a well-known 1x1 transparent sample image."
+    },
+    {
+      "id": "mp-003",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/uploads/config",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "file", "filename": "settings.json", "content_type": "application/json", "content": "{\"theme\": \"dark\", \"locale\": \"en-US\", \"retry\": {\"max_attempts\": 3, \"backoff_ms\": 250}}"}
+      ],
+      "note": "JSON configuration file upload."
+    },
+    {
+      "id": "mp-004",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/documents",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "title", "content": "Q3 planning notes"},
+        {"name": "file", "filename": "notes.txt", "content_type": "text/plain", "content": "Attendees: Maria, Wei, Jonas.\n\nAgenda:\n1. Capacity review\n2. Roadmap slicing\n3. Open questions\n"}
+      ],
+      "note": "Plain-text meeting-notes upload with a title field."
+    },
+    {
+      "id": "mp-005",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/galleries",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "gallery", "content": "summer-launch"},
+        {"name": "file", "filename": "hero.png", "content_type": "image/png", "content_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="},
+        {"name": "file", "filename": "banner.png", "content_type": "image/png", "content_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}
+      ],
+      "note": "Multiple image files in one multipart request; batch asset upload."
+    },
+    {
+      "id": "mp-006",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/files",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "file", "filename": "résumé-jonas-schmidt.pdf", "content_type": "application/pdf", "content": "%PDF-1.4 synthetic placeholder document"}
+      ],
+      "note": "Upload with a non-ASCII filename; applicants upload such files daily."
+    },
+    {
+      "id": "mp-007",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/profile/avatar",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "crop_x", "content": "12"},
+        {"name": "crop_y", "content": "40"},
+        {"name": "crop_size", "content": "256"},
+        {"name": "file", "filename": "avatar.jpg", "content_type": "image/jpeg", "content_b64": "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwcJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCdABmX/9k="}
+      ],
+      "note": "Avatar upload with crop coordinates; the JPEG bytes are a synthetic minimal sample."
+    },
+    {
+      "id": "mp-008",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/api/v1/forms/contact",
+      "headers": {"Accept": "application/json"},
+      "multipart": [
+        {"name": "name", "content": "Jonas Schmidt"},
+        {"name": "topic", "content": "Billing question"},
+        {"name": "message", "content": "Could you send me a summary of invoice INV-2026-0142?"}
+      ],
+      "note": "Multipart form with fields only (no file); classic contact-form submission."
+    },
+    {
+      "id": "form-001",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "post_id=8812&author=Ana+Okafor&body=%3Cp%3EGreat+write-up%2C+thanks%21%3C%2Fp%3E",
+      "note": "CMS comment posted as form fields containing simple rich-text HTML markup."
+    },
+    {
+      "id": "form-002",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "post_id=8813&author=Pedro+Santos&body=%3Cp%3ESee+the+%3Ca+href%3D%22https%3A%2F%2Fwww.example.com%2Fdocs%2Fguide%22%3Esetup+guide%3C%2Fa%3E+for+details.%3C%2Fp%3E",
+      "note": "Comment containing a link to the site's own documentation; ordinary rich-text anchor."
+    },
+    {
+      "id": "form-003",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/kb/articles/draft",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Enabling+audit+logs&body=%23+Overview%0A%0AUse+%3Cstrong%3ESettings+%26gt%3B+Audit%3C%2Fstrong%3E.%0A%0A%60%60%60bash%0Aaegis+audit+enable%0A%60%60%60",
+      "note": "Markdown article draft with headings, an escaped entity and a code fence; normal CMS content."
+    },
+    {
+      "id": "form-004",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/kb/articles/draft",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Pricing+FAQ&body=%3Ctable%3E%3Ctr%3E%3Cth%3EPlan%3C%2Fth%3E%3Cth%3EPrice%3C%2Fth%3E%3C%2Ftr%3E%3Ctr%3E%3Ctd%3EStarter%3C%2Ftd%3E%3Ctd%3E%249%3C%2Ftd%3E%3C%2Ftr%3E%3C%2Ftable%3E",
+      "note": "Rich-text editor saving an HTML table snippet."
+    },
+    {
+      "id": "form-005",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/pages/44/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "slug=about-us&content=%3Csection%20style%3D%22max-width%3A48rem%22%3E%3Ch2%3EAbout%3C%2Fh2%3E%3Cp%3EWe+build+tooling+for+small+teams.%3C%2Fp%3E%3C%2Fsection%3E",
+      "note": "Landing-page editor save with a style attribute and headings."
+    },
+    {
+      "id": "form-006",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "post_id=8814&author=Grace+Lindqvist&body=%3Cblockquote%3EOriginal+question%3C%2Fblockquote%3E+Answering+below%3A+yes%2C+since+v2.3.",
+      "note": "Comment quoting a previous question with blockquote markup."
+    },
+    {
+      "id": "form-007",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/kb/articles/draft",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Migration+notes&body=%3Cul%3E%3Cli%3EDrop+legacy+tables%3C%2Fli%3E%3Cli%3ERun+%3Ccode%3Emigrate+up%3C%2Fcode%3E%3C%2Fli%3E%3C%2Ful%3E",
+      "note": "Documentation draft with a list and inline code element."
+    },
+    {
+      "id": "form-008",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/support/tickets/551/create",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Cannot+reset+password&details=I+clicked+%22Forgot+password%22%2C+but+the+email+never+arrives.+Tried+from+two+browsers.",
+      "note": "Support ticket with quoted words, commas and typical prose punctuation."
+    },
+    {
+      "id": "form-009",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/ecom/products/912/description",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "description=Stainless+steel+thermos+%E2%80%94+keeps+drinks+hot+for+12h.+Dishwasher+safe%2C+BPA-free.+Available+in+red+%26amp%3B+blue.",
+      "note": "Product description with an em dash, an ampersand entity and marketing prose."
+    },
+    {
+      "id": "form-010",
+      "category": "Rich-text/HTML form",
+      "method": "POST",
+      "path": "/api/v1/editor/autosave",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "doc_id=3341&body=%3Cp%3EDraft+v3%3A+restructure+the+intro+then+trim+the+summary.%3C%2Fp%3E%3Cp%3ETODO%3A+ask+review+for+quotes+on+pricing.%3C%2Fp%3E",
+      "note": "Editor autosave of a working draft with paragraph markup and TODO notes."
+    },
+    {
+      "id": "i18n-001",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/contacts",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"name": "佐藤花子", "company": "さくら商事", "email": "hanako.sato@example.jp.example", "address": {"prefecture": "東京都", "city": "千代田区"}},
+      "note": "Japanese customer record in UTF-8; typical global CRM data."
+    },
+    {
+      "id": "i18n-002",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/messages",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"channel": "general", "from": "wei.zhang", "text": "部署完成，可以开始验证了 🎉", "reactions": ["👍", "🎉"]},
+      "note": "Chat message in Simplified Chinese with emoji reactions."
+    },
+    {
+      "id": "i18n-003",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/profile/update",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"first_name": "Åsa", "last_name": "Nilsson", "city": "Malmö", "preferred_language": "sv-SE"},
+      "note": "Scandinavian names and city with diacritics."
+    },
+    {
+      "id": "i18n-004",
+      "category": "Non-ASCII",
+      "method": "GET",
+      "path": "/search?q=%D0%BE%D1%82%D1%87%D0%B5%D1%82%20%D0%BF%D0%BE%20%D0%BF%D1%80%D0%BE%D0%B4%D0%B0%D0%B6%D0%B0%D0%BC&lang=ru",
+      "headers": {"Accept": "application/json"},
+      "note": "Cyrillic search query URL-encoded, as browsers send it."
+    },
+    {
+      "id": "i18n-005",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/notes",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"title": "ملخص الاجتماع", "body": "تمت مناقشة الخطة المالية للربع القادم.", "tags": ["اجتماع", "مالية"]},
+      "note": "Arabic (right-to-left) meeting summary note."
+    },
+    {
+      "id": "i18n-006",
+      "category": "Non-ASCII",
+      "method": "GET",
+      "path": "/products?category=%E5%AE%B6%E9%9B%BB&sort=%E4%BE%A1%E6%A0%BC%E9%A0%86&page=3",
+      "headers": {"Accept": "application/json"},
+      "note": "Japanese category and sort-order query parameters."
+    },
+    {
+      "id": "i18n-007",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/calc/evaluate",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"expression": "Σ(xᵢ − μ)² / N", "symbols": ["α", "β", "σ", "μ", "χ²"], "precision": 12},
+      "note": "Scientific formula with Greek symbols and subscripts; math-tooling input."
+    },
+    {
+      "id": "i18n-008",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/forms/newsletter",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Jos%C3%A9+Ferrand%C3%AD&city=S%C3%A3o+Paulo&interests=m%C3%BAsica%2Ctecnologia",
+      "note": "Newsletter signup with Portuguese accented name, city and interests."
+    },
+    {
+      "id": "large-001",
+      "category": "Large body",
+      "method": "POST",
+      "path": "/api/v1/imports/orders/bulk",
+      "headers": {"Content-Type": "application/json"},
+      "generate": {"kind": "json_array", "target_bytes": 900000},
+      "note": "Bulk order import just under the default 1 MiB body limit; large but routine nightly job."
+    },
+    {
+      "id": "large-002",
+      "category": "Large body",
+      "method": "POST",
+      "path": "/api/v1/logs/batch",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "generate": {"kind": "urlencoded_pad", "target_bytes": 700000},
+      "note": "Batched log upload as a large form field; telemetry ingestion traffic."
+    },
+    {
+      "id": "large-003",
+      "category": "Large body",
+      "method": "POST",
+      "path": "/api/v1/documents/import",
+      "headers": {"Content-Type": "text/csv"},
+      "generate": {"kind": "text_pad", "target_bytes": 512000},
+      "note": "Half-megabyte CSV document import."
+    },
+    {
+      "id": "large-004",
+      "category": "Large body",
+      "method": "POST",
+      "path": "/api/v1/imports/orders/bulk",
+      "headers": {"Content-Type": "application/json"},
+      "generate": {"kind": "json_array", "target_bytes": 1200000},
+      "note": "Bulk import above the default 1 MiB body limit (1.2 MB); legitimate enterprise upload that exceeds the stock policy limit. Included deliberately to measure the policy's oversize rejection as a false positive."
+    },
+    {
+      "id": "large-005",
+      "category": "Large body",
+      "method": "POST",
+      "path": "/kb/articles/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "generate": {"kind": "urlencoded_pad", "target_bytes": 600000},
+      "note": "Large markdown article body posted as a form field."
+    },
+    {
+      "id": "large-006",
+      "category": "Large body",
+      "method": "POST",
+      "path": "/api/v1/graph/batch",
+      "headers": {"Content-Type": "application/json"},
+      "generate": {"kind": "json_array", "target_bytes": 800000, "deep": true},
+      "note": "Large nested graph payload; deep but well-formed JSON."
+    },
+    {
+      "id": "hook-001",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/github",
+      "headers": {"Content-Type": "application/json", "X-Hub-Signature-256": "sha256=5f2a1b9c3d4e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2", "X-GitHub-Event": "push"},
+      "body_json": {"ref": "refs/heads/main", "before": "0000000000000000000000000000000000000000", "after": "1234567890abcdef1234567890abcdef12345678", "repository": {"id": 123456, "name": "example-app", "full_name": "example-org/example-app", "html_url": "https://github.example.com/example-org/example-app"}, "pusher": {"name": "example-ci"}},
+      "note": "Code-hosting push event webhook with a hex signature header; values are synthetic."
+    },
+    {
+      "id": "hook-002",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/payments",
+      "headers": {"Content-Type": "application/json", "Stripe-Signature": "t=1770000000,v1=9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8"},
+      "body_json": {"id": "evt_test_51Example", "object": "event", "type": "payment_intent.succeeded", "data": {"object": {"id": "pi_test_3xample", "amount": 4499, "currency": "usd", "status": "succeeded", "metadata": {"order_id": "10231"}}}},
+      "note": "Payment-provider event callback with test-mode style ids and signature header."
+    },
+    {
+      "id": "hook-003",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/status",
+      "headers": {"Content-Type": "application/json", "X-Signature": "v1=deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"},
+      "body_json": {"event": "incident.created", "severity": "critical", "component": "api-gateway", "started_at": "2026-12-01T09:00:00Z", "host": "gateway-01.internal.example"},
+      "note": "Generic status webhook with an HMAC-style signature header."
+    },
+    {
+      "id": "hook-004",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "url_verification", "challenge": "3e981f0d1a2b3c4d", "token": "synthetic-verification-token"},
+      "note": "Chat-platform webhook verification handshake."
+    },
+    {
+      "id": "hook-005",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/commerce",
+      "headers": {"Content-Type": "application/json", "X-Shop-Domain": "store.example.org", "X-Webhook-Id": "b3e9f2a1-4c5d-6e7f-8a9b-0c1d2e3f4a5b"},
+      "body_json": {"id": 98214, "email": "customer@example.net", "total_price": "44.47", "currency": "USD", "shipping_address": {"first_name": "Maria", "last_name": "Garcia", "address1": "450 Main Street", "city": "Springfield", "zip": "02134"}, "line_items": [{"sku": "SKU-10231", "quantity": 2, "price": "19.99"}]},
+      "note": "Commerce order-created webhook with customer shipping details."
+    },
+    {
+      "id": "hook-006",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/alerting",
+      "headers": {"Content-Type": "application/json", "X-Routing-Key": "example-routing-key-0123456789abcdef"},
+      "body_json": {"routing_key": "example-routing-key-0123456789abcdef", "event_action": "trigger", "payload": {"summary": "Disk usage above 85% on db-02", "source": "monitoring", "severity": "warning", "timestamp": 1770000000, "details": {"host": "db-02.internal.example", "disk": "/var/lib/postgresql", "percent_used": 87}}},
+      "note": "Alerting-service trigger webhook with nested payload details."
+    },
+    {
+      "id": "hook-007",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/github",
+      "headers": {"Content-Type": "application/json", "X-GitHub-Event": "pull_request"},
+      "body_json": {"action": "opened", "number": 42, "pull_request": {"id": 987654321, "title": "Update dependency pins", "user": {"login": "example-dev"}, "head": {"ref": "deps/pins", "sha": "fedcba0987654321fedcba0987654321fedcba09"}, "base": {"ref": "main"}, "html_url": "https://github.example.com/example-org/example-app/pull/42"}},
+      "note": "Code-hosting pull-request event with refs and commit shas."
+    },
+    {
+      "id": "hook-008",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/payments",
+      "headers": {"Content-Type": "application/json", "Idempotency-Key": "evt_retry_20261220_001"},
+      "body_json": {"id": "evt_test_52Example", "type": "charge.disputed", "data": {"object": {"id": "ch_test_2xample", "amount": 1999, "dispute": {"reason": "product_unacceptable", "status": "needs_response"}, "metadata": {"order_id": "10232"}}}},
+      "note": "Payment dispute webhook on an idempotent retry; disputes arrive as routine events."
+    },
+    {
+      "id": "hook-009",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/soap",
+      "headers": {"Content-Type": "application/xml", "SOAPAction": "urn:example:orders:submit"},
+      "body": "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:ord=\"urn:example:orders\"><soapenv:Header/><soapenv:Body><ord:submitOrder><order><customer>10231</customer><total>44.47</total></order></ord:submitOrder></soapenv:Body></soapenv:Envelope>",
+      "note": "SOAP XML order submission with a SOAPAction header; legacy-but-ordinary integration traffic."
+    },
+    {
+      "id": "hook-010",
+      "category": "Webhook payload",
+      "method": "POST",
+      "path": "/hooks/registrations",
+      "headers": {"Content-Type": "application/json", "X-Webhook-Secret": "synthetic-shared-secret-1234567890"},
+      "body_json": {"type": "registration.completed", "created": 1770000042, "data": {"user_id": "usr_3391", "plan": "team", "seats": 12, "source_ip": "198.51.100.42", "referrer": "https://partner.example.com/offer"}},
+      "note": "SaaS registration webhook including the client's documentation-range IP and a referrer URL."
+    }
+  ]
+}

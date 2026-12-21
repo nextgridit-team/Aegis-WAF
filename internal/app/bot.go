@@ -76,7 +76,10 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 	if (len(profile) == 0 || !(Site{TrafficProfile: profile[0]}).machineEndpoint()) && strings.Contains(ua, "mozilla/") && r.Header.Get("Accept") == "" && r.Header.Get("Accept-Language") == "" {
 		add(25, "browser_header_mismatch")
 	}
-	path := strings.ToLower(r.URL.Path)
+	// The probe list is scored against the normalized spelling (see matchPath):
+	// /x/../.env resolves to /.env, so dot segments cannot step around it.
+	// Access logging keeps the raw path the client sent.
+	path := strings.ToLower(matchPath(r.URL.Path))
 	for _, v := range []string{"/.git/", "/.env", "/wp-config.php", "/vendor/phpunit/"} {
 		if strings.HasPrefix(path, v) {
 			add(35, "sensitive_path_probe")

@@ -49,7 +49,7 @@ Every replica compiles a bounded number of **distinct managed-signature configur
 
 ## Included baseline
 
-**Baseline protection** ships with request-side CRS enabled in Block mode, paranoia level 1, anomaly threshold 5 and a 1 MiB body limit. All shipped community mitigations are enabled; the multipart/Brotli guards reject those declared request types, including legitimate uploads. Bot and flood controls are off because their appropriate budgets vary by application. Requests above the body limit receive 413 when this policy enforces; tune upload-heavy applications before assignment.
+**Baseline protection** ships with request-side CRS enabled in Block mode, paranoia level 1, anomaly threshold 5 and a 1 MiB body limit. All shipped community mitigations are enabled; the multipart/Brotli guards reject those declared request types, including legitimate uploads. Bot and flood controls are off because their appropriate budgets vary by application. Requests above the body limit receive 413 when this policy enforces; the argument limit stays at its 1000-value default; tune upload-heavy applications before assignment.
 
 Choose this policy under **Initial protection policy** when creating a proxy host, or assign it from this page. Site creation and initial policy assignment commit atomically; a failed assignment creates neither. Omitting that choice preserves local application settings. Existing applications are never reassigned automatically. The baseline can be edited, renamed or deleted, and provisioning will not recreate or overwrite it on restart. Up to 50 custom policies are supported in addition to the included baseline.
 
