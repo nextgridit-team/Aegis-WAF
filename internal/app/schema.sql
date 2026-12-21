@@ -305,3 +305,24 @@ INSERT INTO schema_version VALUES (32) ON CONFLICT DO NOTHING;
 -- Rows store the site-scoped install-key HMAC, never a raw JA4 value.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS client_fingerprint text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (33) ON CONFLICT DO NOTHING;
+
+-- Version 34: saved investigation searches. Named filter sets over the
+-- access-log listing filters, private to the owner that saved them (never
+-- shared between administrators or agent keys). The filters column stores a
+-- strict JSON object of filter key to string value, validated against the
+-- listing route's own parser at save time; pagination (limit/cursor) is not
+-- a filter and is rejected.
+CREATE TABLE IF NOT EXISTS saved_searches(
+  id bigserial PRIMARY KEY,
+  owner text NOT NULL,
+  name text NOT NULL,
+  filters jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- Case-insensitive name uniqueness per owner, matching the API's 409: a
+-- functional unique index, so even a writer that bypasses the API cannot
+-- create a case-variant twin.
+CREATE UNIQUE INDEX IF NOT EXISTS saved_searches_owner_name ON saved_searches(owner, lower(name));
+CREATE INDEX IF NOT EXISTS saved_searches_owner ON saved_searches(owner);
+INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;

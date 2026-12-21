@@ -1,0 +1,23 @@
+name: PR hygiene
+# Branch PRs from this repository must say which issue they close (docs/agent-workflow.md).
+# Fork PRs (community rule submissions) are not held to this.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+permissions: {}
+jobs:
+  links-issue:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Body closes an issue
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s' "$BODY" | grep -qiE '(close[sd]?|fix(e[sd])?|resolve[sd]?) +(#[0-9]+|https://github\.com/[^/ ]+/[^/ ]+/issues/[0-9]+)'; then
+            echo "Linked issue found."
+          else
+            echo "::error::The PR body must reference the issue it resolves, e.g. 'Closes #123' (see docs/agent-workflow.md)."
+            exit 1
+          fi

@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -45,12 +46,84 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
-		return invalid("invalid JSON request")
+		return invalid("invalid JSON request: " + decodeFailure(e))
 	}
 	if e := d.Decode(new(any)); e != io.EOF {
 		return invalid("provide one JSON object")
 	}
 	return nil
+}
+
+// decodeFailure names a JSON decoding problem without echoing request
+// values: the unknown field name, the field path and types for a wrong
+// type, or the byte offset of malformed JSON. Names, paths, JSON type
+// words and offsets are the only request-derived content it reports.
+func decodeFailure(e error) string {
+	var syntax *json.SyntaxError
+	if errors.As(e, &syntax) {
+		return fmt.Sprintf("malformed JSON at byte offset %d: %s", syntax.Offset, syntax.Error())
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(e, &typeErr) {
+		field := typeErr.Field
+		if field == "" {
+			field = "the request body"
+		}
+		return fmt.Sprintf("field %q has the wrong type: expected %s, got %s", field, jsonTypeName(typeErr.Type), typeErr.Value)
+	}
+	var maxBytes *http.MaxBytesError
+	if errors.As(e, &maxBytes) {
+		return "request body exceeds the size limit"
+	}
+	if errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) {
+		return "request body is empty or truncated"
+	}
+	if field, ok := unknownJSONField(e); ok {
+		return fmt.Sprintf("unknown field %q", field)
+	}
+	return "provide a single JSON object of the expected shape"
+}
+
+// unknownJSONField extracts the field name Go's decoder reports for
+// DisallowUnknownFields rejections (`json: unknown field "x"`).
+func unknownJSONField(e error) (string, bool) {
+	quoted, ok := strings.CutPrefix(e.Error(), "json: unknown field ")
+	if !ok {
+		return "", false
+	}
+	name, err := strconv.Unquote(quoted)
+	if err != nil {
+		return "", false
+	}
+	return name, true
+}
+
+// jsonTypeName describes a Go type with JSON vocabulary so decode errors
+// never leak internal package or struct names.
+func jsonTypeName(t reflect.Type) string {
+	if t == nil {
+		return "a JSON value"
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		return jsonTypeName(t.Elem())
+	case reflect.Slice, reflect.Array:
+		if t.Elem().Kind() == reflect.Uint8 {
+			return "a string"
+		}
+		return "an array"
+	case reflect.Map, reflect.Struct:
+		return "an object"
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "a boolean"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "an integer"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	}
+	return "a JSON value"
 }
 func hash(s string) string { b := sha256.Sum256([]byte(s)); return hex.EncodeToString(b[:]) }
 
@@ -202,6 +275,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("GET /api/acme/jobs", a.wrap(true, a.listJobs))
 	m.HandleFunc("POST /api/acme/jobs/{id}/retry", a.wrap(true, a.retryJob))
 	m.HandleFunc("GET /api/audit", a.wrap(true, a.listAudit))
+	savedSearchAPI(a, m)
 	m.HandleFunc("GET /api/access-logs", a.wrap(true, a.listAccess))
 	m.HandleFunc("GET /api/access-logs/export", a.wrap(true, a.exportAccessLogs))
 	m.HandleFunc("GET /api/access-logs/{id}", a.wrap(true, a.requestDetails))

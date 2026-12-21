@@ -6,13 +6,22 @@ import type { Access, Audit, Site } from "./types";
 /* Activity: investigation history over access logs and the administrative
    audit trail. Filters live in the URL hash (#activity?site_id=2&blocked=true)
    so an investigation view survives reload and sharing; "Load more" follows
-   the stable (at,id) cursor so new traffic never shifts the window. */
+   the stable (at,id) cursor so new traffic never shifts the window. Saved
+   searches persist the current request filters under a name, private to the
+   signed-in administrator; applying one re-enters the filters into the URL
+   hash, so the view is identical to typing them by hand. */
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   handleError: (error: unknown) => Promise<void>;
+  canManage: () => boolean;
 };
 type AccessPage = { rows: Access[]; next_cursor: string };
 type AuditPage = { rows: Audit[]; next_cursor: string };
+type SavedSearch = {
+  id: number;
+  name: string;
+  filters: Record<string, string>;
+};
 
 const accessFilters = [
   { key: "site_id", label: "Application", kind: "site" },
@@ -49,6 +58,8 @@ function toLocalInput(value: string): string {
 export function makeActivityPage(c: Context) {
   let accessRows: Access[] = [],
     auditRows: Audit[] = [],
+    savedSearches: SavedSearch[] = [],
+    renamingId = 0,
     accessCursor = "",
     auditCursor = "",
     serial = 0,
@@ -185,16 +196,115 @@ export function makeActivityPage(c: Context) {
     return `<div class="load-more"><button type="button" class="secondary" data-activity-action="${name}">Load more</button></div>`;
   }
 
-  function paint() {
-    if (!currentView || !currentView.isConnected) return;
-    currentView.innerHTML =
+  // Saved searches re-enter the stored filters into the URL hash: the same
+  // mechanism as the filter form, so applying is indistinguishable from
+  // typing the filters by hand and survives reload.
+  function savedSearchQuery(search: SavedSearch): string {
+    const values = new URLSearchParams();
+    for (const filter of accessFilters) {
+      const value = (search.filters[filter.key] || "").trim();
+      if (value) values.set(filter.key, value);
+    }
+    return values.toString();
+  }
+  function filterSummary(filters: Record<string, string>): string {
+    const parts: string[] = [];
+    for (const filter of accessFilters) {
+      const value = filters[filter.key];
+      if (!value) continue;
+      if (filter.kind === "site") {
+        const site = sites.find((s) => String(s.id) === value);
+        parts.push(`${filter.label}: ${site ? site.name : value}`);
+      } else if (filter.key === "blocked") {
+        parts.push(value === "true" ? "Blocked only" : "Allowed only");
+      } else if (filter.kind === "datetime") {
+        parts.push(`${filter.label}: ${toLocalInput(value)}`);
+      } else {
+        parts.push(`${filter.label}: ${value}`);
+      }
+    }
+    return parts.join(" · ");
+  }
+  function savedSearchesMarkup(): string {
+    const rows = savedSearches.map((search) => {
+      if (renamingId === search.id)
+        return [
+          `<form id="saved-search-rename" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" value="${esc(search.name)}" aria-label="Saved search name" required></label><div class="filter-actions"><button type="submit" class="secondary">Save name</button><button type="button" class="secondary" data-activity-action="saved-search-rename-cancel">Cancel</button></div></form>`,
+          "",
+          "",
+        ];
+      return [
+        esc(search.name),
+        esc(filterSummary(search.filters)) || "All requests",
+        `<button type="button" class="secondary compact" data-activity-action="saved-search-apply" data-id="${search.id}">Apply</button>${c.canManage() ? `<button type="button" class="secondary compact" data-activity-action="saved-search-rename" data-id="${search.id}">Rename</button><button type="button" class="secondary compact" data-activity-action="saved-search-delete" data-id="${search.id}">Delete</button>` : ""}`,
+      ];
+    });
+    return `<section class="section"><div class="section-heading"><h2>Saved searches</h2><span class="muted">Private to your account · applies the request filters</span></div>${c.canManage() ? `<form id="saved-search-form" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" placeholder="Blocked requests on checkout" required></label><div class="filter-actions"><button type="submit" class="secondary">Save current request filters</button></div></form>` : ""}${savedSearches.length ? table(["Name", "Filters", ""], rows, "Saved searches") : '<div class="simple-empty">No saved searches yet. Set request filters and save them under a name.</div>'}</section>`;
+  }
+  async function loadSavedSearches() {
+    savedSearches = await c.api<SavedSearch[]>("/saved-searches");
+    renamingId = 0;
+  }
+  async function saveCurrentSearch(form: HTMLFormElement) {
+    try {
+      const data = new FormData(form);
+      const name = String(data.get("name") || "").trim();
+      if (!name) return;
+      const filters: Record<string, string> = {};
+      for (const filter of accessFilters) {
+        const value = filterValue(filter.key);
+        if (value) filters[filter.key] = value;
+      }
+      await c.api("/saved-searches", "POST", { name, filters });
+      await loadSavedSearches();
+      paint();
+    } catch (error) {
+      await c.handleError(error);
+    }
+  }
+  async function renameSavedSearch(form: HTMLFormElement) {
+    try {
+      const data = new FormData(form);
+      const name = String(data.get("name") || "").trim();
+      if (!name || !renamingId) return;
+      await c.api(`/saved-searches/${renamingId}`, "PUT", { name });
+      await loadSavedSearches();
+      paint();
+    } catch (error) {
+      await c.handleError(error);
+    }
+  }
+  async function deleteSavedSearch(id: number) {
+    try {
+      await c.api(`/saved-searches/${id}`, "DELETE");
+      await loadSavedSearches();
+      paint();
+    } catch (error) {
+      await c.handleError(error);
+    }
+  }
+
+  // viewMarkup composes the full activity view: filter forms, both tables and
+  // the saved-search panel. paint() re-renders this same composition so a
+  // mid-view refresh (load more, saved-search changes) never drops the filter
+  // forms from the page.
+  function viewMarkup(): string {
+    return (
       heading(
         "Activity",
         "Administrative changes and requests to your applications, filtered by the investigation view.",
         button("refresh", `${icon("refresh")}Refresh`, "secondary"),
       ) +
+      `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters)}</section>` +
       auditMarkup() +
-      accessMarkup();
+      `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">Filters</span></div>${filterForm("access-filters", accessFilters)}</section>` +
+      accessMarkup() +
+      savedSearchesMarkup()
+    );
+  }
+  function paint() {
+    if (!currentView || !currentView.isConnected) return;
+    currentView.innerHTML = viewMarkup();
     wire();
   }
   function wire() {
@@ -218,12 +328,50 @@ export function makeActivityPage(c: Context) {
         );
         if (!target) return;
         const action = target.dataset.activityAction;
+        const id = Number(target.dataset.id);
         if (action === "clear") {
           if (location.hash === "#activity") void render();
           else location.hash = "activity";
         }
         if (action === "access-load-more" || action === "audit-load-more")
           void loadMore(action === "access-load-more" ? "access" : "audit");
+        if (action === "saved-search-apply") {
+          const search = savedSearches.find((s) => s.id === id);
+          if (!search) return;
+          const query = savedSearchQuery(search);
+          const next = "activity" + (query ? `?${query}` : "");
+          if (location.hash === "#" + next) void render();
+          else location.hash = next;
+        }
+        if (action === "saved-search-rename") {
+          renamingId = id;
+          paint();
+        }
+        if (action === "saved-search-rename-cancel") {
+          renamingId = 0;
+          paint();
+        }
+        if (
+          action === "saved-search-delete" &&
+          confirm("Delete this saved search?")
+        )
+          void deleteSavedSearch(id);
+      };
+    const saveForm = document.querySelector<HTMLFormElement>(
+      "#saved-search-form",
+    );
+    if (saveForm)
+      saveForm.onsubmit = (event) => {
+        event.preventDefault();
+        void saveCurrentSearch(saveForm);
+      };
+    const renameForm = document.querySelector<HTMLFormElement>(
+      "#saved-search-rename",
+    );
+    if (renameForm)
+      renameForm.onsubmit = (event) => {
+        event.preventDefault();
+        void renameSavedSearch(renameForm);
       };
   }
 
@@ -240,25 +388,19 @@ export function makeActivityPage(c: Context) {
         button("refresh", `${icon("refresh")}Refresh`, "secondary"),
       ) + '<div class="loading">Loading activity…</div>';
     try {
-      const [audit, access] = await Promise.all([
+      const [audit, access, searches] = await Promise.all([
         c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),
         c.api<AccessPage>(`/access-logs?${buildQuery(accessFilters)}`),
+        c.api<SavedSearch[]>("/saved-searches"),
       ]);
       if (stamp !== serial || !target.isConnected) return;
       auditRows = audit.rows;
       auditCursor = audit.next_cursor;
       accessRows = access.rows;
       accessCursor = access.next_cursor;
-      target.innerHTML =
-        heading(
-          "Activity",
-          "Administrative changes and requests to your applications, filtered by the investigation view.",
-          button("refresh", `${icon("refresh")}Refresh`, "secondary"),
-        ) +
-        `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters)}</section>` +
-        auditMarkup() +
-        `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">Filters</span></div>${filterForm("access-filters", accessFilters)}</section>` +
-        accessMarkup();
+      savedSearches = searches;
+      renamingId = 0;
+      target.innerHTML = viewMarkup();
       wire();
     } catch (error) {
       await c.handleError(error);
