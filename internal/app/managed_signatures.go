@@ -35,6 +35,7 @@ type managedSignatureOptions struct {
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
+	DetectionPack           bool                 `json:"detection_pack,omitempty"`
 	Paranoia                int                  `json:"paranoia_level"`
 	Threshold               int                  `json:"inbound_threshold"`
 	BodyLimit               int                  `json:"body_limit_bytes"`
@@ -184,8 +185,8 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	ids := map[int]bool{}
 	out := []int{}
 	for _, id := range o.Exclusions {
-		if id < 900000 || id > 999999 {
-			return o, invalid("excluded rule IDs must be CRS rule IDs")
+		if (id < 900000 || id > 999999) && !detectionPackBand(id) {
+			return o, invalid("excluded rule IDs must be CRS or detection pack rule IDs")
 		}
 		if !ids[id] {
 			ids[id] = true
@@ -322,12 +323,28 @@ func readSignatureSet(ctx context.Context, tx pgx.Tx, id string) (signatureSet, 
 	return set, nil
 }
 func compileManagedSignatures(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, error) {
+	return compileManagedSignaturesWithPack(set, options, detectionPack{})
+}
+
+// compileManagedSignaturesWithPack merges the feed's SecLang detection pack
+// (issue #149) into the curated set when the policy enables detection_pack.
+// Pack rules are included before the CRS request rules so their anomaly-score
+// contributions land before the blocking evaluation; they carry no disruptive
+// actions, so mode and threshold keep deciding.
+func compileManagedSignaturesWithPack(set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, error) {
 	options, e := normalizeManagedSignatures(options)
 	if e != nil {
 		return nil, e
 	}
 	options = effectiveManagedOptions(options, options.Mode)
 	known := signatureIDs(set.Files)
+	if options.DetectionPack && len(pack.Files) > 0 {
+		// Scoped exclusions may name pack rules; they are compiled from the
+		// same files this policy will load.
+		for id := range signatureIDs(pack.Files) {
+			known[id] = true
+		}
+	}
 	for _, id := range options.Exclusions {
 		if !known[id] {
 			return nil, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
@@ -370,7 +387,24 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
 `, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
-	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + "\n" + exceptionDirectives(options.ScopedExclusions))
+	files := set.Files
+	if options.DetectionPack && len(pack.Files) > 0 {
+		merged := make(signatureFS, len(set.Files)+len(pack.Files))
+		for name, content := range set.Files {
+			merged[name] = content
+		}
+		for name, content := range pack.Files {
+			if _, clash := merged[name]; clash {
+				return nil, invalid("detection pack file collides with a signature set file")
+			}
+			merged[name] = content
+		}
+		files = merged
+	}
+	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + "\n" + exceptionDirectives(options.ScopedExclusions))
+	if options.DetectionPack && len(pack.Files) > 0 {
+		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
+	}
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
@@ -391,8 +425,9 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	configuration = experimental.WAFConfigWithRuleObserver(configuration, func(rule types.RuleMetadata) {
 		// Engine setup rules (2000xx) carry a msg directive and explain body
 		// and argument denials that are not signature matches (issue #117).
+		// Detection pack rules (6000xx) are feed-shipped SecLang detections.
 		engine := rule.ID() >= 200000 && rule.ID() < 201000
-		if (rule.ID() >= 910000 && rule.ID() < 959000 || engine) && signatureMessage.MatchString(rule.Raw()) {
+		if (rule.ID() >= 910000 && rule.ID() < 959000 || detectionPackBand(rule.ID()) || engine) && signatureMessage.MatchString(rule.Raw()) {
 			reportable[rule.ID()] = true
 		}
 	})
@@ -428,6 +463,7 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 	next.managedSets = map[string]signatureSet{}
 	next.managedWAFs = map[string]*managedSignatureRuntime{}
 	old := a.active.Load()
+	var pack *detectionPack
 	for site, bindings := range next.policyBindings {
 		for n := range bindings {
 			binding := &bindings[n]
@@ -445,6 +481,18 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 				next.managedSets[set.ID] = set
 			}
 			key := managedRuntimeKey(options)
+			if options.DetectionPack {
+				if pack == nil {
+					loaded, e := loadDetectionPack(ctx, tx)
+					if e != nil {
+						return e
+					}
+					pack = &loaded
+				}
+				// The pack identity joins the cache key: a pack revision must
+				// not reuse a runtime compiled from older files.
+				key += "+" + pack.Digest
+			}
 			runtime := next.managedWAFs[key]
 			if runtime == nil && old != nil {
 				runtime = old.managedWAFs[key]
@@ -454,7 +502,11 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 					return fmt.Errorf("at most %d active managed signature configurations per replica", a.managedEngineLimit())
 				}
 				var e error
-				runtime, e = compileManagedSignatures(set, options)
+				if options.DetectionPack && pack != nil {
+					runtime, e = compileManagedSignaturesWithPack(set, options, *pack)
+				} else {
+					runtime, e = compileManagedSignatures(set, options)
+				}
 				if e != nil {
 					return e
 				}

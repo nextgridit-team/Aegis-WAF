@@ -92,14 +92,31 @@ def _detection_band():
 DETECTION_BAND = _detection_band()
 
 
+def _pack_band():
+    """The detection pack band (internal/app/detection_pack.go): SecLang pack
+    rules the managed-signature engine compiles next to CRS and the scoped
+    exclusions accept. Read from the constants so the harness cannot drift."""
+    source = (ROOT / "internal" / "app" / "detection_pack.go").read_text()
+    base = re.search(r"detectionPackIDBase = (\d+)", source)
+    limit = re.search(r"detectionPackIDLimit = (\d+)", source)
+    if base is None or limit is None:
+        raise SystemExit("detection pack band not found in internal/app/detection_pack.go")
+    return int(base.group(1)), int(limit.group(1))
+
+
+PACK_BAND = _pack_band()
+
+
 def detection_ids(rules):
     """Only the ids the server's scoped-exclusion validation accepts name
-    detections (request and response bands); the anomaly evaluators between
-    the request and response bands do not."""
+    detections (request and response bands plus the detection pack band); the
+    anomaly evaluators between the request and response bands do not."""
     request_floor, evaluator_band, response_band, outbound_floor = DETECTION_BAND
+    pack_base, pack_limit = PACK_BAND
     return {int(rule) for rule in rules
-        if request_floor <= int(rule) < outbound_floor
-        and not evaluator_band <= int(rule) < response_band}
+        if (request_floor <= int(rule) < outbound_floor
+            and not evaluator_band <= int(rule) < response_band)
+        or pack_base <= int(rule) < pack_limit}
 
 
 def _timestamp(value):

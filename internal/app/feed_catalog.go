@@ -52,7 +52,7 @@ func (a *App) readPolicyLibraryRule(ctx context.Context, tx pgx.Tx, id int64) (p
 	feed.CVEs = meta.CVEs
 	return policyRule{RuleID: id, Spec: spec, Feed: &feed}, nil
 }
-func commitCatalogue(ctx context.Context, tx pgx.Tx, id int64, manifest ruleManifest, items []catalogueCandidate, limits *growthLimits) error {
+func commitCatalogue(ctx context.Context, tx pgx.Tx, id int64, manifest ruleManifest, items []catalogueCandidate, detections []detectionFile, limits *growthLimits) error {
 	var previous int
 	var oldDigest string
 	if e := tx.QueryRow(ctx, "SELECT manifest_revision,manifest_digest FROM rule_feeds WHERE id=$1", id).Scan(&previous, &oldDigest); e != nil {
@@ -75,6 +75,20 @@ func commitCatalogue(ctx context.Context, tx pgx.Tx, id int64, manifest ruleMani
 			return invalid("rule revision rollback or conflicting contents; publisher must increment revision")
 		}
 	}
+	// The detection pack row is replaced wholesale per release. Same revision
+	// with different contents, or a rollback, is rejected exactly like rules;
+	// a release without detection files withdraws the feed's pack.
+	packDigest := detectionPackDigest(detections)
+	var packRevision int
+	var packContents string
+	packRow := tx.QueryRow(ctx, "SELECT revision,digest FROM detection_packs WHERE feed_id=$1", id)
+	if e := packRow.Scan(&packRevision, &packContents); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return e
+	} else if e == nil {
+		if manifest.Revision < packRevision || (manifest.Revision == packRevision && packContents != packDigest) {
+			return invalid("detection pack revision rollback or conflicting contents; publisher must increment revision")
+		}
+	}
 	// Capture the pre-import counts so the growth caps bound growth rather
 	// than incumbents: an over-cap source may take same-size replacements.
 	var before, totalBefore int
@@ -84,6 +98,18 @@ func commitCatalogue(ctx context.Context, tx pgx.Tx, id int64, manifest ruleMani
 		}
 	}
 	if _, e := tx.Exec(ctx, "UPDATE rule_catalog SET available=false WHERE feed_id=$1", id); e != nil {
+		return e
+	}
+	if len(detections) > 0 {
+		files := map[string]string{}
+		for _, file := range detections {
+			files[file.Name] = string(file.Content)
+		}
+		raw, _ := json.Marshal(files)
+		if _, e := tx.Exec(ctx, "INSERT INTO detection_packs(feed_id,revision,digest,files) VALUES($1,$2,$3,$4) ON CONFLICT(feed_id) DO UPDATE SET revision=excluded.revision,digest=excluded.digest,files=excluded.files,updated_at=now()", id, manifest.Revision, packDigest, raw); e != nil {
+			return e
+		}
+	} else if _, e := tx.Exec(ctx, "DELETE FROM detection_packs WHERE feed_id=$1", id); e != nil {
 		return e
 	}
 	for _, item := range items {

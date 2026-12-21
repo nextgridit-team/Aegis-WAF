@@ -75,6 +75,14 @@ class DetectionBandTests(unittest.TestCase):
             [909999, 910000, 948999, 949000, 949110, 950000, 958999, 959000]),
             {910000, 948999, 950000, 958999})
 
+    def test_pack_band_is_read_from_the_engine_constants(self):
+        # Pack SecLang rules (issue #149) are detections too: the engine
+        # compiles them next to CRS and scoped exclusions accept them.
+        self.assertEqual(trial.PACK_BAND, (600000, 610000))
+        self.assertEqual(trial.detection_ids(
+            [599999, 600000, 609999, 610000, 942190]),
+            {600000, 609999, 942190})
+
 
 class NarrowScopeTests(unittest.TestCase):
     FP_RULES = [942190]

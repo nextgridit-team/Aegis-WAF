@@ -32,7 +32,7 @@ func communityFixture(t *testing.T) (ruleManifest, map[string][]byte) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = parseCataloguePackage(context.Background(), release, raw); e != nil {
+	if _, _, e = parseCataloguePackage(context.Background(), release, raw); e != nil {
 		t.Fatal(e)
 	}
 	archive, e := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -123,7 +123,7 @@ func TestCatalogueMultiFileFetch(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Etag": []string{"fixture"}}, Body: io.NopCloser(strings.NewReader(string(raw)))}, nil
 	})}
-	_, items, tag, unchanged, e := a.fetchCatalogue(context.Background(), "https://api.github.com/repos/test/feed/contents/rules/manifest.json", "")
+	_, items, _, tag, unchanged, e := a.fetchCatalogue(context.Background(), "https://api.github.com/repos/test/feed/contents/rules/manifest.json", "")
 	if e != nil || unchanged || len(items) != len(m.Rules) || tag != "fixture" || count != len(m.Rules)+1 {
 		t.Fatal("multi-file fetch failed", len(items), tag, count, e)
 	}
@@ -158,7 +158,7 @@ func TestOfficialCatalogueRejectsSchemaDowngrade(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})}
-	_, _, _, _, e = app.fetchCatalogue(context.Background(), communityFeedURL, "")
+	_, _, _, _, _, e = app.fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e == nil {
 		t.Fatal("official catalogue accepted a schema-2 manifest (downgrade bypass)")
 	}

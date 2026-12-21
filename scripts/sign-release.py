@@ -143,15 +143,19 @@ def load_bundle(path: Path) -> Result:
 
 
 def load_release(path: Path) -> Result:
-    """Load the unsigned descriptor and check it is a schema 3 release."""
+    """Load the unsigned descriptor and check it is a schema 3/4 release."""
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return Result(False, None, f"cannot read release {path}: {exc}")
     if not isinstance(document, dict):
         return Result(False, None, "release descriptor must be a JSON object")
-    if document.get("schema_version") != 3 or not isinstance(document.get("package"), dict):
-        return Result(False, None, "release descriptor must be a schema 3 package release")
+    if document.get("schema_version") not in (3, 4) or not isinstance(document.get("package"), dict):
+        return Result(False, None, "release descriptor must be a schema 3 or schema 4 package release")
+    if document.get("schema_version") == 4:
+        detections = document.get("detections")
+        if not isinstance(detections, dict) or not isinstance(detections.get("file_count"), int) or detections["file_count"] < 1:
+            return Result(False, None, "schema 4 release descriptor must carry a detections file count")
     if "signature" in document:
         return Result(False, None, "release descriptor already carries a signature")
     return Result(True, document, None)

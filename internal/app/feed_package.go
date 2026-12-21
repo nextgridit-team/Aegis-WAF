@@ -16,15 +16,22 @@ const maxCataloguePackageBytes = 8 << 20
 const maxPackedCatalogueRules = 2000
 
 type cataloguePackage struct {
-	Path      string `json:"path"`
-	SHA256    string `json:"sha256"`
-	RuleCount int    `json:"rule_count"`
-	SizeBytes int64  `json:"size_bytes"`
+	Path       string             `json:"path"`
+	SHA256     string             `json:"sha256"`
+	RuleCount int                `json:"rule_count"`
+	SizeBytes int64              `json:"size_bytes"`
+	Detections *packageDetections `json:"detections,omitempty"`
+}
+
+// packageDetections describes the SecLang detection files a schema-4 package
+// carries next to its rule JSON members.
+type packageDetections struct {
+	FileCount int `json:"file_count"`
 }
 
 // Check the central directory before archive/zip can allocate for its records.
 // Packages use a single disk, no ZIP64, and only stored/deflated regular files.
-func boundedZipDirectory(raw []byte, ruleCount int) error {
+func boundedZipDirectory(raw []byte, ruleCount, detectionCount int) error {
 	end := -1
 	for i := len(raw) - 22; i >= 0 && i >= len(raw)-65557; i-- {
 		if binary.LittleEndian.Uint32(raw[i:i+4]) == 0x06054b50 && int(binary.LittleEndian.Uint16(raw[i+20:i+22])) == len(raw)-i-22 {
@@ -37,7 +44,8 @@ func boundedZipDirectory(raw []byte, ruleCount int) error {
 	}
 	u16 := func(offset int) uint16 { return binary.LittleEndian.Uint16(raw[end+offset : end+offset+2]) }
 	count := int(u16(10))
-	if u16(4) != 0 || u16(6) != 0 || int(u16(8)) != count || count < ruleCount || count > ruleCount+2 || count > maxPackedCatalogueRules+2 {
+	expected := ruleCount + detectionCount
+	if u16(4) != 0 || u16(6) != 0 || int(u16(8)) != count || count < expected || count > expected+2 || count > maxPackedCatalogueRules+maxDetectionPackFiles+2 {
 		return invalid("catalogue ZIP entry count or disk format is unsupported")
 	}
 	start := uint64(binary.LittleEndian.Uint32(raw[end+16 : end+20]))
@@ -75,75 +83,97 @@ func boundedZipDirectory(raw []byte, ruleCount int) error {
 	return nil
 }
 
-func parseCataloguePackage(ctx context.Context, manifest ruleManifest, raw []byte) ([]catalogueCandidate, error) {
+func parseCataloguePackage(ctx context.Context, manifest ruleManifest, raw []byte) ([]catalogueCandidate, []detectionFile, error) {
 	descriptor := manifest.Package
 	if descriptor == nil || len(raw) > maxCataloguePackageBytes || int64(len(raw)) != descriptor.SizeBytes {
-		return nil, invalid("catalogue package size mismatch")
+		return nil, nil, invalid("catalogue package size mismatch")
 	}
 	digest := sha256.Sum256(raw)
 	if hex.EncodeToString(digest[:]) != descriptor.SHA256 {
-		return nil, invalid("catalogue package checksum mismatch")
+		return nil, nil, invalid("catalogue package checksum mismatch")
 	}
-	if e := boundedZipDirectory(raw, descriptor.RuleCount); e != nil {
-		return nil, e
+	detectionCount := 0
+	if descriptor.Detections != nil {
+		detectionCount = descriptor.Detections.FileCount
+	}
+	if e := boundedZipDirectory(raw, descriptor.RuleCount, detectionCount); e != nil {
+		return nil, nil, e
 	}
 	archive, e := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if e != nil {
-		return nil, invalid("invalid catalogue ZIP")
+		return nil, nil, invalid("invalid catalogue ZIP")
 	}
-	seenNames, seenIDs := map[string]bool{}, map[string]bool{}
+	seenNames, seenIDs, seenDetections := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	items := []catalogueCandidate{}
+	detections := []detectionFile{}
 	total := 0
 	for _, member := range archive.File {
 		if e = ctx.Err(); e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		if seenNames[member.Name] || !member.Mode().IsRegular() || member.UncompressedSize64 > 64<<10 {
-			return nil, invalid("duplicate, nonregular or oversized package member")
+			return nil, nil, invalid("duplicate, nonregular or oversized package member")
 		}
 		seenNames[member.Name] = true
 		license := member.Name == "LICENSE" || member.Name == "LICENSES/nuclei-templates.txt"
-		if !license {
+		detection := descriptor.Detections != nil && strings.HasPrefix(member.Name, "detections/")
+		if !license && !detection {
 			if !strings.HasPrefix(member.Name, "rules/") || !strings.HasSuffix(member.Name, ".json") {
-				return nil, invalid("package members must be rule JSON files or supported license notices")
+				return nil, nil, invalid("package members must be rule JSON files, detection files or supported license notices")
 			}
-			for _, segment := range strings.Split(member.Name, "/") {
-				if segment == "." || segment == ".." || !namedKey.MatchString(segment) {
-					return nil, invalid("unsafe package member path")
-				}
+		}
+		for _, segment := range strings.Split(member.Name, "/") {
+			if segment == "." || segment == ".." || (segment != "detections" && !namedKey.MatchString(segment)) {
+				return nil, nil, invalid("unsafe package member path")
 			}
 		}
 		reader, e := member.Open()
 		if e != nil {
-			return nil, invalid("catalogue member could not be opened")
+			return nil, nil, invalid("catalogue member could not be opened")
 		}
 		content, readErr := io.ReadAll(io.LimitReader(reader, (64<<10)+1))
 		closeErr := reader.Close()
 		if readErr != nil || closeErr != nil || len(content) > 64<<10 || uint64(len(content)) != member.UncompressedSize64 {
-			return nil, invalid("catalogue member is truncated, corrupt or oversized")
+			return nil, nil, invalid("catalogue member is truncated, corrupt or oversized")
 		}
 		total += len(content)
 		if total > maxCataloguePackageBytes {
-			return nil, invalid("expanded catalogue exceeds 8 MiB")
+			return nil, nil, invalid("expanded catalogue exceeds 8 MiB")
 		}
 		if license {
 			continue
 		}
+		if detection {
+			name := path.Base(member.Name)
+			if descriptor.Detections == nil || !strings.HasSuffix(member.Name, ".conf") || seenDetections[name] {
+				return nil, nil, invalid("invalid or duplicate packaged detection file")
+			}
+			seenDetections[name] = true
+			if e := validateDetectionFile(name, content); e != nil {
+				return nil, nil, e
+			}
+			hash := sha256.Sum256(content)
+			detections = append(detections, detectionFile{Name: name, Digest: hex.EncodeToString(hash[:]), Content: content})
+			continue
+		}
 		id := strings.TrimSuffix(path.Base(member.Name), ".json")
 		if len(id) > 64 || !namedKey.MatchString(id) || seenIDs[id] {
-			return nil, invalid("invalid or duplicate packaged rule ID")
+			return nil, nil, invalid("invalid or duplicate packaged rule ID")
 		}
 		seenIDs[id] = true
 		hash := sha256.Sum256(content)
 		sum := hex.EncodeToString(hash[:])
 		file, e := parseCatalogueRule(content, manifestEntry{ID: id, SHA256: sum})
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		items = append(items, catalogueCandidate{File: file, Digest: sum})
 	}
 	if len(items) != descriptor.RuleCount {
-		return nil, invalid("catalogue package rule count mismatch")
+		return nil, nil, invalid("catalogue package rule count mismatch")
 	}
-	return items, nil
+	if len(detections) != detectionCount {
+		return nil, nil, invalid("catalogue package detection file count mismatch")
+	}
+	return items, detections, nil
 }

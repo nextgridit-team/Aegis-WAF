@@ -187,7 +187,7 @@ func seedCommunityCatalogue(ctx context.Context, tx pgx.Tx) error {
 	if e != nil {
 		return e
 	}
-	candidates, e := parseCataloguePackage(ctx, manifest, raw)
+	candidates, detections, e := parseCataloguePackage(ctx, manifest, raw)
 	if e != nil {
 		return e
 	}
@@ -197,5 +197,5 @@ func seedCommunityCatalogue(ctx context.Context, tx pgx.Tx) error {
 	// The bundled baseline ships inside the image and is build-bounded; it is
 	// the initial state, not network-driven growth, so it seeds without the
 	// growth caps. Every later network sync enforces them.
-	return commitCatalogue(ctx, tx, *id, manifest, candidates, nil)
+	return commitCatalogue(ctx, tx, *id, manifest, candidates, detections, nil)
 }

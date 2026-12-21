@@ -1,0 +1,251 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+)
+
+// bundledDetectionPack loads the pack exactly as the feed path would: the
+// embedded community release parses into detection files, mounted under the
+// pack namespace a feed's row would use.
+func bundledDetectionPack(t *testing.T) (detectionPack, int) {
+	t.Helper()
+	raw, e := os.ReadFile("../../rules/community/release.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	base, _ := url.Parse(communityFeedURL)
+	manifest, e := parseRuleManifest(raw, base)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if manifest.SchemaVersion != 4 {
+		t.Fatalf("shipped release must be schema 4 (detections), got %d", manifest.SchemaVersion)
+	}
+	raw, e = os.ReadFile("../../rules/community/" + manifest.Package.Path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, detections, e := parseCataloguePackage(context.Background(), manifest, raw)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(detections) != manifest.Package.Detections.FileCount {
+		t.Fatalf("pack file count mismatch: %d declared, %d parsed", manifest.Package.Detections.FileCount, len(detections))
+	}
+	pack := detectionPack{Files: signatureFS{}}
+	for _, file := range detections {
+		pack.Files[detectionPackMount+"1-"+file.Name] = file.Content
+	}
+	pack.Digest = detectionPackDigest(detections)
+	return pack, len(detections)
+}
+
+func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
+	t.Helper()
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	pack, count := bundledDetectionPack(t)
+	if count == 0 {
+		t.Fatal("shipped release carries no detection files")
+	}
+	runtime, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}, pack)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
+		t.Cleanup(func() { closer.Close() })
+	}
+	return &App{managedSlots: make(chan struct{}, 64)}, runtime
+}
+
+func heldOutCases(t *testing.T) map[string][]map[string]any {
+	t.Helper()
+	classes := map[string][]map[string]any{}
+	entries, e := os.ReadDir("../../tests/efficacy/heldout")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, entry := range entries {
+		raw, e := os.ReadFile("../../tests/efficacy/heldout/" + entry.Name() + "/cases.json")
+		if e != nil {
+			t.Fatal(e)
+		}
+		var document struct {
+			Class string         `json:"class"`
+			Cases []map[string]any `json:"cases"`
+		}
+		if e = json.Unmarshal(raw, &document); e != nil {
+			t.Fatal(e)
+		}
+		classes[document.Class] = document.Cases
+	}
+	return classes
+}
+
+// TestDetectionPackHeldOutCases pins the pack against the recorded held-out
+// sets: every attack must be seen by a pack rule (adding to the anomaly score
+// so the operator's mode and threshold decide), and no benign look-alike may
+// be matched by a pack rule. The cases are never edited to satisfy this test.
+func TestDetectionPackHeldOutCases(t *testing.T) {
+	a, runtime := packRuntime(t)
+	var attacks, benign int
+	for class, cases := range heldOutCases(t) {
+		for _, testCase := range cases {
+			method, _ := testCase["method"].(string)
+			if method == "" {
+				method = "GET"
+			}
+			path, _ := testCase["path"].(string)
+			if path == "" {
+				path = "/"
+			}
+			var body *strings.Reader
+			if raw, ok := testCase["body"].(string); ok {
+				body = strings.NewReader(raw)
+			} else {
+				body = strings.NewReader("")
+			}
+			r := httptest.NewRequest(method, "http://heldout.test"+path, body)
+			r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
+			r.Header.Set("Accept", "text/html")
+			if contentType, ok := testCase["content_type"].(string); ok {
+				r.Header.Set("Content-Type", contentType)
+			} else if body.Len() > 0 {
+				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			}
+			result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+			var packIDs []int
+			for _, id := range result.RuleIDs {
+				if detectionPackBand(id) {
+					packIDs = append(packIDs, id)
+				}
+			}
+			kind, _ := testCase["kind"].(string)
+			id, _ := testCase["id"].(string)
+			if kind == "attack" {
+				attacks++
+				if len(packIDs) == 0 {
+					t.Errorf("%s %s: no pack rule matched the recorded attack", class, id)
+				}
+			} else {
+				benign++
+				if len(packIDs) != 0 {
+					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, packIDs)
+				}
+			}
+			r.Body.Close()
+		}
+	}
+	if attacks < 30 || benign < 20 {
+		t.Fatalf("held-out corpus too small: %d attacks, %d benigns", attacks, benign)
+	}
+}
+
+// TestDetectionPackBlocksThroughAnomalyScoring proves composition: a single
+// pack hit raises the inbound anomaly score to the threshold and the CRS
+// blocking evaluation (not the pack) decides, in the operator's mode.
+func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
+	a, runtime := packRuntime(t)
+	attack := httptest.NewRequest("GET", "http://heldout.test/search?q=%24regex%3A%5Eadmin", nil)
+	attack.Header.Set("User-Agent", "browser")
+	attack.Header.Set("Accept", "text/html")
+	if _, blocked, _ := a.inspectManaged(runtime, attack, netip.MustParseAddr("198.51.100.1"), true); !blocked {
+		t.Fatal("pack contribution did not reach the blocking evaluation")
+	}
+	// The same runtime in observe mode must report without blocking.
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	pack, _ := bundledDetectionPack(t)
+	observe, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}, pack)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if closer, ok := observe.WAF.(interface{ Close() error }); ok {
+		defer closer.Close()
+	}
+	result, blocked, _ := a.inspectManaged(observe, attack, netip.MustParseAddr("198.51.100.1"), true)
+	seen := false
+	for _, id := range result.RuleIDs {
+		seen = seen || detectionPackBand(id)
+	}
+	if !seen || blocked {
+		t.Fatalf("observe mode: pack rule seen=%v blocked=%v", seen, blocked)
+	}
+}
+
+// TestDetectionPackScopedExclusions pins that an operator can narrow a pack
+// rule exactly like a CRS rule, and that unknown ids (pack disabled, or not
+// in the compiled pack) stay rejected.
+func TestDetectionPackScopedExclusions(t *testing.T) {
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	pack, _ := bundledDetectionPack(t)
+	runtime, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600000}}, pack)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
+		defer closer.Close()
+	}
+	a := &App{managedSlots: make(chan struct{}, 64)}
+	attack := httptest.NewRequest("GET", "http://heldout.test/search?q=%24regex%3A%5Eadmin", nil)
+	attack.Header.Set("User-Agent", "browser")
+	result, blocked, _ := a.inspectManaged(runtime, attack, netip.MustParseAddr("198.51.100.1"), true)
+	for _, id := range result.RuleIDs {
+		if id == 600000 {
+			t.Fatalf("excluded pack rule still fired: %v", result.RuleIDs)
+		}
+	}
+	if blocked {
+		t.Fatalf("single-operator attack with the operator excluded still blocked: %v", result.RuleIDs)
+	}
+	// Without the pack enabled the id is unknown and must be rejected.
+	if _, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600000}}); e == nil {
+		t.Fatal("pack id accepted as a known exclusion without the pack compiled")
+	}
+	// Inside the pack band but not shipped in this pack.
+	if _, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600999}}, pack); e == nil {
+		t.Fatal("unshipped pack id accepted as a known exclusion")
+	}
+}
+
+// TestDetectionPackRuntimeKeyAndReportable pins the cache and reportability
+// wiring: the pack identity joins the runtime key, and pack rules are
+// reportable through the same map the security telemetry reads.
+func TestDetectionPackRuntimeKeyAndReportable(t *testing.T) {
+	if !detectionPackBand(600000) || detectionPackBand(610000) || detectionPackBand(599999) {
+		t.Fatal("detection pack band boundaries are wrong")
+	}
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
+	if key := managedRuntimeKey(options); !strings.Contains(key, "detection_pack") {
+		t.Fatalf("pack identity missing from runtime key: %q", key)
+	}
+	pack, _ := bundledDetectionPack(t)
+	runtime, e := compileManagedSignaturesWithPack(set, options, pack)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
+		defer closer.Close()
+	}
+	if !runtime.Reportable[600000] || !runtime.Reportable[600035] || runtime.Reportable[600999] || !runtime.Reportable[942100] {
+		t.Fatalf("reportable map does not cover the pack band: %v", runtime.Reportable)
+	}
+}

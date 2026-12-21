@@ -201,11 +201,12 @@ func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string)
 	var doc feedDocument
 	var manifest ruleManifest
 	var candidates []catalogueCandidate
+	var detections []detectionFile
 	var nextETag string
 	var unchanged bool
 	var fetchErr error
 	if site == 0 {
-		manifest, candidates, nextETag, unchanged, fetchErr = a.fetchCatalogue(ctx, rawURL, etag)
+		manifest, candidates, detections, nextETag, unchanged, fetchErr = a.fetchCatalogue(ctx, rawURL, etag)
 	} else {
 		doc, nextETag, unchanged, fetchErr = a.fetchFeed(ctx, rawURL, etag, site)
 	}
@@ -229,7 +230,7 @@ func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string)
 		return e
 	}
 	if !unchanged && site == 0 {
-		if e = commitCatalogue(ctx, tx, id, manifest, candidates, a.growthLimits()); e != nil {
+		if e = commitCatalogue(ctx, tx, id, manifest, candidates, detections, a.growthLimits()); e != nil {
 			return e
 		}
 	} else if !unchanged {

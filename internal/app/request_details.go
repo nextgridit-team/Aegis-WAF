@@ -133,6 +133,22 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 			if err != nil {
 				managedState = "unavailable"
 			} else {
+				// Feed-shipped detection pack rules (6000xx) are not part of
+				// the curated set; attribute them from the pack files.
+				packIDs := 0
+				for _, id := range event.Managed.RuleIDs {
+					if detectionPackBand(id) {
+						packIDs++
+					}
+				}
+				if packIDs > 0 {
+					pack, err := loadDetectionPack(r.Context(), tx)
+					if err == nil && len(pack.Files) > 0 {
+						if packEntries, err := detectionPackInventory(pack); err == nil {
+							entries = append(entries, packEntries...)
+						}
+					}
+				}
 				matched := map[int]bool{}
 				for _, id := range event.Managed.RuleIDs {
 					matched[id] = true

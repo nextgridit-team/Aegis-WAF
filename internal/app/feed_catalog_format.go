@@ -108,7 +108,7 @@ func parseRuleManifest(raw []byte, base *url.URL) (ruleManifest, error) {
 	}
 	if m.SchemaVersion == 3 {
 		pkg := m.Package
-		if len(raw) > 4096 || m.Rules != nil || pkg == nil || !fileDigest.MatchString(pkg.SHA256) || pkg.RuleCount < 0 || pkg.RuleCount > maxPackedCatalogueRules || pkg.SizeBytes < 22 || pkg.SizeBytes > maxCataloguePackageBytes {
+		if len(raw) > 4096 || m.Rules != nil || pkg == nil || pkg.Detections != nil || !fileDigest.MatchString(pkg.SHA256) || pkg.RuleCount < 0 || pkg.RuleCount > maxPackedCatalogueRules || pkg.SizeBytes < 22 || pkg.SizeBytes > maxCataloguePackageBytes {
 			return m, invalid("version 3 requires a small release descriptor and bounded ZIP package")
 		}
 		if _, e := resolveFeedFile(base, pkg.Path, ".zip"); e != nil {
@@ -116,8 +116,18 @@ func parseRuleManifest(raw []byte, base *url.URL) (ruleManifest, error) {
 		}
 		return m, nil
 	}
+	if m.SchemaVersion == 4 {
+		pkg := m.Package
+		if len(raw) > 4096 || m.Rules != nil || pkg == nil || pkg.Detections == nil || pkg.Detections.FileCount < 1 || pkg.Detections.FileCount > maxDetectionPackFiles || !fileDigest.MatchString(pkg.SHA256) || pkg.RuleCount < 0 || pkg.RuleCount > maxPackedCatalogueRules || pkg.SizeBytes < 22 || pkg.SizeBytes > maxCataloguePackageBytes {
+			return m, invalid("version 4 requires a small release descriptor, a bounded ZIP package and a detection pack")
+		}
+		if _, e := resolveFeedFile(base, pkg.Path, ".zip"); e != nil {
+			return m, e
+		}
+		return m, nil
+	}
 	if m.SchemaVersion != 2 || m.Package != nil || m.Signature != nil || m.Rules == nil || len(m.Rules) > 100 {
-		return m, invalid("use a version 3 release or a version 2 manifest with at most 100 entries")
+		return m, invalid("use a version 3 or 4 release or a version 2 manifest with at most 100 entries")
 	}
 	seen, paths := map[string]bool{}, map[string]bool{}
 	for _, entry := range m.Rules {
@@ -254,39 +264,40 @@ func (a *App) fetchFeedBytes(ctx context.Context, rawURL, etag string, limit int
 	}
 	return raw, tag, false, nil
 }
-func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleManifest, []catalogueCandidate, string, bool, error) {
+func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleManifest, []catalogueCandidate, []detectionFile, string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var m ruleManifest
 	raw, tag, unchanged, e := a.fetchFeedBytes(ctx, rawURL, etag, 1<<20)
 	if e != nil || unchanged {
-		return m, nil, tag, unchanged, e
+		return m, nil, nil, tag, unchanged, e
 	}
 	base, _ := url.Parse(rawURL)
 	m, e = parseRuleManifest(raw, base)
 	if e != nil {
-		return m, nil, "", false, e
+		return m, nil, nil, "", false, e
 	}
 	// The official channel is release-driven: every manifest it serves must
-	// be a signed schema-3 release. Accepting an older schema from the
-	// official URL would let an origin compromise skip signature enforcement
-	// (which lives in the schema-3 branch below) by serving schema 2.
-	if rawURL == communityFeedURL && m.SchemaVersion != 3 {
-		return m, nil, "", false, fmt.Errorf("official catalogue must be a signed schema-3 release manifest (got schema %d)", m.SchemaVersion)
+	// be a signed schema-3 or schema-4 release. Accepting an older schema from
+	// the official URL would let an origin compromise skip signature
+	// enforcement (which lives in the package branch below) by serving
+	// schema 2.
+	if rawURL == communityFeedURL && m.SchemaVersion != 3 && m.SchemaVersion != 4 {
+		return m, nil, nil, "", false, fmt.Errorf("official catalogue must be a signed schema-3 or schema-4 release manifest (got schema %d)", m.SchemaVersion)
 	}
-	if m.SchemaVersion == 3 {
+	if m.SchemaVersion == 3 || m.SchemaVersion == 4 {
 		target, _ := resolveFeedFile(base, m.Package.Path, ".zip")
 		raw, _, _, e = a.fetchFeedBytes(ctx, target, "", maxCataloguePackageBytes)
 		if e != nil {
-			return m, nil, "", false, e
+			return m, nil, nil, "", false, e
 		}
 		// Official releases must verify against the pinned release workflow;
 		// custom sources without a signature stay usable but explicitly untrusted.
 		if e := verifyReleaseSignature(raw, m.Signature, rawURL == communityFeedURL); e != nil {
-			return m, nil, "", false, e
+			return m, nil, nil, "", false, e
 		}
-		items, e := parseCataloguePackage(ctx, m, raw)
-		return m, items, tag, false, e
+		items, detections, e := parseCataloguePackage(ctx, m, raw)
+		return m, items, detections, tag, false, e
 	}
 	result := []catalogueCandidate{}
 	var total int
@@ -294,17 +305,17 @@ func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleMani
 		target, _ := resolveRuleFile(base, entry.Path)
 		raw, _, _, e = a.fetchFeedBytes(ctx, target, "", 64<<10)
 		if e != nil {
-			return m, nil, "", false, e
+			return m, nil, nil, "", false, e
 		}
 		total += len(raw)
 		if total > 8<<20 {
-			return m, nil, "", false, errors.New("catalogue download exceeds 8 MiB")
+			return m, nil, nil, "", false, errors.New("catalogue download exceeds 8 MiB")
 		}
 		file, e := parseCatalogueRule(raw, entry)
 		if e != nil {
-			return m, nil, "", false, e
+			return m, nil, nil, "", false, e
 		}
 		result = append(result, catalogueCandidate{File: file, Digest: entry.SHA256})
 	}
-	return m, result, tag, false, nil
+	return m, result, nil, tag, false, nil
 }
