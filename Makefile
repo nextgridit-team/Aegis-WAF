@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal fmt
+.PHONY: build dashboard test integration container-test browser-test rehearsal fmt lint
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -21,3 +21,7 @@ rehearsal:
 fmt:
 	gofmt -w cmd internal
 	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../docs/*.md ../README.md
+lint:
+	@base="$$(git merge-base HEAD origin/main)"; \
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev="$$base" ./...; \
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

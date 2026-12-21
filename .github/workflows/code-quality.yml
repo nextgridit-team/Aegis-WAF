@@ -1,0 +1,51 @@
+name: Code quality
+# The written engineering standard (docs/engineering-standards.md), mechanically
+# enforced: golangci-lint v2 with the strict profile in .golangci.yml, ratcheted
+# to new and changed lines (--new-from-rev at the PR base) so the legacy backlog
+# in issue #202 does not block unrelated work, plus govulncheck on every PR and
+# weekly on main. `make lint` runs the same pinned commands locally.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lint:
+    name: Lint new and changed lines
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: golangci-lint (strict profile, ratcheted to the PR base)
+        run: |
+          base="$(git merge-base HEAD origin/main)"
+          echo "Linting new and changed lines since $base"
+          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run \
+            --new-from-rev="$base" ./...
+  govulncheck:
+    name: Reachable vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: govulncheck ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
