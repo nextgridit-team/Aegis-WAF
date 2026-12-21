@@ -727,6 +727,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.RuleIDs) > 0 {
 			signals = append(signals, "managed_signature")
 		}
+		if managedResult.RequestBodyError != "" {
+			signals = append(signals, "request_body_parse_error")
+		}
 		if managedResult.Inspection != "" && managedResult.Inspection != "complete" && managedResult.Inspection != "headers" {
 			signals = append(signals, "signature_inspection_incomplete")
 		}
