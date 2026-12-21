@@ -471,6 +471,7 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		out.ApplicationPresets = append(out.ApplicationPresets, options.ApplicationPresets...)
 		out.Exclusions = append(out.Exclusions, options.Exclusions...)
 		out.ScopedExclusions = append(out.ScopedExclusions, options.ScopedExclusions...)
+		out.RichTextFields = append(out.RichTextFields, options.RichTextFields...)
 		if options.StreamWindowBytes != 0 && (out.StreamWindowBytes == 0 || options.StreamWindowBytes < out.StreamWindowBytes) {
 			out.StreamWindowBytes = options.StreamWindowBytes
 		}
