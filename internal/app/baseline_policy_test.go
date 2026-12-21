@@ -171,3 +171,99 @@ func TestBaselineDetectionPackUpgradeIsOneTime(t *testing.T) {
 		t.Fatal("upgrade re-enabled an explicitly disabled detection pack", e)
 	}
 }
+
+// The operator's off must survive the real save path and every later boot:
+// both the editor's omit-when-unchecked shape and an explicit false from API
+// clients must leave detection_pack present-and-false in the stored spec, so
+// the one-time baseline upgrade never re-enables the pack (no phantom
+// revision, no 'system' audit row).
+func TestBaselineDetectionPackOffSurvivesRealSave(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	ctx := context.Background()
+	server := httptest.NewServer(a.Management())
+	defer server.Close()
+	jar, _ := cookiejar.New(nil)
+	api := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
+	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "detection pack save password 123", "secret": cfg.BootstrapSecret}, 201)
+	var login map[string]string
+	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "detection pack save password 123"}, 200), &login)
+	api.csrf = login["csrf"]
+	var id int64
+	var raw []byte
+	if e := a.db.QueryRow(ctx, "SELECT p.id,p.spec FROM policies p JOIN built_in_policies b ON b.policy_id=p.id WHERE b.key='baseline-protection'").Scan(&id, &raw); e != nil {
+		t.Fatal(e)
+	}
+	// editorInput converts the stored spec into the write shape the web editor
+	// sends: the read view's expanded community and group rule arrays collapse
+	// to rule_ids lists.
+	editorInput := func() map[string]any {
+		var spec map[string]any
+		if e := json.Unmarshal(raw, &spec); e != nil {
+			t.Fatal(e)
+		}
+		if community, ok := spec["community_mitigations"].(map[string]any); ok {
+			ids := []int64{}
+			if rules, ok := community["rules"].([]any); ok {
+				for _, rule := range rules {
+					if entry, ok := rule.(map[string]any); ok {
+						ids = append(ids, int64(entry["rule_id"].(float64)))
+					}
+				}
+			}
+			community["rule_ids"] = ids
+			delete(community, "rules")
+		}
+		if groups, ok := spec["groups"].([]any); ok {
+			for _, group := range groups {
+				entry, ok := group.(map[string]any)
+				if !ok {
+					continue
+				}
+				ids := []int64{}
+				if rules, ok := entry["rules"].([]any); ok {
+					for _, rule := range rules {
+						if r, ok := rule.(map[string]any); ok {
+							ids = append(ids, int64(r["rule_id"].(float64)))
+						}
+					}
+				}
+				entry["rule_ids"] = ids
+				delete(entry, "rules")
+			}
+		}
+		return spec
+	}
+	for _, variant := range []string{"editor omit", "explicit false"} {
+		var revision int64
+		if e := a.db.QueryRow(ctx, "SELECT revision FROM policies WHERE id=$1", id).Scan(&revision); e != nil {
+			t.Fatal(e)
+		}
+		spec := editorInput()
+		managed := spec["managed_signatures"].(map[string]any)
+		delete(managed, "detection_pack")
+		if variant == "explicit false" {
+			managed["detection_pack"] = false
+		}
+		api.call("PUT", fmt.Sprintf("/api/policies/%d", id), map[string]any{"revision": revision, "spec": spec, "applications": []map[string]any{}}, 200)
+		if e := a.initialize(ctx); e != nil {
+			t.Fatal(e)
+		}
+		var present bool
+		var enabled bool
+		if e := a.db.QueryRow(ctx, "SELECT p.spec->'managed_signatures' ? 'detection_pack',(p.spec->'managed_signatures'->>'detection_pack')::boolean FROM policies p JOIN built_in_policies b ON b.policy_id=p.id WHERE b.key='baseline-protection'").Scan(&present, &enabled); e != nil || !present || enabled {
+			t.Fatalf("%s: detection pack not durably off after restart (present=%v enabled=%v err=%v)", variant, present, enabled, e)
+		}
+		var after int64
+		if e := a.db.QueryRow(ctx, "SELECT revision FROM policies WHERE id=$1", id).Scan(&after); e != nil {
+			t.Fatal(e)
+		}
+		if after != revision+1 {
+			t.Fatalf("%s: restart produced a phantom revision (%d after a save from %d)", variant, after, revision)
+		}
+		var upgrades int
+		if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='policy.baseline_detection_pack_enabled'").Scan(&upgrades); e != nil || upgrades != 0 {
+			t.Fatalf("%s: restart re-enabled the pack through the upgrade path (rows=%d err=%v)", variant, upgrades, e)
+		}
+	}
+}

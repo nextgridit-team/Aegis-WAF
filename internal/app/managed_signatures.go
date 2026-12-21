@@ -35,7 +35,7 @@ type managedSignatureOptions struct {
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
-	DetectionPack           bool                 `json:"detection_pack,omitempty"`
+	DetectionPack           bool                 `json:"detection_pack"`
 	Paranoia                int                  `json:"paranoia_level"`
 	Threshold               int                  `json:"inbound_threshold"`
 	BodyLimit               int                  `json:"body_limit_bytes"`
