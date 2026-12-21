@@ -23,8 +23,8 @@ MCP interface? This harness runs the trial without any AI model:
           request explained) and print pass/fail per step as JSON, with
           mcp_calls reporting the MCP tool calls dispatched for the trial's
           single agent key.
-  down    Remove the stack, volumes and state directory, including after a
-          failed up.
+  down    Remove the stack, volumes, the image the harness built and the
+          state directory, including after a failed up.
 
 Everything is local: example.com fixtures, documentation IP ranges, no live
 targets, no real data. The synthetic sample app only echoes input; it is
@@ -334,16 +334,46 @@ def load_state(state_dir):
     return json.loads(state_file.read_text())
 
 
+def prepare_state_dir(argument):
+    """Resolve --state-dir and create it (with parents) when missing.
+
+    The directory holds only harness state, so a fresh path is created and
+    hardened to 0700; a path that cannot be created or hardened is a usage
+    error rather than a traceback mid-startup.
+    """
+    state_dir = Path(argument).resolve()
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        state_dir.chmod(0o700)
+    except OSError as error:
+        raise SystemExit(f"--state-dir: cannot create or use {state_dir}: {error}")
+    return state_dir
+
+
+def removable_image(state):
+    """The image `down` should remove: one the harness built.
+
+    An operator-supplied AEGIS_TRIAL_IMAGE is not ours to delete. State files
+    written before the built_image flag keep the harness's own naming prefix
+    as the signal.
+    """
+    image = state.get("image", "")
+    if not state.get("built_image", image.startswith("aegis-operator-trial:")):
+        return None
+    return image or None
+
+
 def cmd_up(args):
     token = secrets.token_hex(4)
     project = f"aegis-operator-trial-{token}"
-    state_dir = Path(args.state_dir or tempfile.mkdtemp(prefix="aegis-operator-trial-")).resolve()
-    state_dir.chmod(0o700)
+    state_dir = prepare_state_dir(args.state_dir or tempfile.mkdtemp(prefix="aegis-operator-trial-"))
+    image = os.environ.get("AEGIS_TRIAL_IMAGE") or f"aegis-operator-trial:{token}"
+    built = False
     try:
-        image = os.environ.get("AEGIS_TRIAL_IMAGE") or f"aegis-operator-trial:{token}"
         if not os.environ.get("AEGIS_TRIAL_IMAGE"):
             print(f"building {image} from the checkout …", flush=True)
             run("docker", "build", "-t", image, str(ROOT))
+            built = True
         (state_dir / "scripts").mkdir()
         shutil.copyfile(ROOT / "scripts/bootstrap-secrets.py", state_dir / "scripts/bootstrap-secrets.py")
         run(sys.executable, str(state_dir / "scripts/bootstrap-secrets.py"))
@@ -374,9 +404,9 @@ def cmd_up(args):
         }
         overlay = state_dir / "compose.json"
         overlay.write_text(json.dumps(override))
-        publish = {}
+        # Published ports are forced onto random loopback addresses so the
+        # stack never binds a host port chosen by the environment or operator.
         for name in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH"):
-            publish[name] = os.environ.get(name)
             os.environ[name] = "127.0.0.1:0"
         compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
 
@@ -410,7 +440,7 @@ def cmd_up(args):
         agent_key = admin.request("POST", "/api/agent-keys", {"name": "Operator trial agent", "scopes": SCOPES,
             "allowed_addresses": {"object_ids": [source["id"]], "group_ids": []}, "expires_in_days": 1}, 201)
         state = {
-            "project": project, "state_dir": str(state_dir), "image": image,
+            "project": project, "state_dir": str(state_dir), "image": image, "built_image": built,
             "admin_base": f"http://127.0.0.1:{port('app', 9090)}",
             "mcp_url": f"https://127.0.0.1:{mcp_port}/mcp",
             "mcp_key": agent_key["api_key"], "agent_key_id": agent_key["id"],
@@ -431,7 +461,7 @@ def cmd_up(args):
         print("--- end of task ---")
         print(f"harness state (for solve/verify/down): {state_dir}")
     except BaseException:
-        teardown(project, state_dir)
+        teardown(project, state_dir, image if built else None)
         raise
 
 
@@ -651,15 +681,19 @@ def cmd_verify(args):
         raise SystemExit(1)
 
 
-def teardown(project, state_dir):
+def teardown(project, state_dir, image=None):
     run("docker", "compose", "-p", project, "down", "--volumes", "--remove-orphans", "--timeout", "25", check=False)
+    if image:
+        result = run("docker", "image", "rm", image, check=False)
+        if result.returncode:
+            print(f"note: image {image} was not removed: {result.stderr.strip()}")
     if state_dir and Path(state_dir).exists():
         shutil.rmtree(state_dir, ignore_errors=True)
 
 
 def cmd_down(args):
     state = load_state(args.state_dir)
-    teardown(state["project"], state["state_dir"])
+    teardown(state["project"], state["state_dir"], removable_image(state))
     print(f"trial {state['project']} removed")
 
 
