@@ -110,7 +110,10 @@ func TestCommunityTechnologyScoping(t *testing.T) {
 	}
 	for rows.Next() {
 		var id int64
-		rows.Scan(&id)
+		if e := rows.Scan(&id); e != nil {
+			rows.Close()
+			t.Fatal(e)
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
@@ -127,7 +130,7 @@ func TestCommunityTechnologyScoping(t *testing.T) {
 				key, value string
 				want       int
 			}{{"Content-Encoding", "br", node}, {"Content-Type", "multipart/form-data; boundary=test", php}} {
-				r := httptest.NewRequest("GET", "http://bot.test/", nil)
+				r := httptest.NewRequestWithContext(ctx, "GET", "http://bot.test/", nil)
 				r.Header.Set("User-Agent", "browser")
 				r.Header.Set(test.key, test.value)
 				w := httptest.NewRecorder()
@@ -160,8 +163,10 @@ func TestBaselineMultipartAllowed(t *testing.T) {
 	if e := a.db.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key='baseline-protection'").Scan(&baseline); e != nil {
 		t.Fatal(e)
 	}
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "ok")
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "ok"); e != nil {
+			t.Errorf("fixture write failed: %v", e)
+		}
 	}))
 	t.Cleanup(up.Close)
 	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Baseline uploads", "hostnames": []string{"uploads.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "initial_policy_id": baseline}, 200))
@@ -175,7 +180,7 @@ func TestBaselineMultipartAllowed(t *testing.T) {
 		if e := replica.refresh(ctx); e != nil {
 			t.Fatal(e)
 		}
-		r := httptest.NewRequest("POST", "http://uploads.test/upload", strings.NewReader(body.String()))
+		r := httptest.NewRequestWithContext(ctx, "POST", "http://uploads.test/upload", strings.NewReader(body.String()))
 		r.Header.Set("Content-Type", "multipart/form-data; boundary=aegisBoundary")
 		r.Header.Set("User-Agent", "browser")
 		w := httptest.NewRecorder()
@@ -199,7 +204,10 @@ func TestCommunityFollowDeselection(t *testing.T) {
 	}
 	for rows.Next() {
 		var id int64
-		rows.Scan(&id)
+		if e := rows.Scan(&id); e != nil {
+			rows.Close()
+			t.Fatal(e)
+		}
 		ids = append(ids, id)
 	}
 	rows.Close()
@@ -253,7 +261,11 @@ func TestCommunityFollowDeselection(t *testing.T) {
 	}
 	// Serve a signed next release of the same bundle, the way the release
 	// workflow publishes one: same archive, revision moved forward.
-	descriptor["revision"] = descriptor["revision"].(float64) + 1
+	revision, ok := descriptor["revision"].(float64)
+	if !ok {
+		t.Fatal("release descriptor revision must be a number")
+	}
+	descriptor["revision"] = revision + 1
 	descriptor["signature"] = authority.sign(t, archive, testOfficialSignerURI, time.Now())
 	descriptorRaw, e := json.Marshal(descriptor)
 	if e != nil {
@@ -270,7 +282,8 @@ func TestCommunityFollowDeselection(t *testing.T) {
 	if e = json.Unmarshal(api.call("POST", fmt.Sprintf("/api/rule-feeds/%d/sync", feedID), map[string]any{}, 200), &synced); e != nil {
 		t.Fatal(e)
 	}
-	if value, _ := synced["rules_deselected"].(float64); value != 1 {
+	value, ok := synced["rules_deselected"].(float64)
+	if !ok || value != 1 {
 		t.Fatal("sync summary must report the standing deselection", synced)
 	}
 	selected, _ = scopingCommunity(t, api, id)

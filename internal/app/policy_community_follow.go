@@ -172,6 +172,12 @@ type feedSyncSummary struct {
 	RulesDeselected int `json:"rules_deselected"`
 }
 
+// followedPolicy is one enabled follower policy loaded for a catalogue sync.
+type followedPolicy struct {
+	id   int64
+	spec policySpec
+}
+
 // Called inside the catalogue transaction under the configuration lock. One bad
 // policy aborts the entire release, preserving the previous catalogue and every
 // published policy. A 304 still reconciles followers after an application upgrade.
@@ -191,33 +197,46 @@ func (a *App) followCommunityPolicies(ctx context.Context, tx pgx.Tx, sourceID i
 	if feedID == 0 || feedID != sourceID {
 		return summary, nil
 	}
-	rows, e := tx.Query(ctx, "SELECT id,spec FROM policies WHERE spec->'community_mitigations'->>'update_mode'='follow' AND spec->'community_mitigations'->>'enabled'='true' ORDER BY id FOR UPDATE")
+	policies, e := loadFollowedPolicies(ctx, tx)
 	if e != nil {
 		return summary, e
 	}
-	type saved struct {
-		id   int64
-		spec policySpec
+	return applyFollowedPolicies(ctx, tx, policies, feedID, current)
+}
+
+// loadFollowedPolicies reads every enabled follower policy, locked FOR UPDATE
+// so the sync publishes against a stable set.
+func loadFollowedPolicies(ctx context.Context, tx pgx.Tx) ([]followedPolicy, error) {
+	rows, e := tx.Query(ctx, "SELECT id,spec FROM policies WHERE spec->'community_mitigations'->>'update_mode'='follow' AND spec->'community_mitigations'->>'enabled'='true' ORDER BY id FOR UPDATE")
+	if e != nil {
+		return nil, e
 	}
-	policies := []saved{}
+	policies := []followedPolicy{}
 	for rows.Next() {
-		var p saved
+		var p followedPolicy
 		var raw []byte
 		if e = rows.Scan(&p.id, &raw); e != nil {
 			rows.Close()
-			return summary, e
+			return nil, e
 		}
 		if e = json.Unmarshal(raw, &p.spec); e != nil {
 			rows.Close()
-			return summary, e
+			return nil, e
 		}
 		policies = append(policies, p)
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return summary, e
+		return nil, e
 	}
+	return policies, nil
+}
+
+// applyFollowedPolicies re-selects the official set into each follower,
+// preserving operator deselections, and publishes every policy that changed.
+func applyFollowedPolicies(ctx context.Context, tx pgx.Tx, policies []followedPolicy, feedID int64, current []policyRule) (feedSyncSummary, error) {
+	summary := feedSyncSummary{}
 	for _, p := range policies {
 		summary.RulesDeselected += len(p.spec.Community.Deselected)
 		before, _ := json.Marshal(p.spec)
@@ -226,7 +245,7 @@ func (a *App) followCommunityPolicies(ctx context.Context, tx pgx.Tx, sourceID i
 		if bytes.Equal(before, after) {
 			continue
 		}
-		if e = publishCommunityPolicy(ctx, tx, p.id, p.spec, "policy.feed_updated"); e != nil {
+		if e := publishCommunityPolicy(ctx, tx, p.id, p.spec, "policy.feed_updated"); e != nil {
 			return summary, e
 		}
 		summary.PoliciesUpdated++
