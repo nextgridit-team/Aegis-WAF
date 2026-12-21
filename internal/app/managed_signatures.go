@@ -32,6 +32,7 @@ type managedSignatureOptions struct {
 	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
 	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
+	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	SetID                   string               `json:"set_id"`
@@ -67,10 +68,16 @@ type managedSignatureRuntime struct {
 	WAF       coraza.WAF
 	StreamWAF coraza.WAF
 	DecodeWAF coraza.WAF
-	// ProseConfirm: CRS 949110 runs as pass and Aegis applies the inbound
-	// threshold without unconfirmed prose SQLi/XSS weight (issue #148).
-	ProseConfirm bool
-	Reportable   map[int]bool
+	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
+	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
+	// issue #148) or GraphQL grammar weight (GraphQLConfirm, issue #166).
+	AegisThreshold bool
+	ProseConfirm   bool
+	GraphQLConfirm bool
+	// LiteralWAF inspects GraphQL string literals: the decode engine's
+	// detectors, compiled even when decode inspection itself is off.
+	LiteralWAF coraza.WAF
+	Reportable map[int]bool
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -94,6 +101,12 @@ type managedSignatureResult struct {
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
 	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// GraphQLFields names the arguments confirmed as valid GraphQL documents
+	// and GraphQLWaived the regex rules whose weight on them was not counted;
+	// their string literals were inspected separately (Decoded, chain
+	// graphql_string).
+	GraphQLFields []string `json:"graphql_fields,omitempty"`
+	GraphQLWaived []int    `json:"graphql_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -164,6 +177,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
 		return o, invalid("prose confirmation must be on or off")
+	}
+	if o.GraphQLConfirmation == "" {
+		o.GraphQLConfirmation = "on"
+	}
+	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
+		return o, invalid("GraphQL confirmation must be on or off")
 	}
 	if o.Paranoia == 0 {
 		o.Paranoia = 1
@@ -437,8 +456,8 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
-	proseConfirm := options.ProseConfirmation == "on" && known[proseBlockingRule]
-	if proseConfirm {
+	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on") && known[proseBlockingRule]
+	if aegisThreshold {
 		// CRS still computes and logs the anomaly score; the threshold is
 		// applied in inspectManaged (prose_confirmation.go).
 		configuration = configuration.WithDirectives(fmt.Sprintf(`SecRuleUpdateActionById %d "pass"`, proseBlockingRule))
@@ -469,8 +488,10 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
-	var decodeWAF coraza.WAF
-	if options.DecodeInspection == "on" {
+	// The decode engine also inspects GraphQL string literals.
+	var decodeWAF, literalWAF coraza.WAF
+	graphqlConfirm := options.GraphQLConfirmation == "on" && aegisThreshold
+	if options.DecodeInspection == "on" || graphqlConfirm {
 		removed := ""
 		if len(options.Exclusions) > 0 {
 			ids := []string{}
@@ -479,9 +500,12 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 			}
 			removed = "SecRuleRemoveById " + strings.Join(ids, " ")
 		}
-		decodeWAF, e = compileDecodeWAF(decodeConfiguration, removed)
+		literalWAF, e = compileDecodeWAF(decodeConfiguration, removed)
 		if e != nil {
 			return nil, invalid("decode inspection configuration could not compile")
+		}
+		if options.DecodeInspection == "on" {
+			decodeWAF = literalWAF
 		}
 	}
 	var streamWAF coraza.WAF
@@ -502,7 +526,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 			return nil, invalid("streaming signature configuration could not compile")
 		}
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, ProseConfirm: proseConfirm, Reportable: reportable}, nil
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)
