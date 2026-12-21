@@ -45,6 +45,7 @@ type managedSignatureOptions struct {
 	ResponseBodyLimitAction string               `json:"response_body_limit_action"`
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
+	DecodeInspection        string               `json:"decode_inspection,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -61,6 +62,7 @@ type managedSignatureRuntime struct {
 	Set        signatureSet
 	WAF        coraza.WAF
 	StreamWAF  coraza.WAF
+	DecodeWAF  coraza.WAF
 	Reportable map[int]bool
 }
 type managedSignatureResult struct {
@@ -75,6 +77,9 @@ type managedSignatureResult struct {
 	RequestBodyError   string `json:"request_body_error,omitempty"`
 	ResponseInspection string `json:"response_inspection,omitempty"`
 	ResponseMode       string `json:"response_mode,omitempty"`
+	// Decoded names the request values whose Base64-decoded form matched
+	// (field, transformation chain, rule ids); never the decoded text.
+	Decoded []decodedField `json:"decoded,omitempty"`
 }
 
 var signatureIDPattern = regexp.MustCompile(`\bid\s*:\s*([0-9]+)`)
@@ -160,6 +165,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.ArgumentLimit == 0 {
 		o.ArgumentLimit = 1000
+	}
+	if o.DecodeInspection == "" {
+		o.DecodeInspection = "on"
+	}
+	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
+		return o, invalid("decode inspection must be on or off")
 	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")
@@ -405,6 +416,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	if options.DetectionPack && len(pack.Files) > 0 {
 		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
 	}
+	decodeConfiguration := configuration
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
@@ -435,6 +447,21 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
+	var decodeWAF coraza.WAF
+	if options.DecodeInspection == "on" {
+		removed := ""
+		if len(options.Exclusions) > 0 {
+			ids := []string{}
+			for _, id := range options.Exclusions {
+				ids = append(ids, strconv.Itoa(id))
+			}
+			removed = "SecRuleRemoveById " + strings.Join(ids, " ")
+		}
+		decodeWAF, e = compileDecodeWAF(decodeConfiguration, removed)
+		if e != nil {
+			return nil, invalid("decode inspection configuration could not compile")
+		}
+	}
 	var streamWAF coraza.WAF
 	if options.ResponseMode != "off" {
 		if options.ResponseMode == "observe" {
@@ -453,7 +480,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 			return nil, invalid("streaming signature configuration could not compile")
 		}
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, Reportable: reportable}, nil
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, Reportable: reportable}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)

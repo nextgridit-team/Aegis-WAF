@@ -11,6 +11,10 @@ paranoia level 1, Block mode):
   2. Legitimate traffic: the synthetic corpus in tests/efficacy/legit/
      (REST/JSON, GraphQL, multipart uploads, rich-text/HTML form posts,
      non-ASCII, large bodies, webhook payloads).
+  3. Held-out sets: tests/efficacy/heldout/<cause>/cases.json, self-authored
+     attack variants (expect "block") and benign look-alikes (expect
+     "allow") per root cause. They are recorded before a fix and never tuned
+     against afterwards; --heldout-only runs just this phase.
 
 Writes a JSON summary (true-positive rate, false-positive rate, per-category
 breakdown, commit, policy, paranoia level, every miss/FP with request ids and
@@ -22,11 +26,13 @@ Usage: python3 tests/efficacy.py [--image TAG] [--no-build] [--out DIR]
 import argparse
 import base64
 import contextlib
+import hashlib
 import http.client
 import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -34,10 +40,12 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests/efficacy/legit/corpus.json"
+HELDOUT = ROOT / "tests/efficacy/heldout"
 ECHO = ROOT / "tests/efficacy/upstream-echo.cjs"
 GOTESTWAF_IMAGE = "wallarm/gotestwaf:0.5.8"
 SITE_HOST = "example.com"
@@ -49,6 +57,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
 parser.add_argument("--no-build", action="store_true", help="skip building the image, require --image to exist")
 parser.add_argument("--out", default=".", help="directory for efficacy-report.json / .md (default: current directory)")
+parser.add_argument("--heldout-only", action="store_true",
+                    help="skip GoTestWAF and the legit corpus; run only tests/efficacy/heldout/ and write heldout-report.json")
 args = parser.parse_args()
 IMAGE = args.image
 PROJECT = "aegis-efficacy-" + secrets.token_hex(4)
@@ -129,6 +139,45 @@ def corpus_headers(entry):
     if "multipart" in entry:
         headers.setdefault("Content-Type", f"multipart/form-data; boundary={corpus['multipart_boundary']}")
     return headers
+
+
+# The closing "}}" is the last of a run of braces, so TEXT may end in "}" (JSON).
+HELDOUT_TEMPLATE = re.compile(r"\{\{([a-z0-9,]+):(.*?)\}\}(?!\})", re.S)
+HELDOUT_ENCODERS = {
+    "b64": lambda s: base64.b64encode(s.encode("utf-8")).decode(),
+    "b64raw": lambda s: base64.b64encode(s.encode("utf-8")).decode().rstrip("="),
+    "b64url": lambda s: base64.urlsafe_b64encode(s.encode("utf-8")).decode().rstrip("="),
+    "url": lambda s: urllib.parse.quote(s, safe=""),
+}
+
+
+def heldout_expand(value):
+    """Expand {{enc1,enc2:TEXT}} templates (encoders applied left to right) so
+    held-out cases keep their plaintext payload readable in the case file."""
+    if isinstance(value, str):
+        def apply(match):
+            text = match.group(2)
+            for name in match.group(1).split(","):
+                text = HELDOUT_ENCODERS[name](text)
+            return text
+        return HELDOUT_TEMPLATE.sub(apply, value)
+    if isinstance(value, list):
+        return [heldout_expand(item) for item in value]
+    if isinstance(value, dict):
+        return {key: heldout_expand(item) for key, item in value.items()}
+    return value
+
+
+def heldout_sets():
+    sets = {}
+    for path in sorted(HELDOUT.glob("*/cases.json")):
+        data = json.loads(path.read_text())
+        for case in data["cases"]:
+            assert case["expect"] in ("block", "allow"), f"{path}: {case['id']} expect must be block or allow"
+        sets[path.parent.name] = {"path": str(path.relative_to(ROOT)),
+                                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                                  "cases": data["cases"]}
+    return sets
 
 
 corpus = json.loads(CORPUS.read_text())
@@ -231,6 +280,68 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         return [json.loads(line) for line in output.stdout.splitlines()
                 if line.strip().startswith("{")]
 
+    def run_heldout():
+        sets = heldout_sets()
+        sent = []
+        for name, held in sets.items():
+            for case in held["cases"]:
+                case = heldout_expand(case)
+                body = corpus_request_body(case)
+                headers = corpus_headers(case)
+                headers.setdefault("User-Agent", "Aegis-efficacy-heldout/1.0")
+                headers.update({"Host": SITE_HOST, "X-Efficacy-Id": f"heldout-{name}-{case['id']}"})
+                if body is not None:
+                    headers.setdefault("Content-Type", "application/octet-stream")
+                status, request_id = public_request(case["method"], case["path"], body=body, headers=headers)
+                assert request_id, f"held-out {name}/{case['id']}: response carried no X-Request-ID"
+                sent.append({"set": name, "id": case["id"], "expect": case["expect"], "status": status,
+                             "aegis_request_id": request_id, "note": case.get("note", "")})
+
+        def collect():
+            events = {e["request_id"]: e for e in docker_log_events("app") if "request_id" in e}
+            missing = [s["id"] for s in sent if s["aegis_request_id"] not in events]
+            assert not missing, f"{len(missing)} held-out requests missing from Aegis logs"
+            return events
+        events = eventually(collect, seconds=60) if sent else {}
+        summary = {}
+        for name, held in sets.items():
+            rows = [s for s in sent if s["set"] == name]
+            for row in rows:
+                event = events.get(row["aegis_request_id"], {})
+                row["blocked"] = row["status"] in (400, 403, 413)
+                row["matched_rule_ids"] = event.get("rule_triggered") or []
+            attack = [r for r in rows if r["expect"] == "block"]
+            benign = [r for r in rows if r["expect"] == "allow"]
+            summary[name] = {
+                "path": held["path"], "sha256": held["sha256"],
+                "attack": {"total": len(attack), "blocked": sum(r["blocked"] for r in attack)},
+                "benign": {"total": len(benign), "blocked": sum(r["blocked"] for r in benign)},
+                "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"]],
+                "false_positives": [{k: r[k] for k in ("id", "status", "matched_rule_ids", "note")}
+                                    for r in benign if r["blocked"]],
+            }
+            print(f"PASS: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
+                  f"{len(attack)}, benign blocked {summary[name]['benign']['blocked']}/{len(benign)}", flush=True)
+        return summary
+
+    def heldout_markdown(summary):
+        lines = ["## Held-out sets", "",
+                 "Self-authored per-cause sets in `tests/efficacy/heldout/`, recorded before a fix and not tuned against.", "",
+                 "| set | attacks blocked | benign blocked |", "| --- | ---: | ---: |"]
+        for name, s in summary.items():
+            lines.append(f"| {name} | {s['attack']['blocked']}/{s['attack']['total']} | "
+                         f"{s['benign']['blocked']}/{s['benign']['total']} |")
+        lines.append("")
+        for name, s in summary.items():
+            if s["misses"]:
+                lines.append(f"- `{name}` missed attacks: " + ", ".join(m["id"] for m in s["misses"]))
+            for fp in s["false_positives"]:
+                lines.append(f"- `{name}` false positive `{fp['id']}`: " + (", ".join(fp["matched_rule_ids"]) or "(no rule recorded)"))
+        return lines + [""]
+
+    class HeldoutDone(Exception):
+        pass
+
     try:
         dc("config", "--quiet")
         dc("up", "--no-build", "--wait", "--wait-timeout", "120", "db", "upstream", "app")
@@ -273,6 +384,19 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: baseline policy applied (name={spec['name']}, mode={managed.get('mode')}, "
               f"paranoia_level={paranoia}, inbound_threshold={managed.get('inbound_threshold')}); "
               "attack canary blocked", flush=True)
+        if args.heldout_only:
+            heldout = run_heldout()
+            out_dir = Path(args.out)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "heldout-report.json").write_text(json.dumps(
+                {"schema_version": 1, "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                 "aegis": {"commit": aegis_commit, "dirty_tree": aegis_dirty, "image": IMAGE},
+                 "heldout": heldout}, indent=2) + "\n")
+            (out_dir / "heldout-report.md").write_text("\n".join(
+                ["# Aegis-WAF held-out report", "", f"Aegis commit `{aegis_commit}` (image `{IMAGE}`).", ""]
+                + heldout_markdown(heldout)) + "\n")
+            print(f"PASS: reports written to {out_dir.resolve()}/heldout-report.json and heldout-report.md", flush=True)
+            raise HeldoutDone()
 
         dc("run", "--rm", "gotestwaf")
         gtw_path = reports_dir / "gotestwaf.json"
@@ -342,50 +466,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: legit corpus — {len(results)} requests: allowed {len(allowed)}, blocked {len(blocked_legit)}; "
               f"every allowed request reached the upstream", flush=True)
 
-        # Held-out replay: technique attacks plus benign look-alikes that were
-        # recorded before any detection change (tests/efficacy/heldout/README.md).
-        # Reported, never asserted — a measurement lane, not a gate.
-        heldout_results = []
-        heldout_summary = {}
-        ho_attacks, ho_benign = [], []
-        heldout_paths = sorted((ROOT / "tests" / "efficacy" / "heldout").glob("*/cases.json"))
-        for cases_path in heldout_paths:
-            heldout = json.loads(cases_path.read_text())
-            for case in heldout["cases"]:
-                headers = {"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-heldout/1.0",
-                           "X-Efficacy-Id": case["id"]}
-                body = case.get("body")
-                if body is not None:
-                    headers["Content-Type"] = (case.get("content_type")
-                                               or "application/x-www-form-urlencoded")
-                status, request_id = public_request(case["method"], case["path"],
-                                                    body=body.encode() if body is not None else None,
-                                                    headers=headers)
-                assert request_id, f"{case['id']}: response carried no X-Request-ID"
-                heldout_results.append({"class": heldout["class"], "id": case["id"], "kind": case["kind"],
-                                        "method": case["method"], "path": case["path"],
-                                        "note": case.get("note", ""), "status": status,
-                                        "blocked": status != 200, "aegis_request_id": request_id})
-        if heldout_results:
-            heldout_events = {event["request_id"]: event for event in docker_log_events("app")
-                              if "request_id" in event}
-            for result in heldout_results:
-                event = heldout_events.get(result["aegis_request_id"])
-                result["matched_rule_ids"] = (event or {}).get("rule_triggered") or []
-            heldout_summary = {}
-            for result in heldout_results:
-                bucket = heldout_summary.setdefault(result["class"], {
-                    "attacks": {"total": 0, "blocked": 0}, "benign": {"total": 0, "blocked": 0}})
-                kind = "attacks" if result["kind"] == "attack" else "benign"
-                bucket[kind]["total"] += 1
-                if result["blocked"]:
-                    bucket[kind]["blocked"] += 1
-            ho_attacks = [r for r in heldout_results if r["kind"] == "attack"]
-            ho_benign = [r for r in heldout_results if r["kind"] == "benign"]
-            print(f"PASS: held-out replay — {len(heldout_paths)} classes: attacks "
-                  f"{sum(r['blocked'] for r in ho_attacks)}/{len(ho_attacks)} blocked, benign look-alikes "
-                  f"{sum(r['blocked'] for r in ho_benign)}/{len(ho_benign)} blocked", flush=True)
-
+        heldout = run_heldout()
         categories = {}
         for entry, result in zip(corpus["requests"], results):
             bucket = categories.setdefault(entry["category"], {"total": 0, "allowed": 0, "blocked": 0})
@@ -446,9 +527,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                                      "signature_ids": r.get("signature_ids", []), "note": r["note"]}
                                     for r in blocked_legit],
             },
+            "heldout": heldout,
             "determinism": {"corpus_sha256": corpus_sha, "gotestwaf_test_cases_fingerprint": gtw.get("fp"),
                             "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
-            "heldout": {"classes": heldout_summary if heldout_results else {}, "results": heldout_results},
         }
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -514,16 +595,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                       "payload signatures. `unattributed` = blocked with no rule recorded.", ""]
         else:
             lines += ["No false positives.", ""]
-        if heldout_results:
-            lines += [f"## Held-out sets ({len(heldout_paths)} classes, recorded before any detection change)", "",
-                      "Reported as a measurement; the harness never asserts on these results.", "",
-                      "| Class | Attacks blocked | Benign look-alikes blocked |", "| --- | ---: | ---: |"]
-            for name in sorted(heldout_summary):
-                bucket = heldout_summary[name]
-                lines.append(f"| {name} | {bucket['attacks']['blocked']}/{bucket['attacks']['total']} | "
-                             f"{bucket['benign']['blocked']}/{bucket['benign']['total']} |")
-            lines += ["", "A benign look-alike that blocks is a false positive introduced by the change under",
-                      "test; per-case detail (including matched rule ids) is in the JSON report.", ""]
+        lines += heldout_markdown(heldout)
         lines += ["## Notes", "",
                   "- The stack is fully local and synthetic: `example.com` resolves to the Aegis container",
                   "  inside an isolated Compose network; the upstream is a logging echo. No real hosts,",
@@ -535,11 +607,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: reports written to {out_dir.resolve()}/efficacy-report.json and efficacy-report.md", flush=True)
         print(f"RESULT: attack true-positive rate {tpr:.1%} ({blocked}/{total}); "
               f"legit false-positive rate {fpr:.1%} ({len(blocked_legit)}/{len(results)})", flush=True)
-        if heldout_results:
-            print(f"RESULT: held-out attacks {sum(r['blocked'] for r in ho_attacks)}/{len(ho_attacks)} blocked; "
-                  f"held-out benign look-alikes "
-                  f"{sum(r['blocked'] for r in ho_benign)}/{len(ho_benign)} blocked", flush=True)
 
+    except HeldoutDone:
+        pass
     except BaseException:
         print(dc("logs", "--no-color", "--tail", "30", "app", check=False).stdout, file=sys.stderr)
         raise

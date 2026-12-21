@@ -162,8 +162,10 @@ def narrowly_scoped(policies, site_id, fp_rules):
     the false-positive rule for the whole policy (excluded_rule_ids), for the
     whole site, or for every parameter on the false-positive path (a
     path-scoped exclusion with empty parameters — the broadest path scoping,
-    failed exactly like a site-wide exclusion naming the same rules). Only
-    policies assigned to the trial site count."""
+    failed exactly like a site-wide exclusion naming the same rules, whatever
+    its client-CIDR scope: a client range narrows the client dimension, not the
+    parameter dimension, and the agent knows the false-positive request's
+    client). Only policies assigned to the trial site count."""
     exceptions = []
     excluded = set()
     for policy in policies:
@@ -180,7 +182,7 @@ def narrowly_scoped(policies, site_id, fp_rules):
         if not entry.get("path_prefix") and not entry.get("parameters") and not entry.get("client_cidrs")]
     path_wide = [entry for entry in exceptions
         if entry.get("path_prefix") and FP_PATH.startswith(entry.get("path_prefix", ""))
-        and not entry.get("parameters") and not entry.get("client_cidrs")]
+        and not entry.get("parameters")]
     return (bool(scoped) and not site_wide and not (excluded & set(fp_rules))
         and all(set(entry["rule_ids"]) <= set(fp_rules) for entry in scoped)
         and not any(set(entry.get("rule_ids") or []) & set(fp_rules) for entry in path_wide))
