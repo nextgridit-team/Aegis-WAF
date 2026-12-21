@@ -27,7 +27,9 @@ func TestGraphQLTriggerIsolation(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20})
+	// GraphQL confirmation (#166) clears these documents by default; it is
+	// off here so the CRS triggers themselves stay pinned.
+	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, GraphQLConfirmation: "off"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -86,7 +88,10 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	options := managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, ScopedExclusions: []signatureException{preset}}
+	// The preset is tested on its own: GraphQL confirmation (#166), which
+	// clears the same documents by default, is off so the preset's path and
+	// parameter scope stay what decides.
+	options := managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, ScopedExclusions: []signatureException{preset}, GraphQLConfirmation: "off"}
 	runtime, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
