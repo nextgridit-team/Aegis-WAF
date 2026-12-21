@@ -42,6 +42,7 @@ type managedSignatureOptions struct {
 	ResponseBodyLimit       int                  `json:"response_body_limit_bytes"`
 	ResponseBodyLimitAction string               `json:"response_body_limit_action"`
 	OutboundThreshold       int                  `json:"outbound_threshold"`
+	ArgumentLimit           int                  `json:"argument_limit"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -69,6 +70,7 @@ type managedSignatureResult struct {
 	RuleIDs            []int  `json:"rule_ids,omitempty"`
 	Matches            int    `json:"matched_count,omitempty"`
 	Inspection         string `json:"inspection,omitempty"`
+	RequestBodyError   string `json:"request_body_error,omitempty"`
 	ResponseInspection string `json:"response_inspection,omitempty"`
 	ResponseMode       string `json:"response_mode,omitempty"`
 }
@@ -133,6 +135,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.OutboundThreshold == 0 {
 		o.OutboundThreshold = 4
 	}
+	if o.ArgumentLimit == 0 {
+		o.ArgumentLimit = 1000
+	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")
 	}
@@ -144,6 +149,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.Paranoia < 1 || o.Paranoia > 4 || o.Threshold < 1 || o.Threshold > 100 || o.BodyLimit < 4096 || o.BodyLimit > 1<<20 {
 		return o, invalid("provide signature paranoia 1–4, threshold 1–100 and body limit 4096–1048576 bytes")
+	}
+	if o.ArgumentLimit < 1 || o.ArgumentLimit > 10000 {
+		return o, invalid("provide body argument limit 1–10000 values")
 	}
 	if len(o.SetID) > 128 || (o.Mode != "off" && o.SetID == "") {
 		return o, invalid("load and select a managed signature set")
@@ -337,8 +345,9 @@ SecRequestBodyLimit %d
 SecRequestBodyNoFilesLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
+SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
-`, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
+`, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
 	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + "\n" + exceptionDirectives(options.ScopedExclusions))
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
@@ -358,7 +367,10 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	}
 	reportable := map[int]bool{}
 	configuration = experimental.WAFConfigWithRuleObserver(configuration, func(rule types.RuleMetadata) {
-		if rule.ID() >= 910000 && rule.ID() < 959000 && signatureMessage.MatchString(rule.Raw()) {
+		// Engine setup rules (2000xx) carry a msg directive and explain body
+		// and argument denials that are not signature matches (issue #117).
+		engine := rule.ID() >= 200000 && rule.ID() < 201000
+		if (rule.ID() >= 910000 && rule.ID() < 959000 || engine) && signatureMessage.MatchString(rule.Raw()) {
 			reportable[rule.ID()] = true
 		}
 	})

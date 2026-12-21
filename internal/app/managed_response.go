@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -55,10 +56,17 @@ func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntim
 	for _, id := range result.RuleIDs {
 		ids[id] = true
 	}
+	engineRule := 0
 	for _, match := range tx.MatchedRules() {
 		id := match.Rule().ID()
 		if runtime.Reportable[id] {
 			ids[id] = true
+		}
+		// Engine deny rules explain request-side denials that are not
+		// signature matches. Argument-limit rules win over parse failures
+		// so the recorded reason stays actionable (issue #117).
+		if engineDenyRules[id] && (engineRule == 0 || id == 200004 || id == 200005) {
+			engineRule = id
 		}
 	}
 	result.RuleIDs = result.RuleIDs[:0]
@@ -69,6 +77,35 @@ func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntim
 	result.Matches = len(result.RuleIDs)
 	if len(result.RuleIDs) > 128 {
 		result.RuleIDs = result.RuleIDs[:128]
+	}
+	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
+		result.RequestBodyError = engineRuleReason(engineRule, runtime.Options.ArgumentLimit)
+	}
+}
+
+// engineDenyRules are the @coraza.conf-recommended rules that reject a
+// request themselves. The remaining engine rules (200000/200001/200006 body
+// processor selectors) are pass rules that match every request of their
+// content type and must not be read as denials.
+var engineDenyRules = map[int]bool{
+	200002: true, // request body failed to parse
+	200003: true, // multipart body failed strict validation
+	200004: true, // argument limit reached (GET/path)
+	200005: true, // argument limit reached (POST body)
+	200009: true, // request URI failed to parse
+}
+
+// engineRuleReason explains an engine setup denial without recording any
+// request values. The argument limit is the policy option, so the reason
+// names the configured value rather than the request that tripped it.
+func engineRuleReason(id, argumentLimit int) string {
+	switch id {
+	case 200004, 200005:
+		return fmt.Sprintf("argument limit %d exceeded", argumentLimit)
+	case 200003:
+		return "multipart request body failed strict validation"
+	default:
+		return "request body failed to parse"
 	}
 }
 
