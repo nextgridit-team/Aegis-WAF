@@ -144,6 +144,16 @@ func TestGraphQLConfirmationKeepsAttacksBlocked(t *testing.T) {
 	}
 }
 
+// Header values are inspected as arguments header.<name> (#169); a header
+// named Query is not the GraphQL argument and gets no waiver.
+func TestGraphQLConfirmationIgnoresHeaders(t *testing.T) {
+	a, runtime := decodeRuntime(t, "block", nil)
+	result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/gql", "", "", map[string]string{"Query": graphqlSample}), netip.MustParseAddr("203.0.113.4"))
+	if !blocked || len(result.GraphQLWaived) != 0 || !slices.Contains(result.HeaderFields, "REQUEST_HEADERS:query") {
+		t.Fatalf("a GraphQL document in a header must score as an ordinary argument: %v %+v", blocked, result)
+	}
+}
+
 func TestGraphQLConfirmationSettings(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", GraphQLConfirmation: "sometimes"}); e == nil {
