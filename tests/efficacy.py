@@ -515,6 +515,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 return "body_size_limit"
             if "custom:99" in rules:
                 return "multipart_guard"
+            # Engine rule 200005: the body has more values than the policy's
+            # argument_limit (default 1000), a deliberate inspection-cost bound
+            # (#117, #181), not a payload signature.
+            if "crs:200005" in rules:
+                return "argument_limit"
             if any(rule.startswith("crs:") for rule in rules):
                 return "signature"
             return "unattributed"
@@ -669,7 +674,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             lines += ["",
                       "`signature` = a CRS rule matched the payload. `multipart_guard` and",
                       "`body_size_limit` are the baseline policy's documented upload guards, not",
-                      "payload signatures. `unattributed` = blocked with no rule recorded.", ""]
+                      "payload signatures. `argument_limit` = the body carried more values than",
+                      "the policy's `argument_limit` (engine rule 200005), an inspection-cost",
+                      "bound. `unattributed` = blocked with no rule recorded.", ""]
         else:
             lines += ["No false positives.", ""]
         lines += heldout_markdown(heldout)
