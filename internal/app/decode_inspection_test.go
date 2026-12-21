@@ -23,6 +23,8 @@ func TestDecodeBase64Text(t *testing.T) {
 		{name: "unpadded standard", raw: strings.TrimRight(b64("a' or 'b'='b"), "="), want: "a' or 'b'='b", ok: true},
 		{name: "url-safe", raw: base64.RawURLEncoding.EncodeToString([]byte("?>>>~~~ ok")), want: "?>>>~~~ ok", ok: true},
 		{name: "plus read as space", raw: strings.ReplaceAll(b64("<a>?>>~>"), "+", " "), want: "<a>?>>~>", ok: b64("<a>?>>~>") != ""},
+		{name: "NUL inside text", raw: b64("<scr\x00ipt>x</script>"), want: "<scr\x00ipt>x</script>", ok: true},
+		{name: "control bytes only", raw: base64.StdEncoding.EncodeToString([]byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11})},
 		{name: "binary digest", raw: "9AiDTeCQ/vy+ZdEyAOOHzk6OHMSuRyNOr9Wf2NxbAig="},
 		{name: "short", raw: b64("ok")},
 		{name: "plain word", raw: "administrator"},
@@ -98,6 +100,7 @@ func TestDecodeInspectionBlocksEncodedAttacks(t *testing.T) {
 	}{
 		{name: "query", method: "GET", target: "/s?q=" + url.QueryEscape(xss), field: "ARGS:q"},
 		{name: "query plus as space", method: "GET", target: "/s?q=" + xss, field: "ARGS:q"},
+		{name: "NUL-split tag", method: "GET", target: "/s?q=" + url.QueryEscape(b64("<scr\x00ipt>alert(document.cookie)</script>")), field: "ARGS:q"},
 		{name: "form", method: "POST", target: "/f", contentType: "application/x-www-form-urlencoded", body: "t=" + url.QueryEscape(sqli), field: "ARGS:t"},
 		{name: "json", method: "POST", target: "/api", contentType: "application/json", body: `{"a":{"b":["` + sqli + `"]}}`, field: "ARGS:json.a.b.0"},
 		{name: "header", method: "GET", target: "/", headers: map[string]string{"X-Context": xss}, field: "REQUEST_HEADERS:x-context"},

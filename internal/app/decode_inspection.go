@@ -19,8 +19,8 @@ import (
 
 // Decode-and-inspect layer (issue #147). CRS does not decode Base64, so an
 // injection wrapped in Base64 reaches the application uninspected. After the
-// normal signature pass, request values that decode from Base64 into printable
-// text are run through a second engine that holds only the CRS attack
+// normal signature pass, request values that decode from Base64 into text are
+// run through a second engine that holds only the CRS attack
 // detectors (LFI, RFI, RCE, PHP, generic, XSS, SQLi, Java) with the policy's
 // paranoia, threshold and exclusions. Every bound below is explicit; a request
 // that exceeds one is recorded as inspection "decode_limit" and, in block mode,
@@ -112,16 +112,21 @@ func decodeBase64Text(raw string) (string, bool) {
 	return string(out), true
 }
 
+// printableText reports whether decoded bytes are text. Encoded binary
+// (digests, random tokens, images) is almost never valid UTF-8, so validity is
+// the test; control characters inside text are kept, because an attacker can
+// insert a NUL or other control byte precisely to make a payload look binary.
+// Text needs at least one printable, non-space character.
 func printableText(b []byte) bool {
 	if len(b) == 0 || !utf8.Valid(b) {
 		return false
 	}
 	for _, r := range string(b) {
-		if !unicode.IsPrint(r) && r != '\n' && r != '\r' && r != '\t' {
-			return false
+		if unicode.IsPrint(r) && !unicode.IsSpace(r) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // unwrapEncoded peels up to decodeMaxDepth Base64 layers, URL-decoding a layer
