@@ -320,6 +320,9 @@ CREATE TABLE IF NOT EXISTS saved_searches(
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS saved_searches_owner_name ON saved_searches(owner, name);
+-- Case-insensitive name uniqueness per owner, matching the API's 409: a
+-- functional unique index, so even a writer that bypasses the API cannot
+-- create a case-variant twin.
+CREATE UNIQUE INDEX IF NOT EXISTS saved_searches_owner_name ON saved_searches(owner, lower(name));
 CREATE INDEX IF NOT EXISTS saved_searches_owner ON saved_searches(owner);
 INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;
