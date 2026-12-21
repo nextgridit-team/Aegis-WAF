@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -102,7 +104,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 // accepts: unknown keys (including pagination) and malformed values are
 // rejected at save time, with names and counts bounded.
 func TestSavedSearchValidation(t *testing.T) {
-	_, c := investigationReplica(t)
+	a, c := investigationReplica(t)
 	for _, filters := range []map[string]any{
 		{"mystery": "1"},
 		{"limit": "50"},
@@ -135,6 +137,21 @@ func TestSavedSearchValidation(t *testing.T) {
 	c.call("POST", "/api/saved-searches", map[string]any{"name": "No filters"}, 400)
 	// Unknown top-level keys are rejected.
 	c.call("POST", "/api/saved-searches", map[string]any{"name": "X", "filters": map[string]any{}, "extra": true}, 400)
+	// NUL bytes are rejected at save time with a 400 naming the field. They
+	// cannot be stored — Postgres rejects NUL in text and jsonb — and
+	// before this rejection existed they surfaced as a misleading 503.
+	if body := c.call("POST", "/api/saved-searches", map[string]any{"name": "a\x00b", "filters": map[string]any{}}, 400); !strings.Contains(strings.ToLower(string(body)), "nul") {
+		t.Fatalf("NUL in a name must be rejected in so many words: %s", body)
+	}
+	for key, value := range map[string]string{
+		"host": "a\x00b.example.com", "request_id": "a\x00b", "path_class": "/a\x00b",
+		"client_ip": "198.51.100.0\x00", "from": "2026-01-01T00:00:00\x00", "to": "2026-01-01T00:00:00\x00",
+	} {
+		body := c.call("POST", "/api/saved-searches", map[string]any{"name": "NUL in " + key, "filters": map[string]any{key: value}}, 400)
+		if !strings.Contains(strings.ToLower(string(body)), "nul") {
+			t.Fatalf("NUL in %s must be rejected in so many words: %s", key, body)
+		}
+	}
 	// Boundary values are accepted: a 120-byte name and every filter key.
 	base := time.Now().Add(-time.Hour).UTC()
 	full := map[string]any{
@@ -145,6 +162,16 @@ func TestSavedSearchValidation(t *testing.T) {
 	mustID(t, c.call("POST", "/api/saved-searches", map[string]any{"name": strings.Repeat("y", 120), "filters": full}, 201))
 	// An empty filter set is the unfiltered view.
 	c.call("POST", "/api/saved-searches", map[string]any{"name": "Everything", "filters": map[string]any{}}, 201)
+
+	// The schema backs the API's duplicate detection: case-variant names
+	// cannot coexist even when written directly, so the unique constraint
+	// is case-insensitive like the 409 the API returns.
+	c.call("POST", "/api/saved-searches", map[string]any{"name": "Case twin", "filters": map[string]any{}}, 201)
+	_, e := a.db.Exec(context.Background(), "INSERT INTO saved_searches(owner,name,filters) SELECT owner,'case twin','{}'::jsonb FROM saved_searches WHERE name='Case twin' LIMIT 1")
+	var pgErr *pgconn.PgError
+	if !errors.As(e, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("case-variant duplicate must violate the schema constraint: %v", e)
+	}
 }
 
 // The count of saved searches is bounded per owner, and owners never see or
