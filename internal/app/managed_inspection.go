@@ -192,6 +192,16 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	if reject, code := managedInterruption(interruption); reject {
 		return result, true, code
 	}
+	// The prose decision replaces the main pass's 949110 block, so it runs
+	// first; the decode pass keeps CRS's own threshold rule unchanged.
+	if runtime.ProseConfirm {
+		evaluated, block, waived := proseDecision(transaction, runtime.Options.Threshold)
+		result.ProseWaived = waived
+		result.belowThreshold = evaluated && !block
+		if block && runtime.Options.Mode == "block" {
+			return result, true, http.StatusForbidden
+		}
+	}
 	if runtime.DecodeWAF != nil {
 		if reject, code := a.inspectDecoded(runtime, transaction, r, ip, reliable, &result); reject {
 			return result, true, code
