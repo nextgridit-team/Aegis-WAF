@@ -143,7 +143,7 @@ func upgradeBaselineDetectionPack(ctx context.Context, tx pgx.Tx) error {
 	var revision int64
 	var raw []byte
 	e := tx.QueryRow(ctx, "SELECT p.id,p.revision,p.spec FROM policies p JOIN built_in_policies b ON b.policy_id=p.id WHERE b.key='baseline-protection' AND NOT p.spec->'managed_signatures' ? 'detection_pack' FOR UPDATE OF p").Scan(&id, &revision, &raw)
-	if e == pgx.ErrNoRows {
+	if errors.Is(e, pgx.ErrNoRows) {
 		return nil
 	}
 	if e != nil {
