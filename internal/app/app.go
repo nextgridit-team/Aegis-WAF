@@ -730,6 +730,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.Decoded) > 0 {
 			signals = append(signals, "decoded_signature")
 		}
+		if managedResult.XML != nil {
+			signals = append(signals, "xml_"+managedResult.XML.Kind)
+		}
 		if managedResult.RequestBodyError != "" {
 			signals = append(signals, "request_body_parse_error")
 		}
