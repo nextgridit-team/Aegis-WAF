@@ -82,6 +82,7 @@ type requestFacts struct {
 
 var namedKey = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 var methodName = regexp.MustCompile(`^[A-Z]{1,24}$`)
+var mediaTypeToken = regexp.MustCompile(`^[a-z0-9!#$&^_.+-]{1,64}/[a-z0-9!#$&^_.+-]{1,64}$`)
 
 // Operator-saved text that reaches the evidence JSON must be NUL-free:
 // json.Marshal escapes NUL as \u0000 and PostgreSQL jsonb rejects that escape

@@ -192,6 +192,34 @@ func TestPolicyStackComposesMethodIntersection(t *testing.T) {
 	}
 }
 
+// Allowed request content types intersect: a widened type survives stacking
+// only when every member allows it.
+func TestPolicyStackComposesContentTypeIntersection(t *testing.T) {
+	a, api, site := compositionFixture(t)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	api.call("POST", "/api/signature-sets", map[string]any{"id": set.ID}, 200)
+	writer := compositionPolicy("Writer types", "block", nil, site, []string{"10.0.0.0/8"}, 10)
+	writer.Spec.ManagedSignatures = managedSignatureOptions{SetID: set.ID, Mode: "block", AllowedContentTypes: []string{"application/x-ndjson", "application/octet-stream"}, Threshold: 10, Paranoia: 1, OutboundThreshold: 5, ResponseBodyLimit: 256 << 10}
+	reader := compositionPolicy("Reader types", "block", nil, site, []string{"10.0.0.0/8"}, 20)
+	reader.Spec.ManagedSignatures = managedSignatureOptions{SetID: set.ID, Mode: "block", AllowedContentTypes: []string{"application/x-ndjson"}, Threshold: 10, Paranoia: 1, OutboundThreshold: 5, ResponseBodyLimit: 256 << 10}
+	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
+	mustID(t, api.call("POST", "/api/policies", writer, 200))
+	mustID(t, api.call("POST", "/api/policies", reader, 200))
+	if e = a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	binding := selectPolicy(a.active.Load().policyBindings[site], netip.MustParseAddr("10.5.5.5"), true)
+	if binding == nil {
+		t.Fatal("missing composed binding")
+	}
+	if len(binding.ManagedOptions.AllowedContentTypes) != 1 || binding.ManagedOptions.AllowedContentTypes[0] != "application/x-ndjson" {
+		t.Fatal("stacked allowed content types must intersect, got", binding.ManagedOptions.AllowedContentTypes)
+	}
+}
+
 // Flood budgets compose most-restrictively across flood-enabled members.
 func TestPolicyStackComposesMostRestrictiveFloodBudget(t *testing.T) {
 	a, api, site := compositionFixture(t)

@@ -119,6 +119,11 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.Inspection = "error"
 		return result, true, http.StatusServiceUnavailable
 	}
+	rawContentTypes, err := applyManagedContentTypes(transaction, profile, runtime.Options.AllowedContentTypes)
+	if err != nil {
+		result.Inspection = "error"
+		return result, true, http.StatusServiceUnavailable
+	}
 	transaction.ProcessURI(r.URL.RequestURI(), r.Method, r.Proto)
 	transaction.SetServerName(requestHost(r.Host))
 	for key, values := range r.Header {
@@ -159,13 +164,20 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			}
 			inspected = prefix[:runtime.Options.BodyLimit]
 		}
-		interruption, _, e = transaction.WriteRequestBody(inspected)
-		if e != nil {
-			result.Inspection = "invalid_request"
-			return result, true, http.StatusBadRequest
-		}
-		if reject, code := managedInterruption(interruption); reject {
-			return result, true, code
+		if rawContentTypes[requestContentType(r)] {
+			// Allowed types outside the parsed families are forwarded as raw
+			// bytes: the engine never decodes them into arguments, so the
+			// UTF-8, byte-range and header-injection rules cannot fire on
+			// non-text bodies. Phase 2 still runs for every other collection.
+		} else {
+			interruption, _, e = transaction.WriteRequestBody(inspected)
+			if e != nil {
+				result.Inspection = "invalid_request"
+				return result, true, http.StatusBadRequest
+			}
+			if reject, code := managedInterruption(interruption); reject {
+				return result, true, code
+			}
 		}
 	}
 	interruption, e := transaction.ProcessRequestBody()
