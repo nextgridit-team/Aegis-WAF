@@ -122,6 +122,17 @@
     ]
   },
   {
+    "id": "allowed-content-types",
+    "title": "Allowed request content types",
+    "summary": "APIs receive more than JSON. Allow the media types your services actually use without dropping the content-type policy check.",
+    "detail": "The allowlist extends the built-in form, JSON and XML families; it never removes them. An explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Allowed types outside the parsed families — binary uploads, protobuf, msgpack, gRPC-web — are forwarded as raw bytes and never scanned as text arguments, so byte-level checks do not fire on them. Unknown types stay rejected by CRS 920420.",
+    "guide": "body-inspection.md",
+    "labels": [
+      "Extra allowed request content types",
+      "Use endpoint content-type defaults"
+    ]
+  },
+  {
     "id": "response-inspection",
     "title": "Response inspection",
     "summary": "This checks content coming back from your application for selected security signatures. It can add delay when Aegis must inspect a response before releasing it.",
