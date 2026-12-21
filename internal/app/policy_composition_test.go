@@ -583,3 +583,65 @@ func TestPolicyStackIgnoresGeoOffMemberDenyCountries(t *testing.T) {
 		t.Fatal("a US client must stay admitted when only the non-enforcing member would block it, got", code)
 	}
 }
+
+// A member whose Geo is off enforces no country decision at all, so its
+// saved unknown_country=block residue must not compose into the stacked
+// scope's deny decision either — the unknown_country twin of the
+// deny-countries residue #82 settled. On main the loop ran across every
+// member, so an inert setting started refusing unresolvable-country
+// clients (403) the moment another member's Block mode raised the
+// composed scope.
+func TestPolicyStackIgnoresGeoOffMemberUnknownCountry(t *testing.T) {
+	a, api, site := compositionFixture(t)
+	seedGeoFixture(t, a)
+	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo deny CN", site, 10, "block", "block_selected", []string{"CN"}), 200))
+	inert := compositionGeoPolicy("Geo off", site, 20, "off", "block_selected", []string{"RU"})
+	inert.Spec.NetworkAccess.UnknownCountry = "block"
+	mustID(t, api.call("POST", "/api/policies", inert, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	binding := selectPolicy(a.active.Load().policyBindings[site], netip.MustParseAddr(geoFixtureUSIP), true)
+	if binding == nil || binding.Protection == nil || binding.Protection.network == nil {
+		t.Fatal("missing composed geo binding")
+	}
+	if composed := binding.Protection.network.Settings.UnknownCountry; composed != "allow" {
+		t.Fatal("a member not enforcing Geo must contribute no unknown_country decision, got", composed)
+	}
+	// 192.0.2.1 is a documentation-range address the fixture database does
+	// not resolve, so it arrives as an unknown-country client.
+	if code := compositionRequest(a, "/", "192.0.2.1:4000"); code != 202 {
+		t.Fatal("an unknown-country client must not be denied by a geo-off member's saved setting, got", code)
+	}
+	if code := compositionRequest(a, "/", geoFixtureUSIP+":4000"); code != 202 {
+		t.Fatal("a US client must stay admitted by the enforcing member's scope, got", code)
+	}
+}
+
+// The same stack with the member enforcing Geo still denies: an enforcing
+// member's own unknown_country=block composes per the existing precedence,
+// so the fix above removes only the geo-off residue, never a live rule.
+func TestPolicyStackComposesEnforcingMemberUnknownCountry(t *testing.T) {
+	a, api, site := compositionFixture(t)
+	seedGeoFixture(t, a)
+	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo deny CN", site, 10, "block", "block_selected", []string{"CN"}), 200))
+	enforcing := compositionGeoPolicy("Geo unknown block", site, 20, "block", "block_selected", []string{"RU"})
+	enforcing.Spec.NetworkAccess.UnknownCountry = "block"
+	mustID(t, api.call("POST", "/api/policies", enforcing, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	binding := selectPolicy(a.active.Load().policyBindings[site], netip.MustParseAddr(geoFixtureUSIP), true)
+	if binding == nil || binding.Protection == nil || binding.Protection.network == nil {
+		t.Fatal("missing composed geo binding")
+	}
+	if composed := binding.Protection.network.Settings.UnknownCountry; composed != "block" {
+		t.Fatal("an enforcing member's unknown_country=block must still compose, got", composed)
+	}
+	if code := compositionRequest(a, "/", "192.0.2.1:4000"); code != 403 {
+		t.Fatal("an unknown-country client must be denied when an enforcing member blocks unknown countries, got", code)
+	}
+	if code := compositionRequest(a, "/", geoFixtureUSIP+":4000"); code != 202 {
+		t.Fatal("a US client must stay admitted by the block-selected deny lists, got", code)
+	}
+}
