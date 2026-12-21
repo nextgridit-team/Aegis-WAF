@@ -32,7 +32,7 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
   const root = document.createElement("section");
   root.className = "policy-exceptions-editor";
   root.innerHTML =
-    '<h4>Scoped rule exceptions</h4><p class="muted">Exclude selected rules only for a path, request parameter or verified client range. Filled conditions apply together.</p><div data-exception-rows></div><button type="button" class="secondary compact" data-add-exception>Add scoped exception</button><p data-exception-status role="status"></p>';
+    '<h4>Scoped rule exceptions</h4><p class="muted">Exclude selected rules only for a path, request parameter or verified client range. Filled conditions apply together.</p><div data-exception-rows></div><button type="button" class="secondary compact" data-add-exception>Add scoped exception</button><button type="button" class="secondary compact" data-add-graphql>Add GraphQL exception</button><p data-exception-status role="status"></p>';
   const exact = document.createElement("details");
   exact.className = "advanced";
   const summary = document.createElement("summary");
@@ -45,6 +45,9 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
   const rows = root.querySelector<HTMLElement>("[data-exception-rows]")!;
   const status = root.querySelector<HTMLElement>("[data-exception-status]")!;
   const add = root.querySelector<HTMLButtonElement>("[data-add-exception]")!;
+  const addGraphQL = root.querySelector<HTMLButtonElement>(
+    "[data-add-graphql]",
+  )!;
   type Row = { value: Exception; node: HTMLFieldSetElement };
   let state: Row[] = [];
   const serialize = () => {
@@ -64,6 +67,7 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
         .setAttribute("aria-label", "Remove exception " + (i + 1));
     });
     add.disabled = state.length >= 32;
+    addGraphQL.disabled = state.length >= 32;
     status.textContent = `${state.length} / 32 scoped exceptions. Changes apply when the policy is saved.`;
   };
   const addRow = (value: Exception) => {
@@ -252,6 +256,7 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
       raw.setCustomValidity(message);
       status.textContent = message;
       add.disabled = true;
+      addGraphQL.disabled = true;
       for (const row of state) row.node.disabled = true;
     }
   };
@@ -260,6 +265,24 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
     const row = addRow({ rule_ids: [] });
     serialize();
     row.node.querySelector<HTMLInputElement>("input")!.focus();
+  });
+  // Baseline preset for #119: two CRS heuristics read GraphQL query syntax as
+  // an attack, while every other rule (and the variables argument) keeps
+  // inspecting the request. query covers GET/form submissions; json.query is
+  // how the JSON body processor names the same argument.
+  addGraphQL.addEventListener("click", () => {
+    if (state.length >= 32) return;
+    const row = addRow({
+      rule_ids: [942190, 932235],
+      path_prefix: "/graphql",
+      parameters: ["query", "json.query"],
+    });
+    serialize();
+    status.textContent =
+      "GraphQL exception added: rules 942190 and 932235 skip the query argument on /graphql. Adjust the path prefix to your endpoint; variables stay inspected.";
+    row.node
+      .querySelector<HTMLInputElement>("[data-exception-path]")!
+      .focus();
   });
   raw.addEventListener("input", render);
   (
