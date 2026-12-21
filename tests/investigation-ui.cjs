@@ -126,6 +126,31 @@ const assert = require("node:assert/strict"),
       accessPages.some((q) => q.includes("cursor=Y3Vyc29yLXRva2Vu")),
       "load more must send the cursor: " + JSON.stringify(accessPages),
     );
+    // The filter form survives the partial repaint Load more triggers — the
+    // pre-refactor paint() dropped the forms until a reload restored them.
+    await page.locator("#access-filters").waitFor();
+    assert.equal(
+      await page.getByLabel("Client IP / CIDR", { exact: true }).inputValue(),
+      "198.51.100.0/24",
+      "filter form and values must survive Load more without a reload",
+    );
+    // The surviving form is still functional: changing a filter and applying
+    // drives a fresh first-page request with the cursor reset.
+    await page.getByLabel("Client IP / CIDR", { exact: true }).fill("203.0.113.0/24");
+    await page.locator("#access-filters button[type=submit]").click();
+    await page.waitForFunction(() => location.hash.includes("client_ip=203.0.113.0"));
+    // The repaint goes through "Loading activity…" and then replaces the
+    // appended second page with the fresh first page; both gone means the
+    // fresh request has round-tripped through the stub.
+    await page.waitForFunction(
+      () =>
+        !document.body.textContent.includes("Loading activity") &&
+        !document.body.textContent.includes("203.0.113.50"),
+    );
+    assert.ok(
+      accessPages.some((q) => q.includes("client_ip=203.0.113.0") && !q.includes("cursor=")),
+      "a filter applied after Load more must drive a fresh first-page request: " + JSON.stringify(accessPages),
+    );
     // URL state survives reload: the same filters are re-applied.
     await page.reload();
     await page.locator("#access-filters").waitFor();

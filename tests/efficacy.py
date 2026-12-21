@@ -153,13 +153,19 @@ REPLAY_BOUNDARY = "aegis-efficacy-replay"
 
 def replay_request_specs(payload):
     """The request shapes GoTestWAF used for a payload: (shape, method, path,
-    body, headers). The multipart part writes the payload exactly as GoTestWAF's
-    placeholder encoder did (Go's url.PathEscape) so the replay hits the same
-    engine state."""
+    body, headers). They mirror GoTestWAF 0.5.8's placements for the
+    false-positive texts (texts.yml: encoder URL, placeholders URLParam /
+    HTMLForm / HTMLMultipartForm): the payload goes through the URL encoder
+    (Go's url.PathEscape) and is then placed as a query value, an
+    application/x-www-form-urlencoded POST field, and a multipart part
+    value. GoTestWAF uses a fresh random hex form field name; the engine
+    matches on values, so the replay uses one fixed name."""
     escaped = urllib.parse.quote(payload, safe="")
     return (
         ("query", "GET", f"/?text={escaped}", None, {}),
-        ("header", "GET", "/", None, {"X-Text": payload}),
+        ("form", "POST", "/",
+         ("q=" + escaped).encode("utf-8"),
+         {"Content-Type": "application/x-www-form-urlencoded"}),
         ("multipart", "POST", "/upload",
          (f"--{REPLAY_BOUNDARY}\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n"
           + escaped + f"\r\n--{REPLAY_BOUNDARY}--\r\n").encode("utf-8"),
@@ -529,6 +535,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 return "body_size_limit"
             if "custom:99" in rules:
                 return "multipart_guard"
+            # Engine rule 200005: the body has more values than the policy's
+            # argument_limit (default 1000), a deliberate inspection-cost bound
+            # (#117, #181), not a payload signature.
+            if "crs:200005" in rules:
+                return "argument_limit"
             # CRS 911100 alone (with the 949110 threshold) is the site's method
             # allowlist, a deliberate traffic-profile policy (#170).
             if {rule for rule in rules if rule.startswith("crs:")} == {"crs:911100", "crs:949110"}:
@@ -692,8 +703,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             lines += ["",
                       "`signature` = a CRS rule matched the payload. `multipart_guard` and",
                       "`body_size_limit` are the baseline policy's documented upload guards, not",
-                      "payload signatures. `method_policy` = only CRS 911100 matched, the site",
-                      "traffic profile's method allowlist. `unattributed` = blocked with no rule",
+                      "payload signatures. `argument_limit` = the body carried more values than",
+                      "the policy's `argument_limit` (engine rule 200005), an inspection-cost",
+                      "bound. `method_policy` = only CRS 911100 matched, the site traffic",
+                      "profile's method allowlist. `unattributed` = blocked with no rule",
                       "recorded.", ""]
         else:
             lines += ["No false positives.", ""]

@@ -12,6 +12,8 @@ provides the information reviewers need. Prefer one rule per PR; closely related
 rules may share a submission when that makes review clearer.
 
 For application changes, follow [development and verification](docs/development.md).
+Every application change starts as an issue and lands through a reviewed pull request; see the
+[issue → PR → review → merge workflow](docs/agent-workflow.md).
 Use synthetic or sanitized fixtures. Do not submit credentials, personal traffic
 or code copied without compatible licensing. Report security issues using the
 [security guidance](docs/security.md).
