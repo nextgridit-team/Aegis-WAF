@@ -614,7 +614,7 @@ func (a *App) importConfig(w http.ResponseWriter, r *http.Request, i identity) e
 	d.DisallowUnknownFields()
 	var input configImportInput
 	if e := d.Decode(&input); e != nil {
-		return invalid("invalid JSON request")
+		return invalid("invalid JSON request: " + decodeFailure(e))
 	}
 	if e := d.Decode(new(any)); e != io.EOF {
 		return invalid("provide one JSON object")
