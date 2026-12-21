@@ -47,6 +47,7 @@ type managedSignatureOptions struct {
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
+	HeaderInspection        string               `json:"header_inspection,omitempty"`
 	XMLInspection           string               `json:"xml_inspection,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
@@ -92,6 +93,9 @@ type managedSignatureResult struct {
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
 	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// HeaderFields names the request headers whose values, inspected as
+	// arguments header.<name>, matched a rule; never the values.
+	HeaderFields []string `json:"header_fields,omitempty"`
 	// belowThreshold: CRS evaluated the threshold but the request stayed
 	// below it once prose weight was removed, so 949110 is not reported.
 	belowThreshold bool
@@ -198,6 +202,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.XMLMediaTypes != "on" && o.XMLMediaTypes != "off" {
 		return o, invalid("xml media types must be on or off")
+	}
+	if o.HeaderInspection == "" {
+		o.HeaderInspection = "on"
+	}
+	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
+		return o, invalid("header inspection must be on or off")
 	}
 	if o.XMLInspection == "" {
 		o.XMLInspection = "on"
