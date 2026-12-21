@@ -164,7 +164,11 @@ func truncateUTF8(s string, n int) string {
 // "UTF8") and takes the batch's sibling rows down with it. Every wire path
 // rejects such a Host today, so this is defence in depth: repair the bytes
 // explicitly here (#82) rather than relying on a second-order property of
-// ToLower.
+// ToLower. The result is capped at 253 bytes — the shared host-field budget
+// every access path stores through, including application_access_runtime.
+// Rows written before the cap can exceed it (the column is text, so there is
+// no failure class): they are left as-is, reads impose no length, and no new
+// write reproduces them.
 func hostField(raw string) string {
 	h := strings.ReplaceAll(requestHost(raw), "\x00", "")
 	return truncateUTF8(strings.ToValidUTF8(h, "\ufffd"), 253)

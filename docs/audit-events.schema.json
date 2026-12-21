@@ -35,10 +35,12 @@
       "type": "string"
     },
     "action": {
-      "type": "string"
+      "type": "string",
+      "description": "Operation that produced the event, e.g. policy.saved, rule.activated.block, login, agent.tool_called, agent.management_called, or agent.simulation_run."
     },
     "resource": {
-      "type": "string"
+      "type": "string",
+      "description": "Operation-specific subject. Agent rows carry the key ID in actor (agent-key:<id>) and the route template in resource. agent.simulation_run resources record the route template (or a bounded operation label for rejected runs), receipt=<12-hex hash prefix or none>, eligible_for_enforcement, newly_blocked/newly_unblocked/unknown, tests_passed/tests_failed, and error=<code> for rejected runs — never request payloads or the usable receipt token. Receipt-backed mutation events append simulation=<identifier> so the change joins back to its simulation."
     }
   },
   "additionalProperties": true
