@@ -156,20 +156,20 @@ func (a *App) fetchFeed(ctx context.Context, rawURL, etag string, site int64) (f
 	}
 	return doc, nextETag, false, nil
 }
-func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string) (resultErr error) {
+func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string) (summary feedSyncSummary, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	conn, e := a.db.Acquire(ctx)
 	if e != nil {
-		return e
+		return summary, e
 	}
 	defer conn.Release()
 	var locked bool
 	if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(700020,$1::int)", id).Scan(&locked); e != nil {
-		return e
+		return summary, e
 	}
 	if !locked {
-		return apiError{409, "this feed is already syncing"}
+		return summary, apiError{409, "this feed is already syncing"}
 	}
 	defer func() {
 		unlock, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -183,13 +183,13 @@ func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string)
 	var due bool
 	e = conn.QueryRow(ctx, "SELECT url,etag,coalesce(site_id,0),next_sync<=now() FROM rule_feeds WHERE id=$1", id).Scan(&rawURL, &etag, &site, &due)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return apiError{404, "feed not found"}
+		return summary, apiError{404, "feed not found"}
 	}
 	if e != nil {
-		return e
+		return summary, e
 	}
 	if !manual && !due {
-		return nil
+		return summary, nil
 	}
 	defer func() {
 		if resultErr != nil {
@@ -210,58 +210,58 @@ func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string)
 		doc, nextETag, unchanged, fetchErr = a.fetchFeed(ctx, rawURL, etag, site)
 	}
 	if fetchErr != nil {
-		return fetchErr
+		return summary, fetchErr
 	}
 	tx, e := conn.Begin(ctx)
 	if e != nil {
-		return e
+		return summary, e
 	}
 	defer tx.Rollback(ctx)
 	// Catalogue changes serialize with policy writes and simulation receipts.
 	if site == 0 {
 		if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
-			return e
+			return summary, e
 		}
 	}
 	// Lock the source before candidate mutations; a removed source cannot reappear.
 	var existing int64
 	if e = tx.QueryRow(ctx, "SELECT id FROM rule_feeds WHERE id=$1 FOR UPDATE", id).Scan(&existing); e != nil {
-		return e
+		return summary, e
 	}
 	if !unchanged && site == 0 {
 		if e = commitCatalogue(ctx, tx, id, manifest, candidates, a.growthLimits()); e != nil {
-			return e
+			return summary, e
 		}
 	} else if !unchanged {
 		var stagedBefore int
 		if e = tx.QueryRow(ctx, "SELECT count(*) FROM rule_feed_items WHERE feed_id=$1", id).Scan(&stagedBefore); e != nil {
-			return e
+			return summary, e
 		}
 		if _, e = tx.Exec(ctx, "UPDATE rule_feed_items SET available=false WHERE feed_id=$1", id); e != nil {
-			return e
+			return summary, e
 		}
 		for _, item := range doc.Rules {
 			raw, _ := json.Marshal(item.Rule)
 			if _, e = tx.Exec(ctx, "INSERT INTO rule_feed_items(feed_id,entry_id,spec) VALUES($1,$2,$3) ON CONFLICT(feed_id,entry_id) DO UPDATE SET spec=excluded.spec,available=true", id, item.ID, raw); e != nil {
-				return e
+				return summary, e
 			}
 		}
 		if e = checkSiteFeedGrowth(ctx, tx, id, a.growthLimits(), stagedBefore); e != nil {
-			return e
+			return summary, e
 		}
 	}
 	if site == 0 {
-		if e = a.followCommunityPolicies(ctx, tx, id); e != nil {
-			return e
+		if summary, e = a.followCommunityPolicies(ctx, tx, id); e != nil {
+			return summary, e
 		}
 	}
 	if _, e = tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',etag=$2 WHERE id=$1", id, nextETag); e != nil {
-		return e
+		return summary, e
 	}
 	if e = audit(ctx, tx, actor, "feed.synced", strconv.FormatInt(id, 10)); e != nil {
-		return e
+		return summary, e
 	}
-	return tx.Commit(ctx)
+	return summary, tx.Commit(ctx)
 }
 func (a *App) FeedWorker(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
@@ -291,7 +291,7 @@ func (a *App) FeedWorker(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				_ = a.syncFeed(ctx, id, false, "scheduler")
+				_, _ = a.syncFeed(ctx, id, false, "scheduler")
 			}
 		}
 	}
@@ -456,10 +456,11 @@ func feedAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		if e = a.syncFeed(r.Context(), id, true, i.Username); e != nil {
+		summary, e := a.syncFeed(r.Context(), id, true, i.Username)
+		if e != nil {
 			return e
 		}
-		respond(w, 200, map[string]bool{"synced": true})
+		respond(w, 200, map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected})
 		return nil
 	}))
 	m.HandleFunc("POST /api/rule-feeds/{id}/import", a.wrap(true, a.importFeed))

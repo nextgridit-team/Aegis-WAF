@@ -64,18 +64,27 @@ func officialCommunityRules(ctx context.Context, tx pgx.Tx) (int64, []policyRule
 	return feedID, rules, nil
 }
 
-func followedCommunityRules(old []policyRule, feedID int64, current []policyRule) []policyRule {
+func followedCommunityRules(old []policyRule, feedID int64, current []policyRule, deselected map[int64]bool) []policyRule {
 	rules := []policyRule{}
 	for _, rule := range old {
 		if rule.Feed == nil || rule.Feed.FeedID != feedID {
 			rules = append(rules, rule)
 		}
 	}
-	return append(rules, current...)
+	for _, rule := range current {
+		if !deselected[rule.RuleID] {
+			rules = append(rules, rule)
+		}
+	}
+	return rules
 }
 
 func applyCommunityFeed(s *policySpec, feedID int64, current []policyRule) {
-	s.Community.Rules = followedCommunityRules(s.Community.Rules, feedID, current)
+	deselected := map[int64]bool{}
+	for _, id := range s.Community.Deselected {
+		deselected[id] = true
+	}
+	s.Community.Rules = followedCommunityRules(s.Community.Rules, feedID, current, deselected)
 	byID := map[int64]policyRule{}
 	for _, rule := range current {
 		byID[rule.RuleID] = rule
@@ -156,27 +165,35 @@ func pinCommunityFollowers(ctx context.Context, tx pgx.Tx, sourceID int64) error
 	return nil
 }
 
+// feedSyncSummary reports what an official catalogue sync changed in follower
+// policies, including the rules follow-mode operators keep deselected.
+type feedSyncSummary struct {
+	PoliciesUpdated int `json:"policies_updated"`
+	RulesDeselected int `json:"rules_deselected"`
+}
+
 // Called inside the catalogue transaction under the configuration lock. One bad
 // policy aborts the entire release, preserving the previous catalogue and every
 // published policy. A 304 still reconciles followers after an application upgrade.
-func (a *App) followCommunityPolicies(ctx context.Context, tx pgx.Tx, sourceID int64) error {
+func (a *App) followCommunityPolicies(ctx context.Context, tx pgx.Tx, sourceID int64) (feedSyncSummary, error) {
+	summary := feedSyncSummary{}
 	var follows bool
 	if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM policies WHERE spec->'community_mitigations'->>'update_mode'='follow' AND spec->'community_mitigations'->>'enabled'='true')").Scan(&follows); e != nil {
-		return e
+		return summary, e
 	}
 	if !follows {
-		return nil
+		return summary, nil
 	}
 	feedID, current, e := officialCommunityRules(ctx, tx)
 	if e != nil {
-		return e
+		return summary, e
 	}
 	if feedID == 0 || feedID != sourceID {
-		return nil
+		return summary, nil
 	}
 	rows, e := tx.Query(ctx, "SELECT id,spec FROM policies WHERE spec->'community_mitigations'->>'update_mode'='follow' AND spec->'community_mitigations'->>'enabled'='true' ORDER BY id FOR UPDATE")
 	if e != nil {
-		return e
+		return summary, e
 	}
 	type saved struct {
 		id   int64
@@ -188,20 +205,21 @@ func (a *App) followCommunityPolicies(ctx context.Context, tx pgx.Tx, sourceID i
 		var raw []byte
 		if e = rows.Scan(&p.id, &raw); e != nil {
 			rows.Close()
-			return e
+			return summary, e
 		}
 		if e = json.Unmarshal(raw, &p.spec); e != nil {
 			rows.Close()
-			return e
+			return summary, e
 		}
 		policies = append(policies, p)
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return e
+		return summary, e
 	}
 	for _, p := range policies {
+		summary.RulesDeselected += len(p.spec.Community.Deselected)
 		before, _ := json.Marshal(p.spec)
 		applyCommunityFeed(&p.spec, feedID, current)
 		after, _ := json.Marshal(p.spec)
@@ -209,10 +227,11 @@ func (a *App) followCommunityPolicies(ctx context.Context, tx pgx.Tx, sourceID i
 			continue
 		}
 		if e = publishCommunityPolicy(ctx, tx, p.id, p.spec, "policy.feed_updated"); e != nil {
-			return e
+			return summary, e
 		}
+		summary.PoliciesUpdated++
 	}
-	return nil
+	return summary, nil
 }
 
 // Adopt only a provably complete official selection. The frozen v2 manifest is

@@ -221,6 +221,8 @@ const path = require("node:path");
                   enabled: saved.spec.community_mitigations.enabled,
                   mode: saved.spec.community_mitigations.mode,
                   update_mode: saved.spec.community_mitigations.update_mode,
+                  technologies:
+                    saved.spec.community_mitigations.technologies || [],
                   rules: [],
                 },
               },
@@ -267,6 +269,7 @@ const path = require("node:path");
       enabled: false,
       mode: "observe",
       update_mode: "pinned",
+      technologies: [],
       rule_ids: [],
     };
     expected.endpoint_rates = original.endpoint_rates.map((rate) => ({
@@ -606,6 +609,10 @@ const path = require("node:path");
     assert.equal(await officialRule.isDisabled(), false);
     await officialRule.uncheck();
     await form().getByLabel("Follow official feed automatically", { exact: true }).check();
+    // Technology selection drives technology-scoped guards; duplicates collapse.
+    await form()
+      .locator("[name=community_technologies]")
+      .fill("php, php");
     await page.screenshot({ path: path.join(artifacts, "community-mode.png") });
     await form().locator("[name=community_enabled]").uncheck();
     // Policy-owned API starting values and connection controls round-trip explicitly.
@@ -664,6 +671,7 @@ const path = require("node:path");
     assert.equal(saved.spec.community_mitigations.mode, "observe");
     assert.equal(saved.spec.community_mitigations.update_mode, "follow");
     assert.deepEqual(saved.spec.community_mitigations.rule_ids, [101]);
+    assert.deepEqual(saved.spec.community_mitigations.technologies, ["php"]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
     assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
     assert.deepEqual(saved.spec.connection_limits, {

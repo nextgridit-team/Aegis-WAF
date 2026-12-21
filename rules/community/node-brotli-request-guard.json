@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": 2,
+  "revision": 3,
   "id": "node-brotli-request-guard",
   "pack": ".NET and Node.js Brotli request guard",
   "technology": [
@@ -12,7 +12,7 @@
   "cves": [
     "CVE-2026-111497"
   ],
-  "description": "Match declared Brotli request encoding on .NET/ASP.NET Core and Node.js applications; block it where Brotli-compressed uploads are unnecessary.",
+  "description": "Match declared Brotli request encoding on .NET/ASP.NET Core and Node.js applications; block it where Brotli-compressed uploads are unnecessary. Enforces only when the policy selects a matching technology (dotnet, aspnetcore, nodejs or brotli); otherwise it observes.",
   "affected_versions": ".NET 8.0.0 through 8.0.32, 9.0.0 through 9.0.21, 10.0.0 through 10.0.13, and affected .NET 11 previews before 11.0.0-rc.3.26522.148; see Microsoft for package-specific preview ranges. .NET Framework is unaffected. Exposure requires decoding untrusted Brotli, such as explicitly enabled ASP.NET Core request decompression. Also applies to affected Node.js 22.x, 24.x and 26.x builds in the Node.js advisory.",
   "coverage": "Matches a case-insensitive br token in Content-Encoding, including comma-separated encoding lists, on any request method or path. With effective Block enforcement, rejects declared Brotli request delivery before the upstream; Observe records the match without blocking.",
   "limitations": "Partial delivery-path mitigation, not a malicious Brotli payload detector or runtime-version check. Does not cover unlabelled files, application-specific BrotliStream/BrotliDecoder use without this header, outbound HttpClient/Node.js downloads, direct-origin access or oversized/uninspectable header facts. Patch the runtime; rebuild and redeploy self-contained/NativeAOT applications. ASP.NET Core request decompression is not enabled by default.",
@@ -198,5 +198,6 @@
       "body": "",
       "expected_match": true
     }
-  ]
+  ],
+  "technology_scoped": true
 }

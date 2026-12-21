@@ -251,6 +251,9 @@ func TestCommunityFollowDeselection(t *testing.T) {
 	if e = json.Unmarshal(manifestRaw, &descriptor); e != nil {
 		t.Fatal(e)
 	}
+	// Serve a signed next release of the same bundle, the way the release
+	// workflow publishes one: same archive, revision moved forward.
+	descriptor["revision"] = descriptor["revision"].(float64) + 1
 	descriptor["signature"] = authority.sign(t, archive, testOfficialSignerURI, time.Now())
 	descriptorRaw, e := json.Marshal(descriptor)
 	if e != nil {

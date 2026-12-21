@@ -92,7 +92,7 @@ func TestRuleFeedIntegration(t *testing.T) {
 	a.feedHTTP = transport
 	b.feedHTTP = transport
 	c.call("POST", path+"/sync", map[string]any{}, 200)
-	if e := b.syncFeed(ctx, id, false, "scheduler"); e != nil {
+	if _, e := b.syncFeed(ctx, id, false, "scheduler"); e != nil {
 		t.Fatal(e)
 	}
 	if downloads.Load() != 1 {
@@ -160,9 +160,9 @@ func TestRuleFeedIntegration(t *testing.T) {
 		return &http.Response{StatusCode: 304, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})
 	done := make(chan error, 1)
-	go func() { done <- a.syncFeed(ctx, id, true, "test") }()
+	go func() { _, e := a.syncFeed(ctx, id, true, "test"); done <- e }()
 	<-entered
-	if e := b.syncFeed(ctx, id, true, "test"); e == nil {
+	if _, e := b.syncFeed(ctx, id, true, "test"); e == nil {
 		t.Fatal("competing replica acquired sync")
 	}
 	close(release)
