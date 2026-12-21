@@ -55,6 +55,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |
 | Use the management API                                         | [API reference](management-api.md)                                             |
 | Build, test and inspect verification results                   | [Development](development.md) · [Verification](verification.md)                |
+| Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
 | Maintain accurate public documentation                         | [Documentation guidelines](maintaining-documentation.md)                       |
 

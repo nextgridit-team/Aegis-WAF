@@ -25,6 +25,8 @@ Verified locally on 2026-10-20 using Go 1.26.2, Node 22.23.3, PostgreSQL 18.4, a
 
 The browser test uses synthetic certificates and an isolated deployment. Screenshots were inspected under `/tmp/aegis-waf-browser`; these are local test artifacts, not shipped assets. The mobile operational tables scroll horizontally to preserve readable hostnames and actions.
 
+A published image is checked separately: see the [release gate rehearsal](operator-verification.md) for the operator procedure that installs the released digest, restores a backup, upgrades and rolls back, and exercises the agent boundary.
+
 ## Reproduce
 
 Backend instructions are in the [development guide](development.md). Integration tests create/drop isolated schemas, so `TEST_DATABASE_URL` must point at a dedicated test database with schema-creation permission. Ordinary `go test` reports skipped integration tests when that variable is absent.
