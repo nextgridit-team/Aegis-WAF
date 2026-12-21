@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -116,12 +117,17 @@ func parseApplicationScope(raw []byte) []int64 {
 }
 
 // formatApplicationScope renders a parsed scope back to its stored JSON.
-func formatApplicationScope(scope []int64) string {
+// A []int64 always marshals; the error is propagated rather than discarded
+// so no caller can silently store a malformed scope.
+func formatApplicationScope(scope []int64) (string, error) {
 	if scope == nil {
-		return `"all"`
+		return `"all"`, nil
 	}
-	out, _ := json.Marshal(scope)
-	return string(out)
+	out, e := json.Marshal(scope)
+	if e != nil {
+		return "", fmt.Errorf("render application scope: %w", e)
+	}
+	return string(out), nil
 }
 
 // scopeCovers reports whether every target application is inside the scope.
@@ -162,71 +168,114 @@ func (a *App) authorizeAdminScope(ctx context.Context, r *http.Request, who iden
 // administrator.
 func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string) ([]int64, bool) {
 	if adminPathSiteRoutes[pattern] {
-		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if e != nil || id < 1 {
-			return nil, false
-		}
-		return []int64{id}, true
+		return scopePathSiteTargets(r)
 	}
 	if query, isQuery := adminObjectSiteRoutes[pattern]; isQuery {
-		id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if e != nil || id < 1 {
-			return nil, false
-		}
-		rows, e := a.db.Query(ctx, query, id)
-		if e != nil {
-			return nil, false
-		}
-		defer rows.Close()
-		var targets []int64
-		for rows.Next() {
-			var site int64
-			if e = rows.Scan(&site); e != nil {
-				return nil, false
-			}
-			targets = append(targets, site)
-		}
-		if rows.Err() != nil || len(targets) == 0 {
-			// A missing object has no in-scope owner: fail closed for the
-			// scoped administrator (everyone else 404s in the handler).
-			return nil, false
-		}
-		if pattern == "PUT /api/policies/{id}" {
-			// A policy update replaces its assignments: the new set named in
-			// the body is checked alongside the applications it touches.
-			targets = append(targets, peekPolicyBodySites(r)...)
-		}
-		return targets, true
+		return a.scopeObjectSiteTargets(ctx, r, pattern, query)
 	}
 	if adminBodySiteRoutes[pattern] {
-		switch pattern {
-		case "POST /api/rules":
-			if site, ok := peekJSONSite(r, "scope", "site_id"); ok {
-				return []int64{site}, true
-			}
-		case "POST /api/rule-feeds":
-			if site, ok := peekJSONSite(r, "", "site_id"); ok {
-				return []int64{site}, true
-			}
-		case "POST /api/policies":
-			if sites := peekPolicyBodySites(r); len(sites) > 0 {
-				return sites, true
-			}
-		}
-		return nil, false
+		return scopeBodySiteTargets(r, pattern)
 	}
 	if adminQuerySiteRoutes[pattern] {
-		raw := r.URL.Query().Get("site_id")
-		if raw == "" {
-			return nil, false // unfiltered: workspace-wide read
-		}
-		id, e := strconv.ParseInt(raw, 10, 64)
-		if e != nil || id < 1 {
-			return nil, false
-		}
-		return []int64{id}, true
+		return scopeQuerySiteTargets(r)
 	}
 	return nil, false // workspace-wide authority
+}
+
+// scopePathID parses a route's {id} path value; ids below 1 fail closed.
+func scopePathID(r *http.Request) (int64, bool) {
+	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if e != nil || id < 1 {
+		return 0, false
+	}
+	return id, true
+}
+
+// scopePathSiteTargets resolves a route whose path id names the application
+// directly.
+func scopePathSiteTargets(r *http.Request) ([]int64, bool) {
+	id, ok := scopePathID(r)
+	if !ok {
+		return nil, false
+	}
+	return []int64{id}, true
+}
+
+// scopeObjectSiteTargets resolves a route whose path id names an object
+// owned by one or more applications.
+func (a *App) scopeObjectSiteTargets(ctx context.Context, r *http.Request, pattern, query string) ([]int64, bool) {
+	id, ok := scopePathID(r)
+	if !ok {
+		return nil, false
+	}
+	targets, ok := a.querySiteTargets(ctx, query, id)
+	if !ok {
+		return nil, false
+	}
+	if pattern == "PUT /api/policies/{id}" {
+		// A policy update replaces its assignments: the new set named in
+		// the body is checked alongside the applications it touches.
+		targets = append(targets, peekPolicyBodySites(r)...)
+	}
+	return targets, true
+}
+
+// querySiteTargets runs an ownership query and returns the site ids it
+// lists. A missing object has no in-scope owner: fail closed for the
+// scoped administrator (everyone else 404s in the handler).
+func (a *App) querySiteTargets(ctx context.Context, query string, id int64) ([]int64, bool) {
+	rows, e := a.db.Query(ctx, query, id)
+	if e != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	var targets []int64
+	for rows.Next() {
+		var site int64
+		if e = rows.Scan(&site); e != nil {
+			return nil, false
+		}
+		targets = append(targets, site)
+	}
+	if rows.Err() != nil || len(targets) == 0 {
+		return nil, false
+	}
+	return targets, true
+}
+
+// scopeBodySiteTargets resolves the application a creation body names. A
+// body that cannot be read or parsed yields no site and fails closed.
+func scopeBodySiteTargets(r *http.Request, pattern string) ([]int64, bool) {
+	switch pattern {
+	case "POST /api/rules":
+		if site, ok := peekJSONSite(r, "scope", "site_id"); ok {
+			return []int64{site}, true
+		}
+	case "POST /api/rule-feeds":
+		if site, ok := peekJSONSite(r, "", "site_id"); ok {
+			return []int64{site}, true
+		}
+	case "POST /api/policies":
+		if sites := peekPolicyBodySites(r); len(sites) > 0 {
+			return sites, true
+		}
+	}
+	return nil, false
+}
+
+// scopeQuerySiteTargets resolves a collection read's site_id filter; with
+// the filter absent the read is workspace-wide, which a scoped
+// administrator may not perform.
+func scopeQuerySiteTargets(r *http.Request) ([]int64, bool) {
+	raw := r.URL.Query().Get("site_id")
+	if raw == "" {
+		return nil, false // unfiltered: workspace-wide read
+	}
+	id, e := strconv.ParseInt(raw, 10, 64)
+	if e != nil || id < 1 {
+		return nil, false
+	}
+	return []int64{id}, true
 }
 
 // peekJSONSite extracts one integer from a nested JSON body without
@@ -317,41 +366,59 @@ func (a *App) validateApplicationScope(ctx context.Context, raw json.RawMessage)
 			return nil, nil
 		}
 	case []any:
-		if len(v) == 0 || len(v) > 100 {
-			return nil, invalid("application_scope must name between 1 and 100 applications")
+		ids, e := parseScopeIDs(v)
+		if e != nil {
+			return nil, e
 		}
-		out := make([]int64, 0, len(v))
-		seen := map[int64]bool{}
-		for _, item := range v {
-			f, ok := item.(float64)
-			if !ok || f < 1 || f != math.Trunc(f) {
-				return nil, invalid("application_scope entries must be application ids")
-			}
-			id := int64(f)
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			out = append(out, id)
+		if e := a.requireExistingApplications(ctx, ids); e != nil {
+			return nil, e
 		}
-		for _, id := range out {
-			var exists bool
-			if e := a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
-				return nil, e
-			}
-			if !exists {
-				return nil, invalid("application_scope references an unknown application")
-			}
-		}
-		return out, nil
+		return ids, nil
 	}
 	return nil, invalid(`application_scope must be "all" or an array of application ids`)
 }
 
+// parseScopeIDs validates scope entries as application ids and returns
+// them deduplicated, in input order.
+func parseScopeIDs(v []any) ([]int64, error) {
+	if len(v) == 0 || len(v) > 100 {
+		return nil, invalid("application_scope must name between 1 and 100 applications")
+	}
+	out := make([]int64, 0, len(v))
+	seen := map[int64]bool{}
+	for _, item := range v {
+		f, ok := item.(float64)
+		if !ok || f < 1 || f != math.Trunc(f) {
+			return nil, invalid("application_scope entries must be application ids")
+		}
+		id := int64(f)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// requireExistingApplications rejects ids that name no application.
+func (a *App) requireExistingApplications(ctx context.Context, ids []int64) error {
+	for _, id := range ids {
+		var exists bool
+		if e := a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
+			return e
+		}
+		if !exists {
+			return invalid("application_scope references an unknown application")
+		}
+	}
+	return nil
+}
+
 // storedScope renders a validated scope for storage.
-func storedScope(scope []int64) string {
+func storedScope(scope []int64) (string, error) {
 	if scope == nil {
-		return `"all"`
+		return `"all"`, nil
 	}
 	return formatApplicationScope(scope)
 }

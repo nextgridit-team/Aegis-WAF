@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -740,6 +741,10 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 	if e != nil {
 		return e
 	}
+	stored, e := storedScope(scope)
+	if e != nil {
+		return e
+	}
 	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), 12)
 	if e != nil {
 		return e
@@ -757,16 +762,16 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 		return apiError{409, "username already exists"}
 	}
 	var id int64
-	if e = tx.QueryRow(r.Context(), "INSERT INTO administrators(username,password_hash,role,application_scope) VALUES($1,$2,$3,$4::jsonb) RETURNING id", b.Username, string(hashed), b.Role, storedScope(scope)).Scan(&id); e != nil {
+	if e = tx.QueryRow(r.Context(), "INSERT INTO administrators(username,password_hash,role,application_scope) VALUES($1,$2,$3,$4::jsonb) RETURNING id", b.Username, string(hashed), b.Role, stored).Scan(&id); e != nil {
 		return e
 	}
-	if e = audit(r.Context(), tx, i.Username, "administrator.created", fmt.Sprintf("%d:role=%s,scope=%s", id, b.Role, storedScope(scope))); e != nil {
+	if e = audit(r.Context(), tx, i.Username, "administrator.created", fmt.Sprintf("%d:role=%s,scope=%s", id, b.Role, stored)); e != nil {
 		return e
 	}
 	if e = tx.Commit(r.Context()); e != nil {
 		return e
 	}
-	respond(w, 201, map[string]any{"id": id, "application_scope": json.RawMessage(storedScope(scope))})
+	respond(w, 201, map[string]any{"id": id, "application_scope": json.RawMessage(stored)})
 	return nil
 }
 
@@ -791,29 +796,47 @@ func (a *App) changeAdministratorScope(w http.ResponseWriter, r *http.Request, i
 	if id == i.ID {
 		return invalid("an administrator cannot change their own application scope")
 	}
-	tx, e := a.db.Begin(r.Context())
+	stored, e := storedScope(scope)
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	if e := a.applyAdministratorScope(r.Context(), id, stored, i); e != nil {
+		return e
+	}
+	respond(w, 200, map[string]any{"id": id, "application_scope": json.RawMessage(stored)})
+	return nil
+}
+
+// applyAdministratorScope records a validated scope and its audit row in
+// one transaction, locking the administrator row for the change.
+func (a *App) applyAdministratorScope(ctx context.Context, id int64, stored string, actor identity) error {
+	tx, e := a.db.Begin(ctx)
+	if e != nil {
+		return e
+	}
+	defer rollbackAdminScope(ctx, tx, id)
 	var current []byte
-	if e = tx.QueryRow(r.Context(), "SELECT application_scope FROM administrators WHERE id=$1 FOR UPDATE", id).Scan(&current); e != nil {
+	if e = tx.QueryRow(ctx, "SELECT application_scope FROM administrators WHERE id=$1 FOR UPDATE", id).Scan(&current); e != nil {
 		if errors.Is(e, pgx.ErrNoRows) {
 			return apiError{404, "administrator not found"}
 		}
 		return e
 	}
-	if _, e = tx.Exec(r.Context(), "UPDATE administrators SET application_scope=$2::jsonb WHERE id=$1", id, storedScope(scope)); e != nil {
+	if _, e = tx.Exec(ctx, "UPDATE administrators SET application_scope=$2::jsonb WHERE id=$1", id, stored); e != nil {
 		return e
 	}
-	if e = audit(r.Context(), tx, i.Username, "administrator.scope_changed", fmt.Sprintf("%d:%s->%s", id, string(current), storedScope(scope))); e != nil {
+	if e = audit(ctx, tx, actor.Username, "administrator.scope_changed", fmt.Sprintf("%d:%s->%s", id, string(current), stored)); e != nil {
 		return e
 	}
-	if e = tx.Commit(r.Context()); e != nil {
-		return e
+	return tx.Commit(ctx)
+}
+
+// rollbackAdminScope records an unexpected scope-change rollback failure;
+// ErrTxClosed after a successful commit is the expected cleanup result.
+func rollbackAdminScope(ctx context.Context, tx pgx.Tx, adminID int64) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("administrator scope change rollback failed", "admin_id", adminID, "error", e)
 	}
-	respond(w, 200, map[string]any{"id": id, "application_scope": json.RawMessage(storedScope(scope))})
-	return nil
 }
 
 func (a *App) changeAdministratorRole(w http.ResponseWriter, r *http.Request, i identity) error {

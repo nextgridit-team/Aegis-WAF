@@ -18,6 +18,38 @@ import (
 // administrator cannot even be created (application_scope is rejected as an
 // unknown field), and the out-of-scope probes they pin to 403 would succeed.
 
+// adminScopeCSRF extracts the csrf token from a login response, failing the
+// test when the response carries none.
+func adminScopeCSRF(t *testing.T, login map[string]any) string {
+	t.Helper()
+	csrf, ok := login["csrf"].(string)
+	if !ok {
+		t.Fatalf("login response missing csrf: %v", login)
+	}
+	return csrf
+}
+
+// adminScopeID returns the id of the named administrator in a listing.
+func adminScopeID(t *testing.T, rows []map[string]any, username string) int64 {
+	t.Helper()
+	for _, row := range rows {
+		name, ok := row["username"].(string)
+		if !ok {
+			t.Fatalf("administrator row missing username: %v", row)
+		}
+		if name != username {
+			continue
+		}
+		id, ok := row["id"].(float64)
+		if !ok {
+			t.Fatalf("administrator row missing id: %v", row)
+		}
+		return int64(id)
+	}
+	t.Fatalf("administrator %q not found in listing", username)
+	return 0
+}
+
 func TestAdministratorApplicationScope(t *testing.T) {
 	cfg, a, s := adminFixture(t)
 	_ = cfg
@@ -25,7 +57,7 @@ func TestAdministratorApplicationScope(t *testing.T) {
 
 	owner := adminClient(t, s)
 	owner.call("POST", "/api/setup", map[string]string{"username": "owner-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	owner.csrf = adminLogin(t, owner, "owner-admin", adminOwnerPW)["csrf"].(string)
+	owner.csrf = adminScopeCSRF(t, adminLogin(t, owner, "owner-admin", adminOwnerPW))
 
 	// Two applications to scope between.
 	siteA := mustID(t, owner.call("POST", "/api/sites", map[string]any{"name": "Scoped app", "hostnames": []string{"scoped.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
@@ -45,7 +77,11 @@ func TestAdministratorApplicationScope(t *testing.T) {
 	}
 	scopes := map[string]any{}
 	for _, row := range admins {
-		scopes[row["username"].(string)] = row["application_scope"]
+		name, ok := row["username"].(string)
+		if !ok {
+			t.Fatalf("administrator row missing username: %v", row)
+		}
+		scopes[name] = row["application_scope"]
 	}
 	if scopes["scoped"] == nil || fmt.Sprint(scopes["scoped"]) != fmt.Sprintf("[%d]", siteA) {
 		t.Fatalf("scoped administrator application_scope = %v, want [%d]", scopes["scoped"], siteA)
@@ -55,7 +91,7 @@ func TestAdministratorApplicationScope(t *testing.T) {
 	}
 
 	scoped := adminClient(t, s)
-	scoped.csrf = adminLogin(t, scoped, "scoped", adminOperatorPW)["csrf"].(string)
+	scoped.csrf = adminScopeCSRF(t, adminLogin(t, scoped, "scoped", adminOperatorPW))
 
 	// In-scope application operations succeed for the scoped administrator.
 	scoped.call("GET", "/api/access-logs?site_id="+fmt.Sprint(siteA), nil, 200)
@@ -100,12 +136,7 @@ func TestAdministratorApplicationScope(t *testing.T) {
 	owner.call("GET", "/api/administrators", nil, 200)
 
 	// Scope changes are audited with the transition recorded.
-	scopedID := int64(0)
-	for _, row := range admins {
-		if row["username"].(string) == "scoped" {
-			scopedID = int64(row["id"].(float64))
-		}
-	}
+	scopedID := adminScopeID(t, admins, "scoped")
 	owner.call("PUT", "/api/administrators/"+fmt.Sprint(scopedID)+"/scope", map[string]any{"application_scope": "all"}, 200)
 	if n := adminAuditCount(t, a, "administrator.scope_changed"); n != 1 {
 		t.Fatalf("scope change audit rows = %d, want 1", n)
@@ -121,7 +152,7 @@ func TestAdministratorApplicationScopeReassignment(t *testing.T) {
 	_ = a
 	owner := adminClient(t, s)
 	owner.call("POST", "/api/setup", map[string]string{"username": "owner-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
-	owner.csrf = adminLogin(t, owner, "owner-admin", adminOwnerPW)["csrf"].(string)
+	owner.csrf = adminScopeCSRF(t, adminLogin(t, owner, "owner-admin", adminOwnerPW))
 
 	siteA := mustID(t, owner.call("POST", "/api/sites", map[string]any{"name": "First", "hostnames": []string{"first.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
 	siteB := mustID(t, owner.call("POST", "/api/sites", map[string]any{"name": "Second", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
@@ -131,19 +162,14 @@ func TestAdministratorApplicationScopeReassignment(t *testing.T) {
 	if e := json.Unmarshal(owner.call("GET", "/api/administrators", nil, 200), &admins); e != nil {
 		t.Fatal(e)
 	}
-	var moverID int64
-	for _, row := range admins {
-		if row["username"].(string) == "mover" {
-			moverID = int64(row["id"].(float64))
-		}
-	}
+	moverID := adminScopeID(t, admins, "mover")
 	owner.call("PUT", "/api/administrators/"+fmt.Sprint(moverID)+"/scope", map[string]any{"application_scope": []int64{siteB + 100}}, 400)
 	owner.call("PUT", "/api/administrators/"+fmt.Sprint(moverID)+"/scope", map[string]any{"application_scope": []int64{}}, 400)
 	owner.call("PUT", "/api/administrators/999/scope", map[string]any{"application_scope": []int64{siteA}}, 404)
 	owner.call("PUT", "/api/administrators/"+fmt.Sprint(moverID)+"/scope", map[string]any{"application_scope": []int64{siteA, siteB, siteA}}, 200)
 
 	mover := adminClient(t, s)
-	mover.csrf = adminLogin(t, mover, "mover", adminOperatorPW)["csrf"].(string)
+	mover.csrf = adminScopeCSRF(t, adminLogin(t, mover, "mover", adminOperatorPW))
 	mover.call("GET", "/api/access-logs?site_id="+fmt.Sprint(siteB), nil, 200)
 	mover.call("GET", "/api/access-logs?site_id="+fmt.Sprint(siteA), nil, 200)
 	if n := adminAuditCount(t, a, "administrator.scope_changed"); n != 1 {
@@ -154,11 +180,6 @@ func TestAdministratorApplicationScopeReassignment(t *testing.T) {
 	mover.call("PUT", "/api/administrators/"+fmt.Sprint(moverID)+"/scope", map[string]any{"application_scope": "all"}, 403)
 
 	// An administrator cannot change their own scope.
-	var ownerID int64
-	for _, row := range admins {
-		if row["username"].(string) == "owner-admin" {
-			ownerID = int64(row["id"].(float64))
-		}
-	}
+	ownerID := adminScopeID(t, admins, "owner-admin")
 	owner.call("PUT", "/api/administrators/"+fmt.Sprint(ownerID)+"/scope", map[string]any{"application_scope": []int64{siteA}}, 400)
 }
