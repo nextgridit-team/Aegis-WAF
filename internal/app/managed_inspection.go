@@ -147,7 +147,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.Inspection = "body_limit"
 		return result, true, http.StatusRequestEntityTooLarge
 	}
-	var prefix []byte
+	var prefix, inspected []byte
 	if transaction.IsRequestBodyAccessible() && r.Body != nil && r.Body != http.NoBody {
 		var e error
 		prefix, e = io.ReadAll(io.LimitReader(r.Body, int64(runtime.Options.BodyLimit)+1))
@@ -155,7 +155,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			result.Inspection = "invalid_request"
 			return result, true, http.StatusBadRequest
 		}
-		inspected := prefix
+		inspected = prefix
 		if len(prefix) > runtime.Options.BodyLimit {
 			result.Inspection = "partial"
 			if runtime.Options.Mode == "block" && runtime.Options.BodyLimitAction == "reject" {
@@ -199,6 +199,16 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.ProseWaived = waived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
+			return result, true, http.StatusForbidden
+		}
+	}
+	if runtime.Options.XMLInspection == "on" {
+		finding, limit := inspectXML(transaction, requestContentType(r), inspected)
+		result.XML = finding
+		if limit {
+			result.Inspection = "xml_limit"
+		}
+		if (limit || finding != nil && finding.blocks()) && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
 		}
 	}
