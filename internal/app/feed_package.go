@@ -18,8 +18,8 @@ const maxPackedCatalogueRules = 2000
 type cataloguePackage struct {
 	Path       string             `json:"path"`
 	SHA256     string             `json:"sha256"`
-	RuleCount int                `json:"rule_count"`
-	SizeBytes int64              `json:"size_bytes"`
+	RuleCount  int                `json:"rule_count"`
+	SizeBytes  int64              `json:"size_bytes"`
 	Detections *packageDetections `json:"detections,omitempty"`
 }
 

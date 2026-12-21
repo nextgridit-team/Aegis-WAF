@@ -28,6 +28,9 @@ func TestBaselinePolicyProvisioningAndAssignment(t *testing.T) {
 	if baseline.Name != "Baseline protection" || baseline.Mode != "block" || baseline.ManagedSignatures.Mode != "block" || baseline.ManagedSignatures.Paranoia != 1 || baseline.ManagedSignatures.BodyLimit != 1<<20 || baseline.BotEnabled || baseline.FloodEnabled || baseline.ManagedSignatures.ResponseMode != "off" || baseline.ManagedSignatures.ResponseBodyLimit != 256<<10 || baseline.ManagedSignatures.BodyLimitAction != "reject" {
 		t.Fatalf("unexpected baseline %+v", baseline)
 	}
+	if !baseline.ManagedSignatures.DetectionPack {
+		t.Fatal("seeded baseline must ship with the detection pack enabled")
+	}
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
 	jar, _ := cookiejar.New(nil)
@@ -112,5 +115,59 @@ func TestBaselinePolicyProvisioningAndAssignment(t *testing.T) {
 	a.db.QueryRow(ctx, "SELECT spec->>'name' FROM policies WHERE id=$1", id).Scan(&name)
 	if !strings.Contains(name, "My baseline") {
 		t.Fatal("existing policy lost")
+	}
+}
+
+// Pre-existing baselines gain detection_pack exactly once: the upgrade fires
+// when the field is absent, never re-enables an operator's explicit "off", and
+// leaves the marker query empty afterwards.
+func TestBaselineDetectionPackUpgradeIsOneTime(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	ctx := context.Background()
+	var id int64
+	var raw []byte
+	if e := a.db.QueryRow(ctx, "SELECT p.id,p.spec FROM policies p JOIN built_in_policies b ON b.policy_id=p.id WHERE b.key='baseline-protection'").Scan(&id, &raw); e != nil {
+		t.Fatal(e)
+	}
+	// Rewind the spec to its pre-pack shape: same settings, no detection_pack field.
+	var spec map[string]any
+	if e := json.Unmarshal(raw, &spec); e != nil {
+		t.Fatal(e)
+	}
+	managed := spec["managed_signatures"].(map[string]any)
+	delete(managed, "detection_pack")
+	rewound, e := json.Marshal(spec)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e := a.db.Exec(ctx, "UPDATE policies SET spec=$2 WHERE id=$1", id, rewound); e != nil {
+		t.Fatal(e)
+	}
+	upgrade := func() {
+		tx, e := a.db.Begin(ctx)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback(ctx)
+		if e := seedBaselinePolicy(ctx, tx); e != nil {
+			t.Fatal(e)
+		}
+		if e := tx.Commit(ctx); e != nil {
+			t.Fatal(e)
+		}
+	}
+	upgrade()
+	var enabled bool
+	if e := a.db.QueryRow(ctx, "SELECT (p.spec->'managed_signatures'->>'detection_pack')::boolean FROM policies p JOIN built_in_policies b ON b.policy_id=p.id WHERE b.key='baseline-protection'").Scan(&enabled); e != nil || !enabled {
+		t.Fatal("pre-existing baseline did not gain the detection pack", e)
+	}
+	// An operator turning the pack off must keep that choice across restarts.
+	if _, e := a.db.Exec(ctx, "UPDATE policies SET spec=jsonb_set(spec, '{managed_signatures,detection_pack}', 'false') WHERE id=$1", id); e != nil {
+		t.Fatal(e)
+	}
+	upgrade()
+	if e := a.db.QueryRow(ctx, "SELECT (p.spec->'managed_signatures'->>'detection_pack')::boolean FROM policies p JOIN built_in_policies b ON b.policy_id=p.id WHERE b.key='baseline-protection'").Scan(&enabled); e != nil || enabled {
+		t.Fatal("upgrade re-enabled an explicitly disabled detection pack", e)
 	}
 }

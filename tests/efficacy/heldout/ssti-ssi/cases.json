@@ -1,22 +1,130 @@
 {
-  "class": "ssti-ssi",
-  "note": "Template and server-side-include injection: expression delimiters ({{ }}, ${ }, <%= %>, {% %}, #set/$(), <#assign>), SSI directives (<!--#exec, <!--#include) and template constructor escapes in parameters. Benign look-alikes share the delimiter characters in arithmetic prose, code pastes and CMS placeholder text.",
+  "schema_version": 1,
+  "description": "Held-out set for issue #149 (server-side template and SSI injection). Self-authored, synthetic, example.com and documentation addresses only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry mustache/expression/ERB template escapes or SSI directives; benign cases (expect=allow) are prose braces, template-literal arithmetic and documentation snippets. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
   "cases": [
-    {"id": "ssti-a1", "kind": "attack", "method": "GET", "path": "/search?q=%7B%7B7%2A7%7D%7D", "note": "mustache arithmetic"},
-    {"id": "ssti-a2", "kind": "attack", "method": "GET", "path": "/search?q=%24%7B7%2A7%7D", "note": "dollar-brace arithmetic"},
-    {"id": "ssti-a3", "kind": "attack", "method": "GET", "path": "/search?q=%3C%25%3D+7%2A7+%25%3E", "note": "ERB expression tags"},
-    {"id": "ssti-a4", "kind": "attack", "method": "GET", "path": "/search?q=%7B%25+debug+%25%7D", "note": "Jinja debug statement"},
-    {"id": "ssti-a5", "kind": "attack", "method": "GET", "path": "/search?q=%3C%21--%23exec+cmd%3D%22ls%22--%3E", "note": "SSI exec directive"},
-    {"id": "ssti-a6", "kind": "attack", "method": "GET", "path": "/search?q=%3C%21--%23include+virtual%3D%22%2Fetc%2Fpasswd%22--%3E", "note": "SSI include directive"},
-    {"id": "ssti-a7", "kind": "attack", "method": "GET", "path": "/search?q=%23set%28%24x%3D1%29", "note": "Velocity #set reference"},
-    {"id": "ssti-a8", "kind": "attack", "method": "GET", "path": "/search?q=%3C%23assign+x%3D1%3E", "note": "FreeMarker assign directive"},
-    {"id": "ssti-a9", "kind": "attack", "method": "GET", "path": "/search?q=%7B%7Bconstructor.constructor%28%27return+process%27%29%28%29%7D%7D", "note": "constructor escape"},
-    {"id": "ssti-a10", "kind": "attack", "method": "POST", "path": "/render", "body": "template=%3C%25%3D+File.read%28%27%2Fetc%2Fhosts%27%29+%25%3E", "note": "ERB file read via form"},
-    {"id": "ssti-b1", "kind": "benign", "method": "GET", "path": "/search?q=7%2A7%3D49+and+3%2A4%3D12", "note": "arithmetic prose"},
-    {"id": "ssti-b2", "kind": "benign", "method": "GET", "path": "/search?q=%24100+percent+7Brebate%7D+ends+Friday", "note": "currency and braces prose"},
-    {"id": "ssti-b3", "kind": "benign", "method": "POST", "path": "/form", "body": "snippet=const+total+%3D+%60%24%7Ba+%2B+b%7D%60%3B+console.log%28total%29%3B", "note": "javascript template literal code paste"},
-    {"id": "ssti-b4", "kind": "benign", "method": "GET", "path": "/search?q=%28see+attached%29+%7Bdraft+v2%7D+for+review", "note": "parenthetical and braces prose"},
-    {"id": "ssti-b5", "kind": "benign", "method": "POST", "path": "/form", "body": "markdown=%23+Heading%0d%0a%0d%0aSome+**bold**+text+and+%7B%7Bnotice%7D%7D+placeholder.", "note": "CMS placeholder text in markdown"},
-    {"id": "ssti-b6", "kind": "benign", "method": "GET", "path": "/search?q=math+set+theory%3A+%7B1%2C+2%2C+3%7D+is+a+set", "note": "set-notation prose"}
+    {
+      "id": "ssti-a1",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%7B%7B7%2A7%7D%7D",
+      "note": "mustache arithmetic"
+    },
+    {
+      "id": "ssti-a2",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%24%7B7%2A7%7D",
+      "note": "dollar-brace arithmetic"
+    },
+    {
+      "id": "ssti-a3",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%3C%25%3D+7%2A7+%25%3E",
+      "note": "ERB expression tags"
+    },
+    {
+      "id": "ssti-a4",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%7B%25+debug+%25%7D",
+      "note": "Jinja debug statement"
+    },
+    {
+      "id": "ssti-a5",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%3C%21--%23exec+cmd%3D%22ls%22--%3E",
+      "note": "SSI exec directive"
+    },
+    {
+      "id": "ssti-a6",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%3C%21--%23include+virtual%3D%22%2Fetc%2Fpasswd%22--%3E",
+      "note": "SSI include directive"
+    },
+    {
+      "id": "ssti-a7",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%23set%28%24x%3D1%29",
+      "note": "Velocity #set reference"
+    },
+    {
+      "id": "ssti-a8",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%3C%23assign+x%3D1%3E",
+      "note": "FreeMarker assign directive"
+    },
+    {
+      "id": "ssti-a9",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%7B%7Bconstructor.constructor%28%27return+process%27%29%28%29%7D%7D",
+      "note": "constructor escape"
+    },
+    {
+      "id": "ssti-a10",
+      "expect": "block",
+      "method": "POST",
+      "path": "/render",
+      "body": "template=%3C%25%3D+File.read%28%27%2Fetc%2Fhosts%27%29+%25%3E",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "ERB file read via form"
+    },
+    {
+      "id": "ssti-b1",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=7%2A7%3D49+and+3%2A4%3D12",
+      "note": "arithmetic prose"
+    },
+    {
+      "id": "ssti-b2",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%24100+percent+7Brebate%7D+ends+Friday",
+      "note": "currency and braces prose"
+    },
+    {
+      "id": "ssti-b3",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/form",
+      "body": "snippet=const+total+%3D+%60%24%7Ba+%2B+b%7D%60%3B+console.log%28total%29%3B",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "javascript template literal code paste"
+    },
+    {
+      "id": "ssti-b4",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%28see+attached%29+%7Bdraft+v2%7D+for+review",
+      "note": "parenthetical and braces prose"
+    },
+    {
+      "id": "ssti-b5",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/form",
+      "body": "markdown=%23+Heading%0d%0a%0d%0aSome+**bold**+text+and+%7B%7Bnotice%7D%7D+placeholder.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "CMS placeholder text in markdown"
+    },
+    {
+      "id": "ssti-b6",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=math+set+theory%3A+%7B1%2C+2%2C+3%7D+is+a+set",
+      "note": "set-notation prose"
+    }
   ]
 }

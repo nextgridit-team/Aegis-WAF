@@ -736,9 +736,32 @@ const path = require("node:path");
       Object.hasOwn(saved.spec.managed_signatures, "application_presets"),
       false,
     );
+    // Detection pack: checkbox round-trips a boolean and stays absent when off.
+    await open();
+    await section("Signature protection");
+    const packBox = form().locator('[name=signature_detection_pack]');
+    assert.equal(await packBox.isChecked(), false);
+    await packBox.check();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(saved.spec.managed_signatures.detection_pack, true);
+    await open();
+    await section("Signature protection");
+    assert.equal(await packBox.isChecked(), true);
+    await packBox.uncheck();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      Object.hasOwn(saved.spec.managed_signatures, "detection_pack"),
+      false,
+    );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults",
+      "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults; detection pack",
     );
   } finally {
     await browser.close();

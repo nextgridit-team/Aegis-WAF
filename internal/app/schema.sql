@@ -306,9 +306,9 @@ INSERT INTO schema_version VALUES (32) ON CONFLICT DO NOTHING;
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS client_fingerprint text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (33) ON CONFLICT DO NOTHING;
 
--- Version 35: detection packs (issue #149). SecLang detection files shipped as
+-- Version 34: detection packs (issue #149). SecLang detection files shipped as
 -- a feed artifact type; one row per feed, replaced wholesale per release. The
 -- revision guard mirrors rule_catalog: a release that changes pack contents
 -- must carry a higher manifest revision.
 CREATE TABLE IF NOT EXISTS detection_packs(feed_id integer PRIMARY KEY REFERENCES rule_feeds ON DELETE CASCADE,revision integer NOT NULL,digest text NOT NULL,files jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
-INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;

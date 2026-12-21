@@ -153,9 +153,9 @@ def load_release(path: Path) -> Result:
     if document.get("schema_version") not in (3, 4) or not isinstance(document.get("package"), dict):
         return Result(False, None, "release descriptor must be a schema 3 or schema 4 package release")
     if document.get("schema_version") == 4:
-        detections = document.get("detections")
+        detections = (document.get("package") or {}).get("detections")
         if not isinstance(detections, dict) or not isinstance(detections.get("file_count"), int) or detections["file_count"] < 1:
-            return Result(False, None, "schema 4 release descriptor must carry a detections file count")
+            return Result(False, None, "schema 4 release descriptor must carry a package.detections file count")
     if "signature" in document:
         return Result(False, None, "release descriptor already carries a signature")
     return Result(True, document, None)

@@ -166,3 +166,44 @@ func TestOfficialCatalogueRejectsSchemaDowngrade(t *testing.T) {
 		t.Fatal("downgrade rejection must name the schema-3 requirement", e)
 	}
 }
+
+// The two release artifact kinds stay disjoint at the manifest gate: a
+// schema-3 descriptor must not claim detection files, and a schema-4
+// descriptor must carry them. Engines that only know one schema therefore
+// reject the other kind's manifests cleanly instead of mis-parsing them.
+func TestReleaseSchemasKeepArtifactKindsDisjoint(t *testing.T) {
+	base := &url.URL{Scheme: "https", Host: "feed.test", Path: "/rules/"}
+	descriptor := func(schema int, detections map[string]any) []byte {
+		manifest := map[string]any{
+			"schema_version": schema,
+			"name":           "Aegis community mitigation rules",
+			"revision":       12,
+			"package": map[string]any{
+				"path":       "community-rules.zip",
+				"sha256":     "5f100bc636cb29a3f7b0dd4cfb135fa223396aec96eae0add9642855fba33050",
+				"rule_count": 100,
+				"size_bytes": 137910,
+			},
+		}
+		if detections != nil {
+			manifest["package"].(map[string]any)["detections"] = detections
+		}
+		raw, e := json.Marshal(manifest)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return raw
+	}
+	if _, e := parseRuleManifest(descriptor(3, map[string]any{"file_count": 1}), base); e == nil || !strings.Contains(e.Error(), "version 3") {
+		t.Fatal("a schema-3 release carrying detection files must be rejected", e)
+	}
+	if _, e := parseRuleManifest(descriptor(4, nil), base); e == nil || !strings.Contains(e.Error(), "version 4") {
+		t.Fatal("a schema-4 release without a detection pack must be rejected", e)
+	}
+	if _, e := parseRuleManifest(descriptor(3, nil), base); e != nil {
+		t.Fatal("a schema-3 release without detection files must still parse", e)
+	}
+	if _, e := parseRuleManifest(descriptor(4, map[string]any{"file_count": 5}), base); e != nil {
+		t.Fatal("a schema-4 release with a detection pack must parse", e)
+	}
+}
