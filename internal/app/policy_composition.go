@@ -445,7 +445,8 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		if options.ResponseBodyLimitAction == "reject" {
 			out.ResponseBodyLimitAction = "reject"
 		}
-		out.AllowedMethods = intersectMethodLists(out.AllowedMethods, options.AllowedMethods)
+		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
+		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
 		out.Exclusions = append(out.Exclusions, options.Exclusions...)
 		out.ScopedExclusions = append(out.ScopedExclusions, options.ScopedExclusions...)
 		if options.StreamWindowBytes != 0 && (out.StreamWindowBytes == 0 || options.StreamWindowBytes < out.StreamWindowBytes) {
@@ -459,9 +460,11 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 	return exclusions, nil
 }
 
-// intersectMethodLists keeps only methods every list allows; an empty list
-// imposes no constraint.
-func intersectMethodLists(left, right []string) []string {
+// intersectTokenLists keeps only tokens every list allows; an empty list
+// imposes no constraint. It composes both allowed methods and allowed
+// request content types: a widened type survives stacking only when every
+// member allows it.
+func intersectTokenLists(left, right []string) []string {
 	if len(left) == 0 {
 		return right
 	}

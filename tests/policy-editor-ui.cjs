@@ -605,6 +605,10 @@ const path = require("node:path");
       ),
       new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     );
+    await form().locator("[name=signature_types_auto]").uncheck();
+    await form()
+      .locator("[name=signature_allowed_content_types]")
+      .fill("application/x-ndjson, application/x-protobuf");
     await form().locator("[name=signature_stream_window_kib]").fill("16");
     await section("Bot & flood protection");
     await expand("Connection and stream limits");
@@ -622,6 +626,10 @@ const path = require("node:path");
       .click();
     await form().waitFor({ state: "detached" });
     assert.equal(saved.spec.managed_signatures.stream_window_bytes, 16384);
+    assert.deepEqual(saved.spec.managed_signatures.allowed_content_types, [
+      "application/x-ndjson",
+      "application/x-protobuf",
+    ]);
     assert.equal(saved.spec.mode, "observe");
     assert.equal(saved.spec.community_mitigations.mode, "observe");
     assert.equal(saved.spec.community_mitigations.update_mode, "follow");
