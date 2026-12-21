@@ -203,6 +203,19 @@ func compileRule(spec RuleSpec) (compiledRule, error) {
 		}
 		switch condition.Op {
 		case "equals", "in", "contains", "prefix":
+			if condition.Field == "path" && condition.Op == "prefix" {
+				// A prefix value is compared against the normalized request
+				// path (see matchPath), so it is compiled to the same spelling:
+				// a value written with dot or duplicate-slash segments would
+				// otherwise silently match nothing. Every compiled rule
+				// passes through here, sealed-cache restores included, so
+				// stored values are covered everywhere. Other operators keep
+				// the value as written — traversal rules must see the
+				// literal spelling.
+				for n, v := range c.values {
+					c.values[n] = matchPath(v)
+				}
+			}
 		case "regex":
 			var e error
 			c.regex, e = regexp.Compile(c.values[0])

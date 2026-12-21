@@ -134,7 +134,7 @@ func TestContentTypeAllowlistOption(t *testing.T) {
 			t.Errorf("%s application/x-evil got%d want403", profile, recorder.Code)
 		}
 		event := <-app.access
-		if !hasRuleID(event.managed.RuleIDs, 920420) {
+		if !containsRuleID(event.managed.RuleIDs, 920420) {
 			t.Errorf("%s application/x-evil missing rule 920420 in %v", profile, event.managed.RuleIDs)
 		}
 		// attack bodies in structured types stay blocked
@@ -192,7 +192,7 @@ func TestContentTypeRawBypass(t *testing.T) {
 		}
 		event := <-payload.app.access
 		for _, id := range payload.forbidden {
-			if hasRuleID(event.managed.RuleIDs, id) {
+			if containsRuleID(event.managed.RuleIDs, id) {
 				t.Errorf("%s fired %d on raw bytes: %v", payload.contentType, id, event.managed.RuleIDs)
 			}
 		}
@@ -226,7 +226,7 @@ func TestContentTypeSimulation(t *testing.T) {
 	}
 }
 
-func hasRuleID(ids []int, want int) bool {
+func containsRuleID(ids []int, want int) bool {
 	for _, id := range ids {
 		if id == want {
 			return true
