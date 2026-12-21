@@ -244,14 +244,21 @@ func (a *App) inspectDecoded(runtime *managedSignatureRuntime, main types.Transa
 			return true, http.StatusForbidden
 		}
 	}
+	return a.inspectCandidates(runtime, runtime.DecodeWAF, candidates, r, ip, reliable, result)
+}
+
+// inspectCandidates runs values through the decode engine (the CRS attack
+// detectors with their own threshold) on a neutral envelope, recording the
+// field, chain and rule ids of every match in result.Decoded.
+func (a *App) inspectCandidates(runtime *managedSignatureRuntime, engine coraza.WAF, candidates []decodeCandidate, r *http.Request, ip netip.Addr, reliable bool, result *managedSignatureResult) (bool, int) {
 	if len(candidates) == 0 {
 		return false, 0
 	}
 	var tx types.Transaction
-	if withOptions, ok := runtime.DecodeWAF.(experimental.WAFWithOptions); ok {
+	if withOptions, ok := engine.(experimental.WAFWithOptions); ok {
 		tx = withOptions.NewTransactionWithOptions(experimental.Options{Context: r.Context()})
 	} else {
-		tx = runtime.DecodeWAF.NewTransaction()
+		tx = engine.NewTransaction()
 	}
 	defer tx.Close()
 	tx.ProcessConnection(ip.String(), 0, "", 0)

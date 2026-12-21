@@ -733,6 +733,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.ProseWaived) > 0 {
 			signals = append(signals, "prose_unconfirmed")
 		}
+		if len(managedResult.GraphQLWaived) > 0 {
+			signals = append(signals, "graphql_confirmed")
+		}
 		if managedResult.RequestBodyError != "" {
 			signals = append(signals, "request_body_parse_error")
 		}
