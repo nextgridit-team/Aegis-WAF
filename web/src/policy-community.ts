@@ -18,11 +18,13 @@ export type CommunitySelection = {
   enabled: boolean;
   update_mode?: "pinned" | "follow";
   mode?: "inherit" | "observe" | "block";
+  technologies?: string[];
   rules: {
     rule_id: number;
     spec: CommunityRule["spec"];
     feed?: { revision: number; digest: string; pack: string };
   }[];
+  deselected?: number[];
 };
 export function communityMarkup(
   available: CommunityRule[],
@@ -35,7 +37,7 @@ export function communityMarkup(
       items.push({ id: old.rule_id, spec: old.spec, pack: old.feed?.pack });
   const selected = new Set(saved.rules.map((r) => r.rule_id));
   const mode = saved.mode || "inherit";
-  return `<section data-community><h3>Community mitigations</h3><label class="check"><input type="checkbox" name="community_enabled" ${saved.enabled ? "checked" : ""}><span>Enable community mitigations</span></label><p class="muted">Choose all available rules or individual mitigations for this policy. These mitigations can block legitimate requests; review compatibility before enforcing. Follow the official feed to apply future releases automatically, or keep a pinned selection for manual review.</p><div data-community-options ${saved.enabled ? "" : "hidden"}><label class="field">Community enforcement<select name="community_mode"><option value="inherit" ${mode === "inherit" ? "selected" : ""}>Follow policy</option><option value="observe" ${mode === "observe" ? "selected" : ""}>Observe</option><option value="block" ${mode === "block" ? "selected" : ""}>Block</option></select><small>Follow policy uses the policy mode. Observe records matches without blocking. Policy Observe or Off always limits enforcement. This setting also applies to catalogue rules in custom groups.</small></label><label class="check"><input type="checkbox" name="community_follow" ${saved.update_mode === "follow" ? "checked" : ""}><span>Follow official feed automatically</span></label><small>New, revised and withdrawn official rules apply after each successful sync. Custom sources stay pinned. Disabled and Observe settings are preserved.</small><label class="check"><input type="checkbox" data-community-all><span>All available mitigations</span></label><label class="field">Find community mitigations<input type="search" data-community-search placeholder="Name, CVE or technology"></label><div class="policy-rule-picker" role="group" aria-label="Community mitigation rules">${
+  return `<section data-community><h3>Community mitigations</h3><label class="check"><input type="checkbox" name="community_enabled" ${saved.enabled ? "checked" : ""}><span>Enable community mitigations</span></label><p class="muted">Choose all available rules or individual mitigations for this policy. These mitigations can block legitimate requests; review compatibility before enforcing. Follow the official feed to apply future releases automatically, or keep a pinned selection for manual review.</p><div data-community-options ${saved.enabled ? "" : "hidden"}><label class="field">Community enforcement<select name="community_mode"><option value="inherit" ${mode === "inherit" ? "selected" : ""}>Follow policy</option><option value="observe" ${mode === "observe" ? "selected" : ""}>Observe</option><option value="block" ${mode === "block" ? "selected" : ""}>Block</option></select><small>Follow policy uses the policy mode. Observe records matches without blocking. Policy Observe or Off always limits enforcement. This setting also applies to catalogue rules in custom groups.</small></label><label class="check"><input type="checkbox" name="community_follow" ${saved.update_mode === "follow" ? "checked" : ""}><span>Follow official feed automatically</span></label><small>New, revised and withdrawn official rules apply after each successful sync. Custom sources stay pinned. Disabled and Observe settings are preserved.</small><label class="field">Application technologies<input type="text" name="community_technologies" value="${esc((saved.technologies || []).join(", "))}" placeholder="php, nodejs"></label><small>Technology-scoped guards enforce only when the protected application's technology is listed here; otherwise they observe. Each mitigation lists its technology under coverage and compatibility. In follow mode, unchecking an official rule keeps it deselected across syncs.</small><label class="check"><input type="checkbox" data-community-all><span>All available mitigations</span></label><label class="field">Find community mitigations<input type="search" data-community-search placeholder="Name, CVE or technology"></label><div class="policy-rule-picker" role="group" aria-label="Community mitigation rules">${
     items
       .map((rule) => {
         const pinned = saved.rules.find((r) => r.rule_id === rule.id)?.feed
@@ -104,6 +106,15 @@ export function mountCommunity(
     update_mode: follow.checked ? "follow" : "pinned",
     mode: root.querySelector<HTMLSelectElement>('[name="community_mode"]')!
       .value,
+    technologies: [
+      ...new Set(
+        root
+          .querySelector<HTMLInputElement>('[name="community_technologies"]')!
+          .value.split(/[, ]+/)
+          .map((value) => value.trim())
+          .filter(Boolean),
+      ),
+    ],
     rule_ids: inputs.filter((i) => i.checked).map((i) => Number(i.value)),
   });
 }

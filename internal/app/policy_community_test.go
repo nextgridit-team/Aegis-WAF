@@ -34,7 +34,7 @@ func TestPolicyCommunityEnableSelection(t *testing.T) {
 	}
 	var nodeID int64
 	a.db.QueryRow(ctx, "SELECT id FROM rule_catalog WHERE entry_id='node-brotli-request-guard'").Scan(&nodeID)
-	p := policyInput{Spec: policySpecInput{Name: "Community selection", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: true, RuleIDs: ids}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
+	p := policyInput{Spec: policySpecInput{Name: "Community selection", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: true, RuleIDs: ids, Technologies: []string{"php", "nodejs"}}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
 	id := mustID(t, api.call("POST", "/api/policies", p, 200))
 	path := fmt.Sprintf("/api/policies/%d", id)
 	p.Revision = 1
