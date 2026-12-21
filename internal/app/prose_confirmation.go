@@ -20,8 +20,10 @@ import (
 // hit is not counted when every value it matched is plain prose — words and
 // numbers separated by spaces and sentence punctuation, with no quote,
 // operator, bracket or markup — and libinjection finds neither SQLi nor XSS in
-// it. libinjection's own rules (941100, 941101, 942100) and every other
-// family (RCE, LFI, protocol, ...) always count.
+// it. Request arguments and the element content of parsed XML documents
+// (issue #165) qualify; XML attribute values never do. libinjection's own
+// rules (941100, 941101, 942100) and every other family (RCE, LFI,
+// protocol, ...) always count.
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -59,9 +61,21 @@ func isProse(value string) bool {
 }
 
 // proseArgument reports whether a matched variable is a request argument whose
-// raw values (before CRS transformations) are all prose.
+// raw values (before CRS transformations) are all prose, or an XML element
+// content match (issue #165: parsed documents carry prose too, and the same
+// regex-only SQLi/XSS families score it). XML content values share one
+// collection key, so the waiver is per matched value; a document whose other
+// elements are not prose keeps their weight. Attribute values are never
+// waived.
 func proseArgument(state plugintypes.TransactionState, data types.MatchData) bool {
 	name := data.Variable().Name()
+	if name == "REQUEST_XML" {
+		// Element content only: the matched value itself must be plain
+		// prose. isProse includes the libinjection checks, so a
+		// transformation that happens to reveal prose-looking text from a
+		// SQLi or XSS payload still counts.
+		return data.Key() == "/*" && isProse(data.Value())
+	}
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
 		return false
 	}
@@ -81,35 +95,42 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData) boo
 	return true
 }
 
-// proseDecision applies the anomaly threshold with unconfirmed prose weight
-// removed. evaluated reports that CRS found the threshold reached (949110
-// matched); block reports that it is still reached without prose weight;
-// waived lists the rule ids whose weight was not counted. Anything it cannot
-// read fails closed (block).
-func proseDecision(tx types.Transaction, threshold int) (evaluated, block bool, waived []int) {
+// proseDecision applies the anomaly threshold with unconfirmed weight removed:
+// prose weight when prose is set, and grammar weight on the arguments that
+// parse as GraphQL documents when graphql is set (issue #166; parsed only
+// once the threshold was reached, and returned for the literal pass).
+// evaluated reports that CRS found the threshold reached (949110 matched);
+// block reports that it is still reached; waived and graphqlWaived list the
+// rule ids whose weight was not counted. Anything it cannot read fails closed
+// (block).
+func proseDecision(tx types.Transaction, threshold int, prose, graphql bool) (evaluated, block bool, waived, graphqlWaived []int, documents map[string]*graphqlDocument) {
 	for _, match := range tx.MatchedRules() {
 		if match.Rule().ID() == proseBlockingRule {
 			evaluated = true
 		}
 	}
 	if !evaluated {
-		return false, false, nil
+		return false, false, nil, nil, nil
 	}
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
-		return true, true, nil
+		return true, true, nil, nil, nil
 	}
 	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
 	if e != nil {
-		return true, true, nil
+		return true, true, nil, nil, nil
+	}
+	if graphql {
+		documents = graphqlArguments(tx)
 	}
 	// CRS adds a rule's weight once per matched value, so the weight is
-	// removed per prose value; a non-prose value of the same rule still counts.
+	// removed per waived value; any other value of the same rule still counts.
 	removed := 0
-	seen := map[int]bool{}
+	seen, seenGraphQL := map[int]bool{}, map[int]bool{}
 	for _, match := range tx.MatchedRules() {
 		id := match.Rule().ID()
-		if !proseConfirmable(id) {
+		proseRule, graphqlRule := prose && proseConfirmable(id), len(documents) > 0 && graphqlConfirmable(id)
+		if !proseRule && !graphqlRule {
 			continue
 		}
 		weight := proseSeverityWeight[strings.ToLower(match.Rule().Severity().String())]
@@ -117,7 +138,14 @@ func proseDecision(tx types.Transaction, threshold int) (evaluated, block bool, 
 			continue
 		}
 		for _, data := range match.MatchedDatas() {
-			if proseArgument(state, data) {
+			switch {
+			case graphqlRule && graphqlArgument(documents, data):
+				removed += weight
+				if !seenGraphQL[id] {
+					seenGraphQL[id] = true
+					graphqlWaived = append(graphqlWaived, id)
+				}
+			case proseRule && proseArgument(state, data):
 				removed += weight
 				if !seen[id] {
 					seen[id] = true
@@ -127,5 +155,6 @@ func proseDecision(tx types.Transaction, threshold int) (evaluated, block bool, 
 		}
 	}
 	sort.Ints(waived)
-	return true, score-removed >= threshold, waived
+	sort.Ints(graphqlWaived)
+	return true, score-removed >= threshold, waived, graphqlWaived, documents
 }

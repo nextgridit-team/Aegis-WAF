@@ -101,8 +101,11 @@ func utf8Text(data []byte) []byte {
 
 // scanXML returns the first finding kind in an XML document, "" when there
 // is none, or "limit" when a bound was hit before the scan could conclude.
-// public_dtd is returned only if nothing that blocks follows it.
-func scanXML(data []byte) string {
+// public_dtd is returned only if nothing that blocks follows it. When strict
+// is set, a PUBLIC no-subset DOCTYPE carrying a system literal is refused
+// like SYSTEM (#171): the fetch happens on the system literal, which is
+// indistinguishable from SYSTEM to a resolving parser.
+func scanXML(data []byte, strict bool) string {
 	if len(data) > xmlMaxBytes {
 		return "limit"
 	}
@@ -129,8 +132,12 @@ func scanXML(data []byte) string {
 				// A document the tokenizer cannot follow: a lenient
 				// upstream parser may still read declarations after the
 				// error, so look for them in the bytes that remain.
-				if bytes.Contains(bytes.ToUpper(data[offset:]), []byte("<!ENTITY")) {
+				rest := data[offset:]
+				if bytes.Contains(bytes.ToUpper(rest), []byte("<!ENTITY")) {
 					return "entity_declaration"
+				}
+				if kind := fallbackDoctypeKind(rest, strict); kind != "" {
+					return kind
 				}
 			}
 			return found
@@ -140,7 +147,7 @@ func scanXML(data []byte) string {
 			if len(t) > xmlMaxDirectiveBytes {
 				return "limit"
 			}
-			switch kind := classifyXMLDirective(string(t)); kind {
+			switch kind := classifyXMLDirective(string(t), strict); kind {
 			case "":
 			case "public_dtd":
 				found = kind
@@ -169,8 +176,10 @@ func scanXML(data []byte) string {
 }
 
 // classifyXMLDirective reads one <!…> declaration. Keywords are matched
-// without regard to case, as lenient parsers do.
-func classifyXMLDirective(text string) string {
+// without regard to case, as lenient parsers do. When strict is set, a
+// PUBLIC no-subset DOCTYPE carrying a system literal is refused like
+// SYSTEM (#171).
+func classifyXMLDirective(text string, strict bool) string {
 	upper := strings.ToUpper(text)
 	trimmed := strings.TrimLeft(upper, " \t\r\n")
 	if strings.HasPrefix(trimmed, "ENTITY") || strings.Contains(upper, "<!ENTITY") {
@@ -194,9 +203,81 @@ func classifyXMLDirective(text string) string {
 			// for DOCTYPEs that mix both forms.
 			return "external_dtd"
 		}
+		if strict && hasSystemLiteral(trimmed) {
+			// The system literal is what a resolving parser fetches;
+			// with a PUBLIC identifier it is indistinguishable from
+			// SYSTEM in effect. Strict policies refuse it (#171).
+			return "external_dtd"
+		}
 		return "public_dtd"
 	}
 	return ""
+}
+
+// hasSystemLiteral reports a second quoted literal after the PUBLIC
+// identifier: the optional system literal a resolving parser fetches.
+func hasSystemLiteral(doctype string) bool {
+	var quote rune
+	literals := 0
+	for _, r := range doctype {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+				literals++
+			}
+		case r == '"' || r == '\'':
+			quote = r
+		case r == '[':
+			return false
+		}
+	}
+	return literals >= 2
+}
+
+// fallbackDoctypeKind classifies the DOCTYPE declarations in the bytes a
+// failed tokenizer left unread (#171): a lenient upstream parser may still
+// resolve a declaration after the malformed prolog. It finds each `<!DOCTYPE`
+// case-insensitively (position-safe, no transcoding), classifies it with the
+// same rules as the normal path, and returns the first finding, "" when the
+// remains hold no DOCTYPE.
+func fallbackDoctypeKind(rest []byte, strict bool) string {
+	const keyword = "<!DOCTYPE"
+	for i := 0; i+len(keyword) <= len(rest); {
+		j := indexASCIIFold(rest[i:], keyword)
+		if j < 0 {
+			return ""
+		}
+		i += j
+		end := bytes.IndexByte(rest[i:], '>')
+		var decl []byte
+		if end >= 0 {
+			decl = rest[i+2 : i+end]
+		} else {
+			decl = rest[i+2:]
+		}
+		if kind := classifyXMLDirective(string(decl), strict); kind != "" {
+			return kind
+		}
+		if end < 0 {
+			return ""
+		}
+		i += end + 1
+	}
+	return ""
+}
+
+// indexASCIIFold returns the index of the first case-insensitive ASCII
+// occurrence of needle in haystack, or -1. Positions refer to haystack, so
+// it is safe to reuse them (unlike a search over a transcoded copy).
+func indexASCIIFold(haystack []byte, needle string) int {
+	n := len(needle)
+	for i := 0; i+n <= len(haystack); i++ {
+		if bytes.EqualFold(haystack[i:i+n], []byte(needle)) {
+			return i
+		}
+	}
+	return -1
 }
 
 // hasInternalSubset reports a '[' outside the quoted identifier literals.
@@ -220,11 +301,12 @@ func hasInternalSubset(doctype string) bool {
 // inspectXML scans the request body when it is, or looks like, XML, and every
 // argument value that looks like an XML document. It returns the first
 // blocking finding, else a recorded public_dtd finding, and whether a bound
-// was hit.
-func inspectXML(tx types.Transaction, contentType string, body []byte) (*xmlFinding, bool) {
+// was hit. Strict refuses PUBLIC no-subset DOCTYPEs carrying a system
+// literal (#171).
+func inspectXML(tx types.Transaction, contentType string, body []byte, strict bool) (*xmlFinding, bool) {
 	var recorded *xmlFinding
 	check := func(field string, data []byte) (*xmlFinding, bool) {
-		switch kind := scanXML(data); kind {
+		switch kind := scanXML(data, strict); kind {
 		case "":
 		case "limit":
 			return nil, true

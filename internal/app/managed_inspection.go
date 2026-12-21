@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/corazawaf/coraza/v3/experimental"
@@ -211,16 +213,34 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	}
 	// The prose decision replaces the main pass's 949110 block, so it runs
 	// first; the decode pass keeps CRS's own threshold rule unchanged.
-	if runtime.ProseConfirm {
-		evaluated, block, waived := proseDecision(transaction, runtime.Options.Threshold)
+	if runtime.AegisThreshold {
+		evaluated, block, waived, graphqlWaived, documents := proseDecision(transaction, runtime.Options.Threshold, runtime.ProseConfirm, runtime.GraphQLConfirm)
 		result.ProseWaived = waived
+		result.GraphQLWaived = graphqlWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
 		}
+		if len(graphqlWaived) > 0 {
+			// The grammar weight was not counted, so the data the documents
+			// carry — their string literals — is inspected on its own.
+			var literals []decodeCandidate
+			for key, document := range documents {
+				result.GraphQLFields = append(result.GraphQLFields, "ARGS:"+key)
+				for _, literal := range document.literals {
+					if strings.TrimSpace(literal) != "" {
+						literals = append(literals, decodeCandidate{name: key, field: "ARGS:" + key, chain: []string{"graphql_string"}, value: literal})
+					}
+				}
+			}
+			sort.Strings(result.GraphQLFields)
+			if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, literals, r, ip, reliable, &result); reject {
+				return result, true, code
+			}
+		}
 	}
 	if runtime.Options.XMLInspection == "on" {
-		finding, limit := inspectXML(transaction, requestContentType(r), inspected)
+		finding, limit := inspectXML(transaction, requestContentType(r), inspected, runtime.Options.XMLInspectionStrict == "on")
 		result.XML = finding
 		if limit {
 			result.Inspection = "xml_limit"

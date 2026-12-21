@@ -95,6 +95,11 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		// decoded match, so an exception can be scoped to that parameter.
 		attrs = append(attrs, slog.Any("decoded", e.managed.Decoded))
 	}
+	if len(e.managed.GraphQLWaived) > 0 {
+		// Layer "graphql": which arguments were confirmed as documents and
+		// which rules' weight on them was not counted.
+		attrs = append(attrs, slog.Any("graphql", map[string]any{"fields": e.managed.GraphQLFields, "waived_rule_ids": e.managed.GraphQLWaived}))
+	}
 	if len(e.managed.HeaderFields) > 0 {
 		// Layer "header": the request headers whose values, inspected as
 		// arguments header.<name>, matched; an exception can name that
