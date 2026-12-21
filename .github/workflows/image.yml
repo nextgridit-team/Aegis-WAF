@@ -2,19 +2,6 @@ name: Build and publish application image
 on:
   push:
     branches: [main]
-    # Rule files and generated feed packages publish independently of the image.
-    paths:
-      - 'cmd/**'
-      - 'internal/**'
-      - 'web/**'
-      - 'skills/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'Dockerfile'
-      - '.dockerignore'
-      - 'LICENSE'
-      - 'third_party_licenses/**'
-      - 'rules/community/embed.go'
   schedule:
     - cron: '17 7 * * *'
   workflow_dispatch:
@@ -45,7 +32,9 @@ jobs:
     needs: [security-regressions, community-rules, browser-suites]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Allow the 45-minute Go race timeout to report before the runner stops,
+    # with time left for the dashboard, image checks and registry upload.
+    timeout-minutes: 75
     permissions:
       contents: read
       packages: write

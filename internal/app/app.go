@@ -865,8 +865,10 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	upstreamUS = time.Since(forwarded).Microseconds()
 	// Attribute the WAF's own buffered response inspection to WAF-added time,
 	// not to the upstream: WAF-added = duration - upstream must not count the
-	// WAF's inspection work as upstream service time. Streaming windows run
-	// (and are sampled) separately after this span.
+	// WAF's inspection work as upstream service time. Streaming window
+	// inspections are not subtracted: they run inside this span, because the
+	// proxy copies the body while ServeHTTP runs, so their time stays in
+	// upstream_us and WAF-added understates it.
 	if s, _ := r.Context().Value(managedResponseKey{}).(*managedResponseState); s != nil {
 		if v := s.inspectionUS.Load(); v > 0 && upstreamUS > v {
 			upstreamUS -= v

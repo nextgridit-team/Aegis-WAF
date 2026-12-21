@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func sharedTestSettings(t *testing.T) rateStateSettings {
@@ -148,9 +150,16 @@ func TestSharedRateStateIntegration(t *testing.T) {
 		}
 	}
 	registry := "aegis:{" + stored.Namespace + "}:rates:registry"
-	_, e = client.Eval(context.Background(), `for i=1,100000 do redis.call('ZADD',KEYS[1],1e15,'capacity:'..i) end return 1`, []string{registry}).Result()
-	if e != nil {
-		t.Fatal(e)
+	// Keep each fixture write within the production client's request deadline.
+	const batchSize = 1000
+	members := make([]redis.Z, batchSize)
+	for start := 0; start < 100000; start += batchSize {
+		for i := range members {
+			members[i] = redis.Z{Score: 1e15, Member: fmt.Sprintf("capacity:%d", start+i)}
+		}
+		if err := client.ZAdd(context.Background(), registry, members...).Err(); err != nil {
+			t.Fatalf("populate capacity fixture at %d: %v", start, err)
+		}
 	}
 	if _, _, e = second.Take(context.Background(), []rateLimit{{rateKey{site, "capacity-test"}, 1, 1}}, time.Now()); e == nil {
 		t.Fatal("shared bucket capacity was not bounded")

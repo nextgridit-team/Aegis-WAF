@@ -68,7 +68,7 @@ func TestScopedSignatureExceptions(t *testing.T) {
 	for _, test := range []struct {
 		path, param, ip    string
 		reliable, excluded bool
-	}{{"/search", "q", "198.51.100.1", true, true}, {"/other", "q", "198.51.100.1", true, false}, {"/search", "other", "198.51.100.1", true, false}, {"/search", "q", "203.0.113.1", true, false}, {"/search", "q", "198.51.100.1", false, false}} {
+	}{{"/search", "q", "198.51.100.1", true, true}, {"/./search", "q", "198.51.100.1", true, true}, {"//search", "q", "198.51.100.1", true, true}, {"/x/../search", "q", "198.51.100.1", true, true}, {"/other", "q", "198.51.100.1", true, false}, {"/search", "other", "198.51.100.1", true, false}, {"/search", "q", "203.0.113.1", true, false}, {"/search", "q", "198.51.100.1", false, false}} {
 		r := httptest.NewRequest("GET", "http://regression.test"+test.path+"?"+test.param+"="+url.QueryEscape("1' OR '1'='1' --"), nil)
 		r.Header.Set("User-Agent", "Regression client")
 		result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr(test.ip), test.reliable)

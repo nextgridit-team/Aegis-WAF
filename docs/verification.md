@@ -25,6 +25,8 @@ Verified locally on 2026-10-20 using Go 1.26.2, Node 22.23.3, PostgreSQL 18.4, a
 
 The browser test uses synthetic certificates and an isolated deployment. Screenshots were inspected under `/tmp/aegis-waf-browser`; these are local test artifacts, not shipped assets. The mobile operational tables scroll horizontally to preserve readable hostnames and actions.
 
+A published image is checked separately: see the [release gate rehearsal](operator-verification.md) for the operator procedure that installs the released digest, restores a backup, upgrades and rolls back, and exercises the agent boundary.
+
 ## Reproduce
 
 Backend instructions are in the [development guide](development.md). Integration tests create/drop isolated schemas, so `TEST_DATABASE_URL` must point at a dedicated test database with schema-creation permission. Ordinary `go test` reports skipped integration tests when that variable is absent.
@@ -360,3 +362,9 @@ The logging release adds ordinary completed-request JSON, committed administrati
 Independent review identified and verified fixes for final shutdown export and cleanup catch-up scheduling. These checks do not establish lossless delivery: queue saturation, crashes and downstream collection/rotation can still lose history. See [logging](logging.md).
 
 Before publication with the Applications workflow, the complete PostgreSQL18/Redis8 race suite passed again (246.251 seconds), followed by vet. The dashboard build, generated-help check, formatting, API-contract parity and logging/Applications/contextual-help browser fixtures passed. Container acceptance passed against local image `04e5c0611ee0`, including stdout during database outages and final audit export. The local Go proxy download was unavailable; verification used cached dependencies, and the image build used `GOPROXY=direct`.
+
+## Forwarding-refusal audit durability and guard documentation — 2026-12-08
+
+A refused forwarding destination is audited as `forwarding.refused` once per site, host and class. The dedup claim is now taken before the insert and released again when the insert fails, so a replica that was briefly out of database contact records the refusal on the next attempt instead of suppressing it for the lifetime of the process. The regression withholds the `audit_events` table to force the failure, then asserts the retried refusal is stored and still deduplicated afterwards; it fails on the previous revision (`rows=0`) and passes with the fix. The complete PostgreSQL race suite passed (599.798 seconds, formatting and vet clean).
+
+Documentation now states the full blast radius of `FORWARD_ALLOW_LINK_LOCAL`: it removes the forwarding destination guard for every refused class — multicast, unspecified literals and NAT64/6to4 destinations that embed a refused IPv4 address — not only link-local. The managed-signature engine budget is recorded as a live per-replica limit on every prose site (policies, limitations, managed signatures, body inspection and the compile benchmark), consistent with the API documentation and the embedded agent contract. This release publishes no rules and changes no default behavior.

@@ -201,6 +201,12 @@ func validatePolicySpec(s policySpec) error {
 	}
 	names := map[string]bool{}
 	for index, g := range storedPolicyGroups(s) {
+		// Group names are copied into every matching RuleResult.Group inside the
+		// traffic_evidence jsonb, so a saved NUL fails evidence writes at runtime
+		// (SQLSTATE 22P05) rather than being rejected here.
+		if containsNUL(g.Name) {
+			return invalid("policy group names must not contain NUL bytes")
+		}
 		if strings.TrimSpace(g.Name) == "" || len(g.Name) > 120 || (index < len(s.Groups) && names[g.Name]) {
 			return invalid("policy groups require unique names of 1–120 bytes")
 		}

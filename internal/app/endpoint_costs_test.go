@@ -237,3 +237,43 @@ func TestGarbagePathClassStoresThroughBatch(t *testing.T) {
 		}
 	}
 }
+
+// The sanitizer is load-bearing, not decorative: a class that bypasses
+// normalizePathClass must keep failing the access-log batch instead of
+// storing unencodable bytes. The batch is one transaction, so the valid
+// sibling that rode with the poisoned event must not survive either.
+func TestBatchStrictOnUnsanitizedPathClass(t *testing.T) {
+	cfg := testDB(t)
+	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
+	aDB := newTestReplica(t, cfg)
+	ctx := context.Background()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer up.Close()
+	u, _ := url.Parse(up.URL)
+	aPub := &App{access: make(chan accessEvent, 10)}
+	aPub.active.Store(&snapshot{version: 1, routes: map[string]*route{"app.example.com": {site: Site{ID: 1}, proxy: newProxy(u, true)}}})
+	r := httptest.NewRequest("GET", "http://app.example.com/api/items/42", nil)
+	r.RemoteAddr = "192.0.2.10:1234"
+	aPub.Public(httptest.NewRecorder(), r)
+	sibling := <-aPub.access
+	for _, tc := range []struct {
+		name  string
+		class string
+	}{
+		{"NUL", "/api/items/a\x00b"},
+		{"invalid UTF-8", "/api/items/\xff"},
+	} {
+		poison := sibling
+		poison.requestID = sibling.requestID + "-strict-" + strconv.Itoa(len(tc.name))
+		poison.pathClass = tc.class
+		if err := aDB.storeAccessBatch(ctx, []accessEvent{sibling, poison}); err == nil {
+			t.Fatalf("%s: batch stored an unsanitized path class %q", tc.name, tc.class)
+		}
+		for _, id := range []string{sibling.requestID, poison.requestID} {
+			var count int
+			if e := aDB.db.QueryRow(ctx, "SELECT count(*) FROM access_logs WHERE request_id=$1", id).Scan(&count); e != nil || count != 0 {
+				t.Fatalf("%s: request %s persisted %d rows (err %v) after a rejected batch, want 0", tc.name, id, count, e)
+			}
+		}
+	}
+}

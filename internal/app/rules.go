@@ -83,6 +83,13 @@ type requestFacts struct {
 var namedKey = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 var methodName = regexp.MustCompile(`^[A-Z]{1,24}$`)
 
+// Operator-saved text that reaches the evidence JSON must be NUL-free:
+// json.Marshal escapes NUL as \u0000 and PostgreSQL jsonb rejects that escape
+// (SQLSTATE 22P05), so an accepted value fails every evidence write instead of
+// the save that introduced it. Values are stripped at capture time (#81, #75);
+// configuration is rejected here, before it is stored.
+func containsNUL(s string) bool { return strings.IndexByte(s, 0) >= 0 }
+
 func sensitiveKey(key string) bool {
 	key = strings.ToLower(key)
 	for _, part := range []string{"password", "passwd", "secret", "token", "authorization", "cookie", "apikey", "api_key", "api-key", "session", "credential", "csrf", "xsrf"} {
@@ -106,6 +113,9 @@ func validSelector(field, key string) error {
 			return errors.New("referrer and forwarding headers cannot be selected")
 		}
 	case "json_body":
+		if containsNUL(key) {
+			return errors.New("JSON field must not contain NUL bytes")
+		}
 		if len(key) > 128 || !strings.HasPrefix(key, "/") || len(strings.Split(key, "/")) > 9 || sensitiveKey(key) {
 			return errors.New("JSON field must be a non-sensitive JSON pointer, at most eight levels")
 		}
@@ -466,12 +476,17 @@ func (c compiledCondition) match(f Fact) string {
 	return "not_matched"
 }
 func (r compiledRule) evaluate(get func(string, string) Fact) string {
+	// Path-prefix surfaces match the normalized spelling (see matchPath), while
+	// the raw path stays in the facts for evidence capture and for every other
+	// operator: a traversal rule matching "\.\." or a regex anchored on the
+	// literal request target must keep seeing what the client sent.
+	path := func() Fact { return matchPathFact(get("path", "")) }
 	if r.GroupPrefix != "" {
-		path := get("path", "")
-		if path.State != "present" || len(path.Values) == 0 {
+		p := path()
+		if p.State != "present" || len(p.Values) == 0 {
 			return "unknown"
 		}
-		if !strings.HasPrefix(path.Values[0], r.GroupPrefix) {
+		if !strings.HasPrefix(p.Values[0], matchPath(r.GroupPrefix)) {
 			return "not_matched"
 		}
 	}
@@ -493,15 +508,19 @@ func (r compiledRule) evaluate(get func(string, string) Fact) string {
 
 	unknown := false
 	if r.Spec.Scope.PathPrefix != "" {
-		path := get("path", "")
-		if path.State != "present" || len(path.Values) == 0 {
+		p := path()
+		if p.State != "present" || len(p.Values) == 0 {
 			unknown = true
-		} else if !strings.HasPrefix(path.Values[0], r.Spec.Scope.PathPrefix) {
+		} else if !strings.HasPrefix(p.Values[0], matchPath(r.Spec.Scope.PathPrefix)) {
 			return "not_matched"
 		}
 	}
 	for _, c := range r.Conditions {
-		switch c.match(get(c.Field, c.Key)) {
+		f := get(c.Field, c.Key)
+		if c.Field == "path" && c.Op == "prefix" {
+			f = matchPathFact(f)
+		}
+		switch c.match(f) {
 		case "not_matched":
 			return "not_matched"
 		case "unknown":

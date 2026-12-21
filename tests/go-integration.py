@@ -27,7 +27,7 @@ try:
         time.sleep(0.5)
     else:
         raise RuntimeError('PostgreSQL did not start')
-    run('docker', 'run', '--rm', '--network', name, '-v', f'{root}:/src:ro', '-w', '/src', '-e', 'TEST_DATABASE_URL=postgres://aegis_waf@db:5432/testdb?sslmode=disable', *(['-e', 'TEST_REDIS_ADDRESS=rates:6379', '-e', 'TEST_REDIS_PASSWORD=' + rate_password] if rate_image else []), 'golang:1.26-alpine', 'sh', '-c', 'apk add --no-cache gcc musl-dev >/dev/null && go test -race -count=1 ./... && go vet ./...')
+    run('docker', 'run', '--rm', '--network', name, '-v', f'{root}:/src:ro', '-w', '/src', '-e', 'TEST_DATABASE_URL=postgres://aegis_waf@db:5432/testdb?sslmode=disable', *(['-e', 'TEST_REDIS_ADDRESS=rates:6379', '-e', 'TEST_REDIS_PASSWORD=' + rate_password] if rate_image else []), 'golang:1.26-alpine', 'sh', '-c', 'apk add --no-cache gcc musl-dev >/dev/null && go test -race -count=1 -timeout=40m ./... && go vet ./...')
 finally:
     if rate_image:
         subprocess.run(['docker', 'rm', '-f', rate_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
