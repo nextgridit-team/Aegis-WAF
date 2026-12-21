@@ -114,25 +114,25 @@ PostgreSQL advisory locks require direct or session-pooled connections; transact
 
 The image runs as UID/GID 10001 by default and supports platform-assigned non-root UIDs. Internal listeners use unprivileged ports. Compose sets a read-only application root, a 32 MiB `/tmp` tmpfs, `cap_drop: [ALL]`, `no-new-privileges` and a 25-second stop grace period. No privileged mode, host networking, Docker socket or separate worker image is required.
 
-| Application environment                       | Required / default                                                         |
-| --------------------------------------------- | -------------------------------------------------------------------------- |
-| `DATABASE_URL` or `DATABASE_URL_FILE`         | Required PostgreSQL URL; use `sslmode=verify-full` for verified remote TLS |
-| `ENCRYPTION_KEY` or `ENCRYPTION_KEY_FILE`     | Required base64 encoding of exactly 32 random bytes                        |
-| `ENCRYPTION_KEY_ID`                           | `primary`; must match the stored key identifier and other replicas         |
-| `BOOTSTRAP_SECRET` or `BOOTSTRAP_SECRET_FILE` | Required; at least 32 characters, used for first-run setup                 |
-| `HTTP_ADDR`                                   | `:8080`                                                                    |
-| `HTTPS_ADDR`                                  | `:8443`                                                                    |
-| `MANAGEMENT_ADDR`                             | `:9090`                                                                    |
-| `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate    |
-| `MANAGED_ENGINE_LIMIT`                        | `8`; distinct managed-signature engines per replica, 1–64 (see below)      |
-| `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)           |
-| `COMMUNITY_RULE_BUDGET`                       | `2000`; total stored catalogue rules workspace-wide, 1–20000 (see below)   |
-| `TMPDIR`                                      | `/tmp` in the image                                                        |
-| `SSL_CERT_FILE`, `SSL_CERT_DIR`               | Optional operational CA trust settings                                     |
-| `SNAPSHOT_CACHE_FILE`                         | Unset; opt-in absolute path to encrypted recovery snapshot                 |
-| `SNAPSHOT_CACHE_MAX_AGE`                      | `24h`; positive and no more than `168h`                                    |
-| `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; forward to link-local (metadata-range) upstreams when set         |
-| `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set          |
+| Application environment                       | Required / default                                                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL` or `DATABASE_URL_FILE`         | Required PostgreSQL URL; use `sslmode=verify-full` for verified remote TLS                                          |
+| `ENCRYPTION_KEY` or `ENCRYPTION_KEY_FILE`     | Required base64 encoding of exactly 32 random bytes                                                                 |
+| `ENCRYPTION_KEY_ID`                           | `primary`; must match the stored key identifier and other replicas                                                  |
+| `BOOTSTRAP_SECRET` or `BOOTSTRAP_SECRET_FILE` | Required; at least 32 characters, used for first-run setup                                                          |
+| `HTTP_ADDR`                                   | `:8080`                                                                                                             |
+| `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
+| `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
+| `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate                                             |
+| `MANAGED_ENGINE_LIMIT`                        | `8`; distinct managed-signature engines per replica, 1–64 (see below)                                               |
+| `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
+| `COMMUNITY_RULE_BUDGET`                       | `2000`; total stored catalogue rules workspace-wide, 1–20000 (see below)                                            |
+| `TMPDIR`                                      | `/tmp` in the image                                                                                                 |
+| `SSL_CERT_FILE`, `SSL_CERT_DIR`               | Optional operational CA trust settings                                                                              |
+| `SNAPSHOT_CACHE_FILE`                         | Unset; opt-in absolute path to encrypted recovery snapshot                                                          |
+| `SNAPSHOT_CACHE_MAX_AGE`                      | `24h`; positive and no more than `168h`                                                                             |
+| `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; when set, the forwarding dial skips the refused-destination guard entirely (see [Upstreams](upstreams.md)) |
+| `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set                                                   |
 
 Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Online encryption-key rotation is not implemented: changing the key or key identifier alone makes existing encrypted records unreadable.
 

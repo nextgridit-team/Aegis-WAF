@@ -79,7 +79,8 @@ func forwardingProxySetting() func(*http.Request) (*url.URL, error) {
 // as URL literals and after DNS resolution — while the standard library keeps
 // its own address-parallel dialing for the allowed remainder of a dual-stack
 // upstream. Deployments that legitimately front link-local upstreams can opt
-// back in with FORWARD_ALLOW_LINK_LOCAL.
+// out with FORWARD_ALLOW_LINK_LOCAL — that flag removes the guard for every
+// refused class, not only link-local, so the docs spell out the blast radius.
 func forwardingGuardedDialContext() func(ctx context.Context, network, address string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	if !forwardingFlagEnabled("FORWARD_ALLOW_LINK_LOCAL") {
@@ -124,6 +125,10 @@ func (a *App) noteForwardingRefusal(site int64, host, class string) {
 		return
 	}
 	key := strconv.FormatInt(site, 10) + ":" + host + ":" + class
+	// Claim the key before writing so concurrent refusals collapse into one
+	// insert attempt, then release it again if the write fails: a database
+	// outage must not suppress the event for the lifetime of the process,
+	// which is what an unconditional mark-then-insert did.
 	a.forwardingAuditMu.Lock()
 	if a.forwardingAudit == nil {
 		a.forwardingAudit = map[string]bool{}
@@ -136,5 +141,9 @@ func (a *App) noteForwardingRefusal(site int64, host, class string) {
 	a.forwardingAuditMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, _ = a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('forwarding','forwarding.refused',$1)", key)
+	if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('forwarding','forwarding.refused',$1)", key); e != nil {
+		a.forwardingAuditMu.Lock()
+		delete(a.forwardingAudit, key)
+		a.forwardingAuditMu.Unlock()
+	}
 }
