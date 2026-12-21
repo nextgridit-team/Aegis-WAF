@@ -27,6 +27,11 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Prose confirmation for SQLi/XSS regex hits (#148)
+
+- **Plain sentences no longer block on SQL/JavaScript keywords alone.** CRS's SQLi (942) and XSS (941) regex rules score words such as "union … select" or "JavaScript:" even in ordinary text, and one critical hit blocks at the default threshold. Managed signatures now apply the inbound threshold themselves (CRS rule 949110 runs as `pass`): a regex-only SQLi/XSS hit does not count toward the threshold for a request argument whose raw value is plain prose (words and numbers separated by spaces and `,.!?:`, at most 4 KiB, no quote, operator, bracket or markup) and in which libinjection finds neither SQLi nor XSS. The hit is still logged, the result names it in `prose_waived_rule_ids` and the access log carries the `prose_unconfirmed` signal. libinjection rules (941100, 941101, 942100), every other rule family, and values in headers, cookies or paths always count.
+- **Upgrade note.** This is on by default for every policy with managed signatures, including existing ones. To restore the previous behavior for a policy, set `managed_signatures.prose_confirmation` to `off`.
+
 ## Unreleased — OIDC and LDAP application access
 
 - Add an Application access workspace with provider presets, encrypted credentials, connection diagnostics, per-application groups/roles and session revocation. Support OIDC authorization code flow with PKCE, LDAPS and mandatory LDAP StartTLS.

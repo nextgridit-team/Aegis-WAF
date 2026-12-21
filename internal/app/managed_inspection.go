@@ -192,6 +192,14 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	if reject, code := managedInterruption(interruption); reject {
 		return result, true, code
 	}
+	if runtime.ProseConfirm {
+		evaluated, block, waived := proseDecision(transaction, runtime.Options.Threshold)
+		result.ProseWaived = waived
+		result.belowThreshold = evaluated && !block
+		if block && runtime.Options.Mode == "block" {
+			return result, true, http.StatusForbidden
+		}
+	}
 	if len(prefix) > 0 {
 		bodyRelease := release
 		if responseState != nil {

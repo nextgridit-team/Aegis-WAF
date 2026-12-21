@@ -727,6 +727,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.RuleIDs) > 0 {
 			signals = append(signals, "managed_signature")
 		}
+		if len(managedResult.ProseWaived) > 0 {
+			signals = append(signals, "prose_unconfirmed")
+		}
 		if managedResult.RequestBodyError != "" {
 			signals = append(signals, "request_body_parse_error")
 		}
