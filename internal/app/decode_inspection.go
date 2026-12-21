@@ -210,6 +210,11 @@ func decodeCandidates(tx types.Transaction, r *http.Request) (out []decodeCandid
 		if name, ok := strings.CutPrefix(match.Key(), headerArgumentPrefix); ok && r.Header.Get(name) == match.Value() {
 			continue
 		}
+		// Path segments inspected as arguments (path_inspection.go) are
+		// decoded once, from the path segments below.
+		if strings.HasPrefix(match.Key(), pathArgumentPrefix) && strings.Contains(r.URL.Path, match.Value()) {
+			continue
+		}
 		add(match.Key(), "ARGS:"+match.Key(), match.Value())
 	}
 	for _, match := range variables.RequestCookies().FindAll() {

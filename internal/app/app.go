@@ -742,6 +742,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.HeaderFields) > 0 {
 			signals = append(signals, "header_signature")
 		}
+		if len(managedResult.PathFields) > 0 {
+			signals = append(signals, "path_signature")
+		}
 		if managedResult.RequestBodyError != "" {
 			signals = append(signals, "request_body_parse_error")
 		}
