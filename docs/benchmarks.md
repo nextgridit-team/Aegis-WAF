@@ -43,6 +43,8 @@ All responses succeeded; dropped access logs and worker panics were zero. Each p
 
 Three one-second engine runs measured 10 rules at 697–703 ns/op, 100 at 5.88–5.92 µs/op and the synthetic 1000 at 58.3–58.4 µs/op. Local resolved-IP/flood/bot protection measured 186–187 ns/op. Those microbenchmarks exclude network, PostgreSQL and response handling. Repeat the full workload on target hardware and compare before/after coordination or signature-engine changes.
 
+The XML structure inspection layer adds roughly 11–21% relative, about 20–35 µs absolute, to the in-process inspection of a small SOAP request (`BenchmarkXMLInspection`, measured on vs off in the same process); the token scan alone measures about 11 µs on a 100 KiB declaration-free document (`BenchmarkScanXML`), because it stops at the root element.
+
 ## Measured allocation changes
 
 Forwarding profiles found 79.6% of allocated bytes in the reverse proxy's new 32 KiB response-copy buffer. Reusing cleared buffers changed three two-second real-upstream microbenchmarks from 34.95–35.84 µs / about 41.1 KiB per operation to 29.21–29.86 µs / 8.35–8.41 KiB. Keeping fact-cache hit lookup separate from stored selector allocation changed the 100-rule matcher from about 5.9 µs / 103 allocations to 5.34–5.37 µs / 4 allocations. These changes were measured individually and retained; neither disables protections. Full-network measurements remain noisy and do not establish a material production p99 gain. See [the repeated forwarding comparisons](proxy-comparison.md) for measured reference ranges.
