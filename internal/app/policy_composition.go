@@ -355,9 +355,15 @@ func composeNetworkAccess(members []scopeMember) networkAccessSettings {
 			}
 			out.Countries = unionStrings(enforcing, func(s policySpec) []string { return s.NetworkAccess.Countries })
 		}
+		// The deny side mirrors it: block-selected countries union only across the
+		// members enforcing Geo, so a Geo-off member's stale list cannot start
+		// blocking once another member raises the scope to Block. The
+		// unknown_country rule composes the same way: only members actually
+		// enforcing Geo contribute it, so a Geo-off member's saved setting is
+		// inert residue, never a new refusal.
 		out.UnknownCountry = "allow"
 		for _, member := range members {
-			if member.Spec.NetworkAccess.UnknownCountry == "block" {
+			if member.Spec.NetworkAccess.GeoMode != "off" && member.Spec.NetworkAccess.UnknownCountry == "block" {
 				out.UnknownCountry = "block"
 				break
 			}
