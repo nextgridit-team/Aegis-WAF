@@ -46,6 +46,7 @@ type managedSignatureOptions struct {
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -187,6 +188,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
 		return o, invalid("decode inspection must be on or off")
+	}
+	if o.XMLMediaTypes == "" {
+		o.XMLMediaTypes = "on"
+	}
+	if o.XMLMediaTypes != "on" && o.XMLMediaTypes != "off" {
+		return o, invalid("xml media types must be on or off")
 	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")
@@ -398,7 +405,7 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
 `, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
-	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + "\n" + exceptionDirectives(options.ScopedExclusions))
+	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
 	decodeConfiguration := configuration
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
