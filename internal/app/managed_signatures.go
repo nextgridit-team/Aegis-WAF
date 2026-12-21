@@ -30,6 +30,7 @@ const maxSignatureBundleBytes = 8 << 20
 type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
+	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
@@ -165,6 +166,10 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	o.Exclusions = out
 	var e error
 	o.ScopedExclusions, e = normalizeSignatureExceptions(o.ScopedExclusions)
+	if e != nil {
+		return o, e
+	}
+	o.ApplicationPresets, e = normalizeApplicationPresets(o.ApplicationPresets)
 	if e != nil {
 		return o, e
 	}
@@ -305,6 +310,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 			}
 		}
 	}
+	// Selected application presets expand to additional scoped exclusions
+	// here, after operator entries were checked, so preset rules missing
+	// from a curated set are skipped instead of failing the policy.
+	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
 	engineMode := "DetectionOnly"
 	if options.Mode == "block" {
 		engineMode = "On"
@@ -424,6 +433,7 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 	return nil
 }
 func signatureAPI(a *App, m *http.ServeMux) {
+	m.HandleFunc("GET /api/application-presets", a.wrap(true, a.listApplicationPresets))
 	m.HandleFunc("GET /api/signature-sets/{id}/updates", a.wrap(true, a.signatureSetUpdates))
 	m.HandleFunc("GET /api/signature-sets/{id}/rules", a.wrap(true, a.signatureInventory))
 	m.HandleFunc("GET /api/signature-sets", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {

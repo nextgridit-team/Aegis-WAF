@@ -62,6 +62,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Recovery codes](#recovery-codes)
 - [Administrator roles](#admin-roles)
 - [Administrator sessions](#admin-sessions)
+- [Application presets](#application-presets)
 
 <a id="policy"></a>
 
@@ -642,3 +643,13 @@ See every signed-in browser for your account, with address, user agent, created 
 Sessions live in PostgreSQL, so revoking one takes effect on the next request from any replica. Revoking all sessions happens automatically when a password or MFA changes and after password recovery. Each session lasts twelve hours and is bound to a hashed cookie token with CSRF double-check.
 
 [Configuration guide](security.md)
+
+<a id="application-presets"></a>
+
+## Application presets
+
+Opt-in rule exclusions for known applications, starting with WordPress block-editor saves.
+
+Presets scope each exclusion to the application's editor paths and content arguments, so the covered rules keep firing everywhere else. Selections expand to scoped exclusions at compile time, compose with your own exceptions, and only exclude rule ids present in the selected signature set. The catalogue ships as data with the rule feed; GET /api/application-presets lists the available presets.
+
+[Configuration guide](security-tuning.md)

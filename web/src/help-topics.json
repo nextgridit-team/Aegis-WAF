@@ -786,5 +786,15 @@
       "Sign-in",
       "Administrator sessions"
     ]
+  },
+  {
+    "id": "application-presets",
+    "title": "Application presets",
+    "summary": "Opt-in rule exclusions for known applications, starting with WordPress block-editor saves.",
+    "detail": "Presets scope each exclusion to the application's editor paths and content arguments, so the covered rules keep firing everywhere else. Selections expand to scoped exclusions at compile time, compose with your own exceptions, and only exclude rule ids present in the selected signature set. The catalogue ships as data with the rule feed; GET /api/application-presets lists the available presets.",
+    "guide": "security-tuning.md",
+    "labels": [
+      "Application presets"
+    ]
   }
 ]

@@ -74,6 +74,7 @@ Composition happens **at compile time**: the snapshot build merges the stacked p
 | Oversized body/response actions | Reject wins over process-partial |
 | Allowed methods | Intersection |
 | Rule exclusions and scoped exclusions | **Union** — deliberately widening, visible below |
+| Application presets | **Union** — preset selections stack like exclusions |
 | Streaming window | Smallest non-zero member value |
 | Flood budgets, bot thresholds and risk budgets, connection limits | Most restrictive (minimum) among members enabling the control |
 | Bot, flood and empty-UA switches | Any member enabling the control enables it |
