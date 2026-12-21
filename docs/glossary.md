@@ -13,6 +13,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Curated signature set](#curated-set)
 - [Signature exceptions](#exceptions)
 - [Body inspection limits](#body-inspection)
+- [Allowed request content types](#allowed-content-types)
 - [Response inspection](#response-inspection)
 - [HTTP flood protection](#flood)
 - [Requests per second](#request-rate)
@@ -62,6 +63,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Recovery codes](#recovery-codes)
 - [Administrator roles](#admin-roles)
 - [Administrator sessions](#admin-sessions)
+- [Application presets](#application-presets)
 - [Saved searches](#saved-searches)
 
 <a id="policy"></a>
@@ -150,7 +152,17 @@ Scoped conditions combine: a path and client network must both match when both a
 
 The body is the content sent with a request, such as a form or file upload. The limit sets how much Aegis inspects, not necessarily how much your application can receive.
 
-Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized requests with 413 when enforcing; prefix inspection forwards the entire body but leaves the remainder uninspected. Observe forwards oversized requests with incomplete-inspection metadata. Invalid structured input or other checks can still reject a request.
+Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized requests with 413 when enforcing; prefix inspection forwards the entire body but leaves the remainder uninspected. Observe forwards oversized requests with incomplete-inspection metadata. Invalid structured input or other checks can still reject a request. Structured bodies also count arguments (JSON values, form parameters) against the argument limit, 1000 by default and 1-10000; a request past it is rejected with the engine rule and reason recorded on the access row.
+
+[Configuration guide](body-inspection.md)
+
+<a id="allowed-content-types"></a>
+
+## Allowed request content types
+
+APIs receive more than JSON. Allow the media types your services actually use without dropping the content-type policy check.
+
+The allowlist extends the built-in form, JSON and XML families; it never removes them. An explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Allowed types outside the parsed families — binary uploads, protobuf, msgpack, gRPC-web — are forwarded as raw bytes and never scanned as text arguments, so byte-level checks do not fire on them. Unknown types stay rejected by CRS 920420.
 
 [Configuration guide](body-inspection.md)
 
@@ -200,7 +212,7 @@ Set burst at least as high as the requests-per-second value. Bigger bursts accom
 
 An endpoint override gives one path a tighter budget than the policy default, for example a login endpoint that only tolerates a few requests per second.
 
-Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; site-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics without normalization, so a prefix pattern does not cover case or encoding variants. The list is capped at 32 rows and unknown fields are rejected by name.
+Each override sets a path pattern (prefix or exact), a requests-per-second value, a burst allowance and a scope. Rows are evaluated in order and the first matching pattern applies; requests matching no row keep the normal client and application budgets. The matched budget applies underneath both, so an override can only tighten a limit. Per-client scope gives each client IP its own budget; site-wide scope makes all clients share one budget for that path. Overrides follow scoped-exclusion path semantics: the request path is compared with dot segments removed and duplicate slashes merged, so `/./login` and `//login` reach an override saved as `/login`, while case and percent-encoding variants stay distinct. The list is capped at 32 rows and unknown fields are rejected by name.
 
 [Configuration guide](policies.md)
 
@@ -643,6 +655,16 @@ See every signed-in browser for your account, with address, user agent, created 
 Sessions live in PostgreSQL, so revoking one takes effect on the next request from any replica. Revoking all sessions happens automatically when a password or MFA changes and after password recovery. Each session lasts twelve hours and is bound to a hashed cookie token with CSRF double-check.
 
 [Configuration guide](security.md)
+
+<a id="application-presets"></a>
+
+## Application presets
+
+Opt-in rule exclusions for known applications, starting with WordPress block-editor saves.
+
+Presets scope each exclusion to the application's editor paths and content arguments, so the covered rules keep firing everywhere else. Selections expand to scoped exclusions at compile time, compose with your own exceptions, and only exclude rule ids present in the selected signature set. The catalogue ships as data with the rule feed; GET /api/application-presets lists the available presets.
+
+[Configuration guide](security-tuning.md)
 
 <a id="saved-searches"></a>
 

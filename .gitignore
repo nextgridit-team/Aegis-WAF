@@ -5,3 +5,6 @@ web/node_modules/
 coverage.out
 tests/node_modules/
 __pycache__/
+/efficacy-report.json
+/efficacy-report.md
+/gotestwaf.json

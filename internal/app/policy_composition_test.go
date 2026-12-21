@@ -192,6 +192,34 @@ func TestPolicyStackComposesMethodIntersection(t *testing.T) {
 	}
 }
 
+// Allowed request content types intersect: a widened type survives stacking
+// only when every member allows it.
+func TestPolicyStackComposesContentTypeIntersection(t *testing.T) {
+	a, api, site := compositionFixture(t)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	api.call("POST", "/api/signature-sets", map[string]any{"id": set.ID}, 200)
+	writer := compositionPolicy("Writer types", "block", nil, site, []string{"10.0.0.0/8"}, 10)
+	writer.Spec.ManagedSignatures = managedSignatureOptions{SetID: set.ID, Mode: "block", AllowedContentTypes: []string{"application/x-ndjson", "application/octet-stream"}, Threshold: 10, Paranoia: 1, OutboundThreshold: 5, ResponseBodyLimit: 256 << 10}
+	reader := compositionPolicy("Reader types", "block", nil, site, []string{"10.0.0.0/8"}, 20)
+	reader.Spec.ManagedSignatures = managedSignatureOptions{SetID: set.ID, Mode: "block", AllowedContentTypes: []string{"application/x-ndjson"}, Threshold: 10, Paranoia: 1, OutboundThreshold: 5, ResponseBodyLimit: 256 << 10}
+	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
+	mustID(t, api.call("POST", "/api/policies", writer, 200))
+	mustID(t, api.call("POST", "/api/policies", reader, 200))
+	if e = a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	binding := selectPolicy(a.active.Load().policyBindings[site], netip.MustParseAddr("10.5.5.5"), true)
+	if binding == nil {
+		t.Fatal("missing composed binding")
+	}
+	if len(binding.ManagedOptions.AllowedContentTypes) != 1 || binding.ManagedOptions.AllowedContentTypes[0] != "application/x-ndjson" {
+		t.Fatal("stacked allowed content types must intersect, got", binding.ManagedOptions.AllowedContentTypes)
+	}
+}
+
 // Flood budgets compose most-restrictively across flood-enabled members.
 func TestPolicyStackComposesMostRestrictiveFloodBudget(t *testing.T) {
 	a, api, site := compositionFixture(t)
@@ -524,5 +552,34 @@ func TestPolicyStackDisjointAllowSelectedCountriesRejected(t *testing.T) {
 	}
 	if composed := binding.Protection.network.Settings.Countries; len(composed) != 1 || composed[0] != "US" {
 		t.Fatal("the rejected policy must not widen or narrow the live scope, got", composed)
+	}
+}
+
+// A member whose Geo is off enforces no country list, so its stale
+// block_selected residue must not enter the composed deny list either: the
+// deny-side mirror of the allow-side settle in #79. On main the union ran
+// across every member, so an inert [RU] list started blocking once another
+// member's Block mode raised the composed scope.
+func TestPolicyStackIgnoresGeoOffMemberDenyCountries(t *testing.T) {
+	a, api, site := compositionFixture(t)
+	seedGeoFixture(t, a)
+	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo deny CN", site, 10, "block", "block_selected", []string{"CN"}), 200))
+	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo off", site, 20, "off", "block_selected", []string{"RU"}), 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	binding := selectPolicy(a.active.Load().policyBindings[site], netip.MustParseAddr(geoFixtureCNIP), true)
+	if binding == nil || binding.Protection == nil || binding.Protection.network == nil {
+		t.Fatal("missing composed geo binding")
+	}
+	composed := binding.Protection.network.Settings.Countries
+	if len(composed) != 1 || composed[0] != "CN" {
+		t.Fatal("a member not enforcing Geo must contribute no countries to the deny list, got", composed)
+	}
+	if code := compositionRequest(a, "/", geoFixtureCNIP+":4000"); code != 403 {
+		t.Fatal("a CN client must stay blocked by the enforcing member's list, got", code)
+	}
+	if code := compositionRequest(a, "/", geoFixtureUSIP+":4000"); code != 202 {
+		t.Fatal("a US client must stay admitted when only the non-enforcing member would block it, got", code)
 	}
 }

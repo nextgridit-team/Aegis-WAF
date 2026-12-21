@@ -29,7 +29,9 @@ const maxSignatureBundleBytes = 8 << 20
 
 type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
+	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
+	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
@@ -41,6 +43,7 @@ type managedSignatureOptions struct {
 	ResponseBodyLimit       int                  `json:"response_body_limit_bytes"`
 	ResponseBodyLimitAction string               `json:"response_body_limit_action"`
 	OutboundThreshold       int                  `json:"outbound_threshold"`
+	ArgumentLimit           int                  `json:"argument_limit"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -68,6 +71,7 @@ type managedSignatureResult struct {
 	RuleIDs            []int  `json:"rule_ids,omitempty"`
 	Matches            int    `json:"matched_count,omitempty"`
 	Inspection         string `json:"inspection,omitempty"`
+	RequestBodyError   string `json:"request_body_error,omitempty"`
 	ResponseInspection string `json:"response_inspection,omitempty"`
 	ResponseMode       string `json:"response_mode,omitempty"`
 }
@@ -98,6 +102,27 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		o.AllowedMethods = methods
 	} else {
 		o.AllowedMethods = nil
+	}
+	if len(o.AllowedContentTypes) > 16 {
+		return o, invalid("at most 16 allowed request content types")
+	}
+	seenContentTypes := map[string]bool{}
+	contentTypes := []string{}
+	for _, contentType := range o.AllowedContentTypes {
+		contentType = strings.ToLower(strings.TrimSpace(contentType))
+		if !mediaTypeToken.MatchString(contentType) {
+			return o, invalid("allowed content types must be type/subtype tokens of 1–64 characters each, without parameters")
+		}
+		if !seenContentTypes[contentType] {
+			contentTypes = append(contentTypes, contentType)
+			seenContentTypes[contentType] = true
+		}
+	}
+	if len(contentTypes) > 0 {
+		sort.Strings(contentTypes)
+		o.AllowedContentTypes = contentTypes
+	} else {
+		o.AllowedContentTypes = nil
 	}
 	if o.StreamWindowBytes != 0 && (o.StreamWindowBytes < 4096 || o.StreamWindowBytes > 65536) {
 		return o, invalid("policy streaming window must be 4096–65536 bytes or 0 to retain the legacy host setting")
@@ -132,6 +157,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.OutboundThreshold == 0 {
 		o.OutboundThreshold = 4
 	}
+	if o.ArgumentLimit == 0 {
+		o.ArgumentLimit = 1000
+	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")
 	}
@@ -143,6 +171,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.Paranoia < 1 || o.Paranoia > 4 || o.Threshold < 1 || o.Threshold > 100 || o.BodyLimit < 4096 || o.BodyLimit > 1<<20 {
 		return o, invalid("provide signature paranoia 1–4, threshold 1–100 and body limit 4096–1048576 bytes")
+	}
+	if o.ArgumentLimit < 1 || o.ArgumentLimit > 10000 {
+		return o, invalid("provide body argument limit 1–10000 values")
 	}
 	if len(o.SetID) > 128 || (o.Mode != "off" && o.SetID == "") {
 		return o, invalid("load and select a managed signature set")
@@ -165,6 +196,10 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	o.Exclusions = out
 	var e error
 	o.ScopedExclusions, e = normalizeSignatureExceptions(o.ScopedExclusions)
+	if e != nil {
+		return o, e
+	}
+	o.ApplicationPresets, e = normalizeApplicationPresets(o.ApplicationPresets)
 	if e != nil {
 		return o, e
 	}
@@ -305,6 +340,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 			}
 		}
 	}
+	// Selected application presets expand to additional scoped exclusions
+	// here, after operator entries were checked, so preset rules missing
+	// from a curated set are skipped instead of failing the policy.
+	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
 	engineMode := "DetectionOnly"
 	if options.Mode == "block" {
 		engineMode = "On"
@@ -328,8 +367,9 @@ SecRequestBodyLimit %d
 SecRequestBodyNoFilesLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
+SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
-`, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
+`, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
 	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + "\n" + exceptionDirectives(options.ScopedExclusions))
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
@@ -349,7 +389,10 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	}
 	reportable := map[int]bool{}
 	configuration = experimental.WAFConfigWithRuleObserver(configuration, func(rule types.RuleMetadata) {
-		if rule.ID() >= 910000 && rule.ID() < 959000 && signatureMessage.MatchString(rule.Raw()) {
+		// Engine setup rules (2000xx) carry a msg directive and explain body
+		// and argument denials that are not signature matches (issue #117).
+		engine := rule.ID() >= 200000 && rule.ID() < 201000
+		if (rule.ID() >= 910000 && rule.ID() < 959000 || engine) && signatureMessage.MatchString(rule.Raw()) {
 			reportable[rule.ID()] = true
 		}
 	})
@@ -424,6 +467,7 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 	return nil
 }
 func signatureAPI(a *App, m *http.ServeMux) {
+	m.HandleFunc("GET /api/application-presets", a.wrap(true, a.listApplicationPresets))
 	m.HandleFunc("GET /api/signature-sets/{id}/updates", a.wrap(true, a.signatureSetUpdates))
 	m.HandleFunc("GET /api/signature-sets/{id}/rules", a.wrap(true, a.signatureInventory))
 	m.HandleFunc("GET /api/signature-sets", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {

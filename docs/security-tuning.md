@@ -29,9 +29,19 @@ Policy **Signature protection → Signature exceptions** supports global rule-ID
 ]
 ```
 
-This exempts argument `q` from rule 942100 only when both the path prefix and verified source range match. Other arguments, rules and paths still apply. Omitting parameters exempts those entire rules within the selected path/client scope. Parameter-only exceptions apply across paths. Client predicates cannot use an unreliable forwarded identity. Scopes are literal prefixes/CIDRs/argument names, not administrator-provided SecLang. Up to 32 entries, 20 IDs and 16 parameters/client CIDRs each; rule IDs must exist in the selected set and be request detection IDs 910000–948999 or response detection IDs 950000–958999. Response exclusions support path/client scopes, not request-parameter scopes. Scoring/control IDs cannot be conditionally excluded. Parameter names refer to Coraza ARGS (query/form and the corresponding parsed JSON argument names), not arbitrary HTTP headers or raw-body byte offsets.
+This exempts argument `q` from rule 942100 only when both the path prefix and verified source range match. Other arguments, rules and paths still apply. Omitting parameters exempts those entire rules within the selected path/client scope. Parameter-only exceptions apply across paths. Client predicates cannot use an unreliable forwarded identity. Scopes are literal prefixes/CIDRs/argument names, not administrator-provided SecLang; path prefixes compare the request path with dot segments removed and duplicate slashes merged, so `/./search` is exempted by a `/search` scope. Up to 32 entries, 20 IDs and 16 parameters/client CIDRs each; rule IDs must exist in the selected set and be request detection IDs 910000–948999 or response detection IDs 950000–958999. Response exclusions support path/client scopes, not request-parameter scopes. Scoring/control IDs cannot be conditionally excluded. Parameter names refer to Coraza ARGS (query/form and the corresponding parsed JSON argument names), not arbitrary HTTP headers or raw-body byte offsets.
 
 Exceptions do not prove that a request is safe. Investigate allowed and blocked traffic, replay both attack and benign retained facts for custom rules, and use Observe before broadening exclusions.
+
+## Application presets
+
+Some applications send legitimate traffic that core rules always match — most notably WordPress block-editor saves, whose block delimiter comments (`<!-- wp:paragraph -->`) CRS rule 941180 flags. Instead of hand-building exclusions or weakening XSS coverage policy-wide, select an **opt-in application preset** in the policy editor (Signature protection → Application presets) or through `managed_signatures.application_presets` in the policy API. `GET /api/application-presets` lists the available catalogue for dashboards and agents.
+
+Available presets:
+
+- **WordPress** — exempts CRS rule 941180 on the `content`, `excerpt` and `title` arguments of requests to `/wp-json/wp/v2/` (parsed JSON arguments) and `/wp-admin/post.php` (form arguments), so block-editor saves pass under the Baseline policy. The rule still fires on every other path, argument and application: the same markers in a non-editor location are still detected, and the preset is not a general HTML-comment bypass.
+
+Presets expand to ordinary scoped exclusions at engine-compile time and compose with your own exceptions (stacked policies union their preset selections). Only rule ids present in the selected signature set are excluded, so curated sets that drop the rule never see the exemption. Presets are opt-in and per-policy; nothing changes until you select one. The catalogue ships as data alongside the rule feed (one JSON file per application under `rules/application-presets/`), so presets for further applications (for example Nextcloud or Drupal) can be added without per-application code changes. Prefer a preset over excluding 941180 for the whole policy, which would weaken XSS coverage for every assigned application.
 
 ## Structured events and privacy
 

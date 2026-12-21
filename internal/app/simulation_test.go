@@ -59,7 +59,7 @@ func TestSimulationIntegration(t *testing.T) {
 	before := a.active.Load()
 	var version, audits int64
 	a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&version)
-	a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events").Scan(&audits)
+	a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action != 'agent.simulation_run'").Scan(&audits)
 	input := simulationInput{Method: "POST", Path: fmt.Sprintf("/api/rules/%d/activate", id), Input: json.RawMessage(`{"action":"block","ttl_seconds":300}`), TestPayloads: []simulationPayload{{Host: "bot.test", Path: "/private/key", Expected: "block"}, {Host: "bot.test", Path: "/", Expected: "allow"}}}
 	simulate := func(in simulationInput) simulationSummary {
 		t.Helper()
@@ -81,7 +81,7 @@ func TestSimulationIntegration(t *testing.T) {
 	var current, afterAudits int64
 	var enabled bool
 	a.db.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&current)
-	a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events").Scan(&afterAudits)
+	a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action != 'agent.simulation_run'").Scan(&afterAudits)
 	a.db.QueryRow(ctx, "SELECT enabled FROM rules WHERE id=$1", id).Scan(&enabled)
 	if current != version || afterAudits != audits || enabled || a.active.Load() != before || forwarded.Load() != 0 {
 		t.Fatal("simulation changed live state")

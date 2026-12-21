@@ -239,6 +239,13 @@ func (a *App) authLimit(r *http.Request) error {
 	return a.throttle(r.Context(), "global", 200, time.Minute)
 }
 func audit(ctx context.Context, tx pgx.Tx, actor, action, resource string) error {
+	// A receipt-backed live mutation records which simulation authorized it.
+	// The stamp is derived from the invocation the proxy validated against:
+	// rows for simulation-scoped mutations only persist when consumeSimulation
+	// succeeded inside the same transaction, so the link is never forged.
+	if invocation, ok := ctx.Value(agentInvocationKey{}).(agentInvocation); ok && invocation.SimulationID != "" && requiresRuleSimulation(invocation.Pattern) {
+		resource += " simulation=" + receiptIdentifier(invocation.SimulationID)
+	}
 	_, e := tx.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,$2,$3)", actor, action, resource)
 	return e
 }

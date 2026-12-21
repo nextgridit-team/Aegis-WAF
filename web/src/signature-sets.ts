@@ -16,6 +16,7 @@ export type SignatureSet = {
 };
 export type ManagedSignatures = {
   allowed_methods?: string[];
+  allowed_content_types?: string[];
   stream_window_bytes?: number;
   set_id: string;
   mode: string;
@@ -23,11 +24,13 @@ export type ManagedSignatures = {
   inbound_threshold: number;
   body_limit_bytes: number;
   body_limit_action: string;
+  argument_limit: number;
   response_mode: string;
   response_body_limit_bytes: number;
   response_body_limit_action: string;
   outbound_threshold: number;
   excluded_rule_ids: number[];
+  application_presets?: string[];
   scoped_exclusions?: {
     rule_ids: number[];
     path_prefix?: string;
@@ -42,6 +45,7 @@ export const defaultManagedSignatures = (): ManagedSignatures => ({
   inbound_threshold: 5,
   body_limit_bytes: 65536,
   body_limit_action: "reject",
+  argument_limit: 1000,
   response_mode: "off",
   response_body_limit_bytes: 262144,
   response_body_limit_action: "reject",

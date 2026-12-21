@@ -76,10 +76,12 @@ const path = require("node:path");
         outbound_threshold: 6,
         body_limit_bytes: 65600,
         body_limit_action: "process_partial",
+        argument_limit: 1000,
         response_mode: "observe",
         response_body_limit_bytes: 50000,
         response_body_limit_action: "process_partial",
         excluded_rule_ids: [941100],
+        application_presets: ["wordpress"],
         scoped_exclusions: [
           { rule_ids: [942100], path_prefix: "//search" },
           {
@@ -183,6 +185,21 @@ const path = require("node:path");
           },
           configurations: [],
         };
+      if (p === "/api/application-presets")
+        json = [
+          {
+            id: "wordpress",
+            name: "WordPress",
+            description: "Block-editor saves and posts",
+            exclusions: [
+              {
+                rule_ids: [941180],
+                path_prefix: "/wp-json/wp/v2/",
+                parameters: ["json.content"],
+              },
+            ],
+          },
+        ];
       if (p === "/api/policies") json = policies;
       if (
         /\/api\/policies(?:\/1)?$/.test(p) &&
@@ -376,6 +393,11 @@ const path = require("node:path");
       await form().locator("[name=signature_body_kib]").inputValue(),
       "1024",
     );
+    assert.equal(
+      await form().locator("[name=signature_argument_limit]").inputValue(),
+      "1000",
+    );
+    await form().locator("[name=signature_argument_limit]").fill("2500");
     await expand("Signature exceptions");
     assert.equal(await form().locator(".policy-exception-row").count(), 2);
     await form()
@@ -395,6 +417,31 @@ const path = require("node:path");
       rule_ids: [942100],
       path_prefix: "/api",
     });
+    // The GraphQL preset fills the #119 shape in one click: the two rules that
+    // read query syntax as an attack, scoped to the query argument on a path.
+    await form()
+      .getByRole("button", { name: "Add GraphQL exception", exact: true })
+      .click();
+    const graphqlRow = form().locator(".policy-exception-row").last();
+    assert.deepEqual(JSON.parse(await raw.inputValue()).at(-1), {
+      rule_ids: [942190, 932235],
+      path_prefix: "/graphql",
+      parameters: ["query", "json.query"],
+    });
+    assert.match(
+      await form().locator("[data-exception-status]").textContent(),
+      /GraphQL exception added/,
+    );
+    await graphqlRow
+      .getByLabel("Request path prefix", { exact: true })
+      .fill("/api/graphql");
+    assert.equal(
+      JSON.parse(await raw.inputValue()).at(-1).path_prefix,
+      "/api/graphql",
+    );
+    await graphqlRow
+      .getByRole("button", { name: "Remove exception 4", exact: true })
+      .click();
     const firstRow = form().locator(".policy-exception-row").first();
     await firstRow
       .getByRole("button", { name: "Choose rules", exact: true })
@@ -498,6 +545,10 @@ const path = require("node:path");
       await form().locator("[name=requests_per_second]").inputValue(),
       "39",
     );
+    assert.equal(
+      await form().locator("[name=signature_argument_limit]").inputValue(),
+      "2500",
+    );
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 950 });
       await section("Bot & flood protection");
@@ -554,6 +605,10 @@ const path = require("node:path");
       await form().locator("[name=signature_outbound_threshold]").inputValue(),
       "4",
     );
+    assert.equal(
+      await form().locator("[name=signature_argument_limit]").inputValue(),
+      "1000",
+    );
     await page.screenshot({ path: path.join(artifacts, "create.png") });
     // Explicit community mode survives form submission and reload, even while disabled.
     assert.equal(
@@ -605,6 +660,10 @@ const path = require("node:path");
       ),
       new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     );
+    await form().locator("[name=signature_types_auto]").uncheck();
+    await form()
+      .locator("[name=signature_allowed_content_types]")
+      .fill("application/x-ndjson, application/x-protobuf");
     await form().locator("[name=signature_stream_window_kib]").fill("16");
     await section("Bot & flood protection");
     await expand("Connection and stream limits");
@@ -622,11 +681,16 @@ const path = require("node:path");
       .click();
     await form().waitFor({ state: "detached" });
     assert.equal(saved.spec.managed_signatures.stream_window_bytes, 16384);
+    assert.deepEqual(saved.spec.managed_signatures.allowed_content_types, [
+      "application/x-ndjson",
+      "application/x-protobuf",
+    ]);
     assert.equal(saved.spec.mode, "observe");
     assert.equal(saved.spec.community_mitigations.mode, "observe");
     assert.equal(saved.spec.community_mitigations.update_mode, "follow");
     assert.deepEqual(saved.spec.community_mitigations.rule_ids, [101]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
+    assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
     assert.deepEqual(saved.spec.connection_limits, {
       enabled: true,
       max_concurrent: 5,
@@ -641,6 +705,37 @@ const path = require("node:path");
       .click();
     await form().waitFor({ state: "detached" });
     assert.deepEqual(saved.spec, savedAPI);
+    // Application presets: catalogue-driven checkboxes round-trip the selection.
+    await open();
+    await section("Signature protection");
+    const presetBox = form().locator(
+      '[name=application_preset][value="wordpress"]',
+    );
+    assert.equal(await presetBox.isChecked(), false);
+    assert.match(
+      await form().locator("[data-application-presets]").innerText(),
+      /WordPress/,
+    );
+    await presetBox.check();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.deepEqual(saved.spec.managed_signatures.application_presets, [
+      "wordpress",
+    ]);
+    await open();
+    await section("Signature protection");
+    assert.equal(await presetBox.isChecked(), true);
+    await presetBox.uncheck();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      Object.hasOwn(saved.spec.managed_signatures, "application_presets"),
+      false,
+    );
     assert.deepEqual(errors, []);
     console.log(
       "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults",
