@@ -127,6 +127,23 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		return result, true, http.StatusServiceUnavailable
 	}
 	transaction.ProcessURI(r.URL.RequestURI(), r.Method, r.Proto)
+	if runtime.Options.HeaderInspection == "on" {
+		// Application-defined header values are inspected as arguments
+		// (header_inspection.go); over a bound fails closed.
+		arguments, limit := headerArguments(r.Header)
+		if limit {
+			result.Inspection = "header_limit"
+			if runtime.Options.Mode == "block" {
+				return result, true, http.StatusForbidden
+			}
+		}
+		added := make(map[string]bool, len(arguments))
+		for _, argument := range arguments {
+			transaction.AddGetRequestArgument(argument.name, argument.value)
+			added[argument.name] = true
+		}
+		defer func() { collectHeaderFields(transaction, added, &result) }()
+	}
 	transaction.SetServerName(requestHost(r.Host))
 	for key, values := range r.Header {
 		for _, value := range values {

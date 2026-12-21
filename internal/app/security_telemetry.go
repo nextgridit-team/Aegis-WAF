@@ -100,6 +100,12 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		// which rules' weight on them was not counted.
 		attrs = append(attrs, slog.Any("graphql", map[string]any{"fields": e.managed.GraphQLFields, "waived_rule_ids": e.managed.GraphQLWaived}))
 	}
+	if len(e.managed.HeaderFields) > 0 {
+		// Layer "header": the request headers whose values, inspected as
+		// arguments header.<name>, matched; an exception can name that
+		// parameter.
+		attrs = append(attrs, slog.Any("headers", e.managed.HeaderFields))
+	}
 	if e.managed.XML != nil {
 		// Layer "xml": the field and kind of declaration found, so an
 		// operator can see which document and why.

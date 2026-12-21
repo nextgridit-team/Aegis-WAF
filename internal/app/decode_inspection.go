@@ -205,6 +205,11 @@ func decodeCandidates(tx types.Transaction, r *http.Request) (out []decodeCandid
 		out = append(out, decodeCandidate{name: name, field: field, chain: chain, value: value})
 	}
 	for _, match := range variables.Args().FindAll() {
+		// Header values inspected as arguments (header_inspection.go) are
+		// decoded once, from the headers below.
+		if name, ok := strings.CutPrefix(match.Key(), headerArgumentPrefix); ok && r.Header.Get(name) == match.Value() {
+			continue
+		}
 		add(match.Key(), "ARGS:"+match.Key(), match.Value())
 	}
 	for _, match := range variables.RequestCookies().FindAll() {
