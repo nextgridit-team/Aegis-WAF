@@ -20,7 +20,10 @@ import (
 // argument, and the document's string literals are inspected on their own by
 // the CRS detectors (the decode engine). libinjection rules on the whole
 // argument and every other family still count. A value that does not parse,
-// or exceeds a bound, scores exactly as before.
+// or exceeds a bound, scores exactly as before, and a request that would
+// confirm more than graphqlMaxDocuments documents confirms none of them (the
+// whole batch then scores exactly as before), so the cap's boundary never
+// depends on argument order.
 const (
 	graphqlMaxBytes     = 64 << 10 // per document
 	graphqlMaxTokens    = 20000
@@ -55,7 +58,9 @@ type graphqlDocument struct {
 
 // graphqlArguments returns the request arguments that are valid GraphQL
 // executable documents, keyed by argument name. Every raw value of the name
-// must parse; anything else is left to ordinary scoring.
+// must parse; anything else is left to ordinary scoring. A request that would
+// confirm more than graphqlMaxDocuments documents confirms none of them, so
+// the cap's boundary is a count and never the argument iteration order (#176).
 func graphqlArguments(tx types.Transaction) map[string]*graphqlDocument {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
@@ -73,9 +78,6 @@ func graphqlArguments(tx types.Transaction) map[string]*graphqlDocument {
 			continue
 		}
 		checked[key] = true
-		if len(out) >= graphqlMaxDocuments {
-			continue
-		}
 		document := &graphqlDocument{key: key}
 		valid := true
 		for _, value := range keyed.Get(key) {
@@ -89,6 +91,9 @@ func graphqlArguments(tx types.Transaction) map[string]*graphqlDocument {
 		if valid {
 			out[key] = document
 		}
+	}
+	if len(out) > graphqlMaxDocuments {
+		return nil
 	}
 	return out
 }
