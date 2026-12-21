@@ -106,6 +106,11 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		// parameter.
 		attrs = append(attrs, slog.Any("headers", e.managed.HeaderFields))
 	}
+	if len(e.managed.PathFields) > 0 {
+		// Layer "path": the URL path segments, inspected as arguments
+		// path.<n>, that matched; an exception can name that parameter.
+		attrs = append(attrs, slog.Any("path", e.managed.PathFields))
+	}
 	if e.managed.XML != nil {
 		// Layer "xml": the field and kind of declaration found, so an
 		// operator can see which document and why.

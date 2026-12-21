@@ -144,6 +144,23 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		}
 		defer func() { collectHeaderFields(transaction, added, &result) }()
 	}
+	if runtime.Options.PathInspection == "on" {
+		// Path segments that carry syntax are inspected as arguments
+		// path.<n> (path_inspection.go); over a bound fails closed.
+		arguments, limit := pathArguments(r.URL.EscapedPath())
+		if limit {
+			result.Inspection = "path_limit"
+			if runtime.Options.Mode == "block" {
+				return result, true, http.StatusForbidden
+			}
+		}
+		added := make(map[string]bool, len(arguments))
+		for _, argument := range arguments {
+			transaction.AddGetRequestArgument(argument.name, argument.value)
+			added[argument.name] = true
+		}
+		defer func() { collectPathFields(transaction, added, &result) }()
+	}
 	transaction.SetServerName(requestHost(r.Host))
 	for key, values := range r.Header {
 		for _, value := range values {

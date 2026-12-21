@@ -49,6 +49,7 @@ type managedSignatureOptions struct {
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
+	PathInspection          string               `json:"path_inspection,omitempty"`
 	XMLInspection           string               `json:"xml_inspection,omitempty"`
 	XMLInspectionStrict     string               `json:"xml_inspection_strict,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
@@ -110,6 +111,9 @@ type managedSignatureResult struct {
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
+	// PathFields names the URL path segments that, inspected as arguments
+	// path.<n>, matched a rule; never the values.
+	PathFields []string `json:"path_fields,omitempty"`
 	// belowThreshold: CRS evaluated the threshold but the request stayed
 	// below it once prose weight was removed, so 949110 is not reported.
 	belowThreshold bool
@@ -228,6 +232,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
 		return o, invalid("header inspection must be on or off")
+	}
+	if o.PathInspection == "" {
+		o.PathInspection = "on"
+	}
+	if o.PathInspection != "on" && o.PathInspection != "off" {
+		return o, invalid("path inspection must be on or off")
 	}
 	if o.XMLInspection == "" {
 		o.XMLInspection = "on"
