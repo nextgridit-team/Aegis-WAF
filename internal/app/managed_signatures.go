@@ -29,6 +29,7 @@ const maxSignatureBundleBytes = 8 << 20
 
 type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
+	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
@@ -101,6 +102,27 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		o.AllowedMethods = methods
 	} else {
 		o.AllowedMethods = nil
+	}
+	if len(o.AllowedContentTypes) > 16 {
+		return o, invalid("at most 16 allowed request content types")
+	}
+	seenContentTypes := map[string]bool{}
+	contentTypes := []string{}
+	for _, contentType := range o.AllowedContentTypes {
+		contentType = strings.ToLower(strings.TrimSpace(contentType))
+		if !mediaTypeToken.MatchString(contentType) {
+			return o, invalid("allowed content types must be type/subtype tokens of 1–64 characters each, without parameters")
+		}
+		if !seenContentTypes[contentType] {
+			contentTypes = append(contentTypes, contentType)
+			seenContentTypes[contentType] = true
+		}
+	}
+	if len(contentTypes) > 0 {
+		sort.Strings(contentTypes)
+		o.AllowedContentTypes = contentTypes
+	} else {
+		o.AllowedContentTypes = nil
 	}
 	if o.StreamWindowBytes != 0 && (o.StreamWindowBytes < 4096 || o.StreamWindowBytes > 65536) {
 		return o, invalid("policy streaming window must be 4096–65536 bytes or 0 to retain the legacy host setting")

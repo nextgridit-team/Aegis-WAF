@@ -16,6 +16,7 @@ export type SignatureSet = {
 };
 export type ManagedSignatures = {
   allowed_methods?: string[];
+  allowed_content_types?: string[];
   stream_window_bytes?: number;
   set_id: string;
   mode: string;

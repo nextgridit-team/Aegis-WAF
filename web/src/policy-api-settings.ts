@@ -17,7 +17,7 @@ const defaults: ConnectionLimits = {
 };
 export function policyAPIMarkup(managed: ManagedSignatures, isNew: boolean) {
   const window = managed.stream_window_bytes || 8192;
-  return `<section class="policy-api-start"><h4>API starting settings</h4><p class="muted">For a new API or AI service, use Observe, Standard sensitivity, a 1 MiB request limit, common API methods and response checks off. Bot signals are turned off. Rules, assignments, flood rates and connection limits are kept.</p><button type="button" class="secondary compact" data-api-start>Use API starting settings</button><p data-api-start-status role="status"></p></section><details class="advanced"><summary>API methods and stream inspection</summary><label class="check"><input type="checkbox" name="signature_methods_auto" ${managed.allowed_methods?.length ? "" : "checked"}><span>Use endpoint method defaults</span></label><small>Website uses the CRS source default (GET, HEAD, POST, OPTIONS in the bundled set). API/SSE also allow PUT, PATCH and DELETE. Explicit lists are enforced natively by the gateway; the automatic defaults rely on the CRS method-enforcement rule.</small><div data-api-methods><div class="policy-method-chips">${["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((m) => `<button type="button" data-api-method="${m}" aria-pressed="false">${m}</button>`).join("")}</div><label class="field">CRS allowed HTTP methods<input name="signature_allowed_methods" value="${esc((managed.allowed_methods || []).join(", "))}" placeholder="GET, POST, PUT"></label><small>Choose up to 16 methods. TRACE and CONNECT are excluded from the automatic defaults. This setting does not grant upstream authorization.</small></div><label class="check"><input name="signature_stream_window_policy" type="checkbox" ${isNew || managed.stream_window_bytes ? "checked" : ""}><span>Set the streaming inspection window in this policy</span></label><div data-policy-stream-window><label class="field">Streaming inspection window (KiB)<input name="signature_stream_window_kib" type="number" min="4" max="64" step="any" required value="${window / 1024}"></label></div><small>When unchecked, existing proxy-host window settings remain the compatibility fallback. A policy override is capped by its response-body limit. SSE checks run after delivery: Block can stop future output, not recall sent bytes. Each window has its own score.</small><p class="muted">Prompts containing SQL, HTML or attack examples can match website signatures. Keep new AI services in Observe while reviewing matches and narrow exceptions. The API preset does not disable SQLi/XSS protection or claim prompt-injection detection.</p></details>`;
+  return `<section class="policy-api-start"><h4>API starting settings</h4><p class="muted">For a new API or AI service, use Observe, Standard sensitivity, a 1 MiB request limit, common API methods and response checks off. Bot signals are turned off. Rules, assignments, flood rates and connection limits are kept.</p><button type="button" class="secondary compact" data-api-start>Use API starting settings</button><p data-api-start-status role="status"></p></section><details class="advanced"><summary>API methods and stream inspection</summary><label class="check"><input type="checkbox" name="signature_methods_auto" ${managed.allowed_methods?.length ? "" : "checked"}><span>Use endpoint method defaults</span></label><small>Website uses the CRS source default (GET, HEAD, POST, OPTIONS in the bundled set). API/SSE also allow PUT, PATCH and DELETE. Explicit lists are enforced natively by the gateway; the automatic defaults rely on the CRS method-enforcement rule.</small><div data-api-methods><div class="policy-method-chips">${["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((m) => `<button type="button" data-api-method="${m}" aria-pressed="false">${m}</button>`).join("")}</div><label class="field">CRS allowed HTTP methods<input name="signature_allowed_methods" value="${esc((managed.allowed_methods || []).join(", "))}" placeholder="GET, POST, PUT"></label><small>Choose up to 16 methods. TRACE and CONNECT are excluded from the automatic defaults. This setting does not grant upstream authorization.</small></div><label class="check"><input type="checkbox" name="signature_types_auto" ${managed.allowed_content_types?.length ? "" : "checked"}><span>Use endpoint content-type defaults</span></label><div data-api-content-types><label class="field">Extra allowed request content types<input name="signature_allowed_content_types" value="${esc((managed.allowed_content_types || []).join(", "))}" placeholder="application/x-protobuf, application/msgpack"></label><small>Up to 16 lowercase type/subtype tokens without parameters. Entries extend the built-in form, JSON and XML families; they do not remove them, and an explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Types outside the parsed families are forwarded as raw bytes: they are never scanned as text arguments. Unknown types stay rejected by CRS 920420.</small></div><label class="check"><input name="signature_stream_window_policy" type="checkbox" ${isNew || managed.stream_window_bytes ? "checked" : ""}><span>Set the streaming inspection window in this policy</span></label><div data-policy-stream-window><label class="field">Streaming inspection window (KiB)<input name="signature_stream_window_kib" type="number" min="4" max="64" step="any" required value="${window / 1024}"></label></div><small>When unchecked, existing proxy-host window settings remain the compatibility fallback. A policy override is capped by its response-body limit. SSE checks run after delivery: Block can stop future output, not recall sent bytes. Each window has its own score.</small><p class="muted">Prompts containing SQL, HTML or attack examples can match website signatures. Keep new AI services in Observe while reviewing matches and narrow exceptions. The API preset does not disable SQLi/XSS protection or claim prompt-injection detection.</p></details>`;
 }
 export function connectionLimitsMarkup(saved?: ConnectionLimits) {
   const v = { ...defaults, ...saved };
@@ -33,6 +33,8 @@ export function mountPolicyAPI(
     form.elements.namedItem(name) as HTMLInputElement;
   const auto = field("signature_methods_auto"),
     methods = field("signature_allowed_methods"),
+    typesAuto = field("signature_types_auto"),
+    contentTypes = field("signature_allowed_content_types"),
     useWindow = field("signature_stream_window_policy"),
     window = field("signature_stream_window_kib"),
     enabled = field("connection_limits_enabled");
@@ -40,6 +42,8 @@ export function mountPolicyAPI(
   const update = () => {
     form.querySelector<HTMLElement>("[data-api-methods]")!.hidden =
       auto.checked;
+    form.querySelector<HTMLElement>("[data-api-content-types]")!.hidden =
+      typesAuto.checked;
     form.querySelector<HTMLElement>("[data-policy-stream-window]")!.hidden =
       !useWindow.checked;
     form.querySelector<HTMLElement>("[data-connection-limits]")!.hidden =
@@ -53,6 +57,11 @@ export function mountPolicyAPI(
     methods.setCustomValidity(
       !auto.checked && !methods.value.trim()
         ? "Choose at least one allowed method or use endpoint defaults."
+        : "",
+    );
+    contentTypes.setCustomValidity(
+      !typesAuto.checked && !contentTypes.value.trim()
+        ? "Choose at least one content type or use endpoint defaults."
         : "",
     );
   };
@@ -75,6 +84,8 @@ export function mountPolicyAPI(
     );
   auto.addEventListener("change", update);
   methods.addEventListener("input", update);
+  typesAuto.addEventListener("change", update);
+  contentTypes.addEventListener("input", update);
   useWindow.addEventListener("change", update);
   enabled.addEventListener("change", () => {
     changedLimits = true;
@@ -180,6 +191,14 @@ export function mountPolicyAPI(
       : {
           allowed_methods: methods.value
             .toUpperCase()
+            .split(/[\s,]+/)
+            .filter(Boolean),
+        }),
+    ...(typesAuto.checked
+      ? {}
+      : {
+          allowed_content_types: contentTypes.value
+            .toLowerCase()
             .split(/[\s,]+/)
             .filter(Boolean),
         }),
