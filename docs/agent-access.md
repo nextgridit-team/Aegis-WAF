@@ -87,6 +87,23 @@ A source-restricted Read key can authenticate HTTPS management `/metrics` scrape
 
 Configure notification destinations and trigger rules in **Alerts**. A signed automation webhook can wake the operator's chosen agent; the current stateless MCP server does not push unsolicited wake-up messages. Read alert IDs, metadata and the inbox through scoped management operations, investigate with the appropriate evidence permission, and acknowledge review with Configuration permission. Protection changes still require simulation and their own scopes. [Receiver setup and playbook](alerts.md#wake-any-agent-investigate-over-mcp).
 
+## Operator trial harness
+
+`tests/ai-operator-trial.py` is a Docker-only harness for rehearsing agent operation end to end without a model or a production system. It builds the image from the checkout and starts an isolated Compose stack (Aegis plus PostgreSQL plus a synthetic sample application) under its own project name with random localhost ports, a disposable database volume and a temporary secrets directory; the sample application is a read-only-mounted echo server with deliberately attack-shaped endpoints that run no query, touch no file and store nothing.
+
+Run the four subcommands in order (Docker and Compose are the only requirements):
+
+```sh
+python3 tests/ai-operator-trial.py up      # build, start, print the operator hand-off
+python3 tests/ai-operator-trial.py solve --state-dir <dir>   # scripted reference run
+python3 tests/ai-operator-trial.py verify --state-dir <dir>   # pass/fail JSON, exit code
+python3 tests/ai-operator-trial.py down --state-dir <dir>    # remove everything
+```
+
+`up` creates one agent key with the documented scopes, stores a management CA certificate, and prints exactly what an operator hands an agent: the MCP URL, the API key, the CA certificate path, the app's address and the task text in `tests/fixtures/ai-operator-task.md`. `solve` is the no-model reference run: it routes the app, assigns the built-in baseline policy, proves the reflected-XSS, SQL-injection and path-traversal shapes are blocked while a benign request passes, explains a blocked request from the access logs, tunes out the documented false positive with a narrowly scoped parameter exception, and activates then rolls back a custom rule — using only the documented MCP tools and a simulation receipt before every mutation. `verify` checks the end state through the management API and prints per-step `pass`/`fail` JSON (`app_routed`, `attacks_blocked`, `legitimate_passes`, `exception_narrowly_scoped`, `rollback_happened`, `simulation_before_live_changes`, `explained_blocked_request`). A failed `up` cleans up after itself; `down` removes the stack, volumes and state.
+
+The trial uses `example.com` names and documentation fixtures only. Every hostname, address and key exists inside the throwaway stack, and the whole thing is removed by `down`.
+
 ## Configure application identity providers
 
 OIDC and LDAP setup is fully available through the management catalog. Configuration permits provider creation, connectivity tests and LDAP group lookup. Enforce permits provider updates/deletion, per-application access settings and session revocation; access assignment PUTs require exact-candidate simulation. Read exposes redacted configuration, presets and active-session metadata. The dashboard adds no hidden configuration steps. Use the [application access workflow](application-access.md#agent-setup-without-dashboard-interaction) and current `get_management_contract` payloads. These providers secure proxied applications; administrator and MCP authentication stay separate.
