@@ -529,6 +529,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 return "body_size_limit"
             if "custom:99" in rules:
                 return "multipart_guard"
+            # Engine rule 200005: the body has more values than the policy's
+            # argument_limit (default 1000), a deliberate inspection-cost bound
+            # (#117, #181), not a payload signature.
+            if "crs:200005" in rules:
+                return "argument_limit"
             # CRS 911100 alone (with the 949110 threshold) is the site's method
             # allowlist, a deliberate traffic-profile policy (#170).
             if {rule for rule in rules if rule.startswith("crs:")} == {"crs:911100", "crs:949110"}:
@@ -692,8 +697,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             lines += ["",
                       "`signature` = a CRS rule matched the payload. `multipart_guard` and",
                       "`body_size_limit` are the baseline policy's documented upload guards, not",
-                      "payload signatures. `method_policy` = only CRS 911100 matched, the site",
-                      "traffic profile's method allowlist. `unattributed` = blocked with no rule",
+                      "payload signatures. `argument_limit` = the body carried more values than",
+                      "the policy's `argument_limit` (engine rule 200005), an inspection-cost",
+                      "bound. `method_policy` = only CRS 911100 matched, the site traffic",
+                      "profile's method allowlist. `unattributed` = blocked with no rule",
                       "recorded.", ""]
         else:
             lines += ["No false positives.", ""]
