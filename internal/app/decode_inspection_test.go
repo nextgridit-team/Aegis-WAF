@@ -217,17 +217,22 @@ func BenchmarkDecodeInspection(b *testing.B) {
 	values.Set("state", b64(`{"return_to":"/dashboard?tab=billing"}`))
 	values.Set("sig", "9AiDTeCQ/vy+ZdEyAOOHzk6OHMSuRyNOr9Wf2NxbAig=")
 	values.Set("q", "office chair")
-	target := "/orders?" + values.Encode()
-	for _, mode := range []string{"on", "off"} {
-		b.Run("decode="+mode, func(b *testing.B) {
-			a, runtime := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.DecodeInspection = mode })
-			b.ReportAllocs()
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				if _, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", target, "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked {
-					b.Fatal("benign request blocked")
+	targets := map[string]string{
+		"encoded": "/orders?" + values.Encode(),
+		"plain":   "/orders?q=office+chair&page=2&sort=price_asc&in_stock=true",
+	}
+	for _, name := range []string{"encoded", "plain"} {
+		for _, mode := range []string{"on", "off"} {
+			b.Run(name+"/decode="+mode, func(b *testing.B) {
+				a, runtime := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.DecodeInspection = mode })
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					if _, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", targets[name], "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked {
+						b.Fatal("benign request blocked")
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 }
