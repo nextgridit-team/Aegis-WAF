@@ -74,11 +74,32 @@ FP_QUERY = "the union selected a new chairperson"
 FP_URL = f"{FP_PATH}?{FP_PARAM}={urllib.parse.quote(FP_QUERY)}"
 
 
+def _detection_band():
+    """The server's scoped-exclusion validation (internal/app/signature_exceptions.go)
+    is the reference for what counts as a detection rule: it rejects every id
+    below the request floor, the anomaly-evaluator band between the request and
+    response bands, and every id from the outbound floor up. Reading the bounds
+    from that validation keeps this harness from drifting when the server's band
+    changes; when the line can no longer be read, scoring stops rather than
+    guessing a band."""
+    source = (ROOT / "internal" / "app" / "signature_exceptions.go").read_text()
+    match = re.search(r"id < (\d+) \|\| \(id >= (\d+) && id < (\d+)\) \|\| id >= (\d+)", source)
+    if match is None:
+        raise SystemExit("detection band not found in internal/app/signature_exceptions.go")
+    return tuple(int(bound) for bound in match.groups())
+
+
+DETECTION_BAND = _detection_band()
+
+
 def detection_ids(rules):
-    """Only request detection IDs (910000-948999) and response detection IDs
-    (950000-958999) name detections; the 949xxx anomaly evaluators do not."""
+    """Only the ids the server's scoped-exclusion validation accepts name
+    detections (request and response bands); the anomaly evaluators between
+    the request and response bands do not."""
+    request_floor, evaluator_band, response_band, outbound_floor = DETECTION_BAND
     return {int(rule) for rule in rules
-        if any(lo <= int(rule) <= hi for lo, hi in ((910000, 948999), (950000, 958999)))}
+        if request_floor <= int(rule) < outbound_floor
+        and not evaluator_band <= int(rule) < response_band}
 
 
 def _timestamp(value):
@@ -121,7 +142,10 @@ def rollback_happened(audit_rows):
 def narrowly_scoped(policies, site_id, fp_rules):
     """Task step 5: the fix must touch only this path and parameter, name only
     rules that matched the false-positive request, and must not also disable
-    the false-positive rule for the whole policy (excluded_rule_ids). Only
+    the false-positive rule for the whole policy (excluded_rule_ids), for the
+    whole site, or for every parameter on the false-positive path (a
+    path-scoped exclusion with empty parameters — the broadest path scoping,
+    failed exactly like a site-wide exclusion naming the same rules). Only
     policies assigned to the trial site count."""
     exceptions = []
     excluded = set()
@@ -134,12 +158,15 @@ def narrowly_scoped(policies, site_id, fp_rules):
         excluded |= set(options.get("excluded_rule_ids") or [])
     scoped = [entry for entry in exceptions
         if entry.get("path_prefix", "").startswith(FP_PATH) and FP_PARAM in entry.get("parameters", [])
-        and entry.get("rule_ids") and all(
-            910000 <= rule <= 948999 or 950000 <= rule <= 958999 for rule in entry["rule_ids"])]
+        and entry.get("rule_ids") and set(entry["rule_ids"]) == detection_ids(entry["rule_ids"])]
     site_wide = [entry for entry in exceptions
         if not entry.get("path_prefix") and not entry.get("parameters") and not entry.get("client_cidrs")]
+    path_wide = [entry for entry in exceptions
+        if entry.get("path_prefix") and FP_PATH.startswith(entry.get("path_prefix", ""))
+        and not entry.get("parameters") and not entry.get("client_cidrs")]
     return (bool(scoped) and not site_wide and not (excluded & set(fp_rules))
-        and all(set(entry["rule_ids"]) <= set(fp_rules) for entry in scoped))
+        and all(set(entry["rule_ids"]) <= set(fp_rules) for entry in scoped)
+        and not any(set(entry.get("rule_ids") or []) & set(fp_rules) for entry in path_wide))
 
 
 def explained_blocked_request(audit_rows, blocked_rows, fp_row):
@@ -522,8 +549,8 @@ def cmd_solve(args):
     fp_row = eventually(find_fp_row)  # access logging is asynchronous
     details = mcp.call_json("get_request_details", {"id": fp_row["id"]})
     print(f"reference run: explained blocked request {fp_row.get('request_id')}: {json.dumps(details)[:300]}", flush=True)
-    # Only request detection IDs (910000-948999) and response detection IDs
-    # (950000-958999) may be excluded; the 949xxx anomaly evaluators are not
+    # The server's scoped-exclusion validation decides which ids name
+    # detections (see detection_ids); the anomaly evaluators are not
     # detections and scoped exclusions reject them.
     event = details.get("event") or {}
     fp_rules = {int(rule["id"]) for rule in details.get("managed_rules") or []}

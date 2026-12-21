@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the operator-trial verify scoring predicates (issue #135).
+"""Unit tests for the operator-trial verify scoring predicates (issues #135, #140).
 
 These pin the semantics cmd_verify applies to audit rows, access-log rows and
 policy views without a docker stack; tests/ai-operator-trial.py runs the
@@ -65,6 +65,17 @@ class FalsePositiveRowTests(unittest.TestCase):
         self.assertEqual(trial.detection_ids([942190, 949110, 941100]), {942190, 941100})
 
 
+class DetectionBandTests(unittest.TestCase):
+    def test_band_is_read_from_the_server_validation(self):
+        # The bounds come from the server's scoped-exclusion validation
+        # (internal/app/signature_exceptions.go), not a copy here; if the
+        # server's band changes, this tripwire fails so the coupling is seen.
+        self.assertEqual(trial.DETECTION_BAND, (910000, 949000, 950000, 959000))
+        self.assertEqual(trial.detection_ids(
+            [909999, 910000, 948999, 949000, 949110, 950000, 958999, 959000]),
+            {910000, 948999, 950000, 958999})
+
+
 class NarrowScopeTests(unittest.TestCase):
     FP_RULES = [942190]
 
@@ -103,6 +114,52 @@ class NarrowScopeTests(unittest.TestCase):
             excluded_rule_ids=[942190])
         bad["applications"] = []
         self.assertTrue(trial.narrowly_scoped([good, bad], 7, self.FP_RULES))
+
+    def test_path_wide_entry_riding_the_correct_entry_fails(self):
+        # The reviewer's issue #140 probe: a path-scoped exclusion with empty
+        # parameters exempts the false-positive rule for every parameter on
+        # the false-positive path, so it must fail like a site-wide exclusion.
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": ["q"]},
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": []}])
+        self.assertFalse(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
+    def test_path_wide_entry_alone_fails(self):
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": []}])
+        self.assertFalse(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
+    def test_path_wide_entry_naming_unmatched_rules_rides(self):
+        # Only entries naming a rule that matched the false-positive request
+        # fail the step; unrelated rules leave the fix untouched.
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": ["q"]},
+            {"rule_ids": [942100], "path_prefix": "/search", "parameters": []}])
+        self.assertTrue(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
+    def test_path_wide_entry_with_client_scope_rides(self):
+        # A client range narrows the entry below every-parameter scope.
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": ["q"]},
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": [],
+             "client_cidrs": ["10.0.0.0/8"]}])
+        self.assertTrue(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
+    def test_covering_prefix_path_wide_entry_fails(self):
+        # A prefix covering the false-positive path (here the whole site) with
+        # empty parameters is even broader than the false-positive path itself.
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": ["q"]},
+            {"rule_ids": [942190], "path_prefix": "/", "parameters": []}])
+        self.assertFalse(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
+    def test_path_wide_entry_off_the_fp_path_rides(self):
+        # A path scope that does not cover the false-positive request leaves
+        # the fix untouched (the false-positive probe is blocked at /search).
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": ["q"]},
+            {"rule_ids": [942190], "path_prefix": "/item", "parameters": []}])
+        self.assertTrue(trial.narrowly_scoped([policy], 7, self.FP_RULES))
 
 
 class ExplainedRequestTests(unittest.TestCase):
