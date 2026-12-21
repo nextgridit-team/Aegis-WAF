@@ -7,4 +7,6 @@ tests/node_modules/
 __pycache__/
 /efficacy-report.json
 /efficacy-report.md
+/heldout-report.json
+/heldout-report.md
 /gotestwaf.json
