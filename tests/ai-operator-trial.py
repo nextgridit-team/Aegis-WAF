@@ -548,8 +548,8 @@ def cmd_solve(args):
         receipt = simulate("PUT", f"/api/policies/{baseline['id']}", edit_input,
             [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
         mcp.call_json("save_policy", {"id": baseline["id"], "input": edit_input, "simulation_id": receipt})
-        revision = mcp.call_json("management_operation",
-            {"method": "GET", "path": f"/api/policies/{baseline['id']}"})["revision"]
+        policies = mcp.call_json("management_operation", {"method": "GET", "path": "/api/policies"})
+        revision = next(policy for policy in policies if policy["id"] == baseline["id"])["revision"]
         rollback_input = {"revision": revision, "target_revision": revision - 1}
         receipt = simulate("POST", f"/api/policies/{baseline['id']}/rollback", rollback_input,
             [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
