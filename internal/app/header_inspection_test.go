@@ -131,6 +131,27 @@ func TestHeaderInspectionAllowsOrdinaryHeaders(t *testing.T) {
 	}
 }
 
+// Header values are arguments, so the XML layer (#164) also sees an XML
+// document smuggled in a custom header.
+func TestHeaderInspectionFeedsXMLLayer(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	document := `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY e SYSTEM "https://203.0.113.7/k">]><r>&e;</r>`
+	a, runtime := decodeRuntime(t, "block", nil)
+	if _, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip); !blocked {
+		t.Fatal("entity declaration in a header passed")
+	}
+	// CRS may block the markup first; Observe runs every layer.
+	observe, observeRuntime := decodeRuntime(t, "observe", nil)
+	result, _, _ := observe.inspectManaged(observeRuntime, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip)
+	if result.XML == nil || result.XML.Kind != "entity_declaration" || result.XML.Field != "ARGS:header.x-payload" {
+		t.Fatalf("XML layer did not see the header document: %+v", result)
+	}
+	off, offRuntime := decodeRuntime(t, "observe", func(o *managedSignatureOptions) { o.HeaderInspection = "off" })
+	if result, _, _ := off.inspectManaged(offRuntime, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip); result.XML != nil {
+		t.Errorf("with header inspection off the XML layer must not see headers: %+v", result.XML)
+	}
+}
+
 func TestHeaderInspectionBoundsAndExceptions(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	a, runtime := decodeRuntime(t, "block", nil)
