@@ -31,6 +31,7 @@ type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
 	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
+	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	SetID                   string               `json:"set_id"`
@@ -58,12 +59,15 @@ type signatureSet struct {
 	Files     signatureFS        `json:"files,omitempty"`
 }
 type managedSignatureRuntime struct {
-	Options    managedSignatureOptions
-	Set        signatureSet
-	WAF        coraza.WAF
-	StreamWAF  coraza.WAF
-	DecodeWAF  coraza.WAF
-	Reportable map[int]bool
+	Options   managedSignatureOptions
+	Set       signatureSet
+	WAF       coraza.WAF
+	StreamWAF coraza.WAF
+	DecodeWAF coraza.WAF
+	// ProseConfirm: CRS 949110 runs as pass and Aegis applies the inbound
+	// threshold without unconfirmed prose SQLi/XSS weight (issue #148).
+	ProseConfirm bool
+	Reportable   map[int]bool
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -83,6 +87,13 @@ type managedSignatureResult struct {
 	// XML names the field and kind of an XML entity declaration, external
 	// DTD or XInclude (layer "xml", issue #160); never the declaration.
 	XML *xmlFinding `json:"xml,omitempty"`
+	// ProseWaived lists SQLi/XSS regex rules whose hits matched only plain
+	// prose that libinjection did not confirm; their weight was not counted
+	// toward the inbound threshold. They stay in RuleIDs.
+	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// belowThreshold: CRS evaluated the threshold but the request stayed
+	// below it once prose weight was removed, so 949110 is not reported.
+	belowThreshold bool
 }
 
 var signatureIDPattern = regexp.MustCompile(`\bid\s*:\s*([0-9]+)`)
@@ -141,6 +152,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.Mode != "off" && o.Mode != "observe" && o.Mode != "block" {
 		return o, invalid("managed signature mode must be off, observe or block")
+	}
+	if o.ProseConfirmation == "" {
+		o.ProseConfirmation = "on"
+	}
+	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
+		return o, invalid("prose confirmation must be on or off")
 	}
 	if o.Paranoia == 0 {
 		o.Paranoia = 1
@@ -396,6 +413,12 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
+	proseConfirm := options.ProseConfirmation == "on" && known[proseBlockingRule]
+	if proseConfirm {
+		// CRS still computes and logs the anomaly score; the threshold is
+		// applied in inspectManaged (prose_confirmation.go).
+		configuration = configuration.WithDirectives(fmt.Sprintf(`SecRuleUpdateActionById %d "pass"`, proseBlockingRule))
+	}
 	if options.ResponseMode == "observe" {
 		configuration = configuration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
 	}
@@ -455,7 +478,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 			return nil, invalid("streaming signature configuration could not compile")
 		}
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, Reportable: reportable}, nil
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, ProseConfirm: proseConfirm, Reportable: reportable}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)
