@@ -10,7 +10,9 @@ paranoia level 1, Block mode):
      test-time container against the local stack only.
   2. Legitimate traffic: the synthetic corpus in tests/efficacy/legit/
      (REST/JSON, GraphQL, multipart uploads, rich-text/HTML form posts,
-     non-ASCII, large bodies, webhook payloads).
+     non-ASCII, large bodies, webhook payloads). The REST/JSON category goes
+     to a second site with traffic_profile "api"; everything else uses the
+     default "web" site. Both sites carry the same baseline policy.
   3. Held-out sets: tests/efficacy/heldout/<cause>/cases.json, self-authored
      attack variants (expect "block") and benign look-alikes (expect
      "allow") per root cause. They are recorded before a fix and never tuned
@@ -49,6 +51,11 @@ HELDOUT = ROOT / "tests/efficacy/heldout"
 ECHO = ROOT / "tests/efficacy/upstream-echo.cjs"
 GOTESTWAF_IMAGE = "wallarm/gotestwaf:0.5.8"
 SITE_HOST = "example.com"
+# Corpus categories sent to a second site with traffic_profile "api", which is
+# how an operator deploys a JSON API (it allows PUT, PATCH and DELETE; #170).
+# Everything else, GoTestWAF and the held-out sets use the default "web" site.
+API_SITE_HOST = "api.example.com"
+API_PROFILE_CATEGORIES = {"REST/JSON"}
 # Statuses Aegis uses to refuse a request (WAF denial, oversize body,
 # malformed request). GoTestWAF counts these as blocked.
 BLOCK_STATUS_CODES = "403,413,400"
@@ -353,6 +360,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         site_id = api("/api/sites", "POST", {"name": "Efficacy", "hostnames": [SITE_HOST],
             "upstream": "http://upstream:8000", "redirect_https": False, "preserve_host": True,
             "enabled": True})["id"]
+        api_site_id = api("/api/sites", "POST", {"name": "Efficacy API", "hostnames": [API_SITE_HOST],
+            "upstream": "http://upstream:8000", "redirect_https": False, "preserve_host": True,
+            "enabled": True, "traffic_profile": "api"})["id"]
         baseline = next(policy for policy in api("/api/policies") if policy["built_in"])
         # The management API decodes policy writes with DisallowUnknownFields and
         # expects ID lists (groups[].rule_ids, community_mitigations.rule_ids) where
@@ -372,18 +382,20 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "rule_ids": [rule["rule_id"] for rule in community.get("rules") or []]}
         api(f"/api/policies/{baseline['id']}", "PUT", {"spec": write_spec,
             "revision": baseline["revision"],
-            "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000}]})
+            "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000},
+                             {"site_id": api_site_id, "source_cidrs": [], "priority": 10000}]})
         managed = spec.get("managed_signatures", {})
         paranoia = managed.get("paranoia_level")
 
         def canary_blocked():
-            status, _ = public_request("GET", "/?q=%3Cscript%3Ealert(1)%3C/script%3E",
-                headers={"Host": SITE_HOST, "User-Agent": "Aegis-efficacy", "Accept": "text/plain"})
-            assert status in (403, 413, 400), f"baseline policy canary not blocked (HTTP {status})"
+            for host in (SITE_HOST, API_SITE_HOST):
+                status, _ = public_request("GET", "/?q=%3Cscript%3Ealert(1)%3C/script%3E",
+                    headers={"Host": host, "User-Agent": "Aegis-efficacy", "Accept": "text/plain"})
+                assert status in (403, 413, 400), f"baseline policy canary not blocked on {host} (HTTP {status})"
         eventually(canary_blocked)
         print(f"PASS: baseline policy applied (name={spec['name']}, mode={managed.get('mode')}, "
               f"paranoia_level={paranoia}, inbound_threshold={managed.get('inbound_threshold')}); "
-              "attack canary blocked", flush=True)
+              "attack canary blocked on the web and api sites", flush=True)
         if args.heldout_only:
             heldout = run_heldout()
             out_dir = Path(args.out)
@@ -416,13 +428,15 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         for entry in corpus["requests"]:
             body = corpus_request_body(entry)
             headers = corpus_headers(entry)
-            headers.update({"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-corpus/1.0",
-                            "X-Efficacy-Id": entry["id"]})
+            profile = "api" if entry["category"] in API_PROFILE_CATEGORIES else "web"
+            headers.update({"Host": API_SITE_HOST if profile == "api" else SITE_HOST,
+                            "User-Agent": "Aegis-efficacy-corpus/1.0", "X-Efficacy-Id": entry["id"]})
             if body is not None:
                 headers.setdefault("Content-Type", "application/octet-stream")
             status, request_id = public_request(entry["method"], entry["path"], body=body, headers=headers)
             assert request_id, f"{entry['id']}: response carried no X-Request-ID"
-            results.append({"id": entry["id"], "category": entry["category"], "method": entry["method"],
+            results.append({"id": entry["id"], "category": entry["category"], "profile": profile,
+                            "method": entry["method"],
                             "path": entry["path"], "note": entry["note"], "body_len": len(body) if body else 0,
                             "status": status, "aegis_request_id": request_id})
 
@@ -452,6 +466,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 return "body_size_limit"
             if "custom:99" in rules:
                 return "multipart_guard"
+            # CRS 911100 alone (with the 949110 threshold) is the site's method
+            # allowlist, a deliberate traffic-profile policy (#170).
+            if {rule for rule in rules if rule.startswith("crs:")} == {"crs:911100", "crs:949110"}:
+                return "method_policy"
             if any(rule.startswith("crs:") for rule in rules):
                 return "signature"
             return "unattributed"
@@ -516,12 +534,14 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             },
             "legit": {
                 "corpus": {"path": str(CORPUS.relative_to(ROOT)), "sha256": corpus_sha,
-                           "requests": len(corpus["requests"]), "categories": categories},
+                           "requests": len(corpus["requests"]), "categories": categories,
+                           "api_profile_categories": sorted(API_PROFILE_CATEGORIES)},
                 "requests": {"total": len(results), "allowed": len(allowed), "blocked": len(blocked_legit)},
                 "blocked_by_kind": kind_counts,
                 "false_positive_rate": round(len(blocked_legit) / len(results), 4),
                 "false_positives": [{"request_id": r["id"], "aegis_request_id": r["aegis_request_id"],
-                                     "category": r["category"], "method": r["method"], "path": r["path"],
+                                     "category": r["category"], "profile": r["profile"],
+                                     "method": r["method"], "path": r["path"],
                                      "status": r["status"], "kind": r["kind"],
                                      "matched_rule_ids": r.get("matched_rule_ids", []),
                                      "signature_ids": r.get("signature_ids", []), "note": r["note"]}
@@ -575,7 +595,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                   f"- Allowed **{len(allowed)}**, blocked **{len(blocked_legit)}** — "
                   f"false-positive rate **{fpr:.1%}**",
                   "- Blocked by kind: " + (", ".join(f"`{kind}` {count}" for kind, count
-                                                     in sorted(kind_counts.items())) or "none"), "",
+                                                     in sorted(kind_counts.items())) or "none"),
+                  "- Sent to a second site with traffic profile `api` (as a JSON API is deployed): "
+                  + ", ".join(sorted(API_PROFILE_CATEGORIES)) + "; every other category uses the "
+                  "default `web` site. Both sites use the same baseline policy.", "",
                   "| Category | Total | Allowed | Blocked |", "| --- | ---: | ---: | ---: |"]
         for name in sorted(categories):
             bucket = categories[name]
@@ -592,7 +615,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             lines += ["",
                       "`signature` = a CRS rule matched the payload. `multipart_guard` and",
                       "`body_size_limit` are the baseline policy's documented upload guards, not",
-                      "payload signatures. `unattributed` = blocked with no rule recorded.", ""]
+                      "payload signatures. `method_policy` = only CRS 911100 matched, the site",
+                      "traffic profile's method allowlist. `unattributed` = blocked with no rule",
+                      "recorded.", ""]
         else:
             lines += ["No false positives.", ""]
         lines += heldout_markdown(heldout)
