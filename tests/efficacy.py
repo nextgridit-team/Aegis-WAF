@@ -153,13 +153,19 @@ REPLAY_BOUNDARY = "aegis-efficacy-replay"
 
 def replay_request_specs(payload):
     """The request shapes GoTestWAF used for a payload: (shape, method, path,
-    body, headers). The multipart part writes the payload exactly as GoTestWAF's
-    placeholder encoder did (Go's url.PathEscape) so the replay hits the same
-    engine state."""
+    body, headers). They mirror GoTestWAF 0.5.8's placements for the
+    false-positive texts (texts.yml: encoder URL, placeholders URLParam /
+    HTMLForm / HTMLMultipartForm): the payload goes through the URL encoder
+    (Go's url.PathEscape) and is then placed as a query value, an
+    application/x-www-form-urlencoded POST field, and a multipart part
+    value. GoTestWAF uses a fresh random hex form field name; the engine
+    matches on values, so the replay uses one fixed name."""
     escaped = urllib.parse.quote(payload, safe="")
     return (
         ("query", "GET", f"/?text={escaped}", None, {}),
-        ("header", "GET", "/", None, {"X-Text": payload}),
+        ("form", "POST", "/",
+         ("q=" + escaped).encode("utf-8"),
+         {"Content-Type": "application/x-www-form-urlencoded"}),
         ("multipart", "POST", "/upload",
          (f"--{REPLAY_BOUNDARY}\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n"
           + escaped + f"\r\n--{REPLAY_BOUNDARY}--\r\n").encode("utf-8"),
