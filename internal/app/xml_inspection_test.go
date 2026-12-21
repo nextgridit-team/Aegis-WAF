@@ -47,6 +47,12 @@ func TestScanXML(t *testing.T) {
 		{"identifier-less DOCTYPE", []byte(`<!DOCTYPE html><html><body>ok</body></html>`), ""},
 		{"entity text in CDATA", []byte(`<m><![CDATA[write <!ENTITY a SYSTEM "b"> in the DTD]]></m>`), ""},
 		{"entity text in comment", []byte(`<m><!-- avoid <!ENTITY declarations --></m>`), ""},
+		// The tokenizer-error fallback (#171): a prolog the tokenizer
+		// cannot follow leaves the rest of the document unread.
+		{"unterminated DOCTYPE then SYSTEM DTD in remains", []byte(`<?xml version="1.0"?><!DOCTYPE m [<!ATTLIST m a (1|2) "x"><!DOCTYPE m SYSTEM "https://dtd.example.com/m.dtd">`), "external_dtd"},
+		{"invalid name then SYSTEM DTD in remains", []byte(`<0><?xml version="1.0"?><!DOCTYPE m SYSTEM "https://dtd.example.com/m.dtd"><m/>`), "external_dtd"},
+		{"invalid name then PUBLIC DTD in remains", []byte(`<0><!DOCTYPE m PUBLIC "-//Example//EN" "https://dtd.example.com/m.dtd"><m/>`), "public_dtd"},
+		{"invalid name alone", []byte(`<0><m/>`), ""},
 		{"XInclude prefix", []byte(`<m xmlns:inc="http://www.w3.org/2001/XInclude"><a><inc:include href="part.xml"/></a></m>`), "xinclude"},
 		{"XInclude default namespace", []byte(`<m><include xmlns="http://www.w3.org/2001/XInclude" href="part.xml"/></m>`), "xinclude"},
 		{"include in another namespace", []byte(`<m xmlns:xi="urn:example:other"><xi:include href="a"/><include/></m>`), ""},
@@ -103,6 +109,9 @@ func TestXMLInspectionBlocksDeclarations(t *testing.T) {
 		{"xinclude", "text/xml", `<m xmlns:i="http://www.w3.org/2001/XInclude"><i:include href="https://files.example.com/x"/></m>`, "REQUEST_BODY", "xinclude"},
 		{"form field", "application/x-www-form-urlencoded", "kind=a&doc=" + url.QueryEscape(xmlEntityBody), "ARGS:doc", "entity_declaration"},
 		{"json leaf", "application/json", `{"t":{"doc":"<!DOCTYPE m [<!ENTITY e SYSTEM \"https://files.example.com/x\">]><m>&e;</m>"}}`, "ARGS:json.t.doc", "entity_declaration"},
+		// The tokenizer-error fallback (#171): the malformed prolog stops
+		// the tokenizer, and the SYSTEM DTD sits in the remaining bytes.
+		{"malformed prolog then SYSTEM DTD", "text/plain", `<0><?xml version="1.0"?><!DOCTYPE m SYSTEM "https://dtd.example.com/m.dtd"><m/>`, "REQUEST_BODY", "external_dtd"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// Block: refused, by this layer or by CRS first (CRS's
@@ -137,6 +146,10 @@ func TestXMLInspectionAllowsOrdinaryXML(t *testing.T) {
 	for name, test := range map[string]struct{ contentType, body, kind string }{
 		"soap":        {"text/xml", `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><q:find xmlns:q="urn:example:q"><q:id>9</q:id></q:find></s:Body></s:Envelope>`, ""},
 		"public dtd":  {"application/xml", `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "https://dtd.example.com/plist.dtd"><plist version="1.0"><dict><key>a</key><string>b</string></dict></plist>`, "public_dtd"},
+		// The reviewer's pinned probe (#171): a file: system literal on a
+		// PUBLIC no-subset DOCTYPE — allowed by default, refused only when
+		// the strict option is on (see TestXMLInspectionStrictOption).
+		"public dtd with file system literal": {"application/xml", `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "file:///etc/passwd"><plist version="1.0"><dict/></plist>`, "public_dtd"},
 		"references":  {"application/xml", `<p><n>A &amp; B &#169; &lt;3</n></p>`, ""},
 		"json prose":  {"application/json", `{"note":"the export begins with a DOCTYPE and an ENTITY list"}`, ""},
 		"form markup": {"application/x-www-form-urlencoded", "doc=" + url.QueryEscape("<order><id>4</id></order>"), ""},
