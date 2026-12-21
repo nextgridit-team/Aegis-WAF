@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -151,6 +152,56 @@ func TestGraphQLConfirmationIgnoresHeaders(t *testing.T) {
 	result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/gql", "", "", map[string]string{"Query": graphqlSample}), netip.MustParseAddr("203.0.113.4"))
 	if !blocked || len(result.GraphQLWaived) != 0 || !slices.Contains(result.HeaderFields, "REQUEST_HEADERS:query") {
 		t.Fatalf("a GraphQL document in a header must score as an ordinary argument: %v %+v", blocked, result)
+	}
+}
+
+// The document cap must not depend on argument iteration order (#176): a
+// batch one document over the cap confirms none of its documents, whatever
+// order the arguments collection yields, so the weight-bearing document
+// always keeps its regex weight and blocks. The batch entries are
+// json.<index>.query arguments, so the weight-bearing document is placed at
+// every index of the array.
+func TestGraphQLConfirmationCapIsDeterministic(t *testing.T) {
+	a, runtime := decodeRuntime(t, "block", nil)
+	ip := netip.MustParseAddr("203.0.113.4")
+	batch := func(weightBearer int, size int) string {
+		entries := []any{}
+		for i := 0; i < size; i++ {
+			document := any(`{ a }`)
+			if i == weightBearer {
+				document = graphqlSample
+			}
+			entries = append(entries, map[string]any{"query": document})
+		}
+		return graphqlJSON(t, entries)
+	}
+	for position := 0; position <= graphqlMaxDocuments; position++ {
+		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/gql", "application/json", batch(position, graphqlMaxDocuments+1), nil), ip)
+		if !blocked || len(result.GraphQLWaived) != 0 || len(result.GraphQLFields) != 0 {
+			t.Errorf("weight-bearing document at index %d: an over-cap batch must confirm none of its documents and block: blocked=%v waived=%v fields=%v",
+				position, blocked, result.GraphQLWaived, result.GraphQLFields)
+		}
+	}
+	// At exactly the cap the batch still confirms every document, so the
+	// weight-bearing document's grammar weight stays waived (unchanged).
+	for position := 0; position < graphqlMaxDocuments; position++ {
+		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/gql", "application/json", batch(position, graphqlMaxDocuments), nil), ip)
+		field := fmt.Sprintf("ARGS:json.%d.query", position)
+		if blocked || !slices.Contains(result.GraphQLFields, field) {
+			t.Errorf("weight-bearing document at index %d: a batch at the cap must confirm its documents: blocked=%v fields=%v",
+				position, blocked, result.GraphQLFields)
+		}
+	}
+	// A batch over the cap with one unparseable entry replaces no document:
+	// still 17 valid documents, still none confirmed.
+	entries := []any{}
+	for i := 0; i <= graphqlMaxDocuments; i++ {
+		entries = append(entries, map[string]any{"query": graphqlSample})
+	}
+	entries = append(entries, map[string]any{"query": "1 UNION SELECT name, hash FROM members -- "})
+	result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, entries), nil), ip)
+	if !blocked || len(result.GraphQLFields) != 0 {
+		t.Errorf("an over-cap batch with an unparseable extra entry must still confirm none: blocked=%v fields=%v", blocked, result.GraphQLFields)
 	}
 }
 
