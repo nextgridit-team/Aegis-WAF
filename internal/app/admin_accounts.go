@@ -85,6 +85,7 @@ func adminAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/administrators", a.wrap(true, a.listAdministrators))
 	m.HandleFunc("POST /api/administrators", a.wrap(true, a.createAdministrator))
 	m.HandleFunc("PUT /api/administrators/{id}/role", a.wrap(true, a.changeAdministratorRole))
+	m.HandleFunc("PUT /api/administrators/{id}/scope", a.wrap(true, a.changeAdministratorScope))
 }
 
 func totpAAD(id int64, pending bool) string {
@@ -713,7 +714,7 @@ func (a *App) revokeAllSessions(w http.ResponseWriter, r *http.Request, i identi
 
 func (a *App) listAdministrators(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var data []byte
-	e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,username,role,mfa_enrolled_at IS NOT NULL AS mfa_enabled FROM administrators ORDER BY id) x").Scan(&data)
+	e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,username,role,mfa_enrolled_at IS NOT NULL AS mfa_enabled,application_scope FROM administrators ORDER BY id) x").Scan(&data)
 	if e != nil {
 		return e
 	}
@@ -724,6 +725,7 @@ func (a *App) listAdministrators(w http.ResponseWriter, r *http.Request, _ ident
 func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i identity) error {
 	var b struct {
 		Username, Password, Role string
+		ApplicationScope         json.RawMessage `json:"application_scope"`
 	}
 	if e := decode(w, r, &b); e != nil {
 		return e
@@ -733,6 +735,10 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 	}
 	if !validAdministratorRole(b.Role) {
 		return invalid("role must be owner, operator or read_only")
+	}
+	scope, e := a.validateApplicationScope(r.Context(), b.ApplicationScope)
+	if e != nil {
+		return e
 	}
 	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), 12)
 	if e != nil {
@@ -751,16 +757,62 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 		return apiError{409, "username already exists"}
 	}
 	var id int64
-	if e = tx.QueryRow(r.Context(), "INSERT INTO administrators(username,password_hash,role) VALUES($1,$2,$3) RETURNING id", b.Username, string(hashed), b.Role).Scan(&id); e != nil {
+	if e = tx.QueryRow(r.Context(), "INSERT INTO administrators(username,password_hash,role,application_scope) VALUES($1,$2,$3,$4::jsonb) RETURNING id", b.Username, string(hashed), b.Role, storedScope(scope)).Scan(&id); e != nil {
 		return e
 	}
-	if e = audit(r.Context(), tx, i.Username, "administrator.created", strconv.FormatInt(id, 10)); e != nil {
+	if e = audit(r.Context(), tx, i.Username, "administrator.created", fmt.Sprintf("%d:role=%s,scope=%s", id, b.Role, storedScope(scope))); e != nil {
 		return e
 	}
 	if e = tx.Commit(r.Context()); e != nil {
 		return e
 	}
-	respond(w, 201, map[string]int64{"id": id})
+	respond(w, 201, map[string]any{"id": id, "application_scope": json.RawMessage(storedScope(scope))})
+	return nil
+}
+
+// changeAdministratorScope replaces an administrator's explicit application
+// set. The stored scope is read live with every session, so the change binds
+// existing sessions immediately; self-service stays available regardless.
+func (a *App) changeAdministratorScope(w http.ResponseWriter, r *http.Request, i identity) error {
+	id, e := resourceID(r)
+	if e != nil {
+		return e
+	}
+	var b struct {
+		ApplicationScope json.RawMessage `json:"application_scope"`
+	}
+	if e := decode(w, r, &b); e != nil {
+		return e
+	}
+	scope, e := a.validateApplicationScope(r.Context(), b.ApplicationScope)
+	if e != nil {
+		return e
+	}
+	if id == i.ID {
+		return invalid("an administrator cannot change their own application scope")
+	}
+	tx, e := a.db.Begin(r.Context())
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback(r.Context())
+	var current []byte
+	if e = tx.QueryRow(r.Context(), "SELECT application_scope FROM administrators WHERE id=$1 FOR UPDATE", id).Scan(&current); e != nil {
+		if errors.Is(e, pgx.ErrNoRows) {
+			return apiError{404, "administrator not found"}
+		}
+		return e
+	}
+	if _, e = tx.Exec(r.Context(), "UPDATE administrators SET application_scope=$2::jsonb WHERE id=$1", id, storedScope(scope)); e != nil {
+		return e
+	}
+	if e = audit(r.Context(), tx, i.Username, "administrator.scope_changed", fmt.Sprintf("%d:%s->%s", id, string(current), storedScope(scope))); e != nil {
+		return e
+	}
+	if e = tx.Commit(r.Context()); e != nil {
+		return e
+	}
+	respond(w, 200, map[string]any{"id": id, "application_scope": json.RawMessage(storedScope(scope))})
 	return nil
 }
 

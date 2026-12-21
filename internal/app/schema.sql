@@ -305,3 +305,10 @@ INSERT INTO schema_version VALUES (32) ON CONFLICT DO NOTHING;
 -- Rows store the site-scoped install-key HMAC, never a raw JA4 value.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS client_fingerprint text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (33) ON CONFLICT DO NOTHING;
+
+-- Version 34: per-application administrator authority scoping (#142).
+-- "all" — the default, preserving today's behavior for every existing
+-- administrator — or an explicit array of application ids, enforced in the
+-- management middleware before any handler runs.
+ALTER TABLE administrators ADD COLUMN IF NOT EXISTS application_scope jsonb NOT NULL DEFAULT '"all"';
+INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;
