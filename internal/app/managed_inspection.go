@@ -125,6 +125,23 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		return result, true, http.StatusServiceUnavailable
 	}
 	transaction.ProcessURI(r.URL.RequestURI(), r.Method, r.Proto)
+	if runtime.Options.HeaderInspection == "on" {
+		// Application-defined header values are inspected as arguments
+		// (header_inspection.go); over a bound fails closed.
+		arguments, limit := headerArguments(r.Header)
+		if limit {
+			result.Inspection = "header_limit"
+			if runtime.Options.Mode == "block" {
+				return result, true, http.StatusForbidden
+			}
+		}
+		added := make(map[string]bool, len(arguments))
+		for _, argument := range arguments {
+			transaction.AddGetRequestArgument(argument.name, argument.value)
+			added[argument.name] = true
+		}
+		defer func() { collectHeaderFields(transaction, added, &result) }()
+	}
 	transaction.SetServerName(requestHost(r.Host))
 	for key, values := range r.Header {
 		for _, value := range values {
@@ -147,7 +164,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.Inspection = "body_limit"
 		return result, true, http.StatusRequestEntityTooLarge
 	}
-	var prefix []byte
+	var prefix, inspected []byte
 	if transaction.IsRequestBodyAccessible() && r.Body != nil && r.Body != http.NoBody {
 		var e error
 		prefix, e = io.ReadAll(io.LimitReader(r.Body, int64(runtime.Options.BodyLimit)+1))
@@ -155,7 +172,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			result.Inspection = "invalid_request"
 			return result, true, http.StatusBadRequest
 		}
-		inspected := prefix
+		inspected = prefix
 		if len(prefix) > runtime.Options.BodyLimit {
 			result.Inspection = "partial"
 			if runtime.Options.Mode == "block" && runtime.Options.BodyLimitAction == "reject" {
@@ -191,6 +208,26 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	}
 	if reject, code := managedInterruption(interruption); reject {
 		return result, true, code
+	}
+	// The prose decision replaces the main pass's 949110 block, so it runs
+	// first; the decode pass keeps CRS's own threshold rule unchanged.
+	if runtime.ProseConfirm {
+		evaluated, block, waived := proseDecision(transaction, runtime.Options.Threshold)
+		result.ProseWaived = waived
+		result.belowThreshold = evaluated && !block
+		if block && runtime.Options.Mode == "block" {
+			return result, true, http.StatusForbidden
+		}
+	}
+	if runtime.Options.XMLInspection == "on" {
+		finding, limit := inspectXML(transaction, requestContentType(r), inspected)
+		result.XML = finding
+		if limit {
+			result.Inspection = "xml_limit"
+		}
+		if (limit || finding != nil && finding.blocks()) && runtime.Options.Mode == "block" {
+			return result, true, http.StatusForbidden
+		}
 	}
 	if runtime.DecodeWAF != nil {
 		if reject, code := a.inspectDecoded(runtime, transaction, r, ip, reliable, &result); reject {

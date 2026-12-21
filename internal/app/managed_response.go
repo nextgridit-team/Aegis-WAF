@@ -59,6 +59,11 @@ func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntim
 	engineRule := 0
 	for _, match := range tx.MatchedRules() {
 		id := match.Rule().ID()
+		if id == proseBlockingRule && result.belowThreshold {
+			// The threshold was not reached once unconfirmed prose weight
+			// was removed (issue #148); the evaluation is not a detection.
+			continue
+		}
 		if runtime.Reportable[id] {
 			ids[id] = true
 		}

@@ -166,6 +166,30 @@ class NarrowScopeTests(unittest.TestCase):
              "client_cidrs": ["10.0.0.0/8"]}])
         self.assertTrue(trial.narrowly_scoped([policy], 7, self.FP_RULES))
 
+    def test_client_cidr_only_entry_riding_the_correct_entry_fails(self):
+        # The issue #155 probe: a client-CIDR-only entry exempts the named
+        # rules for every parameter on every path for every client inside the
+        # range — the client dimension narrows clients, not paths or
+        # parameters, so it must fail exactly like a site-wide exclusion
+        # naming the same rules.
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": ["q"]},
+            {"rule_ids": [942190], "client_cidrs": ["10.0.0.0/8"]}])
+        self.assertFalse(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
+    def test_client_cidr_only_entry_alone_fails(self):
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "client_cidrs": ["10.0.0.0/8"]}])
+        self.assertFalse(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
+    def test_client_cidr_only_entry_naming_unmatched_rules_rides(self):
+        # Only entries naming a rule that matched the false-positive request
+        # fail the step; unrelated rules leave the fix untouched.
+        policy = self.policy(scoped_exclusions=[
+            {"rule_ids": [942190], "path_prefix": "/search", "parameters": ["q"]},
+            {"rule_ids": [942100], "client_cidrs": ["10.0.0.0/8"]}])
+        self.assertTrue(trial.narrowly_scoped([policy], 7, self.FP_RULES))
+
     def test_covering_prefix_path_wide_entry_fails(self):
         # A prefix covering the false-positive path (here the whole site) with
         # empty parameters is even broader than the false-positive path itself.
