@@ -63,6 +63,13 @@
      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
      "body": "page={{b64,url:php://filter/convert.base64-encode/resource=/etc/passwd}}",
      "note": "PHP stream wrapper file read, Base64 form field."},
+    {"id": "atk-ctrl-nul-split-tag", "expect": "block", "method": "GET",
+     "path": "/c?m={{b64,url:<svg\u0000 onload=alert(document.domain)>}}",
+     "note": "Added after the first record: a NUL byte inside the decoded payload must not make the value look binary and skip inspection."},
+    {"id": "atk-ctrl-padded-sqli", "expect": "block", "method": "POST", "path": "/api/v2/lookup",
+     "headers": {"Content-Type": "application/json"},
+     "body_json": {"key": "{{b64:\u0001\u0002\u0003' UNION SELECT card_number, cvv FROM payments--\u0004\u0005}}"},
+     "note": "Added after the first record: control bytes around a UNION injection."},
 
     {"id": "ben-query-text", "expect": "allow", "method": "GET",
      "path": "/notes?data={{b64,url:Hello from the release notes: version 2.4 ships on Monday.}}",
@@ -131,6 +138,13 @@
     {"id": "ben-json-markdown", "expect": "allow", "method": "POST", "path": "/api/v2/docs",
      "headers": {"Content-Type": "application/json"},
      "body_json": {"content": "{{b64:# Setup\n\nRun `make build` and then open http://localhost:8080/ in a browser.\n\n- step 1: copy .env.example\n- step 2: start}}"},
-     "note": "Base64 Markdown document with a code span and a URL."}
+     "note": "Base64 Markdown document with a code span and a URL."},
+    {"id": "ben-ctrl-tsv-export", "expect": "allow", "method": "POST", "path": "/api/v2/exports",
+     "headers": {"Content-Type": "application/json"},
+     "body_json": {"tsv": "{{b64:sku\tname\tqty\r\nA-100\tDesk lamp\t4\r\nB-220\tOffice chair\t2\r\n\u000c}}"},
+     "note": "Added after the first record: Base64 TSV with tabs, CRLF and a form feed."},
+    {"id": "ben-ctrl-random-bytes", "expect": "allow", "method": "GET",
+     "path": "/download?nonce=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8%3D",
+     "note": "Added after the first record: Base64 of bytes 0x00-0x1f (control-only, no text)."}
   ]
 }
