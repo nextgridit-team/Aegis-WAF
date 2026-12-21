@@ -2,6 +2,12 @@
 
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## 2026-12-21 — Natural-language false-positive confirmation
+
+- Require libinjection confirmation before the generic CRS keyword rules (942190, 941210 class) can block request text on their own. A block resting only on unconfirmed keyword hits is lifted; the hits still score inside the engine and remain in the match log and telemetry. Structural XSS, database-specific injection (MongoDB, JSON SQL), the libinjection-backed rules themselves and every other family keep blocking unconditionally — an explicit allowlist keeps real attack paths intact (193-combo attack A/B: zero blocked/allowed decision flips).
+- Reachable through one setting: `managed_signatures.text_confirmation` in the policy specification (default on; `false` restores the pre-confirmation behavior, and in a composed scope any member with it off wins). Absent means on, so existing policies pick the new behavior up after upgrade without a migration.
+- Measured with GoTestWAF 0.5.8: benign probes blocked drop from 57/141 to 53/141, the legit-corpus false-positive rate from 33.9% (21/62) to 30.6% (19/62), attack cases blocked are unchanged at 408/675, and the held-out natural-language set improves from 9/10 to 10/10 benign allowed with attacks still blocked 9/9. The remaining benign blocks are the multipart guard (#116) and non-SQLi/XSS rules, outside this change. Held-out set: `tests/efficacy/heldout/natural-language/`.
+
 ## v0.1.0-rc1 — first signed release candidate
 
 First tagged release candidate. Everything below shipped on `main` behind CI-gated, independently reviewed pull requests; the pre-rc1 hardening fixes are folded in.

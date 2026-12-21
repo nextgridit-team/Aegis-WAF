@@ -72,6 +72,7 @@ Composition happens **at compile time**: the snapshot build merges the stacked p
 | Paranoia level | Maximum |
 | Inbound/outbound thresholds, body and response limits | Minimum |
 | Oversized body/response actions | Reject wins over process-partial |
+| Text confirmation | Off wins — a single member with confirmation disabled restores pre-confirmation blocking for the scope |
 | Allowed methods | Intersection |
 | Allowed request content types | Intersection — a widened type survives stacking only when every member allows it |
 | Rule exclusions and scoped exclusions | **Union** — deliberately widening, visible below |

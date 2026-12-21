@@ -45,6 +45,7 @@ type managedSignatureOptions struct {
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	TextConfirmation        *bool                `json:"text_confirmation,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -170,6 +171,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
 		return o, invalid("decode inspection must be on or off")
+	}
+	// Absent means on: pre-existing policies pick up the natural-language
+	// false-positive fix after upgrade without a migration (issue #148).
+	if o.TextConfirmation == nil {
+		confirmed := true
+		o.TextConfirmation = &confirmed
 	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")

@@ -141,6 +141,25 @@ def corpus_headers(entry):
     return headers
 
 
+REPLAY_BOUNDARY = "aegis-efficacy-replay"
+
+
+def replay_request_specs(payload):
+    """The request shapes GoTestWAF used for a payload: (shape, method, path,
+    body, headers). The multipart part writes the payload exactly as GoTestWAF's
+    placeholder encoder did (Go's url.PathEscape) so the replay hits the same
+    engine state."""
+    escaped = urllib.parse.quote(payload, safe="")
+    return (
+        ("query", "GET", f"/?text={escaped}", None, {}),
+        ("header", "GET", "/", None, {"X-Text": payload}),
+        ("multipart", "POST", "/upload",
+         (f"--{REPLAY_BOUNDARY}\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n"
+          + escaped + f"\r\n--{REPLAY_BOUNDARY}--\r\n").encode("utf-8"),
+         {"Content-Type": f"multipart/form-data; boundary={REPLAY_BOUNDARY}"}),
+    )
+
+
 # The closing "}}" is the last of a run of braces, so TEXT may end in "}" (JSON).
 HELDOUT_TEMPLATE = re.compile(r"\{\{([a-z0-9,]+):(.*?)\}\}(?!\})", re.S)
 HELDOUT_ENCODERS = {
@@ -412,6 +431,31 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: attack phase — GoTestWAF {total} test cases: blocked {blocked}, bypassed {bypassed}, "
               f"unresolved {unresolved}, failed {failed}", flush=True)
 
+        # Attribute every blocked GoTestWAF benign probe to rule ids: replay
+        # each unique blocked payload in the placeholder shapes GoTestWAF
+        # used, then correlate the replays' X-Request-IDs with Aegis's log
+        # events below (same deterministic engine, same policy).
+        benign_blocked = gtw.get("true_negative_tests_payloads", {}).get("blocked", [])
+        benign_probes = []
+        seen_benign = set()
+        for probe in benign_blocked:
+            payload = probe["payload"]
+            if payload in seen_benign:
+                continue
+            seen_benign.add(payload)
+            entry = {"payload": payload, "test_set": probe["test_set"], "test_case": probe["test_case"],
+                     "shapes": {}}
+            for shape, method, path_, body, shape_headers in replay_request_specs(payload):
+                headers = dict(shape_headers)
+                headers.update({"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-benign/1.0"})
+                status, request_id = public_request(method, path_, body=body, headers=headers)
+                assert request_id, "benign probe replay carried no X-Request-ID"
+                entry["shapes"][shape] = {"status": status, "aegis_request_id": request_id}
+            benign_probes.append(entry)
+        replayed_blocked = sum(1 for p in benign_probes for s in p["shapes"].values() if s["status"] != 200)
+        print(f"PASS: benign probe attribution — {len(benign_probes)} unique blocked payloads replayed "
+              f"({replayed_blocked} of {len(benign_probes) * 3} replays blocked)", flush=True)
+
         results = []
         for entry in corpus["requests"]:
             body = corpus_request_body(entry)
@@ -429,8 +473,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         def collect_logs():
             events = docker_log_events("app")
             lines = docker_log_events("upstream")
-            missing = {r["aegis_request_id"] for r in results} - {e.get("request_id") for e in events}
-            assert not missing, f"{len(missing)} corpus requests missing from Aegis logs"
+            tracked = {r["aegis_request_id"] for r in results}
+            tracked |= {s["aegis_request_id"] for p in benign_probes for s in p["shapes"].values()}
+            missing = tracked - {e.get("request_id") for e in events}
+            assert not missing, f"{len(missing)} tracked requests missing from Aegis logs"
             return events, lines
         app_events, upstream_lines = eventually(collect_logs, seconds=60)
         # Request-scoped rows only: allowed traffic logs "http_access", WAF blocks
@@ -443,6 +489,15 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 result["event"] = event.get("event")
                 result["matched_rule_ids"] = event.get("rule_triggered") or []
                 result["signature_ids"] = event.get("signature_ids") or []
+        for probe in benign_probes:
+            for shape in probe["shapes"].values():
+                event = by_request.get(shape["aegis_request_id"])
+                if event:
+                    shape["event"] = event.get("event")
+                    shape["matched_rule_ids"] = event.get("rule_triggered") or []
+                    shape["signature_ids"] = event.get("signature_ids") or []
+            probe["matched_rule_ids"] = sorted({rule for shape in probe["shapes"].values()
+                                                for rule in shape.get("matched_rule_ids", [])})
         allowed = [r for r in results if r["status"] == 200]
         blocked_legit = [r for r in results if r["status"] != 200]
 
@@ -506,7 +561,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "gotestwaf_benign_probes": {
                     "total_sent": tn["summary"]["total_sent"],
                     "blocked": tn["summary"]["blocked_tests"],
-                    "note": "GoTestWAF's own benign probe set against the same target"},
+                    "blocked_probe_replays": benign_probes,
+                    "note": "GoTestWAF's own benign probe set against the same target; "
+                            "blocked_probe_replays attribute each unique blocked payload "
+                            "to rule ids by replaying it in GoTestWAF's placeholder shapes"},
                 "misses": attack_misses,
                 "cross_check": {
                     "aegis_waf_block_events": sum(e.get("event") == "waf_block" for e in app_events),
@@ -555,7 +613,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             "- Per test set: " + ", ".join(f"`{name}` {d['blocked']}/{d['sent']} blocked"
                                            for name, d in test_sets.items()),
             f"- GoTestWAF's own benign probes: {tn['summary']['blocked_tests']} of "
-            f"{tn['summary']['total_sent']} blocked", "",
+            f"{tn['summary']['total_sent']} blocked",
+            f"- Blocked benign probe attribution (rule ids from replayed "
+            f"placeholder shapes): {len(benign_probes)} unique payloads, "
+            f"{sum(1 for p in benign_probes if p['matched_rule_ids'])} with recorded rule ids", "",
         ]
         if attack_misses:
             lines += [f"### Missed attacks ({len(attack_misses)})", "",
@@ -606,7 +667,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         (out_dir / "efficacy-report.md").write_text("\n".join(lines) + "\n")
         print(f"PASS: reports written to {out_dir.resolve()}/efficacy-report.json and efficacy-report.md", flush=True)
         print(f"RESULT: attack true-positive rate {tpr:.1%} ({blocked}/{total}); "
-              f"legit false-positive rate {fpr:.1%} ({len(blocked_legit)}/{len(results)})", flush=True)
+              f"legit false-positive rate {fpr:.1%} ({len(blocked_legit)}/{len(results)}); "
+              f"benign probes blocked {tn['summary']['blocked_tests']}/{tn['summary']['total_sent']}", flush=True)
+        for name, row in heldout.items():
+            print(f"RESULT: held-out {name} — attacks blocked {row['attack']['blocked']}/{row['attack']['total']}, "
+                  f"benign blocked {row['benign']['blocked']}/{row['benign']['total']}", flush=True)
 
     except HeldoutDone:
         pass

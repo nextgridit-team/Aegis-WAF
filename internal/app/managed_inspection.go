@@ -139,7 +139,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		transaction.AddRequestHeader("Content-Length", strconv.FormatInt(r.ContentLength, 10))
 	}
 	interruption := transaction.ProcessRequestHeaders()
-	if reject, code := managedInterruption(interruption); reject {
+	if reject, code := managedInterruption(interruption); reject && !suppressTextInterruption(runtime, transaction, interruption) {
 		result.Inspection = "headers"
 		return result, true, code
 	}
@@ -175,7 +175,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 				result.Inspection = "invalid_request"
 				return result, true, http.StatusBadRequest
 			}
-			if reject, code := managedInterruption(interruption); reject {
+			if reject, code := managedInterruption(interruption); reject && !suppressTextInterruption(runtime, transaction, interruption) {
 				return result, true, code
 			}
 		}
@@ -189,7 +189,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			return result, true, http.StatusBadRequest
 		}
 	}
-	if reject, code := managedInterruption(interruption); reject {
+	if reject, code := managedInterruption(interruption); reject && !suppressTextInterruption(runtime, transaction, interruption) {
 		return result, true, code
 	}
 	if runtime.DecodeWAF != nil {

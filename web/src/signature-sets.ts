@@ -25,6 +25,7 @@ export type ManagedSignatures = {
   body_limit_bytes: number;
   body_limit_action: string;
   argument_limit: number;
+  text_confirmation?: boolean;
   response_mode: string;
   response_body_limit_bytes: number;
   response_body_limit_action: string;
@@ -46,6 +47,7 @@ export const defaultManagedSignatures = (): ManagedSignatures => ({
   body_limit_bytes: 65536,
   body_limit_action: "reject",
   argument_limit: 1000,
+  text_confirmation: true,
   response_mode: "off",
   response_body_limit_bytes: 262144,
   response_body_limit_action: "reject",

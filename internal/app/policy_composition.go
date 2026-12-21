@@ -468,6 +468,12 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
 		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
+		// Text confirmation is a precision behaviour: any member that turns it
+		// off (stricter blocking) wins the composition.
+		if options.TextConfirmation != nil && !*options.TextConfirmation {
+			off := false
+			out.TextConfirmation = &off
+		}
 		out.ApplicationPresets = append(out.ApplicationPresets, options.ApplicationPresets...)
 		out.Exclusions = append(out.Exclusions, options.Exclusions...)
 		out.ScopedExclusions = append(out.ScopedExclusions, options.ScopedExclusions...)

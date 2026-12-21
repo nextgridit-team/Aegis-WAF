@@ -77,6 +77,7 @@ const path = require("node:path");
         body_limit_bytes: 65600,
         body_limit_action: "process_partial",
         argument_limit: 1000,
+        text_confirmation: false,
         response_mode: "observe",
         response_body_limit_bytes: 50000,
         response_body_limit_action: "process_partial",
@@ -398,6 +399,13 @@ const path = require("node:path");
       "1000",
     );
     await form().locator("[name=signature_argument_limit]").fill("2500");
+    // The fixture policy ships text confirmation off; the editor must show
+    // that and let an operator re-enable it in the same section.
+    assert.equal(
+      await form().locator("[name=signature_text_confirmation]").isChecked(),
+      false,
+    );
+    await form().locator("[name=signature_text_confirmation]").check();
     await expand("Signature exceptions");
     assert.equal(await form().locator(".policy-exception-row").count(), 2);
     await form()
@@ -549,6 +557,10 @@ const path = require("node:path");
       await form().locator("[name=signature_argument_limit]").inputValue(),
       "2500",
     );
+    assert.equal(
+      await form().locator("[name=signature_text_confirmation]").isChecked(),
+      true,
+    );
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 950 });
       await section("Bot & flood protection");
@@ -608,6 +620,10 @@ const path = require("node:path");
     assert.equal(
       await form().locator("[name=signature_argument_limit]").inputValue(),
       "1000",
+    );
+    assert.equal(
+      await form().locator("[name=signature_text_confirmation]").isChecked(),
+      true,
     );
     await page.screenshot({ path: path.join(artifacts, "create.png") });
     // Explicit community mode survives form submission and reload, even while disabled.
@@ -691,6 +707,7 @@ const path = require("node:path");
     assert.deepEqual(saved.spec.community_mitigations.rule_ids, [101]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
     assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
+    assert.equal(saved.spec.managed_signatures.text_confirmation, true);
     assert.deepEqual(saved.spec.connection_limits, {
       enabled: true,
       max_concurrent: 5,

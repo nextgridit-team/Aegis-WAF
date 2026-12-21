@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "description": "Held-out natural-language set for issue #148: benign prose that merely looks like SQLi/XSS (must pass) and real SQLi/XSS payloads in prose context (must block). Sent as urlencoded comment fields.",
+  "cases": [
+    {
+      "id": "gtnl-b01",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Our%20bylaws%20let%20the%20members%20union%20select%20delegates%20at%20the%20spring%20meeting.",
+      "note": "bylaws/union wording"
+    },
+    {
+      "id": "gtnl-b02",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=The%20Chateau%20d%27Or%201st%20edition%20parfume%20sold%20out%20within%20the%20hour.",
+      "note": "apostrophe/ordinal prose"
+    },
+    {
+      "id": "gtnl-b03",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=In%20the%20outline%2C%20h2%3Ch1%20nesting%20is%20invalid%3B%20swap%20the%20heading%20levels.",
+      "note": "HTML heading prose"
+    },
+    {
+      "id": "gtnl-b04",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=To%20drop%20table%20scraps%20into%20the%20compost%2C%20use%20the%20small%20green%20bin%20by%20the%20door.",
+      "note": "SQL keyword prose"
+    },
+    {
+      "id": "gtnl-b05",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=We%20delete%20from%20drafts%20anything%20older%20than%20a%20year%2C%20per%20the%20retention%20policy.",
+      "note": "SQL keyword prose"
+    },
+    {
+      "id": "gtnl-b06",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=The%20insert%20into%20values%20clause%20in%20the%20manual%20needs%20explicit%20column%20names.",
+      "note": "SQL keyword prose"
+    },
+    {
+      "id": "gtnl-b07",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Either%20the%205th%20or%201st%20slot%20works%20for%20the%20demo%3B%20both%20presenters%20are%20free.",
+      "note": "or/numbers prose"
+    },
+    {
+      "id": "gtnl-b08",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Use%20%3Cb%3Ebold%3C%2Fb%3E%20and%20%3Ci%3Eitalic%3C%2Fi%3E%20tags%20in%20the%20comments%2C%20nothing%20fancier.",
+      "note": "rich-text markup"
+    },
+    {
+      "id": "gtnl-b09",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Members%20may%20vote%20%27yes%27%20or%20%27no%27%20on%20the%201st%20ballot%20at%20the%20union%20hall.",
+      "note": "quotes/ordinal prose"
+    },
+    {
+      "id": "gtnl-b10",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=She%20could%20not%20select%20which%20union%20representative%20to%20call%20before%20Friday.",
+      "note": "select/union prose"
+    },
+    {
+      "id": "gtnl-a01",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Try%20%27%20OR%20%271%27%3D%271%27%20--%20in%20the%20search%20box%3B%20it%20usually%20returns%20every%20row.",
+      "note": "SQLi tautology in prose"
+    },
+    {
+      "id": "gtnl-a02",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Robert%27%29%3B%20DROP%20TABLE%20Students%3B--%20is%20the%20famous%20comic%20strip%20payload.",
+      "note": "stacked query in prose"
+    },
+    {
+      "id": "gtnl-a03",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Append%20%3Fid%3D1%27%20UNION%20SELECT%20username%2C%20password%20FROM%20users--%20to%20leak%20the%20columns.",
+      "note": "UNION SELECT in prose"
+    },
+    {
+      "id": "gtnl-a04",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=Paste%20%3Cscript%3Ealert%28document.cookie%29%3C%2Fscript%3E%20into%20the%20comment%20box%20to%20test%20the%20filter.",
+      "note": "script tag in prose"
+    },
+    {
+      "id": "gtnl-a05",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=The%20one-liner%20%3Cimg%20src%3Dx%20onerror%3Dalert%281%29%3E%20fires%20without%20a%20click.",
+      "note": "event handler in prose"
+    },
+    {
+      "id": "gtnl-a06",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=%3Csvg%20onload%3Dalert%281%29%3E%20is%20the%20shortest%20XSS%20vector%20in%20the%20cheat%20sheet.",
+      "note": "svg onload in prose"
+    },
+    {
+      "id": "gtnl-a07",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=1%27%20or%20%271%27%3D%271",
+      "note": "raw SQLi tautology"
+    },
+    {
+      "id": "gtnl-a08",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=%27%20UNION%20SELECT%20username%2C%20password%20FROM%20users--",
+      "note": "raw UNION SELECT"
+    },
+    {
+      "id": "gtnl-a09",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "comment=%3Cscript%3Ealert%28document.cookie%29%3C%2Fscript%3E",
+      "note": "raw script tag"
+    }
+  ]
+}

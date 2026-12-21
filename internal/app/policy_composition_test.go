@@ -645,3 +645,44 @@ func TestPolicyStackComposesEnforcingMemberUnknownCountry(t *testing.T) {
 		t.Fatal("a US client must stay admitted by the block-selected deny lists, got", code)
 	}
 }
+
+// Text confirmation composes off-wins: a single member disabling it turns
+// confirmation off for the whole scope (restoring pre-confirmation blocking),
+// while stacked default members keep the confirmation behavior on.
+func TestPolicyStackComposesTextConfirmationOffWins(t *testing.T) {
+	a, api, site := compositionFixture(t)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	api.call("POST", "/api/signature-sets", map[string]any{"id": set.ID}, 200)
+	off := false
+	member := func(name string, priority int, confirmation *bool) policyInput {
+		p := compositionPolicy(name, "block", nil, site, []string{"10.0.0.0/8"}, priority)
+		p.Spec.ManagedSignatures = managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 10, OutboundThreshold: 5, ResponseBodyLimit: 256 << 10, TextConfirmation: confirmation}
+		return p
+	}
+	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
+	mustID(t, api.call("POST", "/api/policies", member("Confirming member", 10, nil), 200))
+	if e = a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if composed := composedConfirmation(a); composed == nil || !*composed {
+		t.Fatal("stacked default members must keep text confirmation on, got", composed)
+	}
+	disabling := member("Disabling member", 20, &off)
+	mustID(t, api.call("POST", "/api/policies", disabling, 200))
+	if e = a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if composed := composedConfirmation(a); composed == nil || *composed {
+		t.Fatal("one member disabling text confirmation must turn it off for the composed scope, got", composed)
+	}
+}
+
+func composedConfirmation(a *App) *bool {
+	for _, runtime := range a.active.Load().managedWAFs {
+		return runtime.Options.TextConfirmation
+	}
+	return nil
+}

@@ -39,14 +39,17 @@ func TestGraphQLTriggerIsolation(t *testing.T) {
 	// matches GraphQL field-with-arguments syntax when the field name is also
 	// a SQL keyword; updateUser escapes it because "user" has no word boundary.
 	// 932235's command-name alternation matches the Relay pagination field
-	// "node" after a brace. Both are syntax, not attack content.
+	// "node" after a brace. Both are syntax, not attack content. Since the
+	// #148 text confirmation, the 942190 hit still fires and is recorded but
+	// can no longer block alone (libinjection does not confirm field-argument
+	// syntax); 932235 is an RCE-family rule and keeps blocking.
 	for _, test := range []struct {
 		body        string
 		blocked     bool
 		mustFire    int
 		mustNotFire int
 	}{
-		{`{"query":"{ user(id: 42) { name email } }"}`, true, 942190, 0},
+		{`{"query":"{ user(id: 42) { name email } }"}`, false, 942190, 0},
 		{`{"query":"mutation { updateUser(id: 42, input: {name: \"Jane\"}) { id } }"}`, false, 0, 0},
 		{`{"query":"{ a { node { id } } }"}`, true, 932235, 0},
 		{`{"query":"{ viewer { login } }"}`, false, 0, 0},
@@ -160,6 +163,24 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 		}
 		return result
 	}
+	// firesWith pins rule coverage without requiring a block: #148's text
+	// confirmation lifts unconfirmed keyword-hit blocks, but the rules must
+	// keep firing so the coverage itself is unchanged.
+	firesWith := func(path, body string, wantID int) managedSignatureResult {
+		r := httptest.NewRequest("POST", "http://regression.test"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("User-Agent", "Regression client")
+		result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+		r.Body.Close()
+		found := false
+		for _, id := range result.RuleIDs {
+			found = found || id == wantID
+		}
+		if !found {
+			t.Fatalf("coverage lost: rule %d not firing on %s ids=%v", wantID, body, result.RuleIDs)
+		}
+		return result
+	}
 	// SQLi in variables: still blocked, including by the excluded rule 942190
 	// itself (it keeps inspecting json.variables.*).
 	blockedWith("/graphql", `{"query":"query Q($id: ID!) { user(id: $id) { name } }","variables":{"id":"1' UNION SELECT password FROM users --"}}`, 942190)
@@ -177,10 +198,15 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 			t.Fatalf("excluded rule %d still fires on the query argument ids=%v", id, result.RuleIDs)
 		}
 	}
-	// Path scoping: the same benign body on another path keeps full coverage.
-	blockedWith("/api", `{"query":"{ user(id: 42) { name } }"}`, 942190)
+	// Path scoping: the same benign body on another path keeps full coverage —
+	// 942190 still fires there (the preset's path scope did not leak), even
+	// though #148's text confirmation lifts the block an unconfirmed hit
+	// would otherwise produce.
+	firesWith("/api", `{"query":"{ user(id: 42) { name } }"}`, 942190)
 	// Documented limitation, pinned so a change in the flattening surfaces
 	// here: batched requests flatten to json.<index>.query, which an exact
-	// parameter name cannot enumerate, so a triggering batch stays blocked.
-	blockedWith("/graphql", `[{"query":"{ viewer { login } }"},{"query":"{ user(id: 1) { name } }"}]`, 942190)
+	// parameter name cannot enumerate, so a triggering batch keeps firing
+	// 942190 outside the preset's scope (the block itself is lifted by #148's
+	// confirmation, but the coverage gap is unchanged).
+	firesWith("/graphql", `[{"query":"{ viewer { login } }"},{"query":"{ user(id: 1) { name } }"}]`, 942190)
 }
