@@ -144,6 +144,27 @@ func TestProseConfirmationObserveAndExclusions(t *testing.T) {
 	}
 }
 
+// With both layers on, a waived prose argument must not let an encoded attack
+// in another argument through: the decode pass runs after the prose decision.
+func TestProseConfirmationWithDecodeInspection(t *testing.T) {
+	a, runtime := proseRuntime(t, "block", nil)
+	if !runtime.ProseConfirm || runtime.DecodeWAF == nil {
+		t.Fatal("both layers must default to on")
+	}
+	ip := netip.MustParseAddr("203.0.113.4")
+	if result, blocked, _ := a.inspectManaged(runtime, proseRequest("GET", "/s?q="+url.QueryEscape(proseSentence), ""), ip); blocked || len(result.Decoded) != 0 {
+		t.Fatalf("plain prose blocked with decode inspection on: %v %+v", blocked, result)
+	}
+	target := "/s?q=" + url.QueryEscape(proseSentence) + "&t=" + url.QueryEscape(b64(`1' UNION SELECT login, secret FROM staff-- -`))
+	result, blocked, status := a.inspectManaged(runtime, proseRequest("GET", target, ""), ip)
+	if !blocked || status != http.StatusForbidden {
+		t.Fatalf("encoded SQLi next to prose passed: %v %d %+v", blocked, status, result)
+	}
+	if len(result.Decoded) == 0 || result.Decoded[0].Field != "ARGS:t" || len(result.ProseWaived) == 0 {
+		t.Fatalf("evidence must name the decoded field and the prose waiver: %+v", result)
+	}
+}
+
 func BenchmarkProseConfirmation(b *testing.B) {
 	for _, mode := range []string{"on", "off"} {
 		b.Run("prose="+mode, func(b *testing.B) {
