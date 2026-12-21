@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test fmt
+.PHONY: build dashboard test integration container-test browser-test rehearsal fmt
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -15,6 +15,9 @@ container-test:
 browser-test:
 	docker build -t aegis-waf:ui-verification .
 	python3 tests/acme-browser.py
+rehearsal:
+	@test -n "$(AEGIS_IMAGE)" || (echo 'AEGIS_IMAGE=<registry reference pinned by digest> is required' && exit 1)
+	python3 tests/release-rehearsal.py --image "$(AEGIS_IMAGE)" $(REHEARSAL_ARGS)
 fmt:
 	gofmt -w cmd internal
 	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../docs/*.md ../README.md
