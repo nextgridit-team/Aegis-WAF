@@ -164,6 +164,22 @@ func TestRulePrefixValueUsesNormalizedSpelling(t *testing.T) {
 	}
 }
 
+// The sealed-cache restore path recompiles through compileRule, so a prefix
+// value restored from a cache written before this normalization still ends up
+// in its normalized spelling.
+func TestPrefixValueSurvivesSealedCacheRestore(t *testing.T) {
+	compiled := mustCompileRule(t, probeRule("path", "", "prefix", "/x/../login"))
+	compiled.ID = 7
+	restored, e := restoreRules(cacheRules([]compiledRule{compiled}))
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := httptest.NewRequest("GET", "http://app.test/login", nil)
+	if got := restored[0].evaluate(newRequestFacts(r).get); got != "matched" {
+		t.Fatalf("restored rule evaluated %q against /login", got)
+	}
+}
+
 // The bot sensitive-path heuristic scores the same normalized spelling as
 // every other path surface: /x/../.env resolves to /.env and raises the
 // signal, while benign paths through the same normalization do not. Before
