@@ -27,6 +27,11 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Technology-scoped guards and follow-mode deselection
+
+- Catalogue rules may publish a `technology_scoped` flag with their `technology` labels. `php-multipart-request-guard` (revision 2) and `node-brotli-request-guard` (revision 3) ship scoped: they enforce only when a policy's `community_mitigations.technologies` lists a matching label and observe otherwise, so upload-dependent applications accept benign multipart/Brotli posts without disabling the guards. Following policies (including the shipped baseline) adopt the revised rules on their next successful sync and observe until the technology is selected; pinned policies keep their frozen snapshots until refreshed. Omitted `technologies` preserves the stored selection on update, and an explicit empty list clears it.
+- Follow-mode policies record `deselected` rule IDs when a policy write submits `rule_ids` without an official rule. The deselection applies immediately, survives later syncs (no silent resurrection) and clears on re-selection. `POST /api/rule-feeds/{id}/sync` now summarizes the outcome with `policies_updated` and `rules_deselected` alongside `synced`, and the policy editor exposes an **Application technologies** field. [Policies](docs/policies.md), [rule feeds](docs/rule-feeds.md).
+
 ## Unreleased — OIDC and LDAP application access
 
 - Add an Application access workspace with provider presets, encrypted credentials, connection diagnostics, per-application groups/roles and session revocation. Support OIDC authorization code flow with PKCE, LDAPS and mandatory LDAP StartTLS.
