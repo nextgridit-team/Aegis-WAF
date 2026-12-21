@@ -30,10 +30,15 @@ func BenchmarkArgumentCount(b *testing.B) {
 		b.Run(fmt.Sprintf("values-%d", values), func(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			for i := 0; i < b.N; i++ {
-				_, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/api/v1/imports/orders/bulk", "application/json", body, nil), ip)
+				r := decodeRequest("POST", "/api/v1/imports/orders/bulk", "application/json", body, nil)
+				result, blocked, _ := a.inspectManaged(runtime, r, ip)
 				if blocked {
-					b.Fatal("a benign bulk import must not block")
+					b.Fatalf("a benign bulk import must not block: %s %v", result.Inspection, result.RuleIDs)
 				}
+				// The proxy closes the forwarded body, which releases the
+				// inspection slot a buffered body holds; without this the
+				// 64-slot test pool runs dry and later calls fail closed.
+				r.Body.Close()
 			}
 		})
 	}
