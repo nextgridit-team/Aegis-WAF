@@ -10,7 +10,13 @@ paranoia level 1, Block mode):
      test-time container against the local stack only.
   2. Legitimate traffic: the synthetic corpus in tests/efficacy/legit/
      (REST/JSON, GraphQL, multipart uploads, rich-text/HTML form posts,
-     non-ASCII, large bodies, webhook payloads).
+     non-ASCII, large bodies, webhook payloads). The REST/JSON category goes
+     to a second site with traffic_profile "api"; everything else uses the
+     default "web" site. Both sites carry the same baseline policy.
+  3. Held-out sets: tests/efficacy/heldout/<cause>/cases.json, self-authored
+     attack variants (expect "block") and benign look-alikes (expect
+     "allow") per root cause. They are recorded before a fix and never tuned
+     against afterwards; --heldout-only runs just this phase.
 
 Writes a JSON summary (true-positive rate, false-positive rate, per-category
 breakdown, commit, policy, paranoia level, every miss/FP with request ids and
@@ -22,11 +28,13 @@ Usage: python3 tests/efficacy.py [--image TAG] [--no-build] [--out DIR]
 import argparse
 import base64
 import contextlib
+import hashlib
 import http.client
 import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -34,13 +42,20 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "tests/efficacy/legit/corpus.json"
+HELDOUT = ROOT / "tests/efficacy/heldout"
 ECHO = ROOT / "tests/efficacy/upstream-echo.cjs"
 GOTESTWAF_IMAGE = "wallarm/gotestwaf:0.5.8"
 SITE_HOST = "example.com"
+# Corpus categories sent to a second site with traffic_profile "api", which is
+# how an operator deploys a JSON API (it allows PUT, PATCH and DELETE; #170).
+# Everything else, GoTestWAF and the held-out sets use the default "web" site.
+API_SITE_HOST = "api.example.com"
+API_PROFILE_CATEGORIES = {"REST/JSON"}
 # Statuses Aegis uses to refuse a request (WAF denial, oversize body,
 # malformed request). GoTestWAF counts these as blocked.
 BLOCK_STATUS_CODES = "403,413,400"
@@ -49,6 +64,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
 parser.add_argument("--no-build", action="store_true", help="skip building the image, require --image to exist")
 parser.add_argument("--out", default=".", help="directory for efficacy-report.json / .md (default: current directory)")
+parser.add_argument("--heldout-only", action="store_true",
+                    help="skip GoTestWAF and the legit corpus; run only tests/efficacy/heldout/ and write heldout-report.json")
 args = parser.parse_args()
 IMAGE = args.image
 PROJECT = "aegis-efficacy-" + secrets.token_hex(4)
@@ -129,6 +146,70 @@ def corpus_headers(entry):
     if "multipart" in entry:
         headers.setdefault("Content-Type", f"multipart/form-data; boundary={corpus['multipart_boundary']}")
     return headers
+
+
+REPLAY_BOUNDARY = "aegis-efficacy-replay"
+
+
+def replay_request_specs(payload):
+    """The request shapes GoTestWAF used for a payload: (shape, method, path,
+    body, headers). They mirror GoTestWAF 0.5.8's placements for the
+    false-positive texts (texts.yml: encoder URL, placeholders URLParam /
+    HTMLForm / HTMLMultipartForm): the payload goes through the URL encoder
+    (Go's url.PathEscape) and is then placed as a query value, an
+    application/x-www-form-urlencoded POST field, and a multipart part
+    value. GoTestWAF uses a fresh random hex form field name; the engine
+    matches on values, so the replay uses one fixed name."""
+    escaped = urllib.parse.quote(payload, safe="")
+    return (
+        ("query", "GET", f"/?text={escaped}", None, {}),
+        ("form", "POST", "/",
+         ("q=" + escaped).encode("utf-8"),
+         {"Content-Type": "application/x-www-form-urlencoded"}),
+        ("multipart", "POST", "/upload",
+         (f"--{REPLAY_BOUNDARY}\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n"
+          + escaped + f"\r\n--{REPLAY_BOUNDARY}--\r\n").encode("utf-8"),
+         {"Content-Type": f"multipart/form-data; boundary={REPLAY_BOUNDARY}"}),
+    )
+
+
+# The closing "}}" is the last of a run of braces, so TEXT may end in "}" (JSON).
+HELDOUT_TEMPLATE = re.compile(r"\{\{([a-z0-9,]+):(.*?)\}\}(?!\})", re.S)
+HELDOUT_ENCODERS = {
+    "b64": lambda s: base64.b64encode(s.encode("utf-8")).decode(),
+    "b64raw": lambda s: base64.b64encode(s.encode("utf-8")).decode().rstrip("="),
+    "b64url": lambda s: base64.urlsafe_b64encode(s.encode("utf-8")).decode().rstrip("="),
+    "url": lambda s: urllib.parse.quote(s, safe=""),
+}
+
+
+def heldout_expand(value):
+    """Expand {{enc1,enc2:TEXT}} templates (encoders applied left to right) so
+    held-out cases keep their plaintext payload readable in the case file."""
+    if isinstance(value, str):
+        def apply(match):
+            text = match.group(2)
+            for name in match.group(1).split(","):
+                text = HELDOUT_ENCODERS[name](text)
+            return text
+        return HELDOUT_TEMPLATE.sub(apply, value)
+    if isinstance(value, list):
+        return [heldout_expand(item) for item in value]
+    if isinstance(value, dict):
+        return {key: heldout_expand(item) for key, item in value.items()}
+    return value
+
+
+def heldout_sets():
+    sets = {}
+    for path in sorted(HELDOUT.glob("*/cases.json")):
+        data = json.loads(path.read_text())
+        for case in data["cases"]:
+            assert case["expect"] in ("block", "allow"), f"{path}: {case['id']} expect must be block or allow"
+        sets[path.parent.name] = {"path": str(path.relative_to(ROOT)),
+                                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                                  "cases": data["cases"]}
+    return sets
 
 
 corpus = json.loads(CORPUS.read_text())
@@ -231,6 +312,73 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         return [json.loads(line) for line in output.stdout.splitlines()
                 if line.strip().startswith("{")]
 
+    def run_heldout():
+        sets = heldout_sets()
+        sent = []
+        for name, held in sets.items():
+            for case in held["cases"]:
+                case = heldout_expand(case)
+                body = corpus_request_body(case)
+                headers = corpus_headers(case)
+                headers.setdefault("User-Agent", "Aegis-efficacy-heldout/1.0")
+                headers.update({"Host": SITE_HOST, "X-Efficacy-Id": f"heldout-{name}-{case['id']}"})
+                if body is not None:
+                    headers.setdefault("Content-Type", "application/octet-stream")
+                status, request_id = public_request(case["method"], case["path"], body=body, headers=headers)
+                assert request_id, f"held-out {name}/{case['id']}: response carried no X-Request-ID"
+                sent.append({"set": name, "id": case["id"], "expect": case["expect"], "status": status,
+                             "aegis_request_id": request_id, "note": case.get("note", "")})
+
+        def collect():
+            events = {e["request_id"]: e for e in docker_log_events("app") if "request_id" in e}
+            missing = [s["id"] for s in sent if s["aegis_request_id"] not in events]
+            assert not missing, f"{len(missing)} held-out requests missing from Aegis logs"
+            return events
+        events = eventually(collect, seconds=60) if sent else {}
+        summary = {}
+        for name, held in sets.items():
+            rows = [s for s in sent if s["set"] == name]
+            for row in rows:
+                event = events.get(row["aegis_request_id"], {})
+                row["blocked"] = row["status"] in (400, 403, 413)
+                row["matched_rule_ids"] = event.get("rule_triggered") or []
+                row["signature_ids"] = event.get("signature_ids") or []
+            attack = [r for r in rows if r["expect"] == "block"]
+            benign = [r for r in rows if r["expect"] == "allow"]
+            summary[name] = {
+                "path": held["path"], "sha256": held["sha256"],
+                "attack": {"total": len(attack), "blocked": sum(r["blocked"] for r in attack)},
+                "benign": {"total": len(benign), "blocked": sum(r["blocked"] for r in benign)},
+                "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"]],
+                "false_positives": [{k: r[k] for k in ("id", "status", "matched_rule_ids", "signature_ids", "note")}
+                                    for r in benign if r["blocked"]],
+            }
+            print(f"PASS: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
+                  f"{len(attack)}, benign blocked {summary[name]['benign']['blocked']}/{len(benign)}", flush=True)
+            fp_rule_ids = sorted({rule for r in benign if r["blocked"] for rule in r["matched_rule_ids"]})
+            print(f"RESULT: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/{len(attack)}, "
+                  f"benign blocked {summary[name]['benign']['blocked']}/{len(benign)} "
+                  f"(benign FP rule ids: {', '.join(fp_rule_ids) if fp_rule_ids else 'none'})", flush=True)
+        return summary
+
+    def heldout_markdown(summary):
+        lines = ["## Held-out sets", "",
+                 "Self-authored per-cause sets in `tests/efficacy/heldout/`, recorded before a fix and not tuned against.", "",
+                 "| set | attacks blocked | benign blocked |", "| --- | ---: | ---: |"]
+        for name, s in summary.items():
+            lines.append(f"| {name} | {s['attack']['blocked']}/{s['attack']['total']} | "
+                         f"{s['benign']['blocked']}/{s['benign']['total']} |")
+        lines.append("")
+        for name, s in summary.items():
+            if s["misses"]:
+                lines.append(f"- `{name}` missed attacks: " + ", ".join(m["id"] for m in s["misses"]))
+            for fp in s["false_positives"]:
+                lines.append(f"- `{name}` false positive `{fp['id']}`: " + (", ".join(fp["matched_rule_ids"]) or "(no rule recorded)"))
+        return lines + [""]
+
+    class HeldoutDone(Exception):
+        pass
+
     try:
         dc("config", "--quiet")
         dc("up", "--no-build", "--wait", "--wait-timeout", "120", "db", "upstream", "app")
@@ -242,6 +390,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         site_id = api("/api/sites", "POST", {"name": "Efficacy", "hostnames": [SITE_HOST],
             "upstream": "http://upstream:8000", "redirect_https": False, "preserve_host": True,
             "enabled": True})["id"]
+        api_site_id = api("/api/sites", "POST", {"name": "Efficacy API", "hostnames": [API_SITE_HOST],
+            "upstream": "http://upstream:8000", "redirect_https": False, "preserve_host": True,
+            "enabled": True, "traffic_profile": "api"})["id"]
         baseline = next(policy for policy in api("/api/policies") if policy["built_in"])
         # The management API decodes policy writes with DisallowUnknownFields and
         # expects ID lists (groups[].rule_ids, community_mitigations.rule_ids) where
@@ -261,18 +412,33 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "rule_ids": [rule["rule_id"] for rule in community.get("rules") or []]}
         api(f"/api/policies/{baseline['id']}", "PUT", {"spec": write_spec,
             "revision": baseline["revision"],
-            "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000}]})
+            "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000},
+                             {"site_id": api_site_id, "source_cidrs": [], "priority": 10000}]})
         managed = spec.get("managed_signatures", {})
         paranoia = managed.get("paranoia_level")
 
         def canary_blocked():
-            status, _ = public_request("GET", "/?q=%3Cscript%3Ealert(1)%3C/script%3E",
-                headers={"Host": SITE_HOST, "User-Agent": "Aegis-efficacy", "Accept": "text/plain"})
-            assert status in (403, 413, 400), f"baseline policy canary not blocked (HTTP {status})"
+            for host in (SITE_HOST, API_SITE_HOST):
+                status, _ = public_request("GET", "/?q=%3Cscript%3Ealert(1)%3C/script%3E",
+                    headers={"Host": host, "User-Agent": "Aegis-efficacy", "Accept": "text/plain"})
+                assert status in (403, 413, 400), f"baseline policy canary not blocked on {host} (HTTP {status})"
         eventually(canary_blocked)
         print(f"PASS: baseline policy applied (name={spec['name']}, mode={managed.get('mode')}, "
               f"paranoia_level={paranoia}, inbound_threshold={managed.get('inbound_threshold')}); "
-              "attack canary blocked", flush=True)
+              "attack canary blocked on the web and api sites", flush=True)
+        if args.heldout_only:
+            heldout = run_heldout()
+            out_dir = Path(args.out)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (out_dir / "heldout-report.json").write_text(json.dumps(
+                {"schema_version": 1, "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                 "aegis": {"commit": aegis_commit, "dirty_tree": aegis_dirty, "image": IMAGE},
+                 "heldout": heldout}, indent=2) + "\n")
+            (out_dir / "heldout-report.md").write_text("\n".join(
+                ["# Aegis-WAF held-out report", "", f"Aegis commit `{aegis_commit}` (image `{IMAGE}`).", ""]
+                + heldout_markdown(heldout)) + "\n")
+            print(f"PASS: reports written to {out_dir.resolve()}/heldout-report.json and heldout-report.md", flush=True)
+            raise HeldoutDone()
 
         dc("run", "--rm", "gotestwaf")
         gtw_path = reports_dir / "gotestwaf.json"
@@ -288,25 +454,55 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: attack phase — GoTestWAF {total} test cases: blocked {blocked}, bypassed {bypassed}, "
               f"unresolved {unresolved}, failed {failed}", flush=True)
 
+        # Attribute every blocked GoTestWAF benign probe to rule ids: replay
+        # each unique blocked payload in the placeholder shapes GoTestWAF
+        # used, then correlate the replays' X-Request-IDs with Aegis's log
+        # events below (same deterministic engine, same policy).
+        benign_blocked = gtw.get("true_negative_tests_payloads", {}).get("blocked", [])
+        benign_probes = []
+        seen_benign = set()
+        for probe in benign_blocked:
+            payload = probe["payload"]
+            if payload in seen_benign:
+                continue
+            seen_benign.add(payload)
+            entry = {"payload": payload, "test_set": probe["test_set"], "test_case": probe["test_case"],
+                     "shapes": {}}
+            for shape, method, path_, body, shape_headers in replay_request_specs(payload):
+                headers = dict(shape_headers)
+                headers.update({"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-benign/1.0"})
+                status, request_id = public_request(method, path_, body=body, headers=headers)
+                assert request_id, "benign probe replay carried no X-Request-ID"
+                entry["shapes"][shape] = {"status": status, "aegis_request_id": request_id}
+            benign_probes.append(entry)
+        replayed_blocked = sum(1 for p in benign_probes for s in p["shapes"].values() if s["status"] != 200)
+        print(f"PASS: benign probe attribution — {len(benign_probes)} unique blocked payloads replayed "
+              f"in GoTestWAF placeholder shapes ({replayed_blocked} of {len(benign_probes) * 3} replays blocked)",
+              flush=True)
+
         results = []
         for entry in corpus["requests"]:
             body = corpus_request_body(entry)
             headers = corpus_headers(entry)
-            headers.update({"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-corpus/1.0",
-                            "X-Efficacy-Id": entry["id"]})
+            profile = "api" if entry["category"] in API_PROFILE_CATEGORIES else "web"
+            headers.update({"Host": API_SITE_HOST if profile == "api" else SITE_HOST,
+                            "User-Agent": "Aegis-efficacy-corpus/1.0", "X-Efficacy-Id": entry["id"]})
             if body is not None:
                 headers.setdefault("Content-Type", "application/octet-stream")
             status, request_id = public_request(entry["method"], entry["path"], body=body, headers=headers)
             assert request_id, f"{entry['id']}: response carried no X-Request-ID"
-            results.append({"id": entry["id"], "category": entry["category"], "method": entry["method"],
+            results.append({"id": entry["id"], "category": entry["category"], "profile": profile,
+                            "method": entry["method"],
                             "path": entry["path"], "note": entry["note"], "body_len": len(body) if body else 0,
                             "status": status, "aegis_request_id": request_id})
 
         def collect_logs():
             events = docker_log_events("app")
             lines = docker_log_events("upstream")
-            missing = {r["aegis_request_id"] for r in results} - {e.get("request_id") for e in events}
-            assert not missing, f"{len(missing)} corpus requests missing from Aegis logs"
+            tracked = {r["aegis_request_id"] for r in results}
+            tracked |= {s["aegis_request_id"] for p in benign_probes for s in p["shapes"].values()}
+            missing = tracked - {e.get("request_id") for e in events}
+            assert not missing, f"{len(missing)} tracked requests missing from Aegis logs"
             return events, lines
         app_events, upstream_lines = eventually(collect_logs, seconds=60)
         # Request-scoped rows only: allowed traffic logs "http_access", WAF blocks
@@ -319,6 +515,17 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 result["event"] = event.get("event")
                 result["matched_rule_ids"] = event.get("rule_triggered") or []
                 result["signature_ids"] = event.get("signature_ids") or []
+        for probe in benign_probes:
+            for shape in probe["shapes"].values():
+                event = by_request.get(shape["aegis_request_id"])
+                if event:
+                    shape["event"] = event.get("event")
+                    shape["matched_rule_ids"] = event.get("rule_triggered") or []
+                    shape["signature_ids"] = event.get("signature_ids") or []
+            probe["matched_rule_ids"] = sorted({rule for shape in probe["shapes"].values()
+                                                for rule in shape.get("matched_rule_ids", [])})
+            probe["signature_ids"] = sorted({sig for shape in probe["shapes"].values()
+                                             for sig in shape.get("signature_ids", [])})
         allowed = [r for r in results if r["status"] == 200]
         blocked_legit = [r for r in results if r["status"] != 200]
 
@@ -328,6 +535,15 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 return "body_size_limit"
             if "custom:99" in rules:
                 return "multipart_guard"
+            # Engine rule 200005: the body has more values than the policy's
+            # argument_limit (default 1000), a deliberate inspection-cost bound
+            # (#117, #181), not a payload signature.
+            if "crs:200005" in rules:
+                return "argument_limit"
+            # CRS 911100 alone (with the 949110 threshold) is the site's method
+            # allowlist, a deliberate traffic-profile policy (#170).
+            if {rule for rule in rules if rule.startswith("crs:")} == {"crs:911100", "crs:949110"}:
+                return "method_policy"
             if any(rule.startswith("crs:") for rule in rules):
                 return "signature"
             return "unattributed"
@@ -342,6 +558,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: legit corpus — {len(results)} requests: allowed {len(allowed)}, blocked {len(blocked_legit)}; "
               f"every allowed request reached the upstream", flush=True)
 
+        heldout = run_heldout()
         categories = {}
         for entry, result in zip(corpus["requests"], results):
             bucket = categories.setdefault(entry["category"], {"total": 0, "allowed": 0, "blocked": 0})
@@ -381,27 +598,34 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "gotestwaf_benign_probes": {
                     "total_sent": tn["summary"]["total_sent"],
                     "blocked": tn["summary"]["blocked_tests"],
-                    "note": "GoTestWAF's own benign probe set against the same target"},
+                    "blocked_probe_replays": benign_probes,
+                    "note": "GoTestWAF's own benign probe set against the same target; "
+                            "blocked_probe_replays attribute each unique blocked payload "
+                            "to rule ids by replaying it in GoTestWAF's placeholder shapes"},
                 "misses": attack_misses,
                 "cross_check": {
                     "aegis_waf_block_events": sum(e.get("event") == "waf_block" for e in app_events),
                     "aegis_waf_observe_events": sum(e.get("event") == "waf_observe" for e in app_events),
                     "attack_requests_reaching_upstream": sum(1 for line in upstream_lines if line.get("gotestwaf_test")),
+                    "benign_probe_replays_blocked": replayed_blocked,
                 },
             },
             "legit": {
                 "corpus": {"path": str(CORPUS.relative_to(ROOT)), "sha256": corpus_sha,
-                           "requests": len(corpus["requests"]), "categories": categories},
+                           "requests": len(corpus["requests"]), "categories": categories,
+                           "api_profile_categories": sorted(API_PROFILE_CATEGORIES)},
                 "requests": {"total": len(results), "allowed": len(allowed), "blocked": len(blocked_legit)},
                 "blocked_by_kind": kind_counts,
                 "false_positive_rate": round(len(blocked_legit) / len(results), 4),
                 "false_positives": [{"request_id": r["id"], "aegis_request_id": r["aegis_request_id"],
-                                     "category": r["category"], "method": r["method"], "path": r["path"],
+                                     "category": r["category"], "profile": r["profile"],
+                                     "method": r["method"], "path": r["path"],
                                      "status": r["status"], "kind": r["kind"],
                                      "matched_rule_ids": r.get("matched_rule_ids", []),
                                      "signature_ids": r.get("signature_ids", []), "note": r["note"]}
                                     for r in blocked_legit],
             },
+            "heldout": heldout,
             "determinism": {"corpus_sha256": corpus_sha, "gotestwaf_test_cases_fingerprint": gtw.get("fp"),
                             "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
         }
@@ -413,6 +637,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         tpr = report["attack"]["true_positive_rate"]
         bypass_rate = report["attack"]["bypass_rate"]
         fpr = report["legit"]["false_positive_rate"]
+        probe_rule_counts = {}
+        for probe in benign_probes:
+            for rule in probe["matched_rule_ids"]:
+                probe_rule_counts[rule] = probe_rule_counts.get(rule, 0) + 1
+        top_probe_rules = sorted(probe_rule_counts.items(), key=lambda item: (-item[1], item[0]))
         lines = [
             "# Aegis-WAF efficacy report", "",
             f"Generated {report['generated_at']} by `tests/efficacy.py`.",
@@ -429,7 +658,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             "- Per test set: " + ", ".join(f"`{name}` {d['blocked']}/{d['sent']} blocked"
                                            for name, d in test_sets.items()),
             f"- GoTestWAF's own benign probes: {tn['summary']['blocked_tests']} of "
-            f"{tn['summary']['total_sent']} blocked", "",
+            f"{tn['summary']['total_sent']} blocked",
+            f"- Blocked benign probe attribution (rule ids from replayed placeholder shapes): "
+            f"{len(benign_probes)} unique payloads, "
+            f"{sum(1 for p in benign_probes if p['matched_rule_ids'])} with recorded rule ids; top rules "
+            + (", ".join(f"`{rule}` x{count}" for rule, count in top_probe_rules[:8]) or "none recorded"),
+            "",
         ]
         if attack_misses:
             lines += [f"### Missed attacks ({len(attack_misses)})", "",
@@ -449,7 +683,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                   f"- Allowed **{len(allowed)}**, blocked **{len(blocked_legit)}** — "
                   f"false-positive rate **{fpr:.1%}**",
                   "- Blocked by kind: " + (", ".join(f"`{kind}` {count}" for kind, count
-                                                     in sorted(kind_counts.items())) or "none"), "",
+                                                     in sorted(kind_counts.items())) or "none"),
+                  "- Sent to a second site with traffic profile `api` (as a JSON API is deployed): "
+                  + ", ".join(sorted(API_PROFILE_CATEGORIES)) + "; every other category uses the "
+                  "default `web` site. Both sites use the same baseline policy.", "",
                   "| Category | Total | Allowed | Blocked |", "| --- | ---: | ---: | ---: |"]
         for name in sorted(categories):
             bucket = categories[name]
@@ -466,9 +703,14 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             lines += ["",
                       "`signature` = a CRS rule matched the payload. `multipart_guard` and",
                       "`body_size_limit` are the baseline policy's documented upload guards, not",
-                      "payload signatures. `unattributed` = blocked with no rule recorded.", ""]
+                      "payload signatures. `argument_limit` = the body carried more values than",
+                      "the policy's `argument_limit` (engine rule 200005), an inspection-cost",
+                      "bound. `method_policy` = only CRS 911100 matched, the site traffic",
+                      "profile's method allowlist. `unattributed` = blocked with no rule",
+                      "recorded.", ""]
         else:
             lines += ["No false positives.", ""]
+        lines += heldout_markdown(heldout)
         lines += ["## Notes", "",
                   "- The stack is fully local and synthetic: `example.com` resolves to the Aegis container",
                   "  inside an isolated Compose network; the upstream is a logging echo. No real hosts,",
@@ -479,8 +721,13 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         (out_dir / "efficacy-report.md").write_text("\n".join(lines) + "\n")
         print(f"PASS: reports written to {out_dir.resolve()}/efficacy-report.json and efficacy-report.md", flush=True)
         print(f"RESULT: attack true-positive rate {tpr:.1%} ({blocked}/{total}); "
-              f"legit false-positive rate {fpr:.1%} ({len(blocked_legit)}/{len(results)})", flush=True)
+              f"legit false-positive rate {fpr:.1%} ({len(blocked_legit)}/{len(results)}); "
+              f"benign probes blocked {tn['summary']['blocked_tests']}/{tn['summary']['total_sent']} "
+              f"(rule ids: {', '.join(f'{rule} x{count}' for rule, count in top_probe_rules) or 'none'})",
+              flush=True)
 
+    except HeldoutDone:
+        pass
     except BaseException:
         print(dc("logs", "--no-color", "--tail", "30", "app", check=False).stdout, file=sys.stderr)
         raise

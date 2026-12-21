@@ -58,6 +58,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
 | Maintain accurate public documentation                         | [Documentation guidelines](maintaining-documentation.md)                       |
+| Follow how issues become reviewed, merged changes              | [Agent-assisted development workflow](agent-workflow.md)                       |
 
 ## Proposals and research
 

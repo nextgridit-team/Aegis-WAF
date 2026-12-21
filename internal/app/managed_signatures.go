@@ -31,6 +31,8 @@ type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
 	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
+	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
+	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	SetID                   string               `json:"set_id"`
@@ -44,6 +46,12 @@ type managedSignatureOptions struct {
 	ResponseBodyLimitAction string               `json:"response_body_limit_action"`
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
+	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
+	TextMediaTypes          string               `json:"text_media_types,omitempty"`
+	HeaderInspection        string               `json:"header_inspection,omitempty"`
+	XMLInspection           string               `json:"xml_inspection,omitempty"`
+	XMLInspectionStrict     string               `json:"xml_inspection_strict,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -56,10 +64,20 @@ type signatureSet struct {
 	Files     signatureFS        `json:"files,omitempty"`
 }
 type managedSignatureRuntime struct {
-	Options    managedSignatureOptions
-	Set        signatureSet
-	WAF        coraza.WAF
-	StreamWAF  coraza.WAF
+	Options   managedSignatureOptions
+	Set       signatureSet
+	WAF       coraza.WAF
+	StreamWAF coraza.WAF
+	DecodeWAF coraza.WAF
+	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
+	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
+	// issue #148) or GraphQL grammar weight (GraphQLConfirm, issue #166).
+	AegisThreshold bool
+	ProseConfirm   bool
+	GraphQLConfirm bool
+	// LiteralWAF inspects GraphQL string literals: the decode engine's
+	// detectors, compiled even when decode inspection itself is off.
+	LiteralWAF coraza.WAF
 	Reportable map[int]bool
 }
 type managedSignatureResult struct {
@@ -74,6 +92,28 @@ type managedSignatureResult struct {
 	RequestBodyError   string `json:"request_body_error,omitempty"`
 	ResponseInspection string `json:"response_inspection,omitempty"`
 	ResponseMode       string `json:"response_mode,omitempty"`
+	// Decoded names the request values whose Base64-decoded form matched
+	// (field, transformation chain, rule ids); never the decoded text.
+	Decoded []decodedField `json:"decoded,omitempty"`
+	// XML names the field and kind of an XML entity declaration, external
+	// DTD or XInclude (layer "xml", issue #160); never the declaration.
+	XML *xmlFinding `json:"xml,omitempty"`
+	// ProseWaived lists SQLi/XSS regex rules whose hits matched only plain
+	// prose that libinjection did not confirm; their weight was not counted
+	// toward the inbound threshold. They stay in RuleIDs.
+	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// GraphQLFields names the arguments confirmed as valid GraphQL documents
+	// and GraphQLWaived the regex rules whose weight on them was not counted;
+	// their string literals were inspected separately (Decoded, chain
+	// graphql_string).
+	GraphQLFields []string `json:"graphql_fields,omitempty"`
+	GraphQLWaived []int    `json:"graphql_waived_rule_ids,omitempty"`
+	// HeaderFields names the request headers whose values, inspected as
+	// arguments header.<name>, matched a rule; never the values.
+	HeaderFields []string `json:"header_fields,omitempty"`
+	// belowThreshold: CRS evaluated the threshold but the request stayed
+	// below it once prose weight was removed, so 949110 is not reported.
+	belowThreshold bool
 }
 
 var signatureIDPattern = regexp.MustCompile(`\bid\s*:\s*([0-9]+)`)
@@ -133,6 +173,18 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.Mode != "off" && o.Mode != "observe" && o.Mode != "block" {
 		return o, invalid("managed signature mode must be off, observe or block")
 	}
+	if o.ProseConfirmation == "" {
+		o.ProseConfirmation = "on"
+	}
+	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
+		return o, invalid("prose confirmation must be on or off")
+	}
+	if o.GraphQLConfirmation == "" {
+		o.GraphQLConfirmation = "on"
+	}
+	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
+		return o, invalid("GraphQL confirmation must be on or off")
+	}
 	if o.Paranoia == 0 {
 		o.Paranoia = 1
 	}
@@ -159,6 +211,42 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.ArgumentLimit == 0 {
 		o.ArgumentLimit = 1000
+	}
+	if o.DecodeInspection == "" {
+		o.DecodeInspection = "on"
+	}
+	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
+		return o, invalid("decode inspection must be on or off")
+	}
+	if o.XMLMediaTypes == "" {
+		o.XMLMediaTypes = "on"
+	}
+	if o.XMLMediaTypes != "on" && o.XMLMediaTypes != "off" {
+		return o, invalid("xml media types must be on or off")
+	}
+	if o.TextMediaTypes == "" {
+		o.TextMediaTypes = "on"
+	}
+	if o.TextMediaTypes != "on" && o.TextMediaTypes != "off" {
+		return o, invalid("text media types must be on or off")
+	}
+	if o.HeaderInspection == "" {
+		o.HeaderInspection = "on"
+	}
+	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
+		return o, invalid("header inspection must be on or off")
+	}
+	if o.XMLInspection == "" {
+		o.XMLInspection = "on"
+	}
+	if o.XMLInspection != "on" && o.XMLInspection != "off" {
+		return o, invalid("XML inspection must be on or off")
+	}
+	if o.XMLInspectionStrict == "" {
+		o.XMLInspectionStrict = "off"
+	}
+	if o.XMLInspectionStrict != "on" && o.XMLInspectionStrict != "off" {
+		return o, invalid("XML inspection strict must be on or off")
 	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")
@@ -370,10 +458,17 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
 `, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
-	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + "\n" + exceptionDirectives(options.ScopedExclusions))
+	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
+	decodeConfiguration := configuration
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
+	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on") && known[proseBlockingRule]
+	if aegisThreshold {
+		// CRS still computes and logs the anomaly score; the threshold is
+		// applied in inspectManaged (prose_confirmation.go).
+		configuration = configuration.WithDirectives(fmt.Sprintf(`SecRuleUpdateActionById %d "pass"`, proseBlockingRule))
+	}
 	if options.ResponseMode == "observe" {
 		configuration = configuration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
 	}
@@ -400,6 +495,26 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
+	// The decode engine also inspects GraphQL string literals.
+	var decodeWAF, literalWAF coraza.WAF
+	graphqlConfirm := options.GraphQLConfirmation == "on" && aegisThreshold
+	if options.DecodeInspection == "on" || graphqlConfirm {
+		removed := ""
+		if len(options.Exclusions) > 0 {
+			ids := []string{}
+			for _, id := range options.Exclusions {
+				ids = append(ids, strconv.Itoa(id))
+			}
+			removed = "SecRuleRemoveById " + strings.Join(ids, " ")
+		}
+		literalWAF, e = compileDecodeWAF(decodeConfiguration, removed)
+		if e != nil {
+			return nil, invalid("decode inspection configuration could not compile")
+		}
+		if options.DecodeInspection == "on" {
+			decodeWAF = literalWAF
+		}
+	}
 	var streamWAF coraza.WAF
 	if options.ResponseMode != "off" {
 		if options.ResponseMode == "observe" {
@@ -418,7 +533,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 			return nil, invalid("streaming signature configuration could not compile")
 		}
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, Reportable: reportable}, nil
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)

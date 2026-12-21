@@ -25,6 +25,11 @@ type policyCommunityInput struct {
 	UpdateMode   string   `json:"update_mode,omitempty"`
 	RuleIDs      []int64  `json:"rule_ids"`
 	Technologies []string `json:"technologies,omitempty"`
+	// Rules accepts the read view's expanded `rules` array verbatim so a
+	// GET spec round-trips: rule_ids are derived from its rule_id entries
+	// when rule_ids itself is not supplied. Entry contents beyond rule_id
+	// are read-only echo; snapshots are re-resolved from the catalogue.
+	Rules []policyRule `json:"rules,omitempty"`
 }
 
 func normalizeCommunityMode(mode string) (string, error) {
@@ -144,6 +149,9 @@ func effectivePolicyGroups(s policySpec) []policyGroup {
 func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCommunityInput, frozen map[int64]policyRule) (*policyCommunity, error) {
 	if input == nil {
 		return nil, nil
+	}
+	if len(input.RuleIDs) == 0 {
+		input.RuleIDs = viewRuleIDs(input.Rules)
 	}
 	if len(input.RuleIDs) > 100 {
 		return nil, invalid("at most 100 community mitigations per policy")

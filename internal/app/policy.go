@@ -50,6 +50,11 @@ type policyGroupInput struct {
 	PathPrefix string   `json:"path_prefix"`
 	Methods    []string `json:"methods"`
 	RuleIDs    []int64  `json:"rule_ids"`
+	// Rules accepts the read view's expanded `rules` array verbatim so a
+	// GET spec round-trips: rule_ids are derived from its rule_id entries
+	// when rule_ids itself is not supplied. Entry contents beyond rule_id
+	// are read-only echo; snapshots are re-resolved from the library.
+	Rules []policyRule `json:"rules,omitempty"`
 }
 type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
@@ -239,6 +244,18 @@ func validatePolicySpec(s policySpec) error {
 	}
 	return nil
 }
+
+// viewRuleIDs derives the write-native rule id list from the read view's
+// expanded `rules` entries. Everything else in an entry (frozen spec, feed
+// provenance) is read-only echo: the write path re-resolves every id.
+func viewRuleIDs(rules []policyRule) []int64 {
+	ids := make([]int64, 0, len(rules))
+	for _, rule := range rules {
+		ids = append(ids, rule.RuleID)
+	}
+	return ids
+}
+
 func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput, frozen map[int64]policyRule) (policySpec, error) {
 	managed, e := normalizeManagedSignatures(in.ManagedSignatures)
 	if e != nil {
@@ -284,7 +301,11 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	}
 	count := 0
 	for _, group := range in.Groups {
-		count += len(group.RuleIDs)
+		ids := group.RuleIDs
+		if len(ids) == 0 {
+			ids = viewRuleIDs(group.Rules)
+		}
+		count += len(ids)
 		if count > 100 {
 			return s, invalid("at most 100 rules per policy")
 		}
@@ -292,7 +313,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		if g.Methods == nil {
 			g.Methods = []string{}
 		}
-		for _, id := range group.RuleIDs {
+		for _, id := range ids {
 			if prior, ok := frozen[id]; ok {
 				g.Rules = append(g.Rules, prior)
 				continue

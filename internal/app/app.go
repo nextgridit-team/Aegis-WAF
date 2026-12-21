@@ -727,6 +727,21 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.RuleIDs) > 0 {
 			signals = append(signals, "managed_signature")
 		}
+		if len(managedResult.Decoded) > 0 {
+			signals = append(signals, "decoded_signature")
+		}
+		if managedResult.XML != nil {
+			signals = append(signals, "xml_"+managedResult.XML.Kind)
+		}
+		if len(managedResult.ProseWaived) > 0 {
+			signals = append(signals, "prose_unconfirmed")
+		}
+		if len(managedResult.GraphQLWaived) > 0 {
+			signals = append(signals, "graphql_confirmed")
+		}
+		if len(managedResult.HeaderFields) > 0 {
+			signals = append(signals, "header_signature")
+		}
 		if managedResult.RequestBodyError != "" {
 			signals = append(signals, "request_body_parse_error")
 		}

@@ -1,0 +1,583 @@
+package app
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/corazawaf/coraza/v3/collection"
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	"github.com/corazawaf/coraza/v3/types"
+)
+
+// GraphQL confirmation (issue #166). GraphQL selection syntax reads as SQL or
+// shell to CRS regexes (user(id: 42), fragment spreads, the Relay field node).
+// When the GraphQL-over-HTTP argument parses as a valid executable document,
+// its grammar — names, punctuation, numbers, variables — cannot carry an
+// injection; only string literals carry data. The threshold decision then
+// does not count regex-only SQLi/XSS/command-injection weight on that
+// argument, and the document's string literals are inspected on their own by
+// the CRS detectors (the decode engine). libinjection rules on the whole
+// argument and every other family still count. A value that does not parse,
+// or exceeds a bound, scores exactly as before, and a request that would
+// confirm more than graphqlMaxDocuments documents confirms none of them (the
+// whole batch then scores exactly as before), so the cap's boundary never
+// depends on argument order.
+const (
+	graphqlMaxBytes     = 64 << 10 // per document
+	graphqlMaxTokens    = 20000
+	graphqlMaxDepth     = 64
+	graphqlMaxLiterals  = 256 // per document
+	graphqlMaxDocuments = 16  // per request (batches)
+)
+
+// graphqlArgumentName matches the GraphQL-over-HTTP argument names: the query
+// parameter, and json.query or json.<n>.query in JSON bodies (batches).
+var graphqlArgumentName = regexp.MustCompile(`^(?:json\.(?:[0-9]{1,4}\.)?)?query$`)
+
+// graphqlConfirmable reports whether a rule's weight on a valid GraphQL
+// document is grammar noise: regex command-injection, XSS and SQLi rules.
+// libinjection's rules (941100, 941101, 942100) always count.
+func graphqlConfirmable(id int) bool {
+	switch {
+	case id == 941100 || id == 941101 || id == 942100:
+		return false
+	case id >= 932000 && id < 933000, id >= 941000 && id < 943000:
+		return true
+	}
+	return false
+}
+
+// graphqlDocument holds what a confirmed argument contributes: its string
+// literals, decoded, for separate inspection.
+type graphqlDocument struct {
+	key      string
+	literals []string
+}
+
+// graphqlArguments returns the request arguments that are valid GraphQL
+// executable documents, keyed by argument name. Every raw value of the name
+// must parse; anything else is left to ordinary scoring. A request that would
+// confirm more than graphqlMaxDocuments documents confirms none of them, so
+// the cap's boundary is a count and never the argument iteration order (#176).
+func graphqlArguments(tx types.Transaction) map[string]*graphqlDocument {
+	state, ok := tx.(plugintypes.TransactionState)
+	if !ok {
+		return nil
+	}
+	keyed, ok := state.Variables().Args().(collection.Keyed)
+	if !ok {
+		return nil
+	}
+	out := map[string]*graphqlDocument{}
+	checked := map[string]bool{}
+	for _, match := range state.Variables().Args().FindAll() {
+		key := match.Key()
+		if checked[key] || !graphqlArgumentName.MatchString(key) {
+			continue
+		}
+		checked[key] = true
+		document := &graphqlDocument{key: key}
+		valid := true
+		for _, value := range keyed.Get(key) {
+			literals, ok := parseGraphQL(value)
+			if !ok {
+				valid = false
+				break
+			}
+			document.literals = append(document.literals, literals...)
+		}
+		if valid {
+			out[key] = document
+		}
+	}
+	if len(out) > graphqlMaxDocuments {
+		return nil
+	}
+	return out
+}
+
+// graphqlArgument reports whether a matched variable is a confirmed document.
+func graphqlArgument(documents map[string]*graphqlDocument, data types.MatchData) bool {
+	name := data.Variable().Name()
+	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
+		return false
+	}
+	return documents[data.Key()] != nil
+}
+
+// parseGraphQL parses an executable document (operations and fragments) and
+// returns its string literals, decoded. ok is false for anything that is not
+// a complete, valid document within the bounds.
+func parseGraphQL(source string) (literals []string, ok bool) {
+	if len(source) > graphqlMaxBytes || !utf8.ValidString(source) {
+		return nil, false
+	}
+	p := &graphqlParser{src: source}
+	p.next()
+	if p.kind == gqlEOF {
+		return nil, false
+	}
+	for p.kind != gqlEOF && p.err == nil {
+		p.definition()
+	}
+	if p.err != nil {
+		return nil, false
+	}
+	return p.literals, true
+}
+
+type gqlKind int
+
+const (
+	gqlEOF gqlKind = iota
+	gqlPunct
+	gqlName
+	gqlNumber
+	gqlString
+)
+
+type graphqlParser struct {
+	src      string
+	pos      int
+	kind     gqlKind
+	text     string // punctuator, name or number text; decoded string value
+	tokens   int
+	depth    int
+	literals []string
+	err      error
+}
+
+type gqlError struct{}
+
+func (gqlError) Error() string { return "invalid GraphQL document" }
+
+func (p *graphqlParser) fail() {
+	if p.err == nil {
+		p.err = gqlError{}
+	}
+	p.kind, p.text = gqlEOF, ""
+}
+
+// next lexes one token, skipping whitespace, commas, the BOM and comments.
+func (p *graphqlParser) next() {
+	if p.err != nil {
+		return
+	}
+	p.tokens++
+	if p.tokens > graphqlMaxTokens {
+		p.fail()
+		return
+	}
+	for p.pos < len(p.src) {
+		switch c := p.src[p.pos]; {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
+			p.pos++
+		case c == '#':
+			for p.pos < len(p.src) && p.src[p.pos] != '\n' && p.src[p.pos] != '\r' {
+				p.pos++
+			}
+		case strings.HasPrefix(p.src[p.pos:], "\uFEFF"):
+			p.pos += len("\uFEFF")
+		default:
+			p.lex()
+			return
+		}
+	}
+	p.kind, p.text = gqlEOF, ""
+}
+
+func (p *graphqlParser) lex() {
+	start := p.pos
+	c := p.src[p.pos]
+	switch {
+	case strings.HasPrefix(p.src[p.pos:], "..."):
+		p.pos += 3
+		p.kind, p.text = gqlPunct, "..."
+	case strings.IndexByte("!$&()[]{}:=@|", c) >= 0:
+		p.pos++
+		p.kind, p.text = gqlPunct, string(c)
+	case c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z':
+		for p.pos < len(p.src) && gqlNameByte(p.src[p.pos]) {
+			p.pos++
+		}
+		p.kind, p.text = gqlName, p.src[start:p.pos]
+	case c == '-' || c >= '0' && c <= '9':
+		p.number()
+	case strings.HasPrefix(p.src[p.pos:], `"""`):
+		p.blockString()
+	case c == '"':
+		p.stringValue()
+	default:
+		p.fail()
+	}
+}
+
+func gqlNameByte(c byte) bool {
+	return c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+}
+
+func (p *graphqlParser) digits() int {
+	n := 0
+	for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+		p.pos++
+		n++
+	}
+	return n
+}
+
+func (p *graphqlParser) number() {
+	start := p.pos
+	if p.src[p.pos] == '-' {
+		p.pos++
+	}
+	if p.pos < len(p.src) && p.src[p.pos] == '0' {
+		p.pos++
+	} else if p.digits() == 0 {
+		p.fail()
+		return
+	}
+	if p.pos < len(p.src) && p.src[p.pos] == '.' {
+		p.pos++
+		if p.digits() == 0 {
+			p.fail()
+			return
+		}
+	}
+	if p.pos < len(p.src) && (p.src[p.pos] == 'e' || p.src[p.pos] == 'E') {
+		p.pos++
+		if p.pos < len(p.src) && (p.src[p.pos] == '+' || p.src[p.pos] == '-') {
+			p.pos++
+		}
+		if p.digits() == 0 {
+			p.fail()
+			return
+		}
+	}
+	// A number may not run into a name or another number part.
+	if p.pos < len(p.src) && (gqlNameByte(p.src[p.pos]) || p.src[p.pos] == '.') {
+		p.fail()
+		return
+	}
+	p.kind, p.text = gqlNumber, p.src[start:p.pos]
+}
+
+func (p *graphqlParser) stringValue() {
+	p.pos++ // opening quote
+	var out strings.Builder
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		switch {
+		case c == '"':
+			p.pos++
+			p.kind, p.text = gqlString, out.String()
+			return
+		case c == '\n' || c == '\r':
+			p.fail()
+			return
+		case c == '\\':
+			if p.pos+1 >= len(p.src) {
+				p.fail()
+				return
+			}
+			escape := p.src[p.pos+1]
+			p.pos += 2
+			switch escape {
+			case '"', '\\', '/':
+				out.WriteByte(escape)
+			case 'b':
+				out.WriteByte('\b')
+			case 'f':
+				out.WriteByte('\f')
+			case 'n':
+				out.WriteByte('\n')
+			case 'r':
+				out.WriteByte('\r')
+			case 't':
+				out.WriteByte('\t')
+			case 'u':
+				r, ok := p.unicodeEscape()
+				if !ok {
+					p.fail()
+					return
+				}
+				out.WriteRune(r)
+			default:
+				p.fail()
+				return
+			}
+		default:
+			out.WriteByte(c)
+			p.pos++
+		}
+	}
+	p.fail()
+}
+
+// unicodeEscape reads XXXX or {X…} after \u; surrogate pairs are joined.
+func (p *graphqlParser) unicodeEscape() (rune, bool) {
+	read := func() (rune, bool) {
+		if strings.HasPrefix(p.src[p.pos:], "{") {
+			end := strings.IndexByte(p.src[p.pos:], '}')
+			if end < 2 || end > 7 {
+				return 0, false
+			}
+			v, e := strconv.ParseUint(p.src[p.pos+1:p.pos+end], 16, 32)
+			p.pos += end + 1
+			return rune(v), e == nil && v <= utf8.MaxRune
+		}
+		if p.pos+4 > len(p.src) {
+			return 0, false
+		}
+		v, e := strconv.ParseUint(p.src[p.pos:p.pos+4], 16, 32)
+		p.pos += 4
+		return rune(v), e == nil
+	}
+	r, ok := read()
+	if !ok {
+		return 0, false
+	}
+	if r >= 0xD800 && r < 0xDC00 && strings.HasPrefix(p.src[p.pos:], `\u`) {
+		p.pos += 2
+		low, ok := read()
+		if !ok || low < 0xDC00 || low >= 0xE000 {
+			return 0, false
+		}
+		return (r-0xD800)<<10 + (low - 0xDC00) + 0x10000, true
+	}
+	return r, true
+}
+
+func (p *graphqlParser) blockString() {
+	p.pos += 3
+	var out strings.Builder
+	for p.pos < len(p.src) {
+		switch {
+		case strings.HasPrefix(p.src[p.pos:], `\"""`):
+			out.WriteString(`"""`)
+			p.pos += 4
+		case strings.HasPrefix(p.src[p.pos:], `"""`):
+			p.pos += 3
+			p.kind, p.text = gqlString, out.String()
+			return
+		default:
+			out.WriteByte(p.src[p.pos])
+			p.pos++
+		}
+	}
+	p.fail()
+}
+
+// is reports whether the current token is the given punctuator or name.
+func (p *graphqlParser) is(kind gqlKind, text string) bool {
+	return p.err == nil && p.kind == kind && p.text == text
+}
+
+func (p *graphqlParser) expect(kind gqlKind, text string) {
+	if !p.is(kind, text) {
+		p.fail()
+		return
+	}
+	p.next()
+}
+
+func (p *graphqlParser) name() string {
+	if p.err != nil || p.kind != gqlName {
+		p.fail()
+		return ""
+	}
+	text := p.text
+	p.next()
+	return text
+}
+
+func (p *graphqlParser) enter() bool {
+	p.depth++
+	if p.depth > graphqlMaxDepth {
+		p.fail()
+		return false
+	}
+	return true
+}
+
+func (p *graphqlParser) leave() { p.depth-- }
+
+func (p *graphqlParser) definition() {
+	switch {
+	case p.is(gqlPunct, "{"):
+		p.selectionSet()
+	case p.is(gqlName, "query"), p.is(gqlName, "mutation"), p.is(gqlName, "subscription"):
+		p.next()
+		if p.kind == gqlName {
+			p.next()
+		}
+		if p.is(gqlPunct, "(") {
+			p.variableDefinitions()
+		}
+		p.directives()
+		p.selectionSet()
+	case p.is(gqlName, "fragment"):
+		p.next()
+		if p.is(gqlName, "on") {
+			p.fail()
+			return
+		}
+		p.name()
+		p.expect(gqlName, "on")
+		p.name()
+		p.directives()
+		p.selectionSet()
+	default:
+		p.fail()
+	}
+}
+
+func (p *graphqlParser) variableDefinitions() {
+	p.expect(gqlPunct, "(")
+	if p.is(gqlPunct, ")") {
+		p.fail()
+		return
+	}
+	for p.err == nil && !p.is(gqlPunct, ")") {
+		p.expect(gqlPunct, "$")
+		p.name()
+		p.expect(gqlPunct, ":")
+		p.typeReference()
+		if p.is(gqlPunct, "=") {
+			p.next()
+			p.value()
+		}
+		p.directives()
+	}
+	p.expect(gqlPunct, ")")
+}
+
+func (p *graphqlParser) typeReference() {
+	if !p.enter() {
+		return
+	}
+	defer p.leave()
+	if p.is(gqlPunct, "[") {
+		p.next()
+		p.typeReference()
+		p.expect(gqlPunct, "]")
+	} else {
+		p.name()
+	}
+	if p.is(gqlPunct, "!") {
+		p.next()
+	}
+}
+
+func (p *graphqlParser) directives() {
+	for p.is(gqlPunct, "@") {
+		p.next()
+		p.name()
+		if p.is(gqlPunct, "(") {
+			p.arguments()
+		}
+	}
+}
+
+func (p *graphqlParser) arguments() {
+	p.expect(gqlPunct, "(")
+	if p.is(gqlPunct, ")") {
+		p.fail()
+		return
+	}
+	for p.err == nil && !p.is(gqlPunct, ")") {
+		p.name()
+		p.expect(gqlPunct, ":")
+		p.value()
+	}
+	p.expect(gqlPunct, ")")
+}
+
+func (p *graphqlParser) selectionSet() {
+	if !p.enter() {
+		return
+	}
+	defer p.leave()
+	p.expect(gqlPunct, "{")
+	if p.is(gqlPunct, "}") {
+		p.fail()
+		return
+	}
+	for p.err == nil && !p.is(gqlPunct, "}") {
+		p.selection()
+	}
+	p.expect(gqlPunct, "}")
+}
+
+func (p *graphqlParser) selection() {
+	if p.is(gqlPunct, "...") {
+		p.next()
+		switch {
+		case p.is(gqlName, "on"):
+			p.next()
+			p.name()
+			p.directives()
+			p.selectionSet()
+		case p.err == nil && p.kind == gqlName:
+			p.next()
+			p.directives()
+		default:
+			p.directives()
+			p.selectionSet()
+		}
+		return
+	}
+	p.name()
+	if p.is(gqlPunct, ":") {
+		p.next()
+		p.name()
+	}
+	if p.is(gqlPunct, "(") {
+		p.arguments()
+	}
+	p.directives()
+	if p.is(gqlPunct, "{") {
+		p.selectionSet()
+	}
+}
+
+func (p *graphqlParser) value() {
+	if !p.enter() {
+		return
+	}
+	defer p.leave()
+	switch {
+	case p.err != nil:
+	case p.is(gqlPunct, "$"):
+		p.next()
+		p.name()
+	case p.kind == gqlNumber:
+		p.next()
+	case p.kind == gqlString:
+		if len(p.literals) >= graphqlMaxLiterals {
+			p.fail()
+			return
+		}
+		p.literals = append(p.literals, p.text)
+		p.next()
+	case p.kind == gqlName:
+		p.next() // true, false, null or an enum value
+	case p.is(gqlPunct, "["):
+		p.next()
+		for p.err == nil && !p.is(gqlPunct, "]") {
+			p.value()
+		}
+		p.expect(gqlPunct, "]")
+	case p.is(gqlPunct, "{"):
+		p.next()
+		for p.err == nil && !p.is(gqlPunct, "}") {
+			p.name()
+			p.expect(gqlPunct, ":")
+			p.value()
+		}
+		p.expect(gqlPunct, "}")
+	default:
+		p.fail()
+	}
+}
