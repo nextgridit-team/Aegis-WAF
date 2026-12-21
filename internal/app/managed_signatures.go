@@ -47,6 +47,7 @@ type managedSignatureOptions struct {
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
+	XMLInspection           string               `json:"xml_inspection,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -84,6 +85,9 @@ type managedSignatureResult struct {
 	// Decoded names the request values whose Base64-decoded form matched
 	// (field, transformation chain, rule ids); never the decoded text.
 	Decoded []decodedField `json:"decoded,omitempty"`
+	// XML names the field and kind of an XML entity declaration, external
+	// DTD or XInclude (layer "xml", issue #160); never the declaration.
+	XML *xmlFinding `json:"xml,omitempty"`
 	// ProseWaived lists SQLi/XSS regex rules whose hits matched only plain
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
@@ -197,6 +201,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
 		return o, invalid("header inspection must be on or off")
+	}
+	if o.XMLInspection == "" {
+		o.XMLInspection = "on"
+	}
+	if o.XMLInspection != "on" && o.XMLInspection != "off" {
+		return o, invalid("XML inspection must be on or off")
 	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")

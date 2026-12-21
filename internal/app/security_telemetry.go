@@ -101,6 +101,11 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		// parameter.
 		attrs = append(attrs, slog.Any("headers", e.managed.HeaderFields))
 	}
+	if e.managed.XML != nil {
+		// Layer "xml": the field and kind of declaration found, so an
+		// operator can see which document and why.
+		attrs = append(attrs, slog.Any("xml", e.managed.XML))
+	}
 	if e.evidence != nil {
 		attrs = append(attrs, slog.String("evidence_id", e.evidence.id))
 	}

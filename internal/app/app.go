@@ -730,6 +730,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.Decoded) > 0 {
 			signals = append(signals, "decoded_signature")
 		}
+		if managedResult.XML != nil {
+			signals = append(signals, "xml_"+managedResult.XML.Kind)
+		}
 		if len(managedResult.ProseWaived) > 0 {
 			signals = append(signals, "prose_unconfirmed")
 		}
