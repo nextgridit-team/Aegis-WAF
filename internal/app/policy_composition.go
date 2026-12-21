@@ -299,6 +299,9 @@ func composeConnectionLimits(members []scopeMember) *connectionLimitSettings {
 // composed country list intersects across the members enforcing that
 // strategy (a member whose Geo is off contributes no countries), mirroring
 // CIDR allow lists so stacking can only tighten the country allow surface.
+// The deny side mirrors it: block-selected countries union only across the
+// members enforcing Geo, so a Geo-off member's stale list cannot start
+// blocking once another member raises the scope to Block.
 func composeNetworkAccess(members []scopeMember) networkAccessSettings {
 	lead := members[0].Spec.NetworkAccess
 	out := lead
@@ -338,7 +341,19 @@ func composeNetworkAccess(members []scopeMember) networkAccessSettings {
 			out.GeoStrategy = "allow_selected"
 			out.Countries = intersectStrings(allowSelected, func(s policySpec) []string { return s.NetworkAccess.Countries })
 		} else {
-			out.Countries = unionStrings(members, func(s policySpec) []string { return s.NetworkAccess.Countries })
+			// Deny-side mirror of the allow-side settle: a member whose Geo is
+			// off enforces no country list at all, so its stale block_selected
+			// residue is inert and must not enter the composed deny list. It
+			// would otherwise start blocking countries — the member's saved
+			// list, not its live intent — as soon as another member's Block
+			// mode raises the composed scope.
+			enforcing := []scopeMember{}
+			for _, member := range members {
+				if member.Spec.NetworkAccess.GeoMode != "off" {
+					enforcing = append(enforcing, member)
+				}
+			}
+			out.Countries = unionStrings(enforcing, func(s policySpec) []string { return s.NetworkAccess.Countries })
 		}
 		out.UnknownCountry = "allow"
 		for _, member := range members {
