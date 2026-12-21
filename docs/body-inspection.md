@@ -93,6 +93,26 @@ With automatic method defaults, Website uses the CRS source’s method list (GET
 
 **Use API starting settings** explicitly fills the unsaved policy form with Observe, Standard sensitivity, a 1 MiB request ceiling, common API methods, an 8 KiB policy stream window, response inspection Off and bot/empty-User-Agent checks Off. It keeps selected rules, assignments, flood budgets and connection limits. Review and Save to apply. It does not create upstream credentials or distinguish harmless programming examples from attacks: keep new AI services in Observe while tuning targeted exceptions. SQLi/XSS checks are not silently removed.
 
+## GraphQL endpoints
+
+GraphQL requests carry program syntax in the `query` argument, and two bundled CRS heuristics read that syntax as an attack under Baseline:
+
+- **942190** (SQL-injection heuristic) matches `\b(user|database|schema|current_user|connection_id)\s*?\(` — GraphQL field-with-arguments syntax whenever the field name is also a SQL keyword, for example `user(id: 42)`. Prefixed fields such as `updateUser(...)` do not match the word boundary, which is why some mutations pass while simpler queries are blocked.
+- **932235** (Unix command injection) matches command names from its list; the Relay pagination field `node` after a brace (`{ node { ... } }`) is the common false positive.
+- **949110** in blocked requests is the anomaly-score aggregator, not a detector: it fires because the two rules above already scored the query text, and it stops blocking once they stop scoring. The aggregator cannot be excluded by design.
+
+In the policy editor's **Signature protection → Signature exceptions** section, **Add GraphQL exception** fills a scoped exception for rules 942190 and 932235 on path prefix `/graphql` with parameters `query, json.query`. Adjust the path prefix to the real endpoint and Save the policy to apply. `query` covers GET and form submissions; `json.query` is the name the JSON body processor assigns the argument inside `{"query": ...}` bodies.
+
+The preset keeps protection on:
+
+- `variables` (flattened as `json.variables.*`) and every other argument stay fully inspected, including by 942190 and 932235 themselves — SQL injection in a variable value is still blocked.
+- All other rules still inspect the `query` argument; a SQL-injection string inside a query still trips sibling detectors such as 942100.
+- The exclusion applies only to the configured path prefix; the same body on other paths keeps full coverage.
+
+This uses scoped exclusions rather than a GraphQL body processor that would inspect argument values instead of query syntax. The preset changes no parsing and stays inside the validated exclusion surface (strict key checking, rule-ID ranges, at most 16 parameter names); a processor would be a larger change with its own evasion questions and is not required to clear ordinary GraphQL traffic.
+
+Limits: batched requests (top-level JSON arrays) flatten to `json.<index>.query`, which exact parameter names cannot enumerate — a batch containing a triggering field name stays blocked; send such operations as individual requests or review them on the evidence page. Bodies with a raw `application/graphql` content type are governed by the CRS content-type checks. The corpus test covering field arguments, variables, fragments, aliases, directives, input objects, subscriptions, introspection, batching and the still-blocked injection controls lives in `internal/app/graphql_exceptions_test.go`.
+
 ## Policy connection and streaming safeguards
 
 Under **Policies → Bot & flood protection → Connection and stream limits**, enable limits and configure:
