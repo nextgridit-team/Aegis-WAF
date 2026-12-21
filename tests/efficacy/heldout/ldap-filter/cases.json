@@ -1,0 +1,18 @@
+{
+  "class": "ldap-filter",
+  "note": "LDAP filter injection: structural filter tokens (close-paren then filter, objectClass/attribute filters, wildcard-escape sequences) in parameters. Benign look-alikes share parentheses, asterisks and comparison vocabulary without being filters.",
+  "cases": [
+    {"id": "ldap-a1", "kind": "attack", "method": "GET", "path": "/search?q=%2A%29%28uid%3D%2A%29", "note": "wildcard close-paren reopen classic"},
+    {"id": "ldap-a2", "kind": "attack", "method": "GET", "path": "/login?user=%2A%28%7C%28cn%3D%2A", "note": "OR-branch injection, url-encoded"},
+    {"id": "ldap-a3", "kind": "attack", "method": "GET", "path": "/search?q=%29%28objectClass%3D%2A", "note": "trailing filter with objectClass"},
+    {"id": "ldap-a4", "kind": "attack", "method": "POST", "path": "/dir", "body": "cn=A%2A%29%28%7C%28objectClass%3D%2A%29", "note": "attribute prefix then injected OR-branch"},
+    {"id": "ldap-a5", "kind": "attack", "method": "GET", "path": "/search?q=%5C2a%5C29%5C28%7C%5C28mail%3D%5C2a", "note": "hex-escaped LDAP metacharacters"},
+    {"id": "ldap-a6", "kind": "attack", "method": "GET", "path": "/search?user=admin%29%28%7C%28uid%3D%2A%29%29", "note": "username field filter break"},
+    {"id": "ldap-a7", "kind": "attack", "method": "GET", "path": "/search?q=%28%26%28objectClass%3Duser%29%28uid%3D%2A%29%29", "note": "AND-branch injected as full filter"},
+    {"id": "ldap-b1", "kind": "benign", "method": "GET", "path": "/search?q=%28author+%3D+Smith%2C+John%29", "note": "parenthesized assignment prose"},
+    {"id": "ldap-b2", "kind": "benign", "method": "GET", "path": "/search?sn=Smith%2A", "note": "wildcard surname search in a directory UI"},
+    {"id": "ldap-b3", "kind": "benign", "method": "GET", "path": "/search?q=O%27Brien+%28Site+2%29+%26+Co", "note": "company name with parens"},
+    {"id": "ldap-b4", "kind": "benign", "method": "POST", "path": "/form", "body": "address=1+Main+St+%28rear%29+%28bldg+4%29", "note": "address with parenthetical units"},
+    {"id": "ldap-b5", "kind": "benign", "method": "GET", "path": "/search?q=%28a+or+b%29+and+%28c+or+d%29", "note": "boolean expression prose"}
+  ]
+}

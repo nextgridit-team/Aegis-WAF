@@ -342,6 +342,50 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: legit corpus — {len(results)} requests: allowed {len(allowed)}, blocked {len(blocked_legit)}; "
               f"every allowed request reached the upstream", flush=True)
 
+        # Held-out replay: technique attacks plus benign look-alikes that were
+        # recorded before any detection change (tests/efficacy/heldout/README.md).
+        # Reported, never asserted — a measurement lane, not a gate.
+        heldout_results = []
+        heldout_summary = {}
+        ho_attacks, ho_benign = [], []
+        heldout_paths = sorted((ROOT / "tests" / "efficacy" / "heldout").glob("*/cases.json"))
+        for cases_path in heldout_paths:
+            heldout = json.loads(cases_path.read_text())
+            for case in heldout["cases"]:
+                headers = {"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-heldout/1.0",
+                           "X-Efficacy-Id": case["id"]}
+                body = case.get("body")
+                if body is not None:
+                    headers["Content-Type"] = (case.get("content_type")
+                                               or "application/x-www-form-urlencoded")
+                status, request_id = public_request(case["method"], case["path"],
+                                                    body=body.encode() if body is not None else None,
+                                                    headers=headers)
+                assert request_id, f"{case['id']}: response carried no X-Request-ID"
+                heldout_results.append({"class": heldout["class"], "id": case["id"], "kind": case["kind"],
+                                        "method": case["method"], "path": case["path"],
+                                        "note": case.get("note", ""), "status": status,
+                                        "blocked": status != 200, "aegis_request_id": request_id})
+        if heldout_results:
+            heldout_events = {event["request_id"]: event for event in docker_log_events("app")
+                              if "request_id" in event}
+            for result in heldout_results:
+                event = heldout_events.get(result["aegis_request_id"])
+                result["matched_rule_ids"] = (event or {}).get("rule_triggered") or []
+            heldout_summary = {}
+            for result in heldout_results:
+                bucket = heldout_summary.setdefault(result["class"], {
+                    "attacks": {"total": 0, "blocked": 0}, "benign": {"total": 0, "blocked": 0}})
+                kind = "attacks" if result["kind"] == "attack" else "benign"
+                bucket[kind]["total"] += 1
+                if result["blocked"]:
+                    bucket[kind]["blocked"] += 1
+            ho_attacks = [r for r in heldout_results if r["kind"] == "attack"]
+            ho_benign = [r for r in heldout_results if r["kind"] == "benign"]
+            print(f"PASS: held-out replay — {len(heldout_paths)} classes: attacks "
+                  f"{sum(r['blocked'] for r in ho_attacks)}/{len(ho_attacks)} blocked, benign look-alikes "
+                  f"{sum(r['blocked'] for r in ho_benign)}/{len(ho_benign)} blocked", flush=True)
+
         categories = {}
         for entry, result in zip(corpus["requests"], results):
             bucket = categories.setdefault(entry["category"], {"total": 0, "allowed": 0, "blocked": 0})
@@ -404,6 +448,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             },
             "determinism": {"corpus_sha256": corpus_sha, "gotestwaf_test_cases_fingerprint": gtw.get("fp"),
                             "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
+            "heldout": {"classes": heldout_summary if heldout_results else {}, "results": heldout_results},
         }
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -469,6 +514,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                       "payload signatures. `unattributed` = blocked with no rule recorded.", ""]
         else:
             lines += ["No false positives.", ""]
+        if heldout_results:
+            lines += [f"## Held-out sets ({len(heldout_paths)} classes, recorded before any detection change)", "",
+                      "Reported as a measurement; the harness never asserts on these results.", "",
+                      "| Class | Attacks blocked | Benign look-alikes blocked |", "| --- | ---: | ---: |"]
+            for name in sorted(heldout_summary):
+                bucket = heldout_summary[name]
+                lines.append(f"| {name} | {bucket['attacks']['blocked']}/{bucket['attacks']['total']} | "
+                             f"{bucket['benign']['blocked']}/{bucket['benign']['total']} |")
+            lines += ["", "A benign look-alike that blocks is a false positive introduced by the change under",
+                      "test; per-case detail (including matched rule ids) is in the JSON report.", ""]
         lines += ["## Notes", "",
                   "- The stack is fully local and synthetic: `example.com` resolves to the Aegis container",
                   "  inside an isolated Compose network; the upstream is a logging echo. No real hosts,",
@@ -480,6 +535,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: reports written to {out_dir.resolve()}/efficacy-report.json and efficacy-report.md", flush=True)
         print(f"RESULT: attack true-positive rate {tpr:.1%} ({blocked}/{total}); "
               f"legit false-positive rate {fpr:.1%} ({len(blocked_legit)}/{len(results)})", flush=True)
+        if heldout_results:
+            print(f"RESULT: held-out attacks {sum(r['blocked'] for r in ho_attacks)}/{len(ho_attacks)} blocked; "
+                  f"held-out benign look-alikes "
+                  f"{sum(r['blocked'] for r in ho_benign)}/{len(ho_benign)} blocked", flush=True)
 
     except BaseException:
         print(dc("logs", "--no-color", "--tail", "30", "app", check=False).stdout, file=sys.stderr)
