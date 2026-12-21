@@ -2,12 +2,83 @@ package app
 
 import (
 	"context"
+	"net/http"
+	"sort"
+	"strings"
+
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
-	"strings"
 )
 
 type endpointProfileKey struct{}
+
+// crsAllowedContentTypes mirrors the default tx.allowed_request_content_type
+// installed by CRS rule 901162. Setting the transaction variable before phase 1
+// makes the policy value authoritative, so the built-in families must be
+// carried over or form, JSON and XML bodies would start being rejected.
+var crsAllowedContentTypes = []string{
+	"application/x-www-form-urlencoded", "multipart/form-data", "text/xml",
+	"application/xml", "application/soap+xml", "application/json",
+}
+
+// apiProfileContentTypes are accepted without operator configuration on API
+// and streaming endpoints: log shipping (NDJSON), object storage PUTs and
+// browser CSP reports are standard API traffic (#118).
+var apiProfileContentTypes = []string{
+	"application/x-ndjson", "application/octet-stream", "application/csp-report",
+}
+
+// applyManagedContentTypes widens tx.allowed_request_content_type before the
+// phase 1 rules run, mirroring applyManagedMethods. Configured types extend
+// the built-in families (they never replace them) and replace the profile
+// defaults. It returns the allowed types outside the parsed families — those
+// request bodies are forwarded as raw bytes and are never decoded into
+// arguments, which keeps 920250/920270/921150 from firing on non-text bytes.
+func applyManagedContentTypes(tx types.Transaction, requestProfile string, configured []string) (map[string]bool, error) {
+	allowed := configured
+	if len(allowed) == 0 {
+		if requestProfile != "api" && requestProfile != "streaming" {
+			return nil, nil
+		}
+		allowed = apiProfileContentTypes
+	}
+	accessor, ok := tx.(interface {
+		Variables() plugintypes.TransactionVariables
+	})
+	if !ok {
+		return nil, invalid("signature transaction content types unavailable")
+	}
+	tokens := map[string]bool{}
+	for _, contentType := range crsAllowedContentTypes {
+		tokens[contentType] = true
+	}
+	raw := map[string]bool{}
+	for _, contentType := range allowed {
+		if tokens[contentType] || strings.HasSuffix(contentType, "+json") || strings.HasSuffix(contentType, "+xml") {
+			continue
+		}
+		tokens[contentType] = true
+		raw[contentType] = true
+	}
+	list := make([]string, 0, len(tokens))
+	for contentType := range tokens {
+		list = append(list, "|"+contentType+"|")
+	}
+	sort.Strings(list)
+	// @within is substring-based in 920420; |type| tokens keep the match exact.
+	accessor.Variables().TX().Set("allowed_request_content_type", []string{strings.Join(list, " ")})
+	return raw, nil
+}
+
+// requestContentType returns the lowercased media type of a request without
+// parameters, matching what CRS 920420 compares against the allowed list.
+func requestContentType(r *http.Request) string {
+	value := strings.ToLower(r.Header.Get("Content-Type"))
+	if i := strings.IndexAny(value, "; \t\r\n"); i >= 0 {
+		value = value[:i]
+	}
+	return value
+}
 
 func applyManagedMethods(tx types.Transaction, requestProfile string, configured []string, requestMethod string) error {
 	methods := configured

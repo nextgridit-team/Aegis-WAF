@@ -9,6 +9,8 @@
 
 Aegis is an open-source, self-hosted web application firewall and reverse proxy for the HTTP(S) applications you host, aimed at self-hosters and small teams rather than multi-tenant or CDN-scale deployments. It combines Coraza and OWASP Core Rule Set (CRS) signatures, automatic certificates and reusable protection policies behind one browser dashboard. The supported deployment is two containers — Aegis and PostgreSQL — inside your own Docker host.
 
+Project page: **https://www.nextgridit.com/products/aegis-waf/**. Bugs and feature requests: [Issues](https://github.com/nextgridit-team/Aegis-WAF/issues).
+
 ## Why Aegis exists
 
 Offensive tooling is getting faster and more automated, and protection that depends on slow manual log review falls behind. Aegis is a lightweight Go WAF and reverse proxy that added less than a millisecond to mean latency in the published small-request test below.
@@ -17,7 +19,7 @@ An optional management MCP endpoint lets your own agents read security telemetry
 
 ![Aegis feature overview: certificates, Coraza and OWASP CRS policies, traffic investigation and the two-container deployment](docs/graphics/aegis-overview.png)
 
-[Get started](#quickstart) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Performance](#performance-at-a-glance) · [Project site](https://www.nextgridit.com/aegis/WAF/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
+[Get started](#quickstart) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Performance](#performance-at-a-glance) · [Project site](https://www.nextgridit.com/products/aegis-waf/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
 
 <a id="deploy-with-docker-compose"></a>
 
@@ -177,7 +179,7 @@ Aegis is under active development. Body inspection is bounded and response inspe
 
 Maintained by [nextgridit-team](https://github.com/nextgridit-team), best effort. Use [GitHub Issues](https://github.com/nextgridit-team/Aegis-WAF/issues) for bugs and feature requests; include your image tag/digest, reproduction steps and sanitized logs. Omit passwords, tokens, private keys and captured request secrets.
 
-For deployment planning, network placement or policy tuning, NextGridIT offers that work as a consulting engagement — see the [Aegis WAF product page](https://www.nextgridit.com/aegis/WAF/) or [contact NextGridIT](https://www.nextgridit.com/contact/). The software itself stays free and MIT licensed: there is no paid tier, no support plan and no upsell.
+For deployment planning, network placement or policy tuning, NextGridIT offers that work as a consulting engagement — see the [Aegis WAF product page](https://www.nextgridit.com/products/aegis-waf/) or [contact NextGridIT](https://www.nextgridit.com/contact/). The software itself stays free and MIT licensed: there is no paid tier, no support plan and no upsell.
 
 Report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md) rather than in a public issue.
 
