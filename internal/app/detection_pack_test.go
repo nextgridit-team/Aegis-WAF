@@ -68,6 +68,15 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 	return &App{managedSlots: make(chan struct{}, 64)}, runtime
 }
 
+// nonPackClasses are held-out sets recorded for detection mechanisms the pack
+// does not own; see the skip in heldOutCases for why they are not walked here.
+var nonPackClasses = map[string]bool{
+	"base64":           true, // #154 decode inspection: {{b64:...}} templates
+	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
+	"custom-headers":   true, // #169 header inspection: payloads in headers
+	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
+}
+
 func heldOutCases(t *testing.T) map[string][]map[string]any {
 	t.Helper()
 	classes := map[string][]map[string]any{}
@@ -79,11 +88,14 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 		if !entry.IsDir() {
 			continue // README.md and scratch directories are not case sets.
 		}
-		if entry.Name() == "base64" {
-			// The base64 set belongs to the decode-inspection lane (#154):
-			// its {{b64:...}} templates are expanded by tests/efficacy.py
-			// and its attacks are detected by decoded-value inspection, not
-			// by the detection pack.
+		if nonPackClasses[entry.Name()] {
+			// Recorded for a detection mechanism the pack does not own: the
+			// cases carry {{...}} templates or header/DOCTYPE payloads that
+			// tests/efficacy.py expands, and their attacks are credited to
+			// that mechanism's own rules, never to a pack rule. Each class
+			// has its own Go coverage (decode, prose, header and XML
+			// inspection tests); feeding the raw shapes to
+			// httptest.NewRequest only panics on the templated paths.
 			continue
 		}
 		raw, e := os.ReadFile("../../tests/efficacy/heldout/" + entry.Name() + "/cases.json")
