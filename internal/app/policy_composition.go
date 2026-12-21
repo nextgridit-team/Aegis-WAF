@@ -447,6 +447,7 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
 		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
+		out.ApplicationPresets = append(out.ApplicationPresets, options.ApplicationPresets...)
 		out.Exclusions = append(out.Exclusions, options.Exclusions...)
 		out.ScopedExclusions = append(out.ScopedExclusions, options.ScopedExclusions...)
 		if options.StreamWindowBytes != 0 && (out.StreamWindowBytes == 0 || options.StreamWindowBytes < out.StreamWindowBytes) {

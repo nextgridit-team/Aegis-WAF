@@ -81,6 +81,7 @@ const path = require("node:path");
         response_body_limit_bytes: 50000,
         response_body_limit_action: "process_partial",
         excluded_rule_ids: [941100],
+        application_presets: ["wordpress"],
         scoped_exclusions: [
           { rule_ids: [942100], path_prefix: "//search" },
           {
@@ -184,6 +185,21 @@ const path = require("node:path");
           },
           configurations: [],
         };
+      if (p === "/api/application-presets")
+        json = [
+          {
+            id: "wordpress",
+            name: "WordPress",
+            description: "Block-editor saves and posts",
+            exclusions: [
+              {
+                rule_ids: [941180],
+                path_prefix: "/wp-json/wp/v2/",
+                parameters: ["json.content"],
+              },
+            ],
+          },
+        ];
       if (p === "/api/policies") json = policies;
       if (
         /\/api\/policies(?:\/1)?$/.test(p) &&
@@ -664,6 +680,37 @@ const path = require("node:path");
       .click();
     await form().waitFor({ state: "detached" });
     assert.deepEqual(saved.spec, savedAPI);
+    // Application presets: catalogue-driven checkboxes round-trip the selection.
+    await open();
+    await section("Signature protection");
+    const presetBox = form().locator(
+      '[name=application_preset][value="wordpress"]',
+    );
+    assert.equal(await presetBox.isChecked(), false);
+    assert.match(
+      await form().locator("[data-application-presets]").innerText(),
+      /WordPress/,
+    );
+    await presetBox.check();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.deepEqual(saved.spec.managed_signatures.application_presets, [
+      "wordpress",
+    ]);
+    await open();
+    await section("Signature protection");
+    assert.equal(await presetBox.isChecked(), true);
+    await presetBox.uncheck();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      Object.hasOwn(saved.spec.managed_signatures, "application_presets"),
+      false,
+    );
     assert.deepEqual(errors, []);
     console.log(
       "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults",
