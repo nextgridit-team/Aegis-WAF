@@ -27,6 +27,13 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — OData queries are no longer refused as database operators (#297)
+
+- **OData clients work by default.** CRS 942290 reads `$filter`, `$top` and `$count` as MongoDB operators, and other SQL rules match functions and lists inside a filter (942100, 942151, 942190), so business APIs that use OData were refused. The new `managed_signatures.odata_confirmation` option (`on`, default, or `off`) does not count the SQL injection rules on OData options in the query string, in the URLs of a JSON batch, and on the path segment `$count`, when a strict parser accepts every value.
+- **Attacks still block.** Text in string literals is inspected on its own. MongoDB operators, option names used inside other names or in a body, SQL, unknown functions and everything the parser does not accept count as before.
+- **Evidence.** The hits stay in the rule IDs, are listed in `odata_waived_rule_ids` and add the `odata_confirmed` signal.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that does not use OData can set `managed_signatures.odata_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies.
+
 ## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
 
 - **The frozen policy snapshot no longer dominates request investigation responses.** `GET /api/access-logs/{id}` and the MCP `get_request_details` tool omitted nothing from the recorded policy spec, so a single investigation response could be megabytes with ~97% of it the snapshot. The response now omits `policy_snapshot` by default — the `event` field still names the policy and its revision, and the matched custom rules keep their recorded definitions, so drafting an exception needs nothing more. Pass `?include_policy_snapshot=true` (REST) or `include_policy_snapshot:true` (MCP tool input) for the full snapshot; the dashboard passes the flag where it renders the recorded definition.
