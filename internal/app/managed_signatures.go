@@ -38,6 +38,7 @@ type managedSignatureOptions struct {
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
 	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
 	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
+	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
@@ -144,6 +145,9 @@ type managedSignatureResult struct {
 	// ImageWaived lists the attack rules whose weight was not counted because
 	// the argument is an image data URL (issue #296); they stay in RuleIDs.
 	ImageWaived []int `json:"image_waived_rule_ids,omitempty"`
+	// ODataWaived lists the SQL injection rules whose weight was not counted
+	// on OData query options (issue #297); they stay in RuleIDs.
+	ODataWaived []int `json:"odata_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -241,6 +245,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, e
 	}
 	if o.ImageConfirmation, e = normalizeImageConfirmation(o.ImageConfirmation); e != nil {
+		return o, e
+	}
+	if o.ODataConfirmation, e = normalizeODataConfirmation(o.ODataConfirmation); e != nil {
 		return o, e
 	}
 	if o.Paranoia == 0 {
@@ -632,12 +639,13 @@ func reportableRuleObserver(reportable map[int]bool) func(rule types.RuleMetadat
 }
 
 // compileDecodingWAFs builds the decode engine and the literal engine (GraphQL
-// strings and confirmed upload names) when a feature needs them; nil WAFs mean
+// and OData strings, confirmed upload names) when a feature needs them; nil WAFs mean
 // the features are off. It also reports whether GraphQL confirmation applies.
 func compileDecodingWAFs(decodeConfiguration coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, graphqlConfirm bool, e error) {
 	graphqlConfirm = options.GraphQLConfirmation == "on" && known[proseBlockingRule]
 	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm {
+	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
+	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm {
 		return nil, nil, false, nil
 	}
 	removed := exclusionRemovalDirective(options.Exclusions)

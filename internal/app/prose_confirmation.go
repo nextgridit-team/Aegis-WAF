@@ -133,8 +133,8 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 
 // waiverModes is the set of waiver families the operator enabled: prose
 // confirmation (#156), GraphQL confirmation (#166), inert-markup confirmation
-// (#231), upload-name confirmation (#252), image confirmation (#296) and
-// operator-declared rich-text fields (#192).
+// (#231), upload-name confirmation (#252), image confirmation (#296), OData
+// confirmation (#297) and operator-declared rich-text fields (#192).
 type waiverModes struct {
 	prose bool
 	// decoded: prose confirmation also accepts values that are prose once
@@ -149,6 +149,8 @@ type waiverModes struct {
 	markup   bool
 	uploads  bool
 	images   bool
+	// odata bounds the literals of OData confirmation; 0 is off.
+	odata int
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -162,6 +164,8 @@ type waiverOutcome struct {
 	markupWaived   []int
 	uploadNames    []string
 	imageWaived    []int
+	odataWaived    []int
+	odataStrings   []decodeCandidate
 	documents      map[string]*graphqlDocument
 }
 
@@ -208,6 +212,8 @@ type waiverContext struct {
 	uploads    uploadNames
 	image      waiverFamily
 	images     imageArguments
+	odata      odataArguments
+	odataRules waiverFamily
 }
 
 // proseClaims reports whether prose confirmation claims a match of the rule.
@@ -263,7 +269,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveImage(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) {
+			if !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -277,7 +283,9 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // returned for the literal pass), HTML-tag weight on inert markup when markup
 // confirmation is set (issue #231), 920120 weight on ordinary upload file
 // names (issue #252; returned for the detectors), the attack rules' weight on
-// image data URLs (issue #296), and the rich-text waiver set's weight on
+// image data URLs (issue #296), SQL weight on OData query options (issue #297;
+// their strings are returned for the detectors), and the rich-text waiver set's
+// weight on
 // the arguments the operator declared as rich-text fields (issue #192).
 // evaluated reports that CRS found the threshold reached (949110 matched);
 // block reports that it is still reached; the outcome lists the rule ids
@@ -313,6 +321,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		markup:     waiverFamily{seen: map[int]bool{}},
 		image:      waiverFamily{seen: map[int]bool{}},
 		images:     imageArguments{},
+		odata:      odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
+		odataRules: waiverFamily{seen: map[int]bool{}},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
@@ -324,6 +334,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	sort.Ints(ctx.richText.ids)
 	sort.Ints(ctx.markup.ids)
 	sort.Ints(ctx.image.ids)
+	sort.Ints(ctx.odataRules.ids)
 	return true, score-ctx.removed >= threshold, waiverOutcome{
 		waived:         ctx.prose.ids,
 		searchWaived:   ctx.search.ids,
@@ -332,6 +343,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		markupWaived:   ctx.markup.ids,
 		uploadNames:    ctx.uploads.confirmed,
 		imageWaived:    ctx.image.ids,
+		odataWaived:    ctx.odataRules.ids,
+		odataStrings:   ctx.odata.literals,
 		documents:      ctx.documents,
 	}
 }
