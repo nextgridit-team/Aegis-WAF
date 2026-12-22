@@ -339,3 +339,31 @@ INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
 -- must carry a higher manifest revision.
 CREATE TABLE IF NOT EXISTS detection_packs(feed_id integer PRIMARY KEY REFERENCES rule_feeds ON DELETE CASCADE,revision integer NOT NULL,digest text NOT NULL,files jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO schema_version VALUES(36) ON CONFLICT DO NOTHING;
+
+-- Version 38: API contract import and endpoint inventory (#237 stage 1).
+-- One imported OpenAPI document per application, versioned by import and
+-- audited; the endpoint inventory derived from the current document is
+-- replaced wholesale on each import. Parameters carry name, location and
+-- the document's required flag; content types list the request body's
+-- media types. Observed-traffic columns and undeclared discovery join in
+-- stage 2. Numbered 38 because open PR #275 already carries Version 37;
+-- the two must not collide when both land.
+CREATE TABLE IF NOT EXISTS api_contracts(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  document jsonb NOT NULL,
+  endpoints integer NOT NULL,
+  actor text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS api_contracts_site ON api_contracts(site_id);
+CREATE TABLE IF NOT EXISTS api_endpoints(
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  contract_id bigint NOT NULL REFERENCES api_contracts ON DELETE CASCADE,
+  method text NOT NULL,
+  path text NOT NULL,
+  parameters jsonb NOT NULL,
+  content_types text[] NOT NULL DEFAULT '{}',
+  PRIMARY KEY(site_id, method, path)
+);
+INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;

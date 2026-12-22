@@ -6,6 +6,7 @@ All endpoint paths below are relative to `/api` on the management listener. Stor
 - `POST /login` (`username`, `password`): returns username and CSRF token and sets the session cookie. `GET /me` returns the current CSRF token. `POST /logout` revokes the session.
 - `GET /status`: this replica's loaded version, database refresh health, propagation interval, and access log drop count.
 - `GET /sites`, `POST /sites`, `PUT /sites/{id}`, `DELETE /sites/{id}`: site management. Write fields: `name`, `hostnames`, `upstream`, nullable `certificate_id`, `redirect_https`, `preserve_host`, `enabled`. Send all fields on PUT. POST also accepts optional `initial_policy_id` for atomic default-policy assignment; PUT rejects that create-only field when nonzero.
+- `GET /sites/{id}/api-contract`: the application's current imported API contract — import id, endpoint count, actor and timestamp. `GET /sites/{id}/api-contract/endpoints`: the current contract's endpoint inventory (method, path template, parameters with name/location/required, request content types), ordered by path then method. `POST /sites/{id}/api-contract` (`document`): import an OpenAPI 3.0/3.1 document as JSON or YAML text; the parse is strict and bounded — no external reference fetching, no code execution, hard caps on paths, endpoints, parameters and content types — and a malformed document is rejected with 400 before anything is stored. Each import is versioned and audited (`api_contract.imported`) and replaces the endpoint inventory wholesale.
 - `GET /certificates`: metadata, validity, and assignments. `POST /certificates`, `PUT /certificates/{id}`: `name`, `chain_pem`, `private_key_pem`. PUT replaces an uploaded certificate only. `DELETE /certificates/{id}` requires no assignments or active jobs.
 - `GET /acme/directory?url=staging|production|<encoded HTTPS URL>`: discover CA terms.
 - `GET /acme/accounts`, `POST /acme/accounts`: registration fields `directory` (`staging`, `production`, or HTTPS URL), `email`, `accept_terms: true`.
@@ -324,6 +325,8 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/signature-sets/{id}/updates` | read |
 | `GET /api/signature-sets` | read |
 | `GET /api/sites` | read |
+| `GET /api/sites/{id}/api-contract` | read |
+| `GET /api/sites/{id}/api-contract/endpoints` | read |
 | `GET /api/status` | read |
 | `GET /api/traffic-events` | evidence |
 | `GET /api/traffic-settings` | read |
@@ -360,6 +363,7 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/saved-searches` | configuration |
 | `POST /api/signature-sets` | enforce |
 | `POST /api/sites` | configuration |
+| `POST /api/sites/{id}/api-contract` | configuration |
 | `POST /api/upstreams/test` | configuration |
 | `PUT /api/address-groups/{id}` | configuration |
 | `PUT /api/address-objects/{id}` | configuration |
