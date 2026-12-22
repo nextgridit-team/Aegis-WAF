@@ -12,12 +12,14 @@ import (
 // action red-first: the challenge fires at its threshold, the temporary
 // block at its, escalation doubles and resets, the long block is flat 24 h.
 
-func riskTestThresholds() [4]int { return [4]int{10, 25, 50, 100} }
+func riskTestLadder() riskLadderConfig {
+	return riskLadderConfig{thresholds: [4]int{10, 25, 50, 100}, blockMinutes: 10, escalationFactor: 2, halfLife: 30 * time.Minute}
+}
 
 func TestRiskTierChallenge(t *testing.T) {
 	t.Parallel()
 	state := riskBlockState{}
-	e := enforceRiskTier(25, state, riskTestThresholds(), 10, 2, time.Now(), 30*time.Minute)
+	e := enforceRiskTier(25, state, riskTestLadder(), time.Now())
 	if e.action != riskActChallenge || e.tier != "challenge" {
 		t.Fatalf("challenge tier: action=%d tier=%s", e.action, e.tier)
 	}
@@ -28,7 +30,7 @@ func TestRiskTierChallenge(t *testing.T) {
 
 func TestRiskTierLogBelowChallenge(t *testing.T) {
 	t.Parallel()
-	e := enforceRiskTier(10, riskBlockState{}, riskTestThresholds(), 10, 2, time.Now(), 30*time.Minute)
+	e := enforceRiskTier(10, riskBlockState{}, riskTestLadder(), time.Now())
 	if e.action != riskActLog || e.tier != "log" {
 		t.Fatalf("log tier: action=%d tier=%s", e.action, e.tier)
 	}
@@ -37,32 +39,32 @@ func TestRiskTierLogBelowChallenge(t *testing.T) {
 func TestRiskTierBlockEscalates(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	first := enforceRiskTier(50, riskBlockState{}, riskTestThresholds(), 10, 2, now, 30*time.Minute)
+	first := enforceRiskTier(50, riskBlockState{}, riskTestLadder(), now)
 	if first.action != riskActBlock || first.tier != "block" || first.remain != 10*time.Minute {
 		t.Fatalf("first block: action=%d tier=%s remain=%v", first.action, first.tier, first.remain)
 	}
 	// A standing block serves its remaining duration.
-	during := enforceRiskTier(20, first.state, riskTestThresholds(), 10, 2, now.Add(time.Minute), 30*time.Minute)
+	during := enforceRiskTier(20, first.state, riskTestLadder(), now.Add(time.Minute))
 	if during.action != riskActBlock || during.remain != 9*time.Minute {
 		t.Fatalf("standing block: action=%d remain=%v", during.action, during.remain)
 	}
 	// The score decayed below the threshold: the first below-threshold read
 	// starts the one-half-life clock, and the reset lands on a later read.
-	underAt := enforceRiskTier(5, first.state, riskTestThresholds(), 10, 2, now.Add(31*time.Minute), 30*time.Minute)
+	underAt := enforceRiskTier(5, first.state, riskTestLadder(), now.Add(31*time.Minute))
 	if underAt.action != riskActLog || underAt.state.escalation != 1 || underAt.state.underSince.IsZero() {
 		t.Fatalf("first under-threshold read: action=%d escalation=%d underSince set=%v", underAt.action, underAt.state.escalation, !underAt.state.underSince.IsZero())
 	}
-	afterDecay := enforceRiskTier(5, underAt.state, riskTestThresholds(), 10, 2, now.Add(62*time.Minute), 30*time.Minute)
+	afterDecay := enforceRiskTier(5, underAt.state, riskTestLadder(), now.Add(62*time.Minute))
 	if afterDecay.action != riskActLog || afterDecay.state.escalation != 0 {
 		t.Fatalf("after a half-life under: action=%d escalation=%d", afterDecay.action, afterDecay.state.escalation)
 	}
-	second := enforceRiskTier(50, afterDecay.state, riskTestThresholds(), 10, 2, now.Add(63*time.Minute), 30*time.Minute)
+	second := enforceRiskTier(50, afterDecay.state, riskTestLadder(), now.Add(63*time.Minute))
 	if second.remain != 10*time.Minute {
 		t.Fatalf("ladder must restart at the base duration after the reset, got %v", second.remain)
 	}
 	// Without the full half-life under the threshold, the ladder doubles.
-	shortDecay := enforceRiskTier(5, first.state, riskTestThresholds(), 10, 2, now.Add(10*time.Minute), 30*time.Minute)
-	doubled := enforceRiskTier(50, shortDecay.state, riskTestThresholds(), 10, 2, now.Add(11*time.Minute), 30*time.Minute)
+	shortDecay := enforceRiskTier(5, first.state, riskTestLadder(), now.Add(10*time.Minute))
+	doubled := enforceRiskTier(50, shortDecay.state, riskTestLadder(), now.Add(11*time.Minute))
 	if doubled.remain != 20*time.Minute {
 		t.Fatalf("escalated block must double, got %v", doubled.remain)
 	}
@@ -71,7 +73,7 @@ func TestRiskTierBlockEscalates(t *testing.T) {
 func TestRiskTierLongBlock(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	e := enforceRiskTier(100, riskBlockState{}, riskTestThresholds(), 10, 2, now, 30*time.Minute)
+	e := enforceRiskTier(100, riskBlockState{}, riskTestLadder(), now)
 	if e.action != riskActBlock || e.tier != "long_block" || !e.long || e.remain != 24*time.Hour {
 		t.Fatalf("long block: action=%d tier=%s long=%v remain=%v", e.action, e.tier, e.long, e.remain)
 	}
@@ -84,13 +86,13 @@ func TestRiskTierBoundaryTolerance(t *testing.T) {
 	t.Parallel()
 	// The boundary-crossing request is acted on despite burst decay: a score
 	// hair below the threshold still fires within the epsilon.
-	e := enforceRiskTier(49.9999, riskBlockState{}, riskTestThresholds(), 10, 2, time.Now(), 30*time.Minute)
+	e := enforceRiskTier(49.9999, riskBlockState{}, riskTestLadder(), time.Now())
 	if e.action != riskActBlock {
 		t.Fatalf("epsilon: action=%d", e.action)
 	}
 	// But the tolerance can never fire a tier early: a full point below
 	// (the smallest earned gap) does not.
-	e = enforceRiskTier(49, riskBlockState{}, riskTestThresholds(), 10, 2, time.Now(), 30*time.Minute)
+	e = enforceRiskTier(49, riskBlockState{}, riskTestLadder(), time.Now())
 	if e.action == riskActBlock {
 		t.Fatal("a full point below the threshold must not block")
 	}
@@ -117,7 +119,7 @@ func TestRiskSharedEnforceLadder(t *testing.T) {
 	}
 	t.Cleanup(shared.retire)
 	ctx := context.WithValue(context.Background(), rateStateKey{}, shared)
-	op := riskOperation{site: 1, ip: "198.51.100.9", halfLife: 30 * time.Minute, thresholds: riskTestThresholds(), weights: [riskSignalCount]int{2, 1, 1, 8, 1}, enforce: true, blockMinutes: 10, escalationFactor: 2, writes: []riskWrite{{key: "k1", kind: "ip", counts: [riskSignalCount]int{}}}}
+	op := riskOperation{site: 1, ip: "198.51.100.9", halfLife: 30 * time.Minute, thresholds: [4]int{10, 25, 50, 100}, weights: [riskSignalCount]int{2, 1, 1, 8, 1}, enforce: true, blockMinutes: 10, escalationFactor: 2, writes: []riskWrite{{key: "k1", kind: "ip", counts: [riskSignalCount]int{}}}}
 	// A burst of weight-2 managed hits: 25 hits score 50 — the block tier.
 	op.writes[0].counts[riskSignalManagedRuleHits] = 25
 	result, e := riskUpdate(ctx, &riskLimiter{}, op)

@@ -50,11 +50,22 @@ type riskEnforcement struct {
 	changed bool
 }
 
+// riskLadderConfig carries the tier thresholds and the block-duration
+// arithmetic the ladder evaluates against, from the policy's client_risk
+// settings.
+type riskLadderConfig struct {
+	thresholds       [4]int
+	blockMinutes     int
+	escalationFactor int
+	halfLife         time.Duration
+}
+
 // enforceRiskTier decides the action for one evaluated record. score is the
 // record's decayed score with this request's contributions already added;
 // state is the record's current block state; now is the evaluation time. The
 // returned enforcement carries the action and the state to persist.
-func enforceRiskTier(score float64, state riskBlockState, thresholds [4]int, blockMinutes int, escalationFactor int, now time.Time, halfLife time.Duration) riskEnforcement {
+func enforceRiskTier(score float64, state riskBlockState, cfg riskLadderConfig, now time.Time) riskEnforcement {
+	thresholds := cfg.thresholds
 	out := riskEnforcement{state: state}
 	long, block, challenge, log := float64(thresholds[3]), float64(thresholds[2]), float64(thresholds[1]), float64(thresholds[0])
 	// A standing block applies before any new tier evaluation: the ladder
@@ -80,9 +91,9 @@ func enforceRiskTier(score float64, state riskBlockState, thresholds [4]int, blo
 		// the score has stayed under the block threshold for one half-life.
 		out.state.underSince = time.Time{}
 		out.state.escalation++
-		duration := time.Duration(blockMinutes) * time.Minute
+		duration := time.Duration(cfg.blockMinutes) * time.Minute
 		for i := 1; i < out.state.escalation; i++ {
-			duration *= time.Duration(escalationFactor)
+			duration *= time.Duration(cfg.escalationFactor)
 		}
 		out.state.blockedUntil = now.Add(duration)
 		out.action, out.tier, out.remain = riskActBlock, "block", duration
@@ -91,14 +102,7 @@ func enforceRiskTier(score float64, state riskBlockState, thresholds [4]int, blo
 	}
 	// Below the block threshold: track how long the score has stayed under
 	// it, and reset the ladder after one half-life of staying there.
-	if state.underSince.IsZero() {
-		out.state.underSince = now
-		out.changed = true
-	} else if now.Sub(state.underSince) >= halfLife && state.escalation > 0 {
-		out.state.escalation = 0
-		out.state.underSince = time.Time{}
-		out.changed = true
-	}
+	out.state, out.changed = riskUnderBlockThreshold(state, now, cfg.halfLife, out.changed)
 	if score >= challenge-riskEpsilon {
 		out.action, out.tier = riskActChallenge, "challenge"
 		return out
@@ -107,6 +111,23 @@ func enforceRiskTier(score float64, state riskBlockState, thresholds [4]int, blo
 		out.tier = "log"
 	}
 	return out
+}
+
+// riskUnderBlockThreshold tracks how long the score has stayed under the
+// block threshold: the first below-threshold read starts the clock, and the
+// escalation resets once a full half-life has passed under it (the ladder
+// restarts at the base duration on the next block).
+func riskUnderBlockThreshold(state riskBlockState, now time.Time, halfLife time.Duration, changed bool) (riskBlockState, bool) {
+	if state.underSince.IsZero() {
+		state.underSince = now
+		return state, true
+	}
+	if now.Sub(state.underSince) >= halfLife && state.escalation > 0 {
+		state.escalation = 0
+		state.underSince = time.Time{}
+		return state, true
+	}
+	return state, changed
 }
 
 // enforceClientRisk applies the request's request-time contributions to the
@@ -118,7 +139,23 @@ func enforceRiskTier(score float64, state riskBlockState, thresholds [4]int, blo
 // precedent). The response-time contribution (upstream 4xx) is applied by the
 // deferred update after forwarding and lands on the next request's
 // evaluation.
-func (a *App) enforceClientRisk(r *http.Request, q clientRiskRequest) (enforcement riskEnforcement, unavailable bool, out []string) {
+func (a *App) enforceClientRisk(r *http.Request, q clientRiskRequest) (riskEnforcement, bool, []string) {
+	op := a.riskEnforceOperation(q)
+	if len(op.writes) == 0 {
+		return riskEnforcement{}, false, nil
+	}
+	result, e := riskUpdate(context.WithoutCancel(r.Context()), &a.riskScores, op)
+	if e != nil {
+		return riskEnforcement{}, true, []string{"risk_state_unavailable"}
+	}
+	return result.enforcement, false, riskOutcomeSignals(result, q.cfg)
+}
+
+// riskEnforceOperation builds the enforcement update for one request's
+// identity records: the fingerprint record first when the request carried
+// one, the coarse IP record when the trusted-proxy configuration resolved
+// the request's identity.
+func (a *App) riskEnforceOperation(q clientRiskRequest) riskOperation {
 	op := riskOperation{site: q.site, ip: q.clientIP.String(), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array(), enforce: true, blockMinutes: q.cfg.BlockMinutes, escalationFactor: q.cfg.EscalationFactor}
 	if q.fingerprint != "" {
 		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "fingerprint", q.fingerprint), kind: "fingerprint", counts: q.counts})
@@ -126,33 +163,31 @@ func (a *App) enforceClientRisk(r *http.Request, q clientRiskRequest) (enforceme
 	if q.reliable {
 		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", q.clientIP.String()), kind: "ip", counts: q.counts})
 	}
-	if len(op.writes) == 0 {
-		return
-	}
-	result, e := riskUpdate(context.WithoutCancel(r.Context()), &a.riskScores, op)
-	if e != nil {
-		return enforcement, true, []string{"risk_state_unavailable"}
-	}
+	return op
+}
+
+// riskOutcomeSignals renders the access-row signals for one evaluated
+// update: capacity and log-tier signals for every mode, and the tier
+// action's signal when the ladder acted.
+func riskOutcomeSignals(result riskUpdateResult, cfg *clientRiskSettings) []string {
+	var out []string
 	if result.overflow {
 		out = append(out, "risk_capacity_exceeded")
 	}
-	if result.scored[0] && result.scores[0] >= float64(q.cfg.Thresholds.Log)-riskEpsilon {
+	if result.scored[0] && result.scores[0] >= float64(cfg.Thresholds.Log)-riskEpsilon {
 		out = append(out, "risk_elevated")
 	}
-	if !result.enforced {
-		return
-	}
-	enforcement = result.enforcement
-	switch enforcement.action {
+	switch result.enforcement.action {
+	case riskActLog:
 	case riskActChallenge:
 		out = append(out, "risk_challenge")
 	case riskActBlock:
 		out = append(out, "risk_block")
-		if enforcement.long {
+		if result.enforcement.long {
 			out = append(out, "risk_long_block")
 		}
 	}
-	return
+	return out
 }
 
 // clientRiskRequestCounts is the request-time contribution subset: this

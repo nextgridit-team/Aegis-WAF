@@ -18,27 +18,31 @@ import (
 // 10 crosses the log tier, 25 the challenge tier, 50 the block tier, each
 // acted on by the request that crosses it.
 
-func riskEnforceSite(t *testing.T, api testAPI, up *httptest.Server, host string, mode string, bot bool, certID int64) int64 {
-	return riskEnforceSiteAt(t, api, up, host, mode, bot, certID, clientRiskThresholds{Log: 10, Challenge: 25, Block: 50, LongBlock: 100})
+// riskEnforceSiteSpec carries what one enforcement test site varies; the
+// default boundaries are pinned by TestClientRiskEnforceBlocksAtThreshold,
+// and the TLS-backed tests run against lowered thresholds to keep the
+// parallel suite's load bounded (weight-1 scanner probes: probe n scores n).
+type riskEnforceSiteSpec struct {
+	host       string
+	mode       string
+	challenge  bool
+	certID     int64
+	thresholds clientRiskThresholds
 }
 
-// riskEnforceSiteAt is the same site with caller-chosen thresholds: the
-// default boundaries are pinned by TestClientRiskEnforceBlocksAtThreshold;
-// the TLS-backed tests run against lowered thresholds to keep the parallel
-// suite's load bounded (weight-1 scanner probes: probe n scores n).
-func riskEnforceSiteAt(t *testing.T, api testAPI, up *httptest.Server, host string, mode string, bot bool, certID int64, thresholds clientRiskThresholds) int64 {
+func riskEnforceSite(t *testing.T, api testAPI, up *httptest.Server, spec riskEnforceSiteSpec) {
 	t.Helper()
 	p := defaultProtection()
-	p.ClientRisk = &clientRiskSettings{Mode: mode, HalfLifeS: 86400, Thresholds: &thresholds}
-	if bot {
+	p.ClientRisk = &clientRiskSettings{Mode: spec.mode, HalfLifeS: 86400, Thresholds: &spec.thresholds}
+	if spec.challenge {
 		p.BotChallenge = botChallengeSettings{Enabled: true, Threshold: 100, ClearanceMinutes: 30, RequestsPerSecond: 10, Burst: 20}
 		p.BotMode = "block"
 	}
-	body := map[string]any{"name": "Risk enforce " + host, "hostnames": []string{host}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}
-	if certID > 0 {
-		body["certificate_id"] = certID
+	body := map[string]any{"name": "Risk enforce " + spec.host, "hostnames": []string{spec.host}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}
+	if spec.certID > 0 {
+		body["certificate_id"] = spec.certID
 	}
-	return mustID(t, api.call("POST", "/api/sites", body, 200))
+	mustID(t, api.call("POST", "/api/sites", body, 200))
 }
 
 func TestClientRiskEnforceBlocksAtThreshold(t *testing.T) {
@@ -51,7 +55,7 @@ func TestClientRiskEnforceBlocksAtThreshold(t *testing.T) {
 		}
 	}))
 	t.Cleanup(up.Close)
-	riskEnforceSite(t, api, up, "enforce.test", "enforce", false, 0)
+	riskEnforceSite(t, api, up, riskEnforceSiteSpec{host: "enforce.test", mode: "enforce", thresholds: clientRiskThresholds{Log: 10, Challenge: 25, Block: 50, LongBlock: 100}})
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -143,7 +147,7 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 	now := time.Now()
 	chain, key := testCertificate(t, []string{"enforce-ch.test"}, 301, now.Add(-time.Hour), now.Add(24*time.Hour))
 	certID := mustID(t, api.call("POST", "/api/certificates", map[string]string{"name": "Enforce TLS", "chain_pem": chain, "private_key_pem": key}, 200))
-	riskEnforceSiteAt(t, api, up, "enforce-ch.test", "enforce", true, certID, clientRiskThresholds{Log: 2, Challenge: 3, Block: 8, LongBlock: 100})
+	riskEnforceSite(t, api, up, riskEnforceSiteSpec{host: "enforce-ch.test", mode: "enforce", challenge: true, certID: certID, thresholds: clientRiskThresholds{Log: 2, Challenge: 3, Block: 8, LongBlock: 100}})
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -151,7 +155,9 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 	t.Cleanup(server.Close)
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "enforce-ch.test"}}, Timeout: 60 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	t.Cleanup(client.CloseIdleConnections)
-	get := func(path string) *http.Response {
+	// get closes the response inside the helper and reports the status with
+	// whether the challenge set its pending cookie.
+	get := func(path string) (int, bool) {
 		t.Helper()
 		r, e := http.NewRequestWithContext(context.Background(), "GET", base+path, nil)
 		if e != nil {
@@ -163,25 +169,26 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		challenged := res.Header.Get("Set-Cookie") != ""
 		if e := res.Body.Close(); e != nil {
 			t.Fatal(e)
 		}
-		return res
+		return res.StatusCode, challenged
 	}
 	for i := 0; i < 2; i++ {
-		res := get("/.env")
-		if res.StatusCode != 200 {
-			t.Fatalf("probe %d must forward below the challenge tier, got %d", i+1, res.StatusCode)
+		status, _ := get("/.env")
+		if status != 200 {
+			t.Fatalf("probe %d must forward below the challenge tier, got %d", i+1, status)
 		}
 	}
 	// The third probe crosses the challenge tier and routes through the
 	// bot-challenge flow: the same interstitial (a pending cookie is set),
 	// never a block.
-	res := get("/.env")
-	if res.StatusCode != 403 {
-		t.Fatalf("challenge tier must serve the challenge, got %d", res.StatusCode)
+	status, challenged := get("/.env")
+	if status != 403 {
+		t.Fatalf("challenge tier must serve the challenge, got %d", status)
 	}
-	if res.Header.Get("Set-Cookie") == "" {
+	if !challenged {
 		t.Fatal("the challenge must set its pending cookie (the standard bot flow)")
 	}
 	// The challenge tier never blocks outright: sustained scanning stays at
@@ -191,14 +198,14 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 	// challenge (403), never a plain block.
 	blocked := false
 	for i := 0; i < 20 && !blocked; i++ {
-		res = get("/.env")
-		switch res.StatusCode {
+		status, _ = get("/.env")
+		switch status {
 		case 403:
 			continue
 		case 429:
 			blocked = true
 		default:
-			t.Fatalf("probe %d: the challenge tier must keep serving the challenge, got %d", 26+i, res.StatusCode)
+			t.Fatalf("probe %d: the challenge tier must keep serving the challenge, got %d", 26+i, status)
 		}
 	}
 	if !blocked {
@@ -210,9 +217,9 @@ func TestClientRiskEnforceFailClosed503(t *testing.T) {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	api := clientRiskAdmin(t, a)
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	up := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	t.Cleanup(up.Close)
-	riskEnforceSite(t, api, up, "enforce-dead.test", "enforce", false, 0)
+	riskEnforceSite(t, api, up, riskEnforceSiteSpec{host: "enforce-dead.test", mode: "enforce", thresholds: clientRiskThresholds{Log: 10, Challenge: 25, Block: 50, LongBlock: 100}})
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
