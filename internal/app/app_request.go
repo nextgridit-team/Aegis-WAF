@@ -404,6 +404,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		if len(managedResult.ImageWaived) > 0 {
 			signals = append(signals, "image_confirmed")
 		}
+		if len(managedResult.DomainWaived) > 0 {
+			signals = append(signals, "domain_confirmed")
+		}
 		if len(managedResult.ODataWaived) > 0 {
 			signals = append(signals, "odata_confirmed")
 		}
@@ -444,6 +447,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		peer := clientIP.String()
 		event := accessEvent{host: hostField(r.Host), siteName: rt.site.Name, localGeo: s.localGeo, responseSource: rec.responseSource, regions: a.regions.Load(), network: network, at: time.Now(), site: rt.site.ID, method: r.Method, status: rec.status, duration: time.Since(start).Milliseconds(), upstreamUS: upstreamUS, peer: peer, pathClass: a.pathClasses.classify(rt.site.ID, path), results: results, geo: s.geo, clientIP: clientIP, blocked: network.Blocked || blocked || protectionBlocked || managedBlocked || botBlocked || methodBlocked, bot: botDecision, signals: signals, exemptions: exemptions, policyID: policyID, policyRevision: policyRevision, policyName: policyName, managed: managedResult, requestID: requestID, fingerprint: fingerprint}
 		a.prom.observeEvent(event)
+		a.assignAccessSequence(&event)
 		if capture := s.capture[rt.site.ID]; capture != nil {
 			event.securityDisabled = capture.Settings.SecurityEventsDisabled
 			event.securitySamples = capture.Settings.SecuritySamples
@@ -454,7 +458,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		}
 		if len(a.access) >= cap(a.access) {
 			evidence.discard()
-			a.dropped.Add(1)
+			a.loss.recordQueueFull(1)
 			a.stdoutDropped.Add(1)
 			return
 		}
@@ -466,7 +470,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		case a.access <- event:
 		default:
 			evidence.release()
-			a.dropped.Add(1)
+			a.loss.recordQueueFull(1)
 			a.stdoutDropped.Add(1)
 		}
 	}()
