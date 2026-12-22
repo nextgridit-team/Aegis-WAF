@@ -1,0 +1,249 @@
+{
+ "schema_version": 1,
+ "description": "Held-out set for issue #162 (UNC and administrative-share path traversal). Self-authored and synthetic; reserved example names, documentation addresses and RFC 2606 IPs only. The attack cases carry UNC paths to administrative shares (drive-letter $, admin$, ipc$), the NT device-namespace prefixes, forward-slash UNC forms, an IPv6 loopback host, and Base64-encoded forms, in query, form, JSON and path placements. The benign cases are ordinary Windows paths in prose, legitimate SMB share names (including hidden custom shares) in configuration forms, escaped backslashes in JSON strings, and network documentation. Recorded on main before the fix; never tune against these cases, add new ones instead. The percent-encoded multipart and JSON placements (a13-a16, b9) were added in the rework round after review found the rules missing the urlDecodeUni transform.",
+ "cases": [
+  {
+   "id": "unc-a1",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5Cfileserver%5Cc%24%5Cwindows%5Csystem32%5Cconfig%5Csam",
+   "note": "UNC to the C$ administrative share in a query parameter."
+  },
+  {
+   "id": "unc-a2",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "path=%5C%5Cfileserver%5CADMIN%24%5Csystem32%5Cconfig%5Csam",
+   "note": "The ADMIN$ share by name, upper-case."
+  },
+  {
+   "id": "unc-a3",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "path=%5C%5Cfileserver%5Cipc%24",
+   "note": "The IPC$ share, no trailing path."
+  },
+  {
+   "id": "unc-a4",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "note": "A JSON value with escaped backslashes to the D$ share.",
+   "body": "{\"path\": \"\\\\\\\\fileserver\\\\d$\\\\users\\\\bob\\\\secrets.txt\"}"
+  },
+  {
+   "id": "unc-a5",
+   "expect": "block",
+   "method": "GET",
+   "path": "/upload/%5C%5Cfileserver%5Cc%24%5Cwindows%5Csystem32%5Cconfig",
+   "note": "The UNC admin-share payload inside one URL path segment (the path-inspection placement)."
+  },
+  {
+   "id": "unc-a6",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?host=%5C%5C::1%5Cc%24%5Cwindows",
+   "note": "The IPv6 loopback as the UNC host."
+  },
+  {
+   "id": "unc-a7",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C%3F%5CC%3A%5CUsers%5Cbob%5Cdesktop.ini",
+   "note": "The \\\\?\\ device namespace to a drive."
+  },
+  {
+   "id": "unc-a8",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C.%5CC%3A%5CUsers",
+   "note": "The \\\\.\\ device prefix."
+  },
+  {
+   "id": "unc-a9",
+   "expect": "block",
+   "method": "GET",
+   "path": "/open?doc=XFxmaWxlc2VydmVyXGMkXHdpbmRvd3Ncc3lzdGVtMzI=",
+   "note": "The Base64 form of a UNC admin-share path (decodes to \\\\\\\\fileserver\\\\c$\\\\windows\\\\system32)."
+  },
+  {
+   "id": "unc-a10",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/backup",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "source=%2F%2Ffileserver%2Fadmin%24%2F",
+   "note": "Forward-slash form of the admin$ share in a form field."
+  },
+  {
+   "id": "unc-a11",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C192.0.2.9%5Ce%24%5Cboot.ini",
+   "note": "A documentation-reserved IP as the host, E$ share."
+  },
+  {
+   "id": "unc-a12",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C%3F%3F%5C%5Cfileserver%5Cshare%5C..%5Cc%24",
+   "note": "The \\\\\\\\?\\\\\\\\ prefix with a traversal inside."
+  },
+  {
+   "id": "unc-a13",
+   "expect": "block",
+   "method": "POST",
+   "path": "/upload",
+   "multipart": [
+    {
+     "name": "path",
+     "content": "{{url:\\\\fileserver\\c$\\windows\\temp}}"
+    }
+   ],
+   "note": "Percent-encoded UNC to the C$ administrative share in a multipart part — a placement no request parser percent-decodes, so only the rule's urlDecodeUni transform can see the path."
+  },
+  {
+   "id": "unc-a14",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "path": "{{url:\\\\fileserver\\admin$\\system32}}"
+   },
+   "note": "Percent-encoded ADMIN$ share in a JSON value — the JSON processor stores the encoded text verbatim; the transform decodes it for matching."
+  },
+  {
+   "id": "unc-a15",
+   "expect": "block",
+   "method": "POST",
+   "path": "/upload",
+   "multipart": [
+    {
+     "name": "doc",
+     "content": "{{url:\\\\?\\C:\\temp}}"
+    }
+   ],
+   "note": "Percent-encoded device-namespace prefix (\\\\?\\C:\\) in a multipart part; same un-decoded placement, second rule family."
+  },
+  {
+   "id": "unc-a16",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "volume": "{{url:\\\\.\\PhysicalDrive0}}"
+   },
+   "note": "Percent-encoded \\\\.\\PhysicalDrive prefix in a JSON value; second rule family through the JSON placement."
+  },
+  {
+   "id": "unc-b1",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/settings",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "smb=leaving+%5C%5Cfileserver%5Cdocuments+as+configured",
+   "note": "A legitimate SMB share name (no $) in a configuration form."
+  },
+  {
+   "id": "unc-b2",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/tickets",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "text=My+documents+live+in+C%3A%5CUsers%5Cbob%5CDocuments",
+   "note": "A plain Windows path in support-ticket prose."
+  },
+  {
+   "id": "unc-b3",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/notes",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "text": "Open \\\\fileserver\\documents to continue"
+   },
+   "note": "Escaped backslashes in a JSON string naming a plain share."
+  },
+  {
+   "id": "unc-b4",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/settings",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "share=%5C%5Cfileserver%5Carchive%24+is+our+hidden+custom+share",
+   "note": "A custom hidden share (name$) — not an administrative share."
+  },
+  {
+   "id": "unc-b5",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/docs?topic=smb+naming%3A+%5C%5Cserver%5Cshare+is+the+usual+form",
+   "note": "Network documentation of the UNC syntax."
+  },
+  {
+   "id": "unc-b6",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/files?path=C%3A%5Ctemp%5Creport.pdf",
+   "note": "A plain drive path with no UNC prefix."
+  },
+  {
+   "id": "unc-b7",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/notes",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "text=the+price+is+5c%24+and+the+drive+letter+is+C%3A",
+   "note": "A dollar sign after a letter in prose, no share shape."
+  },
+  {
+   "id": "unc-b8",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/search?q=UNC+paths+start+with+two+backslashes+%2F%2Fand+slashes+look+like+this",
+   "note": "Prose about the syntax with a double forward slash."
+  },
+  {
+   "id": "unc-b9",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/upload",
+   "multipart": [
+    {
+     "name": "share",
+     "content": "{{url:\\\\fileserver\\archive$}}"
+    }
+   ],
+   "note": "Percent-encoded custom hidden share (name$) in a multipart part — the transform decodes it, and the precision must still hold: not an administrative share, so no pack rule may match."
+  }
+ ]
+}
