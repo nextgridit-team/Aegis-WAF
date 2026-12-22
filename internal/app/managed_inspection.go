@@ -197,6 +197,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			}
 			inspected = prefix[:runtime.Options.BodyLimit]
 		}
+		inspected = selectPlainTextProcessor(transaction, r, inspected, runtime.Options.BodyLimit)
 		if rawContentTypes[requestContentType(r)] {
 			// Allowed types outside the parsed families are forwarded as raw
 			// bytes: the engine never decodes them into arguments, so the
@@ -212,8 +213,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 				return result, true, code
 			}
 		}
+	} else {
+		selectPlainTextProcessor(transaction, r, nil, runtime.Options.BodyLimit)
 	}
-	selectPlainTextProcessor(transaction, r, inspected)
 	interruption, e := transaction.ProcessRequestBody()
 	if e != nil {
 		if result.Inspection != "partial" {
@@ -230,24 +232,27 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	// first; the decode pass keeps CRS's own threshold rule unchanged.
 	if runtime.AegisThreshold {
 		evaluated, block, outcome := proseDecision(transaction, runtime.Options.Threshold, waiverModes{
-			prose:        runtime.ProseConfirm,
-			decoded:      runtime.ProseDecoded,
-			structured:   runtime.Options.structuredText(),
-			graphql:      runtime.GraphQLConfirm,
-			body:         inspected,
-			richText:     richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
-			markup:       runtime.Options.MarkupConfirmation == "on",
-			uploads:      runtime.Options.UploadNames == "on",
-			images:       runtime.Options.ImageConfirmation == "on",
-			placeholders: runtime.Options.PlaceholderConfirmation == "on",
+			prose:      runtime.ProseConfirm,
+			decoded:    runtime.ProseDecoded,
+			structured: runtime.Options.structuredText(),
+			graphql:    runtime.GraphQLConfirm,
+			body:       inspected,
+			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
+			markup:     runtime.Options.MarkupConfirmation == "on",
+			uploads:    runtime.Options.UploadNames == "on",
+			images:     runtime.Options.ImageConfirmation == "on",
+			templates:  runtime.Options.TemplateConfirmation == "on",
+			odata:      runtime.Options.odataLiteralLimit(),
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
+		result.PlaceholderWaived = outcome.quotedWaived
 		result.GraphQLWaived = outcome.graphqlWaived
 		result.RichTextWaived = outcome.richTextWaived
 		result.MarkupWaived = outcome.markupWaived
 		result.ImageWaived = outcome.imageWaived
-		result.PlaceholderWaived = outcome.placeholderWaived
+		result.TemplateWaived = outcome.templateWaived
+		result.ODataWaived = outcome.odataWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
@@ -257,6 +262,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, uploadInspection(outcome.uploadNames), r, ip, reliable, &result); reject {
 				return result, true, code
 			}
+		}
+		if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, outcome.odataStrings, r, ip, reliable, &result); reject {
+			return result, true, code
 		}
 		if len(outcome.graphqlWaived) > 0 {
 			// The grammar weight was not counted, so the data the documents

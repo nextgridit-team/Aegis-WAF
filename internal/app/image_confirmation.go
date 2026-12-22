@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"strings"
 
-	"github.com/corazawaf/coraza/v3/collection"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 )
@@ -61,18 +60,10 @@ type imageArguments map[string]bool
 // confirmed reports whether every value of the matched argument is an image.
 // Headers and path segments that Aegis inspects as arguments never are.
 func (m imageArguments) confirmed(state plugintypes.TransactionState, data types.MatchData) bool {
-	name, key := data.Variable().Name(), data.Key()
-	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
-		return false
-	}
-	if strings.HasPrefix(key, headerArgumentPrefix) || strings.HasPrefix(key, pathArgumentPrefix) {
-		return false
-	}
-	id := name + ":" + key
+	id := data.Variable().Name() + ":" + data.Key()
 	verdict, known := m[id]
 	if !known {
-		keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
-		verdict = ok && allImages(keyed.Get(key))
+		verdict = allImages(argumentValues(state, data))
 		m[id] = verdict
 	}
 	return verdict

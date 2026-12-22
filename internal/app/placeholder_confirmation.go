@@ -1,272 +1,207 @@
 package app
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/corazawaf/coraza/v3/collection"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 )
 
-// Placeholder confirmation (issue #305). Notification templates, translation
-// tools and mail-merge fields send text like "Hi ${name}" or "took
-// ${duration.seconds} s". CRS reads the ${...} as a UNIX shell expression
-// (932130) and as a PHP variable (933135), so every such template was refused.
+// Placeholder confirmation (issue #308), part of prose confirmation. CRS 942550
+// looks for JSON and array constants in SQL: a quote, a bracketed group, a
+// quote. Message templates and translations hold the same shape when a
+// placeholder is quoted: href="{{url}}" or "{name}".
 //
-// With the option on, the weight of those two rules is not counted when every
-// ${...} in every value of the argument holds one plain or dotted name of
-// bounded length, no name is one a shell or runtime gives a meaning to, and
-// the text around the placeholders is inert document text. Operators
-// (${x:-y}), calls, nested interpolation and lookups (${jndi:...}) fail the
-// name check; a placeholder hiding part of a command (cat${x}/etc/passwd)
-// fails the text check, and their weight counts as before. The value is at
-// most 4 KiB and the scan is one pass, so the check stays bounded.
+// PostgreSQL reads '{name}' as an array, so the shape alone proves nothing. The
+// rule's weight on an argument is not counted when everything the rule matches
+// there is a quoted placeholder that is the whole value of an HTML attribute, or
+// stands in text without operators and not inside parentheses. An array
+// constant without an operator or a function does no more than any other
+// string, which the other rules judge.
 
-// placeholderMaxBytes bounds the value the waiver reads.
-const placeholderMaxBytes = 4096
+// jsonSQLRule is CRS's rule for JSON-based SQL injection.
+const jsonSQLRule = 942550
 
-// placeholderNameMax bounds one placeholder's name.
-const placeholderNameMax = 64
+// placeholderMaxBytes bounds the values considered; longer ones always count.
+const placeholderMaxBytes = 64 << 10
 
-// placeholderRules are the two the waiver owns: the UNIX shell expression
-// (932130) and the PHP variable (933135) rules.
-var placeholderRules = map[int]bool{932130: true, 933135: true}
+// jsonSQLPattern is the expression of rule 942550. A test compares it with the
+// rule set in use.
+const jsonSQLPattern = "(?i)[\"'`][\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|(?:[\\-@]>?|<@|@[\\?@]|\\?(?:(?:)|&|\\|#>)|#(?:>>|-)|->>|[<>])[\"'`](?:[\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|\\$[\\.\\[])|\\bjson_extract\\b[^\\(]*\\([^\\)]*\\)"
 
-// placeholderNameOK reports whether a placeholder holds one plain or
-// dotted name: segments of a letter followed by letters, digits and
-// underscores, joined by single dots. It replaces a regular expression so
-// the whole check stays a single bounded pass (see BenchmarkPlaceholderScan).
-func placeholderNameOK(name string) bool {
-	if name == "" {
-		return false
+const (
+	placeholderName = `[$@]?[\p{L}\p{N}_][\p{L}\p{N}_.\-]*`
+	// placeholderForm is {name}, {{name}} or {{{name}}}, with up to four
+	// filters without arguments.
+	placeholderForm = `\{{1,3}\s*` + placeholderName + `(?:\s*\|\s*\w+){0,4}\s*\}{1,3}`
+	quotedForm      = `"\s*` + placeholderForm + `\s*"|'\s*` + placeholderForm + `\s*'|` + "`\\s*" + placeholderForm + "\\s*`"
+	// attributeForm needs a quoted value and a name without "--", which would
+	// start a comment in SQL.
+	attributeForm = `[A-Za-z][\w:.]*(?:-[\w:.]+)*\s*=\s*(?:"[^"<>]*"|'[^'<>]*')`
+)
+
+var (
+	jsonSQL           = regexp.MustCompile(jsonSQLPattern)
+	placeholder       = regexp.MustCompile(placeholderForm)
+	quotedPlaceholder = regexp.MustCompile(quotedForm)
+	wholePlaceholder  = regexp.MustCompile(`^(?:` + quotedForm + `)$`)
+	templateAttribute = regexp.MustCompile(attributeForm)
+	templateTag       = regexp.MustCompile(`(?i)</?[a-z][a-z0-9\-]*(?:\s+` + attributeForm + `)*\s*/?>`)
+	percentEscape     = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+	// sqlOperator finds what SQL needs to use an array or JSON constant.
+	sqlOperator = regexp.MustCompile(`[=<>|~]|&&|::|@@|@\?|#-|\?&|\?\s*["'` + "`" + `]|/\*`)
+	// sqlContinuation finds a number or a string that is followed by a
+	// condition or another statement, as an injection begins.
+	sqlContinuation = regexp.MustCompile(`(?i)[\d"'` + "`" + `]\s*\)*\s*(?:(?:x?or|and|union|having)\b|;\s*select\b)`)
+)
+
+// decodePercent decodes percent escapes once, as the rule does. A plus sign
+// stays, because it is an operator if the application does not decode it. The
+// %u form is not supported.
+func decodePercent(value string) (string, bool) {
+	if strings.Contains(strings.ToLower(value), "%u") {
+		return "", false
 	}
-	atSegmentStart := true // each segment must begin with a letter
-	for i := 0; i < len(name); i++ {
-		ok, next := placeholderNameStep(name[i], atSegmentStart)
-		if !ok {
-			return false
+	return percentEscape.ReplaceAllStringFunc(value, func(escape string) string {
+		code, e := strconv.ParseUint(escape[1:], 16, 8)
+		if e != nil {
+			return escape
 		}
-		atSegmentStart = next
-	}
-	return !atSegmentStart // the name must not end on a dot
+		return string([]byte{byte(code)})
+	}), true
 }
 
-// placeholderNameStep classifies one byte of a placeholder name. ok reports
-// whether the byte is legal there; startsSegment reports whether the next
-// byte must begin a new dotted segment with a letter.
-func placeholderNameStep(b byte, atSegmentStart bool) (ok, startsSegment bool) {
-	switch {
-	case b == '.':
-		return !atSegmentStart, true // a leading dot or an empty segment
-	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z':
-		return true, false
-	case b >= '0' && b <= '9', b == '_':
-		return !atSegmentStart, atSegmentStart
-	}
-	return false, false
+// matchesJSONSQL applies rule 942550 to a decoded value, which it reads
+// without white space.
+func matchesJSONSQL(decoded string) bool {
+	return jsonSQL.MatchString(strings.Map(func(r rune) rune {
+		if r == '+' || unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, decoded))
 }
 
-// placeholderTextBytes accepts the ASCII bytes that may surround
-// placeholders: words, numbers, whitespace and document punctuation.
-// Everything a shell, a runtime or a file path reads — ; | & < > ' " ` / \ =
-// $ ~ ^ — is outside the class, so a placeholder cannot hide part of a
-// command, a path or a second variable behind inert text. Bytes outside
-// ASCII are checked per rune against the letter and number tables.
-var placeholderTextBytes = func() (t [256]bool) {
-	for _, b := range []byte(" \t\n\v\f\r,.!?:()-_#{}[]%*+@") {
-		t[b] = true
-	}
-	for b := byte('0'); b <= '9'; b++ {
-		t[b] = true
-	}
-	for b := byte('A'); b <= 'Z'; b++ {
-		t[b] = true
-	}
-	for b := byte('a'); b <= 'z'; b++ {
-		t[b] = true
-	}
-	return t
-}()
-
-// isPlaceholderTextByte reports whether a byte may appear in the inert
-// text around placeholders; anything else fails the value.
-func isPlaceholderTextByte(b byte) bool { return placeholderTextBytes[b] }
-
-// placeholderTextOK reports whether text between placeholders is inert:
-// only the bytes of isPlaceholderTextByte and non-ASCII letters or numbers
-// (第${n}条 is a template; © is not).
-func placeholderTextOK(s string) bool {
-	for i := 0; i < len(s); {
-		if b := s[i]; b < utf8.RuneSelf {
-			if !isPlaceholderTextByte(b) {
-				return false
-			}
-			i++
-			continue
+// neutralTag replaces the attribute values of a tag that are placeholders.
+func neutralTag(tag string) string {
+	return templateAttribute.ReplaceAllStringFunc(tag, func(attribute string) string {
+		name, value, _ := strings.Cut(attribute, "=")
+		if !wholePlaceholder.MatchString(strings.TrimSpace(value)) {
+			return attribute
 		}
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
-			return false
-		}
-		i += size
-	}
-	return true
+		return name + `="x"`
+	})
 }
 
-// placeholderBlockedName lists, case-sensitively, the names shells and
-// runtimes give a meaning to: ${IFS} splits words, ${PATH}, ${HOME}, ${PWD},
-// ${SHELL}, ${ENV} and ${BASH} are runtime state, ${class} reaches Java
-// class loading, ${LD_PRELOAD} and ${LD_LIBRARY_PATH} load native code.
-// A switch keeps the per-name check allocation-free in the hot path.
-func placeholderBlockedName(segment string) bool {
-	switch segment {
-	case "IFS", "PATH", "HOME", "PWD", "SHELL", "ENV", "BASH",
-		"class", "CLASS", "LD_PRELOAD", "LD_LIBRARY_PATH":
+// usableInSQL reports whether the text outside tags could be SQL that uses an
+// array constant. It could if it holds an operator, also without a quoted
+// placeholder of its own, because the constant may end outside the value. It
+// also could if an opening parenthesis stands before a quoted placeholder and
+// is closed after it or not at all.
+func usableInSQL(text string) bool {
+	if sqlOperator.MatchString(placeholder.ReplaceAllString(text, "x")) ||
+		sqlContinuation.MatchString(quotedPlaceholder.ReplaceAllString(text, "x")) {
 		return true
 	}
+	lastClose, open, end := strings.LastIndex(text, ")"), 0, 0
+	seen := false
+	for _, at := range quotedPlaceholder.FindAllStringIndex(text, -1) {
+		part := text[end:at[0]]
+		seen = seen || strings.Contains(part, "(")
+		open += strings.Count(part, "(") - strings.Count(part, ")")
+		if seen && (lastClose > at[0] || open > 0) {
+			return true
+		}
+		end = at[0]
+	}
 	return false
 }
 
-// placeholderRule reports whether a rule is one of the two the waiver
-// owns: the UNIX shell expression (932130) and the PHP variable (933135).
-func placeholderRule(id int) bool { return placeholderRules[id] }
-
-// isPlaceholderText reports whether a value is template text: it holds at
-// least one ${...}, every ${...} holds one plain or dotted name within the
-// bounds, and the text around them is inert. Anything it does not fully
-// understand fails closed and keeps its weight.
-func isPlaceholderText(value string) bool {
-	if len(value) == 0 || len(value) > placeholderMaxBytes {
-		return false
+// onlyPlaceholders reports whether rule 942550 matches nothing in a decoded
+// value except quoted placeholders.
+func onlyPlaceholders(decoded string) bool {
+	var text, neutral strings.Builder
+	addText := func(part string) {
+		text.WriteString(part)
+		text.WriteByte(' ')
+		neutral.WriteString(quotedPlaceholder.ReplaceAllString(part, `"x"`))
 	}
-	rest, seen := value, false
-	for {
-		dollar := strings.IndexByte(rest, '$')
-		if dollar < 0 {
-			break
-		}
-		if !placeholderTextOK(rest[:dollar]) {
+	end := 0
+	for _, at := range templateTag.FindAllStringIndex(decoded, -1) {
+		addText(decoded[end:at[0]])
+		neutral.WriteString(neutralTag(decoded[at[0]:at[1]]))
+		end = at[1]
+	}
+	addText(decoded[end:])
+	return !usableInSQL(text.String()) && !matchesJSONSQL(neutral.String())
+}
+
+// allPlaceholders reports whether rule 942550 matches at least one of the
+// values, and nothing but quoted placeholders in any of them.
+func allPlaceholders(values []string) bool {
+	found := false
+	for _, value := range values {
+		if len(value) > placeholderMaxBytes {
 			return false
 		}
-		next, ok := placeholderAt(rest, dollar)
+		decoded, ok := decodePercent(value)
 		if !ok {
 			return false
 		}
-		seen, rest = true, rest[next:]
-	}
-	return seen && placeholderTextOK(rest)
-}
-
-// placeholderAt validates the ${...} that starts at rest[dollar] and
-// returns the offset just past its closing brace.
-func placeholderAt(rest string, dollar int) (next int, ok bool) {
-	// A placeholder glued inside an ASCII word (cat${x}, ${x}sh,
-	// echo${x} pwned) is how one hides part of a command; words in other
-	// scripts commonly touch their placeholders (第${n}条) and stay eligible.
-	if dollar > 0 && isASCIIWordByte(rest[dollar-1]) {
-		return 0, false
-	}
-	if !strings.HasPrefix(rest[dollar:], "${") {
-		return 0, false // a $ outside ${...} is content the rules must judge
-	}
-	end := strings.IndexByte(rest[dollar+2:], '}')
-	if end < 0 {
-		return 0, false // unterminated
-	}
-	if !placeholderNameOKAt(rest, dollar, end) {
-		return 0, false
-	}
-	if dollar+2+end+1 < len(rest) && isASCIIWordByte(rest[dollar+2+end+1]) {
-		return 0, false
-	}
-	return dollar + 2 + end + 1, true
-}
-
-// placeholderNameOKAt reports whether the name between the braces at
-// rest[dollar+2 : dollar+2+end] is a bounded plain or dotted name that
-// shells and runtimes do not give a meaning to.
-func placeholderNameOKAt(rest string, dollar, end int) bool {
-	name := rest[dollar+2 : dollar+2+end]
-	return len(name) > 0 && len(name) <= placeholderNameMax &&
-		placeholderNameOK(name) && !placeholderBlockedPath(name)
-}
-
-// placeholderBlockedPath reports whether any segment of the dotted name is
-// a name shells or runtimes give a meaning to.
-func placeholderBlockedPath(name string) bool {
-	for start, i := 0, 0; i <= len(name); i++ {
-		if i == len(name) || name[i] == '.' {
-			if placeholderBlockedName(name[start:i]) {
-				return true
-			}
-			start = i + 1
+		if !matchesJSONSQL(decoded) {
+			continue
 		}
+		if !onlyPlaceholders(decoded) {
+			return false
+		}
+		found = true
 	}
-	return false
+	return found
 }
 
-// isASCIIWordByte reports whether a byte continues an ASCII word: a letter,
-// a digit. Placeholders may not sit inside such a word.
-func isASCIIWordByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
-}
-
-// placeholderArguments remembers, per request, whether all values of an
-// argument are placeholder text, so each value is scanned once however many
-// rules matched it.
-type placeholderArguments map[string]bool
-
-// confirmed reports whether every value of the matched argument is
-// placeholder text. Headers and path segments that Aegis inspects as
-// arguments never are.
-func (m placeholderArguments) confirmed(state plugintypes.TransactionState, data types.MatchData) bool {
+// argumentValues returns all values of the request argument a rule matched.
+// Headers and path segments that Aegis inspects as arguments have none.
+func argumentValues(state plugintypes.TransactionState, data types.MatchData) []string {
 	name, key := data.Variable().Name(), data.Key()
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
-		return false
+		return nil
 	}
 	if strings.HasPrefix(key, headerArgumentPrefix) || strings.HasPrefix(key, pathArgumentPrefix) {
-		return false
+		return nil
 	}
-	id := name + ":" + key
+	keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
+	if !ok {
+		return nil
+	}
+	return keyed.Get(key)
+}
+
+// placeholderArguments remembers, per request, whether an argument is
+// confirmed. A repeated parameter has one match per value, and each value must
+// not be checked again for every match.
+type placeholderArguments map[string]bool
+
+func (m placeholderArguments) confirmed(state plugintypes.TransactionState, data types.MatchData) bool {
+	id := data.Variable().Name() + ":" + data.Key()
 	verdict, known := m[id]
 	if !known {
-		keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
-		verdict = ok && allPlaceholderText(keyed.Get(key))
+		verdict = allPlaceholders(argumentValues(state, data))
 		m[id] = verdict
 	}
 	return verdict
 }
 
-func allPlaceholderText(values []string) bool {
-	for _, value := range values {
-		if !isPlaceholderText(value) {
-			return false
-		}
-	}
-	return len(values) > 0
-}
-
 // waivePlaceholder removes the weight of one matched value when placeholder
 // confirmation claims it, and reports whether it did.
 func (w *waiverContext) waivePlaceholder(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	if !w.modes.placeholders || !placeholderRule(id) || !w.placeholders.confirmed(state, data) {
+	if !w.modes.prose || id != jsonSQLRule || !w.quotedArgs.confirmed(state, data) {
 		return false
 	}
 	w.removed += weight
-	w.placeholder.add(id)
+	w.quoted.add(id)
 	return true
-}
-
-// normalizePlaceholderConfirmation defaults the option to on and rejects
-// values other than on and off.
-func normalizePlaceholderConfirmation(value string) (string, error) {
-	switch value {
-	case "":
-		return "on", nil
-	case "on", "off":
-		return value, nil
-	}
-	return value, invalid("placeholder confirmation must be on or off")
 }

@@ -83,10 +83,12 @@ var nonPackClasses = map[string]bool{
 	"natural-language":  true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":   true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"image-data-urls":   true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
-	"placeholder-texts": true, // #305 placeholder confirmation: CRS shell/PHP rules, not pack rules
+	"placeholder-texts": true, // #305 template confirmation: CRS shell/PHP rules, not pack rules
 	"custom-headers":    true, // #169 header inspection: payloads in headers
 	"xml-entities":      true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":      true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
+	"odata-options":     true, // #297 OData confirmation: query options beside operators, not pack rules
+	"json-lines":        true, // #304 JSON lines as text/plain: body format handling, not pack rules
 	"graphql":           true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types":  true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":   true, // #165 XML media types: media-type handling, not pack rules
@@ -96,6 +98,8 @@ var nonPackClasses = map[string]bool{
 	"encoded-prose":     true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 	"html-markup":       true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
 	"list-search-text":  true, // #251 list/search text confirmation: {{url:...}} templates
+
+	"quoted-placeholders": true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
