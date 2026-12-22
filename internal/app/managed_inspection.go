@@ -2,7 +2,9 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -109,15 +111,13 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 		}
 		d.unwind(&blocked)
 	}()
-	d.responseState, _ = r.Context().Value(managedResponseKey{}).(*managedResponseState)
+	d.responseState = contextValue[*managedResponseState](r.Context(), managedResponseKey{})
 	d.transaction = newManagedTransaction(runtime, r)
 	defer closeManagedTransaction(d.transaction, d.responseState)
 	defer func() { collectManagedMatches(d.transaction, options, runtime, &result) }()
 	defer d.runCollectors()
-	_, port, _ := net.SplitHostPort(r.RemoteAddr)
-	clientPort, _ := strconv.Atoi(port)
-	d.transaction.ProcessConnection(ip.String(), clientPort, "", 0)
-	profile, _ := r.Context().Value(endpointProfileKey{}).(string)
+	d.transaction.ProcessConnection(ip.String(), remotePort(r.RemoteAddr), "", 0)
+	profile := contextValue[string](r.Context(), endpointProfileKey{})
 	prefix, inspected, reject, code := d.inspectRequest(profile)
 	if reject {
 		return result, true, code
@@ -157,8 +157,34 @@ func newManagedTransaction(runtime *managedSignatureRuntime, r *http.Request) ty
 // took it over for buffered response inspection.
 func closeManagedTransaction(transaction types.Transaction, responseState *managedResponseState) {
 	if responseState == nil || responseState.tx != transaction {
-		transaction.Close()
+		if e := transaction.Close(); e != nil {
+			slog.Debug("managed transaction close", "error", e)
+		}
 	}
+}
+
+// contextValue returns the typed value a request context carries under key,
+// or the zero value when the key is absent or holds another type.
+func contextValue[T any](ctx context.Context, key any) T {
+	var zero T
+	if value, ok := ctx.Value(key).(T); ok {
+		return value
+	}
+	return zero
+}
+
+// remotePort extracts the client's TCP port for the transaction's
+// connection metadata; an unparseable remote address records no port.
+func remotePort(remote string) int {
+	_, port, e := net.SplitHostPort(remote)
+	if e != nil {
+		return 0
+	}
+	clientPort, e := strconv.Atoi(port)
+	if e != nil {
+		return 0
+	}
+	return clientPort
 }
 
 // unwind restores the original request body when a blocked inspection had
