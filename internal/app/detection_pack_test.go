@@ -18,7 +18,7 @@ import (
 // bundledDetectionPack loads the pack exactly as the feed path would: the
 // embedded community release parses into detection files, mounted under the
 // pack namespace a feed's row would use.
-func bundledDetectionPack(t *testing.T) (detectionPack, int) {
+func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	t.Helper()
 	raw, e := os.ReadFile("../../rules/community/release.json")
 	if e != nil {
