@@ -237,3 +237,71 @@ func TestParseContractDocumentCountsEndsWithoutOperations(t *testing.T) {
 		t.Fatalf("got %d endpoints want 0", len(endpoints))
 	}
 }
+
+func TestParseContractDocumentRejectsYAMLAnchors(t *testing.T) {
+	t.Parallel()
+
+	// The nested-anchor shape from the round-1 review: every level
+	// references the previous one twice, so storing the document expands
+	// the last anchor 2^10 times. The whole text fits in a kilobyte.
+	var bomb strings.Builder
+	bomb.WriteString("openapi: 3.0.0\npaths: {}\n")
+	bomb.WriteString("x-level-0: &a0\n  blob: \"0123456789abcdef0123456789abcdef\"\n")
+	for level := 1; level <= 10; level++ {
+		fmt.Fprintf(&bomb, "x-level-%d: &a%d\n  left: *a%d\n  right: *a%d\n",
+			level, level, level-1, level-1)
+	}
+
+	// Anchored scalars amplify the same way: one large string referenced
+	// from many alias positions. A value-tree check cannot see string
+	// sharing, so this is the shape the syntax-level refusal must catch.
+	var scalar strings.Builder
+	scalar.WriteString("openapi: 3.0.0\npaths: {}\n")
+	fmt.Fprintf(&scalar, "x-big: &big \"%s\"\n", strings.Repeat("s", 4096))
+	for ref := 0; ref < 100; ref++ {
+		fmt.Fprintf(&scalar, "x-ref-%03d: *big\n", ref)
+	}
+
+	cases := []struct {
+		name string
+		text string
+	}{
+		{"nested anchor bomb", bomb.String()},
+		{"anchored scalar referenced many times", scalar.String()},
+		{"anchor without any alias", "openapi: 3.0.0\npaths: {}\nx-unused: &unused\n  k: v\n"},
+		{"merge key", "x-base: &base\n  shared: value\nx-merged:\n  <<: *base\n  own: true\n"},
+	}
+	for _, c := range cases {
+		_, _, e := parseContractDocument(c.text)
+		if e == nil {
+			t.Fatalf("%s: expected a refusal", c.name)
+		}
+		if !strings.Contains(e.Error(), "anchors or aliases") {
+			t.Fatalf("%s: error %q does not name anchors or aliases", c.name, e.Error())
+		}
+	}
+}
+
+func TestParseContractDocumentStoredSizeCap(t *testing.T) {
+	t.Parallel()
+
+	// The stored-document cap backs the parser up against any decode path
+	// that lets small inputs expand at storage time. This document is
+	// larger than the cap but uses no aliases, so only the cap can refuse
+	// it.
+	pad := make([]any, 0, 2200)
+	for i := 0; i < 2200; i++ {
+		pad = append(pad, strings.Repeat("x", 8192))
+	}
+	_, _, e := parseContractDocument(map[string]any{
+		"openapi": "3.0.0",
+		"paths":   map[string]any{},
+		"x-pad":   pad,
+	})
+	if e == nil {
+		t.Fatal("expected a refusal")
+	}
+	if !strings.Contains(e.Error(), "too large") {
+		t.Fatalf("error %q does not name the size cap", e.Error())
+	}
+}

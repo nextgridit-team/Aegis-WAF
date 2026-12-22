@@ -26,6 +26,14 @@ const (
 	contractMaxPathBytes      = 1024
 	contractMaxNameBytes      = 128
 	contractMaxMediaBytes     = 128
+
+	// contractMaxStoredBytes caps the JSON encoding of an imported
+	// contract. Management request bodies are limited to 2 MiB (api.go),
+	// and a JSON-compatible document marshals to roughly its input size,
+	// so the cap cannot refuse a document the route accepted. It
+	// backstops the stored document against any decode path that lets
+	// small inputs expand at storage time.
+	contractMaxStoredBytes = 16 << 20
 )
 
 // contractMethods are the OpenAPI path-item operation keys, lowercased.
@@ -76,6 +84,9 @@ func parseContractDocument(raw any) ([]byte, []contractEndpoint, error) {
 	if e != nil {
 		return nil, nil, invalid("the document must contain only JSON-compatible values")
 	}
+	if len(stored) > contractMaxStoredBytes {
+		return nil, nil, invalid(fmt.Sprintf("the document is too large to store (limit %d bytes)", contractMaxStoredBytes))
+	}
 	if bytes.Contains(stored, []byte(`\u0000`)) {
 		return nil, nil, invalid("the document must not contain NUL bytes")
 	}
@@ -94,6 +105,9 @@ func contractDocumentObject(raw any) (map[string]any, error) {
 	case nil:
 		return nil, invalid("document is required")
 	case string:
+		if e := contractRejectYAMLAliases(v); e != nil {
+			return nil, e
+		}
 		var parsed any
 		if e := yaml.Unmarshal([]byte(v), &parsed); e != nil {
 			return nil, invalid("document is not valid YAML")
