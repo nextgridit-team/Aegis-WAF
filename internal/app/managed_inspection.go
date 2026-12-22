@@ -228,6 +228,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	if runtime.AegisThreshold {
 		evaluated, block, outcome := proseDecision(transaction, runtime.Options.Threshold, waiverModes{
 			prose:    runtime.ProseConfirm,
+			decoded:  runtime.ProseDecoded,
 			graphql:  runtime.GraphQLConfirm,
 			richText: richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 		})

@@ -86,6 +86,7 @@ var nonPackClasses = map[string]bool{
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
+	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 }
 
 // testCaseString reads an optional string field from a recorded held-out
