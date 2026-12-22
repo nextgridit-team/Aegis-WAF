@@ -501,7 +501,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
             "-addext", "basicConstraints=critical,CA:FALSE")
         cert_id = api("/api/certificates", "POST", {
             "name": "Risk harness", "chain_pem": (cert_dir / "chain.pem").read_text(),
-            "private_key_pem": (cert_dir / "key.pem").read_text()}, 201)["id"]
+            "private_key_pem": (cert_dir / "key.pem").read_text()}, 200)["id"]
         for site in (site_id, api_site_id):
             current = next(s for s in api("/api/sites") if s["id"] == site)
             api(f"/api/sites/{site}", "PUT", {
