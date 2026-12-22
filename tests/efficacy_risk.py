@@ -580,16 +580,19 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                 bad_probes += 1
         time.sleep(2)
         fingerprints = [r for r in risk_records() if r["identity_kind"] == "fingerprint"]
-        benign_fp_at_challenge = [r["id"] for r in fingerprints
+        # The bad actor is the fingerprint holding the scanner contributions;
+        # every other fingerprint is a benign corpus client.
+        benign_fp = [r for r in fingerprints
+                     if r["contributions"].get("scanner_paths", {}).get("count", 0) < 5]
+        benign_fp_at_challenge = [r["id"] for r in benign_fp
                                   if r["tier"] in ("challenge", "block", "long_block")]
         # The bad actor is the fingerprint holding the scanner contributions.
         bad_records = [r for r in fingerprints
                        if r["contributions"].get("scanner_paths", {}).get("count", 0) >= 5]
         print(f"PASS: scenario 2b — {benign_requests} corpus requests over "
-              f"{len(fingerprints)} fingerprint records ({BENIGN_FINGERPRINTS} clients plus the "
-              f"bad actor); benign fingerprints at challenge+: "
-              f"{len(benign_fp_at_challenge)}; bad actor tiers "
-              f"{[r['tier'] for r in bad_records]}", flush=True)
+              f"{len(benign_fp)} benign fingerprint records plus the bad actor; "
+              f"benign fingerprints at challenge+: {len(benign_fp_at_challenge)}; "
+              f"bad actor tiers {[r['tier'] for r in bad_records]}", flush=True)
         report["scenario2b"] = {"corpus_requests": benign_requests, "bad_actor_probes": bad_probes,
                                 "fingerprint_records": len(fingerprints),
                                 "benign_at_challenge": len(benign_fp_at_challenge),
