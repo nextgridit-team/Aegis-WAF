@@ -110,6 +110,8 @@ type accessEvent struct {
 	exemptions                                           []string
 }
 type App struct {
+	crawlers                      *crawlerVerifier
+	crawlersOnce                  sync.Once
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter

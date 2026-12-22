@@ -162,7 +162,11 @@ type requestFlow struct {
 	r         *http.Request
 	started   time.Time // request arrival; early-request logs use it
 	start     time.Time // inspection start; the access row's duration base
-	requestID string
+	// crawlerClaimed/crawlerVerified carry the verified-crawler identity
+	// (#240) between the bot gate and the bot decision.
+	crawlerClaimed  bool
+	crawlerVerified bool
+	requestID       string
 
 	s   *snapshot
 	rt  *route

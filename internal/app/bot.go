@@ -15,6 +15,12 @@ type botChallengeSettings struct {
 	ClearanceMinutes  int  `json:"clearance_minutes"`
 	RequestsPerSecond int  `json:"risk_requests_per_second"`
 	Burst             int  `json:"risk_burst"`
+	// VerifiedCrawlerMode governs the verified-crawler signal (issue #240):
+	// "off" disables both the pass-through and the spoofing signal, "allow"
+	// lets a verified crawler through without the challenge (the risk rate
+	// still shapes it), "signal" adds the spoofed-crawler risk without a
+	// pass-through. This is the operator control that turns the signal off.
+	VerifiedCrawlerMode string `json:"verified_crawler_mode"`
 }
 
 func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error) {
@@ -32,6 +38,13 @@ func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error)
 	}
 	if s.Threshold < 1 || s.Threshold > 100 || s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 || s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
 		return s, invalid("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate")
+	}
+	switch s.VerifiedCrawlerMode {
+	case "":
+		s.VerifiedCrawlerMode = "off"
+	case "off", "allow", "signal":
+	default:
+		return s, invalid("verified_crawler_mode must be off, allow or signal")
 	}
 	return s, nil
 }
