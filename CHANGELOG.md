@@ -27,6 +27,14 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Texts that mention HTTP/1.1 or HTTP/2 are no longer refused (#314)
+
+- **Protocol versions in text pass by default.** CRS 921130 guards against response splitting and matches `http/` and a digit anywhere, so tickets, release notes and browser network error reports that name a version were refused. Prose confirmation now leaves this rule's weight out when the text cannot split a message.
+- **Splitting still blocks.** That needs a line break. The weight counts as before when a line after the first begins like a header, a status line, a request or markup, when `HTTP/1.1` ends a line as in a request, when a line break is encoded, and for HTML documents, field names, headers and values above 64 KiB. A text with lines such as `Browser: Firefox` next to a version is therefore still refused.
+- **Repeated parameters.** Prose confirmation now checks an argument once per request, however many values and rule hits it has.
+- **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Error-tracking envelopes and other JSON lines sent as text/plain are inspected, not refused (#304)
 
 - **Browser error reports pass by default.** Error-tracking SDKs send several JSON documents, one per line, as `text/plain`. Such a body was refused by rule 200100. When every line that is not blank is a complete JSON object or array, the lines are now inspected as one JSON array. A body with any other line, or from another site, is still refused.
