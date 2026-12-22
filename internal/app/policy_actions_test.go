@@ -13,6 +13,7 @@ import (
 )
 
 func TestPolicyRuleActionCeiling(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, forwarded := captchaFixture(t)
 	ctx := context.Background()
 	ids := map[string]int64{}
@@ -106,6 +107,7 @@ func TestPolicyRuleActionCeiling(t *testing.T) {
 }
 
 func TestPolicyActionFrozenRefreshRollbackAndSimulation(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	rule := probeRule("path", "", "equals", "/action-probe")
@@ -169,6 +171,7 @@ func TestPolicyActionFrozenRefreshRollbackAndSimulation(t *testing.T) {
 }
 
 func TestCommunityModeMigration(t *testing.T) {
+	t.Parallel()
 	a, b, _, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	// Recreate a pre-upgrade baseline, including its unchanged historical copy.

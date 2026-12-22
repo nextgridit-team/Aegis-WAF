@@ -17,6 +17,7 @@ func hasRuleIn(ids []int, from, to int) bool {
 // and injection in a single cell still blocks on a CRS content detector, not
 // on the content-type policy rules (issue #182).
 func TestTextMediaTypes(t *testing.T) {
+	t.Parallel()
 	a, runtime := decodeRuntime(t, "block", nil)
 	if runtime.Options.TextMediaTypes != "on" {
 		t.Fatal("text media types must default to on")

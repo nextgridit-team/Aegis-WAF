@@ -56,6 +56,7 @@ func runLogMaintenanceWorker(t *testing.T, a *App, duration time.Duration) {
 // A separate audit retention window keeps administrative audit events past the
 // traffic-log window, and cannot be set below it.
 func TestAuditRetentionSeparateWindow(t *testing.T) {
+	t.Parallel()
 	a, api, _ := auditRetentionFixture(t)
 	ctx := context.Background()
 	api.call("PUT", "/api/log-settings", map[string]any{"retention_hours": 1, "audit_retention_hours": 8760, "revision": 1}, 200)
@@ -181,6 +182,7 @@ func unexportedGauge(t *testing.T, p *gatewayTelemetry, table string) float64 {
 // The evidence ceiling is the documented decision: captured samples are
 // removed at the global window even when a site's capture expiry is later.
 func TestEvidenceCeilingIsExplicit(t *testing.T) {
+	t.Parallel()
 	a, _, site := auditRetentionFixture(t)
 	ctx := context.Background()
 	if _, err := a.db.Exec(ctx, "INSERT INTO traffic_evidence(id,at,site_id,expires_at,data) VALUES('ceiling',now()-interval '10 hours',$1,now()+interval '100 hours','{}'::jsonb)", site); err != nil {

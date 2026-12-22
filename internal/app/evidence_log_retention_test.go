@@ -10,6 +10,7 @@ import (
 )
 
 func TestEvidenceGlobalWindowBeforeCleanup(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	// Keep an old sample physically present, with a future per-site expiry.

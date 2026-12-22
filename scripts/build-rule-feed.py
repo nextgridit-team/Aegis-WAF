@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import stat
 import zipfile
 from pathlib import Path
@@ -29,6 +30,26 @@ for file in sorted(folder.rglob('*.json')):
 rule_count = len(files)
 if rule_count > 2000:
     raise SystemExit('Release exceeds the 2000-entry catalogue limit')
+# Detection packs (issue #149): SecLang files under detections/ ship as a new
+# feed artifact type. They follow the Go-side caps exactly (internal/app/
+# detection_pack.go): at most 32 files, 64 KiB each, lowercase kebab names.
+detection_files = {}
+for file in sorted((folder / 'detections').rglob('*.conf')):
+    if file.is_symlink():
+        raise SystemExit('Detection symlinks are not supported')
+    name = file.name
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]*\.conf', name):
+        raise SystemExit(f'{file}: detection file names must be lowercase kebab-case .conf names')
+    raw = file.read_bytes()
+    if len(raw) > 64 * 1024:
+        raise SystemExit(f'{file}: detection files are capped at 64 KiB')
+    if b'SecRule' not in raw and b'SecAction' not in raw:
+        raise SystemExit(f'{file}: detection files must contain SecRule directives')
+    detection_files['detections/' + file.relative_to(folder / 'detections').as_posix()] = raw
+detection_count = len(detection_files)
+if detection_count > 32:
+    raise SystemExit('Detection pack exceeds the 32-file cap')
+files.update(detection_files)
 # The default selection a following policy adopts is the whole release, and
 # policies hold at most 100 rules (custom + feed combined; internal/app/
 # policy.go policyRuleCount and internal/app/rules.go maxRulesPerSite).
@@ -82,11 +103,15 @@ old = json.loads(release.read_text()) if release.exists() else None
 legacy = json.loads((folder / 'manifest.json').read_text()) if (folder / 'manifest.json').exists() else {'revision': 0}
 version = old['revision'] if old else legacy['revision'] + 1
 new = {
-    'schema_version': 3,
+    'schema_version': 4 if detection_count else 3,
     'name': 'Aegis community mitigation rules',
     'revision': version,
     'package': {'path': package.name, 'sha256': hashlib.sha256(raw).hexdigest(), 'rule_count': rule_count, 'size_bytes': len(raw)},
 }
+if detection_count:
+    # Schema 4: the release also ships a detection pack. Older engines
+    # (schema <= 3) reject the type cleanly via the manifest schema gate.
+    new['package']['detections'] = {'file_count': detection_count}
 # A release signature covers the package bytes and survives regeneration while
 # those bytes are unchanged; a changed package drops it until the release
 # workflow signs the new archive.
@@ -104,8 +129,8 @@ text = json.dumps(new, indent=2) + '\n'
 if args.check:
     if not release.exists() or release.read_text() != text:
         raise SystemExit('Release descriptor is stale; run python3 scripts/build-rule-feed.py')
-    print(f'PASS: release {new["revision"]}, {rule_count} individual rules, {len(raw)} archive bytes')
+    print(f'PASS: release {new["revision"]}, {rule_count} individual rules, {detection_count} detection files, {len(raw)} archive bytes')
 else:
     package.write_bytes(raw)
     release.write_text(text)
-    print(f'Release {new["revision"]}: {rule_count} individual rules; {len(text)} descriptor bytes; {len(raw)} archive bytes')
+    print(f'Release {new["revision"]}: {rule_count} individual rules; {detection_count} detection files; {len(text)} descriptor bytes; {len(raw)} archive bytes')
