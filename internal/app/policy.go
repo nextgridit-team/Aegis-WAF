@@ -496,6 +496,8 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		frozen := map[int64]policyRule{}
+		var priorSpec policySpec
+		hasPrior := false
 		if id != 0 {
 			var version int64
 			var raw []byte
@@ -511,6 +513,7 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if e := json.Unmarshal(raw, &prior); e != nil {
 				return e
 			}
+			priorSpec, hasPrior = prior, true
 			if input.Spec.Community == nil && prior.Community != nil {
 				input.Spec.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
 				for _, r := range prior.Community.Rules {
@@ -549,6 +552,15 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		spec, e := a.normalizePolicy(ctx, tx, input.Spec, frozen)
 		if e != nil {
 			return e
+		}
+		if i.TightenOnly && hasPrior {
+			// #224: a tighten-only key's policy save must not loosen
+			// protection — the delta classifier runs inside this
+			// transaction, against the spec and assignments the key
+			// actually sees.
+			if e := a.tightenPolicySave(ctx, tx, tightenPolicyCheck{policyID: id, actor: i.Username, caps: i.AgentCaps, prior: priorSpec, next: spec, assignments: input.Applications}); e != nil {
+				return e
+			}
 		}
 		raw, _ := json.Marshal(spec)
 		if id == 0 {

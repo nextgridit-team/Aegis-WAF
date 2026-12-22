@@ -1,6 +1,7 @@
 name: Community rule review checks
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
     paths:
@@ -29,7 +30,7 @@ jobs:
           cache: true
       - name: Verify release package and independent rule revisions
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           python3 tests/rule-revisions.py
           python3 scripts/build-rule-feed.py --check

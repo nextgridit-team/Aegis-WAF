@@ -1,6 +1,7 @@
 name: Build and publish application image
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   schedule:
@@ -20,20 +21,20 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: application-image-${{ inputs.release_tag || (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || 'main' }}
+  group: application-image-${{ inputs.release_tag || (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha)) || 'main' }}
   cancel-in-progress: false
 jobs:
-  security-regressions:
+  main-security-regressions:
     uses: ./.github/workflows/security-checks.yml
-    if: github.event_name != 'pull_request'
-  community-rules:
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+  main-community-rules:
     uses: ./.github/workflows/community-rules.yml
-    if: github.event_name != 'pull_request'
-  browser-suites:
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
+  main-browser-suites:
     uses: ./.github/workflows/browser-suites.yml
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
   pr-image:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     # Build-only check for pull requests (issue #153): the same image build
     # and runtime verification the main job performs, so a Dockerfile that
@@ -72,7 +73,7 @@ jobs:
       - name: Verify exact runtime image
         run: python3 tests/ci-runtime.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
   build-publish:
-    needs: [security-regressions, community-rules, browser-suites]
+    needs: [main-security-regressions, main-community-rules, main-browser-suites]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Allow the 45-minute Go race timeout to report before the runner stops,
