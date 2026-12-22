@@ -19,6 +19,10 @@ type policyFeedRule struct {
 	Revision int      `json:"revision"`
 	Digest   string   `json:"digest"`
 	Pack     string   `json:"pack"`
+	// Technology describes the application stack a guard targets; a
+	// technology-scoped guard enforces only on policies selecting it.
+	Technology       []string `json:"technology,omitempty"`
+	TechnologyScoped bool     `json:"technology_scoped,omitempty"`
 }
 
 func (a *App) readPolicyLibraryRule(ctx context.Context, tx pgx.Tx, id int64) (policyRule, error) {
@@ -50,6 +54,8 @@ func (a *App) readPolicyLibraryRule(ctx context.Context, tx pgx.Tx, id int64) (p
 	}
 	feed.Pack = meta.Pack
 	feed.CVEs = meta.CVEs
+	feed.Technology = meta.Technology
+	feed.TechnologyScoped = meta.TechnologyScoped
 	return policyRule{RuleID: id, Spec: spec, Feed: &feed}, nil
 }
 func commitCatalogue(ctx context.Context, tx pgx.Tx, id int64, manifest ruleManifest, items []catalogueCandidate, limits *growthLimits) error {

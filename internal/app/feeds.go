@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type feedDocument struct {
@@ -156,109 +159,211 @@ func (a *App) fetchFeed(ctx context.Context, rawURL, etag string, site int64) (f
 	}
 	return doc, nextETag, false, nil
 }
-func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string) (resultErr error) {
+
+// feedSyncRequest identifies one feed sync and its audit context. A manual
+// sync sets force to skip the schedule check.
+type feedSyncRequest struct {
+	id    int64
+	actor string
+	force bool
+}
+
+// feedSyncTarget is the feed row a sync operates on.
+type feedSyncTarget struct {
+	url  string
+	etag string
+	site int64
+	due  bool
+}
+
+// syncFeed syncs feed id when its schedule is due. A zero summary means the
+// feed was skipped as not due; failures are recorded on the feed row itself.
+func (a *App) syncFeed(ctx context.Context, id int64, actor string) (feedSyncSummary, error) {
+	return a.syncFeedReq(ctx, feedSyncRequest{id: id, actor: actor})
+}
+
+// syncFeedNow syncs feed id immediately, skipping the schedule check.
+func (a *App) syncFeedNow(ctx context.Context, id int64, actor string) (feedSyncSummary, error) {
+	return a.syncFeedReq(ctx, feedSyncRequest{id: id, actor: actor, force: true})
+}
+
+func (a *App) syncFeedReq(ctx context.Context, req feedSyncRequest) (summary feedSyncSummary, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	conn, e := a.db.Acquire(ctx)
+	conn, target, e := a.lockFeedForSync(ctx, req.id)
 	if e != nil {
-		return e
+		return summary, e
 	}
-	defer conn.Release()
-	var locked bool
-	if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(700020,$1::int)", id).Scan(&locked); e != nil {
-		return e
-	}
-	if !locked {
-		return apiError{409, "this feed is already syncing"}
-	}
+	// The lock outlives ctx: cleanup runs on its own deadline because the
+	// sync's context can already be cancelled when it fires.
 	defer func() {
-		unlock, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		if _, e := conn.Exec(unlock, "SELECT pg_advisory_unlock(700020,$1::int)", id); e != nil {
-			conn.Conn().Close(unlock)
-		}
+		release, releaseCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer releaseCancel()
+		unlockFeedSync(release, conn, req.id)
 	}()
-	var rawURL, etag string
-	var site int64
-	var due bool
-	e = conn.QueryRow(ctx, "SELECT url,etag,coalesce(site_id,0),next_sync<=now() FROM rule_feeds WHERE id=$1", id).Scan(&rawURL, &etag, &site, &due)
-	if errors.Is(e, pgx.ErrNoRows) {
-		return apiError{404, "feed not found"}
+	if !req.force && !target.due {
+		return summary, nil
 	}
+	defer a.recordFeedSyncFailure(ctx, conn, req.id, &resultErr)
+	fetched, e := a.fetchFeedUpdate(ctx, target)
 	if e != nil {
-		return e
-	}
-	if !manual && !due {
-		return nil
-	}
-	defer func() {
-		if resultErr != nil {
-			record, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_, _ = conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error=$2 WHERE id=$1", id, resultErr.Error())
-		}
-	}()
-	var doc feedDocument
-	var manifest ruleManifest
-	var candidates []catalogueCandidate
-	var nextETag string
-	var unchanged bool
-	var fetchErr error
-	if site == 0 {
-		manifest, candidates, nextETag, unchanged, fetchErr = a.fetchCatalogue(ctx, rawURL, etag)
-	} else {
-		doc, nextETag, unchanged, fetchErr = a.fetchFeed(ctx, rawURL, etag, site)
-	}
-	if fetchErr != nil {
-		return fetchErr
+		return summary, e
 	}
 	tx, e := conn.Begin(ctx)
 	if e != nil {
-		return e
+		return summary, e
 	}
-	defer tx.Rollback(ctx)
-	// Catalogue changes serialize with policy writes and simulation receipts.
-	if site == 0 {
-		if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
+	defer rollbackFeedSync(ctx, tx, req.id)
+	if e = a.stageFeedSyncUpdate(ctx, tx, req.id, target, fetched); e != nil {
+		return summary, e
+	}
+	if target.site == 0 {
+		if summary, e = a.followCommunityPolicies(ctx, tx, req.id); e != nil {
+			return summary, e
+		}
+	}
+	return summary, commitFeedSync(ctx, tx, req, fetched.nextETag)
+}
+
+// lockFeedForSync takes the per-feed advisory lock and loads the feed row.
+// The caller must release the lock and the connection via unlockFeedSync.
+func (a *App) lockFeedForSync(ctx context.Context, id int64) (*pgxpool.Conn, feedSyncTarget, error) {
+	conn, e := a.db.Acquire(ctx)
+	if e != nil {
+		return nil, feedSyncTarget{}, e
+	}
+	var locked bool
+	if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(700020,$1::int)", id).Scan(&locked); e != nil {
+		conn.Release()
+		return nil, feedSyncTarget{}, e
+	}
+	if !locked {
+		conn.Release()
+		return nil, feedSyncTarget{}, apiError{409, "this feed is already syncing"}
+	}
+	target, e := loadFeedSyncTarget(ctx, conn, id)
+	if e != nil {
+		conn.Release()
+		return nil, feedSyncTarget{}, e
+	}
+	return conn, target, nil
+}
+
+// unlockFeedSync releases the per-feed advisory lock and returns the
+// connection to the pool. A failed unlock closes the connection instead: the
+// pool then destroys it, and the server-side lock dies with the session.
+func unlockFeedSync(ctx context.Context, conn *pgxpool.Conn, id int64) {
+	if _, e := conn.Exec(ctx, "SELECT pg_advisory_unlock(700020,$1::int)", id); e != nil {
+		if closeErr := conn.Conn().Close(ctx); closeErr != nil {
+			slog.Error("failed to close the locked feed connection", "feed_id", id, "error", closeErr)
+		}
+	}
+	conn.Release()
+}
+
+// rollbackFeedSync aborts an unfinished feed sync transaction. Rolling back
+// after a commit fails with ErrTxClosed, which is expected and not logged.
+func rollbackFeedSync(ctx context.Context, tx pgx.Tx, id int64) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Error("feed sync rollback failed", "feed_id", id, "error", e)
+	}
+}
+
+// recordFeedSyncFailure notes a failed sync attempt on the feed row after the
+// sync returns. It runs on a context detached from the sync's cancellation:
+// the failure being recorded can be the sync context expiring.
+func (a *App) recordFeedSyncFailure(ctx context.Context, conn *pgxpool.Conn, id int64, resultErr *error) {
+	if *resultErr == nil {
+		return
+	}
+	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if _, e := conn.Exec(record, "UPDATE rule_feeds SET last_attempt=now(),next_sync=now()+interval '12 hours',error=$2 WHERE id=$1", id, (*resultErr).Error()); e != nil {
+		slog.Error("failed to record feed sync failure", "feed_id", id, "error", e)
+	}
+}
+
+// loadFeedSyncTarget reads the feed row a sync will operate on.
+func loadFeedSyncTarget(ctx context.Context, conn *pgxpool.Conn, id int64) (feedSyncTarget, error) {
+	var target feedSyncTarget
+	e := conn.QueryRow(ctx, "SELECT url,etag,coalesce(site_id,0),next_sync<=now() FROM rule_feeds WHERE id=$1", id).Scan(&target.url, &target.etag, &target.site, &target.due)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return target, apiError{404, "feed not found"}
+	}
+	return target, e
+}
+
+// feedFetchResult carries everything one fetch of a feed or catalogue yields.
+type feedFetchResult struct {
+	doc        feedDocument
+	manifest   ruleManifest
+	candidates []catalogueCandidate
+	nextETag   string
+	unchanged  bool
+}
+
+// fetchFeedUpdate fetches the catalogue or feed document from target.url.
+func (a *App) fetchFeedUpdate(ctx context.Context, target feedSyncTarget) (feedFetchResult, error) {
+	var result feedFetchResult
+	var e error
+	if target.site == 0 {
+		result.manifest, result.candidates, result.nextETag, result.unchanged, e = a.fetchCatalogue(ctx, target.url, target.etag)
+		return result, e
+	}
+	result.doc, result.nextETag, result.unchanged, e = a.fetchFeed(ctx, target.url, target.etag, target.site)
+	return result, e
+}
+
+// stageFeedSyncUpdate stages the fetched revision inside tx: catalogue
+// changes serialize with policy writes and simulation receipts, the source
+// row is locked before candidate mutations, and growth limits apply.
+func (a *App) stageFeedSyncUpdate(ctx context.Context, tx pgx.Tx, id int64, target feedSyncTarget, fetched feedFetchResult) error {
+	if target.site == 0 {
+		if _, e := tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 			return e
 		}
 	}
 	// Lock the source before candidate mutations; a removed source cannot reappear.
 	var existing int64
-	if e = tx.QueryRow(ctx, "SELECT id FROM rule_feeds WHERE id=$1 FOR UPDATE", id).Scan(&existing); e != nil {
+	if e := tx.QueryRow(ctx, "SELECT id FROM rule_feeds WHERE id=$1 FOR UPDATE", id).Scan(&existing); e != nil {
 		return e
 	}
-	if !unchanged && site == 0 {
-		if e = commitCatalogue(ctx, tx, id, manifest, candidates, a.growthLimits()); e != nil {
-			return e
-		}
-	} else if !unchanged {
-		var stagedBefore int
-		if e = tx.QueryRow(ctx, "SELECT count(*) FROM rule_feed_items WHERE feed_id=$1", id).Scan(&stagedBefore); e != nil {
-			return e
-		}
-		if _, e = tx.Exec(ctx, "UPDATE rule_feed_items SET available=false WHERE feed_id=$1", id); e != nil {
-			return e
-		}
-		for _, item := range doc.Rules {
-			raw, _ := json.Marshal(item.Rule)
-			if _, e = tx.Exec(ctx, "INSERT INTO rule_feed_items(feed_id,entry_id,spec) VALUES($1,$2,$3) ON CONFLICT(feed_id,entry_id) DO UPDATE SET spec=excluded.spec,available=true", id, item.ID, raw); e != nil {
-				return e
-			}
-		}
-		if e = checkSiteFeedGrowth(ctx, tx, id, a.growthLimits(), stagedBefore); e != nil {
-			return e
-		}
+	if fetched.unchanged {
+		return nil
 	}
-	if site == 0 {
-		if e = a.followCommunityPolicies(ctx, tx, id); e != nil {
-			return e
-		}
+	if target.site == 0 {
+		return commitCatalogue(ctx, tx, id, fetched.manifest, fetched.candidates, a.growthLimits())
 	}
-	if _, e = tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',etag=$2 WHERE id=$1", id, nextETag); e != nil {
+	return stageFeedItems(ctx, tx, id, fetched.doc, a.growthLimits())
+}
+
+// stageFeedItems replaces a site feed's staged entries with doc's rules.
+func stageFeedItems(ctx context.Context, tx pgx.Tx, id int64, doc feedDocument, limits *growthLimits) error {
+	var stagedBefore int
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM rule_feed_items WHERE feed_id=$1", id).Scan(&stagedBefore); e != nil {
 		return e
 	}
-	if e = audit(ctx, tx, actor, "feed.synced", strconv.FormatInt(id, 10)); e != nil {
+	if _, e := tx.Exec(ctx, "UPDATE rule_feed_items SET available=false WHERE feed_id=$1", id); e != nil {
+		return e
+	}
+	for _, item := range doc.Rules {
+		raw, e := json.Marshal(item.Rule)
+		if e != nil {
+			return fmt.Errorf("stage rule %s: %w", item.ID, e)
+		}
+		if _, e := tx.Exec(ctx, "INSERT INTO rule_feed_items(feed_id,entry_id,spec) VALUES($1,$2,$3) ON CONFLICT(feed_id,entry_id) DO UPDATE SET spec=excluded.spec,available=true", id, item.ID, raw); e != nil {
+			return e
+		}
+	}
+	return checkSiteFeedGrowth(ctx, tx, id, limits, stagedBefore)
+}
+
+// commitFeedSync records the successful sync and commits the transaction.
+func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETag string) error {
+	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',etag=$2 WHERE id=$1", req.id, nextETag); e != nil {
+		return e
+	}
+	if e := audit(ctx, tx, req.actor, "feed.synced", strconv.FormatInt(req.id, 10)); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)
@@ -291,7 +396,9 @@ func (a *App) FeedWorker(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				_ = a.syncFeed(ctx, id, false, "scheduler")
+				if _, e := a.syncFeed(ctx, id, "scheduler"); e != nil {
+					slog.Error("scheduled feed sync failed", "feed_id", id, "error", e)
+				}
 			}
 		}
 	}
@@ -456,10 +563,11 @@ func feedAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		if e = a.syncFeed(r.Context(), id, true, i.Username); e != nil {
+		summary, e := a.syncFeedNow(r.Context(), id, i.Username)
+		if e != nil {
 			return e
 		}
-		respond(w, 200, map[string]bool{"synced": true})
+		respond(w, 200, map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected})
 		return nil
 	}))
 	m.HandleFunc("POST /api/rule-feeds/{id}/import", a.wrap(true, a.importFeed))

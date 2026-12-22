@@ -151,6 +151,8 @@ const path = require("node:path");
                 enabled: saved.spec.community_mitigations.enabled,
                 mode: saved.spec.community_mitigations.mode,
                 update_mode: saved.spec.community_mitigations.update_mode,
+                technologies:
+                  saved.spec.community_mitigations.technologies || [],
                 rules: [],
               },
             },
