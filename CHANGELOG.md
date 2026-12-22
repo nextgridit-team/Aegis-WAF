@@ -32,6 +32,13 @@ Pre-rc1 hardening:
 - **New pack rules 600070–600072 (class `nosql-server-js`).** They score a value that carries server-evaluated JavaScript into a NoSQL context. 600070 covers a statement separator, a timer variable and a loop (a busy-wait stall). 600071 covers `this.<field>` used as a predicate at the start of a value or after a quote, `||`, `&&` or `;return` breakout. 600072 covers database and map-reduce helpers applied to the document or a collection (`db.<coll>.find(`, `db.getCollectionNames(`, `emit(this`, `tojson(this`, `Object.keys(this)`).
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that legitimately carries MongoDB shell code now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
 
+## Unreleased — Texts that mention PowerShell are no longer refused (#325)
+
+- **Mentions pass by default.** CRS 932120 looks for the word `powershell` and 420 PowerShell command names anywhere in an argument, so job advertisements, tickets and phrases such as "the new-item page" were refused. Prose confirmation now leaves this rule's weight out when no value can run a listed command.
+- **Commands still block.** The weight counts as before when a listed name begins a value or stands behind a separator, a bracket, a quote or a redirection, directly or through a program that starts others (`start`, `sudo`, `cmd /c`), and when the text holds escapes, shell variables or options beside the name. Titles that begin with the word, such as `PowerShell basics`, are therefore still refused; `PowerShell: basics` and `PowerShell` alone pass.
+- **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — config-backup import lint debt cleared (#292)
 
 - The config-import path — request decoding, the transaction wrapper and every per-family importer (addresses, certificates, signature sets, sites, rules, policies, rule feeds, alerts, settings) — was rewritten into focused files with checked errors throughout, replacing the monolithic importer that carried the tracked lint findings. Import behavior is identical; existing import tests are unchanged and new tests cover rule re-import matching, missing alert channels, rule-feed subscription and rate-state settings restore.
@@ -54,6 +61,14 @@ Pre-rc1 hardening:
 
 - **Pack rules now run `t:urlDecodeUni`, closing the encoded-body bypass.** The detection pack's 20 rules matched raw `ARGS`, `ARGS_NAMES` and `REQUEST_BODY` values with `t:none`. Query and form values arrive already percent-decoded by the parsers, but placements no parser decodes — multipart parts, JSON strings, text bodies — reached the regexes still encoded, so a payload sent percent-encoded there matched nothing. That is exactly how the two remaining efficacy-suite misses were sent: GoTestWAF's URL encoder (`url.PathEscape`) plus its HTMLMultipartForm placeholder writes the encoded payload into a multipart field. `urlDecodeUni` is the transform CRS itself applies to these targets, so the pack now sees the same decoded view CRS sees: values are decoded for matching only, stored collections are untouched, and the #217 decoded-prose false-positive waivers keep operating on raw values. Benign look-alikes sent the same way (percent-encoded prose, help text naming `--exec`) stay allowed — the anchored regexes still do not match prose.
 - Held-out additions (`code-exec-args`, add-only): six percent-encoded attack cases across JSON and multipart placements and three percent-encoded benign look-alikes, plus a walker-level regression test (`TestDetectionPackEncodedPlacements`) covering multipart, JSON and text placements for all three families.
+
+## Unreleased — Lines that begin with Find, Look or Install are no longer refused (#334)
+
+- **Ordinary messages pass by default.** CRS 932235 looks for some 500 Unix command names after a line break and ignores case, so a message was refused when one of its lines began with "Look at the numbers" or "Install the shelf". It also read the word "time" in a sentence as a command. Prose confirmation now sets such words aside and runs the rule's own pattern again; the weight is left out only when nothing else matches.
+- **Commands still block.** Only capitalized ordinary words at the start of a line are set aside, and only when the line goes on as a sentence, without options, paths, wildcards, variables, pipes or redirections. Commands in lower case, after a separator or beside such sentences count as before.
+- **Case-insensitive systems.** Unix command names are case-sensitive. If your application runs shell commands on a file system that ignores case (macOS), a capitalized command with plain words as arguments is no longer counted by this rule.
+- **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Texts that mention HTTP/1.1 or HTTP/2 are no longer refused (#314)
 

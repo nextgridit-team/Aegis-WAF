@@ -71,5 +71,6 @@ These documents record ideas or design research; their inclusion does not mean t
 - [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
 - [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.
 - [Cloudflare rule design research](cloudflare-rule-design.md).
+- [Dashboard redesign stage 1](dashboard-redesign.md): task-flow audit of the six operator jobs with screenshots, information architecture, design-system tokens, the WCAG 2.2 AA target and the stack decision, followed by the staged rebuild plan.
 - [Client risk scoring design](client-risk-scoring.md): signals, decay, tiers, storage, management API and staging for cross-request client reputation.
 - [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.
