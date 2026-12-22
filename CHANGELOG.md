@@ -27,6 +27,13 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Optional access-log spool with loss accounting by cause (#274)
+
+- **Durable delivery before the database write.** Setting `ACCESS_SPOOL_DIR` (absolute path on a local disk) appends every flushed access-log batch to an fsynced segment file before PostgreSQL is attempted. A database outage backs up into the spool with delivery retried at most once per second; a graceful shutdown or process kill leaves undelivered batches spooled for replay after restart. The append cost (one write plus one fsync per batch of up to 1,000 events) lands on the database writer worker, never the forwarding goroutine.
+- **Idempotent replay.** Each access row carries a per-request id assigned at enqueue; records replayed after a restart skip ids already stored, so a crash between the database commit and the segment deletion stores no duplicate rows. A segment is deleted only after every record in it is stored.
+- **Bounded and counted, never silent.** The spool is capped by `ACCESS_SPOOL_MAX_BYTES` (default 64 MiB, 1 MiB–1 GiB) and `ACCESS_SPOOL_MAX_AGE` (default 24 h, 1 m–168 h). A record tail torn by power loss is detected by its length prefix and CRC at the next start, truncated, and its declared event count is reported.
+- **Loss accounting by cause.** `aegis_access_logs_dropped_by_cause{cause="spool_overflow"|"spool_expired"|"spool_corrupt"|"spool_write_failed"}`, `aegis_access_spool_bytes` and `aegis_access_spool_pending_events` gauges, and `/api/status` fields (`access_spool`, per-cause drop counts) make every lost request attributable. Without the spool, behavior is unchanged.
+
 ## Unreleased — Message templates with quoted placeholders are no longer refused (#308)
 
 - **Templates and translations pass by default.** CRS 942550 looks for JSON and array constants in SQL and also matches a quoted placeholder, so texts such as `<a href="{{url}}">`, `Could not open "{0}".` and `File '{name}' was not found.` were refused. Prose confirmation now leaves this rule's weight out when everything it matches in an argument is a quoted placeholder.

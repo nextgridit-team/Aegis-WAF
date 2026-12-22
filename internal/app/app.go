@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -150,6 +151,11 @@ type App struct {
 	access                        chan accessEvent
 	dropped                       atomic.Uint64
 	stdoutDropped                 atomic.Uint64
+	spool                         *accessSpool
+	spoolOverflow                 atomic.Uint64
+	spoolExpired                  atomic.Uint64
+	spoolCorrupt                  atomic.Uint64
+	spoolWriteFailed              atomic.Uint64
 	unexportedAccess              atomic.Int64
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
@@ -170,6 +176,14 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	}
 	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
 	a.prom = newGatewayTelemetry(a)
+	if cfg.AccessSpoolDir != "" {
+		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
+		if e != nil {
+			db.Close()
+			return nil, fmt.Errorf("access spool: %w", e)
+		}
+		a.spool = spool
+	}
 	if cfg.SnapshotCacheFile != "" {
 		if e := a.restoreSnapshotCache(); e != nil {
 			slog.Warn("snapshot cache unavailable; database startup required")

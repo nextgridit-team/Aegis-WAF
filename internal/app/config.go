@@ -26,6 +26,9 @@ type Config struct {
 	Key                                                                      []byte
 	Refresh                                                                  time.Duration
 	FeedInterval                                                             time.Duration
+	AccessSpoolDir                                                           string
+	AccessSpoolMaxBytes                                                      int64
+	AccessSpoolMaxAge                                                        time.Duration
 }
 
 func secret(name string) (string, error) {
@@ -90,6 +93,18 @@ func LoadConfig() (Config, error) {
 	c.CommunityRuleBudget, e = strconv.Atoi(env("COMMUNITY_RULE_BUDGET", strconv.Itoa(defaultCommunityRuleBudget)))
 	if e != nil || c.CommunityRuleBudget < 1 || c.CommunityRuleBudget > maxCommunityRuleBudget {
 		return c, fmt.Errorf("COMMUNITY_RULE_BUDGET must be between 1 and %d", maxCommunityRuleBudget)
+	}
+	c.AccessSpoolDir = env("ACCESS_SPOOL_DIR", "")
+	c.AccessSpoolMaxBytes, e = strconv.ParseInt(env("ACCESS_SPOOL_MAX_BYTES", strconv.FormatInt(64<<20, 10)), 10, 64)
+	if e != nil || c.AccessSpoolMaxBytes < 1<<20 || c.AccessSpoolMaxBytes > 1<<30 {
+		return c, errors.New("ACCESS_SPOOL_MAX_BYTES must be between 1048576 and 1073741824 bytes")
+	}
+	c.AccessSpoolMaxAge, e = time.ParseDuration(env("ACCESS_SPOOL_MAX_AGE", "24h"))
+	if e != nil || c.AccessSpoolMaxAge < time.Minute || c.AccessSpoolMaxAge > 7*24*time.Hour {
+		return c, errors.New("ACCESS_SPOOL_MAX_AGE must be between 1m and 168h")
+	}
+	if c.AccessSpoolDir != "" && !filepath.IsAbs(c.AccessSpoolDir) {
+		return c, errors.New("ACCESS_SPOOL_DIR must be an absolute path")
 	}
 	c.SnapshotCacheFile = env("SNAPSHOT_CACHE_FILE", "")
 	c.SnapshotCacheMaxAge, e = time.ParseDuration(env("SNAPSHOT_CACHE_MAX_AGE", "24h"))
