@@ -79,7 +79,7 @@ linters:
         - name: unhandled-error      # G2
           arguments:
             - "fmt\\.(Fprint|Fprintf|Fprintln|Print|Printf|Println)"
-            - "(\\\\*?strings\\\\.Builder|\\\\*?bytes\\\\.Buffer)\\\\.Write.*"
+            - "(\\*?strings\\.Builder|\\*?bytes\\.Buffer)\\.Write.*"
   exclusions:
     presets:
       - std-error-handling
