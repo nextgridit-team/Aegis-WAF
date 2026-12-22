@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -221,6 +222,87 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 	}
 	if !blocked {
 		t.Fatal("sustained scanning must reach the block tier")
+	}
+}
+
+// The challenge-failure contribution (weight 8) must land in enforce mode
+// too: the block threshold below is reachable only through it — three scanner
+// probes stand the record at 3, the failed-challenge reissue's deferred
+// update carries it to 12, and the next request acts on the raised record.
+// Weight-1 contributions alone would need eleven probes to block.
+func TestClientRiskEnforceChallengeFailureBlocks(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	api := clientRiskAdmin(t, a)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	now := time.Now()
+	chain, key := testCertificate(t, []string{"enforce-cf.test"}, 301, now.Add(-time.Hour), now.Add(24*time.Hour))
+	certID := mustID(t, api.call("POST", "/api/certificates", map[string]string{"name": "Enforce CF TLS", "chain_pem": chain, "private_key_pem": key}, 200))
+	riskEnforceSite(t, api, up, riskEnforceSiteSpec{host: "enforce-cf.test", mode: "enforce", challenge: true, certID: certID, thresholds: clientRiskThresholds{Log: 2, Challenge: 3, Block: 11, LongBlock: 100}})
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	server, base := fingerprintTLSServer(t, a)
+	t.Cleanup(server.Close)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// A browser-like client: it carries the pending cookie back on the
+	// reissue, which is what attributes the dead challenge to the record.
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "enforce-cf.test"}}, Timeout: 60 * time.Second, Jar: jar, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	t.Cleanup(client.CloseIdleConnections)
+	get := func(path string) (int, bool) {
+		t.Helper()
+		r, e := http.NewRequestWithContext(context.Background(), "GET", base+path, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		r.Host = "enforce-cf.test"
+		r.Header.Set("Accept", "text/html")
+		res, e := client.Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		challenged := res.Header.Get("Set-Cookie") != ""
+		if e := res.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
+		return res.StatusCode, challenged
+	}
+	for i := 0; i < 2; i++ {
+		if status, _ := get("/.env"); status != 200 {
+			t.Fatalf("probe %d must forward below the challenge tier, got %d", i+1, status)
+		}
+	}
+	// The third probe crosses the challenge tier: the interstitial, with the
+	// pending cookie in the jar.
+	status, challenged := get("/.env")
+	if status != 403 || !challenged {
+		t.Fatalf("challenge tier must serve the challenge and set its cookie, got %d challenged=%v", status, challenged)
+	}
+	// Kill the challenge the cookie names — the natural death (expired
+	// unused), so the reissue carries a validly signed cookie whose
+	// challenge row is gone.
+	if _, e := a.db.Exec(context.Background(), "UPDATE bot_challenges SET expires_at = now() - interval '1 second'"); e != nil {
+		t.Fatal(e)
+	}
+	// The reissue: request-time the record reads 3+1=4, below the block
+	// threshold, so the challenge is re-served (403, a fresh cookie) — the
+	// deferred update then attributes the failed challenge (weight 8) and
+	// the record stands at 12.
+	if status, _ = get("/.env"); status != 403 {
+		t.Fatalf("the failed-challenge reissue must re-serve the challenge, got %d", status)
+	}
+	// The next request acts on the raised record: 12+1 crosses the block
+	// threshold (11) — only reachable through the weight-8 contribution.
+	if status, _ = get("/.env"); status != 429 {
+		t.Fatalf("the failed-challenge contribution must carry the record to the block tier, got %d", status)
 	}
 }
 
