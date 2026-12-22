@@ -78,6 +78,7 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 // nonPackClasses are held-out sets recorded for detection mechanisms the pack
 // does not own; see the skip in heldOutCases for why they are not walked here.
 var nonPackClasses = map[string]bool{
+	"upload-names":     true, // #252 upload-name confirmation: attacks in multipart file names
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
