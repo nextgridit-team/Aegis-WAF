@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -67,14 +68,49 @@ func isProse(value string) bool {
 	return !libinjection.IsXSS(value)
 }
 
+// isDecodedProse reports whether a value that still carries percent or plus
+// encoding (a multipart part, or a JSON string from a client that encoded the
+// text) is plain prose after exactly one decoding. Query and urlencoded form
+// values arrive decoded, but these do not, while CRS's urlDecodeUni
+// transformation decodes them before its regex rules match the words. One
+// decoding only: a value that still contains "%" afterwards (double encoding)
+// or does not decode cleanly is not prose. isProse then applies the same
+// shape, size and libinjection checks to the decoded text. The raw value is
+// bounded by the same limit as prose itself.
+func isDecodedProse(value string) bool {
+	if len(value) > proseMaxBytes || !strings.ContainsAny(value, "%+") {
+		return false
+	}
+	decoded, err := url.QueryUnescape(value)
+	if err != nil || strings.Contains(decoded, "%") {
+		return false
+	}
+	return isProse(decoded)
+}
+
+// allProse reports whether there is at least one value and every value is
+// prose, raw or (with modes.decoded) after one percent-decoding (issue #217).
+func allProse(values []string, modes waiverModes) bool {
+	if len(values) == 0 {
+		return false
+	}
+	for _, value := range values {
+		if !isProse(value) && (!modes.decoded || !isDecodedProse(value)) {
+			return false
+		}
+	}
+	return true
+}
+
 // proseArgument reports whether a matched variable is a request argument whose
-// raw values (before CRS transformations) are all prose, or an XML element
+// raw values (before CRS transformations) are all prose (or, with
+// modes.decoded, prose after one percent-decoding), or an XML element
 // content match (issue #165: parsed documents carry prose too, and the same
 // regex-only SQLi/XSS families score it). XML content values share one
 // collection key, so the waiver is per matched value; a document whose other
 // elements are not prose keeps their weight. Attribute values are never
 // waived.
-func proseArgument(state plugintypes.TransactionState, data types.MatchData) bool {
+func proseArgument(state plugintypes.TransactionState, data types.MatchData, modes waiverModes) bool {
 	name := data.Variable().Name()
 	if name == "REQUEST_XML" {
 		// Element content only: the matched value itself must be plain
@@ -90,23 +126,17 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData) boo
 	if !ok {
 		return false
 	}
-	raw := keyed.Get(data.Key())
-	if len(raw) == 0 {
-		return false
-	}
-	for _, value := range raw {
-		if !isProse(value) {
-			return false
-		}
-	}
-	return true
+	return allProse(keyed.Get(data.Key()), modes)
 }
 
 // waiverModes is the set of waiver families the operator enabled: prose
 // confirmation (#156), GraphQL confirmation (#166) and operator-declared
 // rich-text fields (#192).
 type waiverModes struct {
-	prose    bool
+	prose bool
+	// decoded: prose confirmation also accepts values that are prose once
+	// percent-decoded (#217); only with prose.
+	decoded  bool
 	graphql  bool
 	richText map[string]bool
 }
@@ -157,7 +187,7 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.graphql && graphqlConfirmable(id) && graphqlArgument(w.documents, data):
 		w.removed += weight
 		w.graphql.add(id)
-	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data):
+	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data, w.modes):
 		w.removed += weight
 		w.prose.add(id)
 	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
