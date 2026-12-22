@@ -153,9 +153,7 @@ func TestDNSIntegration(t *testing.T) {
 	defer ca.server.Close()
 	ca.dns = true
 	ca.dnsValidate = func() bool { mu.Lock(); defer mu.Unlock(); return len(records) > 0 }
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = ca.server.Client().Transport
-	defer func() { http.DefaultTransport = oldTransport }()
+	oldTransport := swapDefaultTransport(t, ca.server.Client().Transport)
 	// The test transport above needs an independent plain HTTP transport to the fake API.
 	a.dnsTransport = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		clone := r.Clone(r.Context())

@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -78,20 +81,30 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 // nonPackClasses are held-out sets recorded for detection mechanisms the pack
 // does not own; see the skip in heldOutCases for why they are not walked here.
 var nonPackClasses = map[string]bool{
+	"upload-names":     true, // #252 upload-name confirmation: attacks in multipart file names
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
+	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
+	"domain-paths":     true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
+	"odata-options":    true, // #297 OData confirmation: query options beside operators, not pack rules
+	"json-lines":       true, // #304 JSON lines as text/plain: body format handling, not pack rules
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
+	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
+	"html-documents":   true, // #311 markup confirmation: complete documents and comments, not pack rules
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
 	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
+
+	"quoted-placeholders": true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
+	"http-version-text":   true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
@@ -101,6 +114,112 @@ func testCaseString(testCase map[string]any, key string) string {
 		return v
 	}
 	return ""
+}
+
+// heldOutTemplate is the {{encoder:TEXT}} shape tests/efficacy.py expands
+// for held-out cases (HELDOUT_TEMPLATE there). Like the Python regex, the
+// closing "}}" is the last of a run of braces, so a JSON payload keeps its
+// own trailing brace; expandHeldOutTemplates enforces that after the match.
+var heldOutTemplate = regexp.MustCompile(`(?s)\{\{([a-z0-9,]+):(.*?)\}\}`)
+
+// expandHeldOutTemplates expands every {{encoder:TEXT}} template in value
+// the way tests/efficacy.py's heldout_expand does, so the walker replays the
+// same request the Python harness sends. An unknown encoder name is an
+// error, never a silent pass-through: an unexpanded template would send a
+// different request than the efficacy harness and quietly mis-score the
+// case.
+func expandHeldOutTemplates(value string) (string, error) {
+	var out strings.Builder
+	for {
+		location := heldOutTemplate.FindStringSubmatchIndex(value)
+		if location == nil {
+			out.WriteString(value)
+			return out.String(), nil
+		}
+		// The non-greedy match ends at the first "}}"; a payload that ends
+		// in "}" keeps it by closing at the end of the brace run instead.
+		end := location[1]
+		for end < len(value) && value[end] == '}' {
+			end++
+		}
+		expanded, e := applyHeldOutEncoders(value[location[2]:location[3]], value[location[4]:end-2])
+		if e != nil {
+			return "", e
+		}
+		out.WriteString(value[:location[0]])
+		out.WriteString(expanded)
+		value = value[end:]
+	}
+}
+
+// applyHeldOutEncoders applies the comma-separated encoder names left to
+// right, mirroring tests/efficacy.py's HELDOUT_ENCODERS so both harnesses
+// expand a template to identical bytes.
+func applyHeldOutEncoders(spec, text string) (string, error) {
+	for _, name := range strings.Split(spec, ",") {
+		switch name {
+		case "b64":
+			text = base64.StdEncoding.EncodeToString([]byte(text))
+		case "b64raw":
+			text = base64.RawStdEncoding.EncodeToString([]byte(text))
+		case "b64url":
+			text = base64.RawURLEncoding.EncodeToString([]byte(text))
+		case "url":
+			text = percentEncodeAll(text)
+		default:
+			return "", fmt.Errorf("unknown held-out encoder %q", name)
+		}
+	}
+	return text, nil
+}
+
+// percentEncodeAll percent-encodes every byte outside the RFC 3986
+// unreserved set, matching urllib.parse.quote(text, safe="") so a {{url:…}}
+// template expands to the same bytes in both harnesses.
+func percentEncodeAll(text string) string {
+	var out strings.Builder
+	for _, b := range []byte(text) {
+		switch {
+		case b >= 'A' && b <= 'Z', b >= 'a' && b <= 'z', b >= '0' && b <= '9',
+			b == '-', b == '_', b == '.', b == '~':
+			out.WriteByte(b)
+		default:
+			fmt.Fprintf(&out, "%%%02X", b)
+		}
+	}
+	return out.String()
+}
+
+// expandHeldOutJSON expands templates inside a body_json value (strings,
+// nested objects and arrays), mirroring heldout_expand's recursion, so the
+// marshalled body carries the same payload bytes the Python harness sends.
+func expandHeldOutJSON(value any) (any, error) {
+	switch typed := value.(type) {
+	case string:
+		return expandHeldOutTemplates(typed)
+	case map[string]any:
+		expanded := make(map[string]any, len(typed))
+		for key, item := range typed {
+			value, e := expandHeldOutJSON(item)
+			if e != nil {
+				return nil, fmt.Errorf("body_json field %q: %w", key, e)
+			}
+			expanded[key] = value
+		}
+		return expanded, nil
+	case []any:
+		expanded := make([]any, len(typed))
+		for index, item := range typed {
+			value, e := expandHeldOutJSON(item)
+			if e != nil {
+				return nil, fmt.Errorf("body_json item %d: %w", index, e)
+			}
+			expanded[index] = value
+		}
+		return expanded, nil
+	default:
+		return value, nil
+	}
 }
 
 func heldOutCases(t *testing.T) map[string][]map[string]any {
@@ -152,23 +271,46 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 			if method == "" {
 				method = "GET"
 			}
-			path := testCaseString(testCase, "path")
+			id := testCaseString(testCase, "id")
+			path, e := expandHeldOutTemplates(testCaseString(testCase, "path"))
+			if e != nil {
+				t.Fatalf("%s %s: path: %v", class, id, e)
+			}
 			if path == "" {
 				path = "/"
 			}
-			var body *strings.Reader
+			// The Python harness expands {{encoder:…}} templates in every
+			// case string and marshals body_json (heldout_expand and
+			// corpus_request_body); the builder does the same so the walker
+			// replays the identical request.
+			bodyText, jsonBody := "", false
 			if raw, ok := testCase["body"].(string); ok {
-				body = strings.NewReader(raw)
-			} else {
-				body = strings.NewReader("")
+				if bodyText, e = expandHeldOutTemplates(raw); e != nil {
+					t.Fatalf("%s %s: body: %v", class, id, e)
+				}
+			} else if document, ok := testCase["body_json"].(map[string]any); ok {
+				expanded, expandErr := expandHeldOutJSON(document)
+				if expandErr != nil {
+					t.Fatalf("%s %s: body_json: %v", class, id, expandErr)
+				}
+				encoded, marshalErr := json.Marshal(expanded)
+				if marshalErr != nil {
+					t.Fatalf("%s %s: body_json: %v", class, id, marshalErr)
+				}
+				bodyText, jsonBody = string(encoded), true
 			}
+			body := strings.NewReader(bodyText)
 			r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, body)
 			r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 			r.Header.Set("Accept", "text/html")
 			if headers, ok := testCase["headers"].(map[string]any); ok {
 				if contentType, ok := headers["Content-Type"].(string); ok {
 					r.Header.Set("Content-Type", contentType)
+				} else if jsonBody {
+					r.Header.Set("Content-Type", "application/json")
 				}
+			} else if jsonBody {
+				r.Header.Set("Content-Type", "application/json")
 			} else if body.Len() > 0 {
 				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			}
@@ -180,7 +322,6 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 				}
 			}
 			expect := testCaseString(testCase, "expect")
-			id := testCaseString(testCase, "id")
 			if expect == "block" {
 				attacks++
 				if len(packIDs) == 0 {

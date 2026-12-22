@@ -27,6 +27,7 @@ func TestBrowserBodiesPass(t *testing.T) {
 		"csp report":     {"application/csp-report", `{"csp-report":{"document-uri":"https://example.com/","blocked-uri":"inline","original-policy":"default-src 'self'"}}`},
 		"json object":    {beaconType, `{"event":"page_view","path":"/pricing"}`},
 		"json array":     {"text/plain", ` [{"event":"a"},{"event":"b"}]`},
+		"json lines":     {beaconType, "{\"a\":1}\n{\"a\":2}"},
 		"query string":   {beaconType, "v=2&en=page_view&dl=https%3A%2F%2Fexample.com%2F"},
 		"one per line":   {beaconType, "en=page_view&n=1\r\nen=scroll&n=2"},
 		"text":           {beaconType, "Widget loaded in 412 ms"},
@@ -50,7 +51,7 @@ func TestPlainTextRefusesOtherFormats(t *testing.T) {
 		"xml after space":  "\r\n <r>1</r>",
 		"broken json":      `{"a":1,}`,
 		"json then text":   `{"a":1} x`,
-		"json lines":       "{\"a\":1}\n{\"a\":2}",
+		"json then broken": "{\"a\":1}\n{\"a\":2,}",
 		"json string":      `"a"`,
 		"multipart":        "--b\r\n\r\n1\r\n--b--",
 		"json escape":      `x \u0031`,
@@ -243,7 +244,7 @@ func BenchmarkPlainText(b *testing.B) {
 		defer tx.Close()
 		r := decodeRequest("POST", "/collect", "application/json", batch, nil)
 		for b.Loop() {
-			selectPlainTextProcessor(tx, r, []byte(batch))
+			selectPlainTextProcessor(tx, r, []byte(batch), len(batch))
 		}
 	})
 }

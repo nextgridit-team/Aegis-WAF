@@ -35,6 +35,20 @@ type testAPI struct {
 	base, csrf string
 }
 
+// swapDefaultTransport replaces http.DefaultTransport for the rest of the test
+// and returns the previous one. The ACME client has no transport of its own, so
+// a test CA can only be reached this way. Every HTTP client in the process
+// reads the variable, so the test must not be parallel: t.Setenv panics if it
+// or a parent is.
+func swapDefaultTransport(t *testing.T, transport http.RoundTripper) http.RoundTripper {
+	t.Helper()
+	t.Setenv("AEGIS_TEST_NOT_PARALLEL", "1")
+	previous := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	return previous
+}
+
 func (c *testAPI) call(method, path string, body any, want int) []byte {
 	c.t.Helper()
 	b, _ := json.Marshal(body)
@@ -280,9 +294,7 @@ func TestIntegration(t *testing.T) {
 		c.t = t
 		ca := newTestCA(t, a, b)
 		defer ca.server.Close()
-		old := http.DefaultTransport
-		http.DefaultTransport = ca.server.Client().Transport
-		defer func() { http.DefaultTransport = old }()
+		swapDefaultTransport(t, ca.server.Client().Transport)
 		c.call("GET", "/api/acme/directory?url="+url.QueryEscape(ca.server.URL+"/directory"), nil, 200)
 		c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": false}, 400)
 		account := mustID(t, c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": true}, 201))

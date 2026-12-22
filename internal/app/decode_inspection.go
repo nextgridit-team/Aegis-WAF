@@ -64,6 +64,7 @@ type decodeCandidate struct {
 	field string // operator-facing location, e.g. ARGS:token
 	chain []string
 	value string
+	saml  bool // a confirmed SAML message (saml_confirmation.go)
 }
 
 func compileDecodeWAF(configuration coraza.WAFConfig, exclusions string) (coraza.WAF, error) {
@@ -256,6 +257,7 @@ func (a *App) inspectDecoded(runtime *managedSignatureRuntime, main types.Transa
 	}
 	if runtime.Options.SAMLConfirmation == "on" {
 		result.SAMLConfirmed = confirmSAML(candidates)
+		candidates = separateSAMLValues(candidates, runtime.Options.ArgumentLimit)
 	}
 	return a.inspectCandidates(runtime, runtime.DecodeWAF, candidates, r, ip, reliable, result)
 }

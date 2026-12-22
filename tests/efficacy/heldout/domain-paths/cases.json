@@ -1,0 +1,234 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for a domain name or e-mail address as the last path segment (rule 920440 reads .com as a DOS program). Self-authored and synthetic. Benign cases (expect=allow) are DNS, user and site administration URLs. Attack cases (expect=block) request DOS programs, files with other restricted extensions whose names contain a domain, or put another attack beside a domain. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-cgi-command",
+      "expect": "block",
+      "method": "GET",
+      "path": "/cgi-bin/command.com"
+    },
+    {
+      "id": "atk-scripts-command",
+      "expect": "block",
+      "method": "GET",
+      "path": "/scripts/command.com?/c+dir"
+    },
+    {
+      "id": "atk-command-upper",
+      "expect": "block",
+      "method": "GET",
+      "path": "/tools/COMMAND.COM"
+    },
+    {
+      "id": "atk-format",
+      "expect": "block",
+      "method": "GET",
+      "path": "/dos/format.com"
+    },
+    {
+      "id": "atk-cgi-other-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/cgi-bin/example.com"
+    },
+    {
+      "id": "atk-test-virus-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/download/eicar.com"
+    },
+    {
+      "id": "atk-system-directory",
+      "expect": "block",
+      "method": "GET",
+      "path": "/windows/system32/tree.com"
+    },
+    {
+      "id": "atk-sql-dump",
+      "expect": "block",
+      "method": "GET",
+      "path": "/backup/example.com.sql"
+    },
+    {
+      "id": "atk-private-key",
+      "expect": "block",
+      "method": "GET",
+      "path": "/ssl/example.com.key"
+    },
+    {
+      "id": "atk-certificate-bundle",
+      "expect": "block",
+      "method": "GET",
+      "path": "/ssl/www.example.com.pem"
+    },
+    {
+      "id": "atk-site-config",
+      "expect": "block",
+      "method": "GET",
+      "path": "/nginx/sites/example.com.conf"
+    },
+    {
+      "id": "atk-site-backup",
+      "expect": "block",
+      "method": "GET",
+      "path": "/example.com.bak"
+    },
+    {
+      "id": "atk-access-log",
+      "expect": "block",
+      "method": "GET",
+      "path": "/logs/example.com.log"
+    },
+    {
+      "id": "atk-web-config",
+      "expect": "block",
+      "method": "GET",
+      "path": "/example.com/web.config"
+    },
+    {
+      "id": "atk-database-file",
+      "expect": "block",
+      "method": "GET",
+      "path": "/data/dana@example.com.db"
+    },
+    {
+      "id": "atk-semicolon-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/whois/backup.sql;example.com"
+    },
+    {
+      "id": "atk-encoded-slash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files/backup.sql%2Fexample.com"
+    },
+    {
+      "id": "atk-null-byte",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files/backup.sql%00.com"
+    },
+    {
+      "id": "atk-space-in-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files/my%20tool.com"
+    },
+    {
+      "id": "atk-sql-in-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/whois/example.com?id=1%27%20UNION%20SELECT%20name%2C%20pass%20FROM%20users--%20-"
+    },
+    {
+      "id": "atk-script-in-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/whois/example.com?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E"
+    },
+    {
+      "id": "atk-traversal",
+      "expect": "block",
+      "method": "GET",
+      "path": "/whois/../../../../etc/passwd/example.com"
+    },
+    {
+      "id": "atk-command-in-query",
+      "expect": "block",
+      "method": "GET",
+      "path": "/dns/example.com?host=%3Bcat%20/etc/passwd"
+    },
+    {
+      "id": "ben-dns-zone",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/dns/zones/example.com"
+    },
+    {
+      "id": "ben-whois",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/whois/shop.example.com"
+    },
+    {
+      "id": "ben-user-email",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/users/dana.moss@example.com"
+    },
+    {
+      "id": "ben-user-email-encoded",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/api/v1/users/dana%40example.com"
+    },
+    {
+      "id": "ben-email-plus-tag",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/unsubscribe/sam+news@mail.example.com"
+    },
+    {
+      "id": "ben-dmarc-record",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/dns/records/_dmarc.example.com"
+    },
+    {
+      "id": "ben-wildcard-certificate",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/certificates/*.example.com"
+    },
+    {
+      "id": "ben-upper-case",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/domains/Example.COM"
+    },
+    {
+      "id": "ben-punycode",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/domains/xn--bcher-kva.example.com"
+    },
+    {
+      "id": "ben-query-after-domain",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/reports/www.example.com?from=2026-11-01&to=2026-11-30"
+    },
+    {
+      "id": "ben-avatar",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/avatar/dana@example.com?s=80"
+    },
+    {
+      "id": "ben-site-cache",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/purge/zone/cdn-1.example.com"
+    },
+    {
+      "id": "ben-package-id",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/apps/details/org.example.com"
+    },
+    {
+      "id": "ben-two-domains",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/compare/example.com/example.net.example.com"
+    },
+    {
+      "id": "ben-encoded-parent",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/%D0%B4%D0%BE%D0%BC%D0%B5%D0%BD%D1%8B/example.com"
+    }
+  ]
+}
