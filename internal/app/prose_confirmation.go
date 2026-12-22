@@ -24,6 +24,13 @@ import (
 // (issue #165) qualify; XML attribute values never do. libinjection's own
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
 // protocol, ...) always count.
+//
+// The same threshold application also removes the weight of the rich-text
+// waiver set (issue #192) on arguments declared by the operator as rich-text
+// fields: 941100 (libinjection's detector, which fires on ordinary element
+// markup), 941160 (HTML tags), 932235 and 932370 (code-block commands).
+// The script-tag, event-handler and URL-scheme XSS classes and every other
+// family always count on those fields too.
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -95,66 +102,129 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData) boo
 	return true
 }
 
-// proseDecision applies the anomaly threshold with unconfirmed weight removed:
-// prose weight when prose is set, and grammar weight on the arguments that
-// parse as GraphQL documents when graphql is set (issue #166; parsed only
-// once the threshold was reached, and returned for the literal pass).
+// waiverModes is the set of waiver families the operator enabled: prose
+// confirmation (#156), GraphQL confirmation (#166) and operator-declared
+// rich-text fields (#192).
+type waiverModes struct {
+	prose    bool
+	graphql  bool
+	richText map[string]bool
+}
+
+// waiverOutcome carries the decision's evidence: the rule ids whose weight
+// was not counted, per family, and the parsed GraphQL documents for the
+// literal pass.
+type waiverOutcome struct {
+	waived         []int
+	graphqlWaived  []int
+	richTextWaived []int
+	documents      map[string]*graphqlDocument
+}
+
+// waiverFamily remembers which rule ids of one family had weight removed.
+type waiverFamily struct {
+	ids  []int
+	seen map[int]bool
+}
+
+// add records that the rule had one value's weight removed.
+func (f *waiverFamily) add(id int) {
+	if !f.seen[id] {
+		f.seen[id] = true
+		f.ids = append(f.ids, id)
+	}
+}
+
+// waiverContext walks the matched rules and removes the weight of the
+// values a waiver family claims. CRS adds a rule's weight once per matched
+// value, so the weight is removed per waived value; any other value of the
+// same rule still counts.
+type waiverContext struct {
+	modes     waiverModes
+	documents map[string]*graphqlDocument
+	removed   int
+	prose     waiverFamily
+	graphql   waiverFamily
+	richText  waiverFamily
+}
+
+// waiveData removes the weight of one matched value under the first family
+// that claims it. The families are mutually exclusive per value, matching
+// the single-pass decision they replaced: a data point waived by one
+// family's condition is not counted again for another.
+func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, data types.MatchData, weight int) {
+	switch {
+	case w.modes.graphql && graphqlConfirmable(id) && graphqlArgument(w.documents, data):
+		w.removed += weight
+		w.graphql.add(id)
+	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data):
+		w.removed += weight
+		w.prose.add(id)
+	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
+		w.removed += weight
+		w.richText.add(id)
+	}
+}
+
+// scan walks every matched rule and waives the weight of the values the
+// enabled families claim.
+func (w *waiverContext) scan(tx types.Transaction, state plugintypes.TransactionState) {
+	for _, match := range tx.MatchedRules() {
+		weight := proseSeverityWeight[strings.ToLower(match.Rule().Severity().String())]
+		if weight == 0 {
+			continue
+		}
+		id := match.Rule().ID()
+		for _, data := range match.MatchedDatas() {
+			w.waiveData(state, id, data, weight)
+		}
+	}
+}
+
+// proseDecision applies the anomaly threshold with unconfirmed weight
+// removed: prose weight when prose confirmation is set, grammar weight on
+// the arguments that parse as GraphQL documents when GraphQL confirmation
+// is set (issue #166; parsed only once the threshold was reached, and
+// returned for the literal pass), and the rich-text waiver set's weight on
+// the arguments the operator declared as rich-text fields (issue #192).
 // evaluated reports that CRS found the threshold reached (949110 matched);
-// block reports that it is still reached; waived and graphqlWaived list the
-// rule ids whose weight was not counted. Anything it cannot read fails closed
+// block reports that it is still reached; the outcome lists the rule ids
+// whose weight was not counted. Anything it cannot read fails closed
 // (block).
-func proseDecision(tx types.Transaction, threshold int, prose, graphql bool) (evaluated, block bool, waived, graphqlWaived []int, documents map[string]*graphqlDocument) {
+func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (evaluated, block bool, outcome waiverOutcome) {
 	for _, match := range tx.MatchedRules() {
 		if match.Rule().ID() == proseBlockingRule {
 			evaluated = true
 		}
 	}
 	if !evaluated {
-		return false, false, nil, nil, nil
+		return false, false, outcome
 	}
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
-		return true, true, nil, nil, nil
+		return true, true, outcome
 	}
 	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
 	if e != nil {
-		return true, true, nil, nil, nil
+		return true, true, outcome
 	}
-	if graphql {
-		documents = graphqlArguments(tx)
+	ctx := waiverContext{
+		modes:    modes,
+		prose:    waiverFamily{seen: map[int]bool{}},
+		graphql:  waiverFamily{seen: map[int]bool{}},
+		richText: waiverFamily{seen: map[int]bool{}},
 	}
-	// CRS adds a rule's weight once per matched value, so the weight is
-	// removed per waived value; any other value of the same rule still counts.
-	removed := 0
-	seen, seenGraphQL := map[int]bool{}, map[int]bool{}
-	for _, match := range tx.MatchedRules() {
-		id := match.Rule().ID()
-		proseRule, graphqlRule := prose && proseConfirmable(id), len(documents) > 0 && graphqlConfirmable(id)
-		if !proseRule && !graphqlRule {
-			continue
-		}
-		weight := proseSeverityWeight[strings.ToLower(match.Rule().Severity().String())]
-		if weight == 0 {
-			continue
-		}
-		for _, data := range match.MatchedDatas() {
-			switch {
-			case graphqlRule && graphqlArgument(documents, data):
-				removed += weight
-				if !seenGraphQL[id] {
-					seenGraphQL[id] = true
-					graphqlWaived = append(graphqlWaived, id)
-				}
-			case proseRule && proseArgument(state, data):
-				removed += weight
-				if !seen[id] {
-					seen[id] = true
-					waived = append(waived, id)
-				}
-			}
-		}
+	if modes.graphql {
+		ctx.documents = graphqlArguments(tx)
 	}
-	sort.Ints(waived)
-	sort.Ints(graphqlWaived)
-	return true, score-removed >= threshold, waived, graphqlWaived, documents
+	ctx.scan(tx, state)
+	sort.Ints(ctx.prose.ids)
+	sort.Ints(ctx.graphql.ids)
+	sort.Ints(ctx.richText.ids)
+	return true, score-ctx.removed >= threshold, waiverOutcome{
+		waived:         ctx.prose.ids,
+		graphqlWaived:  ctx.graphql.ids,
+		richTextWaived: ctx.richText.ids,
+		documents:      ctx.documents,
+	}
 }
