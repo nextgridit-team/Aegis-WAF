@@ -27,6 +27,10 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Detect LDAP extensible-match and nested-negation filter injection (#285)
+
+- The detection pack's LDAP filter rules gain three scoring rules: an extensible-match assertion (`attribute[:dn]:<dotted OID or rule name>:=value` — the shape `userPassword:2.5.13.18:=x`), an injected filter fragment (a wildcard or branch operator directly followed by a parenthesis, together with a nested negation `(!(` or an `objectclass=*` filter, in either order), and the same fragment shapes in their percent-encoded form — which is what multipart and JSON parts carry when a client URL-encodes a filter and no layer decodes it there. Times, host:port pairs, bare OIDs in documentation, Pascal's `x:=`, arithmetic like `3*(2+1)` and character-by-character percent-encoding documentation do not match. The signed feed is rebuilt.
+
 ## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
 
 - **The frozen policy snapshot no longer dominates request investigation responses.** `GET /api/access-logs/{id}` and the MCP `get_request_details` tool omitted nothing from the recorded policy spec, so a single investigation response could be megabytes with ~97% of it the snapshot. The response now omits `policy_snapshot` by default — the `event` field still names the policy and its revision, and the matched custom rules keep their recorded definitions, so drafting an exception needs nothing more. Pass `?include_policy_snapshot=true` (REST) or `include_policy_snapshot:true` (MCP tool input) for the full snapshot; the dashboard passes the flag where it renders the recorded definition.
