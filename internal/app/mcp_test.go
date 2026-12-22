@@ -26,6 +26,7 @@ func (tr agentTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	return tr.base.RoundTrip(r)
 }
 func TestAgentIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	srv := httptest.NewTLSServer(a.Management())

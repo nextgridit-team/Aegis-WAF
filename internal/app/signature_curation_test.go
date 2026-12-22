@@ -126,6 +126,7 @@ func TestCuratedSourceReview(t *testing.T) {
 	}
 }
 func TestCuratedSignatureIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	source, e := bundledSignatureSet()

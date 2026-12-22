@@ -24,6 +24,7 @@ import (
 // The headline red case: on main there is no saved-search surface at all, so
 // every call below fails before the lifecycle can run.
 func TestSavedSearchLifecycle(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	site := investigationSite(t, c, "Saved search", "saved.example.com")
 	base := time.Now().Add(-time.Hour).UTC()
@@ -104,6 +105,7 @@ func TestSavedSearchLifecycle(t *testing.T) {
 // accepts: unknown keys (including pagination) and malformed values are
 // rejected at save time, with names and counts bounded.
 func TestSavedSearchValidation(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	for _, filters := range []map[string]any{
 		{"mystery": "1"},
@@ -177,6 +179,7 @@ func TestSavedSearchValidation(t *testing.T) {
 // The count of saved searches is bounded per owner, and owners never see or
 // touch each other's sets.
 func TestSavedSearchCountAndOwnership(t *testing.T) {
+	t.Parallel()
 	_, c := investigationReplica(t)
 	for n := 0; n < 50; n++ {
 		c.call("POST", "/api/saved-searches", map[string]any{"name": fmt.Sprintf("Search %02d", n), "filters": map[string]any{"status": 403}}, 201)
@@ -211,6 +214,7 @@ func TestSavedSearchCountAndOwnership(t *testing.T) {
 // Read-only administrators can list and apply saved searches but cannot
 // create, rename or delete them — the same split the agent scopes enforce.
 func TestSavedSearchReadOnlyRole(t *testing.T) {
+	t.Parallel()
 	_, c := investigationReplica(t)
 	c.call("POST", "/api/administrators", map[string]string{"username": "watcher", "password": "read only watcher long password", "role": "read_only"}, 201)
 	jar, _ := cookiejar.New(nil)
@@ -230,6 +234,7 @@ func TestSavedSearchReadOnlyRole(t *testing.T) {
 // rename or delete them; a configuration-scoped key owns its own set, and
 // keys never see each other's searches.
 func TestSavedSearchAgentScopes(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	srv := httptest.NewTLSServer(a.Management())

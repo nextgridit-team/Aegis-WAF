@@ -369,7 +369,13 @@ func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETa
 	return tx.Commit(ctx)
 }
 func (a *App) FeedWorker(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
+	// Zero keeps the production cadence; tests inject a shorter interval so
+	// scheduled-sync enforcement is observed without waiting a full tick.
+	interval := a.cfg.FeedInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {

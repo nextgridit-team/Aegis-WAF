@@ -80,6 +80,7 @@ func capacityPolicy(name string, setID string, site int64, threshold int, defaul
 
 // The eight-distinct-managed-config budget must be visible before it 409s.
 func TestPolicyCapacityReport(t *testing.T) {
+	t.Parallel()
 	api, setID, site, a := capacityFixture(t)
 	shared := capacityPolicy("Shared posture A", setID, site, 5, true)
 	mustID(t, api.call("POST", "/api/policies", shared, 200))
@@ -128,6 +129,7 @@ func TestPolicyCapacityReport(t *testing.T) {
 // A preflight check must warn before a save mints a new engine and predict
 // the 409, while the save path itself still backstops.
 func TestPolicyCapacityPreflight(t *testing.T) {
+	t.Parallel()
 	api, setID, site, _ := capacityFixture(t)
 	var first int64
 	for n := 0; n < 8; n++ {

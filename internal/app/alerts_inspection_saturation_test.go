@@ -35,6 +35,7 @@ func TestInspectionSaturationAlertKindValidation(t *testing.T) {
 // must turn those busy inspections into a deliverable alert; without the kind
 // nothing can express the condition at all.
 func TestInspectionSaturationAlert(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
 	a := newTestReplica(t, cfg)

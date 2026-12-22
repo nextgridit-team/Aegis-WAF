@@ -177,6 +177,7 @@ func TestCataloguePackageFetchAndConditional(t *testing.T) {
 	}
 }
 func TestCataloguePackageIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	m, raw := packageFixture(t)

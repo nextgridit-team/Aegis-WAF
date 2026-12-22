@@ -116,6 +116,7 @@ func TestApplicationPresetStacking(t *testing.T) {
 // per-policy selection round-trips through the policy API with unknown
 // preset ids rejected at save time.
 func TestApplicationPresetPolicyRoundTrip(t *testing.T) {
+	t.Parallel()
 	api := exceptionsAPITest(t)
 	var catalogue struct {
 		Presets []applicationPreset `json:"presets"`
