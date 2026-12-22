@@ -27,9 +27,7 @@ func imageURL(kind, start string, size int) string {
 	return "data:image/" + kind + ";base64," + base64.StdEncoding.EncodeToString(append([]byte(start), content...))
 }
 
-func inspectForm(t testing.TB, body string, mutate func(*managedSignatureOptions)) (managedSignatureResult, bool) {
-	t.Helper()
-	a, runtime := proseRuntime(t, "block", mutate)
+func inspectForm(a *App, runtime *managedSignatureRuntime, body string) (managedSignatureResult, bool) {
 	r := proseRequest("POST", "/profile", body)
 	defer func() { _ = r.Body.Close() }()
 	if strings.HasPrefix(body, "{") {
@@ -41,20 +39,22 @@ func inspectForm(t testing.TB, body string, mutate func(*managedSignatureOptions
 
 func TestImagesPassWithEvidence(t *testing.T) {
 	t.Parallel()
+	a, runtime := proseRuntime(t, "block", nil)
 	for kind, start := range map[string]string{"png": pngStart, "jpeg": jpegStart, "jpg": jpegStart, "gif": gifStart, "webp": webpStart} {
-		image := imageURL(kind, start, 3000)
+		image := imageURL(kind, start, 300)
 		for label, body := range map[string]string{
 			"form": "name=Dana&image=" + url.QueryEscape(image), "json": `{"images":["` + image + `"]}`,
 			"repeated": "image=" + url.QueryEscape(image) + "&image=" + url.QueryEscape(image),
 		} {
-			result, blocked := inspectForm(t, body, nil)
+			result, blocked := inspectForm(a, runtime, body)
 			if blocked || len(result.ImageWaived) == 0 || !slices.Contains(result.RuleIDs, 932235) {
 				t.Errorf("%s %s: blocked=%v waived=%v ids=%v", kind, label, blocked, result.ImageWaived, result.RuleIDs)
 			}
 		}
 	}
-	body := "image=" + url.QueryEscape(imageURL("png", pngStart, 3000))
-	if result, blocked := inspectForm(t, body, func(o *managedSignatureOptions) { o.ImageConfirmation = "off" }); !blocked || len(result.ImageWaived) != 0 {
+	body := "image=" + url.QueryEscape(imageURL("png", pngStart, 300))
+	a, runtime = proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ImageConfirmation = "off" })
+	if result, blocked := inspectForm(a, runtime, body); !blocked || len(result.ImageWaived) != 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ImageWaived)
 	}
 }
@@ -63,6 +63,7 @@ func TestImagesPassWithEvidence(t *testing.T) {
 // outside the image.
 func TestLookAlikesStayBlocked(t *testing.T) {
 	t.Parallel()
+	a, runtime := proseRuntime(t, "block", nil)
 	image := imageURL("png", pngStart, 300)
 	encode := func(kind, content string) string {
 		return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString([]byte(content))
@@ -80,7 +81,7 @@ func TestLookAlikesStayBlocked(t *testing.T) {
 		"another field":   "image=" + url.QueryEscape(image) + "&note=" + url.QueryEscape("x; cat /etc/passwd"),
 		"as a field name": url.QueryEscape(image) + "=1",
 	} {
-		if result, blocked := inspectForm(t, body, nil); !blocked {
+		if result, blocked := inspectForm(a, runtime, body); !blocked {
 			t.Errorf("%s: passed, ids=%v waived=%v", name, result.RuleIDs, result.ImageWaived)
 		}
 	}
