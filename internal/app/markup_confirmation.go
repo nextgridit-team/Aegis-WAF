@@ -347,24 +347,46 @@ func inertMarkupPicture(value string) bool {
 			if tag == nil {
 				return false
 			}
-			for _, attribute := range markupAttribute.FindAllStringSubmatch(tag[3], -1) {
-				source := attribute[2] + attribute[3]
-				if strings.Contains(source, "data:") &&
-					!(strings.ToLower(tag[2]) == "img" && strings.ToLower(attribute[1]) == "src" && markupImageData(source)) {
-					return false
-				}
-				if strings.ToLower(tag[2]) == "img" && strings.ToLower(attribute[1]) == "src" && strings.HasPrefix(source, "data:") {
-					picture = true
-				}
-			}
-		} else if segment := rest[:length]; strings.TrimSpace(segment) != "" {
-			if strings.Contains(segment, "data:") || !markupPictureText(segment) {
+			holds, allowed := markupPictureAttributes(tag)
+			if !allowed {
 				return false
 			}
+			picture = picture || holds
+		} else if !markupPictureTextRun(rest[:length]) {
+			return false
 		}
 		rest = rest[length:]
 	}
 	return picture
+}
+
+// markupPictureAttributes checks one tag's attributes: a data URL may only
+// sit in the src of an img, and must pass the strict picture check. It
+// reports whether the tag carries such a picture, and whether every data URL
+// in it was allowed.
+func markupPictureAttributes(tag []string) (picture, allowed bool) {
+	element := strings.ToLower(tag[2])
+	for _, attribute := range markupAttribute.FindAllStringSubmatch(tag[3], -1) {
+		name, source := strings.ToLower(attribute[1]), attribute[2]+attribute[3]
+		if !strings.Contains(source, "data:") {
+			continue
+		}
+		if element != "img" || name != "src" || !markupImageData(source) {
+			return false, false
+		}
+		picture = true
+	}
+	return picture, true
+}
+
+// markupPictureTextRun checks one text run of a picture-bearing save: plain
+// prose that leads into the picture, without a data URL in it. Empty and
+// whitespace-only runs carry nothing.
+func markupPictureTextRun(segment string) bool {
+	if strings.TrimSpace(segment) == "" {
+		return true
+	}
+	return !strings.Contains(segment, "data:") && markupPictureText(segment)
 }
 
 // waiveMarkup removes the weight of one matched value when markup confirmation
