@@ -27,6 +27,12 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — GraphQL variables named like database operators are no longer blocked (#276)
+
+- **GraphQL requests with variables such as `$where`, `$in` or `$type` pass again with the detection pack on.** The pack's rules for database operators (600000, 600001) matched those names in the `query` argument and reached the default threshold alone. GraphQL confirmation now leaves these two rules out on a value that parses as a GraphQL document, as it already did for the matching CRS rule (942290). Operators in the request's `variables`, in string literals, in other fields and in text that is not valid GraphQL still count.
+- **Evidence.** The hits stay in the rule IDs and are listed in `graphql_waived_rule_ids`.
+- **Upgrade note.** Applies wherever `managed_signatures.graphql_confirmation` is `on`, the default. Set it to `off` to count every hit on GraphQL documents.
+
 ## Unreleased — Task lists, multi-line notes and Boolean searches no longer count as SQL injection (#232)
 
 - **Ordinary lists and notes pass by default.** Prose confirmation read one line of plain words only, so a checklist with "select", "delete" and "from" on different lines was blocked. It now accepts several lines, each with an optional `- ` or `- [ ]` marker, when libinjection clears every line and the whole text, with and without the markers.
