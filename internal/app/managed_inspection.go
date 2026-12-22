@@ -231,7 +231,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	// The prose decision replaces the main pass's 949110 block, so it runs
 	// first; the decode pass keeps CRS's own threshold rule unchanged.
 	if runtime.AegisThreshold {
-		evaluated, block, waived, graphqlWaived, documents := proseDecision(transaction, runtime.Options.Threshold, runtime.ProseConfirm, runtime.GraphQLConfirm)
+		evaluated, block, waived, graphqlWaived, documents := proseDecision(transaction, runtime.Options.Threshold, confirmation{prose: runtime.ProseConfirm, decoded: runtime.ProseDecoded, graphql: runtime.GraphQLConfirm})
 		result.ProseWaived = waived
 		result.GraphQLWaived = graphqlWaived
 		result.belowThreshold = evaluated && !block

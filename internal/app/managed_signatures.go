@@ -32,6 +32,7 @@ type managedSignatureOptions struct {
 	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
 	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
+	ProseDecoded            string               `json:"prose_confirmation_decoded,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
@@ -75,6 +76,9 @@ type managedSignatureRuntime struct {
 	// issue #148) or GraphQL grammar weight (GraphQLConfirm, issue #166).
 	AegisThreshold bool
 	ProseConfirm   bool
+	// ProseDecoded: prose confirmation also accepts values that are prose
+	// once percent-decoded (issue #217); only with ProseConfirm.
+	ProseDecoded   bool
 	GraphQLConfirm bool
 	// LiteralWAF inspects GraphQL string literals: the decode engine's
 	// detectors, compiled even when decode inspection itself is off.
@@ -182,6 +186,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
 		return o, invalid("prose confirmation must be on or off")
+	}
+	if o.ProseDecoded == "" {
+		o.ProseDecoded = "on"
+	}
+	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
+		return o, invalid("prose confirmation of decoded values must be on or off")
 	}
 	if o.GraphQLConfirmation == "" {
 		o.GraphQLConfirmation = "on"
@@ -543,7 +553,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 			return nil, invalid("streaming signature configuration could not compile")
 		}
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, ProseDecoded: options.ProseConfirmation == "on" && options.ProseDecoded == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)
