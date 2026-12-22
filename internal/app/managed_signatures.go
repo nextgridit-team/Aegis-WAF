@@ -528,6 +528,15 @@ func mergePackFiles(setFiles, packFiles signatureFS) (signatureFS, error) {
 	return merged, nil
 }
 
+// packMergedFiles returns the curated set's files, merged with the feed's
+// detection pack when the policy enables it (issue #149).
+func packMergedFiles(set signatureSet, options managedSignatureOptions, pack detectionPack) (signatureFS, error) {
+	if !packEnabled(options, pack) {
+		return set.Files, nil
+	}
+	return mergePackFiles(set.Files, pack.Files)
+}
+
 // exclusionRemovalDirective renders the SecRuleRemoveById directive for the
 // given exclusions, or an empty string.
 func exclusionRemovalDirective(exclusions []int) string {
@@ -640,13 +649,9 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	// here, after operator entries were checked, so preset rules missing
 	// from a curated set are skipped instead of failing the policy.
 	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
-	files := set.Files
-	if packEnabled(options, pack) {
-		merged, e := mergePackFiles(set.Files, pack.Files)
-		if e != nil {
-			return nil, e
-		}
-		files = merged
+	files, e := packMergedFiles(set, options, pack)
+	if e != nil {
+		return nil, e
 	}
 	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
 	if packEnabled(options, pack) {
@@ -672,7 +677,9 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	if e != nil {
 		return nil, e
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, ProseDecoded: options.ProseConfirmation == "on" && options.ProseDecoded == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	proseConfirm := options.ProseConfirmation == "on" && aegisThreshold
+	proseDecoded := proseConfirm && options.ProseDecoded == "on"
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)
