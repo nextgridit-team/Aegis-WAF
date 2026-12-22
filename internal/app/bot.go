@@ -36,6 +36,20 @@ func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error)
 	return s, nil
 }
 
+// sensitivePathProbe reports whether the request path, in its normalized
+// spelling, is one of the bot sensitive-path probes. Bot suspicion scores it
+// at 35 and client risk scoring counts it as a scanner-path contribution, so
+// both read one list.
+func sensitivePathProbe(raw string) bool {
+	path := strings.ToLower(matchPath(raw))
+	for _, v := range []string{"/.git/", "/.env", "/wp-config.php", "/vendor/phpunit/"} {
+		if strings.HasPrefix(path, v) {
+			return true
+		}
+	}
+	return false
+}
+
 type botResult struct {
 	StateUnavailable     bool     `json:"state_unavailable,omitempty"`
 	RateCapacityExceeded bool     `json:"rate_capacity_exceeded,omitempty"`
@@ -43,12 +57,16 @@ type botResult struct {
 	Threshold            int      `json:"threshold"`
 	Reasons              []string `json:"reasons,omitempty"`
 	Decision             string   `json:"decision,omitempty"`
+	ChallengeFailed      bool     `json:"challenge_failed,omitempty"`
 }
 type botRequest struct {
 	site                   int64
 	scope, binding, bucket string
 	secure                 bool
-	result                 botResult
+	// identityReliable mirrors the closure's reliableIdentity so the
+	// challenge paths need no control-flag parameter.
+	identityReliable bool
+	result           botResult
 }
 
 func (a *App) botContext(p *protectionPolicy, site int64, policyID, revision int64, r *http.Request, ip netip.Addr, secure bool) botRequest {
@@ -79,12 +97,8 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 	// The probe list is scored against the normalized spelling (see matchPath):
 	// /x/../.env resolves to /.env, so dot segments cannot step around it.
 	// Access logging keeps the raw path the client sent.
-	path := strings.ToLower(matchPath(r.URL.Path))
-	for _, v := range []string{"/.git/", "/.env", "/wp-config.php", "/vendor/phpunit/"} {
-		if strings.HasPrefix(path, v) {
-			add(35, "sensitive_path_probe")
-			break
-		}
+	if sensitivePathProbe(r.URL.Path) {
+		add(35, "sensitive_path_probe")
 	}
 	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + ip.String()}
 	var decisions [1]bool
