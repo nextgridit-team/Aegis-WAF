@@ -100,6 +100,8 @@ var nonPackClasses = map[string]bool{
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
 	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
+
+	"quoted-placeholders": true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
