@@ -27,6 +27,11 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — The detection pack catches lookup and arithmetic commands outside the CRS PL1 lists (#161)
+
+- **New pack rules 600080–600082 (class `shell-commands`).** Each needs a shell separator or substitution (`;` `|` `&`, newline, backtick, `$(`) right before the command. 600080 covers `getent` with an NSS database name (`hosts`, `passwd`, `shadow`, …). 600081 covers `dig`, `host`, `drill`, `nslookup` or `resolvectl query` with a dotted host name, after options. 600082 covers Windows `set /a` with an arithmetic expression. Prose such as "; host the dinner" or "plan && set a goal" does not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field where users paste shell sessions (for example a support form) can now score. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 ## Unreleased — The detection pack catches NoSQL server-side JavaScript injection (#278)
 
 - **New pack rules 600070–600072 (class `nosql-server-js`).** They score a value that carries server-evaluated JavaScript into a NoSQL context. 600070 covers a statement separator, a timer variable and a loop (a busy-wait stall). 600071 covers `this.<field>` used as a predicate at the start of a value or after a quote, `||`, `&&` or `;return` breakout. 600072 covers database and map-reduce helpers applied to the document or a collection (`db.<coll>.find(`, `db.getCollectionNames(`, `emit(this`, `tojson(this`, `Object.keys(this)`).
