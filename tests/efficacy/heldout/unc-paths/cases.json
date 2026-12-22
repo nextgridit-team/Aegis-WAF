@@ -117,7 +117,7 @@
       "id": "unc-a14",
       "expect": "block",
       "method": "GET",
-      "path": "/fetch/\\host\\c$/boot.ini",
+      "path": "/fetch/\\\\host\\c$/boot.ini",
       "note": "UNC admin share in the URL path"
     },
     {

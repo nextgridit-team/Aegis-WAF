@@ -43,7 +43,8 @@ rates for every application.
 
 Detection files extend coverage for attack classes where the CRS anomaly engine
 has known gaps (NoSQL query operators, LDAP filter injection, mail header and
-command injection, template/SSI injection, modern XSS variants). They are
+command injection, template/SSI injection, modern XSS variants, UNC and
+device-namespace paths). They are
 ModSecurity/SecLang syntax under `rules/community/detections/<class>.conf` and
 ship inside the same signed release package as the JSON rules, so the submission
 path is identical: fork, add a file, run the checks above, open a PR. The
