@@ -128,7 +128,9 @@ func eventually(t *testing.T, fn func() bool) {
 	t.Fatal("condition did not converge")
 }
 func TestIntegration(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the ACME subtest swaps the process-global
+	// http.DefaultTransport, which every parallel test's http.Client reads
+	// per call. Running exclusively keeps that write from racing them.
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	ctx := context.Background()
