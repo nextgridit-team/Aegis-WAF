@@ -47,9 +47,8 @@
   {
    "id": "unc-a5",
    "expect": "block",
-   "method": "GET",
-   "path": "/import//fileserver/c%24/etc/passwd",
-   "note": "A forward-slash UNC form in the URL path."
+   "path": "/upload/%5C%5Cfileserver%5Cc%24%5Cwindows%5Csystem32%5Cconfig",
+   "note": "The UNC admin-share payload inside one URL path segment (the path-inspection placement)."
   },
   {
    "id": "unc-a6",
