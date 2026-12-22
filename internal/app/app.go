@@ -744,6 +744,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.RichTextWaived) > 0 {
 			signals = append(signals, "rich_text_waived")
 		}
+		if len(managedResult.MarkupWaived) > 0 {
+			signals = append(signals, "markup_confirmed")
+		}
 		if len(managedResult.HeaderFields) > 0 {
 			signals = append(signals, "header_signature")
 		}
