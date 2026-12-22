@@ -340,14 +340,25 @@ INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS detection_packs(feed_id integer PRIMARY KEY REFERENCES rule_feeds ON DELETE CASCADE,revision integer NOT NULL,digest text NOT NULL,files jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO schema_version VALUES(36) ON CONFLICT DO NOTHING;
 
+-- Version 37: agent-key boundaries (#224). Every existing key keeps
+-- workspace-wide authority: application_scope stays NULL until an operator
+-- records an explicit array of application ids. tighten_only restricts a key
+-- to changes that only tighten protection, and caps bound the active blocks
+-- and exclusion lifetimes a key may create. All three load per request, so
+-- recording a boundary takes effect on the key's next request, as revocation
+-- already does.
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS application_scope jsonb;
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS tighten_only boolean NOT NULL DEFAULT false;
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS caps jsonb;
+INSERT INTO schema_version VALUES (37) ON CONFLICT DO NOTHING;
+
 -- Version 38: API contract import and endpoint inventory (#237 stage 1).
 -- One imported OpenAPI document per application, versioned by import and
 -- audited; the endpoint inventory derived from the current document is
 -- replaced wholesale on each import. Parameters carry name, location and
 -- the document's required flag; content types list the request body's
 -- media types. Observed-traffic columns and undeclared discovery join in
--- stage 2. Numbered 38 because open PR #275 already carries Version 37;
--- the two must not collide when both land.
+-- stage 2. Numbered 38 because #275 carries Version 37.
 CREATE TABLE IF NOT EXISTS api_contracts(
   id bigserial PRIMARY KEY,
   site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,

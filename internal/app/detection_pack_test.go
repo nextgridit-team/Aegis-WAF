@@ -82,12 +82,14 @@ var nonPackClasses = map[string]bool{
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
+	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
+	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
 }
 
 // testCaseString reads an optional string field from a recorded held-out
