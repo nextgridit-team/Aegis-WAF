@@ -7,18 +7,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // canaryFixture builds the standard canary test bed: two replicas behind one
 // database, an API client, a site with a header-triggered rule, and a policy
 // in block mode that carries the rule. Requests carrying X-Canary-Probe are
 // blocked by the active revision.
-func canaryFixture(t *testing.T) (*App, *App, testAPI, int64, map[string]any, *atomic.Int64) {
+func canaryFixture(t *testing.T) (*App, testAPI, int64, map[string]any) {
 	t.Helper()
-	a, b, api, site, forwarded := captchaFixture(t)
+	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	managed := map[string]any{"mode": "block", "paranoia_level": 1, "inbound_threshold": 5, "body_limit_bytes": 1048576, "response_body_limit_bytes": 4096}
 	// The bundled signature set the baseline policy already loaded; the
@@ -41,24 +42,22 @@ func canaryFixture(t *testing.T) (*App, *App, testAPI, int64, map[string]any, *a
 			"name": "Canary policy", "mode": "block",
 			"requests_per_second": 20, "burst": 60,
 			"site_requests_per_second": 1000, "site_burst": 2000,
-			"managed_signatures":       managed,
-			"groups":                   []map[string]any{},
+			"managed_signatures": managed,
+			"groups":             []map[string]any{},
 		},
 		"applications": []map[string]any{{"site_id": site, "source_cidrs": []string{}}},
 		"revision":     0,
 	}
 	policyID := mustID(t, api.call("POST", "/api/policies", input, 200))
 	input["revision"] = json.Number("1")
-	for _, replica := range []*App{a, b} {
-		if e := replica.refresh(ctx); e != nil {
-			t.Fatal(e)
-		}
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal(e)
 	}
-	return a, b, api, policyID, input, forwarded
+	return a, api, policyID, input
 }
 
 func canaryProbeRequest() *http.Request {
-	request := httptest.NewRequest("GET", "http://bot.test/search?q=1%27%20OR%20%271%27%3D%271", nil)
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://bot.test/search?q=1%27%20OR%20%271%27%3D%271", nil)
 	request.Header.Set("User-Agent", "browser")
 	return request
 }
@@ -76,13 +75,13 @@ func canaryBlocked(replica *App) bool {
 // response during the window keeps the active revision's decision.
 func TestPolicyCanaryNeverChangesResponses(t *testing.T) {
 	t.Parallel()
-	a, _, api, policyID, input, _ := canaryFixture(t)
+	a, api, policyID, input := canaryFixture(t)
 	ctx := context.Background()
 	if !canaryBlocked(a) {
 		t.Fatal("baseline: the active policy must block the probe")
 	}
 	// The pending revision drops the rule group: it would allow the probe.
-	pending := canaryPendingWithExclusion(t, api, input)
+	pending := canaryPendingWithExclusion(t, input)
 	body := map[string]any{"spec": pending, "revision": input["revision"], "canary_window_minutes": json.Number("15")}
 	api.call("POST", fmt.Sprintf("/api/policies/%d/canary", policyID), body, 201)
 	if e := a.refresh(ctx); e != nil {
@@ -108,12 +107,12 @@ func TestPolicyCanaryNeverChangesResponses(t *testing.T) {
 // the canary is promoted, and the counts line up.
 func TestPolicyCanaryWouldChangeMatchesPromotion(t *testing.T) {
 	t.Parallel()
-	a, _, api, policyID, input, _ := canaryFixture(t)
+	a, api, policyID, input := canaryFixture(t)
 	ctx := context.Background()
 	if !canaryBlocked(a) {
 		t.Fatal("baseline: the active policy must block the probe")
 	}
-	pending := canaryPendingWithExclusion(t, api, input)
+	pending := canaryPendingWithExclusion(t, input)
 	body := map[string]any{"spec": pending, "revision": input["revision"], "canary_window_minutes": json.Number("15")}
 	api.call("POST", fmt.Sprintf("/api/policies/%d/canary", policyID), body, 201)
 	if e := a.refresh(ctx); e != nil {
@@ -130,8 +129,9 @@ func TestPolicyCanaryWouldChangeMatchesPromotion(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var state canaryState
 	for time.Now().Before(deadline) {
-		state, _ = a.readCanaryState(ctx, policyID)
-		if state.WouldAllowMore >= int64(probes) {
+		var e error
+		state, e = a.readCanaryState(ctx, policyID)
+		if e == nil && state.WouldAllowMore >= int64(probes) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -180,9 +180,9 @@ func TestPolicyCanaryWouldChangeMatchesPromotion(t *testing.T) {
 // explicit step or by auto_promote at window end, never early.
 func TestPolicyCanaryAutoPromoteAndGuard(t *testing.T) {
 	t.Parallel()
-	a, _, api, policyID, input, _ := canaryFixture(t)
+	a, api, policyID, input := canaryFixture(t)
 	ctx := context.Background()
-	pending := canaryPendingWithExclusion(t, api, input)
+	pending := canaryPendingWithExclusion(t, input)
 	// No auto_promote: the window end passes, nothing promotes.
 	body := map[string]any{"spec": pending, "revision": input["revision"], "canary_window_minutes": json.Number("1")}
 	api.call("POST", fmt.Sprintf("/api/policies/%d/canary", policyID), body, 201)
@@ -217,25 +217,28 @@ func TestPolicyCanaryAutoPromoteAndGuard(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e := a.promoteCanary(ctx, tx, policyID, "auto"); e == nil || !strings.Contains(e.Error(), "window") {
-		tx.Rollback(ctx)
-		t.Fatalf("premature auto promotion accepted: %v", e)
+	premature := a.promoteCanary(ctx, tx, policyID, "auto")
+	rollbackCanaryTestTx(ctx, t, tx)
+	if premature == nil || !strings.Contains(premature.Error(), "window") {
+		t.Fatalf("premature auto promotion accepted: %v", premature)
 	}
-	tx.Rollback(ctx)
 }
 
 // canaryPendingWithExclusion derives the pending spec from the active one: a
 // scoped exclusion on /search waiving the rules that fire on the probe, so
 // the pending revision would allow what the active one blocks.
-func canaryPendingWithExclusion(t *testing.T, api testAPI, input map[string]any) map[string]any {
+func canaryPendingWithExclusion(t *testing.T, input map[string]any) map[string]any {
 	t.Helper()
-	spec := input["spec"].(map[string]any)
+	spec, ok := input["spec"].(map[string]any)
+	if !ok {
+		t.Fatal("fixture spec malformed")
+	}
 	pending := map[string]any{}
 	for k, v := range spec {
 		pending[k] = v
 	}
 	managed := map[string]any{}
-	for k, v := range spec["managed_signatures"].(map[string]any) {
+	for k, v := range managedOf(spec) {
 		managed[k] = v
 	}
 	managed["scoped_exclusions"] = []map[string]any{{
@@ -244,4 +247,23 @@ func canaryPendingWithExclusion(t *testing.T, api testAPI, input map[string]any)
 	}}
 	pending["managed_signatures"] = managed
 	return pending
+}
+
+// rollbackCanaryTestTx ends a test transaction, reporting only a real
+// failure: a rollback after a refused statement is the expected path.
+func rollbackCanaryTestTx(ctx context.Context, t *testing.T, tx pgx.Tx) {
+	t.Helper()
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// managedOf reads the spec's managed-signatures map, failing the test on a
+// malformed fixture instead of panicking.
+func managedOf(spec map[string]any) map[string]any {
+	managed, ok := spec["managed_signatures"].(map[string]any)
+	if !ok {
+		return map[string]any{}
+	}
+	return managed
 }

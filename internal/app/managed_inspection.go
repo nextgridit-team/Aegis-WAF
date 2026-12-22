@@ -19,8 +19,8 @@ import (
 // its inspected prefix is forwarded, or when the request is closed. WebSocket
 // lifetime and response streaming never hold an inspection slot.
 type bufferedSignatureBody struct {
-	mu         sync.Mutex
-	prefix     *bytes.Reader
+	mu     sync.Mutex
+	prefix *bytes.Reader
 	// raw is the same backing array the prefix reader serves; the canary
 	// dual evaluation replays it without consuming the reader.
 	raw        []byte

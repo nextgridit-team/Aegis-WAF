@@ -65,9 +65,9 @@ type cachedBinding struct {
 type cachedCanary struct {
 	PriorRevision   int64
 	PendingRevision int64
-	WindowEnd        time.Time
-	AutoPromote      bool
-	ManagedOptions   managedSignatureOptions
+	WindowEnd       time.Time
+	AutoPromote     bool
+	ManagedOptions  managedSignatureOptions
 }
 type cachedSnapshot struct {
 	Canaries     map[int64]cachedCanary

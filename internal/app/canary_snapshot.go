@@ -69,52 +69,98 @@ func (a *App) loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error
 // pack digest, reuse the previous snapshot's runtime when the key matches,
 // and respect the per-replica managed engine limit.
 func (a *App) attachCanaryRuntimes(ctx context.Context, tx pgx.Tx, next *snapshot, pack *detectionPack) error {
-	old := a.active.Load()
 	for _, shadow := range next.canaries {
-		options := shadow.ManagedOptions
-		if options.Mode == "off" || options.Mode == "" {
+		shadow.Managed = a.inheritCanaryRuntime(next, shadow)
+		if shadow.Managed != nil {
 			continue
 		}
-		set, ok := next.managedSets[options.SetID]
-		if !ok {
-			var e error
-			set, e = readSignatureSet(ctx, tx, options.SetID)
-			if e != nil {
-				return e
-			}
-			next.managedSets[set.ID] = set
+		runtime, e := a.resolveCanaryRuntime(ctx, tx, next, shadow, pack)
+		if e != nil {
+			return e
 		}
-		key := managedRuntimeKey(options)
-		if options.DetectionPack {
-			if pack == nil {
-				loaded, e := loadDetectionPack(ctx, tx)
-				if e != nil {
-					return e
-				}
-				pack = &loaded
-			}
-			key += "+" + pack.Digest
-		}
-		runtime := next.managedWAFs[key]
-		if runtime == nil && old != nil {
-			runtime = old.managedWAFs[key]
-		}
-		if runtime == nil {
-			if len(next.managedWAFs) >= a.managedEngineLimit() {
-				return fmt.Errorf("at most %d active managed signature configurations per replica", a.managedEngineLimit())
-			}
-			var e error
-			if options.DetectionPack && pack != nil {
-				runtime, e = compileManagedSignaturesWithPack(set, options, *pack)
-			} else {
-				runtime, e = compileManagedSignatures(set, options)
-			}
-			if e != nil {
-				return e
-			}
-		}
-		next.managedWAFs[key] = runtime
 		shadow.Managed = runtime
 	}
 	return nil
+}
+
+// inheritCanaryRuntime reuses a runtime the previous snapshot or this
+// snapshot already compiled for the shadow's options.
+func (a *App) inheritCanaryRuntime(next *snapshot, shadow *canaryShadow) *managedSignatureRuntime {
+	key := managedRuntimeKey(shadow.ManagedOptions)
+	if runtime := next.managedWAFs[key]; runtime != nil {
+		return runtime
+	}
+	if old := a.active.Load(); old != nil {
+		return old.managedWAFs[key]
+	}
+	return nil
+}
+
+// resolveCanaryRuntime compiles or reuses one canary's managed runtime.
+func (a *App) resolveCanaryRuntime(ctx context.Context, tx pgx.Tx, next *snapshot, shadow *canaryShadow, pack *detectionPack) (*managedSignatureRuntime, error) {
+	options := shadow.ManagedOptions
+	if options.Mode == "off" || options.Mode == "" {
+		return nil, nil
+	}
+	set, e := canarySignatureSet(ctx, tx, next, options.SetID)
+	if e != nil {
+		return nil, e
+	}
+	key := managedRuntimeKey(options)
+	if options.DetectionPack {
+		digest, e := canaryPackDigest(ctx, tx, pack)
+		if e != nil {
+			return nil, e
+		}
+		key += "+" + digest
+	}
+	compiled, e := a.compileCanaryRuntime(ctx, tx, next, set, options)
+	if e != nil {
+		return nil, e
+	}
+	next.managedWAFs[key] = compiled
+	return compiled, nil
+}
+
+// compileCanaryRuntime compiles one new managed runtime for a canary within
+// the per-replica engine limit.
+func (a *App) compileCanaryRuntime(ctx context.Context, tx pgx.Tx, next *snapshot, set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, error) {
+	if len(next.managedWAFs) >= a.managedEngineLimit() {
+		return nil, fmt.Errorf("at most %d active managed signature configurations per replica", a.managedEngineLimit())
+	}
+	if options.DetectionPack {
+		loaded, e := loadDetectionPack(ctx, tx)
+		if e != nil {
+			return nil, e
+		}
+		return compileManagedSignaturesWithPack(set, options, loaded)
+	}
+	return compileManagedSignatures(set, options)
+}
+
+// canarySignatureSet returns the named signature set, reading and caching it
+// when the snapshot has not loaded it yet.
+func canarySignatureSet(ctx context.Context, tx pgx.Tx, next *snapshot, id string) (signatureSet, error) {
+	if set, ok := next.managedSets[id]; ok {
+		return set, nil
+	}
+	set, e := readSignatureSet(ctx, tx, id)
+	if e != nil {
+		return set, e
+	}
+	next.managedSets[set.ID] = set
+	return set, nil
+}
+
+// canaryPackDigest returns the detection pack digest for the runtime cache
+// key, loading the pack once when the caller has not.
+func canaryPackDigest(ctx context.Context, tx pgx.Tx, pack *detectionPack) (string, error) {
+	if pack == nil {
+		loaded, e := loadDetectionPack(ctx, tx)
+		if e != nil {
+			return "", e
+		}
+		return loaded.Digest, nil
+	}
+	return pack.Digest, nil
 }

@@ -304,7 +304,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		// managed decision on the same request and records where they
 		// differ; the response keeps the active policy's decision.
 		if shadow := s.canaries[policyID]; shadow != nil {
-			a.evaluateCanary(shadow, inspected, clientIP, reliableIdentity, managedResult, managedBlocked)
+			a.evaluateCanary(shadow, inspected, clientIP, reliableIdentity, primaryDecision{result: managedResult, blocked: managedBlocked})
 		}
 		// The request-body wrapper owns the only reservation when response
 		// inspection is off, and a request that stops before the body is

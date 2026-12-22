@@ -27,12 +27,12 @@ type canaryRecorder struct {
 }
 
 type canaryRecord struct {
-	policyID        int64
-	method, path    string
-	currentBlocked  bool
-	canaryBlocked   bool
-	currentRuleIDs  []int64
-	canaryRuleIDs   []int64
+	policyID       int64
+	method, path   string
+	currentBlocked bool
+	canaryBlocked  bool
+	currentRuleIDs []int64
+	canaryRuleIDs  []int64
 }
 
 const canaryRecordBuffer = 256
@@ -81,7 +81,7 @@ func (c *canaryRecorder) write(ctx context.Context, a *App, batch []canaryRecord
 	if e != nil {
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackConfigExport(ctx, tx)
 	for _, r := range batch {
 		if _, e = tx.Exec(ctx, "INSERT INTO canary_samples(canary_id,method,path,current_blocked,canary_blocked,current_rule_ids,canary_rule_ids) SELECT id,$2,$3,$4,$5,$6,$7 FROM policy_canaries WHERE policy_id=$1 AND status='canary' AND (SELECT count(*) FROM canary_samples s WHERE s.canary_id=policy_canaries.id) < $8", r.policyID, r.method, r.path, r.currentBlocked, r.canaryBlocked, r.currentRuleIDs, r.canaryRuleIDs, canarySampleCap); e != nil {
 			return
@@ -100,17 +100,18 @@ func (a *App) startCanaryRecorder(ctx context.Context) {
 	}
 }
 
-// startForTest starts the recorder for a test context; the once guard makes
-// it safe alongside the background loop.
-func (c *canaryRecorder) startForTest(ctx context.Context, a *App) {
-	a.startCanaryRecorder(ctx)
+// primaryDecision carries the active policy's managed decision into the
+// canary comparison.
+type primaryDecision struct {
+	result  managedSignatureResult
+	blocked bool
 }
 
 // evaluateCanary compares the pending revision's managed decision with the
 // active one on the same request. r.Body is the primary inspection's buffered
 // wrapper at this point; the shadow replays its prefix. Flood, bot and
 // network decisions are not re-evaluated: they consume shared state.
-func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP netip.Addr, reliable bool, primary managedSignatureResult, primaryBlocked bool) {
+func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP netip.Addr, reliable bool, primary primaryDecision) {
 	if shadow == nil || shadow.Managed == nil {
 		return
 	}
@@ -129,10 +130,10 @@ func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP net
 		// decision difference; recording it would invent traffic.
 		return
 	}
-	if blocked == primaryBlocked && sameRuleIDs(result.RuleIDs, primary.RuleIDs) {
+	if blocked == primary.blocked && sameRuleIDs(result.RuleIDs, primary.result.RuleIDs) {
 		return
 	}
-	recorded := a.canaryRecorder.record(canaryRecord{policyID: shadow.PolicyID, method: shadowReq.Method, path: shadowReq.URL.Path, currentBlocked: primaryBlocked, canaryBlocked: blocked, currentRuleIDs: int64s(primary.RuleIDs), canaryRuleIDs: int64s(result.RuleIDs)})
+	recorded := a.canaryRecorder.record(canaryRecord{policyID: shadow.PolicyID, method: shadowReq.Method, path: shadowReq.URL.Path, currentBlocked: primary.blocked, canaryBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), canaryRuleIDs: int64s(result.RuleIDs)})
 	if !recorded {
 		// The buffer is full: this is the degraded mode, not a lost decision.
 		// The counter below keeps the comparison visible in the state.

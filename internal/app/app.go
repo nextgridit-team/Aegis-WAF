@@ -109,7 +109,7 @@ type accessEvent struct {
 	exemptions                                           []string
 }
 type App struct {
-	canaryRecorder canaryRecorder
+	canaryRecorder                canaryRecorder
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter

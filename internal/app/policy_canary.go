@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -91,66 +91,57 @@ func (a *App) submitCanary(w http.ResponseWriter, r *http.Request, i identity) e
 	if e != nil {
 		return e
 	}
+	ctx := r.Context()
 	var pendingRevision int64
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
-		var revision int64
-		var raw []byte
-		if e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&revision, &raw); errors.Is(e, pgx.ErrNoRows) {
-			return apiError{404, "policy not found"}
-		} else if e != nil {
-			return e
-		}
-		if revision != input.Revision {
-			return apiError{409, "policy changed; reload before canarying"}
-		}
-		// The pending revision must not collide with a recorded dead end: a
-		// cancelled canary leaves its pending revision in the history, so
-		// the next canary continues past the highest recorded revision.
-		var highest int64
-		if e := tx.QueryRow(ctx, "SELECT coalesce(max(revision),0) FROM policy_revisions WHERE policy_id=$1", id).Scan(&highest); e != nil {
-			return e
-		}
-		if highest < revision {
-			highest = revision
-		}
-		if e := tx.QueryRow(ctx, "SELECT 1 FROM policy_canaries WHERE policy_id=$1 AND status='canary'", id).Scan(new(bool)); e == nil {
-			return apiError{409, "a canary is already running for this policy"}
-		} else if !errors.Is(e, pgx.ErrNoRows) {
-			return e
-		}
-		var prior policySpec
-		if e := json.Unmarshal(raw, &prior); e != nil {
-			return e
-		}
-		if input.Spec.Community == nil && prior.Community != nil {
-			input.Spec.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
-			for _, rule := range prior.Community.Rules {
-				input.Spec.Community.RuleIDs = append(input.Spec.Community.RuleIDs, rule.RuleID)
-			}
-		}
-		spec, e := a.normalizePolicy(ctx, tx, input.Spec, map[int64]policyRule{})
-		if e != nil {
-			return e
-		}
-		stored, e := json.Marshal(spec)
-		if e != nil {
-			return e
-		}
-		pendingRevision = highest + 1
-		if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) VALUES($1,$2,$3,$4)", id, pendingRevision, stored, i.Username); e != nil {
-			return e
-		}
-		if _, e = tx.Exec(ctx, "INSERT INTO policy_canaries(policy_id,prior_revision,pending_revision,window_end,auto_promote,actor) VALUES($1,$2,$3,now()+$4::interval,$5,$6)", id, revision, pendingRevision, strconv.Itoa(int(window/time.Minute))+" minutes", input.AutoPromote, i.Username); e != nil {
-			return e
-		}
-		return audit(ctx, tx, i.Username, "policy.canary_started", strconv.FormatInt(id, 10))
+	e = a.change(ctx, func(tx pgx.Tx) error {
+		pendingRevision, e = a.canarySubmitTx(ctx, tx, id, input, i.Username)
+		return e
 	})
 	if e != nil {
 		return e
 	}
 	respond(w, http.StatusCreated, map[string]any{"policy_id": id, "pending_revision": pendingRevision, "window": window.Minutes(), "auto_promote": input.AutoPromote})
 	return nil
+}
+
+// canarySubmitTx validates the edit, stores it as the pending next revision
+// and records the canary row. The pending revision continues past any
+// recorded dead end a cancelled canary left in the history.
+func (a *App) canarySubmitTx(ctx context.Context, tx pgx.Tx, id int64, input struct {
+	policyInput
+	CanaryWindowMinutes json.Number `json:"canary_window_minutes"`
+	AutoPromote         bool        `json:"auto_promote"`
+}, actor string) (int64, error) {
+	revision, raw, e := canaryPriorSpec(ctx, tx, id, input.Revision)
+	if e != nil {
+		return 0, e
+	}
+	stored, e := a.canaryEditSpec(ctx, tx, input.Spec, raw)
+	if e != nil {
+		return 0, e
+	}
+	// The pending revision must not collide with a recorded dead end: a
+	// cancelled canary leaves its pending revision in the history, so the
+	// next canary continues past the highest recorded revision.
+	var highest int64
+	if e := tx.QueryRow(ctx, "SELECT coalesce(max(revision),0) FROM policy_revisions WHERE policy_id=$1", id).Scan(&highest); e != nil {
+		return 0, e
+	}
+	if highest < revision {
+		highest = revision
+	}
+	pendingRevision := highest + 1
+	window, e := canaryWindow(input.CanaryWindowMinutes)
+	if e != nil {
+		return 0, e
+	}
+	if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) VALUES($1,$2,$3,$4)", id, pendingRevision, stored, actor); e != nil {
+		return 0, e
+	}
+	if _, e = tx.Exec(ctx, "INSERT INTO policy_canaries(policy_id,prior_revision,pending_revision,window_end,auto_promote,actor) VALUES($1,$2,$3,now()+$4::interval,$5,$6)", id, revision, pendingRevision, strconv.Itoa(int(window/time.Minute))+" minutes", input.AutoPromote, actor); e != nil {
+		return 0, e
+	}
+	return pendingRevision, audit(ctx, tx, actor, "policy.canary_started", strconv.FormatInt(id, 10))
 }
 
 // promoteCanary makes a canary's pending revision the active spec. The
@@ -196,8 +187,9 @@ func (a *App) promoteCanaryEndpoint(w http.ResponseWriter, r *http.Request, i id
 	if e != nil {
 		return e
 	}
-	if e = a.change(r.Context(), func(tx pgx.Tx) error {
-		return a.promoteCanary(r.Context(), tx, id, i.Username)
+	ctx := r.Context()
+	if e = a.change(ctx, func(tx pgx.Tx) error {
+		return a.promoteCanary(ctx, tx, id, i.Username)
 	}); e != nil {
 		return e
 	}
@@ -212,15 +204,16 @@ func (a *App) cancelCanary(w http.ResponseWriter, r *http.Request, i identity) e
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), "UPDATE policy_canaries SET status='cancelled',decided_at=now(),decided_by=$2 WHERE policy_id=$1 AND status='canary'", id, i.Username)
+	ctx := r.Context()
+	e = a.change(ctx, func(tx pgx.Tx) error {
+		tag, e := tx.Exec(ctx, "UPDATE policy_canaries SET status='cancelled',decided_at=now(),decided_by=$2 WHERE policy_id=$1 AND status='canary'", id, i.Username)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "no canary running for this policy"}
 		}
-		return audit(r.Context(), tx, i.Username, "policy.canary_cancelled", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "policy.canary_cancelled", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
@@ -231,29 +224,29 @@ func (a *App) cancelCanary(w http.ResponseWriter, r *http.Request, i identity) e
 
 // canaryState is the grouped summary one policy's canary reports.
 type canaryState struct {
-	PolicyID          int64          `json:"policy_id"`
-	PriorRevision     int64          `json:"prior_revision"`
-	PendingRevision   int64          `json:"pending_revision"`
-	Status            string         `json:"status"`
-	StartedAt         time.Time      `json:"started_at"`
-	WindowEnd         time.Time      `json:"window_end"`
-	AutoPromote       bool           `json:"auto_promote"`
-	Compared          int64          `json:"compared"`
-	WouldChange       int64          `json:"would_change"`
-	WouldBlockMore    int64          `json:"would_block_more"`
-	WouldAllowMore    int64          `json:"would_allow_more"`
-	Samples           []canarySample `json:"samples"`
+	PolicyID        int64          `json:"policy_id"`
+	PriorRevision   int64          `json:"prior_revision"`
+	PendingRevision int64          `json:"pending_revision"`
+	Status          string         `json:"status"`
+	StartedAt       time.Time      `json:"started_at"`
+	WindowEnd       time.Time      `json:"window_end"`
+	AutoPromote     bool           `json:"auto_promote"`
+	Compared        int64          `json:"compared"`
+	WouldChange     int64          `json:"would_change"`
+	WouldBlockMore  int64          `json:"would_block_more"`
+	WouldAllowMore  int64          `json:"would_allow_more"`
+	Samples         []canarySample `json:"samples"`
 }
 
 // canarySample is one recorded decision difference.
 type canarySample struct {
-	At              time.Time `json:"at"`
-	Method          string    `json:"method"`
-	Path            string    `json:"path"`
-	CurrentBlocked  bool      `json:"current_blocked"`
-	CanaryBlocked   bool      `json:"canary_blocked"`
-	CurrentRuleIDs  []int64   `json:"current_rule_ids"`
-	CanaryRuleIDs   []int64   `json:"canary_rule_ids"`
+	At             time.Time `json:"at"`
+	Method         string    `json:"method"`
+	Path           string    `json:"path"`
+	CurrentBlocked bool      `json:"current_blocked"`
+	CanaryBlocked  bool      `json:"canary_blocked"`
+	CurrentRuleIDs []int64   `json:"current_rule_ids"`
+	CanaryRuleIDs  []int64   `json:"canary_rule_ids"`
 }
 
 // canaryStateEndpoint returns the canary's state and its would_change sample
@@ -311,19 +304,8 @@ func (a *App) promoteDueCanaries(ctx context.Context) {
 	if e != nil {
 		return
 	}
-	defer tx.Rollback(ctx)
-	rows, e := tx.Query(ctx, "SELECT DISTINCT policy_id FROM policy_canaries WHERE status='canary' AND auto_promote AND window_end<=now()")
-	if e != nil {
-		return
-	}
-	due := []int64{}
-	for rows.Next() {
-		var id int64
-		if e := rows.Scan(&id); e == nil {
-			due = append(due, id)
-		}
-	}
-	rows.Close()
+	defer rollbackConfigExport(ctx, tx)
+	due := dueCanaries(ctx, tx)
 	if len(due) == 0 {
 		return
 	}
@@ -342,4 +324,75 @@ func (a *App) promoteDueCanaries(ctx context.Context) {
 	if e = tx.Commit(ctx); e != nil {
 		return
 	}
+}
+
+// dueCanaries lists the policies whose auto-promote canaries' windows ended.
+func dueCanaries(ctx context.Context, tx pgx.Tx) []int64 {
+	rows, e := tx.Query(ctx, "SELECT DISTINCT policy_id FROM policy_canaries WHERE status='canary' AND auto_promote AND window_end<=now()")
+	if e != nil {
+		return nil
+	}
+	defer rows.Close()
+	due := []int64{}
+	for rows.Next() {
+		var id int64
+		if e := rows.Scan(&id); e == nil {
+			due = append(due, id)
+		}
+	}
+	return due
+}
+
+// canaryEditSpec normalizes and stores the edited spec for the pending
+// revision, inheriting the prior spec's community selection defaults the
+// same way a save does so a listed spec round-trips.
+func (a *App) canaryEditSpec(ctx context.Context, tx pgx.Tx, input policySpecInput, raw []byte) ([]byte, error) {
+	var prior policySpec
+	if e := json.Unmarshal(raw, &prior); e != nil {
+		return nil, e
+	}
+	inheritCommunityDefaults(&input, &prior)
+	spec, e := a.normalizePolicy(ctx, tx, input, map[int64]policyRule{})
+	if e != nil {
+		return nil, e
+	}
+	return json.Marshal(spec)
+}
+
+// inheritCommunityDefaults fills a submit's community selection from the
+// prior spec the same way a save does, so a canary round-trips a listed spec.
+func inheritCommunityDefaults(input *policySpecInput, prior *policySpec) {
+	if input.Community == nil && prior.Community != nil {
+		input.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
+		for _, rule := range prior.Community.Rules {
+			input.Community.RuleIDs = append(input.Community.RuleIDs, rule.RuleID)
+		}
+	}
+	if input.Community != nil && input.Community.Mode == "" && prior.Community != nil {
+		input.Community.Mode = prior.Community.Mode
+	}
+	if input.Community != nil && input.Community.UpdateMode == "" && prior.Community != nil {
+		input.Community.UpdateMode = prior.Community.UpdateMode
+	}
+}
+
+// canaryPriorSpec locks the policy row, checks the expected revision and that
+// no canary is already open, and returns the prior revision and its spec.
+func canaryPriorSpec(ctx context.Context, tx pgx.Tx, id, expected int64) (int64, []byte, error) {
+	var revision int64
+	var raw []byte
+	if e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&revision, &raw); errors.Is(e, pgx.ErrNoRows) {
+		return 0, nil, apiError{404, "policy not found"}
+	} else if e != nil {
+		return 0, nil, e
+	}
+	if revision != expected {
+		return 0, nil, apiError{409, "policy changed; reload before canarying"}
+	}
+	if e := tx.QueryRow(ctx, "SELECT 1 FROM policy_canaries WHERE policy_id=$1 AND status='canary'", id).Scan(new(bool)); e == nil {
+		return 0, nil, apiError{409, "a canary is already running for this policy"}
+	} else if !errors.Is(e, pgx.ErrNoRows) {
+		return 0, nil, e
+	}
+	return revision, raw, nil
 }
