@@ -398,6 +398,26 @@ func importSites(ctx context.Context, tx pgx.Tx, bundle *configBundle, report *i
 				return nil, e
 			}
 		}
+		// Field declarations are per-application state (#301): they ride
+		// with the site they belong to, normalized by the same rules the
+		// application-declarations API applies.
+		if present(item.Declarations) {
+			var declarations []fieldDeclaration
+			if e = json.Unmarshal(item.Declarations, &declarations); e != nil {
+				return nil, invalid("site '" + site.Name + "': invalid field declarations")
+			}
+			normalized, e := normalizeFieldDeclarations(declarations)
+			if e != nil {
+				return nil, invalid("site '" + site.Name + "': " + e.Error())
+			}
+			stored, e := json.Marshal(normalized)
+			if e != nil {
+				return nil, e
+			}
+			if _, e = tx.Exec(ctx, "INSERT INTO application_declarations(site_id,declarations) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET declarations=excluded.declarations,revision=application_declarations.revision+1", id, stored); e != nil {
+				return nil, e
+			}
+		}
 	}
 	for _, name := range forcedPlain {
 		report.record("sites", "update", name, "HTTPS redirect disabled: the imported certificate carries no key material; re-key or renew it before enabling the redirect")

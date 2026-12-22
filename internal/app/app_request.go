@@ -297,6 +297,10 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 			r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, state))
 		}
 		r = r.WithContext(withEndpointProfile(r.Context(), rt.site.TrafficProfile))
+		// The application's declarations are request-scoped (#301): they
+		// ride the request like the endpoint profile, so the shared engine
+		// never sees them.
+		r = r.WithContext(withRichTextWaivers(r.Context(), effectiveRichTextWaivers(managed.Options, s.siteDeclarations[rt.site.ID], r.URL.Path)))
 		inspected := r
 		originalBody := r.Body
 		managedResult, managedBlocked, managedStatus = a.inspectManaged(managed, r, clientIP, reliableIdentity)

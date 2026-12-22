@@ -41,7 +41,8 @@ type managedSignatureOptions struct {
 	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
-	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
+	Declarations            string               `json:"declarations,omitempty"`
+	DeclarationContentTypes []string             `json:"declaration_content_types,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
 	DetectionPack           bool                 `json:"detection_pack"`
@@ -84,7 +85,7 @@ type managedSignatureRuntime struct {
 	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166),
 	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231),
 	// 920120 weight on ordinary file names (UploadNames, issue #252) or
-	// the rich-text field rules' weight (RichTextFields, issue #192).
+	// the declared rich-text fields' rule weight (Declarations, #192/#301).
 	AegisThreshold bool
 	ProseConfirm   bool
 	// ProseDecoded: prose confirmation also accepts values that are prose
@@ -365,7 +366,11 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if e != nil {
 		return o, e
 	}
-	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
+	o.Declarations, e = normalizeDeclarationSwitch(o.Declarations)
+	if e != nil {
+		return o, e
+	}
+	o.DeclarationContentTypes, e = normalizeDeclarationContentTypes(o.DeclarationContentTypes)
 	if e != nil {
 		return o, e
 	}

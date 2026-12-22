@@ -143,8 +143,11 @@ type waiverModes struct {
 	structured bool
 	graphql    bool
 	// body is the request body as inspected, for the operator check (#276).
-	body     []byte
-	richText map[string]bool
+	body []byte
+	// richText carries the application's declared rich-text fields for this
+	// request, per placement (#301); empty when the policy does not honour
+	// declarations.
+	richText richTextWaivers
 	markup   bool
 	uploads  bool
 	images   bool
@@ -222,7 +225,7 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data, w.modes):
 		w.removed += weight
 		w.prose.add(id)
-	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
+	case !w.modes.richText.empty() && richTextWaivedRules[id] && richTextArgument(state, w.modes.richText, data):
 		w.removed += weight
 		w.richText.add(id)
 	default:

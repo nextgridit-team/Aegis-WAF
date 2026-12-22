@@ -248,6 +248,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 func (a *App) Management() http.Handler {
 	m := http.NewServeMux()
 	applicationAccessAPI(a, m)
+	applicationDeclarationsAPI(a, m)
 	m.Handle("GET /metrics", a.metricsHandler())
 	m.HandleFunc("GET /api/metrics", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { a.serveMetrics(w, r); return nil }))
 	alertAPI(a, m)

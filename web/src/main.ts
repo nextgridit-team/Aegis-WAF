@@ -645,6 +645,11 @@ root.addEventListener("click", async (e) => {
       case "new-site":
         await siteForm();
         break;
+      case "edit-declarations": {
+        const site = state.sites.find((s) => s.id === id);
+        if (site) await applicationsUI.declarationsForm(site);
+        break;
+      }
       case "edit-site":
         await siteForm(state.sites.find((s) => s.id === id));
         break;
@@ -752,7 +757,16 @@ const policyPage = makePoliciesPage({
   refresh,
   notice,
 });
-const applicationsUI = makeApplications({ api, state: () => state });
+const applicationsUI = makeApplications({
+  api,
+  state: () => state,
+  esc,
+  openEditor,
+  closeEditor,
+  formHandler,
+  notice,
+  refresh,
+});
 const requestDetails = makeRequestDetails({
   api,
   esc,

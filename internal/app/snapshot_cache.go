@@ -29,7 +29,9 @@ const snapshotCacheLimit = 64 << 20
 // from another format is rejected and rebuilt from the database.
 // Format 5 added stacked-scope contributors (policy composition): older caches
 // cannot attribute composed bindings, so they are rejected and rebuilt.
-const snapshotCacheFormat = 5
+// Format 6 added per-application field declarations (#301): older caches cannot
+// waive declared fields, so they are rejected and rebuilt.
+const snapshotCacheFormat = 6
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -64,6 +66,7 @@ type cachedSnapshot struct {
 	RateState    *storedRateState
 	LocalGeo     *localGeoPolicy
 	ManagedSets  map[string]signatureSet
+	Declarations map[int64][]fieldDeclaration
 	Format       int
 	At           time.Time
 	Version      int64
@@ -109,10 +112,13 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData}
 	if s.rateState != nil {
 		stored := s.rateState.stored
 		cache.RateState = &stored
+	}
+	for site, declarations := range s.siteDeclarations {
+		cache.Declarations[site] = declarations
 	}
 	for id, cert := range s.certificates {
 		key, e := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
@@ -175,7 +181,17 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 	if cached.Format != snapshotCacheFormat || cached.Version < 1 || cached.At.IsZero() || now.Sub(cached.At) > age || cached.At.After(now.Add(5*time.Minute)) {
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
-	s := &snapshot{managedSets: map[string]signatureSet{}, managedWAFs: map[string]*managedSignatureRuntime{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}}
+	s := &snapshot{managedSets: map[string]signatureSet{}, managedWAFs: map[string]*managedSignatureRuntime{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, siteDeclarations: map[int64][]fieldDeclaration{}}
+	for site, declarations := range cached.Declarations {
+		normalized, e := normalizeFieldDeclarations(declarations)
+		if e != nil {
+			return nil, e
+		}
+		if len(normalized) > declarationLimit {
+			return nil, errors.New("invalid cached declaration count")
+		}
+		s.siteDeclarations[site] = normalized
+	}
 	if cached.RateState != nil {
 		s.rateState, e = a.compileRateState(*cached.RateState)
 		if e != nil {
