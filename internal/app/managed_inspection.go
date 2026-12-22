@@ -242,6 +242,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
+		result.PlaceholderWaived = outcome.quotedWaived
 		result.GraphQLWaived = outcome.graphqlWaived
 		result.RichTextWaived = outcome.richTextWaived
 		result.MarkupWaived = outcome.markupWaived
