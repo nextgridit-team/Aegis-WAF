@@ -672,6 +672,16 @@ const path = require("node:path");
       .locator("[name=signature_allowed_content_types]")
       .fill("application/x-ndjson, application/x-protobuf");
     await form().locator("[name=signature_stream_window_kib]").fill("16");
+    await expand("Signature exceptions");
+    // Rich-text fields: declaring a CMS body argument keeps the corpus
+    // editor saves below the threshold (issue #192).
+    await form()
+      .locator("[name=signature_rich_text_fields]")
+      .fill(
+        JSON.stringify([
+          { path_prefix: "/kb/articles", argument_names: ["body", "draft"] },
+        ]),
+      );
     await section("Bot & flood protection");
     await expand("Connection and stream limits");
     await form()
@@ -699,6 +709,9 @@ const path = require("node:path");
     assert.deepEqual(saved.spec.community_mitigations.technologies, ["php"]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
     assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
+    assert.deepEqual(saved.spec.managed_signatures.rich_text_fields, [
+      { path_prefix: "/kb/articles", argument_names: ["body", "draft"] },
+    ]);
     assert.deepEqual(saved.spec.connection_limits, {
       enabled: true,
       max_concurrent: 5,
