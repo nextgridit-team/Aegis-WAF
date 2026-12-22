@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -30,7 +31,8 @@ import (
 // fields: 941100 (libinjection's detector, which fires on ordinary element
 // markup), 941160 (HTML tags), 932235 and 932370 (code-block commands).
 // The script-tag, event-handler and URL-scheme XSS classes and every other
-// family always count on those fields too.
+// family always count on those fields too. Markup confirmation (issue #231,
+// markup_confirmation.go) removes HTML-tag weight on inert markup.
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -72,14 +74,49 @@ func isProse(value string) bool {
 	return !libinjection.IsXSS(value)
 }
 
+// isDecodedProse reports whether a value that still carries percent or plus
+// encoding (a multipart part, or a JSON string from a client that encoded the
+// text) is plain prose after exactly one decoding. Query and urlencoded form
+// values arrive decoded, but these do not, while CRS's urlDecodeUni
+// transformation decodes them before its regex rules match the words. One
+// decoding only: a value that still contains "%" afterwards (double encoding)
+// or does not decode cleanly is not prose. isProse then applies the same
+// shape, size and libinjection checks to the decoded text. The raw value is
+// bounded by the same limit as prose itself.
+func isDecodedProse(value string) bool {
+	if len(value) > proseMaxBytes || !strings.ContainsAny(value, "%+") {
+		return false
+	}
+	decoded, err := url.QueryUnescape(value)
+	if err != nil || strings.Contains(decoded, "%") {
+		return false
+	}
+	return isProse(decoded)
+}
+
+// allProse reports whether there is at least one value and every value is
+// prose, raw or (with modes.decoded) after one percent-decoding (issue #217).
+func allProse(values []string, modes waiverModes) bool {
+	if len(values) == 0 {
+		return false
+	}
+	for _, value := range values {
+		if !isProse(value) && (!modes.decoded || !isDecodedProse(value)) {
+			return false
+		}
+	}
+	return true
+}
+
 // proseArgument reports whether a matched variable is a request argument whose
-// raw values (before CRS transformations) are all prose, or an XML element
+// raw values (before CRS transformations) are all prose (or, with
+// modes.decoded, prose after one percent-decoding), or an XML element
 // content match (issue #165: parsed documents carry prose too, and the same
 // regex-only SQLi/XSS families score it). XML content values share one
 // collection key, so the waiver is per matched value; a document whose other
 // elements are not prose keeps their weight. Attribute values are never
 // waived.
-func proseArgument(state plugintypes.TransactionState, data types.MatchData) bool {
+func proseArgument(state plugintypes.TransactionState, data types.MatchData, modes waiverModes) bool {
 	name := data.Variable().Name()
 	if name == "REQUEST_XML" {
 		// Element content only: the matched value itself must be plain
@@ -95,25 +132,22 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData) boo
 	if !ok {
 		return false
 	}
-	raw := keyed.Get(data.Key())
-	if len(raw) == 0 {
-		return false
-	}
-	for _, value := range raw {
-		if !isProse(value) {
-			return false
-		}
-	}
-	return true
+	return allProse(keyed.Get(data.Key()), modes)
 }
 
 // waiverModes is the set of waiver families the operator enabled: prose
-// confirmation (#156), GraphQL confirmation (#166) and operator-declared
-// rich-text fields (#192).
+// confirmation (#156), GraphQL confirmation (#166), inert-markup confirmation
+// (#231) and operator-declared rich-text fields (#192).
 type waiverModes struct {
-	prose    bool
-	graphql  bool
-	richText map[string]bool
+	prose bool
+	// decoded: prose confirmation also accepts values that are prose once
+	// percent-decoded (#217); only with prose.
+	decoded bool
+	// structured: also lists and Boolean searches (#232); only with prose.
+	structured bool
+	graphql    bool
+	richText   map[string]bool
+	markup     bool
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -121,8 +155,10 @@ type waiverModes struct {
 // literal pass.
 type waiverOutcome struct {
 	waived         []int
+	searchWaived   []int
 	graphqlWaived  []int
 	richTextWaived []int
+	markupWaived   []int
 	documents      map[string]*graphqlDocument
 }
 
@@ -151,6 +187,11 @@ type waiverContext struct {
 	prose     waiverFamily
 	graphql   waiverFamily
 	richText  waiverFamily
+	search    waiverFamily
+	// structured is the per-argument memo of structured_text.go.
+	structured structuredArguments
+	markup     waiverFamily
+	arguments  markupArguments
 }
 
 // waiveData removes the weight of one matched value under the first family
@@ -162,12 +203,14 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.graphql && graphqlConfirmable(id) && graphqlArgument(w.documents, data):
 		w.removed += weight
 		w.graphql.add(id)
-	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data):
+	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data, w.modes):
 		w.removed += weight
 		w.prose.add(id)
 	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
 		w.removed += weight
 		w.richText.add(id)
+	default:
+		w.waiveStructured(state, id, data, weight)
 	}
 }
 
@@ -181,7 +224,9 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			w.waiveData(state, id, data, weight)
+			if !w.waiveMarkup(state, id, data, weight) {
+				w.waiveData(state, id, data, weight)
+			}
 		}
 	}
 }
@@ -190,7 +235,8 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // removed: prose weight when prose confirmation is set, grammar weight on
 // the arguments that parse as GraphQL documents when GraphQL confirmation
 // is set (issue #166; parsed only once the threshold was reached, and
-// returned for the literal pass), and the rich-text waiver set's weight on
+// returned for the literal pass), HTML-tag weight on inert markup when markup
+// confirmation is set (issue #231), and the rich-text waiver set's weight on
 // the arguments the operator declared as rich-text fields (issue #192).
 // evaluated reports that CRS found the threshold reached (949110 matched);
 // block reports that it is still reached; the outcome lists the rule ids
@@ -214,22 +260,30 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		return true, true, outcome
 	}
 	ctx := waiverContext{
-		modes:    modes,
-		prose:    waiverFamily{seen: map[int]bool{}},
-		graphql:  waiverFamily{seen: map[int]bool{}},
-		richText: waiverFamily{seen: map[int]bool{}},
+		modes:      modes,
+		prose:      waiverFamily{seen: map[int]bool{}},
+		graphql:    waiverFamily{seen: map[int]bool{}},
+		richText:   waiverFamily{seen: map[int]bool{}},
+		search:     waiverFamily{seen: map[int]bool{}},
+		structured: structuredArguments{},
+		arguments:  markupArguments{},
+		markup:     waiverFamily{seen: map[int]bool{}},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
 	}
 	ctx.scan(tx, state)
 	sort.Ints(ctx.prose.ids)
+	sort.Ints(ctx.search.ids)
 	sort.Ints(ctx.graphql.ids)
 	sort.Ints(ctx.richText.ids)
+	sort.Ints(ctx.markup.ids)
 	return true, score-ctx.removed >= threshold, waiverOutcome{
 		waived:         ctx.prose.ids,
+		searchWaived:   ctx.search.ids,
 		graphqlWaived:  ctx.graphql.ids,
 		richTextWaived: ctx.richText.ids,
+		markupWaived:   ctx.markup.ids,
 		documents:      ctx.documents,
 	}
 }

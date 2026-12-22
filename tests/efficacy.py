@@ -9,8 +9,9 @@ paranoia level 1, Block mode):
   1. Attack traffic: GoTestWAF (wallarm/gotestwaf, MIT) runs as its own
      test-time container against the local stack only.
   2. Legitimate traffic: the synthetic corpus in tests/efficacy/legit/
-     (REST/JSON, GraphQL, multipart uploads, rich-text/HTML form posts,
-     non-ASCII, large bodies, webhook payloads). The REST/JSON category goes
+     (JSON APIs, GraphQL, uploads, rich text and Markdown, developer content,
+     search, CMS admin, checkout, OAuth/OIDC/SAML, browser context, non-ASCII,
+     large bodies, webhooks). The REST/JSON and API free text categories go
      to a second site with traffic_profile "api"; everything else uses the
      default "web" site. Both sites carry the same baseline policy.
   3. Held-out sets: tests/efficacy/heldout/<cause>/cases.json, self-authored
@@ -55,7 +56,7 @@ SITE_HOST = "example.com"
 # how an operator deploys a JSON API (it allows PUT, PATCH and DELETE; #170).
 # Everything else, GoTestWAF and the held-out sets use the default "web" site.
 API_SITE_HOST = "api.example.com"
-API_PROFILE_CATEGORIES = {"REST/JSON"}
+API_PROFILE_CATEGORIES = {"REST/JSON", "API free text"}
 # Statuses Aegis uses to refuse a request (WAF denial, oversize body,
 # malformed request). GoTestWAF counts these as blocked.
 BLOCK_STATUS_CODES = "403,413,400"
@@ -213,6 +214,9 @@ def heldout_sets():
 
 
 corpus = json.loads(CORPUS.read_text())
+corpus_ids = [entry["id"] for entry in corpus["requests"]]
+# Results are correlated with the upstream log by id, so a repeated id would hide a lost request.
+assert len(corpus_ids) == len(set(corpus_ids)), f"{CORPUS}: request ids must be unique"
 corpus_sha = subprocess.run(["sha256sum", str(CORPUS)], text=True, capture_output=True,
                             check=True).stdout.split()[0]
 aegis_commit = run("git", "-C", str(ROOT), "rev-parse", "HEAD").stdout.strip()
@@ -533,7 +537,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             rules = result.get("matched_rule_ids") or []
             if "inspection:body_limit" in rules:
                 return "body_size_limit"
-            if "custom:99" in rules:
+            # The baseline runs the multipart guard in Observe for applications without a
+            # PHP technology (#116), so its ID also appears on requests it did not block.
+            # When CRS reached its own threshold (949110), the block is a signature's.
+            if {"custom:99", "crs:949110"} & set(rules) == {"custom:99"}:
                 return "multipart_guard"
             # Engine rule 200005: the body has more values than the policy's
             # argument_limit (default 1000), a deliberate inspection-cost bound
@@ -701,7 +708,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 lines.append(f"| {fp['request_id']} | {fp['category']} | {fp['status']} | "
                              f"{fp['kind']} | {rules} |")
             lines += ["",
-                      "`signature` = a CRS rule matched the payload. `multipart_guard` and",
+                      "`signature` = CRS rules reached the threshold. `multipart_guard` and",
                       "`body_size_limit` are the baseline policy's documented upload guards, not",
                       "payload signatures. `argument_limit` = the body carried more values than",
                       "the policy's `argument_limit` (engine rule 200005), an inspection-cost",

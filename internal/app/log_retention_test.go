@@ -139,6 +139,7 @@ func TestSlowDatabaseDoesNotStallStdout(t *testing.T) {
 }
 
 func TestLogRetentionExportAndCoordination(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var settings logSettingsInput
@@ -353,6 +354,7 @@ func TestLogRetentionShutdownFlush(t *testing.T) {
 }
 
 func TestLogRetentionCleanupCatchup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, insert, count, deleted string
 		perPass                      int
@@ -417,6 +419,7 @@ func TestLogRetentionCleanupCatchup(t *testing.T) {
 // their last value, and the failure is counted and exposed so a frozen gauge
 // is distinguishable from a fresh one.
 func TestBacklogSampleFailureNotSilent(t *testing.T) {
+	t.Parallel()
 	a, _, _, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	a.unexportedAccess.Store(41)

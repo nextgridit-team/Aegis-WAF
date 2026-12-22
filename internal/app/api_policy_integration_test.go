@@ -13,6 +13,7 @@ import (
 )
 
 func TestAPIPolicyControlsIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	upstream := a.active.Load().routes["bot.test"].site.Upstream

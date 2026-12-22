@@ -70,6 +70,7 @@ func findRoundTripPolicy(t *testing.T, rows []roundTripPolicyView, id int64) rou
 // community_mitigations.rules and groups[].rules arrays are accepted
 // verbatim and derive the same rule selection, preserving frozen snapshots.
 func TestPolicySpecRoundTripAPI(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var ids []int64
@@ -159,6 +160,7 @@ func TestPolicySpecRoundTripAPI(t *testing.T) {
 // simulation receipt: the read → modify → simulate → save loop agents are
 // told to follow (#112).
 func TestBaselinePolicyRoundTripMCP(t *testing.T) {
+	t.Parallel()
 	a, _, api, _, _ := captchaFixture(t)
 	var baselineID int64
 	if e := a.db.QueryRow(context.Background(), "SELECT policy_id FROM built_in_policies WHERE key='baseline-protection'").Scan(&baselineID); e != nil {

@@ -16,6 +16,7 @@ import (
 // gone: enabling a site that adds a new distinct engine shape succeeds, and
 // the capacity surface reports it as guidance instead of refusing the save.
 func TestSaveSiteEnableToggleAcceptsNewConfigurations(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	management := httptest.NewServer(a.Management())

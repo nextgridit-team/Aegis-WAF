@@ -29,12 +29,16 @@ type managedSignatureOptions struct {
 	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
 	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
+	ProseDecoded            string               `json:"prose_confirmation_decoded,omitempty"`
+	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
+	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
+	DetectionPack           bool                 `json:"detection_pack"`
 	Paranoia                int                  `json:"paranoia_level"`
 	Threshold               int                  `json:"inbound_threshold"`
 	BodyLimit               int                  `json:"body_limit_bytes"`
@@ -73,9 +77,10 @@ type managedSignatureRuntime struct {
 	StreamWAF coraza.WAF
 	DecodeWAF coraza.WAF
 	// HasBlockingRule reports whether the set carries CRS's inbound anomaly
-	// evaluation (949110). The prose, GraphQL and rich-text confirmations
-	// only change the blocking decision when it does; per-request switches
-	// live in the binding's options.
+	// evaluation (949110). The prose, GraphQL, markup and rich-text
+	// confirmations only change the blocking decision when it does; those
+	// per-request switches live in the binding's options, not this shared
+	// runtime (issue #236).
 	HasBlockingRule bool
 	// LiteralWAF inspects GraphQL string literals: the decode engine's
 	// detectors, compiled even when decode inspection itself is off.
@@ -104,6 +109,10 @@ type managedSignatureResult struct {
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
 	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// SearchWaived lists the SQLi rules whose weight was not counted because
+	// the argument is a Boolean search that cannot be valid SQL (issue
+	// #232); they stay in RuleIDs.
+	SearchWaived []int `json:"search_waived_rule_ids,omitempty"`
 	// GraphQLFields names the arguments confirmed as valid GraphQL documents
 	// and GraphQLWaived the regex rules whose weight on them was not counted;
 	// their string literals were inspected separately (Decoded, chain
@@ -114,6 +123,9 @@ type managedSignatureResult struct {
 	// field was not counted toward the inbound threshold (issue #192);
 	// they stay in RuleIDs.
 	RichTextWaived []int `json:"rich_text_waived_rule_ids,omitempty"`
+	// MarkupWaived lists the XSS rules whose weight was not counted because
+	// the argument is inert markup (issue #231); they stay in RuleIDs.
+	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -188,11 +200,24 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
 		return o, invalid("prose confirmation must be on or off")
 	}
+	if o.ProseDecoded == "" {
+		o.ProseDecoded = "on"
+	}
+	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
+		return o, invalid("prose confirmation of decoded values must be on or off")
+	}
+	var e error
+	if o.ProseStructured, e = normalizeStructuredText(o.ProseStructured); e != nil {
+		return o, e
+	}
 	if o.GraphQLConfirmation == "" {
 		o.GraphQLConfirmation = "on"
 	}
 	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
 		return o, invalid("GraphQL confirmation must be on or off")
+	}
+	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
+		return o, e
 	}
 	if o.Paranoia == 0 {
 		o.Paranoia = 1
@@ -287,8 +312,8 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	ids := map[int]bool{}
 	out := []int{}
 	for _, id := range o.Exclusions {
-		if id < 900000 || id > 999999 {
-			return o, invalid("excluded rule IDs must be CRS rule IDs")
+		if (id < 900000 || id > 999999) && !detectionPackBand(id) {
+			return o, invalid("excluded rule IDs must be CRS or detection pack rule IDs")
 		}
 		if !ids[id] {
 			ids[id] = true
@@ -297,7 +322,6 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	sort.Ints(out)
 	o.Exclusions = out
-	var e error
 	o.ScopedExclusions, e = normalizeSignatureExceptions(o.ScopedExclusions)
 	if e != nil {
 		return o, e
@@ -429,8 +453,47 @@ func readSignatureSet(ctx context.Context, tx pgx.Tx, id string) (signatureSet, 
 	return set, nil
 }
 
+// mergePackFiles merges the pack's files over the curated set, rejecting
+// name collisions (issue #149).
+func mergePackFiles(setFiles, packFiles signatureFS) (signatureFS, error) {
+	merged := make(signatureFS, len(setFiles)+len(packFiles))
+	for name, content := range setFiles {
+		merged[name] = content
+	}
+	for name, content := range packFiles {
+		if _, clash := merged[name]; clash {
+			return nil, invalid("detection pack file collides with a signature set file")
+		}
+		merged[name] = content
+	}
+	return merged, nil
+}
+
+// mergedDetectionSet derives the set a detection-pack policy compiles from:
+// the curated set with the feed's SecLang pack merged over it. The derived
+// id and digest carry the pack revision, so the shared-engine key (see
+// loadManagedSignatures) never reuses an engine compiled from older pack
+// files, and a policy that differs only in the pack switch never shares the
+// plain set's engine.
+func mergedDetectionSet(set signatureSet, pack detectionPack) (signatureSet, error) {
+	files, e := mergePackFiles(set.Files, pack.Files)
+	if e != nil {
+		return set, e
+	}
+	return signatureSet{
+		Curation:  set.Curation,
+		ID:        set.ID + "+pack:" + pack.Digest,
+		Name:      set.Name,
+		Version:   set.Version,
+		Digest:    set.Digest + "+" + pack.Digest,
+		RuleCount: set.RuleCount + len(signatureIDs(pack.Files)),
+		Files:     files,
+	}, nil
+}
+
 func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.managedSets = map[string]signatureSet{}
+	var pack *detectionPack
 	for site, bindings := range next.policyBindings {
 		for n := range bindings {
 			binding := &bindings[n]
@@ -447,6 +510,32 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 				}
 				next.managedSets[set.ID] = set
 			}
+			// Detection packs (issue #149) participate as a derived set:
+			// the feed's SecLang files merge over the curated set before
+			// validation, so exclusions may name pack rules, and the pack
+			// digest joins the engine key below — a pack revision never
+			// reuses an engine compiled from older files.
+			if options.DetectionPack {
+				if pack == nil {
+					loaded, e := loadDetectionPack(ctx, tx)
+					if e != nil {
+						return e
+					}
+					pack = &loaded
+				}
+				if len(pack.Files) > 0 {
+					merged, ok := next.managedSets[set.ID+"+pack:"+pack.Digest]
+					if !ok {
+						var e error
+						merged, e = mergedDetectionSet(set, *pack)
+						if e != nil {
+							return e
+						}
+						next.managedSets[merged.ID] = merged
+					}
+					set = merged
+				}
+			}
 			// Validate the options against this set exactly as the compile
 			// would: an unknown exclusion or scoped-exception rule ID fails
 			// the refresh here, the same failure point the compile-time check
@@ -459,6 +548,9 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 			}
 			binding.ManagedOptions = validated
 			binding.ManagedKey = managedEngineKey(validated)
+			if options.DetectionPack && pack != nil && len(pack.Files) > 0 {
+				binding.ManagedKey += "+" + pack.Digest
+			}
 			binding.ManagedSet = &set
 		}
 		next.policyBindings[site] = bindings

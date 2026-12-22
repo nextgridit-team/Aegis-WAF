@@ -42,6 +42,10 @@ type managedEngineKeyStruct struct {
 	ResponseInspection bool   `json:"response_inspection"`
 	DecodeInspection   bool   `json:"decode_inspection"`
 	LiteralsInspection bool   `json:"literals_inspection"`
+	// DetectionPack: a pack policy compiles from a derived set whose rules
+	// differ (issue #149); the pack digest itself joins the key at the
+	// binding (see loadManagedSignatures).
+	DetectionPack bool `json:"detection_pack"`
 }
 
 // managedEngineKey derives the shared-engine cache key from a normalized,
@@ -66,6 +70,7 @@ func managedEngineKey(options managedSignatureOptions) string {
 		// inbound evaluation rule compile no literal engine either way;
 		// keying on the switch is conservative and never shares across it.
 		LiteralsInspection: options.GraphQLConfirmation == "on",
+		DetectionPack:      options.DetectionPack,
 	}
 	raw, e := json.Marshal(key)
 	if e != nil {

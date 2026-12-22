@@ -455,20 +455,30 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 // replaces the engine's own 949110 block for every policy now that engines
 // are shared: CRS computes and logs the anomaly score, and the threshold
 // set above (before any phase-1 rule ran) makes 949110's match carry this
-// policy's limit. With no confirmation switch enabled no weight is waived,
-// so the decision is exactly the engine's own deny. It returns the outcome
-// so the literal pass can examine the waived GraphQL documents.
+// policy's limit. It only applies when the set carries 949110 and at least
+// one waiver family can remove weight; with no confirmation switch enabled
+// no weight is waived, so the decision is exactly the engine's own deny.
+// It returns the outcome so the literal pass can examine the waived
+// GraphQL documents.
 func (d *managedInspection) decideThreshold(tx types.Transaction) (waiverOutcome, bool, int) {
+	if !d.runtime.HasBlockingRule || !d.options.appliesThreshold() {
+		return waiverOutcome{}, false, 0
+	}
 	proseConfirm := d.options.ProseConfirmation == "on" && d.runtime.HasBlockingRule
 	graphqlConfirm := d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule
 	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, waiverModes{
-		prose:    proseConfirm,
-		graphql:  graphqlConfirm,
-		richText: richTextWaivedNames(d.options.RichTextFields, d.request.URL.Path),
+		prose:      proseConfirm,
+		decoded:    proseConfirm && d.options.ProseDecoded == "on",
+		structured: d.options.structuredText(),
+		graphql:    graphqlConfirm,
+		richText:   richTextWaivedNames(d.options.RichTextFields, d.request.URL.Path),
+		markup:     d.options.MarkupConfirmation == "on",
 	})
 	d.result.ProseWaived = outcome.waived
+	d.result.SearchWaived = outcome.searchWaived
 	d.result.GraphQLWaived = outcome.graphqlWaived
 	d.result.RichTextWaived = outcome.richTextWaived
+	d.result.MarkupWaived = outcome.markupWaived
 	d.result.belowThreshold = evaluated && !block
 	if block && d.options.Mode == "block" {
 		return outcome, true, http.StatusForbidden

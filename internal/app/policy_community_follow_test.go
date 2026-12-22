@@ -187,7 +187,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 			a.db.QueryRow(ctx, "SELECT error FROM rule_feeds WHERE id=$1", feedID).Scan(&failure)
 			t.Fatal("scheduled enforcement not reached", failure)
 		}
-		time.Sleep(time.Second)
+		time.Sleep(100 * time.Millisecond)
 	}
 	for _, target := range targets {
 		want := 200
@@ -289,6 +289,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 }
 
 func TestCommunityFollowMigration(t *testing.T) {
+	t.Parallel()
 	a, _, _, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	var baseline int64

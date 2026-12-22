@@ -112,6 +112,7 @@ func TestStreamingWindowDetectionAndPreservation(t *testing.T) {
 	}
 }
 func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
+	t.Parallel()
 	set, _ := bundledSignatureSet()
 	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", ResponseMode: "observe"})
 	if e != nil {
@@ -166,6 +167,7 @@ func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
 }
 
 func TestStreamingProfileIntegration(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	path := fmt.Sprintf("/api/sites/%d", site)
 	input := map[string]any{"name": "Stream app", "hostnames": []string{"bot.test"}, "upstream": "http://127.0.0.1:18080", "enabled": true, "traffic_profile": "streaming", "stream_window_bytes": 4096}

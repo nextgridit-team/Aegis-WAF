@@ -156,6 +156,7 @@ func TestDecodeInspectionPassesBenignEncodedValues(t *testing.T) {
 }
 
 func TestDecodeInspectionBoundsFailClosed(t *testing.T) {
+	t.Parallel()
 	a, runtime, options := decodeRuntime(t, "block", nil)
 	deep := b64(b64(b64("<svg onload=alert(1)>")))
 	r := decodeRequest("GET", "/s?q="+url.QueryEscape(deep), "", "", nil)

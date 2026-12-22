@@ -62,6 +62,7 @@ func compiledRuleTotal(a *App) int {
 // configured deployment, import the bundle into a fresh database, and prove
 // the restored WAF serves the same protection.
 func TestConfigExportImportRestoreDrill(t *testing.T) {
+	t.Parallel()
 	cfgA := testDB(t)
 	a := newTestReplica(t, cfgA)
 	serverA := httptest.NewServer(a.Management())
@@ -284,6 +285,7 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 // TestConfigImportRejectsUnknownVersion proves the schema guard: bundles from
 // unknown or newer versions are refused with a clear error.
 func TestConfigImportRejectsUnknownVersion(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
@@ -307,6 +309,7 @@ func TestConfigImportRejectsUnknownVersion(t *testing.T) {
 // TestConfigImportTransactional proves one transaction: a bundle whose last
 // section fails validation leaves the database unchanged.
 func TestConfigImportTransactional(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
@@ -371,6 +374,7 @@ func TestConfigExportRequiresSession(t *testing.T) {
 // HTTPS redirect: it would 308 visitors into an SNI that cannot complete a
 // handshake. The import forces the redirect off and says so in the report.
 func TestConfigImportForcesPlainHTTPForKeylessCerts(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
@@ -401,6 +405,7 @@ func TestConfigImportForcesPlainHTTPForKeylessCerts(t *testing.T) {
 // Import enforces the same log-settings floor the dashboard API enforces:
 // the audit window may never fall below the traffic-log window.
 func TestConfigImportEnforcesAuditFloor(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
@@ -420,6 +425,7 @@ func TestConfigImportEnforcesAuditFloor(t *testing.T) {
 // deployment has no seeded row, and a bare UPDATE would silently lose the
 // restored endpoint and model while the report claims success.
 func TestConfigImportUpsertsAIProvider(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
@@ -445,6 +451,7 @@ func TestConfigImportUpsertsAIProvider(t *testing.T) {
 // The import persists re-marshaled validated traffic settings, so a crafted
 // bundle cannot smuggle keys the dashboard API itself refuses to write.
 func TestConfigImportReMarshalsTrafficSettings(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
@@ -470,6 +477,7 @@ func TestConfigImportReMarshalsTrafficSettings(t *testing.T) {
 // A crafted bundle cannot exceed the address inventory caps the dashboard
 // API enforces (1024 objects, 128 groups).
 func TestConfigImportEnforcesAddressCaps(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())
@@ -537,6 +545,7 @@ func (w *sliceWriter) Write(p []byte) (int, error) {
 // there — so an imported site referencing it must not keep HTTPS redirect
 // either; the import forces the redirect off and says so in the report.
 func TestConfigImportForcesPlainHTTPWhenSealKeyIDMissing(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())

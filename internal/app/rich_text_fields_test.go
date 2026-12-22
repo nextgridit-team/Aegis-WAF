@@ -22,7 +22,8 @@ const (
 
 func richTextRuntime(t testing.TB, mode string, fields ...richTextField) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
-	a, runtime, options := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.RichTextFields = fields })
+	// Markup confirmation (#231) is off so these tests isolate the declaration.
+	a, runtime, options := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.RichTextFields, o.MarkupConfirmation = fields, "off" })
 	return a, runtime, options
 }
 

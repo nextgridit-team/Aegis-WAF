@@ -88,6 +88,7 @@ func capacityPolicy(name string, setID string, site int64, threshold int, defaul
 // compile-relevant difference forks it, and the report carries the memory
 // budget and live pool counters instead of a configuration limit.
 func TestPolicyCapacityReport(t *testing.T) {
+	t.Parallel()
 	api, setID, site, a := capacityFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -152,6 +153,7 @@ func TestPolicyCapacityReport(t *testing.T) {
 // A preflight check flags a shape that would mint a new engine and names the
 // nearest reusable posture. Over-budget is guidance now, not a save gate.
 func TestPolicyCapacityPreflight(t *testing.T) {
+	t.Parallel()
 	api, setID, site, _ := capacityFixture(t)
 	var first int64
 	for n := 0; n < 8; n++ {

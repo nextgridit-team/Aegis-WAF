@@ -58,6 +58,7 @@ func compositionRequest(a *App, path, remote string) int {
 // blocks what either member blocks. Main resolves the scope to ONE policy by
 // priority, so the second member's rule never applies.
 func TestPolicyStackUnionBlocksWhatEitherMemberBlocks(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	ruleAlpha := mustID(t, api.call("POST", "/api/rules", probeRule("path", "", "equals", "/stack/alpha"), 200))
 	ruleBeta := mustID(t, api.call("POST", "/api/rules", probeRule("path", "", "equals", "/stack/beta"), 200))
@@ -91,6 +92,7 @@ func TestPolicyStackUnionBlocksWhatEitherMemberBlocks(t *testing.T) {
 
 // Mode composition: the most protective member wins (off < observe < block).
 func TestPolicyStackComposesMostProtectiveMode(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
 	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Observing member", "observe", nil, site, []string{"10.0.0.0/8"}, 10), 200))
@@ -109,6 +111,7 @@ func TestPolicyStackComposesMostProtectiveMode(t *testing.T) {
 
 // Body-limit winner is the strictest (minimum) across members.
 func TestPolicyStackComposesStrictestBodyLimit(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -137,6 +140,7 @@ func TestPolicyStackComposesStrictestBodyLimit(t *testing.T) {
 // Exception sets union across members: every rule any member excluded is
 // excluded from the composed engine (the documented, visible widening).
 func TestPolicyStackComposesExceptionUnion(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -167,6 +171,7 @@ func TestPolicyStackComposesExceptionUnion(t *testing.T) {
 
 // Allowed methods intersect: only methods every member allows survive.
 func TestPolicyStackComposesMethodIntersection(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -195,6 +200,7 @@ func TestPolicyStackComposesMethodIntersection(t *testing.T) {
 // Allowed request content types intersect: a widened type survives stacking
 // only when every member allows it.
 func TestPolicyStackComposesContentTypeIntersection(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -222,6 +228,7 @@ func TestPolicyStackComposesContentTypeIntersection(t *testing.T) {
 
 // Flood budgets compose most-restrictively across flood-enabled members.
 func TestPolicyStackComposesMostRestrictiveFloodBudget(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	generous := compositionPolicy("Generous flood", "block", nil, site, []string{"10.0.0.0/8"}, 10)
 	generous.Spec.RequestsPerSecond, generous.Spec.Burst, generous.Spec.SiteRequestsPerSecond, generous.Spec.SiteBurst = 100, 300, 2000, 6000
@@ -246,6 +253,7 @@ func TestPolicyStackComposesMostRestrictiveFloodBudget(t *testing.T) {
 // same set of policies share one compiled engine. Main compiles one engine
 // per distinct policy configuration, so two differing members cost two.
 func TestPolicyStackCombinationSharesEngineAcrossSites(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -281,6 +289,7 @@ func TestPolicyStackCombinationSharesEngineAcrossSites(t *testing.T) {
 // The same rule selected by two stacked policies composes once: the union
 // de-duplicates curated and community selections across members.
 func TestPolicyStackDeduplicatesSharedRules(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	shared := mustID(t, api.call("POST", "/api/rules", probeRule("path", "", "equals", "/stack/shared"), 200))
 	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
@@ -307,6 +316,7 @@ func TestPolicyStackDeduplicatesSharedRules(t *testing.T) {
 // Multiple default-scope assignments stack: a second default joins the
 // scope instead of displacing the first (main reassigns and orphans it).
 func TestPolicyStackDefaultsCompose(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	ruleOne := mustID(t, api.call("POST", "/api/rules", probeRule("path", "", "equals", "/stack/one"), 200))
 	ruleTwo := mustID(t, api.call("POST", "/api/rules", probeRule("path", "", "equals", "/stack/two"), 200))
@@ -348,6 +358,7 @@ func TestPolicyStackDefaultsCompose(t *testing.T) {
 
 // A scope caps its contributors: the fifth policy in one scope is refused.
 func TestPolicyStackRejectsFifthContributor(t *testing.T) {
+	t.Parallel()
 	_, api, site := compositionFixture(t)
 	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
 	for n := 0; n < 4; n++ {
@@ -359,6 +370,7 @@ func TestPolicyStackRejectsFifthContributor(t *testing.T) {
 // Stacked managed selections must share one signature set: different rule
 // universes cannot union at compile time. The rejection names the conflict.
 func TestPolicyStackRejectsMixedSignatureSets(t *testing.T) {
+	t.Parallel()
 	_, api, site := compositionFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -401,6 +413,7 @@ func TestPolicyStackRejectsMixedSignatureSets(t *testing.T) {
 // The stacked exclusion surface is bounded by the engine's own cap: two
 // policies excluding 60 disjoint rules each exceed the 100-rule bound.
 func TestPolicyStackRejectsOversizedExclusionUnion(t *testing.T) {
+	t.Parallel()
 	_, api, site := compositionFixture(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -487,6 +500,7 @@ func compositionGeoPolicy(name string, site int64, priority int, geoMode, strate
 // member alone would block. Main unioned the composed country list, so the CN
 // client was admitted through the stack.
 func TestPolicyStackIntersectsAllowSelectedCountries(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	seedGeoFixture(t, a)
 	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo narrow", site, 10, "block", "allow_selected", []string{"US"}), 200))
@@ -514,6 +528,7 @@ func TestPolicyStackIntersectsAllowSelectedCountries(t *testing.T) {
 // allow list: its stale allow-selected settings are inert, so the stack keeps
 // exactly the enforcing member's list instead of unioning stale residue in.
 func TestPolicyStackIgnoresNonEnforcingMemberCountries(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	seedGeoFixture(t, a)
 	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo enforcing", site, 10, "block", "allow_selected", []string{"US"}), 200))
@@ -543,6 +558,7 @@ func TestPolicyStackIgnoresNonEnforcingMemberCountries(t *testing.T) {
 // with 409 (the fourth composition rejection class) instead of silently
 // composing a scope that blocks every country.
 func TestPolicyStackDisjointAllowSelectedCountriesRejected(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	seedGeoFixture(t, a)
 	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo US", site, 10, "block", "allow_selected", []string{"US"}), 200))
@@ -569,6 +585,7 @@ func TestPolicyStackDisjointAllowSelectedCountriesRejected(t *testing.T) {
 // across every member, so an inert [RU] list started blocking once another
 // member's Block mode raised the composed scope.
 func TestPolicyStackIgnoresGeoOffMemberDenyCountries(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	seedGeoFixture(t, a)
 	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo deny CN", site, 10, "block", "block_selected", []string{"CN"}), 200))
@@ -600,6 +617,7 @@ func TestPolicyStackIgnoresGeoOffMemberDenyCountries(t *testing.T) {
 // clients (403) the moment another member's Block mode raised the
 // composed scope.
 func TestPolicyStackIgnoresGeoOffMemberUnknownCountry(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	seedGeoFixture(t, a)
 	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo deny CN", site, 10, "block", "block_selected", []string{"CN"}), 200))
@@ -630,6 +648,7 @@ func TestPolicyStackIgnoresGeoOffMemberUnknownCountry(t *testing.T) {
 // member's own unknown_country=block composes per the existing precedence,
 // so the fix above removes only the geo-off residue, never a live rule.
 func TestPolicyStackComposesEnforcingMemberUnknownCountry(t *testing.T) {
+	t.Parallel()
 	a, api, site := compositionFixture(t)
 	seedGeoFixture(t, a)
 	mustID(t, api.call("POST", "/api/policies", compositionGeoPolicy("Geo deny CN", site, 10, "block", "block_selected", []string{"CN"}), 200))

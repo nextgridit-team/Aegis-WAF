@@ -31,6 +31,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Configure trusted proxies, headers and CIDR exemptions  | [Headers and client identity](headers-and-cidrs.md)                                                                                                                                                                                         |
 | Configure selective local CAPTCHA and scoped clearance  | [Bot protection](bot-protection.md)                                                                                                                                                                                                         |
 | Understand the proposed client risk scoring design     | [Client risk scoring](client-risk-scoring.md)                                                                                                                                                                                              |
+| Understand the proposed AI-operator toolkit design     | [AI-operator toolkit](ai-operator-toolkit.md)                                                                                                                                                                                             |
 | Reuse addresses and groups                              | [Address objects](address-objects.md)                                                                                                                                                                                                       |
 | Download Geo data and apply geographical decisions      | [Geolocation](geolocation.md)                                                                                                                                                                                                               |
 
@@ -70,3 +71,4 @@ These documents record ideas or design research; their inclusion does not mean t
 - [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.
 - [Cloudflare rule design research](cloudflare-rule-design.md).
 - [Client risk scoring design](client-risk-scoring.md): signals, decay, tiers, storage, management API and staging for cross-request client reputation.
+- [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.

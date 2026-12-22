@@ -20,6 +20,7 @@ import (
 // shared engine per transaction, so it must never fork the engine key.
 // A drift here silently reintroduces the per-configuration engine blow-up.
 func TestManagedEngineKeyIgnoresTransactionTuning(t *testing.T) {
+	t.Parallel()
 	base := managedSignatureOptions{SetID: "crs", Mode: "block", BodyLimit: 1 << 20, ResponseBodyLimit: 2 << 20, ArgumentLimit: 400, Threshold: 5, OutboundThreshold: 4}
 	tuned := base
 	tuned.Mode = "observe"
@@ -37,6 +38,7 @@ func TestManagedEngineKeyIgnoresTransactionTuning(t *testing.T) {
 // Every compile-relevant field must fork the engine key: a missing fork
 // shares a rule set compiled with the wrong corpus.
 func TestManagedEngineKeyTracksCompileRelevantFields(t *testing.T) {
+	t.Parallel()
 	base := managedSignatureOptions{SetID: "crs", Mode: "block", BodyLimit: 1 << 20, ResponseBodyLimit: 2 << 20, ArgumentLimit: 400, ResponseMode: "block", DecodeInspection: "on", GraphQLConfirmation: "on"}
 	reference := managedEngineKey(base)
 	for name, mutate := range map[string]func(*managedSignatureOptions){
@@ -50,6 +52,7 @@ func TestManagedEngineKeyTracksCompileRelevantFields(t *testing.T) {
 		"response inspection":  func(o *managedSignatureOptions) { o.ResponseMode = "off" },
 		"decode inspection":    func(o *managedSignatureOptions) { o.DecodeInspection = "off" },
 		"graphql confirmation": func(o *managedSignatureOptions) { o.GraphQLConfirmation = "off" },
+		"detection pack":       func(o *managedSignatureOptions) { o.DetectionPack = true },
 	} {
 		variant := base
 		mutate(&variant)
@@ -63,6 +66,7 @@ func TestManagedEngineKeyTracksCompileRelevantFields(t *testing.T) {
 // evicts the engine it just installed. Estimates, not live bytes, order the
 // eviction.
 func TestEngineCacheEvictsLeastRecentlyUsed(t *testing.T) {
+	t.Parallel()
 	// Sixteen nil-set units keep the two-engine budget above the 64 MiB
 	// clamp floor: out-of-range budgets resolve to the default instead.
 	unit := engineEstimate(nil) * 16
@@ -91,6 +95,7 @@ func TestEngineCacheEvictsLeastRecentlyUsed(t *testing.T) {
 // the cache never evicts the engine it just installed, and the over-budget
 // state is reported through stats for the capacity surface.
 func TestEngineCacheKeepsOversizedEngine(t *testing.T) {
+	t.Parallel()
 	cache := newEngineCache(engineBaseBytes / 2)
 	if cache.budget != defaultManagedEngineMemory {
 		t.Fatal("out-of-range budgets must resolve to the default, not a zero budget")
@@ -109,6 +114,7 @@ func TestEngineCacheKeepsOversizedEngine(t *testing.T) {
 // Replacing an engine under the same key (a recompile racing the LRU) must
 // not double-bill the estimate.
 func TestEngineCacheReplaceDoesNotDoubleBill(t *testing.T) {
+	t.Parallel()
 	unit := engineEstimate(nil)
 	cache := newEngineCache(unit * 2)
 	cache.install("one", &managedSignatureRuntime{}, unit)
@@ -123,6 +129,7 @@ func TestEngineCacheReplaceDoesNotDoubleBill(t *testing.T) {
 // The old load-time compile guard capped distinct configurations; its
 // removal is the scaling fix, so this pins that no count guard returns.
 func TestLoadManagedSignaturesAcceptsUnboundedConfigurations(t *testing.T) {
+	t.Parallel()
 	api, setID, site, a := capacityFixture(t)
 	_ = api
 	protection, e := compileProtection(defaultProtection())
@@ -161,6 +168,7 @@ func TestLoadManagedSignaturesAcceptsUnboundedConfigurations(t *testing.T) {
 // with many distinct engine keys must restore, not fail closed to
 // full-database startup.
 func TestSnapshotCacheRestoreAcceptsUnboundedConfigurations(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	a := &App{cfg: Config{Key: make([]byte, 32), KeyID: "primary", DatabaseURL: "postgres://cache-test", SnapshotCacheFile: filepath.Join(t.TempDir(), "snapshot"), SnapshotCacheMaxAge: time.Hour}}
 	set, e := bundledSignatureSet()

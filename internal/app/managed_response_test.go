@@ -61,6 +61,7 @@ func TestManagedResponseSignatures(t *testing.T) {
 }
 
 func TestManagedResponseLimitsAndPreservation(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, mode, action, content, encoding string
 		size, want                            int
@@ -120,6 +121,7 @@ func TestManagedResponseLimitsAndPreservation(t *testing.T) {
 }
 
 func TestManagedRequestPartialAndBoundary(t *testing.T) {
+	t.Parallel()
 	set, _ := bundledSignatureSet()
 	for _, kind := range []string{"binary", "multipart", "json", "form", "attack"} {
 		t.Run(kind, func(t *testing.T) {
@@ -252,6 +254,7 @@ func TestManagedResponseScopedExclusionAndThreshold(t *testing.T) {
 }
 
 func TestManagedResponseStallCancelsUpstream(t *testing.T) {
+	t.Parallel()
 	canceled := make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")

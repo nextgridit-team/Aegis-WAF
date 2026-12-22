@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/corazawaf/coraza/v3"
 	"github.com/corazawaf/coraza/v3/debuglog"
@@ -107,16 +108,35 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d"
 `, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia)
-	return coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n")
+	base := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n")
+	// A detection-pack policy compiles from a derived set whose files carry
+	// the mounted pack (see mergedDetectionSet); include those rules before
+	// the CRS request rules so their anomaly-score contributions land before
+	// the blocking evaluation. Sets without mounted files are unchanged.
+	if setHasDetectionPack(set) {
+		base = base.WithDirectivesFromFile(detectionPackMount + "*.conf")
+	}
+	return base
+}
+
+// setHasDetectionPack reports whether a signature set carries feed-shipped
+// detection pack files at the pack mount.
+func setHasDetectionPack(set signatureSet) bool {
+	for name := range set.Files {
+		if strings.HasPrefix(name, detectionPackMount) {
+			return true
+		}
+	}
+	return false
 }
 
 // markManagedReportable records the rule ids whose matches are reported:
-// CRS detection rules that carry a msg directive, and the engine setup rules
+// CRS detection rules that carry a msg directive, the engine setup rules
 // (2000xx) that explain body and argument denials that are not signature
-// matches (issue #117).
+// matches (issue #117), and detection pack rules (6000xx, issue #149).
 func markManagedReportable(reportable map[int]bool, rule types.RuleMetadata) {
 	engine := rule.ID() >= 200000 && rule.ID() < 201000
-	if (rule.ID() >= 910000 && rule.ID() < 959000 || engine) && signatureMessage.MatchString(rule.Raw()) {
+	if (rule.ID() >= 910000 && rule.ID() < 959000 || detectionPackBand(rule.ID()) || engine) && signatureMessage.MatchString(rule.Raw()) {
 		reportable[rule.ID()] = true
 	}
 }

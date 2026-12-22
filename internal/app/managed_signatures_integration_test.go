@@ -16,6 +16,7 @@ import (
 )
 
 func TestManagedSignaturesIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)

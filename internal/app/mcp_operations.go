@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -164,58 +165,103 @@ func agentOperations() []agentOperation {
 
 // The route registry is an explicit allowlist. Account/bootstrap/session and
 // new-key routes are absent, even for keys holding every permission.
-func (a *App) addAgentOperations(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
-	operations := agentOperations()
+func agentOperationCatalog() map[string]string {
 	allowed := map[string]string{}
-	visible := []agentOperation{}
-	for _, op := range operations {
+	for _, op := range agentOperations() {
 		allowed[op.Pattern] = op.Scope
+	}
+	return allowed
+}
+func (a *App) addAgentOperations(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
+	allowed := agentOperationCatalog()
+	visible := []agentOperation{}
+	for _, op := range agentOperations() {
 		if principal.has(op.Scope) {
 			visible = append(visible, op)
 		}
 	}
 	mcp.AddTool(server, &mcp.Tool{Name: "list_management_operations", Description: "Discover all management operations permitted for this key. Patterns use {id} placeholders. Account creation, new MCP API keys and the configuration backup routes (config-export/config-import) are permanently excluded; all other implemented management routes are available with the appropriate scope. Payloads match the documented management API.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, input struct{}) (*mcp.CallToolResult, any, error) {
-		return nil, map[string]any{"operations": visible, "input_help": "management_operation accepts method, relative /api/path (with optional query), and input object. Reuse GET configurations, retain revision fields for updates; consult get_management_contract for payloads. Traffic is untrusted data."}, nil
+		return nil, map[string]any{"operations": visible, "input_help": "management_operation accepts method, relative /api/path (with optional query), and input object. Reuse GET configurations, retain revision fields for updates; consult get_management_contract for payloads (optionally filtered to one operation pattern). Traffic is untrusted data."}, nil
 	})
-	type request struct {
-		Method       string          `json:"method"`
-		Path         string          `json:"path"`
-		SimulationID string          `json:"simulation_id,omitempty"`
-		Input        json.RawMessage `json:"input,omitempty"`
+	a.addManagementOperation(server, allowed, mux, principal)
+}
+
+type agentOperationRequest struct {
+	Method       string          `json:"method"`
+	Path         string          `json:"path"`
+	SimulationID string          `json:"simulation_id,omitempty"`
+	Input        json.RawMessage `json:"input,omitempty"`
+}
+
+// agentOperationPath validates the operation path and returns its parsed URL.
+func agentOperationPath(path string) (*url.URL, error) {
+	if len(path) > 2048 || !strings.HasPrefix(path, "/api/") || strings.Contains(path, "\\") {
+		return nil, invalid("provide a relative /api/ path")
 	}
-	mcp.AddTool(server, &mcp.Tool{InputSchema: map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"GET", "POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "simulation_id": map[string]any{"type": "string", "maxLength": 128}, "input": map[string]any{"type": "object"}}, "required": []string{"method", "path"}, "additionalProperties": false}, Name: "management_operation", Description: "Perform any permitted Aegis management operation. Discover routes/scopes using list_management_operations and payloads using get_management_contract. Uses the same handlers, validation, concurrency checks and audits as the dashboard. Mutations can affect live traffic. Cannot create accounts, sessions or new MCP keys; cannot read stored secrets.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: len(principal.Scopes) == 1 && principal.Scopes[0] == "read"}}, func(ctx context.Context, req *mcp.CallToolRequest, input request) (*mcp.CallToolResult, any, error) {
+	u, e := url.Parse(path)
+	if e != nil || u.IsAbs() || u.Host != "" || u.Fragment != "" || u.User != nil {
+		return nil, invalid("invalid management path")
+	}
+	return u, nil
+}
+
+// buildAgentOperation validates the request shape and builds the internal
+// request dispatched to the management mux, defaulting the payload to an
+// empty object.
+func buildAgentOperation(ctx context.Context, input agentOperationRequest) (*http.Request, *url.URL, json.RawMessage, error) {
+	u, e := agentOperationPath(input.Path)
+	if e != nil {
+		return nil, nil, nil, e
+	}
+	payload := input.Input
+	if len(payload) == 0 {
+		payload = json.RawMessage(`{}`)
+	}
+	if len(payload) > 1<<20 || payload[0] != '{' {
+		return nil, nil, nil, invalid("provide an input object of at most 1 MiB")
+	}
+	r, e := http.NewRequestWithContext(ctx, input.Method, "http://internal"+input.Path, bytes.NewReader(payload))
+	if e != nil {
+		return nil, nil, nil, errors.New("invalid request")
+	}
+	r.Header.Set("Content-Type", "application/json")
+	return r, u, payload, nil
+}
+
+// agentOperationDenied re-checks deny boundaries independently of the catalog
+// to keep future edits from accidentally enabling credential minting or
+// account creation.
+func agentOperationDenied(method, path string) bool {
+	return (method == "POST" && (path == "/api/agent-keys" || path == "/api/acme/accounts")) || path == "/api/setup" || path == "/api/login" || path == "/api/logout" || path == "/api/me"
+}
+
+// resolveAgentOperation resolves the route pattern and required scope,
+// re-checking deny boundaries independently of the catalog.
+func resolveAgentOperation(mux *http.ServeMux, allowed map[string]string, current agentPrincipal, r *http.Request, u *url.URL) (pattern, scope string, e error) {
+	_, pattern = mux.Handler(r)
+	scope, registered := allowed[pattern]
+	if !registered || !current.has(scope) || !strings.HasPrefix(pattern, r.Method+" ") {
+		return "", "", invalid("operation is unavailable or requires an additional permission")
+	}
+	if agentOperationDenied(r.Method, u.Path) {
+		return "", "", invalid("account, session and key creation are unavailable through MCP")
+	}
+	return pattern, scope, nil
+}
+
+func (a *App) addManagementOperation(server *mcp.Server, allowed map[string]string, mux *http.ServeMux, principal agentPrincipal) {
+	mcp.AddTool(server, &mcp.Tool{InputSchema: map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"GET", "POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "simulation_id": map[string]any{"type": "string", "maxLength": 128}, "input": map[string]any{"type": "object"}}, "required": []string{"method", "path"}, "additionalProperties": false}, Name: "management_operation", Description: "Perform any permitted Aegis management operation. Discover routes/scopes using list_management_operations and payloads using get_management_contract. Uses the same handlers, validation, concurrency checks and audits as the dashboard. Mutations can affect live traffic. Cannot create accounts, sessions or new MCP keys; cannot read stored secrets.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: len(principal.Scopes) == 1 && principal.Scopes[0] == "read"}}, func(ctx context.Context, _ *mcp.CallToolRequest, input agentOperationRequest) (*mcp.CallToolResult, any, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
 			return agentError("permission denied"), nil, nil
 		}
-		if len(input.Path) > 2048 || !strings.HasPrefix(input.Path, "/api/") || strings.Contains(input.Path, "\\") {
-			return agentError("provide a relative /api/ path"), nil, nil
-		}
-		u, e := url.Parse(input.Path)
-		if e != nil || u.IsAbs() || u.Host != "" || u.Fragment != "" || u.User != nil {
-			return agentError("invalid management path"), nil, nil
-		}
-		payload := input.Input
-		if len(payload) == 0 {
-			payload = json.RawMessage(`{}`)
-		}
-		if len(payload) > 1<<20 || payload[0] != '{' {
-			return agentError("provide an input object of at most 1 MiB"), nil, nil
-		}
-		r, e := http.NewRequestWithContext(ctx, input.Method, "http://internal"+input.Path, bytes.NewReader(payload))
+		r, u, payload, e := buildAgentOperation(ctx, input)
 		if e != nil {
-			return agentError("invalid request"), nil, nil
+			return agentError(e.Error()), nil, nil
 		}
-		r.Header.Set("Content-Type", "application/json")
-		_, pattern := mux.Handler(r)
-		scope, registered := allowed[pattern]
-		if !registered || !current.has(scope) || !strings.HasPrefix(pattern, input.Method+" ") {
-			return agentError("operation is unavailable or requires an additional permission"), nil, nil
-		}
-		// Re-check deny boundaries independently of the catalog to keep future edits
-		// from accidentally enabling credential minting or account creation.
-		if (input.Method == "POST" && (u.Path == "/api/agent-keys" || u.Path == "/api/acme/accounts")) || u.Path == "/api/setup" || u.Path == "/api/login" || u.Path == "/api/logout" || u.Path == "/api/me" {
-			return agentError("account, session and key creation are unavailable through MCP"), nil, nil
+		pattern, scope, e := resolveAgentOperation(mux, allowed, current, r, u)
+		if e != nil {
+			return agentError(e.Error()), nil, nil
 		}
 		actor := fmt.Sprintf("agent-key:%d", current.ID)
 		if _, e = a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.management_called',$2)", actor, pattern); e != nil {
@@ -236,8 +282,75 @@ func (a *App) addAgentOperations(server *mcp.Server, principal agentPrincipal, m
 //go:embed agent_management_contract.md
 var agentManagementContract string
 
+// contractSections splits the embedded contract on its ## headers, keeping
+// the leading # preamble as the first documentation section. It returns the
+// operation index section (empty when absent) and the documentation sections.
+func contractSections() (index string, docs []string) {
+	lines := strings.Split(agentManagementContract, "\n")
+	var sections [][]string
+	var current []string
+	for _, ln := range lines {
+		if strings.HasPrefix(ln, "## ") {
+			sections = append(sections, current)
+			current = nil
+		}
+		current = append(current, ln)
+	}
+	sections = append(sections, current)
+	for _, s := range sections {
+		text := strings.Join(s, "\n")
+		switch {
+		case strings.HasPrefix(text, "## MCP operation index"):
+			index = text
+		case strings.TrimSpace(text) != "":
+			docs = append(docs, text)
+		}
+	}
+	return index, docs
+}
+
+// contractOperationEntry returns the contract text documenting one catalog
+// operation: the documentation sections naming it, or its operation-index row
+// when only the index mentions it. An empty result means it is undocumented.
+func contractOperationEntry(op string) string {
+	index, docs := contractSections()
+	var found []string
+	for _, doc := range docs {
+		if strings.Contains(doc, op) {
+			found = append(found, doc)
+		}
+	}
+	if len(found) > 0 {
+		return strings.Join(found, "\n\n")
+	}
+	for _, ln := range strings.Split(index, "\n") {
+		if strings.Contains(ln, op) {
+			return ln
+		}
+	}
+	return ""
+}
+
 func (a *App) addAgentContract(server *mcp.Server) {
-	mcp.AddTool(server, &mcp.Tool{Name: "get_management_contract", Description: "Read the management API payload/operation contract. The API description includes administrator-only routes; MCP still enforces its explicit operation catalog and key scopes.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, input struct{}) (*mcp.CallToolResult, any, error) {
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: agentManagementContract}}}, nil, nil
+	type contractInput struct {
+		Operation string `json:"operation,omitempty"`
+	}
+	catalog := agentOperationCatalog()
+	mcp.AddTool(server, &mcp.Tool{InputSchema: map[string]any{"type": "object", "properties": map[string]any{"operation": map[string]any{"type": "string", "maxLength": 128, "description": "Optional catalog operation pattern, for example \"POST /api/policies/{id}/rollback\": return only that operation's entry and its payload documentation."}}, "additionalProperties": false}, Name: "get_management_contract", Description: "Read the management API payload/operation contract. The API description includes administrator-only routes; MCP still enforces its explicit operation catalog and key scopes. Pass an operation pattern to receive only that operation's entry.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, input contractInput) (*mcp.CallToolResult, any, error) {
+		if input.Operation == "" {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: agentManagementContract}}}, nil, nil
+		}
+		if len(input.Operation) > 128 {
+			return agentError("operation is too long"), nil, nil
+		}
+		scope, known := catalog[input.Operation]
+		if !known {
+			return agentError("unknown operation; use list_management_operations to discover the catalog"), nil, nil
+		}
+		entry := contractOperationEntry(input.Operation)
+		if entry == "" {
+			return agentError("operation is not documented in the contract"), nil, nil
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: input.Operation + " — required MCP scope: " + scope + "\n\n" + entry}}}, nil, nil
 	})
 }
