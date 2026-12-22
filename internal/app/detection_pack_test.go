@@ -85,6 +85,7 @@ var nonPackClasses = map[string]bool{
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
+	"url-path":         true, // #195 path inspection: payloads in URL path segments
 }
 
 // testCaseString reads an optional string field from a recorded held-out

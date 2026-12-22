@@ -33,6 +33,7 @@ type catalogueMetadata struct {
 	Revision          int      `json:"revision"`
 	Pack              string   `json:"pack"`
 	Technology        []string `json:"technology"`
+	TechnologyScoped  bool     `json:"technology_scoped"`
 	CVEs              []string `json:"cves"`
 	Description       string   `json:"description"`
 	AffectedVersions  string   `json:"affected_versions"`
