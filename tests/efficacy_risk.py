@@ -174,6 +174,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
     jar = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     csrf = ""
+    helper_name = None
 
     def api(path, method="GET", body=None, expected=200):
         req = urllib.request.Request(f"http://127.0.0.1:{port('app', 9090)}{path}",
@@ -505,7 +506,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
         print(dc("logs", "--no-color", "--tail", "30", "app", check=False).stdout, file=sys.stderr)
         raise
     finally:
-        run("docker", "rm", "-f", helper_name, check=False)
+        if helper_name:
+            run("docker", "rm", "-f", helper_name, check=False)
         dc("down", "--volumes", "--remove-orphans", check=False)
         for name, value in env_old.items():
             if value is None:
