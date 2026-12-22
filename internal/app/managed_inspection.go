@@ -238,6 +238,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 			markup:     runtime.Options.MarkupConfirmation == "on",
 			uploads:    runtime.Options.UploadNames == "on",
+			images:     runtime.Options.ImageConfirmation == "on",
 			odata:      runtime.Options.odataLiteralLimit(),
 		})
 		result.ProseWaived = outcome.waived
@@ -245,6 +246,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.GraphQLWaived = outcome.graphqlWaived
 		result.RichTextWaived = outcome.richTextWaived
 		result.MarkupWaived = outcome.markupWaived
+		result.ImageWaived = outcome.imageWaived
 		result.ODataWaived = outcome.odataWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {

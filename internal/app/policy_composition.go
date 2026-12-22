@@ -469,6 +469,7 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //   - markup confirmation: off, which counts more weight, beats on
 //   - structured text confirmation: off, which counts more weight, beats on
 //   - upload name confirmation: likewise, off beats on
+//   - image confirmation: likewise, off beats on
 //   - OData confirmation: likewise, off beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
@@ -515,6 +516,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		if options.UploadNames == "off" {
 			out.UploadNames = "off"
+		}
+		if options.ImageConfirmation == "off" {
+			out.ImageConfirmation = "off"
 		}
 		if options.ODataConfirmation == "off" {
 			out.ODataConfirmation = "off"
