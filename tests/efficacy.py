@@ -647,7 +647,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         sites = api("/api/sites")
         site_row = next(s for s in sites if SITE_HOST in s.get("hostnames", []))
         site_id = site_row["id"]
-        original_spec = api(f"/api/protection-settings/{site_id}")
+        settings_rows = api("/api/protection-settings")
+        original_spec = next(r["settings"] for r in settings_rows if r["site_id"] == site_id)
         original_client_risk = original_spec.get("client_risk")
 
         def scenario_probe(path="/.env"):
