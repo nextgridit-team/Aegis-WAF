@@ -27,6 +27,12 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Inert HTML in editor saves no longer counts as XSS (#231)
+
+- **Ordinary CMS and editor saves pass by default.** CRS scores any `style` attribute (941100), any image or styled section (941160) and any HTML comment (941180) as XSS, so visual-editor, newsletter and WordPress block-editor saves reached the default threshold. The new `managed_signatures.markup_confirmation` option (`on`, default, or `off`) does not count those three rules on a request argument when a strict allowlist parser shows that the whole value is inert: only structural and text elements and images, listed attributes, `http`, `https`, `mailto` or same-site links, image files without a query, listed style properties with plain values, and WordPress block comments. Both the raw value and the text CRS matched after decoding must be inert. Anything else counts as before: scripts, event handlers, script URLs, forms, frames, SVG, `position` or `url()` styles, unquoted attributes, other comments, and values over 64 KiB or 4,000 tokens. Every other rule still counts on these values.
+- **Evidence.** The hits stay in the rule IDs, are listed in `markup_waived_rule_ids` and add the `markup_confirmed` signal. A field declared in `rich_text_fields` keeps reporting `rich_text_waived`.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that must refuse all HTML in its fields should set `managed_signatures.markup_confirmation` to `off`, which restores the previous behavior. In stacked policies, `off` in any of them applies.
+
 ## Unreleased — MCP contract documents the policy write/rollback payloads and every catalog route (#113)
 
 - `get_management_contract` accepts an optional `operation` pattern (for example `POST /api/policies/{id}/rollback`) and returns only that operation's documentation and required scope instead of the whole contract.

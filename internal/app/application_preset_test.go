@@ -12,13 +12,14 @@ import (
 // WordPress block-editor saves always include block delimiter comments
 // (<!-- wp:paragraph -->) which CRS 941180 matches. The application preset
 // must let those saves through on the editor paths while the same markers stay
-// detected everywhere else.
+// detected everywhere else. Markup confirmation (#231), which accepts the
+// markers in inert content on any path, is off so the test isolates the preset.
 func TestApplicationPresetWordPressEditor(t *testing.T) {
 	set, e := bundledSignatureSet()
 	if e != nil {
 		t.Fatal(e)
 	}
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20, ApplicationPresets: []string{"wordpress"}})
+	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20, MarkupConfirmation: "off", ApplicationPresets: []string{"wordpress"}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -65,7 +66,7 @@ func TestApplicationPresetWordPressEditor(t *testing.T) {
 		jsonBody(map[string]any{"title": blockContent}), true)
 	// Without the preset the block-editor save is still blocked (the issue
 	// repro on main).
-	bare, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20})
+	bare, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20, MarkupConfirmation: "off"})
 	if e != nil {
 		t.Fatal(e)
 	}
