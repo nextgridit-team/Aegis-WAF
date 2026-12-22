@@ -1,0 +1,8 @@
+---
+category: Added
+title: Aegis detection pack
+---
+
+- **SecLang detection files ship in the community feed (schema 4).** The signed community release now carries a second artifact kind: a detection pack of ModSecurity-syntax files under `rules/community/detections/*.conf` (NoSQL query operators, LDAP filter injection, SMTP/IMAP command and header injection, server-side template and SSI injection, modern XSS variants). Schema-4 manifests must declare the pack; schema-3 manifests must not carry one, so older engines reject the new artifact kind cleanly at the strict manifest gate instead of mis-parsing it. The pack travels with the same cosign signature, ZIP digest, revision guard and growth caps (≤32 files, 64 KiB per file) as the rule set.
+- **Pack rules score through the CRS anomaly engine.** A policy enables `managed_signatures.detection_pack` (baseline default; the web editor exposes it as a checkbox); the engine mounts the pack next to CRS and compiles it into the same WAF. Pack rules use Aegis IDs 600000–609999, run in phase 2 exactly — after CRS initialization, before the blocking evaluation — and carry no disruptive actions: they add to `tx.inbound_anomaly_score_pl1`, so the operator's mode, paranoia level and thresholds keep deciding. Excluded rule IDs and scoped exclusions accept pack IDs like CRS IDs; request attribution names the feed-shipped pack rules.
+- **Upgrade note.** Existing baseline policies gain `detection_pack: true` exactly once on upgrade (schema 36 stores per-feed packs); an operator who turns it off afterwards keeps that choice. The one-time marker is the field's presence in the spec, mirroring the community-mitigations upgrade.

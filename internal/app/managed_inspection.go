@@ -227,13 +227,15 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	// first; the decode pass keeps CRS's own threshold rule unchanged.
 	if runtime.AegisThreshold {
 		evaluated, block, outcome := proseDecision(transaction, runtime.Options.Threshold, waiverModes{
-			prose:    runtime.ProseConfirm,
-			decoded:  runtime.ProseDecoded,
-			graphql:  runtime.GraphQLConfirm,
-			markup:   runtime.Options.MarkupConfirmation == "on",
-			richText: richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
+			prose:      runtime.ProseConfirm,
+			decoded:    runtime.ProseDecoded,
+			structured: runtime.Options.structuredText(),
+			graphql:    runtime.GraphQLConfirm,
+			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
+			markup:     runtime.Options.MarkupConfirmation == "on",
 		})
 		result.ProseWaived = outcome.waived
+		result.SearchWaived = outcome.searchWaived
 		result.GraphQLWaived = outcome.graphqlWaived
 		result.RichTextWaived = outcome.richTextWaived
 		result.MarkupWaived = outcome.markupWaived
