@@ -27,6 +27,13 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Complete HTML documents and HTML comments are no longer refused (#311)
+
+- **Documents and comments pass by default.** Mail, page and report editors save whole documents (`<!DOCTYPE html><html>…</html>`) and leave comments such as `<!-- Header -->` or `<!--more-->` in the text. Several rules refused them (921130, 941100, 941130, 941180, 941250, 941260). Markup confirmation now accepts them when everything in the value is inert, and also accepts the `role` attribute.
+- **Active content still blocks.** The document tags must come in their order and be closed. The weight counts as before for scripts, style sheets, links to files, event handlers, `<base>`, a `<meta>` tag that redirects, sets a cookie or policy or names another charset, for conditional, server-side include and data-binding comments, and for a document behind a line break or together with a status line, as in response splitting.
+- **Evidence.** The hits stay in the rule IDs, are listed in `markup_waived_rule_ids` and add the `markup_confirmed` signal.
+- **Upgrade note.** Part of `managed_signatures.markup_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of markup confirmation.
+
 ## Unreleased — Texts that mention HTTP/1.1 or HTTP/2 are no longer refused (#314)
 
 - **Protocol versions in text pass by default.** CRS 921130 guards against response splitting and matches `http/` and a digit anywhere, so tickets, release notes and browser network error reports that name a version were refused. Prose confirmation now leaves this rule's weight out when the text cannot split a message.
