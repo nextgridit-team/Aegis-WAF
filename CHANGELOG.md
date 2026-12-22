@@ -2,6 +2,11 @@
 
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — activity Load more cannot land a superseded filter's page (#357)
+
+- **A Load-more request that is still in flight when the investigation filters change is dropped on arrival.** Its rows belong to the previous filter (appending them mixed two datasets in one table) and its cursor would have sent the next Load more into the previous filter's sequence, silently overwriting the fresh page's cursor. Both the access and audit lists take the guard.
+- **The browser suite that covers this is deterministic now.** It previously waited only for the second-page rows to disappear, which the shell repaint a filter change triggers ("Loading workspace…") also satisfies — the wait could pass before the fresh request was issued, failing the suite about one run in three. The suite now waits for the fresh page's own rows, and a new section holds a Load-more response until the overlapping filter change has rendered, then asserts the superseded response lands nowhere (no rows, no cursor, no follow-up request).
+
 ## Unreleased — access-evidence sequence and loss accounting, stage 1 (#273)
 
 - **Every access event carries a replica id and a per-replica sequence number (schema 38).** All three emission sites stamp both at emission, before the writer queue is checked, so an event dropped by a full queue still consumes its sequence — a gap in the persisted `access_logs` sequence is detectable by any reader. Stored rows, the CSV/JSON export, the stdout security-telemetry stream and evidence re-exports all carry `replica` and `sequence`, with a composite index on `(replica, sequence)`.
