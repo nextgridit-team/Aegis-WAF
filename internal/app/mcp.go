@@ -318,7 +318,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		needsID, body                    bool
 	}
 	listPolicies := func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, "SELECT id,revision,spec FROM policies ORDER BY id")
+		return a.list(w, r, `SELECT p.id,p.revision,p.spec,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
 	}
 	tools := []tool{
 		{"list_signature_sets", "Read loaded managed signature sets.", "read", "GET", func(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -326,7 +326,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		}, false, false},
 		{"get_dashboard", "Read global traffic aggregates for the last 15 minutes.", "read", "GET", a.dashboard, false, false},
 		{"list_applications", "Read protected applications and their configuration.", "read", "GET", a.listSites, false, false},
-		{"list_policies", "Read policy definitions and revisions. Application assignments are shown by list_applications.", "read", "GET", listPolicies, false, false},
+		{"list_policies", "Read policy definitions and revisions with each policy's built_in flag and applications assignments, mirroring GET /api/policies.", "read", "GET", listPolicies, false, false},
 		{"list_rules", "Read custom rule definitions and activation status.", "read", "GET", a.listRules, false, false},
 		{"get_rule_schema", "Read the declarative rule format, fact fields and bounds.", "read", "GET", func(w http.ResponseWriter, r *http.Request, _ identity) error {
 			respond(w, 200, json.RawMessage(ruleSchema))

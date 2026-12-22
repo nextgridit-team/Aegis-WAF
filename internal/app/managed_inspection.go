@@ -147,19 +147,14 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	if runtime.Options.PathInspection == "on" {
 		// Path segments that carry syntax are inspected as arguments
 		// path.<n> (path_inspection.go); over a bound fails closed.
-		arguments, limit := pathArguments(r.URL.EscapedPath())
+		added, limit := addPathArguments(transaction, r.URL.EscapedPath())
+		defer func() { collectPathFields(transaction, added, &result); clear(added) }()
 		if limit {
 			result.Inspection = "path_limit"
 			if runtime.Options.Mode == "block" {
 				return result, true, http.StatusForbidden
 			}
 		}
-		added := make(map[string]bool, len(arguments))
-		for _, argument := range arguments {
-			transaction.AddGetRequestArgument(argument.name, argument.value)
-			added[argument.name] = true
-		}
-		defer func() { collectPathFields(transaction, added, &result) }()
 	}
 	transaction.SetServerName(requestHost(r.Host))
 	for key, values := range r.Header {
@@ -231,18 +226,23 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	// The prose decision replaces the main pass's 949110 block, so it runs
 	// first; the decode pass keeps CRS's own threshold rule unchanged.
 	if runtime.AegisThreshold {
-		evaluated, block, waived, graphqlWaived, documents := proseDecision(transaction, runtime.Options.Threshold, runtime.ProseConfirm, runtime.GraphQLConfirm)
-		result.ProseWaived = waived
-		result.GraphQLWaived = graphqlWaived
+		evaluated, block, outcome := proseDecision(transaction, runtime.Options.Threshold, waiverModes{
+			prose:    runtime.ProseConfirm,
+			graphql:  runtime.GraphQLConfirm,
+			richText: richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
+		})
+		result.ProseWaived = outcome.waived
+		result.GraphQLWaived = outcome.graphqlWaived
+		result.RichTextWaived = outcome.richTextWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
 		}
-		if len(graphqlWaived) > 0 {
+		if len(outcome.graphqlWaived) > 0 {
 			// The grammar weight was not counted, so the data the documents
 			// carry — their string literals — is inspected on its own.
 			var literals []decodeCandidate
-			for key, document := range documents {
+			for key, document := range outcome.documents {
 				result.GraphQLFields = append(result.GraphQLFields, "ARGS:"+key)
 				for _, literal := range document.literals {
 					if strings.TrimSpace(literal) != "" {
