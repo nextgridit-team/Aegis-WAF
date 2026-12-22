@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,39 @@ func TestPathArguments(t *testing.T) {
 	if !limit {
 		t.Fatal("an oversized segment must report the limit")
 	}
+}
+
+// FuzzPathArguments checks pathArguments' invariants on any escaped path:
+// within the bounds, only segments that carry syntax, named path.<n> in
+// increasing position order, and limit whenever a bound would be exceeded.
+func FuzzPathArguments(f *testing.F) {
+	for _, seed := range []string{"/", "/api/v1/users/42", "/a%2Fb/x;y", "/%zz/%", "//a b//c'd", "/" + strings.Repeat("a b", 2000)} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, escapedPath string) {
+		arguments, limit := pathArguments(escapedPath)
+		if len(arguments) > pathInspectMaxSegments {
+			t.Fatalf("%d arguments exceed the bound", len(arguments))
+		}
+		// Positions index the "/"-split escaped path: 1-based for a path
+		// that starts with "/", 0 for a request target such as "*".
+		last := -1
+		for _, argument := range arguments {
+			position, err := strconv.Atoi(strings.TrimPrefix(argument.name, pathArgumentPrefix))
+			if err != nil || !strings.HasPrefix(argument.name, pathArgumentPrefix) || position <= last {
+				t.Fatalf("argument name %q is not path.<n> in increasing order", argument.name)
+			}
+			last = position
+			if len(argument.value) > pathInspectMaxSegmentBytes || syntaxFree(argument.value) || strings.TrimSpace(argument.value) == "" {
+				t.Fatalf("segment %q should not be inspected", argument.value)
+			}
+		}
+		if !limit && len(arguments) == pathInspectMaxSegments {
+			if more, _ := pathArguments(escapedPath + "/a;b"); len(more) > pathInspectMaxSegments {
+				t.Fatal("one more segment with syntax must not exceed the bound")
+			}
+		}
+	})
 }
 
 // TestPathInspection pins the default (setting on): injection in a path
