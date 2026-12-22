@@ -63,13 +63,14 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, strings.NewReader(body))
 	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 	r.Header.Set("Accept", "text/html")
-	headers, _ := testCase["headers"].(map[string]any)
-	switch contentType, ok := headers["Content-Type"].(string); {
-	case ok:
+	headers, hasHeaders := testCase["headers"].(map[string]any)
+	contentType, hasContentType := headers["Content-Type"].(string)
+	switch {
+	case hasContentType:
 		r.Header.Set("Content-Type", contentType)
 	case jsonBody:
 		r.Header.Set("Content-Type", "application/json")
-	case headers == nil && body != "":
+	case !hasHeaders && body != "":
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	return r
