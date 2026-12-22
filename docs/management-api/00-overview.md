@@ -4,7 +4,7 @@ All endpoint paths below are relative to `/api` on the management listener. Stor
 
 - `GET /setup`, `POST /setup` (`username`, `password`, `secret`): one-time administrator bootstrap.
 - `POST /login` (`username`, `password`): returns username and CSRF token and sets the session cookie. `GET /me` returns the current CSRF token. `POST /logout` revokes the session.
-- `GET /status`: this replica's loaded version, database refresh health, propagation interval, and access log drop count.
+- `GET /status`: this replica's loaded version, database refresh health, propagation interval, access log drop count by cause (`queue_full`, `database_unavailable`, `crash_recovery`), and the number of access events generated. `dropped_access_logs` plus `dropped_access_logs_by_cause` and `access_events_generated` satisfy `generated = persisted + dropped` per replica.
 - `GET /sites`, `POST /sites`, `PUT /sites/{id}`, `DELETE /sites/{id}`: site management. Write fields: `name`, `hostnames`, `upstream`, nullable `certificate_id`, `redirect_https`, `preserve_host`, `enabled`. Send all fields on PUT. POST also accepts optional `initial_policy_id` for atomic default-policy assignment; PUT rejects that create-only field when nonzero.
 - `GET /certificates`: metadata, validity, and assignments. `POST /certificates`, `PUT /certificates/{id}`: `name`, `chain_pem`, `private_key_pem`. PUT replaces an uploaded certificate only. `DELETE /certificates/{id}` requires no assignments or active jobs.
 - `GET /acme/directory?url=staging|production|<encoded HTTPS URL>`: discover CA terms.
