@@ -31,6 +31,14 @@
     {"id": "ben-getent-email", "expect": "allow", "method": "GET", "path": "/subscribe?email={{url:getent.user@example.com}}", "note": "Address containing getent."},
     {"id": "ben-json-getent-manpage", "expect": "allow", "method": "POST", "path": "/api/notes", "headers": {"Content-Type": "application/json"}, "body_json": {"snippet": "use getent(1) to query NSS databases"}, "note": "Man-page reference."},
     {"id": "ben-and-set-goal", "expect": "allow", "method": "GET", "path": "/goals?q={{url:plan && set a goal for 2027}}", "note": "Prose with && set."},
-    {"id": "ben-drill-bits", "expect": "allow", "method": "GET", "path": "/shop?q={{url:drill bits; host adapter; dig spade}}", "note": "Shopping list with semicolons."}
+    {"id": "ben-drill-bits", "expect": "allow", "method": "GET", "path": "/shop?q={{url:drill bits; host adapter; dig spade}}", "note": "Shopping list with semicolons."},
+    {"id": "atk2-form-dig-plus-options", "expect": "block", "method": "POST", "path": "/net", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "ip={{url:192.0.2.7;dig +short +tcp probe.example.net}}", "note": "Second batch: dig with two query options in a form value."},
+    {"id": "atk2-json-dig-noall-answer", "expect": "block", "method": "POST", "path": "/api/net", "headers": {"Content-Type": "application/json"}, "body_json": {"host": "x; dig +noall +answer probe.example.com"}, "note": "Second batch: dig with query options in a JSON value."},
+    {"id": "atk2-dig-at-server", "expect": "block", "method": "GET", "path": "/net?d={{url:a|dig @192.0.2.53 +short probe.example.org}}", "note": "Second batch: dig against a named server with an option."},
+    {"id": "atk2-host-type-option", "expect": "block", "method": "GET", "path": "/net?h={{url:a&&host -t txt probe.example.com}}", "note": "Second batch: host with a record-type option."},
+    {"id": "atk2-nslookup-query-type", "expect": "block", "method": "GET", "path": "/net?n={{url:a;nslookup -query=txt probe.example.net}}", "note": "Second batch: nslookup with a query-type option."},
+    {"id": "ben2-dig-into-domain", "expect": "allow", "method": "POST", "path": "/support", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "msg={{url:Done; dig into example.com traffic next week}}", "note": "Second batch: prose with ; dig and a domain."},
+    {"id": "ben2-host-short-domain", "expect": "allow", "method": "GET", "path": "/search?q={{url:events; host short talks at example.org}}", "note": "Second batch: prose with ; host, an option-like word and a domain."},
+    {"id": "ben2-form-plus-math", "expect": "allow", "method": "POST", "path": "/calc", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:2+2 is 4; host the quiz at school}}", "note": "Second batch: arithmetic with + and ; host prose."}
   ]
 }
