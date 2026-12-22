@@ -334,30 +334,47 @@ func inertMarkupPicture(value string) bool {
 	}
 	picture := false
 	for rest, tokens := value, 0; rest != ""; tokens++ {
-		next := markupRun
-		if rest[0] == '<' {
-			next = markupToken
-		}
-		length := next(rest)
+		length, holds := markupPictureStep(rest)
 		if length == 0 || tokens == markupMaxTokens {
 			return false
 		}
-		if rest[0] == '<' {
-			tag := markupTag.FindStringSubmatch(rest[:length])
-			if tag == nil {
-				return false
-			}
-			holds, allowed := markupPictureAttributes(tag)
-			if !allowed {
-				return false
-			}
-			picture = picture || holds
-		} else if !markupPictureTextRun(rest[:length]) {
-			return false
-		}
+		picture = picture || holds
 		rest = rest[length:]
 	}
 	return picture
+}
+
+// markupPictureStep takes one token of a picture-bearing save: the length it
+// consumes, and whether the token holds a confirmed picture. A token that
+// does not qualify reports length 0.
+func markupPictureStep(rest string) (length int, picture bool) {
+	if rest[0] == '<' {
+		return markupPictureTag(rest)
+	}
+	run := markupRun(rest)
+	if run == 0 || !markupPictureTextRun(rest[:run]) {
+		return 0, false
+	}
+	return run, false
+}
+
+// markupPictureTag takes one tag token: the length it consumes, and whether
+// it holds a confirmed picture. A tag that does not qualifies reports
+// length 0.
+func markupPictureTag(rest string) (int, bool) {
+	length := markupToken(rest)
+	if length == 0 {
+		return 0, false
+	}
+	tag := markupTag.FindStringSubmatch(rest[:length])
+	if tag == nil {
+		return 0, false
+	}
+	holds, allowed := markupPictureAttributes(tag)
+	if !allowed {
+		return 0, false
+	}
+	return length, holds
 }
 
 // markupPictureAttributes checks one tag's attributes: a data URL may only
