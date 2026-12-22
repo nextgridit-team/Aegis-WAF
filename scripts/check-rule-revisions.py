@@ -20,6 +20,13 @@ metadata = {'rules/community/manifest.json', 'rules/community/release.json'}
 old_rules = {name for name in paths if name.endswith('.json') and name not in metadata}
 new_rules = {file.relative_to(root).as_posix() for file in (root / 'rules/community').rglob('*.json')} - metadata
 changed = old_rules != new_rules
+# Detection pack files (issue #149) change the shipped package like rules do.
+old_detections = {name for name in paths if name.endswith('.conf')}
+new_detections = {file.relative_to(root).as_posix() for file in (root / 'rules/community/detections').rglob('*.conf')}
+changed = changed or old_detections != new_detections
+for name in sorted(old_detections & new_detections):
+    if subprocess.check_output(['git', 'show', base + ':' + name], cwd=root) != (root / name).read_bytes():
+        changed = True
 for name in sorted(old_rules & new_rules):
     old_bytes = subprocess.check_output(['git', 'show', base + ':' + name], cwd=root)
     new_bytes = (root / name).read_bytes()

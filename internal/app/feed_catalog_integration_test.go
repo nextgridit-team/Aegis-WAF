@@ -15,6 +15,7 @@ import (
 )
 
 func TestWorkspaceCatalogueIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	api.call("GET", "/api/rule-catalog", nil, 200)
@@ -196,6 +197,7 @@ func TestWorkspaceCatalogueIntegration(t *testing.T) {
 }
 
 func TestCommunityFeedSeedOnce(t *testing.T) {
+	t.Parallel()
 	a, b, api, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	var id int64
@@ -214,6 +216,7 @@ func TestCommunityFeedSeedOnce(t *testing.T) {
 }
 
 func TestStarterRetirementPreservesImportedRules(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	old := mustID(t, api.call("POST", "/api/rule-feeds", map[string]any{"name": "Legacy starter", "url": "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json", "site_id": site}, 201))

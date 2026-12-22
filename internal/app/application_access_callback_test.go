@@ -59,6 +59,7 @@ func TestOIDCCallbackParameters(t *testing.T) {
 }
 
 func TestOIDCCallbackAssignmentBoundaries(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, forwarded := captchaFixture(t)
 	ctx := context.Background()
 	var networkCalls atomic.Int64

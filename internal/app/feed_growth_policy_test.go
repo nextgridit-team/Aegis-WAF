@@ -151,6 +151,7 @@ func TestFeedGrowthConfigValidation(t *testing.T) {
 }
 
 func TestFeedSourceRuleCapRefusesGrowth(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.FeedSourceRuleLimit = 3
 	a := newTestReplica(t, cfg)
@@ -183,6 +184,7 @@ func TestFeedSourceRuleCapRefusesGrowth(t *testing.T) {
 }
 
 func TestFeedSourceRuleCapKeepsLastGoodAndAllowsNonGrowth(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.FeedSourceRuleLimit = 3
 	a := newTestReplica(t, cfg)
@@ -220,6 +222,7 @@ func TestFeedSourceRuleCapKeepsLastGoodAndAllowsNonGrowth(t *testing.T) {
 }
 
 func TestCommunityRuleBudgetRefusesGrowth(t *testing.T) {
+	t.Parallel()
 	bundled := bundledCatalogueRules(t)
 	cfg := testDB(t)
 	cfg.CommunityRuleBudget = bundled + 2
@@ -263,6 +266,7 @@ func TestCommunityRuleBudgetRefusesGrowth(t *testing.T) {
 }
 
 func TestSiteFeedStagedRulesCapped(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.FeedSourceRuleLimit = 3
 	a := newTestReplica(t, cfg)
@@ -323,6 +327,7 @@ func TestFeedGrowthSeedingBypassesCaps(t *testing.T) {
 }
 
 func TestFeedGrowthVisibilitySurfaces(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	api := growthAdmin(t, cfg, a)
