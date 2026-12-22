@@ -33,6 +33,7 @@ const accessFilters = [
   { key: "rule_id", label: "Rule ID", kind: "text" },
   { key: "policy_id", label: "Policy ID", kind: "text" },
   { key: "path_class", label: "Path class", kind: "text" },
+  { key: "min_risk_tier", label: "Risk tier", kind: "tier" },
   { key: "from", label: "From", kind: "datetime" },
   { key: "to", label: "To", kind: "datetime" },
 ] as const;
@@ -42,6 +43,23 @@ const auditFilters = [
   { key: "from", label: "From", kind: "datetime" },
   { key: "to", label: "To", kind: "datetime" },
 ] as const;
+
+// riskSignals renders the client-risk signals one access row carries: tier
+// signals first (the column's headline), then the operational degradation
+// notes. Non-risk signals stay in their own columns and exports.
+const riskSignalLabels: Record<string, string> = {
+  risk_elevated: "Elevated",
+  risk_challenge: "Challenge tier",
+  risk_block: "Block tier",
+  risk_state_unavailable: "State unavailable",
+  risk_capacity_exceeded: "Capacity exceeded",
+};
+function riskColumn(row: Access): string {
+  const labels = (row.signals || [])
+    .filter((signal) => signal.startsWith("risk_"))
+    .map((signal) => riskSignalLabels[signal] || signal);
+  return labels.length ? esc(labels.join(", ")) : "—";
+}
 
 // datetime-local values are local wall time; the API takes RFC3339 UTC.
 function toRFC3339(value: string): string {
@@ -93,6 +111,8 @@ export function makeActivityPage(c: Context) {
       return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">All applications</option>${sites.map((site) => `<option value="${site.id}" ${String(site.id) === value ? "selected" : ""}>${esc(site.name)}</option>`).join("")}</select></label>`;
     if (filter.kind === "decision")
       return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">Allowed and blocked</option><option value="true" ${value === "true" ? "selected" : ""}>Blocked</option><option value="false" ${value === "false" ? "selected" : ""}>Allowed</option></select></label>`;
+    if (filter.kind === "tier")
+      return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">Any risk tier</option>${["log", "challenge", "block", "long_block"].map((tier) => `<option value="${tier}" ${value === tier ? "selected" : ""}>${tier === "log" ? "Elevated (log) or higher" : tier === "challenge" ? "Challenge or higher" : tier === "block" ? "Block or higher" : "Long block"}</option>`).join("")}</select></label>`;
     if (filter.kind === "datetime")
       return `<label class="field">${filter.label}<input name="${filter.key}" type="datetime-local" value="${esc(toLocalInput(value))}"></label>`;
     return `<label class="field">${filter.label}<input name="${filter.key}" type="text" value="${esc(value)}" placeholder="${filter.key === "client_ip" ? "198.51.100.0/24" : ""}"></label>`;
@@ -159,7 +179,7 @@ export function makeActivityPage(c: Context) {
     return `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">${accessRows.length} requests${accessCursor ? " · more available" : ""}</span></div>${
       accessRows.length
         ? table(
-            ["Time", "Site / sender", "Request", "Rule outcomes", "Duration", ""],
+            ["Time", "Site / sender", "Request", "Rule outcomes", "Risk", "Duration", ""],
             accessRows.map((row) => [
               esc(dateTime(row.at)),
               `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small>${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
@@ -179,6 +199,7 @@ export function makeActivityPage(c: Context) {
                   ),
                 ),
               ].join("<br>") || "—",
+              riskColumn(row),
               `${row.duration_ms} ms`,
               button(
                 "request-details",

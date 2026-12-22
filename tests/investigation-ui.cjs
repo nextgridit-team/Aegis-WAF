@@ -89,7 +89,7 @@ const assert = require("node:assert/strict"),
               next_cursor: "",
             }
           : {
-              rows: [row(11), row(12)],
+              rows: [row(11, { signals: ["risk_elevated"] }), row(12, { signals: ["risk_state_unavailable"] })],
               next_cursor: "Y3Vyc29yLXRva2Vu",
             };
       }
@@ -102,6 +102,13 @@ const assert = require("node:assert/strict"),
     await page.getByRole("heading", { name: "Application requests" }).first().waitFor();
     await page.getByText("198.51.100.7").first().waitFor();
     await page.getByText("policy.saved").waitFor();
+    // The Risk column renders each row's client-risk signals: tier signals
+    // and the degradation notes, with an em dash for clean rows.
+    await page
+      .getByRole("columnheader", { name: "Risk", exact: true })
+      .waitFor();
+    await page.getByText("Elevated", { exact: true }).waitFor();
+    await page.getByText("State unavailable", { exact: true }).waitFor();
     // Filters land in the URL and the request after Apply.
     await page.getByLabel("Application", { exact: true }).selectOption("2");
     await page.getByLabel("Decision", { exact: true }).selectOption("true");
@@ -121,6 +128,15 @@ const assert = require("node:assert/strict"),
     // Load more follows the cursor and appends without losing rows.
     await page.getByRole("button", { name: "Load more" }).click();
     await page.getByText("203.0.113.51").waitFor();
+    assert.equal(
+      await page
+        .getByRole("row", { name: /203\.0\.113\.51/ })
+        .locator("td")
+        .nth(4)
+        .textContent(),
+      "—",
+      "a row without risk signals must render the em dash in the Risk cell",
+    );
     assert.ok(page.getByText("198.51.100.7"), "first page rows must remain after load more");
     assert.ok(
       accessPages.some((q) => q.includes("cursor=Y3Vyc29yLXRva2Vu")),
@@ -139,12 +155,14 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("Client IP / CIDR", { exact: true }).fill("203.0.113.0/24");
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("client_ip=203.0.113.0"));
-    // The repaint goes through "Loading activity…" and then replaces the
-    // appended second page with the fresh first page; both gone means the
-    // fresh request has round-tripped through the stub.
+    // The repaint goes through the workspace shell ("Loading workspace…"),
+    // then "Loading activity…", and only then replaces the appended second
+    // page with the fresh first page. Absence alone matches the shell
+    // state too, so wait for the fresh page's own row content: that is
+    // what proves the fresh request round-tripped through the stub.
     await page.waitForFunction(
       () =>
-        !document.body.textContent.includes("Loading activity") &&
+        document.body.textContent.includes("198.51.100.7") &&
         !document.body.textContent.includes("203.0.113.50"),
     );
     assert.ok(
@@ -165,12 +183,31 @@ const assert = require("node:assert/strict"),
       "true",
       "decision filter must be restored from the URL",
     );
+    // The risk tier filter rides the same Apply flow into the URL, the API
+    // request and the export link.
+    await page.getByLabel("Risk tier", { exact: true }).selectOption("log");
+    await page.locator("#access-filters button[type=submit]").click();
+    await page.waitForFunction(() => location.hash.includes("min_risk_tier=log"));
+    let tierReached = false;
+    for (let i = 0; i < 50 && !tierReached; i++) {
+      tierReached = seenQueries.some((q) => q.includes("min_risk_tier=log"));
+      if (!tierReached) await page.waitForTimeout(100);
+    }
+    assert.ok(
+      tierReached,
+      "risk tier filter must reach the API: " + JSON.stringify(seenQueries),
+    );
     // The bounded export link carries the active filters.
     const exportHref = await page
       .getByRole("link", { name: "CSV" })
       .getAttribute("href");
     assert.match(exportHref, /site_id=2/, "export link carries filters");
     assert.match(exportHref, /access-logs\/export/, "export link targets the export route");
+    assert.match(
+      exportHref,
+      /min_risk_tier=/,
+      "export link carries the risk tier filter",
+    );
     // Clear resets the view.
     await page.locator('[data-activity-action="clear"]').first().click();
     await page.waitForFunction(() => location.hash === "#activity");

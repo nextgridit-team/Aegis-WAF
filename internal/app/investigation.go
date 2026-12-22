@@ -42,6 +42,24 @@ type accessLogQuery struct {
 	host         string
 	policyID     int64
 	pathClass    string
+	minRiskTier  string
+}
+
+// riskTierSignalLadder maps one tier name to the access-row signals that
+// evidence a client at or above it (design part 6: risk_elevated is the log
+// tier's signal; challenge and block have their own; a long block is a
+// block until stage 3 names a distinct signal). The investigation filter
+// shares the ladder with the risk column the activity view renders.
+func riskTierSignalLadder(tier string) ([]string, bool) {
+	switch tier {
+	case "log":
+		return []string{"risk_elevated", "risk_challenge", "risk_block"}, true
+	case "challenge":
+		return []string{"risk_challenge", "risk_block"}, true
+	case "block", "long_block":
+		return []string{"risk_block"}, true
+	}
+	return nil, false
 }
 
 // parseTimestamp reads one RFC3339 timestamp parameter.
@@ -60,7 +78,7 @@ func parseAccessLogQuery(r *http.Request) (accessLogQuery, error) {
 	query := r.URL.Query()
 	for name := range query {
 		switch name {
-		case "from", "to", "site_id", "client_ip", "blocked", "status", "rule_id", "request_id", "host", "policy_id", "path_class", "limit", "cursor":
+		case "from", "to", "site_id", "client_ip", "blocked", "status", "rule_id", "request_id", "host", "policy_id", "path_class", "min_risk_tier", "limit", "cursor":
 		default:
 			return q, invalid("unknown filter " + name)
 		}
@@ -134,6 +152,12 @@ func parseAccessLogQuery(r *http.Request) (accessLogQuery, error) {
 		}
 		*target = v
 	}
+	if v := query.Get("min_risk_tier"); v != "" {
+		if _, ok := riskTierSignalLadder(v); !ok {
+			return q, invalid("min_risk_tier must be log, challenge, block or long_block")
+		}
+		q.minRiskTier = v
+	}
 	return q, nil
 }
 
@@ -199,6 +223,12 @@ func (q accessLogQuery) where(args []any) (string, []any) {
 	}
 	if q.pathClass != "" {
 		add("path_class = $%d", q.pathClass)
+	}
+	if q.minRiskTier != "" {
+		signals, _ := riskTierSignalLadder(q.minRiskTier)
+		// Any-of over the tier's signal ladder: a row whose client reached
+		// at least this tier carries one of its signals.
+		add("signals ?| $%d", signals)
 	}
 	return strings.Join(conds, " AND "), args
 }
@@ -577,7 +607,7 @@ func accessLogQueryFromInput(input json.RawMessage) (string, error) {
 	if e := json.Unmarshal(input, &filters); e != nil {
 		return "", e
 	}
-	allowed := map[string]bool{"site_id": true, "blocked": true, "status": true, "rule_id": true, "request_id": true, "host": true, "client_ip": true, "policy_id": true, "path_class": true, "from": true, "to": true, "limit": true, "cursor": true}
+	allowed := map[string]bool{"site_id": true, "blocked": true, "status": true, "rule_id": true, "request_id": true, "host": true, "client_ip": true, "policy_id": true, "path_class": true, "min_risk_tier": true, "from": true, "to": true, "limit": true, "cursor": true}
 	values := url.Values{}
 	for key, value := range filters {
 		if !allowed[key] {

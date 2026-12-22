@@ -483,5 +483,21 @@ func (l *riskLimiter) record(key string) (riskRecordView, bool) {
 	return riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: riskDecay(rec.score, rec.at, now, rec.halfLife), halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires}, true
 }
 
+// forgive removes one record and returns its prior decayed view (design part
+// 7): forgiving is not exemption — the client starts from zero and can
+// re-accumulate.
+func (l *riskLimiter) forgive(key string) (riskRecordView, bool) {
+	now := time.Now()
+	l.Lock()
+	defer l.Unlock()
+	rec, ok := l.records[key]
+	if !ok {
+		return riskRecordView{}, false
+	}
+	view := riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: riskDecay(rec.score, rec.at, now, rec.halfLife), halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires}
+	delete(l.records, key)
+	return view, true
+}
+
 // riskEvidence is the contribution/explain response (the design's §6 shape).
 // Score renders rounded to the integer the tier decision was made against.
