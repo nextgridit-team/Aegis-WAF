@@ -326,3 +326,10 @@ CREATE TABLE IF NOT EXISTS saved_searches(
 CREATE UNIQUE INDEX IF NOT EXISTS saved_searches_owner_name ON saved_searches(owner, lower(name));
 CREATE INDEX IF NOT EXISTS saved_searches_owner ON saved_searches(owner);
 INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;
+
+-- Version 35: per-application administrator authority scoping (#142).
+-- "all" — the default, preserving today's behavior for every existing
+-- administrator — or an explicit array of application ids, enforced in the
+-- management middleware before any handler runs.
+ALTER TABLE administrators ADD COLUMN IF NOT EXISTS application_scope jsonb NOT NULL DEFAULT '"all"';
+INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
