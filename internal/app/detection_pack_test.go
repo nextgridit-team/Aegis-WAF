@@ -145,30 +145,7 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 	var attacks, benign int
 	for class, cases := range heldOutCases(t) {
 		for _, testCase := range cases {
-			method := testCaseString(testCase, "method")
-			if method == "" {
-				method = "GET"
-			}
-			path := testCaseString(testCase, "path")
-			if path == "" {
-				path = "/"
-			}
-			var body *strings.Reader
-			if raw, ok := testCase["body"].(string); ok {
-				body = strings.NewReader(raw)
-			} else {
-				body = strings.NewReader("")
-			}
-			r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, body)
-			r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
-			r.Header.Set("Accept", "text/html")
-			if headers, ok := testCase["headers"].(map[string]any); ok {
-				if contentType, ok := headers["Content-Type"].(string); ok {
-					r.Header.Set("Content-Type", contentType)
-				}
-			} else if body.Len() > 0 {
-				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			}
+			r := heldOutRequest(t, testCase)
 			result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
 			var packIDs []int
 			for _, id := range result.RuleIDs {
