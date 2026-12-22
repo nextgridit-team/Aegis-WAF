@@ -670,7 +670,6 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "revision": current["revision"],
                 "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000},
                                  {"site_id": api_site_id, "source_cidrs": [], "priority": 10000}]})
-            return api(f"/api/policies/{baseline['id']}")
 
         try:
             put_scenario_policy({"mode": "enforce", "half_life_s": 300,
