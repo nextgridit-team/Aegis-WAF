@@ -43,6 +43,7 @@ func inspectUpload(t testing.TB, a *App, runtime *managedSignatureRuntime, dispo
 }
 
 func TestUploadNamesAccepted(t *testing.T) {
+	t.Parallel()
 	a, runtime := proseRuntime(t, "block", nil)
 	for _, name := range []string{
 		"Mary O'Neill.pdf", "Mary O'Neill (2026).pdf", "Côte d'Azur.jpg", "St. John's invoice.pdf",
@@ -60,6 +61,7 @@ func TestUploadNamesAccepted(t *testing.T) {
 }
 
 func TestUploadNamesRefused(t *testing.T) {
+	t.Parallel()
 	a, runtime := proseRuntime(t, "block", nil)
 	for label, dispositions := range map[string][]string{
 		"extension before semicolon":     {uploadFile("a.php;1.jpg")},
@@ -120,6 +122,7 @@ func TestUploadNamesRefused(t *testing.T) {
 
 // TestUploadNamesOtherRulesCount checks that the waiver covers 920120 only.
 func TestUploadNamesOtherRulesCount(t *testing.T) {
+	t.Parallel()
 	a, runtime := proseRuntime(t, "block", nil)
 	for label, dispositions := range map[string][]string{
 		"script extension": {uploadFile("Ann's.php")},
@@ -134,6 +137,7 @@ func TestUploadNamesOtherRulesCount(t *testing.T) {
 
 // TestUploadNamesBarriers trips the checks behind the name's shape one by one.
 func TestUploadNamesBarriers(t *testing.T) {
+	t.Parallel()
 	a, runtime := proseRuntime(t, "block", nil)
 	// libinjection alone: the shape is fine, the words read as SQL.
 	if result, blocked := inspectUpload(t, a, runtime, uploadFile("s not'2 null")); !blocked || len(result.UploadNameWaived) != 0 {
@@ -160,6 +164,7 @@ func TestUploadNamesBarriers(t *testing.T) {
 }
 
 func TestUploadNamesSetting(t *testing.T) {
+	t.Parallel()
 	a, runtime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.UploadNames = "off" })
 	if _, blocked := inspectUpload(t, a, runtime, uploadFile("Ann's.pdf")); !blocked {
 		t.Error("off: the name passed")

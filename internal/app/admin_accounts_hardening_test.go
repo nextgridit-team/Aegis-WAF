@@ -136,6 +136,7 @@ func adminTransactionWaiters(t *testing.T, probe *pgx.Conn) int {
 // and never persists the step, so the identical code immediately signs in —
 // issue #70 finding 1.
 func TestAdministratorMFAConfirmBurnsCode(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = a
 	secret, confirmCode, ticket := adminMFAEnrolledTicket(t, cfg, s, "burn-admin")
@@ -163,6 +164,7 @@ func TestAdministratorMFAConfirmBurnsCode(t *testing.T) {
 // role change completes while another session holds the lock — issue #70
 // finding 2.
 func TestAdministratorRoleChangeTakesAdvisoryLock(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = a
 	c := adminClient(t, s)
@@ -200,6 +202,7 @@ func TestAdministratorRoleChangeTakesAdvisoryLock(t *testing.T) {
 // The loser is refused either by the last-owner guard (409) or by wrap()'s
 // per-request role re-read once the winner's demotion committed (403).
 func TestAdministratorMutualDemotionKeepsOwner(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = cfg
 	c := adminClient(t, s)
@@ -263,6 +266,7 @@ func TestAdministratorMutualDemotionKeepsOwner(t *testing.T) {
 // first redemption between its ticket DELETE and its session INSERT, so the
 // second redemption reads the ticket before either side commits.
 func TestAdministratorMFATicketSingleRedemption(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = cfg
 	secret, _, ticket := adminMFAEnrolledTicket(t, cfg, s, "ticket-admin")

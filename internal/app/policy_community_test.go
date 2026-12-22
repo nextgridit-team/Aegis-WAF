@@ -9,6 +9,7 @@ import (
 )
 
 func TestPolicyCommunityEnableSelection(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var ids []int64
@@ -116,6 +117,7 @@ func TestPolicyCommunityEnableSelection(t *testing.T) {
 	check(200, 200)
 }
 func TestBaselineCommunityUpgradeOnce(t *testing.T) {
+	t.Parallel()
 	a, _, _, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	_, e := a.db.Exec(ctx, "UPDATE policies SET spec=(spec-'community_mitigations') || '{\"name\":\"Custom baseline\",\"mode\":\"observe\"}'::jsonb WHERE id=(SELECT policy_id FROM built_in_policies WHERE key='baseline-protection')")
@@ -148,6 +150,7 @@ func TestBaselineCommunityUpgradeOnce(t *testing.T) {
 }
 
 func TestBaselineCommunityUpgradeAtCapacity(t *testing.T) {
+	t.Parallel()
 	a, _, _, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var raw []byte
@@ -180,6 +183,7 @@ func TestBaselineCommunityUpgradeAtCapacity(t *testing.T) {
 }
 
 func TestCommunityAssignmentCapacity(t *testing.T) {
+	t.Parallel()
 	a, _, api, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	feed := mustID(t, api.call("POST", "/api/rule-feeds", map[string]any{"name": "Capacity fixture", "url": "https://example.com/capacity-manifest.json"}, 201))
@@ -216,6 +220,7 @@ func TestCommunityAssignmentCapacity(t *testing.T) {
 }
 
 func TestBaselineCommunityUpgradeAtAssignedCapacity(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var baseline int64

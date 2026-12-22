@@ -30,6 +30,7 @@ func exceptionsAPITest(t *testing.T) testAPI {
 // save time with a message naming the offending key and the exception index,
 // so a misspelled scope cannot silently broaden the exclusion.
 func TestPolicyRejectsUnknownScopedExclusionKeys(t *testing.T) {
+	t.Parallel()
 	api := exceptionsAPITest(t)
 	spec := func(exclusions any) map[string]any {
 		return map[string]any{
@@ -70,6 +71,7 @@ func TestPolicyRejectsUnknownScopedExclusionKeys(t *testing.T) {
 // Known keys survive a save and read-back unchanged: no silent drops on the
 // round trip.
 func TestScopedExclusionsRoundTrip(t *testing.T) {
+	t.Parallel()
 	api := exceptionsAPITest(t)
 	exclusions := []any{
 		map[string]any{"rule_ids": []int{942100}, "path_prefix": "/search", "client_cidrs": []string{"10.0.0.0/8"}, "parameters": []string{"q"}},

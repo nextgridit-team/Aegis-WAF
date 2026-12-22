@@ -65,7 +65,7 @@ func TestCataloguePackageSafety(t *testing.T) {
 	_, files := communityFixture(t)
 	content := files["node-brotli-request-guard.json"]
 	good := testArchive(t, []string{"rules/2026/node-brotli-request-guard.json"}, [][]byte{content}, false)
-	if items, e := parseCataloguePackage(context.Background(), packageDescriptor(good, 1), good); e != nil || len(items) != 1 {
+	if items, _, e := parseCataloguePackage(context.Background(), packageDescriptor(good, 1), good); e != nil || len(items) != 1 {
 		t.Fatal(items, e)
 	}
 	for _, tc := range []struct {
@@ -87,7 +87,7 @@ func TestCataloguePackageSafety(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := testArchive(t, tc.names, tc.contents, tc.symlink)
-			if _, e := parseCataloguePackage(context.Background(), packageDescriptor(raw, tc.count), raw); e == nil {
+			if _, _, e := parseCataloguePackage(context.Background(), packageDescriptor(raw, tc.count), raw); e == nil {
 				t.Fatal("unsafe archive accepted")
 			}
 		})
@@ -106,24 +106,24 @@ func TestCataloguePackageSafety(t *testing.T) {
 			case "zip64":
 				binary.LittleEndian.PutUint32(raw[central+24:central+28], 0xffffffff)
 			}
-			if _, e := parseCataloguePackage(context.Background(), packageDescriptor(raw, 1), raw); e == nil {
+			if _, _, e := parseCataloguePackage(context.Background(), packageDescriptor(raw, 1), raw); e == nil {
 				t.Fatal("corrupt archive accepted")
 			}
 		})
 	}
 	m := packageDescriptor(good, 1)
 	m.Package.SHA256 = strings.Repeat("0", 64)
-	if _, e := parseCataloguePackage(context.Background(), m, good); e == nil {
+	if _, _, e := parseCataloguePackage(context.Background(), m, good); e == nil {
 		t.Fatal("bad hash accepted")
 	}
 	m = packageDescriptor(good, 1)
 	m.Package.SizeBytes++
-	if _, e := parseCataloguePackage(context.Background(), m, good); e == nil {
+	if _, _, e := parseCataloguePackage(context.Background(), m, good); e == nil {
 		t.Fatal("bad size accepted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, e := parseCataloguePackage(ctx, packageDescriptor(good, 1), good); e == nil {
+	if _, _, e := parseCataloguePackage(ctx, packageDescriptor(good, 1), good); e == nil {
 		t.Fatal("cancellation ignored")
 	}
 }
@@ -147,13 +147,13 @@ func TestCataloguePackageFetchAndConditional(t *testing.T) {
 		}
 		return &http.Response{StatusCode: status, Header: http.Header{"Etag": []string{"release7"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})}
-	_, items, tag, same, e := a.fetchCatalogue(context.Background(), "https://example.com/release.json", "")
+	_, items, _, tag, same, e := a.fetchCatalogue(context.Background(), "https://example.com/release.json", "")
 	if e != nil || same || tag != "release7" || len(items) != m.Package.RuleCount || count != 2 {
 		t.Fatal(len(items), tag, count, e)
 	}
 	unchanged = true
 	count = 0
-	_, _, _, same, e = a.fetchCatalogue(context.Background(), "https://example.com/release.json", "release7")
+	_, _, _, _, same, e = a.fetchCatalogue(context.Background(), "https://example.com/release.json", "release7")
 	if e != nil || !same || count != 1 {
 		t.Fatal(count, same, e)
 	}
@@ -177,6 +177,7 @@ func TestCataloguePackageFetchAndConditional(t *testing.T) {
 	}
 }
 func TestCataloguePackageIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	m, raw := packageFixture(t)
