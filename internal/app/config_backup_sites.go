@@ -328,21 +328,31 @@ func (s *importScope) storeImportedSiteSettings(item exportSite, site Site, id i
 	// with the site they belong to, normalized by the same rules the
 	// application-declarations API applies.
 	if present(item.Declarations) {
-		var declarations []fieldDeclaration
-		if e := json.Unmarshal(item.Declarations, &declarations); e != nil {
-			return invalid("site '" + site.Name + "': invalid field declarations")
-		}
-		normalized, e := normalizeFieldDeclarations(declarations)
-		if e != nil {
-			return invalid("site '" + site.Name + "': " + e.Error())
-		}
-		stored, e := json.Marshal(normalized)
-		if e != nil {
+		if e := s.storeImportedDeclarations(item.Declarations, site.Name, id); e != nil {
 			return e
 		}
-		if _, e = s.tx.Exec(s.ctx, "INSERT INTO application_declarations(site_id,declarations) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET declarations=excluded.declarations,revision=application_declarations.revision+1", id, stored); e != nil {
-			return e
-		}
+	}
+	return nil
+}
+
+// storeImportedDeclarations validates and persists the site's field
+// declarations, normalized by the same rules the application-declarations
+// API applies.
+func (s *importScope) storeImportedDeclarations(raw json.RawMessage, siteName string, id int64) error {
+	var declarations []fieldDeclaration
+	if e := json.Unmarshal(raw, &declarations); e != nil {
+		return invalid("site '" + siteName + "': invalid field declarations")
+	}
+	normalized, e := normalizeFieldDeclarations(declarations)
+	if e != nil {
+		return invalid("site '" + siteName + "': " + e.Error())
+	}
+	stored, e := json.Marshal(normalized)
+	if e != nil {
+		return e
+	}
+	if _, e = s.tx.Exec(s.ctx, "INSERT INTO application_declarations(site_id,declarations) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET declarations=excluded.declarations,revision=application_declarations.revision+1", id, stored); e != nil {
+		return e
 	}
 	return nil
 }
