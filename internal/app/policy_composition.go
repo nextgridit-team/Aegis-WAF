@@ -470,6 +470,7 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //   - structured text confirmation: off, which counts more weight, beats on
 //   - upload name confirmation: likewise, off beats on
 //   - image confirmation: likewise, off beats on
+//   - OData confirmation: likewise, off beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
 //   - SAML confirmation: off, which inspects the whole document, beats on
@@ -518,6 +519,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		if options.ImageConfirmation == "off" {
 			out.ImageConfirmation = "off"
+		}
+		if options.ODataConfirmation == "off" {
+			out.ODataConfirmation = "off"
 		}
 		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
 		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
