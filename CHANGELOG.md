@@ -27,6 +27,13 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Complete HTML documents and HTML comments are no longer refused (#311)
+
+- **Documents and comments pass by default.** Mail, page and report editors save whole documents (`<!DOCTYPE html><html>…</html>`) and leave comments such as `<!-- Header -->` or `<!--more-->` in the text. Several rules refused them (921130, 941100, 941130, 941180, 941250, 941260). Markup confirmation now accepts them when everything in the value is inert, and also accepts the `role` attribute.
+- **Active content still blocks.** The document tags must come in their order and be closed. The weight counts as before for scripts, style sheets, links to files, event handlers, `<base>`, a `<meta>` tag that redirects, sets a cookie or policy or names another charset, for conditional, server-side include and data-binding comments, and for a document behind a line break or together with a status line, as in response splitting.
+- **Evidence.** The hits stay in the rule IDs, are listed in `markup_waived_rule_ids` and add the `markup_confirmed` signal.
+- **Upgrade note.** Part of `managed_signatures.markup_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of markup confirmation.
+
 ## Unreleased — URLs that end in a .com domain or e-mail address are no longer refused (#319)
 
 - **Domains in paths pass by default.** CRS 920440 refuses restricted file extensions, and its list holds `.com` for DOS programs. URLs such as `/dns/zones/example.com` and `/users/dana@example.com` were refused, while the same URLs with `.org` passed. The new `managed_signatures.domain_confirmation` option (`on`, default, or `off`) does not count this rule when the path ends in a domain name or e-mail address.
