@@ -78,6 +78,8 @@ type snapshot struct {
 }
 type accessEvent struct {
 	requestID, host, siteName                            string
+	replica                                              string
+	sequence                                             uint64
 	stdoutEmitted                                        bool
 	localGeo                                             *localGeoPolicy
 	observedCountry, locationSource, locationReferenceIP string
@@ -151,7 +153,8 @@ type App struct {
 	dbOK                          atomic.Bool
 	initialized                   atomic.Bool
 	access                        chan accessEvent
-	dropped                       atomic.Uint64
+	accessSequence                atomic.Uint64
+	loss                          accessLossCounters
 	stdoutDropped                 atomic.Uint64
 	unexportedAccess              atomic.Int64
 	unexportedAudit               atomic.Int64
@@ -803,6 +806,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		peer := clientIP.String()
 		event := accessEvent{host: hostField(r.Host), siteName: rt.site.Name, localGeo: s.localGeo, responseSource: rec.responseSource, regions: a.regions.Load(), network: network, at: time.Now(), site: rt.site.ID, method: r.Method, status: rec.status, duration: time.Since(start).Milliseconds(), upstreamUS: upstreamUS, peer: peer, pathClass: a.pathClasses.classify(rt.site.ID, path), results: results, geo: s.geo, clientIP: clientIP, blocked: network.Blocked || blocked || protectionBlocked || managedBlocked || botBlocked || methodBlocked, bot: botDecision, signals: signals, exemptions: exemptions, policyID: policyID, policyRevision: policyRevision, policyName: policyName, managed: managedResult, requestID: requestID, fingerprint: fingerprint}
 		a.prom.observeEvent(event)
+		a.assignAccessSequence(&event)
 		if capture := s.capture[rt.site.ID]; capture != nil {
 			event.securityDisabled = capture.Settings.SecurityEventsDisabled
 			event.securitySamples = capture.Settings.SecuritySamples
@@ -813,7 +817,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(a.access) >= cap(a.access) {
 			evidence.discard()
-			a.dropped.Add(1)
+			a.loss.recordQueueFull(1)
 			a.stdoutDropped.Add(1)
 			return
 		}
@@ -825,7 +829,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		case a.access <- event:
 		default:
 			evidence.release()
-			a.dropped.Add(1)
+			a.loss.recordQueueFull(1)
 			a.stdoutDropped.Add(1)
 		}
 	}()
