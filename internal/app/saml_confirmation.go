@@ -226,7 +226,7 @@ func confirmSAML(candidates []decodeCandidate) []string {
 		if !ok {
 			continue
 		}
-		candidates[i].value = content
+		candidates[i].value, candidates[i].saml = content, true
 		if len(fields) < samlMaxEvidence && !slices.Contains(fields, candidate.field) {
 			fields = append(fields, candidate.field)
 		}

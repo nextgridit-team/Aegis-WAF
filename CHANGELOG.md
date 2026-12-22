@@ -27,6 +27,12 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
+
+- **The frozen policy snapshot no longer dominates request investigation responses.** `GET /api/access-logs/{id}` and the MCP `get_request_details` tool omitted nothing from the recorded policy spec, so a single investigation response could be megabytes with ~97% of it the snapshot. The response now omits `policy_snapshot` by default — the `event` field still names the policy and its revision, and the matched custom rules keep their recorded definitions, so drafting an exception needs nothing more. Pass `?include_policy_snapshot=true` (REST) or `include_policy_snapshot:true` (MCP tool input) for the full snapshot; the dashboard passes the flag where it renders the recorded definition.
+- **Revision histories gained a summary form and a limit.** `GET /api/policies/{id}/history` and `GET /api/rules/{id}/history` accept `limit` (1–100, default 20; malformed values return 400) and `summary=true`, which omits full specs and reports each revision's top-level fields that changed relative to the previous one (`changed`; `null` for the oldest recorded revision). Policy summaries return `{revision,actor,at,changed}`; rule summaries return `{id,enabled,expires_at,at,actor,changed}`. The default full-spec form is unchanged.
+- **Upgrade note.** Read-only behavior change: agents that parsed `policy_snapshot` from the default `get_request_details` response must pass the new option (or read the revision from the event and fetch the policy); everything else in the response is unchanged, and no detector, threshold or protection setting is affected.
+
 ## Unreleased — published engineering standard, enforced lint and vulnerability checks in PR CI (#203)
 
 - **Engineering standard.** `docs/engineering-standards.md` states the rules every change meets — errors checked or propagated with context, bounded execution, validated trust boundaries, unit size limits, single-owner resources, no secrets in logs, tested behavior, documented exports, no dead code, evidence before "done" — each with a compliant Go example, linked from the contribution guide and docs index.
@@ -59,6 +65,12 @@ Pre-rc1 hardening:
 - **Boolean searches with an exclusion pass by default.** `(cat OR dog) AND food NOT "grain free"` was blocked by libinjection's own rule (942100). Its SQLi hits are no longer counted when a strict grammar shows that the value cannot be valid SQL. Searches that could be valid SQL, such as `(red OR blue) AND shoes`, still block.
 - **Evidence.** The hits stay in the rule IDs. Lists appear in `prose_waived_rule_ids`; searches appear in `search_waived_rule_ids` and add the `search_confirmed` signal.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behaviour.
+## Unreleased — SAML attributes named mail and values with an ampersand no longer count as shell commands (#255)
+
+- **More sign-ins pass by default.** CRS read the markup around a value as shell syntax, so an attribute named `mail` or a department called `Sales & Service` was refused as command injection (932235). The values of a confirmed SAML message are now decoded and inspected one by one, like form fields, and the remaining markup is inspected as well.
+- **No rule is waived.** Every detector runs on every part, and commands in names and values still block. A message with more than 256 different values is inspected as one text, as before.
+- **Upgrade note.** Part of `managed_signatures.saml_confirmation`, which is on by default, also for existing policies; `off` restores the inspection of the whole message. Values are now also matched by rules that look at the start of a field, so SQL or a command that fills a whole attribute value can be refused where it passed before.
+
 ## Unreleased — SAML sign-in through the POST binding is no longer blocked as XSS (#233)
 
 - **SAML messages pass by default.** The Base64 inspection decodes `SAMLResponse` and `SAMLRequest`, and CRS then scored the XML envelope as XSS (941130 matches the word `xmlns`, 941100 reports the XML declaration), so every sign-in was refused with 403. When a strict parser confirms a SAML 2.0 message, the XML declaration and the known namespace declarations are left out of the inspected text.
