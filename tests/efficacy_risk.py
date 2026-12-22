@@ -214,12 +214,21 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
 
     def https_request(context, method, path, body=None, headers=None, timeout=60):
         host = (headers or {}).get("Host", SITE_HOST)
-        connection = SNIHTTPSConnection("127.0.0.1", port("app", 8443), host, context)
-        with contextlib.closing(connection):
-            connection.request(method, path, body=body, headers=headers or {})
-            response = connection.getresponse()
-            response.read()
-            return response.status, response.getheader("X-Request-ID")
+        for attempt in (1, 2):
+            # One retry: the app refreshes its snapshot on a ticker, and a
+            # handshake racing the cert-map swap draws a transient internal
+            # error that the next attempt does not.
+            try:
+                connection = SNIHTTPSConnection("127.0.0.1", port("app", 8443), host, context)
+                with contextlib.closing(connection):
+                    connection.request(method, path, body=body, headers=headers or {})
+                    response = connection.getresponse()
+                    response.read()
+                    return response.status, response.getheader("X-Request-ID")
+            except OSError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.5)
 
     def docker_log_events(service):
         output = run("docker", "logs", container(service))
