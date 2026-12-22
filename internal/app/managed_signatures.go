@@ -677,7 +677,7 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	if e != nil {
 		return nil, e
 	}
-	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
+	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + "\n" + exceptionDirectives(options.ScopedExclusions))
 	if packEnabled(options, pack) {
 		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
 	}
