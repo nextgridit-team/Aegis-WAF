@@ -120,7 +120,7 @@ jobs:
       - name: Formatting and static checks
         run: |
           test -z "$(gofmt -l cmd internal skills rules/community)"
-          cmp docs/management-api.md internal/app/agent_management_contract.md
+          python3 scripts/generate-management-contract.py --check
           go vet ./...
       - name: PostgreSQL integration and race checks
         run: go test -race -count=1 -timeout=45m ./...
