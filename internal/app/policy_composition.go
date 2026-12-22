@@ -431,6 +431,7 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //     actions: reject beats process_partial
 //   - allowed methods: intersection
 //   - markup confirmation: off, which counts more weight, beats on
+//   - structured text confirmation: off, which counts more weight, beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
 //   - stream window: smallest non-zero member value
@@ -466,6 +467,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		if options.ResponseBodyLimitAction == "reject" {
 			out.ResponseBodyLimitAction = "reject"
+		}
+		if options.ProseStructured == "off" {
+			out.ProseStructured = "off"
 		}
 		if options.MarkupConfirmation == "off" {
 			out.MarkupConfirmation = "off"

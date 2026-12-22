@@ -333,8 +333,14 @@ INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;
 -- management middleware before any handler runs.
 ALTER TABLE administrators ADD COLUMN IF NOT EXISTS application_scope jsonb NOT NULL DEFAULT '"all"';
 INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
+-- Version 36: detection packs (issue #149). SecLang detection files shipped as
+-- a feed artifact type; one row per feed, replaced wholesale per release. The
+-- revision guard mirrors rule_catalog: a release that changes pack contents
+-- must carry a higher manifest revision.
+CREATE TABLE IF NOT EXISTS detection_packs(feed_id integer PRIMARY KEY REFERENCES rule_feeds ON DELETE CASCADE,revision integer NOT NULL,digest text NOT NULL,files jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO schema_version VALUES(36) ON CONFLICT DO NOTHING;
 
--- Version 36: agent-key boundaries (#224). Every existing key keeps
+-- Version 37: agent-key boundaries (#224). Every existing key keeps
 -- workspace-wide authority: application_scope stays NULL until an operator
 -- records an explicit array of application ids. tighten_only restricts a key
 -- to changes that only tighten protection, and caps bound the active blocks
@@ -344,4 +350,4 @@ INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS application_scope jsonb;
 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS tighten_only boolean NOT NULL DEFAULT false;
 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS caps jsonb;
-INSERT INTO schema_version VALUES (36) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (37) ON CONFLICT DO NOTHING;
