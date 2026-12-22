@@ -523,6 +523,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		if options.ODataConfirmation == "off" {
 			out.ODataConfirmation = "off"
 		}
+		if options.DomainConfirmation == "off" {
+			out.DomainConfirmation = "off"
+		}
 		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
 		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
 		out.ApplicationPresets = append(out.ApplicationPresets, options.ApplicationPresets...)
