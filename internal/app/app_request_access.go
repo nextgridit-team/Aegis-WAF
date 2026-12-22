@@ -56,6 +56,7 @@ func (f *requestFlow) appendConnectionSignals() {
 func (f *requestFlow) buildAccessEvent() accessEvent {
 	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint}
 	f.app.prom.observeEvent(event)
+	f.app.assignAccessSequence(&event)
 	if capture := f.s.capture[f.rt.site.ID]; capture != nil {
 		event.securityDisabled = capture.Settings.SecurityEventsDisabled
 		event.securitySamples = capture.Settings.SecuritySamples
@@ -74,7 +75,7 @@ func (f *requestFlow) enqueueAccessEvent(event accessEvent) {
 	a := f.app
 	if len(a.access) >= cap(a.access) {
 		f.evidence.discard()
-		a.dropped.Add(1)
+		a.loss.recordQueueFull(1)
 		a.stdoutDropped.Add(1)
 		return
 	}
@@ -86,7 +87,7 @@ func (f *requestFlow) enqueueAccessEvent(event accessEvent) {
 	case a.access <- event:
 	default:
 		f.evidence.release()
-		a.dropped.Add(1)
+		a.loss.recordQueueFull(1)
 		a.stdoutDropped.Add(1)
 	}
 }
