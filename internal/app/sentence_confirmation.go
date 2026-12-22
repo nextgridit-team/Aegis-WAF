@@ -30,12 +30,14 @@ const (
 	sentenceMaxBytes = 16 << 10
 	// sentenceWord replaces the words set aside. No command has this name.
 	sentenceWord = "Word"
+	// sentenceNames are the ordinary words among the command names.
+	sentenceNames = `Alias|Alpine|Arch|Batch|Bridge|Cancel|Chef|Column|Command|Compose|Composer|Compress|Crash|Dash|Dialog|Diff|Docker|Done|Echo|Expand|Expect|Export|Fetch|File|Find|Finger|Fish|Flock|Fold|Function|Genie|Hash|Head|Highlight|History|Install|Java|Join|Knife|Latex|Locate|Look|Mail|Make|Mount|Nice|Node|Octave|Paste|Patch|Perl|Ping|Post|Puppet|Python|Rake|Rename|Repeat|Replace|Route|Sandbox|Sash|Screen|Script|Service|Shred|Sleep|Sort|Split|Strings|Tail|Task|Time|Touch|Trap|View|Volatility|Wall|Watch|Wish|Yarn`
 )
 
 var (
 	// sentenceOpening is a capitalised ordinary word at the start of a line,
 	// and the rest of the line.
-	sentenceOpening = regexp.MustCompile(`(^|[\r\n])([ \t]*)(Alias|Alpine|Arch|Batch|Bridge|Cancel|Chef|Column|Command|Compose|Composer|Compress|Crash|Dash|Dialog|Diff|Docker|Done|Echo|Expand|Expect|Export|Fetch|File|Find|Finger|Fish|Flock|Fold|Function|Genie|Hash|Head|Highlight|History|Install|Java|Join|Knife|Latex|Locate|Look|Mail|Make|Mount|Nice|Node|Octave|Paste|Patch|Perl|Ping|Post|Puppet|Python|Rake|Rename|Repeat|Replace|Route|Sandbox|Sash|Screen|Script|Service|Shred|Sleep|Sort|Split|Strings|Tail|Task|Time|Touch|Trap|View|Volatility|Wall|Watch|Wish|Yarn)\b([^\r\n]*)`)
+	sentenceOpening = regexp.MustCompile(`(^|[\r\n])([ \t]*)(` + sentenceNames + `)\b([^\r\n]*)`)
 	// sentenceRest is how a line goes on after such a word: with punctuation,
 	// with a word, or not at all.
 	sentenceRest = regexp.MustCompile(`^(?:[ \t]*$|[,.:!?)]+(?:\s|$)|[ \t]+[–—-][ \t]|[ \t]+["'(]?(?:\d+[ \t]+)?\p{L})`)
@@ -95,7 +97,7 @@ func neutralSentences(value string) string {
 }
 
 // onlySentences reports whether the pattern finds nothing in the values once
-// the ordinary words in sentences, links and tags are replaced.
+// the ordinary words in sentences, links, tags and names are replaced.
 func onlySentences(pattern *regexp.Regexp, values []string) bool {
 	total := 0
 	for _, value := range values {
@@ -103,7 +105,7 @@ func onlySentences(pattern *regexp.Regexp, values []string) bool {
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
-		if pattern.MatchString(neutralSentences(neutralLinks(value))) {
+		if pattern.MatchString(neutralSentences(neutralEntities(neutralLinks(value)))) {
 			return false
 		}
 	}
