@@ -96,6 +96,7 @@ var nonPackClasses = map[string]bool{
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
+	"link-values":      true, // #338 links and attributes: values that 932235 reads as commands, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
 	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules

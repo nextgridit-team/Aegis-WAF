@@ -88,6 +88,12 @@ Pre-rc1 hardening:
 - **Evidence.** The hit stays in the rule IDs, is listed in `placeholder_waived_rule_ids` and adds the `placeholder_confirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
+## Unreleased — Links with type=file and tags with class="column" are no longer refused (#338)
+
+- **Pasted links and editor markup pass by default.** CRS 932235 also looks for Unix command names after `=`, so campaign links with `utm_source=post`, list links with `type=file` and tags with `class="column"` or `alt="mail"` were refused. Prose confirmation now sets aside plain parameter values in `http` and `https` links and plain attribute values in the tags that markup confirmation allows, and runs the rule's own pattern again on the rest.
+- **Commands still block.** Separators, paths and substitutions inside a link or tag, text around them, other tags, and options that take a program (`--exec=bash`) count as before.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — OData queries are no longer refused as database operators (#297)
 
 - **OData clients work by default.** CRS 942290 reads `$filter`, `$top` and `$count` as MongoDB operators, and other SQL rules match functions and lists inside a filter (942100, 942151, 942190), so business APIs that use OData were refused. The new `managed_signatures.odata_confirmation` option (`on`, default, or `off`) does not count the SQL injection rules on OData options in the query string, in the URLs of a JSON batch, and on the path segment `$count`, when a strict parser accepts every value.
