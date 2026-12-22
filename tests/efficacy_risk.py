@@ -489,6 +489,26 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                                  "benign_at_challenge": benign_at_challenge}
 
         # ---- Scenario 2b: fingerprinting on, distinct TLS clients ---------
+        # HTTPS needs certificates: generate one covering both harness
+        # hostnames and attach it to both sites (the fingerprint clients
+        # present the site hostname as SNI, so the cert must match).
+        cert_dir = temp / "cert"
+        cert_dir.mkdir()
+        run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(cert_dir / "key.pem"),
+            "-out", str(cert_dir / "chain.pem"), "-days", "2", "-nodes",
+            "-subj", "/CN=" + SITE_HOST,
+            "-addext", f"subjectAltName=DNS:{SITE_HOST},DNS:{API_SITE_HOST}")
+        cert_id = api("/api/certificates", "POST", {
+            "name": "Risk harness", "chain_pem": (cert_dir / "chain.pem").read_text(),
+            "private_key_pem": (cert_dir / "key.pem").read_text()}, 201)["id"]
+        for site in (site_id, api_site_id):
+            current = next(s for s in api("/api/sites") if s["id"] == site)
+            api(f"/api/sites/{site}", "PUT", {
+                "name": current["name"], "hostnames": current["hostnames"],
+                "upstream": current["upstream"], "redirect_https": current["redirect_https"],
+                "preserve_host": current["preserve_host"], "enabled": current["enabled"],
+                "certificate_id": cert_id})
+        print("PASS: TLS certificate attached to both sites", flush=True)
         # Client fingerprinting is a site-level privacy decision (policies
         # inherit it): enable it on the site's protection override.
         current_site = next(s for s in api("/api/sites") if s["id"] == site_id)
