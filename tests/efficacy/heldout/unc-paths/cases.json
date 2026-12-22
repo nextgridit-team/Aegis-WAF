@@ -39,10 +39,8 @@
    "headers": {
     "Content-Type": "application/json"
    },
-   "body_json": {
-    "path": "\\\\\\\\fileserver\\\\d$\\\\users\\\\bob\\\\secrets.txt"
-   },
-   "note": "A JSON value with escaped backslashes to the D$ share."
+   "note": "A JSON value with escaped backslashes to the D$ share.",
+   "body": "{\"path\": \"\\\\\\\\fileserver\\\\d$\\\\users\\\\bob\\\\secrets.txt\"}"
   },
   {
    "id": "unc-a5",
