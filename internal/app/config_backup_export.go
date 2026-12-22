@@ -3,18 +3,22 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-func (a *App) buildConfigBundle(ctx context.Context) (*configBundle, error) { //nolint:cyclop // legacy code moved as-is from main by this split; tracked in #293
+// buildConfigBundle reads every user-configured object in one repeatable-read
+// snapshot and returns the export bundle.
+func (a *App) buildConfigBundle(ctx context.Context) (*configBundle, error) {
 	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if e != nil {
 		return nil, e
 	}
-	defer tx.Rollback(ctx) //nolint:errcheck // legacy code moved as-is from main by this split; tracked in #293
+	defer rollbackConfigExport(ctx, tx)
 	bundle := &configBundle{
 		BundleVersion: configBundleVersion,
 		Secrets:       configBundleSecrets,
@@ -27,31 +31,10 @@ func (a *App) buildConfigBundle(ctx context.Context) (*configBundle, error) { //
 	if e != nil {
 		return nil, e
 	}
-	if bundle.AddressObjects, e = exportAddressObjects(ctx, tx); e != nil {
+	if e = exportInventorySections(ctx, tx, bundle, certNames); e != nil {
 		return nil, e
 	}
-	if bundle.AddressGroups, e = exportAddressGroups(ctx, tx); e != nil {
-		return nil, e
-	}
-	if bundle.Certificates, e = exportCertificates(ctx, tx); e != nil {
-		return nil, e
-	}
-	if bundle.SignatureSets, e = exportSignatureSets(ctx, tx); e != nil {
-		return nil, e
-	}
-	if bundle.Sites, e = exportSites(ctx, tx, certNames); e != nil {
-		return nil, e
-	}
-	if bundle.Rules, e = exportRules(ctx, tx, siteNames); e != nil {
-		return nil, e
-	}
-	if bundle.Policies, e = exportPolicies(ctx, tx, siteNames); e != nil {
-		return nil, e
-	}
-	if bundle.RuleFeeds, e = exportRuleFeeds(ctx, tx, siteNames); e != nil {
-		return nil, e
-	}
-	if bundle.AlertRules, e = exportAlertRules(ctx, tx, siteNames); e != nil {
+	if e = exportEntitySections(ctx, tx, bundle, siteNames); e != nil {
 		return nil, e
 	}
 	if bundle.Settings, e = exportSettingsSection(ctx, tx); e != nil {
@@ -61,6 +44,57 @@ func (a *App) buildConfigBundle(ctx context.Context) (*configBundle, error) { //
 		return nil, e
 	}
 	return bundle, nil
+}
+
+// rollbackConfigExport aborts an unfinished config export transaction.
+// Rolling back after a commit fails with ErrTxClosed, which is expected and
+// not logged.
+func rollbackConfigExport(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Error("config export rollback failed", "error", e)
+	}
+}
+
+// exportInventorySections loads the catalog sections: address objects and
+// groups, certificates, signature sets, and the sites that reference the
+// certificates by name.
+func exportInventorySections(ctx context.Context, tx pgx.Tx, bundle *configBundle, certNames map[int64]string) error {
+	var e error
+	if bundle.AddressObjects, e = exportAddressObjects(ctx, tx); e != nil {
+		return e
+	}
+	if bundle.AddressGroups, e = exportAddressGroups(ctx, tx); e != nil {
+		return e
+	}
+	if bundle.Certificates, e = exportCertificates(ctx, tx); e != nil {
+		return e
+	}
+	if bundle.SignatureSets, e = exportSignatureSets(ctx, tx); e != nil {
+		return e
+	}
+	if bundle.Sites, e = exportSites(ctx, tx, certNames); e != nil {
+		return e
+	}
+	return nil
+}
+
+// exportEntitySections loads the per-site behavioural sections: rules,
+// policies, rule feeds, and alert rules, all resolving sites by name.
+func exportEntitySections(ctx context.Context, tx pgx.Tx, bundle *configBundle, siteNames map[int64]string) error {
+	var e error
+	if bundle.Rules, e = exportRules(ctx, tx, siteNames); e != nil {
+		return e
+	}
+	if bundle.Policies, e = exportPolicies(ctx, tx, siteNames); e != nil {
+		return e
+	}
+	if bundle.RuleFeeds, e = exportRuleFeeds(ctx, tx, siteNames); e != nil {
+		return e
+	}
+	if bundle.AlertRules, e = exportAlertRules(ctx, tx, siteNames); e != nil {
+		return e
+	}
+	return nil
 }
 
 func exportNames(ctx context.Context, tx pgx.Tx) (map[int64]string, map[int64]string, error) {
@@ -203,70 +237,86 @@ func exportRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]
 	return out, rows.Err()
 }
 
-func exportPolicies(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]exportPolicy, error) { //nolint:cyclop,funlen // legacy code moved as-is from main by this split; tracked in #293
-	// Buffer the policy rows before issuing the per-policy history queries:
-	// pgx streams result sets, so a second query on the same transaction while
-	// the first is open fails with "conn busy".
-	type policyRow struct {
-		id   int64
-		item exportPolicy
-	}
+// policyRow buffers one policies row for the export: the id links the
+// per-policy assignment and revision queries, the item carries the spec.
+type policyRow struct {
+	id   int64
+	item exportPolicy
+}
+
+// loadPolicyRows buffers the policy table. Rows are buffered before issuing
+// the per-policy history queries: pgx streams result sets, so a second query
+// on the same transaction while the first is open fails with "conn busy".
+func loadPolicyRows(ctx context.Context, tx pgx.Tx) ([]policyRow, error) {
 	buffer := []policyRow{}
 	rows, e := tx.Query(ctx, "SELECT id,spec,revision,coalesce((SELECT key FROM built_in_policies WHERE policy_id=p.id),'') FROM policies p ORDER BY id")
 	if e != nil {
 		return nil, e
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var row policyRow
 		if e = rows.Scan(&row.id, &row.item.Spec, &row.item.Revision, &row.item.BuiltIn); e != nil {
-			rows.Close()
 			return nil, e
 		}
 		row.item.Spec = append(json.RawMessage{}, row.item.Spec...)
 		buffer = append(buffer, row)
 	}
-	rows.Close()
-	if e = rows.Err(); e != nil {
+	return buffer, rows.Err()
+}
+
+// exportPolicyAssignments reads one policy's site assignments, resolved to
+// site names.
+func exportPolicyAssignments(ctx context.Context, tx pgx.Tx, policyID int64, siteNames map[int64]string) ([]exportPolicyAssignment, error) {
+	out := []exportPolicyAssignment{}
+	assign, e := tx.Query(ctx, "SELECT site_id,source_cidrs,priority FROM policy_assignments WHERE policy_id=$1 ORDER BY priority,site_id", policyID)
+	if e != nil {
+		return nil, e
+	}
+	defer assign.Close()
+	for assign.Next() {
+		var site int64
+		var entry exportPolicyAssignment
+		if e = assign.Scan(&site, &entry.SourceCIDRs, &entry.Priority); e != nil {
+			return nil, e
+		}
+		entry.Site = siteNames[site]
+		out = append(out, entry)
+	}
+	return out, assign.Err()
+}
+
+// exportPolicyRevisions reads one policy's revision history.
+func exportPolicyRevisions(ctx context.Context, tx pgx.Tx, policyID int64) ([]exportPolicyRevision, error) {
+	out := []exportPolicyRevision{}
+	history, e := tx.Query(ctx, "SELECT revision,spec,actor,at FROM policy_revisions WHERE policy_id=$1 ORDER BY revision", policyID)
+	if e != nil {
+		return nil, e
+	}
+	defer history.Close()
+	for history.Next() {
+		var entry exportPolicyRevision
+		if e = history.Scan(&entry.Revision, &entry.Spec, &entry.Actor, &entry.At); e != nil {
+			return nil, e
+		}
+		entry.Spec = append(json.RawMessage{}, entry.Spec...)
+		out = append(out, entry)
+	}
+	return out, history.Err()
+}
+
+func exportPolicies(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]exportPolicy, error) {
+	buffer, e := loadPolicyRows(ctx, tx)
+	if e != nil {
 		return nil, e
 	}
 	out := []exportPolicy{}
 	for _, row := range buffer {
 		item := row.item
-		item.Assignments = []exportPolicyAssignment{}
-		assign, e := tx.Query(ctx, "SELECT site_id,source_cidrs,priority FROM policy_assignments WHERE policy_id=$1 ORDER BY priority,site_id", row.id)
-		if e != nil {
+		if item.Assignments, e = exportPolicyAssignments(ctx, tx, row.id, siteNames); e != nil {
 			return nil, e
 		}
-		for assign.Next() {
-			var site int64
-			var entry exportPolicyAssignment
-			if e = assign.Scan(&site, &entry.SourceCIDRs, &entry.Priority); e != nil {
-				assign.Close()
-				return nil, e
-			}
-			entry.Site = siteNames[site]
-			item.Assignments = append(item.Assignments, entry)
-		}
-		assign.Close()
-		if e = assign.Err(); e != nil {
-			return nil, e
-		}
-		item.Revisions = []exportPolicyRevision{}
-		history, e := tx.Query(ctx, "SELECT revision,spec,actor,at FROM policy_revisions WHERE policy_id=$1 ORDER BY revision", row.id)
-		if e != nil {
-			return nil, e
-		}
-		for history.Next() {
-			var entry exportPolicyRevision
-			if e = history.Scan(&entry.Revision, &entry.Spec, &entry.Actor, &entry.At); e != nil {
-				history.Close()
-				return nil, e
-			}
-			entry.Spec = append(json.RawMessage{}, entry.Spec...)
-			item.Revisions = append(item.Revisions, entry)
-		}
-		history.Close()
-		if e = history.Err(); e != nil {
+		if item.Revisions, e = exportPolicyRevisions(ctx, tx, row.id); e != nil {
 			return nil, e
 		}
 		out = append(out, item)
@@ -316,7 +366,7 @@ func exportAlertRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string
 	return out, rows.Err()
 }
 
-func exportSettingsSection(ctx context.Context, tx pgx.Tx) (*exportSettings, error) { //nolint:cyclop // legacy code moved as-is from main by this split; tracked in #293
+func exportSettingsSection(ctx context.Context, tx pgx.Tx) (*exportSettings, error) {
 	out := &exportSettings{}
 	retention, audit := 0, 0
 	if e := tx.QueryRow(ctx, "SELECT retention_hours,audit_retention_hours FROM log_settings WHERE id").Scan(&retention, &audit); e != nil {
@@ -331,23 +381,11 @@ func exportSettingsSection(ctx context.Context, tx pgx.Tx) (*exportSettings, err
 	if len(raw) > 0 {
 		out.RateState = append(json.RawMessage{}, raw...)
 	}
-	var exists bool
-	if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM ai_provider WHERE id)").Scan(&exists); e != nil {
+	provider, e := exportAIProviderSection(ctx, tx)
+	if e != nil {
 		return nil, e
 	}
-	if exists {
-		provider := exportAIProvider{}
-		var models []byte
-		if e := tx.QueryRow(ctx, "SELECT base_url,model,models FROM ai_provider WHERE id").Scan(&provider.BaseURL, &provider.Model, &models); e != nil {
-			return nil, e
-		}
-		if len(models) > 0 {
-			if e := json.Unmarshal(models, &provider.Models); e != nil {
-				return nil, e
-			}
-		}
-		out.AIProvider = &provider
-	}
+	out.AIProvider = provider
 	agentEnabled := false
 	if e := tx.QueryRow(ctx, "SELECT enabled FROM agent_access WHERE id").Scan(&agentEnabled); e != nil {
 		return nil, e
@@ -356,18 +394,49 @@ func exportSettingsSection(ctx context.Context, tx pgx.Tx) (*exportSettings, err
 	if e := tx.QueryRow(ctx, "SELECT public_ip FROM local_location WHERE id").Scan(&out.LocalPublicIP); e != nil {
 		return nil, e
 	}
+	if out.GeoSources, e = exportGeoSources(ctx, tx); e != nil {
+		return nil, e
+	}
+	return out, nil
+}
+
+// exportAIProviderSection reads the optional AI provider row. A deployment
+// without one exports no provider section.
+func exportAIProviderSection(ctx context.Context, tx pgx.Tx) (*exportAIProvider, error) {
+	var exists bool
+	if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM ai_provider WHERE id)").Scan(&exists); e != nil {
+		return nil, e
+	}
+	if !exists {
+		return nil, nil
+	}
+	provider := exportAIProvider{}
+	var models []byte
+	if e := tx.QueryRow(ctx, "SELECT base_url,model,models FROM ai_provider WHERE id").Scan(&provider.BaseURL, &provider.Model, &models); e != nil {
+		return nil, e
+	}
+	if len(models) > 0 {
+		if e := json.Unmarshal(models, &provider.Models); e != nil {
+			return nil, e
+		}
+	}
+	return &provider, nil
+}
+
+// exportGeoSources reads the geolocation source rows.
+func exportGeoSources(ctx context.Context, tx pgx.Tx) ([]exportGeoSource, error) {
 	rows, e := tx.Query(ctx, "SELECT kind,enabled,auto_sync FROM geo_sources ORDER BY kind")
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
-	out.GeoSources = []exportGeoSource{}
+	out := []exportGeoSource{}
 	for rows.Next() {
 		var item exportGeoSource
 		if e = rows.Scan(&item.Kind, &item.Enabled, &item.AutoSync); e != nil {
 			return nil, e
 		}
-		out.GeoSources = append(out.GeoSources, item)
+		out = append(out, item)
 	}
 	return out, rows.Err()
 }
