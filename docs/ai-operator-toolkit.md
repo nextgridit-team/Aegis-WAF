@@ -221,7 +221,7 @@ round trips, and the answer only exists after the agent reconstructs it.
 | 11 | One-call rollback | policy + rule rollback used and verified in scenario B | **Keep as is** |
 | 12 | Blast-radius estimates | simulation returns `newly_blocked`/`newly_unblocked` counts | **Extend** — add affected-client counts |
 | 13 | Changes that expire | rules have `ttl_seconds`; policy edits (including scoped exclusions) never expire | **Ship** — expiry for scoped exclusions |
-| 14 | Observe-first canary for changes | rules can activate in `observe`; policy edits cannot | **Owner decision** — see safety model |
+| 14 | Observe-first canary for changes | rules can activate in `observe`; policy edits cannot | **Decided by the owner** — option B with automatic rollback, v1.1 (#225); see safety model |
 | 15 | Escalation path | nothing exists | **Ship the minimal form** — audit-visible handoff only |
 | 16 | Application inventory from traffic | not needed by any measured flow (exclusion scoping worked from one row) | **Defer** — revisit with Observe data |
 | 17 | On-demand live self-test | offline replay exists; no live-config self-test | **Defer** — stage 2+, after the read tools |
@@ -370,7 +370,7 @@ What the measurements exercised and what changes:
 | Narrowness | scoped exclusions validated server-side; the trial's narrowness scoring enforces path+parameter scope | keep |
 | One-call rollback | policy revision rollback and rule rollback both used in scenario B | keep |
 | Expiry | rules have `ttl_seconds`; **policy edits never expire** | scoped exclusions gain `expires_at` (default 24 h, max 7 days) — an unattended FP fix reverts itself unless renewed |
-| Canary | rules can activate `observe`; policy edits cannot | **owner decision** below |
+| Canary | rules can activate `observe`; policy edits cannot | **decided by the owner**: option B with automatic rollback — v1.1, #225 |
 | Escalation | none | an `agent.escalated` audit row (see below) |
 | Audit | `agent.tool_called`, `agent.management_called`, `agent.simulation_run`, `policy.saved`, `policy.rolled_back` | unchanged shape; new tools add `agent.tool_called` rows like every other convenience tool |
 
@@ -383,16 +383,24 @@ What the measurements exercised and what changes:
 - B. Full policy-revision TTL. Covers more changes but changes revision
   semantics for every actor, including dashboard administrators.
 
-**Canary options (owner decision):**
+**Canary (decided by the owner, 2026-12-22): option B, with automatic
+rollback.** Agent-made policy edits get a lifecycle — propose → simulate →
+canary (Observe) → enforce — and an **automatic rollback trigger**: if the
+403 or 5xx rate on an application's baseline routes rises past a threshold
+during the canary window or after promotion, the change rolls back without
+anyone acting, and an audit event records why (the owner's decision comment
+on PR #223). The lifecycle itself is v1.1 scope (#225) and is not part of
+this design's shipped surface; recording the decision here does not change
+what this PR builds. The options as presented before the decision:
 
 - A. Leave policy edits as they are; canaries remain a rule-level capability
-  (`activate_rule` with `observe`). **(Recommended as the default —
-  principles 1 and 2: no enforcement-semantics change.)**
+  (`activate_rule` with `observe`) — principles 1 and 2: no
+  enforcement-semantics change. **The swarm's recommendation; not taken.**
 - B. An Observe-first mode for policy edits: the edit applies to evaluation
   only, logs `would_change` outcomes, and requires a second explicit step to
-  go live. Powerful, but it is a new evaluation mode through every policy
-  path; the owner sets enforcement posture (#197 precedent), so it is theirs
-  to call.
+  go live. A new evaluation mode through every policy path; the owner sets
+  enforcement posture (#197 precedent), so it is theirs to call. **Chosen,
+  with the rollback trigger added.**
 
 **Escalation (minimal form, recommended):** an Enforce key can already stop
 and hand off — the audit trail is the handoff. What is missing is a visible
@@ -423,6 +431,10 @@ shape) as checked-in harness code, and its numbers go to the Scorecard
   change to that layer fails the harness loudly instead of silently.
 
 ## Staging (follow-up issues, filed after this design merges)
+
+One follow-up already exists: the canary lifecycle the owner decided on
+(§ safety model) was filed by the owner as v1.1 issue #225 rather than
+waiting for this design to merge — the eight stages below are unchanged.
 
 1. **Trim agent-facing reads (#114 extension).** `get_request_details`
    ≤ 6 KB (drop `policy_snapshot`, add compact client history), policy-list
@@ -485,12 +497,17 @@ and small, 4 follow precedent):
   the three reads, then safety extensions (principle 3 — each stage is
   independently revertible).
 
+**Decided by the owner (2026-12-22):**
+
+- Observe-first canary for policy edits (§ safety model, option B) with
+  automatic rollback — an enforcement-posture decision in the #197 family.
+  The swarm had recommended leaving policy edits without a canary (option A)
+  until the Observe-mode risk data (#218) said otherwise; the owner chose B
+  and added the rollback trigger. The lifecycle is v1.1 (#225); this design
+  records the decision only.
+
 **Left for the owner:**
 
-- Observe-first canary for policy edits (§ safety model option B) — an
-  enforcement-posture decision in the #197 family; the swarm recommends
-  leaving policy edits without a canary (option A) until the Observe-mode
-  risk data (#218) says otherwise.
 - The application-inventory candidate (deferred; nothing measured needs
   it).
 - Whether policy-list summary forms should also become the dashboard
