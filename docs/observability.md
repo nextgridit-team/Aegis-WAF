@@ -33,6 +33,8 @@ For a private CA, configure the scraper's `tls_config.ca_file`. Scrape each repl
 | `aegis_inspection_duration_seconds_bucket` | `phase`, `le` | Histogram for request inspection, buffered response/header inspection, or each streaming window. Includes bounded body reads/counter checks; excludes the upstream round-trip wait. |
 | `aegis_mcp_actions_total` | `tool`, `status` | Dispatched tool calls completed successfully, returned an error or had a contained panic. HTTP authorization failures before tool dispatch are not tool calls. |
 | `aegis_access_logs_dropped` | — | This replica's dropped access-log count since startup. |
+| `aegis_access_logs_dropped_by_cause` | `cause` | The same loss split by cause: `queue_full`, `database_unavailable`, `crash_recovery` (reserved; stays zero until the replay work lands). |
+| `aegis_access_events_generated` | — | Access events this replica stamped with a sequence number since startup, whether persisted or dropped; per-replica `generated = persisted + dropped`. |
 | `aegis_stored_logs_unexported` | `table` | Stored log rows still waiting for a successful stdout export (`access_logs` / `audit_events`); grows while the export sink is broken. |
 | `aegis_backlog_sample_failures` | — | Failed samples of the unexported-backlog gauges since startup; while failing, those gauges hold their last value. |
 | `aegis_configuration_version` | — | This replica's active configuration version. |
