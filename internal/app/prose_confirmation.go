@@ -31,7 +31,8 @@ import (
 // fields: 941100 (libinjection's detector, which fires on ordinary element
 // markup), 941160 (HTML tags), 932235 and 932370 (code-block commands).
 // The script-tag, event-handler and URL-scheme XSS classes and every other
-// family always count on those fields too.
+// family always count on those fields too. Markup confirmation (issue #231,
+// markup_confirmation.go) removes HTML-tag weight on inert markup.
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -130,14 +131,15 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 }
 
 // waiverModes is the set of waiver families the operator enabled: prose
-// confirmation (#156), GraphQL confirmation (#166) and operator-declared
-// rich-text fields (#192).
+// confirmation (#156), GraphQL confirmation (#166), inert-markup confirmation
+// (#231) and operator-declared rich-text fields (#192).
 type waiverModes struct {
 	prose bool
 	// decoded: prose confirmation also accepts values that are prose once
 	// percent-decoded (#217); only with prose.
 	decoded  bool
 	graphql  bool
+	markup   bool
 	richText map[string]bool
 }
 
@@ -148,6 +150,7 @@ type waiverOutcome struct {
 	waived         []int
 	graphqlWaived  []int
 	richTextWaived []int
+	markupWaived   []int
 	documents      map[string]*graphqlDocument
 }
 
@@ -176,6 +179,8 @@ type waiverContext struct {
 	prose     waiverFamily
 	graphql   waiverFamily
 	richText  waiverFamily
+	markup    waiverFamily
+	arguments markupArguments
 }
 
 // waiveData removes the weight of one matched value under the first family
@@ -206,7 +211,9 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			w.waiveData(state, id, data, weight)
+			if !w.waiveMarkup(state, id, data, weight) {
+				w.waiveData(state, id, data, weight)
+			}
 		}
 	}
 }
@@ -215,7 +222,8 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // removed: prose weight when prose confirmation is set, grammar weight on
 // the arguments that parse as GraphQL documents when GraphQL confirmation
 // is set (issue #166; parsed only once the threshold was reached, and
-// returned for the literal pass), and the rich-text waiver set's weight on
+// returned for the literal pass), HTML-tag weight on inert markup when markup
+// confirmation is set (issue #231), and the rich-text waiver set's weight on
 // the arguments the operator declared as rich-text fields (issue #192).
 // evaluated reports that CRS found the threshold reached (949110 matched);
 // block reports that it is still reached; the outcome lists the rule ids
@@ -239,10 +247,12 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		return true, true, outcome
 	}
 	ctx := waiverContext{
-		modes:    modes,
-		prose:    waiverFamily{seen: map[int]bool{}},
-		graphql:  waiverFamily{seen: map[int]bool{}},
-		richText: waiverFamily{seen: map[int]bool{}},
+		modes:     modes,
+		arguments: markupArguments{},
+		markup:    waiverFamily{seen: map[int]bool{}},
+		prose:     waiverFamily{seen: map[int]bool{}},
+		graphql:   waiverFamily{seen: map[int]bool{}},
+		richText:  waiverFamily{seen: map[int]bool{}},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
@@ -251,10 +261,12 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	sort.Ints(ctx.prose.ids)
 	sort.Ints(ctx.graphql.ids)
 	sort.Ints(ctx.richText.ids)
+	sort.Ints(ctx.markup.ids)
 	return true, score-ctx.removed >= threshold, waiverOutcome{
 		waived:         ctx.prose.ids,
 		graphqlWaived:  ctx.graphql.ids,
 		richTextWaived: ctx.richText.ids,
+		markupWaived:   ctx.markup.ids,
 		documents:      ctx.documents,
 	}
 }

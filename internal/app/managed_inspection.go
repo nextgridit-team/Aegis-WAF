@@ -230,11 +230,13 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			prose:    runtime.ProseConfirm,
 			decoded:  runtime.ProseDecoded,
 			graphql:  runtime.GraphQLConfirm,
+			markup:   runtime.Options.MarkupConfirmation == "on",
 			richText: richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 		})
 		result.ProseWaived = outcome.waived
 		result.GraphQLWaived = outcome.graphqlWaived
 		result.RichTextWaived = outcome.richTextWaived
+		result.MarkupWaived = outcome.markupWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
