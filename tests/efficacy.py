@@ -717,9 +717,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         finally:
             put_scenario_policy(None)
         # With the feature off again, requests forward regardless of the
-        # standing record.
-        restored_status, _ = scenario_probe()
-        assert restored_status == 200, f"restored policy must forward, got {restored_status}"
+        # standing record — once the restored policy has refreshed.
+        def restored_forwards():
+            status, _ = scenario_probe()
+            assert status == 200, f"restored policy must forward, got {status}"
+        eventually(restored_forwards, seconds=20)
         scenario1["restored"] = {"forwarded": True}
         report["scenario1"] = scenario1
         print(f"PASS: scenario 1 — control 12/12 forwarded; enforce blocked at probe {block_at}; "
