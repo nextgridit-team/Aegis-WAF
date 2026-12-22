@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -50,6 +51,10 @@ func TestGraphQLOperatorsInDataBlock(t *testing.T) {
 	for name, body := range map[string]string{
 		"variable key":      `{` + document + `,"variables":{"where":{"id":{"$ne":null}}}}`,
 		"variable text":     `{` + document + `,"variables":{"where":"{$gt: 0}"}}`,
+		"empty list":        `{` + document + `,"variables":{"where":{"id":{"$nin":[]}}}}`,
+		"empty object":      `{` + document + `,"variables":{"where":{"$or":{}}}}`,
+		"escaped key":       `{` + document + `,"variables":{"where":{"\u0024nin":[]}}}`,
+		"batch, empty list": `[{` + document + `},{` + document + `,"variables":{"id":{"$nin":[]}}}]`,
 		"other field":       `{` + document + `,"sort":{"$where":"1"}}`,
 		"string literal":    `{"query":"query P($where: Filter) { posts(where: $where, raw: \"{$ne: 1}\") { id } }"}`,
 		"escaped literal":   `{"query":"query P($where: Filter) { posts(where: $where, raw: \"\\u0024ne\") { id } }"}`,
@@ -82,17 +87,95 @@ func TestGraphQLOperatorsFollowTheSetting(t *testing.T) {
 	}
 }
 
-// TestGraphQLConfirmableOperatorRules fails when the shipped pack gives the two
+func TestJSONDollarKey(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]bool{
+		`{}`: false, `[]`: false, `"$a"`: false, `{"a":"$b"}`: false, `{"a":["$b",{"c":"$d"}]}`: false,
+		`{"$a":1}`: true, `{"a":{},"$b":[]}`: true, `[1,[{"a":[{"b$":{}}]}]]`: true, `{"a":"b","a":{"$c":[]}}`: true, `{"a":[],"$b":0}`: true,
+	} {
+		if got, e := jsonDollarKey([]byte(body)); e != nil || got != want {
+			t.Errorf("%s: %v, %v; want %v", body, got, e, want)
+		}
+	}
+	for _, body := range []string{`{`, `{"a":1`, `{"a" 1}`, `[1,]`, `{"a":1}]`} {
+		if found, e := jsonDollarKey([]byte(body)); e == nil && !found {
+			t.Errorf("%s: accepted", body)
+		}
+	}
+}
+
+// TestGraphQLOperatorsNeedAReadableBody: a body cut at the inspection limit, or
+// a parameter that only looks like a JSON argument, keeps the weight.
+func TestGraphQLOperatorsNeedAReadableBody(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		document, body string
+		want           bool
+	}{
+		"complete":     {"json.query", `{"query":"{ a }"}`, true},
+		"cut":          {"json.query", `{"query":"{ a }","variables":{"a`, false},
+		"operator key": {"json.0.query", `[{"query":"{ a }","variables":{"$in":[]}}]`, false},
+		"form":         {"query", "query=%7Ba%7D", true},
+		"form, json.":  {"json.query", "json.query=%7Ba%7D", false},
+	} {
+		w := waiverContext{modes: waiverModes{body: []byte(test.body)}, documents: map[string]*graphqlDocument{test.document: {}}}
+		if got := w.graphqlWaives(600000); got != test.want {
+			t.Errorf("%s: waived=%v, want %v", name, got, test.want)
+		}
+	}
+}
+
+// FuzzJSONDollarKey compares the walk with the keys the standard decoder sees.
+func FuzzJSONDollarKey(f *testing.F) {
+	for _, seed := range []string{`{"a":{"$b":[]}}`, `[{"a":"$"},{"$":0}]`, `{"a":[[],{}]}`} {
+		f.Add(seed)
+	}
+	var holds func(value any) bool
+	holds = func(value any) bool {
+		switch v := value.(type) {
+		case map[string]any:
+			for key, inner := range v {
+				if strings.Contains(key, "$") || holds(inner) {
+					return true
+				}
+			}
+		case []any:
+			return slices.ContainsFunc(v, holds)
+		}
+		return false
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		var value any
+		if json.Unmarshal([]byte(body), &value) != nil || !holds(value) {
+			return
+		}
+		if found, e := jsonDollarKey([]byte(body)); e == nil && !found {
+			t.Fatalf("missed a key in %q", body)
+		}
+	})
+}
+
+func BenchmarkJSONDollarKey(b *testing.B) {
+	body := []byte(`{"items":[` + strings.Repeat(`{"name":"boots","price":12.5,"tags":["a","b"]},`, 1300) + `{}]}`)
+	b.SetBytes(int64(len(body)))
+	for b.Loop() {
+		if found, e := jsonDollarKey(body); found || e != nil {
+			b.Fatal(found, e)
+		}
+	}
+}
+
+// TestGraphQLOperatorRules fails when the shipped pack gives the two
 // waived IDs to another class, or adds an operator rule nobody has reviewed for
 // GraphQL documents.
-func TestGraphQLConfirmableOperatorRules(t *testing.T) {
+func TestGraphQLOperatorRules(t *testing.T) {
 	t.Parallel()
 	pack, _ := bundledDetectionPack(t)
 	for name, content := range pack.Files {
 		operators := bytes.Contains(content, []byte("tag:'attack-class/nosql-operator'"))
 		for id := range signatureIDs(signatureFS{name: content}) {
-			if graphqlConfirmable(id) != operators {
-				t.Errorf("%s: rule %d: confirmable=%v, operator rule=%v", name, id, graphqlConfirmable(id), operators)
+			if graphqlOperatorRule(id) != operators {
+				t.Errorf("%s: rule %d: waived=%v, operator rule=%v", name, id, graphqlOperatorRule(id), operators)
 			}
 		}
 	}

@@ -38,15 +38,15 @@ const (
 var graphqlArgumentName = regexp.MustCompile(`^(?:json\.(?:[0-9]{1,4}\.)?)?query$`)
 
 // graphqlConfirmable reports whether a rule's weight on a valid GraphQL
-// document is grammar noise: regex command-injection, XSS and SQLi rules, and
-// the detection pack's database operator rules (600000 and 600001), which read
-// a variable named $where or $in as an operator (issue #276).
-// libinjection's rules (941100, 941101, 942100) always count.
+// document is grammar noise: regex command-injection, XSS and SQLi rules. The
+// detection pack's database operator rules have a check of their own
+// (graphql_operators.go). libinjection's rules
+// (941100, 941101, 942100) always count.
 func graphqlConfirmable(id int) bool {
 	switch {
 	case id == 941100 || id == 941101 || id == 942100:
 		return false
-	case id >= 932000 && id < 933000, id >= 941000 && id < 943000, id == 600000, id == 600001:
+	case id >= 932000 && id < 933000, id >= 941000 && id < 943000:
 		return true
 	}
 	return false
