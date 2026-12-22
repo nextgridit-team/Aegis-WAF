@@ -270,9 +270,9 @@ func (a *App) inspectCandidates(runtime *managedSignatureRuntime, engine coraza.
 	} else {
 		tx = engine.NewTransaction()
 	}
-	// Best-effort cleanup: the matches are collected by the caller's
-	// deferred collection and the transaction is discarded, so its close
-	// error has no handler.
+	// Best-effort cleanup: the matches are collected inline below (the
+	// tx.MatchedRules loop before any return) and the transaction is
+	// discarded, so its close error has no handler.
 	defer func() { _ = tx.Close() }()
 	tx.ProcessConnection(ip.String(), 0, "", 0)
 	if e := applySignatureExceptions(tx, runtime.Options.ScopedExclusions, r, ip, reliable); e != nil {
