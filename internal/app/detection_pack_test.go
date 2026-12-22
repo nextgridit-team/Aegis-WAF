@@ -87,6 +87,7 @@ var nonPackClasses = map[string]bool{
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
 	"domain-paths":     true, // #319 domain confirmation: file names in URL paths, not pack rules
+	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
