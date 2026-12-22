@@ -130,15 +130,15 @@ func normalizeClientRisk(in *clientRiskSettings) (*clientRiskSettings, error) {
 	return &out, nil
 }
 
-// normalizeMode accepts the stage 2 modes only; block is a stage 3 concern.
+// normalizeMode accepts the stage 2 and stage 3 modes: observe records
+// without touching traffic, enforce acts on the tier ladder (stage 3).
 func (s *clientRiskSettings) normalizeMode() error {
 	switch s.Mode {
 	case "off":
 	case "observe":
-	case "block":
-		return invalid("client_risk block mode is not available yet; use observe")
+	case "enforce":
 	default:
-		return invalid("client_risk mode must be off or observe")
+		return invalid("client_risk mode must be off, observe or enforce")
 	}
 	return nil
 }
@@ -266,20 +266,26 @@ type riskWrite struct {
 // request's identity; writes[0] is therefore the record the design evaluates
 // (fingerprint when present, IP otherwise), and a request whose identity
 // resolved to neither (no fingerprint, unresolvable forwarded chain) carries
-// no writes at all.
+// no writes at all. Enforce set means the tier ladder is evaluated on
+// writes[0] after the contributions are added (stage 3).
 type riskOperation struct {
-	site       int64
-	ip         string
-	halfLife   time.Duration
-	thresholds [4]int
-	weights    [riskSignalCount]int
-	writes     []riskWrite
+	site             int64
+	ip               string
+	halfLife         time.Duration
+	thresholds       [4]int
+	weights          [riskSignalCount]int
+	writes           []riskWrite
+	enforce          bool
+	blockMinutes     int
+	escalationFactor int
 }
 
 type riskUpdateResult struct {
-	scores   []float64
-	scored   []bool
-	overflow bool
+	scores      []float64
+	scored      []bool
+	overflow    bool
+	enforced    bool
+	enforcement riskEnforcement
 }
 
 // riskUpdate applies one request's contributions through the configured
@@ -306,6 +312,7 @@ type riskRecord struct {
 	thresholds [4]int
 	counts     [riskSignalCount]int
 	points     [riskSignalCount]int
+	block      riskBlockState
 }
 
 // riskLimiter is the memory backend in the floodLimiter shape: one
@@ -381,23 +388,33 @@ func (l *riskLimiter) applyWrite(now time.Time, op riskOperation, i int, write r
 	rec.expires = now.Add(riskRecordTTL(op.halfLife))
 	out.scores[i] = rec.score
 	out.scored[i] = true
+	if op.enforce && i == 0 {
+		// The tier ladder runs on the evaluated record after this request's
+		// contributions (design part 4): the boundary-crossing request is
+		// acted on, not the next one.
+		enforcement := enforceRiskTier(rec.score, rec.block, op.thresholds, op.blockMinutes, op.escalationFactor, now, op.halfLife)
+		rec.block = enforcement.state
+		out.enforced = true
+		out.enforcement = enforcement
+	}
 }
 
 // riskRecordView is the backend-neutral read shape: the score decayed at read
 // time plus the record's stored configuration and counters.
 type riskRecordView struct {
-	key        string
-	site       int64
-	kind       string
-	ip         string
-	score      float64
-	halfLifeS  int
-	thresholds [4]int
-	counts     [riskSignalCount]int
-	points     [riskSignalCount]int
-	first      time.Time
-	at         time.Time
-	expires    time.Time
+	key          string
+	site         int64
+	kind         string
+	ip           string
+	score        float64
+	halfLifeS    int
+	thresholds   [4]int
+	counts       [riskSignalCount]int
+	points       [riskSignalCount]int
+	first        time.Time
+	at           time.Time
+	expires      time.Time
+	blockedUntil time.Time
 }
 
 // riskListQuery is one page request: the site to list, the page size and the

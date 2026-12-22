@@ -36,7 +36,7 @@ func riskEvidenceFrom(view riskRecordView) riskEvidence {
 	for i, name := range riskContributionNames {
 		contributions[name] = riskContribution{Count: view.counts[i], Points: view.points[i]}
 	}
-	return riskEvidence{
+	evidence := riskEvidence{
 		ID:            base64.RawURLEncoding.EncodeToString([]byte(view.key)),
 		IdentityKind:  view.kind,
 		ClientIP:      view.ip,
@@ -48,6 +48,11 @@ func riskEvidenceFrom(view riskRecordView) riskEvidence {
 		LastSeen:      view.at,
 		ExpiresAt:     view.expires,
 	}
+	if view.blockedUntil.After(time.Now()) {
+		blockedUntil := view.blockedUntil
+		evidence.BlockedUntil = &blockedUntil
+	}
+	return evidence
 }
 
 // riskUpdateScript is the shared-backend read-modify-write: server-time lazy

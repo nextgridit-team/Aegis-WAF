@@ -480,7 +480,17 @@ control, per the attribution discipline already in the harness.
   escalation, long block). Acceptance: red-first tests pin each tier action,
   the 503 fail-closed path in enforce mode, and the NAT separation
   (fingerprint-record evaluation); challenge tier reuses the bot-challenge
-  caps; escalation reset proven; scenario 1 green.
+  caps; escalation reset proven; scenario 1 green. Shipped: the ladder
+  runs on the request path with the contributions added before the
+  threshold comparison, in both state backends (the shared backend's Lua
+  script runs the same ladder server-side); the challenge tier degrades to
+  the log tier's signal-only behavior when challenges are off or the
+  endpoint is a machine endpoint, and never blocks. One honest correction
+  to §1.1's decay claim: a score that peaked exactly at the block
+  threshold (50) decays to 12.5 after two half-lives — still above the log
+  threshold — and below it inside three; the scenario-1 harness phase
+  asserts both half-life bounds, and any peak under 40 does cross log
+  within two.
 - **Stage 4 — AI-operator tools and dashboard view.** Acceptance: MCP
   catalogue/parity/contract twins for the three routes with scopes; forgive
   audited; policy-editor fields for `client_risk` with the editor UI suite

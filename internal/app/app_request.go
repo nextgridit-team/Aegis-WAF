@@ -5,10 +5,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -316,15 +318,55 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		}()
 	}
 	a.prom.observeInspection("request", time.Since(start))
+	// Client risk enforcement (stage 3, docs/client-risk-scoring.md): the
+	// tier ladder evaluated on the request path, after network access and
+	// the per-request decisions (clear attacks and network rules still win)
+	// and only for a request that would otherwise reach the upstream. The
+	// evaluated record is the fingerprint's when the request carried one
+	// (NAT separation: a shared egress cannot raise other fingerprints'
+	// tiers), the resolved IP's otherwise.
+	var riskEnforced riskEnforcement
+	if policy != nil && policy.ClientRisk != nil && policy.ClientRisk.Mode == "enforce" && !botEndpoint && !network.Blocked && !network.BypassWAF && !protectionBlocked && !botBlocked && !botRequired && !blocked && !methodBlocked && !managedBlocked {
+		enforcement, unavailable, tierSignals := a.enforceClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: clientRiskRequestCounts(path, len(managedResult.RuleIDs), signals)})
+		signals = append(signals, tierSignals...)
+		switch {
+		case unavailable:
+			// Fail closed: the risk state cannot be evaluated, so the
+			// tier cannot be proven safe to forward (the bot layer's
+			// state-unavailable precedent).
+			protectionBlocked, protectionStatus = true, http.StatusServiceUnavailable
+		case enforcement.action == riskActBlock:
+			riskEnforced = enforcement
+			protectionBlocked, protectionStatus = true, http.StatusTooManyRequests
+			botDecision.Decision = "risk_block"
+		case enforcement.action == riskActChallenge && policy.BotChallenge.Enabled && !rt.site.machineEndpoint() && secureResponse:
+			// The challenge tier routes through the existing bot-challenge
+			// flow: the same caps, the same clearance grant. Challenges off
+			// (or a machine endpoint) degrade to the log tier's behavior —
+			// the risk_challenge signal already joined the row.
+			botReq = a.botContext(policy, rt.site.ID, policyID, policyRevision, r, clientIP, secureResponse)
+			botReq.result = botDecision
+			botRequired = true
+			botDecision.Decision = "risk_challenge"
+		}
+	}
 	defer func() {
-		// Client risk scoring (stage 2, Observe — docs/client-risk-scoring.md):
+		// Client risk scoring (stage 2, docs/client-risk-scoring.md):
 		// apply this request's contributions once the response is complete.
 		// The update runs off the response path; its signals join the access
 		// row (risk_elevated at the log tier, plus availability and capacity
-		// degradation) before the event is built.
-		if policy != nil && policy.ClientRisk != nil && policy.ClientRisk.Mode == "observe" {
-			contrib := clientRiskEvidence{path: path, signals: signals, managedRuleHits: len(managedResult.RuleIDs), challengeFailed: botDecision.ChallengeFailed, status: rec.status, responseSource: rec.responseSource}
-			signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: contrib.counts()})...)
+		// degradation) before the event is built. In enforce mode the
+		// request-time contributions were already applied by the tier
+		// evaluation, so the deferred update carries only the response-time
+		// upstream-4xx contribution.
+		if policy != nil && policy.ClientRisk != nil {
+			switch policy.ClientRisk.Mode {
+			case "observe":
+				contrib := clientRiskEvidence{path: path, signals: signals, managedRuleHits: len(managedResult.RuleIDs), challengeFailed: botDecision.ChallengeFailed, status: rec.status, responseSource: rec.responseSource}
+				signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: contrib.counts()})...)
+			case "enforce":
+				signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: clientRiskResponseCounts(rec.status, rec.responseSource)})...)
+			}
 		}
 		if len(managedResult.RuleIDs) > 0 {
 			signals = append(signals, "managed_signature")
@@ -441,7 +483,11 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 	if protectionBlocked {
 		rec.Header().Set("Cache-Control", "no-store")
 		if protectionStatus == 429 {
-			rec.Header().Set("Retry-After", "1")
+			if riskEnforced.remain > 0 {
+				rec.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(riskEnforced.remain.Seconds()))))
+			} else {
+				rec.Header().Set("Retry-After", "1")
+			}
 		}
 		rt.site.rejectRequest(rec, r, protectionStatus, "gateway_protection_denied")
 		return
