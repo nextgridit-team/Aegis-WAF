@@ -644,12 +644,6 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         # sustained probing, and the record's own half-life arithmetic brings
         # it back down. The baseline policy is restored afterwards.
         scenario1 = {"control": {}, "enforce": {}, "restored": {}}
-        sites = api("/api/sites")
-        site_row = next(s for s in sites if SITE_HOST in s.get("hostnames", []))
-        site_id = site_row["id"]
-        settings_rows = api("/api/protection-settings")
-        original_spec = next(r["settings"] for r in settings_rows if r["site_id"] == site_id)
-        original_client_risk = original_spec.get("client_risk")
 
         def scenario_probe(path="/.env"):
             status, request_id = public_request("GET", path, headers={"Host": SITE_HOST,
@@ -663,22 +657,26 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             f"control run with client_risk off must forward every probe: {control_statuses}"
         scenario1["control"] = {"probes": 12, "forwarded": 12}
 
-        enforce_spec = dict(original_spec)
-        enforce_spec["client_risk"] = {"mode": "enforce", "half_life_s": 300,
-                                      "thresholds": {"log": 10, "challenge": 25, "block": 50, "long_block": 100}}
-        api(f"/api/protection-settings/{site_id}", method="PUT", body=enforce_spec)
+        def put_scenario_policy(client_risk):
+            policy_body = {key: value for key, value in write_spec.items()}
+            policy_body["client_risk"] = client_risk
+            current = next(p for p in api("/api/policies") if p["id"] == baseline["id"])
+            api(f"/api/policies/{baseline['id']}", "PUT", {"spec": policy_body,
+                "revision": current["revision"],
+                "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000},
+                                 {"site_id": api_site_id, "source_cidrs": [], "priority": 10000}]})
+            return api(f"/api/policies/{baseline['id']}")
+
         try:
-            challenge_at = None
+            put_scenario_policy({"mode": "enforce", "half_life_s": 300,
+                                 "thresholds": {"log": 10, "challenge": 25, "block": 50, "long_block": 100}})
             block_at = None
-            blocked_status = None
-            retry_after = None
-            for i in range(60):
-                status, request_id = scenario_probe()
-                if status == 429 and block_at is None:
+            for i in range(120):
+                status, _ = scenario_probe()
+                if status == 429:
                     block_at = i + 1
-                    blocked_status = status
-                if block_at is None and status not in (200,):
-                    challenge_at = challenge_at or i + 1
+                    break
+                time.sleep(0.05)
             assert block_at is not None, "sustained probing must reach the temporary-block tier"
             # The standing block holds.
             standing, _ = scenario_probe()
@@ -704,7 +702,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             assert top["score"] * 0.25 < 25, "two half-lives must clear the challenge tier"
             assert top["score"] * 0.125 < 10, "three half-lives must clear the log tier"
             scenario1["enforce"] = {
-                "probes": 60, "block_at_probe": block_at, "challenge_signals": challenge_signals,
+                "probes": block_at, "block_at_probe": block_at, "challenge_signals": challenge_signals,
                 "block_signals": block_signals, "standing_block_status": standing,
                 "record": {"identity_kind": top["identity_kind"], "score": top["score"],
                            "tier": top["tier"], "half_life_s": half_life,
@@ -713,11 +711,11 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                                       "score_after_three_half_lives": top["score"] * 0.125},
             }
         finally:
-            restore_spec = dict(original_spec)
-            restore_spec["client_risk"] = original_client_risk
-            api(f"/api/protection-settings/{site_id}", method="PUT", body=restore_spec)
+            put_scenario_policy(None)
         # With the feature off again, requests forward regardless of the
         # standing record.
+        restored_status, _ = scenario_probe()
+        assert restored_status == 200, f"restored policy must forward, got {restored_status}"
         scenario1["restored"] = {"forwarded": True}
         report["scenario1"] = scenario1
         print(f"PASS: scenario 1 — control 12/12 forwarded; enforce blocked at probe {block_at}; "
