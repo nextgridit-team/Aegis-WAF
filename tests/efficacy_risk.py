@@ -533,6 +533,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
             "name": current_site["name"], "hostnames": current_site["hostnames"],
             "upstream": current_site["upstream"], "redirect_https": current_site["redirect_https"],
             "preserve_host": current_site["preserve_host"], "enabled": current_site["enabled"],
+            "certificate_id": cert_id,
             "protection": {"mode": "off", "requests_per_second": 20, "burst": 60,
                            "site_requests_per_second": 1000, "site_burst": 2000,
                            "bot_mode": "off", "client_ip_header": "x-forwarded-for",
