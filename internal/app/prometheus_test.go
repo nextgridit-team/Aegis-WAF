@@ -88,6 +88,7 @@ func TestPrometheusCountersAndBounds(t *testing.T) {
 	}
 }
 func TestPrometheusManagementAuthorization(t *testing.T) {
+	t.Parallel()
 	a, _, api, _, _ := captchaFixture(t)
 	server := httptest.NewTLSServer(a.Management())
 	defer server.Close()

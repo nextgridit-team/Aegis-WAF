@@ -100,6 +100,7 @@ func investigationSite(t *testing.T, c *testAPI, name, hostname string) int64 {
 // global latest 200 rows come back, so a row from the other application (or
 // an allowed request) is present in a site+blocked filtered response.
 func TestAccessLogsFilterBySiteAndBlocked(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	siteA := investigationSite(t, c, "Investigation A", "a.example.com")
 	siteB := investigationSite(t, c, "Investigation B", "b.example.com")
@@ -125,6 +126,7 @@ func TestAccessLogsFilterBySiteAndBlocked(t *testing.T) {
 }
 
 func TestAccessLogsEachFilter(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	siteA := investigationSite(t, c, "Investigation A", "a.example.com")
 	siteB := investigationSite(t, c, "Investigation B", "b.example.com")
@@ -172,6 +174,7 @@ func TestAccessLogsEachFilter(t *testing.T) {
 // Keyset pagination over (at,id): pages are stable while new rows arrive, with
 // no duplicates and no skips for the captured window.
 func TestAccessLogsCursorStableAcrossInserts(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	site := investigationSite(t, c, "Investigation", "cursor.example.com")
 	base := time.Now().Add(-2 * time.Hour).UTC()
@@ -234,6 +237,7 @@ func TestAccessLogsCursorStableAcrossInserts(t *testing.T) {
 }
 
 func TestAccessLogsValidation(t *testing.T) {
+	t.Parallel()
 	_, c := investigationReplica(t)
 	for _, query := range []string{
 		"limit=0", "limit=201", "limit=-5", "limit=abc",
@@ -252,6 +256,7 @@ func TestAccessLogsValidation(t *testing.T) {
 }
 
 func TestAccessLogsExport(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	site := investigationSite(t, c, "Export", "export.example.com")
 	base := time.Now().Add(-time.Hour).UTC()
@@ -309,6 +314,7 @@ func TestAccessLogsExport(t *testing.T) {
 }
 
 func TestAuditFiltersAndCursor(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	base := time.Now().Add(-time.Hour).UTC()
 	// Distinctive actors/actions: the replica's own setup, login and site
@@ -395,6 +401,7 @@ func TestAuditFiltersAndCursor(t *testing.T) {
 // A read-only key must not enumerate traffic metadata: the access-log listing
 // and its export are evidence-scoped, while an evidence key can use both.
 func TestInvestigationAgentScopes(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	srv := httptest.NewTLSServer(a.Management())
@@ -475,6 +482,7 @@ func TestInvestigationAgentScopes(t *testing.T) {
 // applications: cells beginning with formula metacharacters are prefixed, so
 // traffic can never plant a live formula in a forensic export.
 func TestAccessLogsExportNeutralizesCSVFormulas(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	site := investigationSite(t, c, "CSV Injection", "csv.example.com")
 	base := time.Now().Add(-time.Hour).UTC()
@@ -510,6 +518,7 @@ func TestAccessLogsExportNeutralizesCSVFormulas(t *testing.T) {
 // "format" is export-route-only: the listing route rejects it like any other
 // unknown parameter instead of silently ignoring it.
 func TestAccessLogsRejectsFormatParam(t *testing.T) {
+	t.Parallel()
 	_, c := investigationReplica(t)
 	res := c.raw("GET", "/api/access-logs?format=csv", nil)
 	body, _ := io.ReadAll(res.Body)

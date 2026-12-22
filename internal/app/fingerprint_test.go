@@ -59,6 +59,7 @@ func rowFingerprint(row map[string]any) string {
 }
 
 func TestClientFingerprintIdentity(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(202)
@@ -221,6 +222,7 @@ func fingerprintOverlay(base map[string]any, overlay map[string]any) map[string]
 // shared backend cannot be evaluated, a blocking site fails closed exactly
 // like the existing flood budgets.
 func TestClientFingerprintSharedStateFailClosed(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(202)

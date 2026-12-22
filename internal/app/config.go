@@ -25,6 +25,7 @@ type Config struct {
 	DatabaseURL, BootstrapSecret, KeyID, HTTPAddr, HTTPSAddr, ManagementAddr string
 	Key                                                                      []byte
 	Refresh                                                                  time.Duration
+	FeedInterval                                                             time.Duration
 }
 
 func secret(name string) (string, error) {

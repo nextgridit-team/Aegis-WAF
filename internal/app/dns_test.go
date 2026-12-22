@@ -58,6 +58,7 @@ func (p dnsTestProvider) Present(host, token, response string) error {
 }
 func (p dnsTestProvider) CleanUp(string, string, string) error { return nil }
 func TestDNSIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	ctx := context.Background()

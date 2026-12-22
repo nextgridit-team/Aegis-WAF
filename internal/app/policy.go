@@ -29,6 +29,7 @@ type policyGroup struct {
 type policySpec struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
+	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -59,6 +60,7 @@ type policyGroupInput struct {
 type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
+	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -136,6 +138,7 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 	p.SiteBurst = s.SiteBurst
 	p.BlockEmptyUA = s.BlockEmptyUA
 	p.BotChallenge = s.BotChallenge
+	p.ClientRisk = s.ClientRisk
 	compiled, e := compileProtection(p)
 	if e == nil {
 		compiled.connectionLimits, e = normalizeConnectionLimits(s.ConnectionLimits)
@@ -291,11 +294,15 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
+	risk, e := normalizeClientRisk(in.ClientRisk)
+	if e != nil {
+		return policySpec{}, e
+	}
 	rates, e := normalizeEndpointRates(in.EndpointRates)
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if len(in.Groups) > 10 {
 		return s, invalid("at most 10 groups per policy")
 	}
@@ -489,6 +496,8 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		frozen := map[int64]policyRule{}
+		var priorSpec policySpec
+		hasPrior := false
 		if id != 0 {
 			var version int64
 			var raw []byte
@@ -504,6 +513,7 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if e := json.Unmarshal(raw, &prior); e != nil {
 				return e
 			}
+			priorSpec, hasPrior = prior, true
 			if input.Spec.Community == nil && prior.Community != nil {
 				input.Spec.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
 				for _, r := range prior.Community.Rules {
@@ -542,6 +552,15 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		spec, e := a.normalizePolicy(ctx, tx, input.Spec, frozen)
 		if e != nil {
 			return e
+		}
+		if i.TightenOnly && hasPrior {
+			// #224: a tighten-only key's policy save must not loosen
+			// protection — the delta classifier runs inside this
+			// transaction, against the spec and assignments the key
+			// actually sees.
+			if e := a.tightenPolicySave(ctx, tx, tightenPolicyCheck{policyID: id, actor: i.Username, caps: i.AgentCaps, prior: priorSpec, next: spec, assignments: input.Applications}); e != nil {
+				return e
+			}
 		}
 		raw, _ := json.Marshal(spec)
 		if id == 0 {
