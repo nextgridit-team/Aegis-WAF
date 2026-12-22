@@ -100,6 +100,9 @@ type managedSignatureRuntime struct {
 	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
+	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
+	// #364); only with ProseConfirm.
+	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -747,7 +750,11 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	if proseConfirm {
 		unixCommands = unixCommandPattern(set)
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	runtime := &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}
+	if proseConfirm {
+		runtime.WindowsCommands = windowsCommandPatterns(set)
+	}
+	return runtime, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)
