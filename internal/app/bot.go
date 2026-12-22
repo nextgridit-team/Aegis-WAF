@@ -24,6 +24,30 @@ type botChallengeSettings struct {
 }
 
 func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error) {
+	s = defaultBotChallenge(s)
+	if e := validateBotChallengeBounds(s); e != nil {
+		return s, e
+	}
+	switch s.VerifiedCrawlerMode {
+	case "":
+		s.VerifiedCrawlerMode = "off"
+	case "off", "allow", "signal":
+	default:
+		return s, invalid("verified_crawler_mode must be off, allow or signal")
+	}
+	return s, nil
+}
+
+// validateBotChallengeBounds checks the numeric fields after defaults.
+func validateBotChallengeBounds(s botChallengeSettings) error {
+	if s.Threshold < 1 || s.Threshold > 100 || s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 || s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
+		return invalid("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate")
+	}
+	return nil
+}
+
+// defaultBotChallenge fills the unset numeric fields with their defaults.
+func defaultBotChallenge(s botChallengeSettings) botChallengeSettings {
 	if s.Threshold == 0 {
 		s.Threshold = 60
 	}
@@ -36,17 +60,7 @@ func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error)
 	if s.Burst == 0 {
 		s.Burst = 50
 	}
-	if s.Threshold < 1 || s.Threshold > 100 || s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 || s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
-		return s, invalid("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate")
-	}
-	switch s.VerifiedCrawlerMode {
-	case "":
-		s.VerifiedCrawlerMode = "off"
-	case "off", "allow", "signal":
-	default:
-		return s, invalid("verified_crawler_mode must be off, allow or signal")
-	}
-	return s, nil
+	return s
 }
 
 // sensitivePathProbe reports whether the request path, in its normalized

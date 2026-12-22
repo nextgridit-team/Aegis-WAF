@@ -20,14 +20,14 @@ type stubResolver struct {
 	forward map[string][]string
 }
 
-func (s stubResolver) LookupAddr(ctx context.Context, addr string) ([]string, error) {
+func (s stubResolver) LookupAddr(_ context.Context, addr string) ([]string, error) {
 	if names, ok := s.reverse[addr]; ok {
 		return names, nil
 	}
 	return nil, &net.DNSError{Err: "not found", IsNotFound: true}
 }
 
-func (s stubResolver) LookupHost(ctx context.Context, host string) ([]string, error) {
+func (s stubResolver) LookupHost(_ context.Context, host string) ([]string, error) {
 	if addrs, ok := s.forward[host]; ok {
 		return addrs, nil
 	}
@@ -60,7 +60,7 @@ func TestCrawlerClaimMatchesKnownAgents(t *testing.T) {
 func TestCrawlerRangeVerification(t *testing.T) {
 	v := testVerifier(stubResolver{})
 	claim := crawlerClaim("Googlebot/2.1")
-	google, _ := netip.ParseAddr("66.249.66.1")
+	google := mustAddr240("66.249.66.1")
 	verdict := v.verify(context.Background(), google, claim)
 	if verdict.verified != "googlebot" || verdict.method != "range" {
 		t.Fatalf("published range not verified: %+v", verdict)
@@ -69,7 +69,7 @@ func TestCrawlerRangeVerification(t *testing.T) {
 	if verdict := v.verify(context.Background(), google, claim); verdict.verified != "googlebot" || verdict.method != "range" {
 		t.Fatalf("cached verdict lost: %+v", verdict)
 	}
-	outside, _ := netip.ParseAddr("203.0.113.9")
+	outside := mustAddr240("203.0.113.9")
 	verdict = v.verify(context.Background(), outside, claim)
 	if verdict.verified != "" {
 		t.Fatalf("an address outside the ranges verified: %+v", verdict)
@@ -77,10 +77,10 @@ func TestCrawlerRangeVerification(t *testing.T) {
 }
 
 func TestCrawlerForwardConfirmedDNS(t *testing.T) {
-	inside, _ := netip.ParseAddr("198.51.100.7")
+	inside := mustAddr240("198.51.100.7")
 	resolver := stubResolver{
-		reverse: map[string][]string{"198.51.100.7": []string{"crawl-7-198-51-100-7.googlebot.com."}},
-		forward: map[string][]string{"crawl-7-198-51-100-7.googlebot.com": []string{"198.51.100.7"}},
+		reverse: map[string][]string{"198.51.100.7": {"crawl-7-198-51-100-7.googlebot.com."}},
+		forward: map[string][]string{"crawl-7-198-51-100-7.googlebot.com": {"198.51.100.7"}},
 	}
 	v := testVerifier(resolver)
 	claim := crawlerClaim("Googlebot/2.1")
@@ -89,17 +89,17 @@ func TestCrawlerForwardConfirmedDNS(t *testing.T) {
 		t.Fatalf("forward-confirmed DNS not verified: %+v", verdict)
 	}
 	// A name that resolves elsewhere is not confirmed.
-	unconfirmed, _ := netip.ParseAddr("198.51.100.8")
+	unconfirmed := mustAddr240("198.51.100.8")
 	resolver2 := stubResolver{
-		reverse: map[string][]string{"198.51.100.8": []string{"crawl-8.googlebot.com."}},
-		forward: map[string][]string{"crawl-8.googlebot.com": []string{"192.0.2.99"}},
+		reverse: map[string][]string{"198.51.100.8": {"crawl-8.googlebot.com."}},
+		forward: map[string][]string{"crawl-8.googlebot.com": {"192.0.2.99"}},
 	}
 	v2 := testVerifier(resolver2)
 	if verdict := v2.verify(context.Background(), unconfirmed, claim); verdict.verified != "" {
 		t.Fatalf("an unconfirmed forward name verified: %+v", verdict)
 	}
 	// A failed lookup is never verified.
-	missing, _ := netip.ParseAddr("198.51.100.9")
+	missing := mustAddr240("198.51.100.9")
 	v3 := testVerifier(stubResolver{})
 	if verdict := v3.verify(context.Background(), missing, claim); verdict.verified != "" {
 		t.Fatalf("a failed lookup verified: %+v", verdict)
@@ -109,8 +109,8 @@ func TestCrawlerForwardConfirmedDNS(t *testing.T) {
 func TestCrawlerLookupRateLimit(t *testing.T) {
 	v := testVerifier(stubResolver{})
 	claim := crawlerClaim("Googlebot/2.1")
-	one, _ := netip.ParseAddr("198.51.100.10")
-	two, _ := netip.ParseAddr("198.51.100.11")
+	one := mustAddr240("198.51.100.10")
+	two := mustAddr240("198.51.100.11")
 	v.verify(context.Background(), one, claim)
 	before := v.lookupBudget()
 	v.verify(context.Background(), two, claim)
@@ -188,4 +188,13 @@ func TestSpoofedCrawlerSignalAndPassThrough(t *testing.T) {
 	if response2.Code != http.StatusOK && response2.Code != http.StatusBadGateway {
 		t.Fatalf("verified crawler not passed through: %d", response2.Code)
 	}
+}
+
+// mustAddr240 parses a test address or fails the test.
+func mustAddr240(raw string) netip.Addr {
+	addr, e := netip.ParseAddr(raw)
+	if e != nil {
+		panic(e)
+	}
+	return addr
 }

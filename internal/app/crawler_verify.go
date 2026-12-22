@@ -106,9 +106,8 @@ type crawlerResolver interface {
 // crawlerVerifier answers verified-crawler lookups: published ranges first,
 // then forward-confirmed reverse DNS, cached, rate-limited and time-boxed.
 type crawlerVerifier struct {
-	mu      sync.Mutex
-	cache   map[netip.Addr]crawlerVerification
-	entries int
+	mu    sync.Mutex
+	cache map[netip.Addr]crawlerVerification
 	// nextLookup bounds the DNS lookup rate.
 	nextLookup time.Time
 	resolver   crawlerResolver
@@ -198,29 +197,37 @@ func (v *crawlerVerifier) verify(ctx context.Context, ip netip.Addr, claim *know
 	v.mu.Unlock()
 	lookupCtx, cancel := context.WithTimeout(ctx, crawlerLookupTimeout)
 	defer cancel()
-	names, e := v.resolver.LookupAddr(lookupCtx, ip.String())
-	if e == nil {
-		for _, name := range names {
-			name = strings.TrimSuffix(strings.ToLower(name), ".")
-			if !strings.HasSuffix(name, claim.rdns) {
-				continue
-			}
-			// Forward-confirm: the name must resolve back to the address.
-			addrs, e := v.resolver.LookupHost(lookupCtx, name)
-			if e != nil {
-				continue
-			}
-			for _, raw := range addrs {
-				if confirmed, e := netip.ParseAddr(raw); e == nil && confirmed == ip {
-					verdict.verified, verdict.method = claim.agent, "rdns"
-					v.store(ip, verdict)
-					return verdict
-				}
-			}
-		}
+	if v.confirmReverseDNS(lookupCtx, ip, claim) {
+		verdict.verified, verdict.method = claim.agent, "rdns"
 	}
 	v.store(ip, verdict)
 	return verdict
+}
+
+// confirmReverseDNS resolves the address, requires a vendor-suffix name and
+// forward-confirms it back to the address. A failure anywhere is a
+// refutation, never a verification.
+func (v *crawlerVerifier) confirmReverseDNS(ctx context.Context, ip netip.Addr, claim *knownCrawler) bool {
+	names, e := v.resolver.LookupAddr(ctx, ip.String())
+	if e != nil {
+		return false
+	}
+	for _, name := range names {
+		name = strings.TrimSuffix(strings.ToLower(name), ".")
+		if !strings.HasSuffix(name, claim.rdns) {
+			continue
+		}
+		addrs, e := v.resolver.LookupHost(ctx, name)
+		if e != nil {
+			continue
+		}
+		for _, raw := range addrs {
+			if confirmed, e := netip.ParseAddr(raw); e == nil && confirmed == ip {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // lookupBudgetGate is the rate limiter's state for tests.
