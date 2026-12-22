@@ -88,6 +88,7 @@ var nonPackClasses = map[string]bool{
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
+	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
 }
 
 // testCaseString reads an optional string field from a recorded held-out
