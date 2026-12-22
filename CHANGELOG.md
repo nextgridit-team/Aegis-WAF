@@ -27,6 +27,12 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Links with type=file and tags with class="column" are no longer refused (#338)
+
+- **Pasted links and editor markup pass by default.** CRS 932235 also looks for Unix command names after `=`, so campaign links with `utm_source=post`, list links with `type=file` and tags with `class="column"` or `alt="mail"` were refused. Prose confirmation now sets aside plain parameter values in `http` and `https` links and plain attribute values in the tags that markup confirmation allows, and runs the rule's own pattern again on the rest.
+- **Commands still block.** Separators, paths and substitutions inside a link or tag, text around them, other tags, and options that take a program (`--exec=bash`) count as before.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Lines that begin with Find, Look or Install are no longer refused (#334)
 
 - **Ordinary messages pass by default.** CRS 932235 looks for some 500 Unix command names after a line break and ignores case, so a message was refused when one of its lines began with "Look at the numbers" or "Install the shelf". It also read the word "time" in a sentence as a command. Prose confirmation now sets such words aside and runs the rule's own pattern again; the weight is left out only when nothing else matches.
