@@ -198,9 +198,22 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
             response.read()
             return response.status, response.getheader("X-Request-ID")
 
+    class SNIHTTPSConnection(http.client.HTTPSConnection):
+        """Connect to the published localhost port but present the site's
+        hostname as TLS SNI: the app requires SNI to match the Host header
+        (421 otherwise), and the published port is not the hostname."""
+
+        def __init__(self, address, port, sni, context):
+            super().__init__(address, port, context=context)
+            self._sni = sni
+
+        def connect(self):
+            sock = self._create_connection((self.host, self.port), timeout=self.timeout)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self._sni)
+
     def https_request(context, method, path, body=None, headers=None, timeout=60):
-        connection = http.client.HTTPSConnection("127.0.0.1", port("app", 8443), timeout=timeout,
-                                                  context=context)
+        host = (headers or {}).get("Host", SITE_HOST)
+        connection = SNIHTTPSConnection("127.0.0.1", port("app", 8443), host, context)
         with contextlib.closing(connection):
             connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
@@ -229,8 +242,14 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                "--header", f"Host: {SITE_HOST}"]
         if body is not None:
             cmd += ["--post-data", body]
-        result = run(*cmd, f"http://app:8080{path}", check=False)
-        assert result.returncode == 0, f"container request failed: {path}"
+        cmd.append(f"http://app:8080{path}")
+        result = run(*cmd, check=False)
+        if result.returncode:
+            # One retry: a cold first exec can race the network's DNS.
+            time.sleep(1)
+            result = run(*cmd, check=False)
+        assert result.returncode == 0, (f"container request failed: {path} "
+                                         f"(exit {result.returncode}: {(result.stderr or '')[-200:]})")
 
     try:
         dc("config", "--quiet")
@@ -339,23 +358,28 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
         print(f"PASS: control — {len(control_decisions)} benign cases replayed, "
               f"{control_blocked} blocked (pre-existing), zero risk records", flush=True)
 
-        # Discover the below-threshold probe corpus: borderline candidates
-        # that pass while managed rules match.
+        # The below-threshold probe corpus: the control run's own borderline
+        # cases — corpus entries that passed while managed rules matched
+        # (the design's "payloads the before-run lists as unblocked"). Only
+        # simple bodies are interleaved (the scanner paths carry the volume).
         borderline = []
-        for probe in BORDERLINE_CANDIDATES:
-            headers = {"Host": SITE_HOST, "User-Agent": "Aegis-risk-probe/1.0"}
-            body = probe["body"].encode() if probe["body"] is not None else None
-            if body is not None:
-                headers["Content-Type"] = "application/x-www-form-urlencoded"
-            status, request_id = public_request(probe["method"], probe["path"], body=body, headers=headers)
-            events = {e["request_id"]: e for e in docker_log_events("app") if "request_id" in e}
-            event = events.get(request_id, {})
-            rules = base_rule_ids(event.get("rule_triggered") or [])
-            if status == 200 and rules:
-                borderline.append({"method": probe["method"], "path": probe["path"],
-                                   "body": probe["body"], "rule_ids": rules})
-        print(f"PASS: below-threshold probe corpus — {len(borderline)} of "
-              f"{len(BORDERLINE_CANDIDATES)} candidates pass with rule hits", flush=True)
+        for entry in corpus["requests"]:
+            if entry["category"] in API_PROFILE_CATEGORIES or entry["method"] not in ("GET", "POST"):
+                continue
+            decision = control_decisions.get(entry["id"])
+            if not decision or decision["blocked"] or not decision["rule_ids"]:
+                continue
+            body = corpus_request_body(entry)
+            if body is not None and (len(body) > 4096 or b"\x00" in body):
+                continue
+            borderline.append({"id": entry["id"], "method": entry["method"],
+                               "path": entry["path"],
+                               "body": body.decode("utf-8", "replace") if body is not None else None,
+                               "rule_ids": decision["rule_ids"]})
+            if len(borderline) >= 8:
+                break
+        print(f"PASS: below-threshold probe corpus — {len(borderline)} corpus cases "
+              f"pass with rule hits", flush=True)
         report["below_threshold_probes"] = borderline
 
         # ---- Scenario 1: the multi-request scanner (tier assignment) ----
