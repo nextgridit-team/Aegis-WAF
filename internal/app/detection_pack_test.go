@@ -100,6 +100,7 @@ var nonPackClasses = map[string]bool{
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
 	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
+	"windows-lines":    true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 	"html-documents":   true, // #311 markup confirmation: complete documents and comments, not pack rules
