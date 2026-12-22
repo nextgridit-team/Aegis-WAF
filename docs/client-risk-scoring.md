@@ -236,6 +236,17 @@ Tier thresholds apply to the decayed score of the record §1.1 evaluates:
   (network access still wins) and after per-request rules/managed signatures
   (clear attacks still block per-request, unchanged — the score is an
   additional layer, never a replacement).
+- That ordering scopes what enforce mode scores: the tier evaluation runs
+  only for a request that would otherwise reach the upstream, so a request
+  the per-request rules blocked contributes no managed-rule hits to the
+  record — the per-request rules already answered that traffic. An
+  observe-mode preview therefore reads slightly higher than what enforce
+  accumulates for rule-blocked traffic; the two modes measure different
+  things for it. The challenge-failure signal carries across modes: it is
+  attributed once per challenge id on the response path (a reissue of a
+  challenge that expired unused or exhausted its attempts, or the exhausting
+  verify itself), so a bot that ignores challenges escalates at the same
+  rate in both modes.
 - The atomic update adds this request's contributions **before** comparing
   thresholds: a request that itself crosses a boundary is acted on, not the
   next one. Tier comparisons allow a small tolerance (1e-3 points) for the

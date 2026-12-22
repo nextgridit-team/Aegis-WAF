@@ -357,15 +357,19 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		// row (risk_elevated at the log tier, plus availability and capacity
 		// degradation) before the event is built. In enforce mode the
 		// request-time contributions were already applied by the tier
-		// evaluation, so the deferred update carries only the response-time
-		// upstream-4xx contribution.
+		// evaluation, so the deferred update carries the response-time
+		// contributions only: the upstream 4xx and the bot-challenge failure
+		// (the same evidence the observe path reads — the challenge's outcome
+		// is known only once the response is written, and the weight-8
+		// failure is what escalates a challenge-ignoring bot to the block
+		// tier; riskMarkChallengeFailure attributes it once per challenge id).
 		if policy != nil && policy.ClientRisk != nil {
 			switch policy.ClientRisk.Mode {
 			case "observe":
 				contrib := clientRiskEvidence{path: path, signals: signals, managedRuleHits: len(managedResult.RuleIDs), challengeFailed: botDecision.ChallengeFailed, status: rec.status, responseSource: rec.responseSource}
 				signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: contrib.counts()})...)
 			case "enforce":
-				signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: clientRiskResponseCounts(rec.status, rec.responseSource)})...)
+				signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: clientRiskResponseCounts(rec.status, rec.responseSource, botDecision)})...)
 			}
 		}
 		if len(managedResult.RuleIDs) > 0 {

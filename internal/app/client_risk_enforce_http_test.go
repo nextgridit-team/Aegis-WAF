@@ -204,10 +204,12 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 		t.Fatal("the challenge must set its pending cookie (the standard bot flow)")
 	}
 	// The challenge tier never blocks outright: sustained scanning stays at
-	// the interstitial — but each unsolved reissue carries the pending
-	// cookie's challenge failure (weight 8), so the block tier arrives
-	// faster than weight-1 probes alone. Every answer before it is the
-	// challenge (403), never a plain block.
+	// the interstitial until the record itself crosses the block tier. This
+	// loop's client carries no pending cookie, so it pins the weight-1
+	// escalation alone; the failed-challenge reissue's weight-8 contribution
+	// is pinned separately by TestClientRiskEnforceChallengeFailureBlocks.
+	// Every answer before the block is the challenge (403), never a plain
+	// block.
 	blocked := false
 	for i := 0; i < 20 && !blocked; i++ {
 		status, _ = get("/.env")
@@ -217,7 +219,7 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 		case 429:
 			blocked = true
 		default:
-			t.Fatalf("probe %d: the challenge tier must keep serving the challenge, got %d", 26+i, status)
+			t.Fatalf("probe %d: the challenge tier must keep serving the challenge, got %d", 4+i, status)
 		}
 	}
 	if !blocked {
