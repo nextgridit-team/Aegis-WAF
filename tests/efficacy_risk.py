@@ -497,7 +497,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
         run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(cert_dir / "key.pem"),
             "-out", str(cert_dir / "chain.pem"), "-days", "2", "-nodes",
             "-subj", "/CN=" + SITE_HOST,
-            "-addext", f"subjectAltName=DNS:{SITE_HOST},DNS:{API_SITE_HOST}")
+            "-addext", f"subjectAltName=DNS:{SITE_HOST},DNS:{API_SITE_HOST}",
+            "-addext", "basicConstraints=critical,CA:FALSE")
         cert_id = api("/api/certificates", "POST", {
             "name": "Risk harness", "chain_pem": (cert_dir / "chain.pem").read_text(),
             "private_key_pem": (cert_dir / "key.pem").read_text()}, 201)["id"]
