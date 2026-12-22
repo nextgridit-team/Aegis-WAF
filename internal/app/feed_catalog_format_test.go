@@ -95,7 +95,7 @@ func TestCatalogueFormatValidation(t *testing.T) {
 	m, _ = communityFixture(t)
 	entry := m.Rules[0]
 	raw = files[entry.Path]
-	if _, e := parseCatalogueRule(append(raw, ' '), entry); e == nil {
+	if _, e := parseCatalogueRule(t.Context(), append(raw, ' '), entry); e == nil {
 		t.Fatal("accepted corrupted checksum")
 	}
 	var file feedRuleFile
@@ -104,7 +104,7 @@ func TestCatalogueFormatValidation(t *testing.T) {
 	raw, _ = json.Marshal(file)
 	digest := sha256.Sum256(raw)
 	entry.SHA256 = hex.EncodeToString(digest[:])
-	if _, e := parseCatalogueRule(raw, entry); e == nil {
+	if _, e := parseCatalogueRule(t.Context(), raw, entry); e == nil {
 		t.Fatal("accepted failing regression vector")
 	}
 }
@@ -186,7 +186,11 @@ func TestReleaseSchemasKeepArtifactKindsDisjoint(t *testing.T) {
 			},
 		}
 		if detections != nil {
-			manifest["package"].(map[string]any)["detections"] = detections
+			pkg, ok := manifest["package"].(map[string]any)
+			if !ok {
+				t.Fatal("descriptor lost its package")
+			}
+			pkg["detections"] = detections
 		}
 		raw, e := json.Marshal(manifest)
 		if e != nil {

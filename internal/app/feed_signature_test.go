@@ -106,16 +106,26 @@ func useTestReleaseTrust(t *testing.T, authority testReleaseAuthority) {
 	t.Cleanup(func() { releaseSignerTrust = previous })
 }
 
+// testDescriptorSpec is the shape of a release descriptor testDescriptor
+// renders; see testDescriptor.
+type testDescriptorSpec struct {
+	digest     string
+	count      int
+	detections int
+	size       int64
+	signature  *releaseSignature
+}
+
 // testDescriptor renders a release descriptor with an optional signature,
 // schema 4 (with a detection pack) when detections > 0, keeping the shape
-// explicit in one place.
-func testDescriptor(t *testing.T, packagePath, digest string, count, detections int, size int64, signature *releaseSignature) []byte {
+// explicit in one place. The package path is the shipped community archive.
+func testDescriptor(t *testing.T, spec testDescriptorSpec) []byte {
 	t.Helper()
 	schema := 3
-	pkg := map[string]any{"path": packagePath, "sha256": digest, "rule_count": count, "size_bytes": size}
-	if detections > 0 {
+	pkg := map[string]any{"path": "community-rules.zip", "sha256": spec.digest, "rule_count": spec.count, "size_bytes": spec.size}
+	if spec.detections > 0 {
 		schema = 4
-		pkg["detections"] = map[string]any{"file_count": detections}
+		pkg["detections"] = map[string]any{"file_count": spec.detections}
 	}
 	document := map[string]any{
 		"schema_version": schema,
@@ -123,8 +133,8 @@ func testDescriptor(t *testing.T, packagePath, digest string, count, detections 
 		"revision":       9,
 		"package":        pkg,
 	}
-	if signature != nil {
-		document["signature"] = signature
+	if spec.signature != nil {
+		document["signature"] = spec.signature
 	}
 	raw, e := json.Marshal(document)
 	if e != nil {
@@ -185,7 +195,7 @@ func catalogueTestApp(t *testing.T, descriptor, archive []byte) *App {
 
 func TestOfficialCatalogueRejectsUnsignedRelease(t *testing.T) {
 	archive, ruleCount, detections, _ := signedPackageFixture(t, newTestReleaseAuthority(t), testOfficialSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, detections, int64(len(archive)), nil)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive))})
 	_, _, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e == nil {
 		t.Fatal("official catalogue accepted an unsigned release")
@@ -199,7 +209,7 @@ func TestOfficialCatalogueVerifiesSignedRelease(t *testing.T) {
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
 	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, detections, int64(len(archive)), signature)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive)), signature: signature})
 	manifest, items, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e != nil {
 		t.Fatal("signed official catalogue rejected", e)
@@ -215,7 +225,7 @@ func TestOfficialCatalogueRejectsTamperedPackage(t *testing.T) {
 	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
 	tampered := append([]byte{}, archive...)
 	tampered[len(tampered)/2] ^= 1
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, tampered), ruleCount, detections, int64(len(tampered)), signature)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, tampered), count: ruleCount, detections: detections, size: int64(len(tampered)), signature: signature})
 	_, _, _, _, _, e := catalogueTestApp(t, descriptor, tampered).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e == nil || !strings.Contains(e.Error(), "signature") {
 		t.Fatal("tampered official package accepted", e)
@@ -226,7 +236,7 @@ func TestOfficialCatalogueRejectsForeignSigner(t *testing.T) {
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
 	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testForeignSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, detections, int64(len(archive)), signature)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive)), signature: signature})
 	_, _, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e == nil || !strings.Contains(e.Error(), "release workflow") {
 		t.Fatal("foreign signer accepted as the official release workflow", e)
@@ -237,7 +247,7 @@ func TestCustomCatalogueAcceptsForeignSignedRelease(t *testing.T) {
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
 	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testForeignSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, detections, int64(len(archive)), signature)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive)), signature: signature})
 	_, items, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), "https://example.com/release.json", "")
 	if e != nil {
 		t.Fatal("custom catalogue rejected a coherently signed foreign release", e)
@@ -249,7 +259,7 @@ func TestCustomCatalogueAcceptsForeignSignedRelease(t *testing.T) {
 
 func TestCustomCatalogueAcceptsUnsignedRelease(t *testing.T) {
 	archive, ruleCount, detections, _ := signedPackageFixture(t, newTestReleaseAuthority(t), testOfficialSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, detections, int64(len(archive)), nil)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive))})
 	_, items, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), "https://example.com/release.json", "")
 	if e != nil {
 		t.Fatal("unsigned custom catalogue rejected", e)

@@ -414,41 +414,46 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	return compileManagedSignaturesWithPack(set, options, detectionPack{})
 }
 
-// compileManagedSignaturesWithPack merges the feed's SecLang detection pack
-// (issue #149) into the curated set when the policy enables detection_pack.
-// Pack rules are included before the CRS request rules so their anomaly-score
-// contributions land before the blocking evaluation; they carry no disruptive
-// actions, so mode and threshold keep deciding.
-func compileManagedSignaturesWithPack(set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, error) {
-	options, e := normalizeManagedSignatures(options)
-	if e != nil {
-		return nil, e
-	}
-	options = effectiveManagedOptions(options, options.Mode)
+// packEnabled reports whether the detection pack participates in this
+// compile: the option must be on and the feed must have shipped files.
+func packEnabled(options managedSignatureOptions, pack detectionPack) bool {
+	return options.DetectionPack && len(pack.Files) > 0
+}
+
+// knownSignatureIDs collects the rule IDs of the curated set, plus the
+// pack's when it participates, so exclusions can name pack rules too.
+func knownSignatureIDs(set signatureSet, options managedSignatureOptions, pack detectionPack) map[int]bool {
 	known := signatureIDs(set.Files)
-	if options.DetectionPack && len(pack.Files) > 0 {
+	if packEnabled(options, pack) {
 		// Scoped exclusions may name pack rules; they are compiled from the
 		// same files this policy will load.
 		for id := range signatureIDs(pack.Files) {
 			known[id] = true
 		}
 	}
+	return known
+}
+
+// validateManagedExclusions rejects unknown rule IDs in both plain and
+// scoped exclusions.
+func validateManagedExclusions(options managedSignatureOptions, known map[int]bool) error {
 	for _, id := range options.Exclusions {
 		if !known[id] {
-			return nil, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+			return invalid(fmt.Sprintf("rule %d is not in this signature set", id))
 		}
 	}
 	for _, exception := range options.ScopedExclusions {
 		for _, id := range exception.RuleIDs {
 			if !known[id] {
-				return nil, invalid("scoped exception rule is not in this set")
+				return invalid("scoped exception rule is not in this set")
 			}
 		}
 	}
-	// Selected application presets expand to additional scoped exclusions
-	// here, after operator entries were checked, so preset rules missing
-	// from a curated set are skipped instead of failing the policy.
-	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
+	return nil
+}
+
+// managedSettings renders the engine bootstrap directives for one option set.
+func managedSettings(options managedSignatureOptions) string {
 	engineMode := "DetectionOnly"
 	if options.Mode == "block" {
 		engineMode = "On"
@@ -459,7 +464,7 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	}
 	// Connector bounds are authoritative. One extra engine byte avoids treating
 	// an exactly-at-limit body as oversize (Coraza rejects on >=).
-	settings := fmt.Sprintf(`SecRuleEngine %s
+	return fmt.Sprintf(`SecRuleEngine %s
 SecAuditEngine Off
 SecDebugLogLevel 0
 SecResponseBodyAccess %s
@@ -475,28 +480,46 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
 `, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
-	files := set.Files
-	if options.DetectionPack && len(pack.Files) > 0 {
-		merged := make(signatureFS, len(set.Files)+len(pack.Files))
-		for name, content := range set.Files {
-			merged[name] = content
-		}
-		for name, content := range pack.Files {
-			if _, clash := merged[name]; clash {
-				return nil, invalid("detection pack file collides with a signature set file")
-			}
-			merged[name] = content
-		}
-		files = merged
+}
+
+// mergePackFiles merges the pack's files over the curated set, rejecting
+// name collisions.
+func mergePackFiles(setFiles, packFiles signatureFS) (signatureFS, error) {
+	merged := make(signatureFS, len(setFiles)+len(packFiles))
+	for name, content := range setFiles {
+		merged[name] = content
 	}
-	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
-	if options.DetectionPack && len(pack.Files) > 0 {
-		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
+	for name, content := range packFiles {
+		if _, clash := merged[name]; clash {
+			return nil, invalid("detection pack file collides with a signature set file")
+		}
+		merged[name] = content
 	}
-	decodeConfiguration := configuration
-	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
-	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
-	configuration = requestConfiguration
+	return merged, nil
+}
+
+// exclusionRemovalDirective renders the SecRuleRemoveById directive for the
+// given exclusions, or an empty string.
+func exclusionRemovalDirective(exclusions []int) string {
+	if len(exclusions) == 0 {
+		return ""
+	}
+	ids := []string{}
+	for _, id := range exclusions {
+		ids = append(ids, strconv.Itoa(id))
+	}
+	return "SecRuleRemoveById " + strings.Join(ids, " ")
+}
+
+// observeResponseDirective downgrades the response phase to detection-only.
+func observeResponseDirective() string {
+	return `SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`
+}
+
+// buildRequestConfiguration layers the mode-dependent request-phase
+// directives onto the shared configuration and reports whether the Aegis
+// prose threshold applies.
+func buildRequestConfiguration(configuration coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (coraza.WAFConfig, bool) {
 	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on") && known[proseBlockingRule]
 	if aegisThreshold {
 		// CRS still computes and logs the anomaly score; the threshold is
@@ -504,20 +527,21 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 		configuration = configuration.WithDirectives(fmt.Sprintf(`SecRuleUpdateActionById %d "pass"`, proseBlockingRule))
 	}
 	if options.ResponseMode == "observe" {
-		configuration = configuration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
+		configuration = configuration.WithDirectives(observeResponseDirective())
 	}
 	if options.ResponseMode != "off" {
 		configuration = configuration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
 	}
-	if len(options.Exclusions) > 0 {
-		ids := []string{}
-		for _, id := range options.Exclusions {
-			ids = append(ids, strconv.Itoa(id))
-		}
-		configuration = configuration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
+	if removal := exclusionRemovalDirective(options.Exclusions); removal != "" {
+		configuration = configuration.WithDirectives(removal)
 	}
-	reportable := map[int]bool{}
-	configuration = experimental.WAFConfigWithRuleObserver(configuration, func(rule types.RuleMetadata) {
+	return configuration, aegisThreshold
+}
+
+// reportableRuleObserver collects the rule IDs that surface as reportable
+// signature matches.
+func reportableRuleObserver(reportable map[int]bool) func(rule types.RuleMetadata) {
+	return func(rule types.RuleMetadata) {
 		// Engine setup rules (2000xx) carry a msg directive and explain body
 		// and argument denials that are not signature matches (issue #117).
 		// Detection pack rules (6000xx) are feed-shipped SecLang detections.
@@ -525,48 +549,98 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 		if (rule.ID() >= 910000 && rule.ID() < 959000 || detectionPackBand(rule.ID()) || engine) && signatureMessage.MatchString(rule.Raw()) {
 			reportable[rule.ID()] = true
 		}
-	})
+	}
+}
+
+// compileDecodingWAFs builds the decode and GraphQL-literal engines when
+// either is enabled; nil WAFs mean the features are off. It also reports
+// whether GraphQL confirmation applies.
+func compileDecodingWAFs(decodeConfiguration coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, graphqlConfirm bool, e error) {
+	graphqlConfirm = options.GraphQLConfirmation == "on" && known[proseBlockingRule]
+	if options.DecodeInspection != "on" && !graphqlConfirm {
+		return nil, nil, false, nil
+	}
+	removed := exclusionRemovalDirective(options.Exclusions)
+	literalWAF, e = compileDecodeWAF(decodeConfiguration, removed)
+	if e != nil {
+		return nil, nil, false, invalid("decode inspection configuration could not compile")
+	}
+	if options.DecodeInspection == "on" {
+		decodeWAF = literalWAF
+	}
+	return decodeWAF, literalWAF, graphqlConfirm, nil
+}
+
+// compileStreamWAF builds the response-phase engine; a nil WAF means the
+// response phase is off.
+func compileStreamWAF(streamConfiguration coraza.WAFConfig, options managedSignatureOptions) (coraza.WAF, error) {
+	if options.ResponseMode == "off" {
+		return nil, nil
+	}
+	if options.ResponseMode == "observe" {
+		streamConfiguration = streamConfiguration.WithDirectives(observeResponseDirective())
+	}
+	streamConfiguration = streamConfiguration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
+	if removal := exclusionRemovalDirective(options.Exclusions); removal != "" {
+		streamConfiguration = streamConfiguration.WithDirectives(removal)
+	}
+	streamWAF, e := coraza.NewWAF(streamConfiguration)
+	if e != nil {
+		return nil, invalid("streaming signature configuration could not compile")
+	}
+	return streamWAF, nil
+}
+
+// compileManagedSignaturesWithPack merges the feed's SecLang detection pack
+// (issue #149) into the curated set when the policy enables detection_pack.
+// Pack rules are included before the CRS request rules so their anomaly-score
+// contributions land before the blocking evaluation; they carry no disruptive
+// actions, so mode and threshold keep deciding.
+func compileManagedSignaturesWithPack(set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, error) {
+	options, e := normalizeManagedSignatures(options)
+	if e != nil {
+		return nil, e
+	}
+	options = effectiveManagedOptions(options, options.Mode)
+	known := knownSignatureIDs(set, options, pack)
+	if e := validateManagedExclusions(options, known); e != nil {
+		return nil, e
+	}
+	// Selected application presets expand to additional scoped exclusions
+	// here, after operator entries were checked, so preset rules missing
+	// from a curated set are skipped instead of failing the policy.
+	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
+	files := set.Files
+	if packEnabled(options, pack) {
+		merged, e := mergePackFiles(set.Files, pack.Files)
+		if e != nil {
+			return nil, e
+		}
+		files = merged
+	}
+	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
+	if packEnabled(options, pack) {
+		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
+	}
+	decodeConfiguration := configuration
+	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
+	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
+	configuration = requestConfiguration
+	configuration, aegisThreshold := buildRequestConfiguration(configuration, options, known)
+	reportable := map[int]bool{}
+	configuration = experimental.WAFConfigWithRuleObserver(configuration, reportableRuleObserver(reportable))
 	waf, e := coraza.NewWAF(configuration)
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
 	// The decode engine also inspects GraphQL string literals.
-	var decodeWAF, literalWAF coraza.WAF
-	graphqlConfirm := options.GraphQLConfirmation == "on" && aegisThreshold
-	if options.DecodeInspection == "on" || graphqlConfirm {
-		removed := ""
-		if len(options.Exclusions) > 0 {
-			ids := []string{}
-			for _, id := range options.Exclusions {
-				ids = append(ids, strconv.Itoa(id))
-			}
-			removed = "SecRuleRemoveById " + strings.Join(ids, " ")
-		}
-		literalWAF, e = compileDecodeWAF(decodeConfiguration, removed)
-		if e != nil {
-			return nil, invalid("decode inspection configuration could not compile")
-		}
-		if options.DecodeInspection == "on" {
-			decodeWAF = literalWAF
-		}
+	decodeWAF, literalWAF, graphqlConfirm, e := compileDecodingWAFs(decodeConfiguration, options, known)
+	if e != nil {
+		return nil, e
 	}
-	var streamWAF coraza.WAF
-	if options.ResponseMode != "off" {
-		if options.ResponseMode == "observe" {
-			streamConfiguration = streamConfiguration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
-		}
-		streamConfiguration = streamConfiguration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
-		if len(options.Exclusions) > 0 {
-			ids := []string{}
-			for _, id := range options.Exclusions {
-				ids = append(ids, strconv.Itoa(id))
-			}
-			streamConfiguration = streamConfiguration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
-		}
-		streamWAF, e = coraza.NewWAF(streamConfiguration)
-		if e != nil {
-			return nil, invalid("streaming signature configuration could not compile")
-		}
+	streamWAF, e := compileStreamWAF(streamConfiguration, options)
+	if e != nil {
+		return nil, e
 	}
 	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
 }

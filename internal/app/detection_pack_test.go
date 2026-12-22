@@ -21,7 +21,10 @@ func bundledDetectionPack(t *testing.T) (detectionPack, int) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	base, _ := url.Parse(communityFeedURL)
+	base, e := url.Parse(communityFeedURL)
+	if e != nil {
+		t.Fatal(e)
+	}
 	manifest, e := parseRuleManifest(raw, base)
 	if e != nil {
 		t.Fatal(e)
@@ -44,7 +47,11 @@ func bundledDetectionPack(t *testing.T) (detectionPack, int) {
 	for _, file := range detections {
 		pack.Files[detectionPackMount+"1-"+file.Name] = file.Content
 	}
-	pack.Digest = detectionPackDigest(detections)
+	digest, e := detectionPackDigest(detections)
+	if e != nil {
+		t.Fatal(e)
+	}
+	pack.Digest = digest
 	return pack, len(detections)
 }
 
@@ -78,6 +85,15 @@ var nonPackClasses = map[string]bool{
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
+}
+
+// testCaseString reads an optional string field from a recorded held-out
+// case; a missing or mistyped field reads as the zero value.
+func testCaseString(testCase map[string]any, key string) string {
+	if v, ok := testCase[key].(string); ok {
+		return v
+	}
+	return ""
 }
 
 func heldOutCases(t *testing.T) map[string][]map[string]any {
@@ -125,11 +141,11 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 	var attacks, benign int
 	for class, cases := range heldOutCases(t) {
 		for _, testCase := range cases {
-			method, _ := testCase["method"].(string)
+			method := testCaseString(testCase, "method")
 			if method == "" {
 				method = "GET"
 			}
-			path, _ := testCase["path"].(string)
+			path := testCaseString(testCase, "path")
 			if path == "" {
 				path = "/"
 			}
@@ -139,7 +155,7 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 			} else {
 				body = strings.NewReader("")
 			}
-			r := httptest.NewRequest(method, "http://heldout.test"+path, body)
+			r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, body)
 			r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 			r.Header.Set("Accept", "text/html")
 			if headers, ok := testCase["headers"].(map[string]any); ok {
@@ -156,8 +172,8 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 					packIDs = append(packIDs, id)
 				}
 			}
-			expect, _ := testCase["expect"].(string)
-			id, _ := testCase["id"].(string)
+			expect := testCaseString(testCase, "expect")
+			id := testCaseString(testCase, "id")
 			if expect == "block" {
 				attacks++
 				if len(packIDs) == 0 {
@@ -169,7 +185,9 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, packIDs)
 				}
 			}
-			r.Body.Close()
+			if e := r.Body.Close(); e != nil {
+				t.Fatal(e)
+			}
 		}
 	}
 	if attacks < 30 || benign < 20 {
@@ -181,7 +199,7 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 // baseline measurement shows CRS alone lets it through, so any block on it
 // comes from the pack's anomaly-score contribution.
 func mailAttack() *http.Request {
-	r := httptest.NewRequest("POST", "http://heldout.test/contact",
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://heldout.test/contact",
 		strings.NewReader("subject=Hello%0d%0aRCPT+TO%3Aattacker%40evil.com"))
 	r.Header.Set("User-Agent", "browser")
 	r.Header.Set("Accept", "text/html")

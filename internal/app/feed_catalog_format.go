@@ -142,7 +142,9 @@ func parseRuleManifest(raw []byte, base *url.URL) (ruleManifest, error) {
 	}
 	return m, nil
 }
-func parseCatalogueRule(raw []byte, entry manifestEntry) (feedRuleFile, error) {
+
+// decodeRuleFile verifies a rule file's size and checksum and decodes it.
+func decodeRuleFile(raw []byte, entry manifestEntry) (feedRuleFile, error) {
 	var f feedRuleFile
 	if len(raw) > 64<<10 {
 		return f, invalid("rule file exceeds 64 KiB")
@@ -154,29 +156,131 @@ func parseCatalogueRule(raw []byte, entry manifestEntry) (feedRuleFile, error) {
 	if e := strictFeedJSON(raw, &f); e != nil {
 		return f, e
 	}
-	if f.SchemaVersion != 1 || f.ID != entry.ID || f.Revision < 1 || f.Revision > 1000000 || strings.TrimSpace(f.Pack) == "" || len(f.Pack) > 120 || len(f.Technology) == 0 || len(f.Technology) > 8 || len(f.CVEs) > 16 || len(f.References) == 0 || len(f.References) > 8 {
-		return f, invalid("rule requires matching ID, revision, pack, technology and references")
+	return f, nil
+}
+
+// validateRuleIdentity rejects rules whose envelope does not match the
+// manifest entry.
+func validateRuleIdentity(f feedRuleFile, entry manifestEntry) error {
+	if f.SchemaVersion != 1 || f.ID != entry.ID || f.Revision < 1 || f.Revision > 1000000 {
+		return invalid("rule requires matching ID, revision, pack, technology and references")
 	}
+	return nil
+}
+
+// validateRuleMetadata rejects missing or oversized rule metadata fields.
+func validateRuleMetadata(f feedRuleFile) error {
+	if strings.TrimSpace(f.Pack) == "" || len(f.Pack) > 120 || len(f.Technology) == 0 || len(f.Technology) > 8 || len(f.CVEs) > 16 || len(f.References) == 0 || len(f.References) > 8 {
+		return invalid("rule requires matching ID, revision, pack, technology and references")
+	}
+	return nil
+}
+
+// validateRuleFields rejects missing or oversized applicability fields and
+// technology labels.
+func validateRuleFields(f feedRuleFile) error {
 	for _, value := range []string{f.Description, f.AffectedVersions, f.Coverage, f.Limitations, f.FalsePositiveRisk} {
 		if strings.TrimSpace(value) == "" || len(value) > 2000 {
-			return f, invalid("rule applicability and mitigation limits are required (up to 2000 bytes each)")
+			return invalid("rule applicability and mitigation limits are required (up to 2000 bytes each)")
 		}
 	}
 	for _, value := range f.Technology {
 		if len(value) < 1 || len(value) > 64 {
-			return f, invalid("invalid technology label")
+			return invalid("invalid technology label")
 		}
 	}
+	return nil
+}
+
+// validateRuleReferences rejects malformed CVE identifiers and non-HTTPS
+// advisory references.
+func validateRuleReferences(f feedRuleFile) error {
 	for _, cve := range f.CVEs {
 		if !cveName.MatchString(cve) {
-			return f, invalid("invalid CVE identifier")
+			return invalid("invalid CVE identifier")
 		}
 	}
 	for _, reference := range f.References {
 		u, e := url.Parse(reference)
 		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(reference) > 2048 {
-			return f, invalid("advisory references must be HTTPS URLs")
+			return invalid("advisory references must be HTTPS URLs")
 		}
+	}
+	return nil
+}
+
+// validateRuleTestCase rejects structurally invalid regression cases.
+func validateRuleTestCase(test catalogueRuleTest) error {
+	if len(test.Name) < 1 || len(test.Name) > 120 || !methodName.MatchString(test.Method) || !strings.HasPrefix(test.Path, "/") || strings.HasPrefix(test.Path, "//") || len(test.Path) > 1024 || len(test.Body) > 4096 || len(test.Headers) > 16 {
+		return invalid("invalid or oversized rule regression case")
+	}
+	return nil
+}
+
+// runRuleTestCase replays one regression case against the compiled rule and
+// reports whether it matched.
+func runRuleTestCase(ctx context.Context, test catalogueRuleTest, compiled compiledRule) (bool, error) {
+	if e := validateRuleTestCase(test); e != nil {
+		return false, e
+	}
+	request, e := http.NewRequestWithContext(ctx, test.Method, "https://feed-test.invalid"+test.Path, strings.NewReader(test.Body))
+	if e != nil {
+		return false, invalid("invalid regression request")
+	}
+	for key, value := range test.Headers {
+		if len(key) > 64 || len(value) > 4096 || strings.ContainsAny(key+value, "\r\n") {
+			return false, invalid("invalid regression header")
+		}
+		request.Header.Set(key, value)
+	}
+	facts := newRequestFacts(request)
+	result := compiled.evaluate(facts.get)
+	if result == "unknown" || (result == "matched") != test.ExpectedMatch {
+		return false, invalid("rule regression case failed: " + test.Name)
+	}
+	return test.ExpectedMatch, nil
+}
+
+// runCatalogueRuleTests replays the rule's regression cases and requires at
+// least one matching and one nonmatching case.
+func runCatalogueRuleTests(ctx context.Context, f feedRuleFile, compiled compiledRule) error {
+	if len(f.Tests) < 2 || len(f.Tests) > 16 {
+		return invalid("provide 2–16 rule regression cases")
+	}
+	positive, negative := false, false
+	for _, test := range f.Tests {
+		matched, e := runRuleTestCase(ctx, test, compiled)
+		if e != nil {
+			return e
+		}
+		if matched {
+			positive = true
+		} else {
+			negative = true
+		}
+	}
+	if !positive || !negative {
+		return invalid("include matching and nonmatching regression cases")
+	}
+	return nil
+}
+
+func parseCatalogueRule(ctx context.Context, raw []byte, entry manifestEntry) (feedRuleFile, error) {
+	f, e := decodeRuleFile(raw, entry)
+	if e != nil {
+		return f, e
+	}
+	if e := validateRuleIdentity(f, entry); e != nil {
+		return f, e
+	}
+	if e := validateRuleMetadata(f); e != nil {
+		return f, e
+	}
+	if e := validateRuleFields(f); e != nil {
+		return f, e
+	}
+	if e := validateRuleReferences(f); e != nil {
+		return f, e
 	}
 	f.Rule.Scope.SiteID = 1
 	f.Rule.Action = "observe"
@@ -185,37 +289,8 @@ func parseCatalogueRule(raw []byte, entry manifestEntry) (feedRuleFile, error) {
 	if e != nil {
 		return f, invalid("invalid catalogue rule: " + e.Error())
 	}
-	if len(f.Tests) < 2 || len(f.Tests) > 16 {
-		return f, invalid("provide 2–16 rule regression cases")
-	}
-	positive, negative := false, false
-	for _, test := range f.Tests {
-		if len(test.Name) < 1 || len(test.Name) > 120 || !methodName.MatchString(test.Method) || !strings.HasPrefix(test.Path, "/") || strings.HasPrefix(test.Path, "//") || len(test.Path) > 1024 || len(test.Body) > 4096 || len(test.Headers) > 16 {
-			return f, invalid("invalid or oversized rule regression case")
-		}
-		request, e := http.NewRequestWithContext(context.Background(), test.Method, "https://feed-test.invalid"+test.Path, strings.NewReader(test.Body))
-		if e != nil {
-			return f, invalid("invalid regression request")
-		}
-		for key, value := range test.Headers {
-			if len(key) > 64 || len(value) > 4096 || strings.ContainsAny(key+value, "\r\n") {
-				return f, invalid("invalid regression header")
-			}
-			request.Header.Set(key, value)
-		}
-		facts := newRequestFacts(request)
-		result := compiled.evaluate(facts.get)
-		if result == "unknown" || (result == "matched") != test.ExpectedMatch {
-			return f, invalid("rule regression case failed: " + test.Name)
-		}
-		if test.ExpectedMatch {
-			positive = true
-		} else {
-			negative = true
-		}
-	}
-	if !positive || !negative {
-		return f, invalid("include matching and nonmatching regression cases")
+	if e := runCatalogueRuleTests(ctx, f, compiled); e != nil {
+		return f, e
 	}
 	return f, nil
 }
@@ -264,6 +339,52 @@ func (a *App) fetchFeedBytes(ctx context.Context, rawURL, etag string, limit int
 	}
 	return raw, tag, false, nil
 }
+
+// fetchReleaseCatalogue fetches and verifies a schema-3/4 release package.
+func (a *App) fetchReleaseCatalogue(ctx context.Context, rawURL string, base *url.URL, m ruleManifest, tag string) ([]catalogueCandidate, []detectionFile, string, error) {
+	target, e := resolveFeedFile(base, m.Package.Path, ".zip")
+	if e != nil {
+		return nil, nil, "", e
+	}
+	raw, _, _, e := a.fetchFeedBytes(ctx, target, "", maxCataloguePackageBytes)
+	if e != nil {
+		return nil, nil, "", e
+	}
+	// Official releases must verify against the pinned release workflow;
+	// custom sources without a signature stay usable but explicitly untrusted.
+	if e := verifyReleaseSignature(raw, m.Signature, rawURL == communityFeedURL); e != nil {
+		return nil, nil, "", e
+	}
+	items, detections, e := parseCataloguePackage(ctx, m, raw)
+	return items, detections, tag, e
+}
+
+// fetchRulesCatalogue fetches each rule file of a schema-2 manifest.
+func (a *App) fetchRulesCatalogue(ctx context.Context, base *url.URL, m ruleManifest, tag string) ([]catalogueCandidate, string, error) {
+	result := []catalogueCandidate{}
+	var total int
+	for _, entry := range m.Rules {
+		target, e := resolveRuleFile(base, entry.Path)
+		if e != nil {
+			return nil, "", e
+		}
+		raw, _, _, e := a.fetchFeedBytes(ctx, target, "", 64<<10)
+		if e != nil {
+			return nil, "", e
+		}
+		total += len(raw)
+		if total > 8<<20 {
+			return nil, "", errors.New("catalogue download exceeds 8 MiB")
+		}
+		file, e := parseCatalogueRule(ctx, raw, entry)
+		if e != nil {
+			return nil, "", e
+		}
+		result = append(result, catalogueCandidate{File: file, Digest: entry.SHA256})
+	}
+	return result, tag, nil
+}
+
 func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleManifest, []catalogueCandidate, []detectionFile, string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -272,7 +393,10 @@ func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleMani
 	if e != nil || unchanged {
 		return m, nil, nil, tag, unchanged, e
 	}
-	base, _ := url.Parse(rawURL)
+	base, e := url.Parse(rawURL)
+	if e != nil {
+		return m, nil, nil, "", false, invalid("catalogue source URL is invalid")
+	}
 	m, e = parseRuleManifest(raw, base)
 	if e != nil {
 		return m, nil, nil, "", false, e
@@ -286,36 +410,9 @@ func (a *App) fetchCatalogue(ctx context.Context, rawURL, etag string) (ruleMani
 		return m, nil, nil, "", false, fmt.Errorf("official catalogue must be a signed schema-3 or schema-4 release manifest (got schema %d)", m.SchemaVersion)
 	}
 	if m.SchemaVersion == 3 || m.SchemaVersion == 4 {
-		target, _ := resolveFeedFile(base, m.Package.Path, ".zip")
-		raw, _, _, e = a.fetchFeedBytes(ctx, target, "", maxCataloguePackageBytes)
-		if e != nil {
-			return m, nil, nil, "", false, e
-		}
-		// Official releases must verify against the pinned release workflow;
-		// custom sources without a signature stay usable but explicitly untrusted.
-		if e := verifyReleaseSignature(raw, m.Signature, rawURL == communityFeedURL); e != nil {
-			return m, nil, nil, "", false, e
-		}
-		items, detections, e := parseCataloguePackage(ctx, m, raw)
-		return m, items, detections, tag, false, e
+		items, detections, pkgTag, e := a.fetchReleaseCatalogue(ctx, rawURL, base, m, tag)
+		return m, items, detections, pkgTag, false, e
 	}
-	result := []catalogueCandidate{}
-	var total int
-	for _, entry := range m.Rules {
-		target, _ := resolveRuleFile(base, entry.Path)
-		raw, _, _, e = a.fetchFeedBytes(ctx, target, "", 64<<10)
-		if e != nil {
-			return m, nil, nil, "", false, e
-		}
-		total += len(raw)
-		if total > 8<<20 {
-			return m, nil, nil, "", false, errors.New("catalogue download exceeds 8 MiB")
-		}
-		file, e := parseCatalogueRule(raw, entry)
-		if e != nil {
-			return m, nil, nil, "", false, e
-		}
-		result = append(result, catalogueCandidate{File: file, Digest: entry.SHA256})
-	}
-	return m, result, nil, tag, false, nil
+	items, rulesTag, e := a.fetchRulesCatalogue(ctx, base, m, tag)
+	return m, items, nil, rulesTag, false, e
 }

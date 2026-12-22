@@ -135,7 +135,10 @@ func TestBaselineDetectionPackUpgradeIsOneTime(t *testing.T) {
 	if e := json.Unmarshal(raw, &spec); e != nil {
 		t.Fatal(e)
 	}
-	managed := spec["managed_signatures"].(map[string]any)
+	managed, ok := spec["managed_signatures"].(map[string]any)
+	if !ok {
+		t.Fatal("policy spec lost managed_signatures")
+	}
 	delete(managed, "detection_pack")
 	rewound, e := json.Marshal(spec)
 	if e != nil {
@@ -149,7 +152,11 @@ func TestBaselineDetectionPackUpgradeIsOneTime(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		defer tx.Rollback(ctx)
+		defer func() {
+			if e := tx.Rollback(ctx); e != nil {
+				t.Logf("rollback: %v", e)
+			}
+		}()
 		if e := seedBaselinePolicy(ctx, tx); e != nil {
 			t.Fatal(e)
 		}
@@ -172,6 +179,17 @@ func TestBaselineDetectionPackUpgradeIsOneTime(t *testing.T) {
 	}
 }
 
+// editorRuleID extracts a rule_id from a stored rule entry in the editor's
+// read shape; every entry carries one, so a missing ID is a spec bug.
+func editorRuleID(t *testing.T, entry map[string]any) int64 {
+	t.Helper()
+	id, ok := entry["rule_id"].(float64)
+	if !ok {
+		t.Fatalf("rule entry %v lacks rule_id", entry)
+	}
+	return int64(id)
+}
+
 // The operator's off must survive the real save path and every later boot:
 // both the editor's omit-when-unchecked shape and an explicit false from API
 // clients must leave detection_pack present-and-false in the stored spec, so
@@ -183,11 +201,16 @@ func TestBaselineDetectionPackOffSurvivesRealSave(t *testing.T) {
 	ctx := context.Background()
 	server := httptest.NewServer(a.Management())
 	defer server.Close()
-	jar, _ := cookiejar.New(nil)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "detection pack save password 123", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "detection pack save password 123"}, 200), &login)
+	if e := json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "detection pack save password 123"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	api.csrf = login["csrf"]
 	var id int64
 	var raw []byte
@@ -207,7 +230,7 @@ func TestBaselineDetectionPackOffSurvivesRealSave(t *testing.T) {
 			if rules, ok := community["rules"].([]any); ok {
 				for _, rule := range rules {
 					if entry, ok := rule.(map[string]any); ok {
-						ids = append(ids, int64(entry["rule_id"].(float64)))
+						ids = append(ids, editorRuleID(t, entry))
 					}
 				}
 			}
@@ -224,7 +247,7 @@ func TestBaselineDetectionPackOffSurvivesRealSave(t *testing.T) {
 				if rules, ok := entry["rules"].([]any); ok {
 					for _, rule := range rules {
 						if r, ok := rule.(map[string]any); ok {
-							ids = append(ids, int64(r["rule_id"].(float64)))
+							ids = append(ids, editorRuleID(t, r))
 						}
 					}
 				}
@@ -240,7 +263,10 @@ func TestBaselineDetectionPackOffSurvivesRealSave(t *testing.T) {
 			t.Fatal(e)
 		}
 		spec := editorInput()
-		managed := spec["managed_signatures"].(map[string]any)
+		managed, ok := spec["managed_signatures"].(map[string]any)
+		if !ok {
+			t.Fatal("policy spec lost managed_signatures")
+		}
 		delete(managed, "detection_pack")
 		if variant == "explicit false" {
 			managed["detection_pack"] = false

@@ -230,7 +230,7 @@ func (a *App) syncFeed(ctx context.Context, id int64, manual bool, actor string)
 		return e
 	}
 	if !unchanged && site == 0 {
-		if e = commitCatalogue(ctx, tx, id, manifest, candidates, detections, a.growthLimits()); e != nil {
+		if e = commitCatalogue(ctx, tx, catalogueCommit{ID: id, Manifest: manifest, Items: candidates, Detections: detections, Limits: a.growthLimits()}); e != nil {
 			return e
 		}
 	} else if !unchanged {

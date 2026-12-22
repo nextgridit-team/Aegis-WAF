@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"sort"
@@ -48,12 +49,9 @@ var detectionDirective = regexp.MustCompile(`(?m)^\s*Sec(Rule|Action)\b`)
 var detectionActions = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"\s*$`)
 var detectionDisruptive = regexp.MustCompile(`(?:^|[\s,])(deny|drop|redirect|exec|allow|pause)(?:$|[\s,:])`)
 
-// validateDetectionFile compiles the file in isolation and rejects anything
-// that would not compose with the managed-signature engine: rules outside the
-// pack ID band, missing messages (the reportable observer and the
-// request-details inventory depend on msg), response phases, or disruptive
-// actions that would bypass the anomaly-scoring decision.
-func validateDetectionFile(name string, content []byte) error {
+// validateDetectionShape checks the static file constraints: name, size and
+// the presence of SecRule directives.
+func validateDetectionShape(name string, content []byte) error {
 	if len(name) < 6 || len(name) > 128 || !detectionName.MatchString(name) {
 		return invalid("detection file names must be lowercase kebab-case .conf names")
 	}
@@ -62,6 +60,40 @@ func validateDetectionFile(name string, content []byte) error {
 	}
 	if !detectionDirective.Match(content) {
 		return invalid("detection file must contain SecRule directives")
+	}
+	return nil
+}
+
+// detectionRuleViolation reports why one compiled rule cannot ship in a
+// detection pack, or nil when the rule is acceptable.
+func detectionRuleViolation(rule types.RuleMetadata) error {
+	id := rule.ID()
+	if id < detectionPackIDBase || id >= detectionPackIDLimit {
+		return invalid("detection rule IDs must stay in the 600000–609999 band")
+	}
+	if int(rule.Phase()) != 2 {
+		return invalid("detection rules must be phase 2: they score after CRS initialization and before the blocking evaluation")
+	}
+	if !signatureMessage.MatchString(rule.Raw()) {
+		return invalid("detection rules must carry a msg action")
+	}
+	// The action list is the last quoted segment of the raw directive;
+	// detection patterns live in earlier quoted segments.
+	actions := detectionActions.FindStringSubmatch(rule.Raw())
+	if actions != nil && detectionDisruptive.MatchString(actions[1]) {
+		return invalid("detection files must not carry disruptive or engine actions; they feed the anomaly score and the policy decides")
+	}
+	return nil
+}
+
+// validateDetectionFile compiles the file in isolation and rejects anything
+// that would not compose with the managed-signature engine: rules outside the
+// pack ID band, missing messages (the reportable observer and the
+// request-details inventory depend on msg), response phases, or disruptive
+// actions that would bypass the anomaly-scoring decision.
+func validateDetectionFile(name string, content []byte) error {
+	if e := validateDetectionShape(name, content); e != nil {
+		return e
 	}
 	files := signatureFS{detectionPackMount + name: content}
 	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).
@@ -74,32 +106,14 @@ func validateDetectionFile(name string, content []byte) error {
 			return
 		}
 		seen++
-		id := rule.ID()
-		if id < detectionPackIDBase || id >= detectionPackIDLimit {
-			violation = invalid("detection rule IDs must stay in the 600000–609999 band")
-			return
-		}
-		if int(rule.Phase()) != 2 {
-			violation = invalid("detection rules must be phase 2: they score after CRS initialization and before the blocking evaluation")
-			return
-		}
-		if !signatureMessage.MatchString(rule.Raw()) {
-			violation = invalid("detection rules must carry a msg action")
-			return
-		}
-		// The action list is the last quoted segment of the raw directive;
-		// detection patterns live in earlier quoted segments.
-		actions := detectionActions.FindStringSubmatch(rule.Raw())
-		if actions != nil && detectionDisruptive.MatchString(actions[1]) {
-			violation = invalid("detection files must not carry disruptive or engine actions; they feed the anomaly score and the policy decides")
-		}
+		violation = detectionRuleViolation(rule)
 	})
 	waf, e := coraza.NewWAF(configuration)
 	if e != nil {
 		return invalid("detection file does not compile: " + name)
 	}
 	if closer, ok := waf.(experimental.WAFCloser); ok {
-		closer.Close()
+		defer closer.Close()
 	}
 	if violation != nil {
 		return violation
@@ -110,8 +124,19 @@ func validateDetectionFile(name string, content []byte) error {
 	return nil
 }
 
+// hashWrite feeds parts into a SHA-256 digest and reports the first write
+// error; crypto/sha256 never fails, but the check keeps the call honest.
+func hashWrite(h io.Writer, parts ...[]byte) error {
+	for _, part := range parts {
+		if _, e := h.Write(part); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 // detectionPackDigest is order-independent and covers member identity and bytes.
-func detectionPackDigest(files []detectionFile) string {
+func detectionPackDigest(files []detectionFile) (string, error) {
 	names := make([]string, 0, len(files))
 	byName := map[string]detectionFile{}
 	for _, file := range files {
@@ -119,14 +144,13 @@ func detectionPackDigest(files []detectionFile) string {
 		byName[file.Name] = file
 	}
 	sort.Strings(names)
-	hash := sha256.New()
+	h := sha256.New()
 	for _, name := range names {
-		hash.Write([]byte(name))
-		hash.Write([]byte{0})
-		hash.Write([]byte(byName[name].Digest))
-		hash.Write([]byte{0})
+		if e := hashWrite(h, []byte(name), []byte{0}, []byte(byName[name].Digest), []byte{0}); e != nil {
+			return "", e
+		}
 	}
-	return hex.EncodeToString(hash.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // loadDetectionPack merges every feed's pack rows into one flat mount. File
@@ -164,12 +188,13 @@ func loadDetectionPack(ctx context.Context, tx pgx.Tx) (detectionPack, error) {
 		return pack, e
 	}
 	sort.Strings(contributions)
-	hash := sha256.New()
+	h := sha256.New()
 	for _, part := range contributions {
-		hash.Write([]byte(part))
-		hash.Write([]byte{0})
+		if e := hashWrite(h, []byte(part), []byte{0}); e != nil {
+			return pack, e
+		}
 	}
-	pack.Digest = hex.EncodeToString(hash.Sum(nil))
+	pack.Digest = hex.EncodeToString(h.Sum(nil))
 	return pack, nil
 }
 
@@ -188,7 +213,9 @@ func detectionPackInventory(pack detectionPack) ([]signatureEntry, error) {
 		paranoia := 0
 		for _, tag := range rule.Tags() {
 			if len(tag) > 14 && tag[:14] == "paranoia-level/" {
-				paranoia, _ = strconv.Atoi(tag[14:])
+				if v, e := strconv.Atoi(tag[14:]); e == nil {
+					paranoia = v
+				}
 			}
 		}
 		entries = append(entries, signatureEntry{ID: rule.ID(), Name: name, HasMessage: true,
