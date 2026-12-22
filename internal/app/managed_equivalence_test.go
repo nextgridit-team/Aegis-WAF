@@ -393,12 +393,12 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 			policy := mustID(t, created)
 			// The create response carries only the id; the delete endpoint
 			// needs the row revision, so read it back from the list.
-			revision := equivalencePolicyRevision(t, api.client, api.base, api.csrf, policy)
+			revision := equivalencePolicyRevision(ctx, caseAPI, policy)
 			// Release the policy after the case so the engine-config count
 			// stays within the pre-rework active limit while the matrix
 			// (20+ distinct shapes) captures goldens.
 			t.Cleanup(func() {
-				equivalenceDropPolicy(t, api.client, api.base, api.csrf, policy, revision)
+				equivalenceDropPolicy(ctx, caseAPI, policy, revision)
 				if e := a.refresh(ctx); e != nil {
 					t.Error(e)
 				}
@@ -553,55 +553,55 @@ func truncateBody(body string) string {
 
 // equivalencePolicyRevision reads the current row revision for a policy from
 // the management list endpoint (the create response carries only the id).
-func equivalencePolicyRevision(t *testing.T, client *http.Client, base, csrf string, id int64) int64 {
-	t.Helper()
-	r, e := http.NewRequest("GET", base+"/api/policies", nil)
+func equivalencePolicyRevision(ctx context.Context, api testAPI, id int64) int64 {
+	api.t.Helper()
+	r, e := http.NewRequestWithContext(ctx, "GET", api.base+"/api/policies", nil)
 	if e != nil {
-		t.Fatal(e)
+		api.t.Fatal(e)
 	}
 	r.Header.Set("X-Requested-With", "aegis-waf")
-	r.Header.Set("X-CSRF-Token", csrf)
-	res, e := client.Do(r)
+	r.Header.Set("X-CSRF-Token", api.csrf)
+	res, e := api.client.Do(r)
 	if e != nil {
-		t.Fatal(e)
+		api.t.Fatal(e)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		t.Fatalf("GET /api/policies: %d", res.StatusCode)
+		api.t.Fatalf("GET /api/policies: %d", res.StatusCode)
 	}
 	var rows []struct {
 		ID       int64 `json:"id"`
 		Revision int64 `json:"revision"`
 	}
 	if e := json.NewDecoder(res.Body).Decode(&rows); e != nil {
-		t.Fatal(e)
+		api.t.Fatal(e)
 	}
 	for _, row := range rows {
 		if row.ID == id {
 			return row.Revision
 		}
 	}
-	t.Fatalf("policy %d not listed", id)
+	api.t.Fatalf("policy %d not listed", id)
 	return 0
 }
 
 // equivalenceDropPolicy deletes a case policy best-effort so the pre-rework
 // engine-config limit is not tripped mid-matrix; failures surface on the next
 // case's create instead of masking the case's own verdict.
-func equivalenceDropPolicy(t *testing.T, client *http.Client, base, csrf string, id, revision int64) {
-	t.Helper()
-	r, e := http.NewRequestWithContext(context.Background(), "DELETE", fmt.Sprintf("%s/api/policies/%d", base, id), strings.NewReader(fmt.Sprintf(`{"revision":%d}`, revision)))
+func equivalenceDropPolicy(ctx context.Context, api testAPI, id, revision int64) {
+	api.t.Helper()
+	r, e := http.NewRequestWithContext(ctx, "DELETE", fmt.Sprintf("%s/api/policies/%d", api.base, id), strings.NewReader(fmt.Sprintf(`{"revision":%d}`, revision)))
 	if e != nil {
 		return
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Requested-With", "aegis-waf")
-	r.Header.Set("X-CSRF-Token", csrf)
-	res, e := client.Do(r)
+	r.Header.Set("X-CSRF-Token", api.csrf)
+	res, e := api.client.Do(r)
 	if e != nil {
 		return
 	}
 	if e := res.Body.Close(); e != nil {
-		t.Logf("drop policy %d: body close: %v", id, e)
+		api.t.Logf("drop policy %d: body close: %v", id, e)
 	}
 }

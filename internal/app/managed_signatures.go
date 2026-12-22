@@ -447,6 +447,10 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	if e != nil {
 		return nil, options, e
 	}
+	// Selected application presets expand to additional scoped exclusions
+	// here, after operator entries were checked, so preset rules missing
+	// from a curated set are skipped instead of failing the policy.
+	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
 	// The engine is always DetectionOnly: mode, thresholds, exclusions,
 	// methods and content types are applied per transaction (issue #236), so
 	// a block-mode engine is byte-identical to the observe-mode engine every

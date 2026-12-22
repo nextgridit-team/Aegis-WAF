@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/base64"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -295,14 +296,22 @@ func (d *managedInspection) newDecodeTransaction(engine coraza.WAF) (types.Trans
 	}
 	tx.ProcessConnection(d.ip.String(), 0, "", 0)
 	if e := applyManagedTuning(tx, d.options); e != nil {
-		tx.Close()
+		closeDecodeTransaction(tx)
 		return nil, e
 	}
 	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
-		tx.Close()
+		closeDecodeTransaction(tx)
 		return nil, e
 	}
 	return tx, nil
+}
+
+// closeDecodeTransaction closes a transaction whose setup failed; the setup
+// error is the reported one, so a close failure is only logged.
+func closeDecodeTransaction(tx types.Transaction) {
+	if e := tx.Close(); e != nil {
+		slog.Debug("decode transaction close", "error", e)
+	}
 }
 
 // runDecodeEnvelope feeds the candidate values as a neutral GET query. Only
@@ -345,24 +354,36 @@ func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidate
 			continue
 		}
 		ids[id] = true
-		for _, data := range match.MatchedDatas() {
-			candidate, ok := byName[data.Key()]
-			if !ok {
+		d.recordDecodeEvidence(id, match, byName, fields)
+	}
+	d.recordDecodeFields(ids, fields)
+}
+
+// recordDecodeEvidence attributes one match's data to the decoded fields it
+// came from, up to the evidence bound.
+func (d *managedInspection) recordDecodeEvidence(id int, match types.MatchedRule, byName map[string]decodeCandidate, fields map[string]*decodedField) {
+	for _, data := range match.MatchedDatas() {
+		candidate, ok := byName[data.Key()]
+		if !ok {
+			continue
+		}
+		field := fields[candidate.field]
+		if field == nil {
+			if len(fields) >= decodeMaxEvidence {
 				continue
 			}
-			field := fields[candidate.field]
-			if field == nil {
-				if len(fields) >= decodeMaxEvidence {
-					continue
-				}
-				field = &decodedField{Field: candidate.field, Chain: candidate.chain}
-				fields[candidate.field] = field
-			}
-			if !containsInt(field.RuleIDs, id) {
-				field.RuleIDs = append(field.RuleIDs, id)
-			}
+			field = &decodedField{Field: candidate.field, Chain: candidate.chain}
+			fields[candidate.field] = field
+		}
+		if !containsInt(field.RuleIDs, id) {
+			field.RuleIDs = append(field.RuleIDs, id)
 		}
 	}
+}
+
+// recordDecodeFields folds the recorded evidence into the result: new rule
+// ids appended, per-field chains sorted, fields sorted by name.
+func (d *managedInspection) recordDecodeFields(ids map[int]bool, fields map[string]*decodedField) {
 	for id := range ids {
 		if !containsInt(d.result.RuleIDs, id) {
 			d.result.RuleIDs = append(d.result.RuleIDs, id)
