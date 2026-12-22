@@ -285,7 +285,7 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 			// case string and marshals body_json (heldout_expand and
 			// corpus_request_body); the builder does the same so the walker
 			// replays the identical request.
-			bodyText, jsonBody := "", false
+			bodyText, jsonBody, multipartBody := "", false, false
 			if raw, ok := testCase["body"].(string); ok {
 				if bodyText, e = expandHeldOutTemplates(raw); e != nil {
 					t.Fatalf("%s %s: body: %v", class, id, e)
@@ -300,6 +300,12 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 					t.Fatalf("%s %s: body_json: %v", class, id, marshalErr)
 				}
 				bodyText, jsonBody = string(encoded), true
+			} else if parts, ok := testCase["multipart"].([]any); ok {
+				// tests/efficacy.py renders multipart parts itself
+				// (corpus_request_body) after heldout_expand walks the
+				// parts; the builder does the same, so the walker
+				// replays the identical request.
+				bodyText, multipartBody = heldOutMultipartBody(t, parts), true
 			}
 			body := strings.NewReader(bodyText)
 			r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, body)
@@ -310,9 +316,13 @@ func TestDetectionPackHeldOutCases(t *testing.T) {
 					r.Header.Set("Content-Type", contentType)
 				} else if jsonBody {
 					r.Header.Set("Content-Type", "application/json")
+				} else if multipartBody {
+					r.Header.Set("Content-Type", heldOutMultipartContentType)
 				}
 			} else if jsonBody {
 				r.Header.Set("Content-Type", "application/json")
+			} else if multipartBody {
+				r.Header.Set("Content-Type", heldOutMultipartContentType)
 			} else if body.Len() > 0 {
 				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			}

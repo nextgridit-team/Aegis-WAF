@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "description": "Held-out set for issue #162 (UNC and administrative-share path traversal). Self-authored and synthetic; reserved example names, documentation addresses and RFC 2606 IPs only. The attack cases carry UNC paths to administrative shares (drive-letter $, admin$, ipc$), the NT device-namespace prefixes, forward-slash UNC forms, an IPv6 loopback host, and Base64-encoded forms, in query, form, JSON and path placements. The benign cases are ordinary Windows paths in prose, legitimate SMB share names (including hidden custom shares) in configuration forms, escaped backslashes in JSON strings, and network documentation. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+ "description": "Held-out set for issue #162 (UNC and administrative-share path traversal). Self-authored and synthetic; reserved example names, documentation addresses and RFC 2606 IPs only. The attack cases carry UNC paths to administrative shares (drive-letter $, admin$, ipc$), the NT device-namespace prefixes, forward-slash UNC forms, an IPv6 loopback host, and Base64-encoded forms, in query, form, JSON and path placements. The benign cases are ordinary Windows paths in prose, legitimate SMB share names (including hidden custom shares) in configuration forms, escaped backslashes in JSON strings, and network documentation. Recorded on main before the fix; never tune against these cases, add new ones instead. The percent-encoded multipart and JSON placements (a13-a16, b9) were added in the rework round after review found the rules missing the urlDecodeUni transform.",
  "cases": [
   {
    "id": "unc-a1",
@@ -102,6 +102,58 @@
    "note": "The \\\\\\\\?\\\\\\\\ prefix with a traversal inside."
   },
   {
+   "id": "unc-a13",
+   "expect": "block",
+   "method": "POST",
+   "path": "/upload",
+   "multipart": [
+    {
+     "name": "path",
+     "content": "{{url:\\\\fileserver\\c$\\windows\\temp}}"
+    }
+   ],
+   "note": "Percent-encoded UNC to the C$ administrative share in a multipart part — a placement no request parser percent-decodes, so only the rule's urlDecodeUni transform can see the path."
+  },
+  {
+   "id": "unc-a14",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "path": "{{url:\\\\fileserver\\admin$\\system32}}"
+   },
+   "note": "Percent-encoded ADMIN$ share in a JSON value — the JSON processor stores the encoded text verbatim; the transform decodes it for matching."
+  },
+  {
+   "id": "unc-a15",
+   "expect": "block",
+   "method": "POST",
+   "path": "/upload",
+   "multipart": [
+    {
+     "name": "doc",
+     "content": "{{url:\\\\?\\C:\\temp}}"
+    }
+   ],
+   "note": "Percent-encoded device-namespace prefix (\\\\?\\C:\\) in a multipart part; same un-decoded placement, second rule family."
+  },
+  {
+   "id": "unc-a16",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "volume": "{{url:\\\\.\\PhysicalDrive0}}"
+   },
+   "note": "Percent-encoded \\\\.\\PhysicalDrive prefix in a JSON value; second rule family through the JSON placement."
+  },
+  {
    "id": "unc-b1",
    "expect": "allow",
    "method": "POST",
@@ -178,6 +230,19 @@
    "method": "GET",
    "path": "/search?q=UNC+paths+start+with+two+backslashes+%2F%2Fand+slashes+look+like+this",
    "note": "Prose about the syntax with a double forward slash."
+  },
+  {
+   "id": "unc-b9",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/upload",
+   "multipart": [
+    {
+     "name": "share",
+     "content": "{{url:\\\\fileserver\\archive$}}"
+    }
+   ],
+   "note": "Percent-encoded custom hidden share (name$) in a multipart part — the transform decodes it, and the precision must still hold: not an administrative share, so no pack rule may match."
   }
  ]
 }
