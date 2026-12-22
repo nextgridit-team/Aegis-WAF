@@ -1,8 +1,10 @@
 <!-- Aegis hero infographic. Hand-authored SVG following the github-readme skill's
-     graphics.md rules: viewBox 800 wide, real text, self-contained, light and dark
-     themes via one internal @media block, GitHub palette. Rendered/checked at
-     800 and 400 px; README prose carries the same statements. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 330" width="800" role="img">
+     graphics.md rules: viewBox 800 wide (height 380, at or under 450), real text,
+     self-contained, light and dark themes via one internal @media block, GitHub
+     palette. Primary text >= 20 px and secondary text >= 16 px so the graphic stays
+     readable at phone width (400 px renders them at 10/8 px). Rendered and checked
+     at 800 and 400 px; README prose carries the same statements. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 380" width="800" role="img">
   <title>Requests pass from clients through Aegis to your applications; an AI agent operates Aegis over MCP</title>
   <style>
     .bg { fill: #ffffff } .fg { fill: #1f2328 } .box { fill: #f6f8fa; stroke: #d0d7de }
@@ -17,36 +19,36 @@
     }
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif }
   </style>
-  <rect class="bg" width="800" height="330"/>
-  <text class="fg" x="40" y="52" font-size="24" font-weight="600">One gateway in front of your applications</text>
+  <rect class="bg" width="800" height="380"/>
+  <text class="fg" x="30" y="58" font-size="24" font-weight="600">One gateway in front of your applications</text>
 
   <!-- clients -->
-  <rect class="box" x="40" y="120" width="150" height="90" rx="8"/>
-  <text class="fg" x="115" y="163" font-size="17" font-weight="600" text-anchor="middle">Clients</text>
-  <text class="muted" x="115" y="186" font-size="14" text-anchor="middle">browsers, bots, APIs</text>
+  <rect class="box" x="30" y="110" width="190" height="120" rx="8"/>
+  <text class="fg" x="125" y="162" font-size="20" font-weight="600" text-anchor="middle">Clients</text>
+  <text class="muted" x="125" y="192" font-size="16" text-anchor="middle">Internet / your firewall</text>
 
   <!-- aegis -->
-  <rect class="box" x="250" y="100" width="300" height="130" rx="10"/>
-  <text class="fg" x="400" y="130" font-size="19" font-weight="600" text-anchor="middle">Aegis</text>
-  <text class="fg" x="400" y="158" font-size="14" text-anchor="middle">TLS termination</text>
-  <text class="fg" x="400" y="180" font-size="14" text-anchor="middle">OWASP CRS + custom rules</text>
-  <text class="fg" x="400" y="202" font-size="14" text-anchor="middle">certificates and request history</text>
+  <rect class="box" x="260" y="110" width="280" height="120" rx="10"/>
+  <text class="fg" x="400" y="146" font-size="21" font-weight="600" text-anchor="middle">Aegis</text>
+  <text class="fg" x="400" y="172" font-size="16" text-anchor="middle">TLS + automatic certificates</text>
+  <text class="fg" x="400" y="194" font-size="16" text-anchor="middle">OWASP CRS + custom rules</text>
+  <text class="fg" x="400" y="216" font-size="16" text-anchor="middle">bot, geo and rate controls</text>
 
   <!-- apps -->
-  <rect class="box" x="610" y="120" width="150" height="90" rx="8"/>
-  <text class="fg" x="685" y="163" font-size="17" font-weight="600" text-anchor="middle">Your apps</text>
-  <text class="muted" x="685" y="186" font-size="14" text-anchor="middle">HTTP(S) upstreams</text>
+  <rect class="box" x="580" y="110" width="190" height="120" rx="8"/>
+  <text class="fg" x="675" y="162" font-size="20" font-weight="600" text-anchor="middle">Your apps</text>
+  <text class="muted" x="675" y="192" font-size="16" text-anchor="middle">HTTP(S) upstreams</text>
 
   <!-- arrows -->
-  <line class="line" x1="190" y1="165" x2="238" y2="165" stroke-width="2"/>
-  <polygon class="arrow" points="238,158 250,165 238,172"/>
-  <line class="line" x1="550" y1="165" x2="598" y2="165" stroke-width="2"/>
-  <polygon class="arrow" points="598,158 610,165 598,172"/>
+  <line class="line" x1="220" y1="170" x2="248" y2="170" stroke-width="2"/>
+  <polygon class="arrow" points="248,163 260,170 248,177"/>
+  <line class="line" x1="540" y1="170" x2="568" y2="170" stroke-width="2"/>
+  <polygon class="arrow" points="568,163 580,170 568,177"/>
 
   <!-- agent (the accent) -->
-  <rect class="accent-box" x="310" y="262" width="180" height="52" rx="8" stroke-width="2"/>
-  <text class="accent" x="400" y="286" font-size="16" font-weight="600" text-anchor="middle">Your AI agent</text>
-  <text class="muted" x="400" y="306" font-size="14" text-anchor="middle">operates Aegis over MCP</text>
-  <line class="accent-line" x1="400" y1="262" x2="400" y2="247" stroke-width="2" stroke-dasharray="5 4"/>
-  <polygon class="accent-arrow" points="393,248 400,233 407,248"/>
+  <rect class="accent-box" x="290" y="280" width="220" height="60" rx="8" stroke-width="2"/>
+  <text class="accent" x="400" y="306" font-size="20" font-weight="600" text-anchor="middle">Your AI agent</text>
+  <text class="muted" x="400" y="330" font-size="16" text-anchor="middle">operates Aegis over MCP</text>
+  <line class="accent-line" x1="400" y1="280" x2="400" y2="248" stroke-width="2" stroke-dasharray="5 4"/>
+  <polygon class="accent-arrow" points="393,246 400,232 407,246"/>
 </svg>
