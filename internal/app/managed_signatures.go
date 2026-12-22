@@ -35,6 +35,7 @@ type managedSignatureOptions struct {
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
+	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
 	Paranoia                int                  `json:"paranoia_level"`
@@ -50,6 +51,7 @@ type managedSignatureOptions struct {
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	TextMediaTypes          string               `json:"text_media_types,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
+	PathInspection          string               `json:"path_inspection,omitempty"`
 	XMLInspection           string               `json:"xml_inspection,omitempty"`
 	XMLInspectionStrict     string               `json:"xml_inspection_strict,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
@@ -71,7 +73,8 @@ type managedSignatureRuntime struct {
 	DecodeWAF coraza.WAF
 	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
 	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
-	// issue #148) or GraphQL grammar weight (GraphQLConfirm, issue #166).
+	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166) or
+	// the rich-text field rules' weight (RichTextFields, issue #192).
 	AegisThreshold bool
 	ProseConfirm   bool
 	GraphQLConfirm bool
@@ -108,9 +111,16 @@ type managedSignatureResult struct {
 	// graphql_string).
 	GraphQLFields []string `json:"graphql_fields,omitempty"`
 	GraphQLWaived []int    `json:"graphql_waived_rule_ids,omitempty"`
+	// RichTextWaived lists the rules whose weight on a declared rich-text
+	// field was not counted toward the inbound threshold (issue #192);
+	// they stay in RuleIDs.
+	RichTextWaived []int `json:"rich_text_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
+	// PathFields names the URL path segments that, inspected as arguments
+	// path.<n>, matched a rule; never the values.
+	PathFields []string `json:"path_fields,omitempty"`
 	// belowThreshold: CRS evaluated the threshold but the request stayed
 	// below it once prose weight was removed, so 949110 is not reported.
 	belowThreshold bool
@@ -236,6 +246,12 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
 		return o, invalid("header inspection must be on or off")
 	}
+	if o.PathInspection == "" {
+		o.PathInspection = "on"
+	}
+	if o.PathInspection != "on" && o.PathInspection != "off" {
+		return o, invalid("path inspection must be on or off")
+	}
 	if o.XMLInspection == "" {
 		o.XMLInspection = "on"
 	}
@@ -288,6 +304,10 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, e
 	}
 	o.ApplicationPresets, e = normalizeApplicationPresets(o.ApplicationPresets)
+	if e != nil {
+		return o, e
+	}
+	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
 	if e != nil {
 		return o, e
 	}
@@ -463,7 +483,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
-	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on") && known[proseBlockingRule]
+	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on" || len(options.RichTextFields) > 0) && known[proseBlockingRule]
 	if aegisThreshold {
 		// CRS still computes and logs the anomaly score; the threshold is
 		// applied in inspectManaged (prose_confirmation.go).
