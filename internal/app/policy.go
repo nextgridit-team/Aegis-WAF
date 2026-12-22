@@ -419,34 +419,8 @@ func checkPolicyAssignments(ctx context.Context, tx pgx.Tx) error {
 		return e
 	}
 	for site, siteScopes := range scopes {
-		assignments, defaults, scoped := 0, 0, 0
-		for n := range siteScopes {
-			scope := &siteScopes[n]
-			assignments += len(scope.Members)
-			if len(scope.CIDRs) == 0 {
-				defaults++
-			} else {
-				scoped++
-			}
-			if len(scope.Members) > policyCompositionLimit {
-				lead := scope.Members[0]
-				return apiError{409, fmt.Sprintf("application %d already stacks %d policies in this client scope (led by %q); at most %d policies may compose per scope", site, len(scope.Members), lead.Name, policyCompositionLimit)}
-			}
-			if len(scope.Members) > 1 {
-				composed, e := composePolicySpecs(scope.Members)
-				if e != nil {
-					return apiError{409, "stacked policies do not compose: " + e.Error()}
-				}
-				if _, e = policyProtection(nil, composed, 0); e != nil {
-					return apiError{409, "stacked policies do not compose: " + e.Error()}
-				}
-			}
-		}
-		if assignments > 10 {
-			return apiError{409, "at most 10 policies per application"}
-		}
-		if scoped > 0 && defaults == 0 {
-			return apiError{409, "each application with scoped policies needs one default policy"}
+		if e := checkPolicyComposition(site, siteScopes); e != nil {
+			return e
 		}
 	}
 	// No engine-count budget remains (issue #236): managed engines compile on
@@ -454,6 +428,43 @@ func checkPolicyAssignments(ctx context.Context, tx pgx.Tx) error {
 	// number of distinct engine keys a policy set produces no longer fails a
 	// save. The capacity endpoint reports the estimated memory and eviction
 	// activity as guidance.
+	return nil
+}
+
+// checkPolicyComposition enforces the per-application policy-composition
+// rules: at most 10 policies per application, at most policyCompositionLimit
+// per client scope, every application with scoped policies keeps a default
+// policy, and stacked policies must compose into one valid protection.
+func checkPolicyComposition(site int64, siteScopes []policyScope) error {
+	assignments, defaults, scoped := 0, 0, 0
+	for n := range siteScopes {
+		scope := &siteScopes[n]
+		assignments += len(scope.Members)
+		if len(scope.CIDRs) == 0 {
+			defaults++
+		} else {
+			scoped++
+		}
+		if len(scope.Members) > policyCompositionLimit {
+			lead := scope.Members[0]
+			return apiError{409, fmt.Sprintf("application %d already stacks %d policies in this client scope (led by %q); at most %d policies may compose per scope", site, len(scope.Members), lead.Name, policyCompositionLimit)}
+		}
+		if len(scope.Members) > 1 {
+			composed, e := composePolicySpecs(scope.Members)
+			if e != nil {
+				return apiError{409, "stacked policies do not compose: " + e.Error()}
+			}
+			if _, e = policyProtection(nil, composed, 0); e != nil {
+				return apiError{409, "stacked policies do not compose: " + e.Error()}
+			}
+		}
+	}
+	if assignments > 10 {
+		return apiError{409, "at most 10 policies per application"}
+	}
+	if scoped > 0 && defaults == 0 {
+		return apiError{409, "each application with scoped policies needs one default policy"}
+	}
 	return nil
 }
 func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) error {

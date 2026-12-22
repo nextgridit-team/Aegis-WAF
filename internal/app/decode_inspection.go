@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/base64"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
@@ -244,65 +243,105 @@ func decodeQueryEscape(s string) string {
 	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
-// inspectDecoded runs the decoded values through the decode engine. It
-// returns whether the request must be rejected and the status to use.
-func (a *App) inspectDecoded(runtime *managedSignatureRuntime, options managedSignatureOptions, main types.Transaction, r *http.Request, ip netip.Addr, reliable bool, result *managedSignatureResult) (bool, int) {
-	candidates, limit := decodeCandidates(main, r)
+// inspectDecodedValues runs the decoded values through the decode engine.
+// It returns whether the request must be rejected and the status to use.
+func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, int) {
+	candidates, limit := decodeCandidates(main, d.request)
 	if limit {
-		result.Inspection = "decode_limit"
-		if options.Mode == "block" {
+		d.result.Inspection = "decode_limit"
+		if d.options.Mode == "block" {
 			return true, http.StatusForbidden
 		}
 	}
-	return a.inspectCandidates(runtime, options, runtime.DecodeWAF, candidates, r, ip, reliable, result)
+	return d.inspectCandidates(d.runtime.DecodeWAF, candidates)
 }
 
 // inspectCandidates runs values through the decode engine (the CRS attack
 // detectors with their own threshold) on a neutral envelope, recording the
 // field, chain and rule ids of every match in result.Decoded.
-func (a *App) inspectCandidates(runtime *managedSignatureRuntime, options managedSignatureOptions, engine coraza.WAF, candidates []decodeCandidate, r *http.Request, ip netip.Addr, reliable bool, result *managedSignatureResult) (bool, int) {
+func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []decodeCandidate) (bool, int) {
 	if len(candidates) == 0 {
 		return false, 0
 	}
+	tx, e := d.newDecodeTransaction(engine)
+	if e != nil {
+		d.result.Inspection = "error"
+		return true, http.StatusServiceUnavailable
+	}
+	defer tx.Close()
+	if !d.runDecodeEnvelope(tx, candidates) {
+		return true, http.StatusServiceUnavailable
+	}
+	d.collectDecodeMatches(tx, candidates)
+	// The shared engine is DetectionOnly: the inbound blocking evaluation's
+	// match against the per-transaction threshold above replaces the deny
+	// interruption the per-config engine took here (plain deny = 403, only
+	// under Block -- Observe records the decoded matches without blocking).
+	if matchedInboundThreshold(tx) && d.options.Mode == "block" {
+		return true, http.StatusForbidden
+	}
+	return false, 0
+}
+
+// newDecodeTransaction opens the decode transaction and applies this
+// policy's per-transaction tuning and scoped exclusions before any rule
+// runs: the shared decode engine is DetectionOnly.
+func (d *managedInspection) newDecodeTransaction(engine coraza.WAF) (types.Transaction, error) {
 	var tx types.Transaction
 	if withOptions, ok := engine.(experimental.WAFWithOptions); ok {
-		tx = withOptions.NewTransactionWithOptions(experimental.Options{Context: r.Context()})
+		tx = withOptions.NewTransactionWithOptions(experimental.Options{Context: d.request.Context()})
 	} else {
 		tx = engine.NewTransaction()
 	}
-	defer tx.Close()
-	tx.ProcessConnection(ip.String(), 0, "", 0)
-	// Per-candidate tuning: the shared decode engine is DetectionOnly, so
-	// this policy's threshold and rule removals are applied to the decode
-	// transaction before any rule runs.
-	if e := applyManagedTuning(tx, options); e != nil {
-		result.Inspection = "error"
-		return true, http.StatusServiceUnavailable
+	tx.ProcessConnection(d.ip.String(), 0, "", 0)
+	if e := applyManagedTuning(tx, d.options); e != nil {
+		tx.Close()
+		return nil, e
 	}
-	if e := applySignatureExceptions(tx, options.ScopedExclusions, r, ip, reliable); e != nil {
-		result.Inspection = "error"
-		return true, http.StatusServiceUnavailable
+	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
+		tx.Close()
+		return nil, e
 	}
+	return tx, nil
+}
+
+// runDecodeEnvelope feeds the candidate values as a neutral GET query. Only
+// the decoded values are new evidence; the original path, headers and body
+// were inspected by the main pass. It reports whether the envelope was
+// processed without an engine failure.
+func (d *managedInspection) runDecodeEnvelope(tx types.Transaction, candidates []decodeCandidate) bool {
 	query := make([]string, 0, len(candidates))
-	byName := map[string]decodeCandidate{}
 	for _, candidate := range candidates {
 		query = append(query, decodeQueryEscape(candidate.name)+"="+decodeQueryEscape(candidate.value))
+	}
+	tx.ProcessURI("/?"+strings.Join(query, "&"), http.MethodGet, "HTTP/1.1")
+	tx.AddRequestHeader("Host", requestHost(d.request.Host))
+	if tx.ProcessRequestHeaders() != nil {
+		return true
+	}
+	if _, e := tx.ProcessRequestBody(); e != nil {
+		// The neutral envelope carries no body, so a failure here is an
+		// engine failure, not evidence about the request: fail closed.
+		d.result.Inspection = "error"
+		return false
+	}
+	return true
+}
+
+// collectDecodeMatches records the field, chain and rule ids of every
+// reportable decode match into result.Decoded and result.RuleIDs.
+func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidates []decodeCandidate) {
+	byName := map[string]decodeCandidate{}
+	for _, candidate := range candidates {
 		if _, ok := byName[candidate.name]; !ok {
 			byName[candidate.name] = candidate
 		}
-	}
-	// A neutral path and envelope: only the decoded values are new evidence;
-	// the original path, headers and body were inspected by the main pass.
-	tx.ProcessURI("/?"+strings.Join(query, "&"), http.MethodGet, "HTTP/1.1")
-	tx.AddRequestHeader("Host", requestHost(r.Host))
-	if tx.ProcessRequestHeaders() == nil {
-		_, _ = tx.ProcessRequestBody()
 	}
 	fields := map[string]*decodedField{}
 	ids := map[int]bool{}
 	for _, match := range tx.MatchedRules() {
 		id := match.Rule().ID()
-		if !runtime.Reportable[id] || id >= 200000 && id < 201000 {
+		if !d.runtime.Reportable[id] || (id >= 200000 && id < 201000) {
 			continue
 		}
 		ids[id] = true
@@ -325,23 +364,15 @@ func (a *App) inspectCandidates(runtime *managedSignatureRuntime, options manage
 		}
 	}
 	for id := range ids {
-		if !containsInt(result.RuleIDs, id) {
-			result.RuleIDs = append(result.RuleIDs, id)
+		if !containsInt(d.result.RuleIDs, id) {
+			d.result.RuleIDs = append(d.result.RuleIDs, id)
 		}
 	}
 	for _, field := range fields {
 		sort.Ints(field.RuleIDs)
-		result.Decoded = append(result.Decoded, *field)
+		d.result.Decoded = append(d.result.Decoded, *field)
 	}
-	sort.Slice(result.Decoded, func(i, j int) bool { return result.Decoded[i].Field < result.Decoded[j].Field })
-	// The shared engine is DetectionOnly: the inbound blocking evaluation's
-	// match against the per-transaction threshold above replaces the deny
-	// interruption the per-config engine took here (plain deny = 403, only
-	// under Block — Observe records the decoded matches without blocking).
-	if matchedInboundThreshold(tx) && options.Mode == "block" {
-		return true, http.StatusForbidden
-	}
-	return false, 0
+	sort.Slice(d.result.Decoded, func(i, j int) bool { return d.result.Decoded[i].Field < d.result.Decoded[j].Field })
 }
 
 func containsInt(values []int, value int) bool {

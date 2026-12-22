@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -281,11 +282,16 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 	ctx := context.Background()
 	management := httptest.NewServer(a.Management())
 	t.Cleanup(management.Close)
-	jar, _ := cookiejar.New(nil)
+	jar, jarErr := cookiejar.New(nil)
+	if jarErr != nil {
+		t.Fatal(jarErr)
+	}
 	api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "equivalence fixture password", "secret": cfg.BootstrapSecret}, 201)
 	var login map[string]string
-	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "equivalence fixture password"}, 200), &login)
+	if e := json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "equivalence fixture password"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
 	api.csrf = login["csrf"]
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -295,20 +301,25 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 	// The upstream serves the response-inspection fixtures: /leak returns a
 	// database-error page, /sse a two-chunk event stream whose second chunk
 	// carries the leak inside the inspection window.
+	writeBody := func(w http.ResponseWriter, body string) {
+		if _, e := io.WriteString(w, body); e != nil {
+			t.Errorf("upstream fixture write: %v", e)
+		}
+	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/leak":
 			w.Header().Set("Content-Type", "text/plain")
 			w.WriteHeader(200)
-			w.Write([]byte(sqlLeak))
+			writeBody(w, sqlLeak)
 		case "/sse":
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(200)
-			w.Write([]byte("data: hello\n\n"))
+			writeBody(w, "data: hello\n\n")
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
 			}
-			w.Write([]byte("data: " + sqlLeak + "\n\n"))
+			writeBody(w, "data: "+sqlLeak+"\n\n")
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
 			}
@@ -387,15 +398,17 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 			// stays within the pre-rework active limit while the matrix
 			// (20+ distinct shapes) captures goldens.
 			t.Cleanup(func() {
-				equivalenceDropPolicy(api.client, api.base, api.csrf, policy, revision)
-				a.refresh(ctx)
+				equivalenceDropPolicy(t, api.client, api.base, api.csrf, policy, revision)
+				if e := a.refresh(ctx); e != nil {
+					t.Error(e)
+				}
 			})
 			if e := a.refresh(ctx); e != nil {
 				t.Fatal(e)
 			}
 			for _, probe := range tc.probes {
 				t.Run(probe.name, func(t *testing.T) {
-					r := httptest.NewRequest(probe.method, "http://"+slug+".test"+probe.path, strings.NewReader(probe.form))
+					r := httptest.NewRequestWithContext(ctx, probe.method, "http://"+slug+".test"+probe.path, strings.NewReader(probe.form))
 					r.RemoteAddr = probe.remote
 					r.Header.Set("User-Agent", "browser")
 					r.Header.Set("Accept", "text/html")
@@ -432,9 +445,9 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 	}
 	if printing {
 		sort.Strings(printed)
-		fmt.Println("// EQUIV_PRINT golden table:")
+		t.Log("// EQUIV_PRINT golden table:")
 		for _, line := range printed {
-			fmt.Println(line)
+			t.Log(line)
 		}
 	}
 }
@@ -575,8 +588,9 @@ func equivalencePolicyRevision(t *testing.T, client *http.Client, base, csrf str
 // equivalenceDropPolicy deletes a case policy best-effort so the pre-rework
 // engine-config limit is not tripped mid-matrix; failures surface on the next
 // case's create instead of masking the case's own verdict.
-func equivalenceDropPolicy(client *http.Client, base, csrf string, id, revision int64) {
-	r, e := http.NewRequest("DELETE", fmt.Sprintf("%s/api/policies/%d", base, id), strings.NewReader(fmt.Sprintf(`{"revision":%d}`, revision)))
+func equivalenceDropPolicy(t *testing.T, client *http.Client, base, csrf string, id, revision int64) {
+	t.Helper()
+	r, e := http.NewRequestWithContext(context.Background(), "DELETE", fmt.Sprintf("%s/api/policies/%d", base, id), strings.NewReader(fmt.Sprintf(`{"revision":%d}`, revision)))
 	if e != nil {
 		return
 	}
@@ -587,5 +601,7 @@ func equivalenceDropPolicy(client *http.Client, base, csrf string, id, revision 
 	if e != nil {
 		return
 	}
-	res.Body.Close()
+	if e := res.Body.Close(); e != nil {
+		t.Logf("drop policy %d: body close: %v", id, e)
+	}
 }

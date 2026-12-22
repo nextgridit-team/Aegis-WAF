@@ -744,7 +744,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if wrapper, ok := inspected.Body.(*bufferedSignatureBody); ok {
 					inspected.Body = originalBody
-					wrapper.Close()
+					if e := wrapper.Close(); e != nil {
+						slog.Debug("managed request body close", "error", e)
+					}
 				}
 			}()
 		}

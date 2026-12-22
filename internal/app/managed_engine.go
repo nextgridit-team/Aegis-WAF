@@ -67,7 +67,13 @@ func managedEngineKey(options managedSignatureOptions) string {
 		// keying on the switch is conservative and never shares across it.
 		LiteralsInspection: options.GraphQLConfirmation == "on",
 	}
-	raw, _ := json.Marshal(key)
+	raw, e := json.Marshal(key)
+	if e != nil {
+		// Unreachable: every field is a string, int or bool, so the marshal
+		// cannot fail. Fail loudly rather than risk sharing engines across
+		// distinct keys.
+		panic(e)
+	}
 	return string(raw)
 }
 
@@ -170,7 +176,13 @@ func (c *engineCache) install(key string, runtime *managedSignatureRuntime, esti
 	c.bytes += estimate
 	for c.bytes > c.budget && c.order.Len() > 1 {
 		oldest := c.order.Back()
-		victim := oldest.Value.(*engineEntry)
+		victim, ok := oldest.Value.(*engineEntry)
+		if !ok {
+			// Only *engineEntry values are ever pushed; drop a corrupt
+			// entry so the loop still makes progress.
+			c.order.Remove(oldest)
+			continue
+		}
 		c.order.Remove(oldest)
 		delete(c.entries, victim.key)
 		c.bytes -= victim.estimate

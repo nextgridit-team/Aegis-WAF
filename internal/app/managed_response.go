@@ -57,24 +57,7 @@ func collectManagedMatches(tx types.Transaction, options managedSignatureOptions
 	for _, id := range result.RuleIDs {
 		ids[id] = true
 	}
-	engineRule := 0
-	for _, match := range tx.MatchedRules() {
-		id := match.Rule().ID()
-		if id == proseBlockingRule && result.belowThreshold {
-			// The threshold was not reached once unconfirmed prose weight
-			// was removed (issue #148); the evaluation is not a detection.
-			continue
-		}
-		if runtime.Reportable[id] {
-			ids[id] = true
-		}
-		// Engine deny rules explain request-side denials that are not
-		// signature matches. Argument-limit rules win over parse failures
-		// so the recorded reason stays actionable (issue #117).
-		if engineDenyRules[id] && (engineRule == 0 || id == 200004 || id == 200005) {
-			engineRule = id
-		}
-	}
+	engineRule := managedDenyRule(tx, runtime, result, ids)
 	result.RuleIDs = result.RuleIDs[:0]
 	for id := range ids {
 		result.RuleIDs = append(result.RuleIDs, id)
@@ -87,6 +70,30 @@ func collectManagedMatches(tx types.Transaction, options managedSignatureOptions
 	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
 		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
 	}
+}
+
+// managedDenyRule folds the matched rules into the reportable id set and
+// returns the engine deny rule that explains the denial, if any. The
+// threshold-waived blocking evaluation is not a detection (issue #148);
+// argument-limit rules win over parse failures so the recorded reason stays
+// actionable (issue #117).
+func managedDenyRule(tx types.Transaction, runtime *managedSignatureRuntime, result *managedSignatureResult, ids map[int]bool) int {
+	engineRule := 0
+	for _, match := range tx.MatchedRules() {
+		id := match.Rule().ID()
+		if id == proseBlockingRule && result.belowThreshold {
+			continue
+		}
+		if runtime.Reportable[id] {
+			ids[id] = true
+		}
+		// Engine deny rules explain request-side denials that are not
+		// signature matches.
+		if engineDenyRules[id] && (engineRule == 0 || id == 200004 || id == 200005) {
+			engineRule = id
+		}
+	}
+	return engineRule
 }
 
 // engineDenyRules are the @coraza.conf-recommended rules that reject a

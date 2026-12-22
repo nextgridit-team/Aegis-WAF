@@ -34,18 +34,23 @@ func TestManagedEngineScaleMeasurement(t *testing.T) {
 			a := newTestReplica(t, cfg)
 			management := httptest.NewServer(a.Management())
 			t.Cleanup(management.Close)
-			jar, _ := cookiejar.New(nil)
+			jar, jarErr := cookiejar.New(nil)
+			if jarErr != nil {
+				t.Fatal(jarErr)
+			}
 			api := testAPI{t, &http.Client{Jar: jar}, management.URL, ""}
 			api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "scale measurement password", "secret": cfg.BootstrapSecret}, 201)
 			var login map[string]string
-			json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "scale measurement password"}, 200), &login)
+			if e := json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "scale measurement password"}, 200), &login); e != nil {
+				t.Fatal(e)
+			}
 			api.csrf = login["csrf"]
 			set, e := bundledSignatureSet()
 			if e != nil {
 				t.Fatal(e)
 			}
 			api.call("POST", "/api/signature-sets", map[string]string{"id": set.ID}, 200)
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(202) }))
 			t.Cleanup(upstream.Close)
 			// Every application gets one policy whose tuning differs from
 			// every other's in at least one per-transaction field; paranoia,
@@ -75,7 +80,7 @@ func TestManagedEngineScaleMeasurement(t *testing.T) {
 			refresh := time.Since(refreshStart)
 			// Warm the shared engine (compiled on demand by the first
 			// request) before measuring.
-			r := httptest.NewRequest("GET", "http://app0.test"+sqliPath(""), nil)
+			r := httptest.NewRequestWithContext(context.Background(), "GET", "http://app0.test"+sqliPath(""), nil)
 			r.RemoteAddr = "203.0.113.7:1234"
 			r.Header.Set("User-Agent", "browser")
 			r.Header.Set("Accept", "text/html")

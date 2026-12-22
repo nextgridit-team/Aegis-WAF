@@ -106,7 +106,7 @@ func TestManagedEngineScalingEndToEnd(t *testing.T) {
 	}
 	probe := func(remote string) {
 		t.Helper()
-		r := httptest.NewRequest("GET", "http://capacity.test"+sqliPath(""), nil)
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "http://capacity.test"+sqliPath(""), nil)
 		r.RemoteAddr = remote + ":1234"
 		r.Header.Set("User-Agent", "browser")
 		r.Header.Set("Accept", "text/html")
@@ -147,7 +147,9 @@ func TestManagedEngineScalingEndToEnd(t *testing.T) {
 		Evictions    int64 `json:"evictions"`
 		Recompiles   int64 `json:"recompiles"`
 	}
-	json.Unmarshal(data, &report)
+	if e := json.Unmarshal(data, &report); e != nil {
+		t.Fatal(e)
+	}
 	if report.MemoryBudget != budget || report.Distinct != 2 || report.Engines != 1 || report.Evictions != 2 || report.Recompiles != 1 || report.Estimated != unit*2 {
 		t.Fatalf("capacity report = %+v, want budget %d distinct 2 engines 1 evictions 2 recompiles 1 estimated %d", report, budget, unit*2)
 	}

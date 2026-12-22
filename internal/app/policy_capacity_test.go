@@ -241,12 +241,16 @@ func TestPolicyCapacityOverBudgetIsGuidance(t *testing.T) {
 	// Three compile-relevant shapes over a budget that fits one engine:
 	// every save succeeded, and the report surfaces the over-budget state.
 	var report capacityReport
-	json.Unmarshal(api.call("GET", "/api/policy-capacity", nil, 200), &report)
+	if e := json.Unmarshal(api.call("GET", "/api/policy-capacity", nil, 200), &report); e != nil {
+		t.Fatal(e)
+	}
 	if report.Distinct != 3 || report.EstimatedBytes <= report.MemoryBudget {
 		t.Fatalf("over-budget state not reported: %+v", report)
 	}
 	var result capacityCheckResult
-	json.Unmarshal(api.call("POST", "/api/policy-capacity/check", map[string]any{"policy_id": 0, "mode": "observe", "options": managedSignatureOptions{SetID: setID, Mode: "observe", Paranoia: 4}}, 200), &result)
+	if e := json.Unmarshal(api.call("POST", "/api/policy-capacity/check", map[string]any{"policy_id": 0, "mode": "observe", "options": managedSignatureOptions{SetID: setID, Mode: "observe", Paranoia: 4}}, 200), &result); e != nil {
+		t.Fatal(e)
+	}
 	if !result.Blocked {
 		t.Fatalf("over-budget candidate must be flagged as blocked guidance: %+v", result)
 	}
