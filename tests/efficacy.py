@@ -537,7 +537,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             rules = result.get("matched_rule_ids") or []
             if "inspection:body_limit" in rules:
                 return "body_size_limit"
-            if "custom:99" in rules:
+            # The baseline runs the multipart guard in Observe for applications without a
+            # PHP technology (#116), so its ID also appears on requests it did not block.
+            # When CRS reached its own threshold (949110), the block is a signature's.
+            if {"custom:99", "crs:949110"} & set(rules) == {"custom:99"}:
                 return "multipart_guard"
             # Engine rule 200005: the body has more values than the policy's
             # argument_limit (default 1000), a deliberate inspection-cost bound
@@ -705,7 +708,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 lines.append(f"| {fp['request_id']} | {fp['category']} | {fp['status']} | "
                              f"{fp['kind']} | {rules} |")
             lines += ["",
-                      "`signature` = a CRS rule matched the payload. `multipart_guard` and",
+                      "`signature` = CRS rules reached the threshold. `multipart_guard` and",
                       "`body_size_limit` are the baseline policy's documented upload guards, not",
                       "payload signatures. `argument_limit` = the body carried more values than",
                       "the policy's `argument_limit` (engine rule 200005), an inspection-cost",
