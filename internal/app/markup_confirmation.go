@@ -40,6 +40,14 @@ const (
 // markupWaivedRules is the fixed set whose weight can be removed.
 var markupWaivedRules = map[int]bool{941100: true, 941160: true, 941180: true}
 
+// markupPictureRules are the rules whose weight a confirmed picture adds
+// (#300): CRS reads the Base64 blob of a pasted picture as shell commands
+// (932235, 932260) and script-looking substrings (941130, 941170). They are
+// waived only on a value that carries a confirmed picture and whose text
+// runs are plain prose, so the hits are attributable to the picture: prose
+// cannot contain the metacharacters those patterns need.
+var markupPictureRules = map[int]bool{932235: true, 932260: true, 941130: true, 941170: true}
+
 // markupElements are the elements that only structure or style text, plus img.
 var markupElements = markupSet(`a abbr article b blockquote br caption cite code col colgroup dd del div dl dt em
 	figcaption figure footer h1 h2 h3 h4 h5 h6 header hr i img ins kbd li mark ol p pre q s section small span
@@ -88,7 +96,7 @@ var markupAttributes = map[string]func(string) bool{
 	"dir": markupName.MatchString, "height": markupSize.MatchString, "href": markupLink.MatchString,
 	"id": markupName.MatchString, "lang": markupName.MatchString, "loading": markupName.MatchString,
 	"rel": markupName.MatchString, "rowspan": markupSize.MatchString, "span": markupSize.MatchString,
-	"src": markupImage.MatchString, "start": markupSize.MatchString, "style": markupStyle,
+	"src": markupSource, "start": markupSize.MatchString, "style": markupStyle,
 	"target": markupName.MatchString, "title": markupPlain, "valign": markupName.MatchString,
 	"width": markupSize.MatchString,
 }
@@ -136,6 +144,14 @@ func markupStyle(style string) bool {
 		}
 	}
 	return true
+}
+
+// markupSource accepts the image link forms the markup confirmation allows
+// for an img src, or one image data URL that passes the strict picture check
+// of #300: a raster type, strict Base64, content that matches the declared
+// type, and no code in it.
+func markupSource(value string) bool {
+	return markupImage.MatchString(value) || markupImageData(value)
 }
 
 // markupAttributeInert checks one attribute of an allowed element.
@@ -243,29 +259,50 @@ func inertRawMarkup(value string) bool {
 }
 
 // markupArguments remembers, per request, whether all raw values of an
-// argument name are inert. Each value is parsed once however many hits it has,
-// so repeating a parameter cannot multiply the work.
-type markupArguments map[string]bool
+// argument name are inert, and whether they carry a confirmed picture. Each
+// value is parsed once however many hits it has, so repeating a parameter
+// cannot multiply the work.
+type markupArguments map[string]markupVerdict
 
-// inert reports whether every raw value of the matched argument, and the
-// transformed text the rule matched, are inert. Values that Aegis adds as
-// arguments (headers, URL path segments) and other variables never are.
-func (m markupArguments) inert(state plugintypes.TransactionState, data types.MatchData) bool {
+// markupVerdict is the per-argument outcome of the markup confirmation: the
+// base inertness of #231, and the stricter picture proof of #300.
+type markupVerdict struct{ inert, picture bool }
+
+// verdictFor memoizes the confirmation of the matched argument. Values that
+// Aegis adds as arguments (headers, URL path segments) and other variables
+// never qualify.
+func (m markupArguments) verdictFor(state plugintypes.TransactionState, data types.MatchData) markupVerdict {
 	name, key := data.Variable().Name(), data.Key()
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
-		return false
+		return markupVerdict{}
 	}
 	if strings.HasPrefix(key, "header.") || strings.HasPrefix(key, "path.") {
-		return false
+		return markupVerdict{}
 	}
 	id := name + ":" + key
 	verdict, known := m[id]
 	if !known {
 		keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
-		verdict = ok && allInertMarkup(keyed.Get(key))
+		verdict = markupVerdict{}
+		if ok {
+			values := keyed.Get(key)
+			verdict = markupVerdict{inert: allInertMarkup(values), picture: allInertMarkupPicture(values)}
+		}
 		m[id] = verdict
 	}
-	return verdict && inertMarkup(data.Value())
+	return verdict
+}
+
+// inert reports whether every raw value of the matched argument, and the
+// transformed text the rule matched, are inert.
+func (m markupArguments) inert(state plugintypes.TransactionState, data types.MatchData) bool {
+	return m.verdictFor(state, data).inert && inertMarkup(data.Value())
+}
+
+// picture reports whether every raw value of the matched argument, and the
+// transformed text the rule matched, carry a confirmed picture.
+func (m markupArguments) picture(state plugintypes.TransactionState, data types.MatchData) bool {
+	return m.verdictFor(state, data).picture && inertMarkupPicture(data.Value())
 }
 
 func allInertMarkup(values []string) bool {
@@ -277,17 +314,80 @@ func allInertMarkup(values []string) bool {
 	return len(values) > 0
 }
 
+func allInertMarkupPicture(values []string) bool {
+	for _, value := range values {
+		if !inertMarkupPicture(value) {
+			return false
+		}
+	}
+	return len(values) > 0
+}
+
+// inertMarkupPicture reports whether a value is inert markup that carries at
+// least one confirmed picture: every data URL in it sits in an img src that
+// passes the strict check, and every text run is plain prose without one.
+// The prose bound keeps the command-family rules' hits attributable to the
+// picture: their patterns need metacharacters the prose shape does not allow.
+func inertMarkupPicture(value string) bool {
+	if !inertRawMarkup(value) {
+		return false
+	}
+	picture := false
+	for rest, tokens := value, 0; rest != ""; tokens++ {
+		next := markupRun
+		if rest[0] == '<' {
+			next = markupToken
+		}
+		length := next(rest)
+		if length == 0 || tokens == markupMaxTokens {
+			return false
+		}
+		if rest[0] == '<' {
+			tag := markupTag.FindStringSubmatch(rest[:length])
+			if tag == nil {
+				return false
+			}
+			for _, attribute := range markupAttribute.FindAllStringSubmatch(tag[3], -1) {
+				source := attribute[2] + attribute[3]
+				if strings.Contains(source, "data:") &&
+					!(strings.ToLower(tag[2]) == "img" && strings.ToLower(attribute[1]) == "src" && markupImageData(source)) {
+					return false
+				}
+				if strings.ToLower(tag[2]) == "img" && strings.ToLower(attribute[1]) == "src" && strings.HasPrefix(source, "data:") {
+					picture = true
+				}
+			}
+		} else if segment := rest[:length]; strings.TrimSpace(segment) != "" {
+			if strings.Contains(segment, "data:") || !markupPictureText(segment) {
+				return false
+			}
+		}
+		rest = rest[length:]
+	}
+	return picture
+}
+
 // waiveMarkup removes the weight of one matched value when markup confirmation
 // claims it, and reports whether it did. A value the operator declared as rich
 // text is left to that waiver, so the evidence keeps naming the declaration.
+// The picture rules of #300 are removed only on a value that carries a
+// confirmed picture, so a command in the text beside one keeps its weight.
 func (w *waiverContext) waiveMarkup(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	if !w.modes.markup || !markupWaivedRules[id] {
+	if !w.modes.markup {
 		return false
 	}
 	if richTextWaivedRules[id] && richTextArgument(w.modes.richText, data) {
 		return false
 	}
-	if !w.arguments.inert(state, data) {
+	if markupWaivedRules[id] {
+		if !w.arguments.inert(state, data) {
+			return false
+		}
+	} else if markupPictureRules[id] {
+		if !w.arguments.picture(state, data) {
+			return false
+		}
+	} else {
 		return false
 	}
 	w.removed += weight
