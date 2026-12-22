@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": 1,
+  "revision": 2,
   "id": "php-multipart-request-guard",
   "pack": "PHP2Shell multipart guard",
   "technology": [
@@ -10,7 +10,7 @@
     "CVE-2026-109618",
     "CVE-2026-109619"
   ],
-  "description": "Reject multipart form submissions on PHP applications that do not require multipart forms or uploads.",
+  "description": "Reject multipart form submissions on PHP applications that do not require multipart forms or uploads. Enforces only when the policy selects a matching technology (php); otherwise it observes.",
   "affected_versions": "PHP releases before 8.2.35, 8.3.36, 8.4.27 or 8.5.12 in their respective release branches; consult PHP/vendor advisories.",
   "coverage": "Blocks declared multipart/form-data requests through Aegis, reducing exposure to multipart startup and session-upload-progress paths.",
   "limitations": "Partial mitigation only. Does not cover application-driven memory exhaustion, other stale-state consumers, non-multipart paths, oversized/uninspectable header facts, origin bypass or PHP Windows cURL outbound Brotli decoding. Update PHP and apply official configuration guidance.",
@@ -88,5 +88,6 @@
       "body": "",
       "expected_match": false
     }
-  ]
+  ],
+  "technology_scoped": true
 }

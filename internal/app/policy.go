@@ -516,6 +516,12 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if input.Spec.Community != nil && input.Spec.Community.UpdateMode == "" && prior.Community != nil {
 				input.Spec.Community.UpdateMode = prior.Community.UpdateMode
 			}
+			// Older API clients and agent translations that omit the technology
+			// selection must not clear an operator's stored selection; an explicit
+			// empty list still clears it.
+			if input.Spec.Community != nil && input.Spec.Community.Technologies == nil && prior.Community != nil {
+				input.Spec.Community.Technologies = prior.Community.Technologies
+			}
 			if !input.RefreshRules {
 				for _, g := range storedPolicyGroups(prior) {
 					for _, rule := range g.Rules {

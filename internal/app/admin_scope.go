@@ -1,0 +1,424 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"strconv"
+)
+
+// Per-application administrator authority scoping (#142).
+//
+// An administrator record carries an application scope — the JSON value
+// "all" (the default every existing administrator keeps) or an array of
+// application ids. The scope is loaded with the session in wrap() and
+// enforced there, beside the role check and before any handler runs, so no
+// route registration can bypass it:
+//
+//   - requests that name applications (path ids, rule/policy/feed/log ids,
+//     request bodies, site_id query filters) are allowed only when every
+//     named application is inside the scope;
+//   - workspace-wide authorities and unfiltered collection reads are denied,
+//     because they cross every application boundary;
+//   - self-service (password, MFA, sessions, status) stays available to
+//     every administrator;
+//   - anything unrecognized fails closed.
+//
+// Agent-key invocations are not administrator sessions; they carry no
+// application scope and keep their own scope model in agentAccess.
+
+// adminSelfRoutes carry no application data: an administrator can always
+// manage their own credentials, sessions and see workspace health.
+var adminSelfRoutes = map[string]bool{
+	"GET /api/me": true, "GET /api/status": true, "GET /api/metrics": true,
+	"POST /api/logout": true, "POST /api/password": true,
+	"POST /api/mfa/enroll": true, "POST /api/mfa/confirm": true, "POST /api/mfa/disable": true,
+	"GET /api/sessions": true, "DELETE /api/sessions": true, "DELETE /api/sessions/{id}": true,
+}
+
+// adminPathSiteRoutes take an application id directly in the path.
+var adminPathSiteRoutes = map[string]bool{
+	"PUT /api/sites/{id}": true, "DELETE /api/sites/{id}": true,
+	"PUT /api/protection-settings/{id}": true, "PUT /api/traffic-settings/{id}": true,
+	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
+	"POST /api/application-access/{id}/revoke": true,
+}
+
+// adminObjectSiteRoutes resolve their path id to the applications an object
+// belongs to; the SQL takes one $1 id parameter and returns the owning site
+// ids. A missing object yields no rows, which fails closed for a scoped
+// administrator (and 404s for everyone else).
+var adminObjectSiteRoutes = map[string]string{
+	"PUT /api/rules/{id}":                   "SELECT site_id FROM rules WHERE id=$1",
+	"DELETE /api/rules/{id}":                "SELECT site_id FROM rules WHERE id=$1",
+	"GET /api/rules/{id}/history":           "SELECT site_id FROM rules WHERE id=$1",
+	"POST /api/rules/{id}/activate":         "SELECT site_id FROM rules WHERE id=$1",
+	"POST /api/rules/{id}/disable":          "SELECT site_id FROM rules WHERE id=$1",
+	"POST /api/rules/{id}/rollback":         "SELECT site_id FROM rules WHERE id=$1",
+	"PUT /api/policies/{id}":                "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"DELETE /api/policies/{id}":             "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"GET /api/policies/{id}/history":        "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/rollback":      "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"GET /api/rule-feeds/{id}/items":        "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"POST /api/rule-feeds/{id}/import":      "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"POST /api/rule-feeds/{id}/sync":        "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"DELETE /api/rule-feeds/{id}":           "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"GET /api/access-logs/{id}":             "SELECT site_id FROM access_logs WHERE id=$1",
+	"DELETE /api/application-sessions/{id}": "SELECT site_id FROM application_sessions WHERE id=$1",
+}
+
+// adminBodySiteRoutes name applications in their JSON body. The peek is
+// bounded to the same budget decode() enforces and restores the body for the
+// handler; a body that cannot be read or parsed fails closed. Policy updates
+// resolve through their assignments in the object map above instead.
+var adminBodySiteRoutes = map[string]bool{
+	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
+}
+
+// adminQuerySiteRoutes filter a per-application collection by site_id; with
+// the filter absent the read is workspace-wide, which a scoped
+// administrator may not perform.
+var adminQuerySiteRoutes = map[string]bool{
+	"GET /api/access-logs": true, "GET /api/access-logs/export": true,
+	"GET /api/traffic-events": true, "GET /api/dashboard": true, "GET /api/live-traffic": true,
+}
+
+// parseApplicationScope decodes an administrator's stored application scope.
+// nil means "all applications". Any value that is not the string "all" or an
+// array of positive ids yields an empty set, which denies everything except
+// self-service: the column only ever holds validated values, so an
+// unparseable one means the record was tampered with.
+func parseApplicationScope(raw []byte) []int64 {
+	var scope any
+	if e := json.Unmarshal(raw, &scope); e != nil {
+		return []int64{}
+	}
+	switch v := scope.(type) {
+	case string:
+		if v == "all" {
+			return nil
+		}
+	case []any:
+		out := make([]int64, 0, len(v))
+		for _, item := range v {
+			f, ok := item.(float64)
+			if !ok || f < 1 || f != math.Trunc(f) {
+				return []int64{}
+			}
+			out = append(out, int64(f))
+		}
+		return out
+	}
+	return []int64{}
+}
+
+// formatApplicationScope renders a parsed scope back to its stored JSON.
+// A []int64 always marshals; the error is propagated rather than discarded
+// so no caller can silently store a malformed scope.
+func formatApplicationScope(scope []int64) (string, error) {
+	if scope == nil {
+		return `"all"`, nil
+	}
+	out, e := json.Marshal(scope)
+	if e != nil {
+		return "", fmt.Errorf("render application scope: %w", e)
+	}
+	return string(out), nil
+}
+
+// scopeCovers reports whether every target application is inside the scope.
+func scopeCovers(scope, targets []int64) bool {
+	for _, target := range targets {
+		covered := false
+		for _, s := range scope {
+			if s == target {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return false
+		}
+	}
+	return true
+}
+
+// authorizeAdminScope enforces an administrator's application scope for one
+// request. Unscoped administrators (nil) always pass; agent invocations carry
+// no scope. Every non-self route must resolve to in-scope applications.
+func (a *App) authorizeAdminScope(ctx context.Context, r *http.Request, who identity) bool {
+	if who.ApplicationScope == nil {
+		return true
+	}
+	pattern := r.Pattern
+	if adminSelfRoutes[pattern] {
+		return true
+	}
+	targets, ok := a.scopeTargets(ctx, r, pattern)
+	return ok && scopeCovers(who.ApplicationScope, targets)
+}
+
+// scopeTargets resolves the applications a request touches. ok=false means
+// the request is a workspace-wide authority, an unfiltered read, or one
+// whose application targets cannot be resolved — all denied to a scoped
+// administrator.
+func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string) ([]int64, bool) {
+	if adminPathSiteRoutes[pattern] {
+		return scopePathSiteTargets(r)
+	}
+	if query, isQuery := adminObjectSiteRoutes[pattern]; isQuery {
+		return a.scopeObjectSiteTargets(ctx, r, pattern, query)
+	}
+	if adminBodySiteRoutes[pattern] {
+		return scopeBodySiteTargets(r, pattern)
+	}
+	if adminQuerySiteRoutes[pattern] {
+		return scopeQuerySiteTargets(r)
+	}
+	return nil, false // workspace-wide authority
+}
+
+// scopePathID parses a route's {id} path value; ids below 1 fail closed.
+func scopePathID(r *http.Request) (int64, bool) {
+	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if e != nil || id < 1 {
+		return 0, false
+	}
+	return id, true
+}
+
+// scopePathSiteTargets resolves a route whose path id names the application
+// directly.
+func scopePathSiteTargets(r *http.Request) ([]int64, bool) {
+	id, ok := scopePathID(r)
+	if !ok {
+		return nil, false
+	}
+	return []int64{id}, true
+}
+
+// scopeObjectSiteTargets resolves a route whose path id names an object
+// owned by one or more applications.
+func (a *App) scopeObjectSiteTargets(ctx context.Context, r *http.Request, pattern, query string) ([]int64, bool) {
+	id, ok := scopePathID(r)
+	if !ok {
+		return nil, false
+	}
+	targets, ok := a.querySiteTargets(ctx, query, id)
+	if !ok {
+		return nil, false
+	}
+	if pattern == "PUT /api/policies/{id}" {
+		// A policy update replaces its assignments: the new set named in
+		// the body is checked alongside the applications it touches.
+		targets = append(targets, peekPolicyBodySites(r)...)
+	}
+	return targets, true
+}
+
+// querySiteTargets runs an ownership query and returns the site ids it
+// lists. A missing object has no in-scope owner: fail closed for the
+// scoped administrator (everyone else 404s in the handler).
+func (a *App) querySiteTargets(ctx context.Context, query string, id int64) ([]int64, bool) {
+	rows, e := a.db.Query(ctx, query, id)
+	if e != nil {
+		return nil, false
+	}
+	defer rows.Close()
+	var targets []int64
+	for rows.Next() {
+		var site int64
+		if e = rows.Scan(&site); e != nil {
+			return nil, false
+		}
+		targets = append(targets, site)
+	}
+	if rows.Err() != nil || len(targets) == 0 {
+		return nil, false
+	}
+	return targets, true
+}
+
+// scopeBodySiteTargets resolves the application a creation body names. A
+// body that cannot be read or parsed yields no site and fails closed.
+func scopeBodySiteTargets(r *http.Request, pattern string) ([]int64, bool) {
+	switch pattern {
+	case "POST /api/rules":
+		if site, ok := peekJSONSite(r, "scope", "site_id"); ok {
+			return []int64{site}, true
+		}
+	case "POST /api/rule-feeds":
+		if site, ok := peekJSONSite(r, "", "site_id"); ok {
+			return []int64{site}, true
+		}
+	case "POST /api/policies":
+		if sites := peekPolicyBodySites(r); len(sites) > 0 {
+			return sites, true
+		}
+	}
+	return nil, false
+}
+
+// scopeQuerySiteTargets resolves a collection read's site_id filter; with
+// the filter absent the read is workspace-wide, which a scoped
+// administrator may not perform.
+func scopeQuerySiteTargets(r *http.Request) ([]int64, bool) {
+	raw := r.URL.Query().Get("site_id")
+	if raw == "" {
+		return nil, false // unfiltered: workspace-wide read
+	}
+	id, e := strconv.ParseInt(raw, 10, 64)
+	if e != nil || id < 1 {
+		return nil, false
+	}
+	return []int64{id}, true
+}
+
+// peekJSONSite extracts one integer from a nested JSON body without
+// consuming it. objKey may be empty for a top-level field.
+func peekJSONSite(r *http.Request, objKey, field string) (int64, bool) {
+	body, ok := peekBody(r)
+	if !ok {
+		return 0, false
+	}
+	var v map[string]json.RawMessage
+	if json.Unmarshal(body, &v) != nil {
+		return 0, false
+	}
+	if objKey != "" {
+		raw, ok := v[objKey]
+		if !ok {
+			return 0, false
+		}
+		if json.Unmarshal(raw, &v) != nil {
+			return 0, false
+		}
+	}
+	raw, ok := v[field]
+	if !ok {
+		return 0, false
+	}
+	var site int64
+	if json.Unmarshal(raw, &site) != nil || site < 1 {
+		return 0, false
+	}
+	return site, true
+}
+
+// peekPolicyBodySites extracts the application ids named in a policy body's
+// assignments. An unparseable body yields no sites and fails closed.
+func peekPolicyBodySites(r *http.Request) []int64 {
+	body, ok := peekBody(r)
+	if !ok {
+		return nil
+	}
+	var b struct {
+		Applications []struct {
+			SiteID int64 `json:"site_id"`
+		} `json:"applications"`
+	}
+	if json.Unmarshal(body, &b) != nil {
+		return nil
+	}
+	var sites []int64
+	for _, app := range b.Applications {
+		if app.SiteID < 1 {
+			return nil
+		}
+		sites = append(sites, app.SiteID)
+	}
+	return sites
+}
+
+// peekBody reads the request body up to the same budget decode() enforces
+// and restores it for the handler. Bodies that cannot be read or exceed the
+// budget yield ok=false so the caller fails closed.
+func peekBody(r *http.Request) ([]byte, bool) {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil, false
+	}
+	body, e := io.ReadAll(io.LimitReader(r.Body, (2<<20)+1))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if e != nil || len(body) > 2<<20 {
+		return nil, false
+	}
+	return body, true
+}
+
+// validateApplicationScope checks a caller-supplied scope against the
+// applications that exist and returns it deduplicated, in input order. nil
+// means "all"; absent and null both select it. Every other shape is a 400.
+func (a *App) validateApplicationScope(ctx context.Context, raw json.RawMessage) ([]int64, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	var scope any
+	if e := json.Unmarshal(raw, &scope); e != nil {
+		return nil, invalid(`application_scope must be "all" or an array of application ids`)
+	}
+	switch v := scope.(type) {
+	case string:
+		if v == "all" {
+			return nil, nil
+		}
+	case []any:
+		ids, e := parseScopeIDs(v)
+		if e != nil {
+			return nil, e
+		}
+		if e := a.requireExistingApplications(ctx, ids); e != nil {
+			return nil, e
+		}
+		return ids, nil
+	}
+	return nil, invalid(`application_scope must be "all" or an array of application ids`)
+}
+
+// parseScopeIDs validates scope entries as application ids and returns
+// them deduplicated, in input order.
+func parseScopeIDs(v []any) ([]int64, error) {
+	if len(v) == 0 || len(v) > 100 {
+		return nil, invalid("application_scope must name between 1 and 100 applications")
+	}
+	out := make([]int64, 0, len(v))
+	seen := map[int64]bool{}
+	for _, item := range v {
+		f, ok := item.(float64)
+		if !ok || f < 1 || f != math.Trunc(f) {
+			return nil, invalid("application_scope entries must be application ids")
+		}
+		id := int64(f)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// requireExistingApplications rejects ids that name no application.
+func (a *App) requireExistingApplications(ctx context.Context, ids []int64) error {
+	for _, id := range ids {
+		var exists bool
+		if e := a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", id).Scan(&exists); e != nil {
+			return e
+		}
+		if !exists {
+			return invalid("application_scope references an unknown application")
+		}
+	}
+	return nil
+}
+
+// storedScope renders a validated scope for storage.
+func storedScope(scope []int64) (string, error) {
+	if scope == nil {
+		return `"all"`, nil
+	}
+	return formatApplicationScope(scope)
+}
