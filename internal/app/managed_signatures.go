@@ -810,7 +810,7 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 		}
 		next.policyBindings[site] = bindings
 	}
-	return nil
+	return a.attachCanaryRuntimes(ctx, tx, next, pack)
 }
 func signatureAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/application-presets", a.wrap(true, a.listApplicationPresets))

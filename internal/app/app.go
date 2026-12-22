@@ -65,6 +65,7 @@ type snapshot struct {
 	managedWAFs       map[string]*managedSignatureRuntime
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
+	canaries          map[int64]*canaryShadow
 	certificates      map[int64]*tls.Certificate
 	version           int64
 	routes            map[string]*route
@@ -108,6 +109,7 @@ type accessEvent struct {
 	exemptions                                           []string
 }
 type App struct {
+	canaryRecorder canaryRecorder
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
@@ -168,7 +170,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.SnapshotCacheFile != "" {
 		if e := a.restoreSnapshotCache(); e != nil {
@@ -227,6 +229,7 @@ func (a *App) Background(ctx context.Context) {
 	logCtx, cancelLogs := context.WithCancel(ctx)
 	go func() { defer close(logDone); a.RunWorker(logCtx, "access-log", a.logWorker) }()
 	defer func() { cancelLogs(); <-logDone }()
+	a.startCanaryRecorder(ctx)
 	ticker := time.NewTicker(a.cfg.Refresh)
 	defer ticker.Stop()
 	for {
@@ -236,6 +239,7 @@ func (a *App) Background(ctx context.Context) {
 			e = a.initialize(c)
 		}
 		if e == nil {
+			a.promoteDueCanaries(c)
 			e = a.refresh(c)
 		}
 		a.dbOK.Store(e == nil)
@@ -406,6 +410,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = a.loadCanaries(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {

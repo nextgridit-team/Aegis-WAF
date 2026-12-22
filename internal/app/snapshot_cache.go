@@ -29,7 +29,9 @@ const snapshotCacheLimit = 64 << 20
 // from another format is rejected and rebuilt from the database.
 // Format 5 added stacked-scope contributors (policy composition): older caches
 // cannot attribute composed bindings, so they are rejected and rebuilt.
-const snapshotCacheFormat = 5
+// Format 6 added policy canaries (#225): an older cache would silently drop
+// every open canary's shadow evaluation, so it is rejected and rebuilt.
+const snapshotCacheFormat = 6
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -60,7 +62,15 @@ type cachedBinding struct {
 	Protection   ProtectionSettings
 	Rules        []cachedRule
 }
+type cachedCanary struct {
+	PriorRevision   int64
+	PendingRevision int64
+	WindowEnd        time.Time
+	AutoPromote      bool
+	ManagedOptions   managedSignatureOptions
+}
 type cachedSnapshot struct {
+	Canaries     map[int64]cachedCanary
 	RateState    *storedRateState
 	LocalGeo     *localGeoPolicy
 	ManagedSets  map[string]signatureSet
@@ -109,7 +119,10 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}}
+	for id, shadow := range s.canaries {
+		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions}
+	}
 	if s.rateState != nil {
 		stored := s.rateState.stored
 		cache.RateState = &stored
@@ -354,6 +367,34 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		if len(bindings) > 0 && defaults != 1 {
 			return nil, errors.New("cached policy fallback missing")
 		}
+	}
+	s.canaries = map[int64]*canaryShadow{}
+	for id, c := range cached.Canaries {
+		options, e := normalizeManagedSignatures(c.ManagedOptions)
+		if e != nil {
+			return nil, e
+		}
+		shadow := &canaryShadow{PolicyID: id, PriorRevision: c.PriorRevision, PendingRevision: c.PendingRevision, WindowEnd: c.WindowEnd, AutoPromote: c.AutoPromote, ManagedOptions: options}
+		if options.Mode != "off" && options.Mode != "" {
+			set, ok := s.managedSets[options.SetID]
+			if !ok {
+				return nil, errors.New("cached canary signature set missing")
+			}
+			key := managedRuntimeKey(options)
+			runtime := s.managedWAFs[key]
+			if runtime == nil {
+				if len(s.managedWAFs) >= a.managedEngineLimit() {
+					return nil, fmt.Errorf("cached canary signature capacity exceeded: at most %d active managed signature configurations per replica", a.managedEngineLimit())
+				}
+				runtime, e = compileManagedSignatures(set, options)
+				if e != nil {
+					return nil, e
+				}
+				s.managedWAFs[key] = runtime
+			}
+			shadow.Managed = runtime
+		}
+		s.canaries[id] = shadow
 	}
 	if len(cached.Geo) > 0 {
 		s.geo, e = maxminddb.OpenBytes(cached.Geo)

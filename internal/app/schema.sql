@@ -351,3 +351,41 @@ ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS application_scope jsonb;
 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS tighten_only boolean NOT NULL DEFAULT false;
 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS caps jsonb;
 INSERT INTO schema_version VALUES (37) ON CONFLICT DO NOTHING;
+
+-- Version 38: policy canaries (issue #225, stage 1). An agent-made policy edit
+-- can be applied in observe for a bounded window before it governs responses:
+-- the pending revision is stored and compiled as a shadow binding, the active
+-- spec is untouched until promotion, and the gateway records where the two
+-- decisions differ as would_change samples. auto_promote advances the canary
+-- at the end of its window when nothing fired; the rollback trigger (stage 2)
+-- will set status='rolled_back' and restore the prior revision.
+CREATE TABLE IF NOT EXISTS policy_canaries(
+  id bigserial PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  prior_revision bigint NOT NULL,
+  pending_revision bigint NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  window_end timestamptz NOT NULL,
+  auto_promote boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'canary' CHECK(status IN ('canary','promoted','cancelled')),
+  decided_at timestamptz,
+  decided_by text NOT NULL DEFAULT '',
+  actor text NOT NULL DEFAULT '',
+  UNIQUE(policy_id, pending_revision)
+);
+CREATE INDEX IF NOT EXISTS policy_canaries_open ON policy_canaries(policy_id) WHERE status='canary';
+-- Bounded evidence: up to canarySampleCap rows per canary plus the grouped
+-- counters the state endpoint returns; the cap keeps a chatty site from
+-- growing the table without bound.
+CREATE TABLE IF NOT EXISTS canary_samples(
+  canary_id bigint NOT NULL REFERENCES policy_canaries ON DELETE CASCADE,
+  at timestamptz NOT NULL DEFAULT now(),
+  method text NOT NULL,
+  path text NOT NULL,
+  current_blocked boolean NOT NULL,
+  canary_blocked boolean NOT NULL,
+  current_rule_ids bigint[] NOT NULL DEFAULT '{}',
+  canary_rule_ids bigint[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS canary_samples_canary ON canary_samples(canary_id, at);
+INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;

@@ -752,6 +752,10 @@ func policyAPI(a *App, m *http.ServeMux) {
 	}))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
+	m.HandleFunc("POST /api/policies/{id}/canary", a.wrap(true, a.submitCanary))
+	m.HandleFunc("GET /api/policies/{id}/canary", a.wrap(true, a.canaryStateEndpoint))
+	m.HandleFunc("POST /api/policies/{id}/canary/promote", a.wrap(true, a.promoteCanaryEndpoint))
+	m.HandleFunc("POST /api/policies/{id}/canary/cancel", a.wrap(true, a.cancelCanary))
 	m.HandleFunc("GET /api/policies/{id}/history", a.wrap(true, a.listPolicyHistory))
 	m.HandleFunc("POST /api/policies/{id}/rollback", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		id, e := resourceID(r)

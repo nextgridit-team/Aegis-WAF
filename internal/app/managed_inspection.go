@@ -21,6 +21,9 @@ import (
 type bufferedSignatureBody struct {
 	mu         sync.Mutex
 	prefix     *bytes.Reader
+	// raw is the same backing array the prefix reader serves; the canary
+	// dual evaluation replays it without consuming the reader.
+	raw        []byte
 	original   io.ReadCloser
 	release    func()
 	closeOnce  sync.Once
@@ -305,7 +308,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		if responseState != nil {
 			bodyRelease = func() {}
 		}
-		r.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), original: originalBody, release: bodyRelease}
+		r.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), raw: prefix, original: originalBody, release: bodyRelease}
 		retained = true
 	}
 	if responseState != nil {
