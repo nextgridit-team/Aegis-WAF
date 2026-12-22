@@ -141,8 +141,10 @@ type waiverModes struct {
 	// structured: also lists and Boolean searches (#232); only with prose.
 	structured bool
 	graphql    bool
-	richText   map[string]bool
-	markup     bool
+	// body is the request body as inspected, for the operator check (#276).
+	body     []byte
+	richText map[string]bool
+	markup   bool
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -187,6 +189,7 @@ type waiverContext struct {
 	structured structuredArguments
 	markup     waiverFamily
 	arguments  markupArguments
+	operators  operatorVariables
 }
 
 // waiveData removes the weight of one matched value under the first family
@@ -195,7 +198,7 @@ type waiverContext struct {
 // family's condition is not counted again for another.
 func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, data types.MatchData, weight int) {
 	switch {
-	case w.modes.graphql && graphqlConfirmable(id) && graphqlArgument(w.documents, data):
+	case w.modes.graphql && graphqlArgument(w.documents, data) && w.graphqlWaives(id):
 		w.removed += weight
 		w.graphql.add(id)
 	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data, w.modes):

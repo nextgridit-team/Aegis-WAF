@@ -233,6 +233,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			decoded:    runtime.ProseDecoded,
 			structured: runtime.Options.structuredText(),
 			graphql:    runtime.GraphQLConfirm,
+			body:       inspected,
 			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 			markup:     runtime.Options.MarkupConfirmation == "on",
 		})
