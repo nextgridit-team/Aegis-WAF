@@ -238,7 +238,11 @@ Tier thresholds apply to the decayed score of the record §1.1 evaluates:
   additional layer, never a replacement).
 - The atomic update adds this request's contributions **before** comparing
   thresholds: a request that itself crosses a boundary is acted on, not the
-  next one.
+  next one. Tier comparisons allow a small tolerance (1e-3 points) for the
+  decay accumulated across a burst's inter-request intervals, so the
+  boundary-crossing request is still acted on; the tolerance sits three
+  orders below the smallest gap between earned levels (one integer point),
+  so it can never fire early.
 
 **Options — block status code:** 429 + `Retry-After` (recommended; matches the
 flood-denial precedent and honestly signals temporariness) vs 403 + block
