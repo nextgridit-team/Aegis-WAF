@@ -148,20 +148,23 @@ type waiverModes struct {
 	markup   bool
 	uploads  bool
 	images   bool
+	// placeholders: the ${name} text waiver (#305).
+	placeholders bool
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
 // was not counted, per family, and the parsed GraphQL documents for the
 // literal pass.
 type waiverOutcome struct {
-	waived         []int
-	searchWaived   []int
-	graphqlWaived  []int
-	richTextWaived []int
-	markupWaived   []int
-	uploadNames    []string
-	imageWaived    []int
-	documents      map[string]*graphqlDocument
+	waived            []int
+	searchWaived      []int
+	graphqlWaived     []int
+	richTextWaived    []int
+	markupWaived      []int
+	uploadNames       []string
+	imageWaived       []int
+	placeholderWaived []int
+	documents         map[string]*graphqlDocument
 }
 
 // waiverFamily remembers which rule ids of one family had weight removed.
@@ -198,6 +201,9 @@ type waiverContext struct {
 	uploads    uploadNames
 	image      waiverFamily
 	images     imageArguments
+	// placeholder: the ${name} text waiver's rule ids (#305).
+	placeholder  waiverFamily
+	placeholders placeholderArguments
 }
 
 // waiveData removes the weight of one matched value under the first family
@@ -230,7 +236,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveImage(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) {
+			if !w.waiveImage(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -268,16 +274,17 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		return true, true, outcome
 	}
 	ctx := waiverContext{
-		modes:      modes,
-		prose:      waiverFamily{seen: map[int]bool{}},
-		graphql:    waiverFamily{seen: map[int]bool{}},
-		richText:   waiverFamily{seen: map[int]bool{}},
-		search:     waiverFamily{seen: map[int]bool{}},
-		structured: structuredArguments{},
-		arguments:  markupArguments{},
-		markup:     waiverFamily{seen: map[int]bool{}},
-		image:      waiverFamily{seen: map[int]bool{}},
-		images:     imageArguments{},
+		modes:       modes,
+		prose:       waiverFamily{seen: map[int]bool{}},
+		graphql:     waiverFamily{seen: map[int]bool{}},
+		richText:    waiverFamily{seen: map[int]bool{}},
+		search:      waiverFamily{seen: map[int]bool{}},
+		structured:  structuredArguments{},
+		arguments:   markupArguments{},
+		markup:      waiverFamily{seen: map[int]bool{}},
+		image:       waiverFamily{seen: map[int]bool{}},
+		images:      imageArguments{},
+		placeholder: waiverFamily{seen: map[int]bool{}},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
@@ -289,14 +296,16 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	sort.Ints(ctx.richText.ids)
 	sort.Ints(ctx.markup.ids)
 	sort.Ints(ctx.image.ids)
+	sort.Ints(ctx.placeholder.ids)
 	return true, score-ctx.removed >= threshold, waiverOutcome{
-		waived:         ctx.prose.ids,
-		searchWaived:   ctx.search.ids,
-		graphqlWaived:  ctx.graphql.ids,
-		richTextWaived: ctx.richText.ids,
-		markupWaived:   ctx.markup.ids,
-		uploadNames:    ctx.uploads.confirmed,
-		imageWaived:    ctx.image.ids,
-		documents:      ctx.documents,
+		waived:            ctx.prose.ids,
+		searchWaived:      ctx.search.ids,
+		graphqlWaived:     ctx.graphql.ids,
+		richTextWaived:    ctx.richText.ids,
+		markupWaived:      ctx.markup.ids,
+		uploadNames:       ctx.uploads.confirmed,
+		imageWaived:       ctx.image.ids,
+		placeholderWaived: ctx.placeholder.ids,
+		documents:         ctx.documents,
 	}
 }

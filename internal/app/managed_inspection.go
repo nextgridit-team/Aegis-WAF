@@ -230,15 +230,16 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	// first; the decode pass keeps CRS's own threshold rule unchanged.
 	if runtime.AegisThreshold {
 		evaluated, block, outcome := proseDecision(transaction, runtime.Options.Threshold, waiverModes{
-			prose:      runtime.ProseConfirm,
-			decoded:    runtime.ProseDecoded,
-			structured: runtime.Options.structuredText(),
-			graphql:    runtime.GraphQLConfirm,
-			body:       inspected,
-			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
-			markup:     runtime.Options.MarkupConfirmation == "on",
-			uploads:    runtime.Options.UploadNames == "on",
-			images:     runtime.Options.ImageConfirmation == "on",
+			prose:        runtime.ProseConfirm,
+			decoded:      runtime.ProseDecoded,
+			structured:   runtime.Options.structuredText(),
+			graphql:      runtime.GraphQLConfirm,
+			body:         inspected,
+			richText:     richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
+			markup:       runtime.Options.MarkupConfirmation == "on",
+			uploads:      runtime.Options.UploadNames == "on",
+			images:       runtime.Options.ImageConfirmation == "on",
+			placeholders: runtime.Options.PlaceholderConfirmation == "on",
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
@@ -246,6 +247,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.RichTextWaived = outcome.richTextWaived
 		result.MarkupWaived = outcome.markupWaived
 		result.ImageWaived = outcome.imageWaived
+		result.PlaceholderWaived = outcome.placeholderWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden

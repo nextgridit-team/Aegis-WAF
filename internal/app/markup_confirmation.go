@@ -312,5 +312,5 @@ func normalizeMarkupConfirmation(value string) (string, error) {
 func (o managedSignatureOptions) appliesThreshold() bool {
 	return o.ProseConfirmation == "on" || o.GraphQLConfirmation == "on" ||
 		o.MarkupConfirmation == "on" || o.UploadNames == "on" ||
-		o.ImageConfirmation == "on" || len(o.RichTextFields) > 0
+		o.ImageConfirmation == "on" || o.PlaceholderConfirmation == "on" || len(o.RichTextFields) > 0
 }
