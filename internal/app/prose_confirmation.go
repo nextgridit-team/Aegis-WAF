@@ -138,6 +138,9 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
+	// unixCommands is the pattern of 932235, for sentence confirmation (#334);
+	// nil without prose confirmation.
+	unixCommands *regexp.Regexp
 	// decoded: prose confirmation also accepts values that are prose once
 	// percent-decoded (#217); only with prose.
 	decoded bool
@@ -218,6 +221,7 @@ type waiverContext struct {
 	quoted     waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
+	sentences  sentenceArguments
 	image      waiverFamily
 	images     imageArguments
 	odata      odataArguments
@@ -278,7 +282,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -330,6 +334,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		structured: structuredArguments{},
 		quoted:     waiverFamily{seen: map[int]bool{}},
 		quotedArgs: placeholderArguments{},
+		sentences:  sentenceArguments{},
 		arguments:  markupArguments{},
 		markup:     waiverFamily{seen: map[int]bool{}},
 		image:      waiverFamily{seen: map[int]bool{}},
