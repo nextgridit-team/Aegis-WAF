@@ -197,6 +197,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			}
 			inspected = prefix[:runtime.Options.BodyLimit]
 		}
+		inspected = selectPlainTextProcessor(transaction, r, inspected, runtime.Options.BodyLimit)
 		if rawContentTypes[requestContentType(r)] {
 			// Allowed types outside the parsed families are forwarded as raw
 			// bytes: the engine never decodes them into arguments, so the
@@ -212,8 +213,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 				return result, true, code
 			}
 		}
+	} else {
+		selectPlainTextProcessor(transaction, r, nil, runtime.Options.BodyLimit)
 	}
-	selectPlainTextProcessor(transaction, r, inspected)
 	interruption, e := transaction.ProcessRequestBody()
 	if e != nil {
 		if result.Inspection != "partial" {

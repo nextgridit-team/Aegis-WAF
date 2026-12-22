@@ -34,6 +34,11 @@ Pre-rc1 hardening:
 - **Evidence.** The hit stays in the rule IDs, is listed in `placeholder_waived_rule_ids` and adds the `placeholder_confirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
+## Unreleased — Error-tracking envelopes and other JSON lines sent as text/plain are inspected, not refused (#304)
+
+- **Browser error reports pass by default.** Error-tracking SDKs send several JSON documents, one per line, as `text/plain`. Such a body was refused by rule 200100. When every line that is not blank is a complete JSON object or array, the lines are now inspected as one JSON array. A body with any other line, or from another site, is still refused.
+- **Upgrade note.** Part of `managed_signatures.text_media_types`, which is on by default, also for existing policies. An application that reads `text/plain` bodies now receives JSON lines; `off` refuses them again, together with CSV, TSV and other plain text.
+
 ## Unreleased — Images sent as data URLs are no longer refused (#296)
 
 - **Signatures, avatars and screenshots pass by default.** Signature pads, image croppers and feedback tools send pictures as `data:image/png;base64,…` in a form field or JSON value. CRS read the URL itself as a shell command (932235, 932260), a request forgery (934170) and script (941130, 941170), so every such request was refused. The new `managed_signatures.image_confirmation` option (`on`, default, or `off`) does not count the attack rules on an argument whose whole value is one PNG, JPEG, GIF or WebP data URL with valid Base64 and content that starts like the declared type.
