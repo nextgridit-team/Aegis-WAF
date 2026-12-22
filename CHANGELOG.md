@@ -27,6 +27,13 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — published engineering standard, enforced lint and vulnerability checks in PR CI (#203)
+
+- **Engineering standard.** `docs/engineering-standards.md` states the rules every change meets — errors checked or propagated with context, bounded execution, validated trust boundaries, unit size limits, single-owner resources, no secrets in logs, tested behavior, documented exports, no dead code, evidence before "done" — each with a compliant Go example, linked from the contribution guide and docs index.
+- **Strict lint profile, ratcheted.** `.golangci.yml` (golangci-lint v2) carries the strict profile: the standard set plus bodyclose, contextcheck, cyclop, errchkjson, errorlint, exhaustive, forcetypeassert, funlen, gosec, misspell, nilerr, noctx, revive, rowserrcheck and related analyzers, with functions ≤ 60 lines, cyclomatic complexity ≤ 10 and nesting ≤ 4. PR CI lints only new and changed lines (`--new-from-rev` at the PR base), so the known legacy backlog (#202) does not block unrelated work while it is burned down package by package.
+- **govulncheck in CI.** Every pull request and a weekly run on `main` fail on any reachable vulnerability.
+- **`make lint`** runs the same pinned checks locally.
+
 ## Unreleased — request-path inspection closes and compares errors explicitly (#204)
 
 - **Inspection error hygiene, first slice.** The request-path inspection lifecycle now states what happens to every error: the Coraza transaction and buffered-body closes in managed, decode and streamed-response inspection are written as explicit best-effort cleanup (`defer func() { _ = tx.Close() }()`), each with the reason the discarded close error has no handler (results are already collected, the transaction is discarded, the response is already written). The XML tokenizer and XML body processor compare sentinel errors with `errors.Is` instead of `==`/`!=`, so a wrapped `io.EOF` is recognized. No behavior change: the closes already ran, in the same order, and `encoding/xml` returns `io.EOF` unwrapped — the fixes make the existing intent checkable and lint-clean, part of the #202 stage-4 lint burn-down that #204 slices by area. Remaining request-path slices (rate state, bot challenge, the ACME challenge write) follow in later PRs.
@@ -65,6 +72,12 @@ Pre-rc1 hardening:
 - **Evidence.** The hits stay in the rule IDs, are listed in `markup_waived_rule_ids` and add the `markup_confirmed` signal. A field declared in `rich_text_fields` keeps reporting `rich_text_waived`.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that must refuse all HTML in its fields should set `managed_signatures.markup_confirmation` to `off`, which restores the previous behavior. In stacked policies, `off` in any of them applies.
 
+## Unreleased — Upload file names with an apostrophe or semicolon are no longer refused (#252)
+
+- **Names such as `Mary O'Neill.pdf` upload by default.** CRS 920120 refuses any upload whose file name contains an apostrophe or a semicolon. The new `managed_signatures.upload_name_confirmation` option (`on`, default, or `off`) does not count that rule on file names when every part header has the exact form browsers send and every such name is ordinary: apostrophes inside or directly after words, semicolons only before a number, and no file extension in front of either. Names that hide a second name or file type, or that carry SQL, shell or script text, count as before, and so do names with `=`, `&`, `"`, `\` or `%` beside an apostrophe or semicolon. Because 920120 was the only default rule that stopped SQL text in file names, confirmed names now also run through the CRS attack detectors.
+- **Evidence.** The hit stays in the rule IDs, is listed in `upload_name_waived_rule_ids` and adds the `upload_name_confirmed` signal.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that passes file names unescaped to a database or a shell should fix that, and can set `managed_signatures.upload_name_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies.
+
 ## Unreleased — MCP contract documents the policy write/rollback payloads and every catalog route (#113)
 
 - `get_management_contract` accepts an optional `operation` pattern (for example `POST /api/policies/{id}/rollback`) and returns only that operation's documentation and required scope instead of the whole contract.
@@ -90,6 +103,11 @@ Pre-rc1 hardening:
 
 - **Injection in a path segment is scored like injection in a parameter.** At PL1 CRS runs its SQLi, XSS, RCE and template-injection detectors on arguments but only a few traversal and protocol rules on the URL path, so `/api/items/<payload>` passed where `?id=<payload>` blocked — while REST routers bind path segments to handler parameters. Each segment that carries syntax is now added to the main signature pass as an argument named `path.<n>` (its 1-based position; `%2F` stays inside its segment), with the same detectors, threshold, prose confirmation and exclusions; syntax-free segments (letters, digits, `_.:-`: slugs, ids, dates, file names) are skipped. A match adds the `path_signature` signal and a `path_fields` list naming the segments, never their values. More than 32 inspected segments, or one over 4 KiB, records inspection `path_limit` and rejects in Block.
 - **Upgrade note.** On by default. A path segment with injection-shaped content (a route parameter carrying a SQL fragment, a template expression or shell metacharacters) can newly reach the threshold; review Observe-mode `path_signature` events before enforcing, and exclude a rule for one segment with a scoped exclusion naming `path.<n>` as its parameter. Revert with `managed_signatures.path_inspection: "off"`. Cost on the in-process inspection benchmark: none for a path whose segments are all syntax-free; about +0.3 ms for a path with two segments that carry syntax.
+
+## Unreleased — Browser CSP reports and text/plain beacons are inspected, not refused (#286)
+
+- **CSP reports and `navigator.sendBeacon` strings pass by default.** CRS 920420 refused `application/csp-report` and `text/plain`. CSP reports are now inspected as JSON. A `text/plain` body is inspected as JSON when it is JSON, otherwise as text and as form fields. A `text/plain` body that looks like another format (markup, broken JSON, multipart), or that a browser sends from another site, is still refused, now by rule 200100 with its own reason.
+- **Upgrade note.** Applies to every policy with `managed_signatures.text_media_types` `on`, the default, and without an `allowed_content_types` list. Policies with such a list behave as before. An application that reads `text/plain` bodies now receives them; set `text_media_types` to `off` to refuse them again, together with CSV and TSV.
 
 ## Unreleased — CSV and TSV request bodies inspected, not refused (#182)
 

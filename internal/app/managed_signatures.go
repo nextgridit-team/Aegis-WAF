@@ -36,6 +36,7 @@ type managedSignatureOptions struct {
 	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
+	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
@@ -79,7 +80,8 @@ type managedSignatureRuntime struct {
 	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
 	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
 	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166),
-	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231) or
+	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231),
+	// 920120 weight on ordinary file names (UploadNames, issue #252) or
 	// the rich-text field rules' weight (RichTextFields, issue #192).
 	AegisThreshold bool
 	ProseConfirm   bool
@@ -87,8 +89,9 @@ type managedSignatureRuntime struct {
 	// once percent-decoded (issue #217); only with ProseConfirm.
 	ProseDecoded   bool
 	GraphQLConfirm bool
-	// LiteralWAF inspects GraphQL string literals: the decode engine's
-	// detectors, compiled even when decode inspection itself is off.
+	// LiteralWAF inspects GraphQL string literals and confirmed upload
+	// names: the decode engine's detectors, compiled even when decode
+	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
 }
@@ -134,6 +137,9 @@ type managedSignatureResult struct {
 	// MarkupWaived lists the XSS rules whose weight was not counted because
 	// the argument is inert markup (issue #231); they stay in RuleIDs.
 	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
+	// UploadNameWaived lists 920120 when its weight was not counted because
+	// the uploaded file names are ordinary (issue #252); it stays in RuleIDs.
+	UploadNameWaived []int `json:"upload_name_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -225,6 +231,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, invalid("GraphQL confirmation must be on or off")
 	}
 	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
+		return o, e
+	}
+	if o.UploadNames, e = normalizeUploadNames(o.UploadNames); e != nil {
 		return o, e
 	}
 	if o.Paranoia == 0 {
@@ -615,12 +624,13 @@ func reportableRuleObserver(reportable map[int]bool) func(rule types.RuleMetadat
 	}
 }
 
-// compileDecodingWAFs builds the decode and GraphQL-literal engines when
-// either is enabled; nil WAFs mean the features are off. It also reports
-// whether GraphQL confirmation applies.
+// compileDecodingWAFs builds the decode engine and the literal engine (GraphQL
+// strings and confirmed upload names) when a feature needs them; nil WAFs mean
+// the features are off. It also reports whether GraphQL confirmation applies.
 func compileDecodingWAFs(decodeConfiguration coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, graphqlConfirm bool, e error) {
 	graphqlConfirm = options.GraphQLConfirmation == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm {
+	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
+	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm {
 		return nil, nil, false, nil
 	}
 	removed := exclusionRemovalDirective(options.Exclusions)
@@ -677,7 +687,7 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	if e != nil {
 		return nil, e
 	}
-	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
+	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + "\n" + exceptionDirectives(options.ScopedExclusions))
 	if packEnabled(options, pack) {
 		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
 	}
@@ -692,7 +702,7 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
-	// The decode engine also inspects GraphQL string literals.
+	// The decode engine also inspects GraphQL string literals and file names.
 	decodeWAF, literalWAF, graphqlConfirm, e := compileDecodingWAFs(decodeConfiguration, options, known)
 	if e != nil {
 		return nil, e

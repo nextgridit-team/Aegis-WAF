@@ -213,6 +213,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			}
 		}
 	}
+	selectPlainTextProcessor(transaction, r, inspected)
 	interruption, e := transaction.ProcessRequestBody()
 	if e != nil {
 		if result.Inspection != "partial" {
@@ -236,6 +237,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			body:       inspected,
 			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 			markup:     runtime.Options.MarkupConfirmation == "on",
+			uploads:    runtime.Options.UploadNames == "on",
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
@@ -245,6 +247,12 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
+		}
+		if len(outcome.uploadNames) > 0 {
+			result.UploadNameWaived = []int{uploadNameRule}
+			if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, uploadInspection(outcome.uploadNames), r, ip, reliable, &result); reject {
+				return result, true, code
+			}
 		}
 		if len(outcome.graphqlWaived) > 0 {
 			// The grammar weight was not counted, so the data the documents
