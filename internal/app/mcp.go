@@ -333,7 +333,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			return nil
 		}, false, false},
 		{"list_access_logs", "Read request metadata with optional filters (input keys: site_id, client_ip as exact IP or CIDR, blocked, status, rule_id, request_id, host, policy_id, path_class, from/to as RFC3339, limit up to 200) and cursor pagination; returns {rows,next_cursor}. The same filters, plus a bounded CSV/JSON export, are available through management_operation on GET /api/access-logs and /api/access-logs/export. No request bodies or retained evidence. Requires evidence permission.", "evidence", "GET", a.listAccess, false, true},
-		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content.", "evidence", "GET", a.requestDetails, true, false},
+		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content. The response omits the recorded policy snapshot by default; pass include_policy_snapshot true only when that definition itself is needed.", "evidence", "GET", a.requestDetails, true, false},
 		{"list_evidence", "Read opt-in retained traffic samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
@@ -354,6 +354,9 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			props["id"] = map[string]any{"type": "integer", "minimum": 1}
 			required = append(required, "id")
 		}
+		if t.name == "get_request_details" {
+			props["include_policy_snapshot"] = map[string]any{"type": "boolean", "description": "Return the full recorded policy snapshot; the default response omits it"}
+		}
 		if t.body {
 			props["input"] = map[string]any{"type": "object"}
 			required = append(required, "input")
@@ -364,9 +367,10 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				return agentError("permission denied"), nil
 			}
 			var args struct {
-				SimulationID string          `json:"simulation_id,omitempty"`
-				ID           int64           `json:"id"`
-				Input        json.RawMessage `json:"input"`
+				SimulationID          string          `json:"simulation_id,omitempty"`
+				ID                    int64           `json:"id"`
+				Input                 json.RawMessage `json:"input"`
+				IncludePolicySnapshot bool            `json:"include_policy_snapshot,omitempty"`
 			}
 			decoder := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
 			decoder.DisallowUnknownFields()
@@ -398,6 +402,10 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 					return agentError(err.Error()), nil
 				}
 				path = "/api/access-logs" + query
+			case "get_request_details":
+				if args.IncludePolicySnapshot {
+					path = "/api?include_policy_snapshot=true"
+				}
 			}
 			if pattern != "" {
 				candidate, err := simulationCandidateHash(t.method, path, payload)

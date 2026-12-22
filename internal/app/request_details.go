@@ -165,6 +165,10 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 	if len(policyRaw) > 0 {
 		historical = json.RawMessage(policyRaw)
 	}
-	respond(w, 200, map[string]any{"event": json.RawMessage(raw), "application": map[string]any{"name": siteName, "current_hostnames": domains}, "policy_snapshot": historical, "custom_rules": custom, "managed_rules": managed, "managed_metadata": managedState, "evidence": captured, "evidence_state": evidenceState, "evidence_expires_at": evidenceExpires})
+	detail := map[string]any{"event": json.RawMessage(raw), "application": map[string]any{"name": siteName, "current_hostnames": domains}, "custom_rules": custom, "managed_rules": managed, "managed_metadata": managedState, "evidence": captured, "evidence_state": evidenceState, "evidence_expires_at": evidenceExpires}
+	if r.URL.Query().Get("include_policy_snapshot") == "true" {
+		detail["policy_snapshot"] = historical
+	}
+	respond(w, 200, detail)
 	return nil
 }

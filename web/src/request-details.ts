@@ -44,7 +44,7 @@ type Context = {
 export function makeRequestDetails(c: Context) {
   return async (id: number) => {
     const dialog = document.getElementById("editor") as HTMLDialogElement;
-    const detail = await c.api<Detail>(`/access-logs/${id}`);
+    const detail = await c.api<Detail>(`/access-logs/${id}?include_policy_snapshot=true`);
     if (!dialog.isConnected) return;
     const { event } = detail;
     const { esc } = c;

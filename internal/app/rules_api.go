@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -268,12 +269,69 @@ func (a *App) listRuleHistory(w http.ResponseWriter, r *http.Request, _ identity
 	if e != nil {
 		return e
 	}
-	var data []byte
-	e = a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,spec,enabled,expires_at,at,actor FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 20) x", id).Scan(&data)
+	limit, e := historyLimit(r)
 	if e != nil {
 		return e
 	}
-	respond(w, 200, json.RawMessage(data))
+	if r.URL.Query().Get("summary") != "true" {
+		var data []byte
+		e = a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,spec,enabled,expires_at,at,actor FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT $2) x", id, limit).Scan(&data)
+		if e != nil {
+			return e
+		}
+		respond(w, 200, json.RawMessage(data))
+		return nil
+	}
+	type ruleRevision struct {
+		ID        int64
+		Spec      []byte
+		Enabled   bool
+		ExpiresAt *time.Time
+		At        time.Time
+		Actor     string
+	}
+	rows, e := a.db.Query(r.Context(), "SELECT id,spec,enabled,expires_at,at,actor FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT $2", id, limit+1)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	var recorded []ruleRevision
+	for rows.Next() {
+		var row ruleRevision
+		if e := rows.Scan(&row.ID, &row.Spec, &row.Enabled, &row.ExpiresAt, &row.At, &row.Actor); e != nil {
+			return e
+		}
+		recorded = append(recorded, row)
+	}
+	if e := rows.Err(); e != nil {
+		return e
+	}
+	summary := make([]map[string]any, 0, len(recorded))
+	for n, row := range recorded {
+		if n == limit {
+			break
+		}
+		var changed []string
+		if n+1 < len(recorded) {
+			previous := recorded[n+1]
+			changed = []string{}
+			if previous.Enabled != row.Enabled {
+				changed = append(changed, "enabled")
+			}
+			switch {
+			case previous.ExpiresAt == nil && row.ExpiresAt == nil:
+			case previous.ExpiresAt == nil || row.ExpiresAt == nil:
+				changed = append(changed, "expires_at")
+			case !previous.ExpiresAt.Equal(*row.ExpiresAt):
+				changed = append(changed, "expires_at")
+			}
+			if !bytes.Equal(bytes.TrimSpace(previous.Spec), bytes.TrimSpace(row.Spec)) {
+				changed = append(changed, "spec")
+			}
+		}
+		summary = append(summary, map[string]any{"id": row.ID, "enabled": row.Enabled, "expires_at": row.ExpiresAt, "at": row.At, "actor": row.Actor, "changed": changed})
+	}
+	respond(w, 200, summary)
 	return nil
 }
 func (a *App) listTrafficSettings(w http.ResponseWriter, r *http.Request, _ identity) error {
