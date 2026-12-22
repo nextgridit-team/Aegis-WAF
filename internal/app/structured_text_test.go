@@ -138,6 +138,25 @@ func TestStructuredTextNeedsEveryValue(t *testing.T) {
 	}
 }
 
+// TestStructuredTextWithMarkup sends a list, a search and inert markup in one
+// request: each family waives its own hits, and an attack beside them blocks.
+func TestStructuredTextWithMarkup(t *testing.T) {
+	a, runtime := proseRuntime(t, "block", nil)
+	body := "list=" + url.QueryEscape(taskList) + "&search=" + url.QueryEscape(exclusionFor) +
+		"&html=" + url.QueryEscape(`<p style="color:red">Hello</p>`)
+	for suffix, want := range map[string]bool{"": false, "&id=" + url.QueryEscape("1' or 1=1-- -"): true} {
+		r := proseRequest("POST", "/notes", body+suffix)
+		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+		_ = r.Body.Close()
+		if blocked != want {
+			t.Errorf("with %q: blocked=%v, want %v; ids=%v", suffix, blocked, want, result.RuleIDs)
+		}
+		if len(result.ProseWaived) == 0 || !slices.Equal(result.SearchWaived, []int{942100}) || !slices.Contains(result.MarkupWaived, 941100) {
+			t.Errorf("with %q: prose=%v search=%v markup=%v", suffix, result.ProseWaived, result.SearchWaived, result.MarkupWaived)
+		}
+	}
+}
+
 func TestStructuredTextSetting(t *testing.T) {
 	for name, mutate := range map[string]func(*managedSignatureOptions){
 		"own option off":  func(o *managedSignatureOptions) { o.ProseStructured = "off" },

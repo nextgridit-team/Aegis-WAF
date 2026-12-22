@@ -430,6 +430,7 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //   - paranoia: maximum; thresholds and body limits: minimum; oversize
 //     actions: reject beats process_partial
 //   - allowed methods: intersection
+//   - markup confirmation: off, which counts more weight, beats on
 //   - structured text confirmation: off, which counts more weight, beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
@@ -469,6 +470,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		if options.ProseStructured == "off" {
 			out.ProseStructured = "off"
+		}
+		if options.MarkupConfirmation == "off" {
+			out.MarkupConfirmation = "off"
 		}
 		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
 		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
