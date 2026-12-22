@@ -153,6 +153,7 @@ func TestConnectionCapsReleaseAndReload(t *testing.T) {
 	third.Body.Close()
 }
 func TestStreamingDurationIdleAndObserve(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, mode     string
 		duration, idle int

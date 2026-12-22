@@ -56,12 +56,21 @@ func (c *testAPI) call(method, path string, body any, want int) []byte {
 	}
 	return data
 }
+
+// dbTestSlots bounds how many database-backed tests run concurrently: the
+// suite parallelizes across the host's cores, but every replica keeps its
+// own connection pool and the postgres behind TEST_DATABASE_URL caps
+// concurrent connections. Serial tests acquire and release immediately.
+var dbTestSlots = make(chan struct{}, 12)
+
 func testDB(t *testing.T) Config {
 	t.Helper()
 	raw := os.Getenv("TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("set TEST_DATABASE_URL to run real PostgreSQL integration tests")
 	}
+	dbTestSlots <- struct{}{}
+	t.Cleanup(func() { <-dbTestSlots })
 	ctx := context.Background()
 	admin, e := pgxpool.New(ctx, raw)
 	if e != nil {
@@ -79,7 +88,7 @@ func testDB(t *testing.T) Config {
 	q := u.Query()
 	q.Set("search_path", schemaName)
 	u.RawQuery = q.Encode()
-	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond}
+	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond, FeedInterval: 50 * time.Millisecond}
 }
 func newTestReplica(t *testing.T, cfg Config) *App {
 	t.Helper()
@@ -119,6 +128,7 @@ func eventually(t *testing.T, fn func() bool) {
 	t.Fatal("condition did not converge")
 }
 func TestIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	ctx := context.Background()

@@ -51,6 +51,7 @@ func adminScopeID(t *testing.T, rows []map[string]any, username string) int64 {
 }
 
 func TestAdministratorApplicationScope(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = cfg
 	_ = a
@@ -148,6 +149,7 @@ func TestAdministratorApplicationScope(t *testing.T) {
 }
 
 func TestAdministratorApplicationScopeReassignment(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = a
 	owner := adminClient(t, s)

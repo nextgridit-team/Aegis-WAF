@@ -109,8 +109,25 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 				return e
 			}
 		} else {
-			if _, e := readRule(ctx, tx, id, true); e != nil {
+			prior, e := readRule(ctx, tx, id, true)
+			if e != nil {
 				return e
+			}
+			if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+				return e
+			}
+			if i.TightenOnly {
+				// #224: a tighten-only key may only edit its own rules, and
+				// the edit may not weaken a block or exceed the block
+				// lifetime bound.
+				if prior.Spec.Action == "block" && spec.Action != "block" {
+					a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
+					return invalid("tighten-only keys cannot turn a blocking rule into a weaker action")
+				}
+				if spec.Action == "block" && spec.TTLSeconds != 0 && (spec.TTLSeconds < 60 || spec.TTLSeconds > 3600) {
+					a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+					return invalid("tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+				}
 			}
 			if e := ruleHistory(ctx, tx, id, i.Username); e != nil {
 				return e
@@ -146,6 +163,18 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		if e != nil {
 			return e
 		}
+		if i.TightenOnly {
+			// #224: tighten-only keys activate blocking rules for a
+			// bounded lifetime only, and their active-block cap holds
+			// inside the same transaction as the activation.
+			if body.Action == "block" && (body.TTLSeconds < 60 || body.TTLSeconds > 3600) {
+				a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must activate blocking rules for 60–3600 seconds")
+				return invalid("tighten-only keys must activate blocking rules for 60–3600 seconds")
+			}
+			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
+				return e
+			}
+		}
 		record.Spec.Action = body.Action
 		record.Spec.TTLSeconds = body.TTLSeconds
 		if _, e = compileRule(record.Spec); e != nil {
@@ -180,6 +209,9 @@ func (a *App) disableRule(w http.ResponseWriter, r *http.Request, i identity) er
 		if _, e := readRule(ctx, tx, id, true); e != nil {
 			return e
 		}
+		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+			return e
+		}
 		if e := ruleHistory(ctx, tx, id, i.Username); e != nil {
 			return e
 		}
@@ -205,13 +237,17 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
-		if _, e := readRule(ctx, tx, id, true); e != nil {
+		current, e := readRule(ctx, tx, id, true)
+		if e != nil {
+			return e
+		}
+		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
 			return e
 		}
 		var data []byte
 		var enabled bool
 		var expires *time.Time
-		e := tx.QueryRow(ctx, "SELECT spec,enabled,expires_at FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 1", id).Scan(&data, &enabled, &expires)
+		e = tx.QueryRow(ctx, "SELECT spec,enabled,expires_at FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 1", id).Scan(&data, &enabled, &expires)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return apiError{409, "no previous rule revision exists"}
 		}
@@ -224,6 +260,12 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 		}
 		if _, e = compileRule(spec); e != nil {
 			return invalid("previous revision is not valid")
+		}
+		if i.TightenOnly && current.Spec.Action == "block" && spec.Action != "block" {
+			// #224: rolling a blocking rule back to a weaker action is a
+			// loosening change.
+			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot roll a blocking rule back to a weaker action")
+			return invalid("tighten-only keys cannot roll a blocking rule back to a weaker action")
 		}
 		if e = checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
 			return e

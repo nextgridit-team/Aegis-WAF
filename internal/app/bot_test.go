@@ -158,6 +158,7 @@ func captchaAnswer(t *testing.T, a *App, cookie *http.Cookie) (botClaims, string
 	return claims, string(digits)
 }
 func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, forwarded := captchaFixture(t)
 	w, event := botProbe(t, a, "GET", "/", "Mozilla/5.0 Chrome/144", "")
 	if w.Code != 200 || len(w.Result().Cookies()) != 0 || event.bot.Decision != "allow" {
@@ -241,6 +242,7 @@ func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
 }
 
 func TestCaptchaAttemptsOriginReplayAndExpiry(t *testing.T) {
+	t.Parallel()
 	a, b, _, _, _ := captchaFixture(t)
 	w, _ := botProbe(t, a, "GET", "/", "headlesschrome", "")
 	pending := cookieNamed(t, w, botPendingCookie)
@@ -289,6 +291,7 @@ func TestCaptchaAttemptsOriginReplayAndExpiry(t *testing.T) {
 }
 
 func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
+	t.Parallel()
 	a, _, _, site, _ := captchaFixture(t)
 	w, _ := botProbe(t, a, "GET", "/", "headlesschrome", "")
 	pending := cookieNamed(t, w, botPendingCookie)
@@ -347,6 +350,7 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 }
 
 func TestCaptchaOwnedHeadersCannotBeOverridden(t *testing.T) {
+	t.Parallel()
 	a, _, _, site, _ := captchaFixture(t)
 	settings, _ := normalizeHeaders(HeaderSettings{ResponseSet: map[string]string{"Content-Type": "application/json", "Cache-Control": "public,max-age=99999", "Content-Security-Policy": "default-src 'none'"}, ResponseRemove: []string{"Set-Cookie"}, HSTS: &HSTSSettings{Enabled: true, MaxAgeSeconds: 86400}})
 	for _, route := range a.active.Load().routes {

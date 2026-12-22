@@ -39,6 +39,7 @@ func TestFloodCapacityAlertKindValidation(t *testing.T) {
 // saturation is visible only via the dashboard signals panel or direct
 // access-log queries.
 func TestFloodCapacityAlert(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
 	a := newTestReplica(t, cfg)
