@@ -577,6 +577,963 @@
       "headers": {"Content-Type": "application/json", "X-Webhook-Secret": "synthetic-shared-secret-1234567890"},
       "body_json": {"type": "registration.completed", "created": 1770000042, "data": {"user_id": "usr_3391", "plan": "team", "seats": 12, "source_ip": "198.51.100.42", "referrer": "https://partner.example.com/offer"}},
       "note": "SaaS registration webhook including the client's documentation-range IP and a referrer URL."
+    },
+    {
+      "id": "text-001",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/tickets/4471/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"body": "Hi team, the export finished but two rows are missing. Can someone check whether the filter from last week is still on?", "internal": false},
+      "note": "Plain support comment."
+    },
+    {
+      "id": "text-002",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/reviews",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"product_id": 912, "rating": 5, "title": "Best purchase this year!", "text": "Didn't expect much at this price, but it's sturdy & quiet. My wife's already ordered a second one; 10/10."},
+      "note": "Product review with apostrophes, an ampersand, a semicolon and a slash."
+    },
+    {
+      "id": "text-003",
+      "category": "API free text",
+      "method": "PATCH",
+      "path": "/api/v1/tasks/812",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Update pricing page", "description": "- [ ] change copy\n- [ ] select new hero image\n- [x] delete old banner from the header\n\nDue: Friday"},
+      "note": "Task edit with a checklist that uses select, delete and from as ordinary words."
+    },
+    {
+      "id": "text-004",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"to": ["jonas"], "text": "lunch at 12:30? there's a new place on 5th & Main -- they do take-out too :)"},
+      "note": "Chat message with a double hyphen and an emoticon."
+    },
+    {
+      "id": "text-005",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/calendar/events",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "1:1 Ana / Pedro", "start": "2026-12-22T09:00:00+01:00", "end": "2026-12-22T09:30:00+01:00", "location": "Room 4 (2nd floor)", "notes": "Agenda: goals; blockers; time off"},
+      "note": "Calendar event with parentheses and semicolons."
+    },
+    {
+      "id": "text-006",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/crm/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"account": "Lindqvist & Sons", "note": "Spoke with Grace O'Neill (CFO). Budget is <$20k, decision before end of Q1. Next step: send quote #2231 and call back on 14/01."},
+      "note": "Sales note with an O' surname, a less-than sign, a hash and a date."
+    },
+    {
+      "id": "text-007",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/recipes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Tomato soup", "steps": ["Chop the onion", "Cut & drain the tomatoes", "Heat oil; add garlic", "Simmer for 20 min, then blend", "Echo the garnish from the photo"], "tags": ["soup", "quick"]},
+      "note": "Recipe steps, short imperative sentences."
+    },
+    {
+      "id": "text-008",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/surveys/77/answers",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"answers": [{"q": 1, "a": "Yes"}, {"q": 2, "a": "I'd use it if the app would remember my settings"}, {"q": 3, "a": "N/A"}, {"q": 4, "a": "price > features"}]},
+      "note": "Survey answers with an apostrophe and a greater-than sign."
+    },
+    {
+      "id": "text-009",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/translate",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"source": "en", "target": "de", "text": "Please select your country from the list, or enter your postcode where it says \"Location\"."},
+      "note": "Translation request; the text contains select ... from ... where as prose."
+    },
+    {
+      "id": "text-010",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/assistant/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"messages": [{"role": "system", "content": "You are a helpful shopping assistant."}, {"role": "user", "content": "Which laptop is better for video editing, and is the 32GB version worth it?"}], "temperature": 0.2, "stream": false},
+      "note": "Chat-completion request from a shop assistant widget."
+    },
+    {
+      "id": "text-011",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/assistant/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"messages": [{"role": "user", "content": "Write a Python function that reads a CSV file and prints the total of the second column.\n\n```python\nimport csv\n\ndef total(path):\n    with open(path) as f:\n        return sum(float(r[1]) for r in csv.reader(f))\n```\nWhy does it fail on the header row?"}]},
+      "note": "Coding question to an assistant with a short Python snippet."
+    },
+    {
+      "id": "text-012",
+      "category": "API free text",
+      "method": "PUT",
+      "path": "/api/v1/employees/3391",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Siobhán O'Brien-Smith", "title": "Sr. Engineer, R&D", "emergency_contact": {"name": "D'Angelo Russo", "phone": "+1 (555) 010-0199 ext. 4"}},
+      "note": "HR record with apostrophes, a hyphenated name and a formatted phone number."
+    },
+    {
+      "id": "text-013",
+      "category": "API free text",
+      "method": "POST",
+      "path": "/api/v1/automations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Late invoices", "condition": "amount > 500 and days_overdue >= 14", "template": "Hello {{customer.first_name}}, invoice {{invoice.number}} is overdue.", "schedule": "0 9 * * 1-5"},
+      "note": "Automation rule with a comparison expression, a mail-merge template and a cron schedule."
+    },
+    {
+      "id": "text-014",
+      "category": "API free text",
+      "method": "PUT",
+      "path": "/api/v1/feature-flags/new-checkout",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"enabled": true, "rollout": 0.25, "rules": [{"attribute": "email", "operator": "matches", "value": "^.+@example\\.com$"}]},
+      "note": "Feature flag rule with an e-mail regular expression."
+    },
+    {
+      "id": "dev-001",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/questions/ask",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=How+do+I+join+two+tables+and+keep+unmatched+rows%3F&body=I+have+this+query%3A%0A%0ASELECT+o.id%2C+c.name%0AFROM+orders+o%0AINNER+JOIN+customers+c+ON+c.id+%3D+o.customer_id%0AWHERE+o.total+%3E+100%3B%0A%0AOrders+without+a+customer+disappear.+Should+I+use+LEFT+JOIN+instead%3F&tags=sql+postgresql+join",
+      "note": "Forum question that contains a complete SQL query."
+    },
+    {
+      "id": "dev-002",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/questions/8841/answers",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "body=Use+a+parameterised+query+instead+of+string+concatenation%3A%0A%0A%60%60%60js%0Aconst+res+%3D+await+db.query%28%27SELECT+%2A+FROM+users+WHERE+email+%3D+%241%27%2C+%5Bemail%5D%29%3B%0A%60%60%60%0A%0AThat+also+fixes+the+quoting+problem.",
+      "note": "Forum answer in Markdown recommending a parameterised query."
+    },
+    {
+      "id": "dev-003",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/questions/8850/answers",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "body=You+need+to+restart+the+service+after+editing+the+unit+file%3A%0A%0A++++sudo+systemctl+daemon-reload%0A++++sudo+systemctl+restart+nginx%0A%0AThen+check+%60journalctl+-u+nginx+--since+today%60.",
+      "note": "Forum answer with shell commands in an indented block."
+    },
+    {
+      "id": "dev-004",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/questions/ask",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Why+is+my+onclick+handler+called+twice%3F&body=Here+is+the+markup%3A%0A%0A%3Cbutton+id%3D%22save%22+onclick%3D%22save%28%29%22%3ESave%3C%2Fbutton%3E%0A%0Aand+in+app.js+I+also+have+document.getElementById%28%27save%27%29.addEventListener%28%27click%27%2C+save%29%3B&tags=javascript+html+events",
+      "note": "Forum question that quotes HTML with an inline event handler and DOM code."
+    },
+    {
+      "id": "dev-005",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/issues",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Crash on startup when config is missing", "description": "Steps to reproduce:\n1. rm config.yml\n2. run ./bin/app serve\n\nTraceback (most recent call last):\n  File \"/srv/app/main.py\", line 42, in <module>\n    cfg = load(open('config.yml'))\nFileNotFoundError: [Errno 2] No such file or directory: 'config.yml'"},
+      "note": "Bug report with a Python traceback and file paths."
+    },
+    {
+      "id": "dev-006",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/issues",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "NullPointerException in OrderService", "description": "java.lang.NullPointerException: Cannot invoke \"String.length()\" because \"name\" is null\n\tat com.example.shop.OrderService.validate(OrderService.java:87)\n\tat com.example.shop.OrderController.create(OrderController.java:41)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)"},
+      "note": "Bug report with a Java stack trace."
+    },
+    {
+      "id": "dev-007",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/merge_requests/91/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"note": "nit: `if (a && b || c)` is hard to read, could you add parentheses? Also `../shared/utils` should be an absolute import."},
+      "note": "Code review note with boolean operators and a relative import path."
+    },
+    {
+      "id": "dev-008",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/snippets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Dockerfile for the worker", "file_name": "Dockerfile", "content": "FROM node:22-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci --omit=dev && npm cache clean --force\nCOPY . .\nCMD [\"node\", \"worker.js\"]\n"},
+      "note": "Snippet of a Dockerfile."
+    },
+    {
+      "id": "dev-009",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/snippets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Nightly backup", "file_name": "backup.sh", "content": "#!/bin/bash\nset -euo pipefail\nstamp=$(date +%F)\npg_dump \"$DATABASE_URL\" | gzip > \"/var/backups/app-$stamp.sql.gz\"\nfind /var/backups -name '*.gz' -mtime +14 -delete\n"},
+      "note": "Snippet of a shell backup script."
+    },
+    {
+      "id": "dev-010",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/snippets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Monthly revenue", "file_name": "revenue.sql", "content": "SELECT date_trunc('month', paid_at) AS month, SUM(total) AS revenue\nFROM invoices\nWHERE status = 'paid'\nGROUP BY 1\nORDER BY 1 DESC;\n"},
+      "note": "Snippet of a reporting query."
+    },
+    {
+      "id": "dev-011",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/wiki/pages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Local setup", "content": "# Local setup\n\n1. Install Go 1.24 and Node 22\n2. Copy `.env.example` to `.env`\n3. Run `make dev`\n\nThe API listens on http://localhost:8080 and the UI on http://localhost:5173.\n\n| Service | Port |\n|---|---|\n| API | 8080 |\n| UI | 5173 |\n", "format": "markdown"},
+      "note": "Wiki page with localhost URLs, inline code and a Markdown table."
+    },
+    {
+      "id": "dev-012",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/projects/12/pipelines/config",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"content": "stages: [test, build]\n\ntest:\n  stage: test\n  image: golang:1.24\n  script:\n    - go vet ./...\n    - go test -race ./...\n  only:\n    - merge_requests\n"},
+      "note": "CI configuration saved from a web editor."
+    },
+    {
+      "id": "dev-013",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/helpdesk/tickets",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Cannot+connect+to+the+VPN&category=Network&description=ping+192.0.2.10+works+but+ssh+times+out.%0AI+ran+%22ipconfig+%2Fall%22+and+the+DNS+suffix+is+empty.+Windows+11%2C+C%3A%5CUsers%5Cmaria%5Cvpn%5Cclient.log+attached.",
+      "note": "Help-desk ticket with network commands and a Windows path."
+    },
+    {
+      "id": "dev-014",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/helpdesk/tickets",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Error+when+saving+a+customer&category=Application&description=I+get+this+message%3A+ERROR%3A+duplicate+key+value+violates+unique+constraint+%22customers_email_key%22+DETAIL%3A+Key+%28email%29%3D%28ana%40example.com%29+already+exists.",
+      "note": "Help-desk ticket that pastes a database error message."
+    },
+    {
+      "id": "dev-015",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/questions/ask",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=What+does+%24%7BVAR%3A-default%7D+mean+in+bash%3F&body=I+found+%60PORT%3D%24%7BPORT%3A-8080%7D%60+in+a+script+and+can%27t+search+for+it.+Is+it+the+same+as+%60%24PORT+%7C%7C+8080%60+in+JavaScript%3F&tags=bash+shell",
+      "note": "Forum question about shell parameter expansion."
+    },
+    {
+      "id": "dev-016",
+      "category": "Developer content",
+      "method": "POST",
+      "path": "/questions/ask",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=CSS+grid%3A+items+overflow+the+container&body=.grid+%7B+display%3A+grid%3B+grid-template-columns%3A+repeat%283%2C+1fr%29%3B+gap%3A+1rem%3B+%7D%0A.grid+%3E+%2A+%7B+min-width%3A+0%3B+%7D%0A%0AWorks+in+Firefox%2C+not+in+Safari.+Any+ideas%3F&tags=css+grid",
+      "note": "Forum question with CSS."
+    },
+    {
+      "id": "search-001",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=%22noise%20cancelling%22%20headphones%20-wireless&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with a quoted phrase and an exclusion operator."
+    },
+    {
+      "id": "search-002",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=men%27s%20running%20shoes%20size%2010%201%2F2&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with an apostrophe and a fraction."
+    },
+    {
+      "id": "search-003",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=levi%27s%20501%20or%20505&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with an apostrophe followed by OR."
+    },
+    {
+      "id": "search-004",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=title%3A%22annual%20report%22%20AND%20year%3A%5B2023%20TO%202025%5D&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Lucene-style query with a range."
+    },
+    {
+      "id": "search-005",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=%28cat%20OR%20dog%29%20AND%20food%20NOT%20%22grain%20free%22&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Boolean search with parentheses."
+    },
+    {
+      "id": "search-006",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=C%2B%2B%20vs%20C%23%20for%20games&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with programming-language names."
+    },
+    {
+      "id": "search-007",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=how%20to%20select%20a%20union%20representative&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Question using select and union as words."
+    },
+    {
+      "id": "search-008",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=rock%20%27n%27%20roll&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with paired apostrophes."
+    },
+    {
+      "id": "search-009",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=50%25%20off%20%26%20free%20shipping&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with a percent sign and an ampersand."
+    },
+    {
+      "id": "search-010",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=who%27s%20who%20in%20the%20european%20union%3F&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Question with an apostrophe and union."
+    },
+    {
+      "id": "search-011",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=tv%2055%22%204k&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with an inch mark (unbalanced double quote)."
+    },
+    {
+      "id": "search-012",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=site%3Adocs.example.com%20install%20guide%20filetype%3Apdf&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with site and filetype operators."
+    },
+    {
+      "id": "search-013",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=price%3C%3D100%20brand%3Dacme&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "Search with comparison operators."
+    },
+    {
+      "id": "search-014",
+      "category": "Search query",
+      "method": "GET",
+      "path": "/search?q=%2A.pdf%20invoices%202025%2F11&page=1",
+      "headers": {"Accept": "text/html,application/xhtml+xml"},
+      "note": "File search with a wildcard and a path-like date."
+    },
+    {
+      "id": "cms-001",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/wp-json/wp/v2/posts/118?_locale=user",
+      "headers": {"Content-Type": "application/json", "X-WP-Nonce": "a1b2c3d4e5", "Accept": "application/json, */*;q=0.1", "X-HTTP-Method-Override": "PUT"},
+      "body_json": {"id": 118, "content": "<!-- wp:paragraph -->\n<p>We are open again from Monday.</p>\n<!-- /wp:paragraph -->", "status": "publish"},
+      "note": "WordPress block-editor save; the editor sends POST with X-HTTP-Method-Override."
+    },
+    {
+      "id": "cms-002",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/wp-json/wp/v2/posts?_locale=user",
+      "headers": {"Content-Type": "application/json", "X-WP-Nonce": "a1b2c3d4e5", "Accept": "application/json, */*;q=0.1"},
+      "body_json": {"title": "Winter opening hours", "content": "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Hours</h2>\n<!-- /wp:heading -->\n\n<!-- wp:list -->\n<ul class=\"wp-block-list\"><li>Mon-Fri 9-17</li><li>Sat 10-14</li></ul>\n<!-- /wp:list -->", "status": "draft"},
+      "note": "WordPress block-editor draft with heading and list blocks."
+    },
+    {
+      "id": "cms-003",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/wp-admin/admin-ajax.php",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "X-Requested-With": "XMLHttpRequest"},
+      "body": "action=heartbeat&_nonce=f0e1d2c3b4&interval=60&screen_id=post&has_focus=true&data%5Bwp-refresh-post-lock%5D%5Bpost_id%5D=118",
+      "note": "WordPress admin heartbeat with bracketed field names."
+    },
+    {
+      "id": "cms-004",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/wp-admin/options.php",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "option_page=general&action=update&_wp_http_referer=%2Fwp-admin%2Foptions-general.php&blogname=Lindqvist+%26+Sons&blogdescription=Furniture+since+1962&siteurl=https%3A%2F%2Fwww.example.com&home=https%3A%2F%2Fwww.example.com&admin_email=admin%40example.com&timezone_string=Europe%2FStockholm&date_format=F+j%2C+Y",
+      "note": "WordPress general settings save."
+    },
+    {
+      "id": "cms-005",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/node/44/edit",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title%5B0%5D%5Bvalue%5D=Annual+meeting&body%5B0%5D%5Bvalue%5D=%3Cp%3EThe+%3Cstrong%3Eannual+meeting%3C%2Fstrong%3E+takes+place+on+4+March.%3C%2Fp%3E%3Cp%3E%3Cimg+src%3D%22%2Fsites%2Fdefault%2Ffiles%2Fhall.jpg%22+alt%3D%22Meeting+hall%22+width%3D%22640%22+height%3D%22360%22+%2F%3E%3C%2Fp%3E&body%5B0%5D%5Bformat%5D=basic_html&form_id=node_page_edit_form&op=Save",
+      "note": "Drupal node save with an embedded image."
+    },
+    {
+      "id": "cms-006",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/admin/pages/12",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "_method=put&title=Contact&body=%3Ch2%3EFind+us%3C%2Fh2%3E%3Cp%3E450+Main+Street%2C+Springfield%3C%2Fp%3E%3Ciframe+src%3D%22https%3A%2F%2Fmaps.example.com%2Fembed%3Fid%3D42%22+width%3D%22600%22+height%3D%22450%22+loading%3D%22lazy%22%3E%3C%2Fiframe%3E",
+      "note": "Page save with an embedded map iframe, as an administrator pastes it."
+    },
+    {
+      "id": "cms-007",
+      "category": "CMS admin",
+      "method": "PUT",
+      "path": "/admin/api/posts/9",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"posts": [{"title": "Product update", "html": "<p>New: <a href=\"https://www.example.com/changelog?ref=blog&utm_source=post\" target=\"_blank\" rel=\"noopener\">see the changelog</a>.</p>", "tags": [{"name": "News"}], "updated_at": "2026-12-01T09:00:00.000Z"}]},
+      "note": "Headless CMS post update over JSON with an HTML body; the admin UI uses PUT."
+    },
+    {
+      "id": "cms-008",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%3Ffamily%3DInter%27%29%3B%0Abody+%7B+font-family%3A+Inter%2C+sans-serif%3B+%7D%0A.hero+%7B+background%3A+url%28%2Fimg%2Fhero.jpg%29+no-repeat+center%3B+%7D%0A%2F%2A+mobile+%2A%2F%0A%40media+%28max-width%3A+600px%29+%7B+.hero+%7B+display%3A+none+%21important%3B+%7D+%7D",
+      "note": "Theme editor custom CSS save."
+    },
+    {
+      "id": "cms-009",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/admin/menus/2",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "items%5B0%5D%5Blabel%5D=Home&items%5B0%5D%5Burl%5D=%2F&items%5B1%5D%5Blabel%5D=About+us&items%5B1%5D%5Burl%5D=%2Fabout-us&items%5B2%5D%5Blabel%5D=Shop&items%5B2%5D%5Burl%5D=https%3A%2F%2Fshop.example.com%2F%3Fref%3Dmenu",
+      "note": "Navigation menu save with bracketed names and URLs."
+    },
+    {
+      "id": "cms-010",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/admin/redirects",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "from=%2Fold-shop%2F%2A&to=https%3A%2F%2Fshop.example.com%2F%241&code=301",
+      "note": "Redirect rule with a wildcard and a capture reference."
+    },
+    {
+      "id": "cms-011",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/admin/newsletter/preview",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Hi+%7B%7B+first_name+%7D%7D%2C+20%25+off+until+Sunday&html=%3Ctable+width%3D%22100%25%22+cellpadding%3D%220%22%3E%3Ctr%3E%3Ctd+align%3D%22center%22%3E%3Ca+href%3D%22https%3A%2F%2Fshop.example.com%2Fsale%22+style%3D%22color%3A%23fff%3Bbackground%3A%230a7%3Bpadding%3A12px+24px%22%3EShop+now%3C%2Fa%3E%3C%2Ftd%3E%3C%2Ftr%3E%3C%2Ftable%3E",
+      "note": "Newsletter preview with a merge tag and table-based HTML mail."
+    },
+    {
+      "id": "cms-012",
+      "category": "CMS admin",
+      "method": "POST",
+      "path": "/admin/media/301",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"alt": "Team photo (2026)", "caption": "From left: Ana, Pedro & Grace", "focal_point": {"x": 0.42, "y": 0.31}},
+      "note": "Media metadata edit."
+    },
+    {
+      "id": "md-001",
+      "category": "Markdown editor",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "id=77&body=%23+Trip+plan%0A%0A%2A+Fri%3A+train+to+Malm%C3%B6%0A%2A+Sat%3A+museum%2C+%2A%2Abook+tickets%21%2A%2A%0A%2A+Sun%3A+back+home%0A%0A%3E+bring+the+umbrella",
+      "note": "Note with a heading, a list and a quote."
+    },
+    {
+      "id": "md-002",
+      "category": "Markdown editor",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "id=78&body=Links%3A%0A%0A-+%5BDocs%5D%28https%3A%2F%2Fdocs.example.com%2Fguide%23install%29%0A-+%21%5Blogo%5D%28https%3A%2F%2Fcdn.example.com%2Flogo.png+%22Logo%22%29%0A-+%3Chttps%3A%2F%2Fwww.example.com%3E%0A%0A---%0A%0ASee+also+%5B%5BTrip+plan%5D%5D.",
+      "note": "Note with links, an image, an autolink, a rule and a wiki link."
+    },
+    {
+      "id": "md-003",
+      "category": "Markdown editor",
+      "method": "POST",
+      "path": "/docs/pages/5/save",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"markdown": "## Retry policy\n\nRequests are retried **3 times** with `backoff = 2 ** attempt`.\n\n```go\nfor i := 0; i < 3; i++ {\n    if err := call(ctx); err == nil {\n        return nil\n    }\n}\n```\n"},
+      "note": "Documentation page with a Go code block."
+    },
+    {
+      "id": "md-004",
+      "category": "Markdown editor",
+      "method": "POST",
+      "path": "/docs/pages/6/save",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"markdown": "## Using the API\n\n```bash\ncurl -H \"Authorization: Bearer $TOKEN\" https://api.example.com/v1/orders | jq '.items[0]'\n```\n\nThe response is JSON:\n\n```json\n{\"items\": [{\"id\": 1}]}\n```\n"},
+      "note": "API documentation with a curl example piped to jq."
+    },
+    {
+      "id": "md-005",
+      "category": "Markdown editor",
+      "method": "POST",
+      "path": "/docs/pages/7/save",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"markdown": "## Embedding the widget\n\nPaste this before the closing body tag:\n\n```html\n<script src=\"https://cdn.example.com/widget.js\" async></script>\n```\n"},
+      "note": "Integration guide whose code block shows a script tag."
+    },
+    {
+      "id": "md-006",
+      "category": "Markdown editor",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "id=79&body=Math+homework%3A+%24x%5E2+%2B+2x+%2B+1+%3D+0%24%2C+so+%24%28x%2B1%29%5E2+%3D+0%24+and+x+%3D+-1.%0A%0A~~wrong%3A+x+%3D+1~~%0A%0AFootnote%5B%5E1%5D%0A%0A%5B%5E1%5D%3A+checked+by+hand",
+      "note": "Note with LaTeX math, strikethrough and a footnote."
+    },
+    {
+      "id": "shop-001",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/checkout/address",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body": "first_name=Aoife&last_name=O%27Connor&address1=Apt.+%234%2C+12+St.+John%27s+Rd&address2=c%2Fo+Murphy+%26+Co.&city=D%C3%BAn+Laoghaire&postcode=A96+X2Y3&country=IE&phone=%2B353+1+555+0142",
+      "note": "Checkout address with apostrophes, a hash, an ampersand and c/o."
+    },
+    {
+      "id": "shop-002",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/checkout/address",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body": "first_name=Jean-Luc&last_name=d%27Arc&address1=3+bis%2C+rue+de+l%27%C3%89glise&city=L%27Ha%C3%BF-les-Roses&postcode=94240&country=FR&instructions=Code+12A%23%3B+sonner+2+fois",
+      "note": "French address with several apostrophes and a door code."
+    },
+    {
+      "id": "shop-003",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/cart/add",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body": "sku=TV-55-4K&qty=1&options%5Bsize%5D=55%22&options%5Bmount%5D=wall+%28%2B%E2%82%AC29%29",
+      "note": "Add to cart with an inch mark and a priced option."
+    },
+    {
+      "id": "shop-004",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/checkout/coupon",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body": "code=SAVE20%25NOW",
+      "note": "Coupon code that contains a percent sign."
+    },
+    {
+      "id": "shop-005",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/checkout/gift",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body": "message=Happy+birthday%2C+Mum%21+%3C3+Love%2C+Tom+%26+Ella+xxx&wrap=on",
+      "note": "Gift message with a text heart."
+    },
+    {
+      "id": "shop-006",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/checkout/payment",
+      "headers": {"Content-Type": "application/json", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body_json": {"method": "card", "token": "tok_synthetic_4f3d9a1c", "amount": {"value": 4447, "currency": "EUR"}, "return_url": "https://shop.example.com/checkout/complete?order=98214&step=3ds", "browser_info": {"user_agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", "color_depth": 24, "time_zone_offset": -60}},
+      "note": "Tokenised card payment with a 3-D Secure return URL and browser data."
+    },
+    {
+      "id": "shop-007",
+      "category": "E-commerce checkout",
+      "method": "GET",
+      "path": "/collections/shoes?filter.v.price.gte=50&filter.v.price.lte=120&filter.v.option.color=Black&sort_by=best-selling",
+      "headers": {"Accept": "text/html", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "note": "Faceted catalogue listing with dotted parameter names."
+    },
+    {
+      "id": "shop-008",
+      "category": "E-commerce checkout",
+      "method": "GET",
+      "path": "/checkout/complete?order=98214&status=success&redirect=%2Faccount%2Forders%2F98214%3Fnew%3D1",
+      "headers": {"Accept": "text/html", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "note": "Return from the payment page with a relative redirect."
+    },
+    {
+      "id": "shop-009",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/account/returns",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body": "order=98214&reason=other&comment=Item+arrived+broken%3B+box+was+open.+Please+drop+off+a+replacement+or+refund+-+thanks.",
+      "note": "Return request with free text."
+    },
+    {
+      "id": "shop-010",
+      "category": "E-commerce checkout",
+      "method": "POST",
+      "path": "/products/912/questions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "body": "name=Pedro&question=Is+it+100%25+cotton%3F+And+does+the+%22XL%22+fit+someone+who%27s+1.95m+%2F+100kg%3F",
+      "note": "Product question with quotes, an apostrophe and units."
+    },
+    {
+      "id": "auth-001",
+      "category": "OAuth/OIDC/SAML",
+      "method": "GET",
+      "path": "/oauth/authorize?response_type=code&client_id=portal&redirect_uri=https%3A%2F%2Fportal.example.com%2Fauth%2Fcallback&scope=openid+profile+email+offline_access&state=xyzABC123-_&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256",
+      "note": "Authorization request with PKCE and an absolute redirect_uri."
+    },
+    {
+      "id": "auth-002",
+      "category": "OAuth/OIDC/SAML",
+      "method": "GET",
+      "path": "/auth/callback?code=SplxlOBeZQQYbYS6WxSbIA&state=eyJyZXR1cm5UbyI6Ii9kYXNoYm9hcmQ%2FdGFiPXVzYWdlIn0%3D&iss=https%3A%2F%2Flogin.example.net",
+      "note": "Authorization callback whose state is Base64 JSON with a return path."
+    },
+    {
+      "id": "auth-003",
+      "category": "OAuth/OIDC/SAML",
+      "method": "GET",
+      "path": "/auth/callback?code=4%2F0AX4XfWh-synthetic_code&scope=email+profile+https%3A%2F%2Fwww.example.com%2Fauth%2Fuserinfo.email+https%3A%2F%2Fwww.example.com%2Fauth%2Fuserinfo.profile+openid&authuser=0&prompt=consent",
+      "note": "Callback with a slash in the code and URL-shaped scopes."
+    },
+    {
+      "id": "auth-004",
+      "category": "OAuth/OIDC/SAML",
+      "method": "GET",
+      "path": "/auth/callback?error=access_denied&error_description=The+user+denied+the+request+%28code%3A+65004%29.&state=xyz",
+      "note": "Authorization error callback."
+    },
+    {
+      "id": "auth-005",
+      "category": "OAuth/OIDC/SAML",
+      "method": "POST",
+      "path": "/oauth/token",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "grant_type=authorization_code&code=SplxlOBeZQQYbYS6WxSbIA&redirect_uri=https%3A%2F%2Fportal.example.com%2Fauth%2Fcallback&client_id=portal&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+      "note": "Token exchange with PKCE."
+    },
+    {
+      "id": "auth-006",
+      "category": "OAuth/OIDC/SAML",
+      "method": "POST",
+      "path": "/auth/callback",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://login.example.net"},
+      "body": "state=xyz&id_token=eyJhbGciOiJSUzI1NiIsImtpZCI6InN5bnRoZXRpYyJ9.eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUubmV0Iiwic3ViIjoidXNlci00MiIsImF1ZCI6InBvcnRhbCIsImVtYWlsIjoibWFyaWEuZ2FyY2lhQGV4YW1wbGUuY29tIiwibm9uY2UiOiJuLTBTNl9XekEyTWoifQ.c3ludGhldGljLXNpZ25hdHVyZQ&session_state=0b9c-synthetic",
+      "note": "form_post response mode with a synthetic ID token."
+    },
+    {
+      "id": "auth-007",
+      "category": "OAuth/OIDC/SAML",
+      "method": "POST",
+      "path": "/saml/acs",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://login.example.net"},
+      "body": "SAMLResponse=PHNhbWxwOlJlc3BvbnNlIHhtbG5zOnNhbWxwPSJ1cm46b2FzaXM6bmFtZXM6dGM6U0FNTDoyLjA6cHJvdG9jb2wiIElEPSJfc3ludGhldGljMSIgVmVyc2lvbj0iMi4wIiBJc3N1ZUluc3RhbnQ9IjIwMjYtMTItMDFUMDk6MDA6MDBaIiBEZXN0aW5hdGlvbj0iaHR0cHM6Ly9wb3J0YWwuZXhhbXBsZS5jb20vc2FtbC9hY3MiPjxzYW1sOklzc3VlciB4bWxuczpzYW1sPSJ1cm46b2FzaXM6bmFtZXM6dGM6U0FNTDoyLjA6YXNzZXJ0aW9uIj5odHRwczovL2xvZ2luLmV4YW1wbGUubmV0PC9zYW1sOklzc3Vlcj48c2FtbHA6U3RhdHVzPjxzYW1scDpTdGF0dXNDb2RlIFZhbHVlPSJ1cm46b2FzaXM6bmFtZXM6dGM6U0FNTDoyLjA6c3RhdHVzOlN1Y2Nlc3MiLz48L3NhbWxwOlN0YXR1cz48L3NhbWxwOlJlc3BvbnNlPg%3D%3D&RelayState=https%3A%2F%2Fportal.example.com%2Fdashboard",
+      "note": "SAML POST binding with a Base64 XML response."
+    },
+    {
+      "id": "auth-008",
+      "category": "OAuth/OIDC/SAML",
+      "method": "GET",
+      "path": "/logout?id_token_hint=eyJhbGciOiJSUzI1NiIsImtpZCI6InN5bnRoZXRpYyJ9.eyJpc3MiOiJodHRwczovL2xvZ2luLmV4YW1wbGUubmV0Iiwic3ViIjoidXNlci00MiIsImF1ZCI6InBvcnRhbCIsImVtYWlsIjoibWFyaWEuZ2FyY2lhQGV4YW1wbGUuY29tIiwibm9uY2UiOiJuLTBTNl9XekEyTWoifQ.c3ludGhldGljLXNpZ25hdHVyZQ&post_logout_redirect_uri=https%3A%2F%2Fportal.example.com%2F",
+      "note": "OIDC logout with an ID token hint."
+    },
+    {
+      "id": "auth-009",
+      "category": "OAuth/OIDC/SAML",
+      "method": "POST",
+      "path": "/login",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "username=maria.garcia%40example.com&password=c0rrect-Horse%3Bbattery%27staple%267&next=%2Fdashboard%3Ftab%3Dusage&csrf_token=f3b1a9d2",
+      "note": "Login with a strong synthetic password that contains punctuation."
+    },
+    {
+      "id": "web-001",
+      "category": "Browser context",
+      "method": "GET",
+      "path": "/",
+      "headers": {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8", "Accept-Language": "en-GB,en;q=0.9,de;q=0.7", "Upgrade-Insecure-Requests": "1", "Cookie": "_ga=GA1.1.123456789.1770000000; _gid=GA1.2.987654321.1770000001; ab_test=%7B%22checkout%22%3A%22B%22%2C%22hero%22%3A%22A%22%7D"},
+      "note": "Home page request with analytics and A/B-test cookies."
+    },
+    {
+      "id": "web-002",
+      "category": "Browser context",
+      "method": "GET",
+      "path": "/pricing?utm_source=newsletter&utm_medium=email&utm_campaign=winter_sale%20%7C%2020%25%20off&gclid=EAIaIQobChMIsynthetic",
+      "headers": {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8", "Accept-Language": "en-GB,en;q=0.9,de;q=0.7", "Upgrade-Insecure-Requests": "1", "Referer": "https://mail.example.net/"},
+      "note": "Landing from a campaign link with UTM parameters."
+    },
+    {
+      "id": "web-003",
+      "category": "Browser context",
+      "method": "GET",
+      "path": "/account",
+      "headers": {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8", "Accept-Language": "en-GB,en;q=0.9,de;q=0.7", "Upgrade-Insecure-Requests": "1", "Cookie": "consent=%7B%22version%22%3A%222.1%22%2C%22groups%22%3A%7B%22necessary%22%3Atrue%2C%22ads%22%3Afalse%7D%2C%22date%22%3A%222026-12-01T09%3A00%3A00.000Z%22%2C%22url%22%3A%22https%3A%2F%2Fwww.example.com%2F%22%7D; session=5f2b8c1e9d"},
+      "note": "Page request with a cookie-consent record."
+    },
+    {
+      "id": "web-004",
+      "category": "Browser context",
+      "method": "GET",
+      "path": "/articles/42",
+      "headers": {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8", "Accept-Language": "en-GB,en;q=0.9,de;q=0.7", "Upgrade-Insecure-Requests": "1", "Referer": "https://search.example.net/?q=how+to+select+a+union+%22pension+plan%22&hl=en"},
+      "note": "Article opened from a search results page whose Referer holds the query."
+    },
+    {
+      "id": "web-005",
+      "category": "Browser context",
+      "method": "GET",
+      "path": "/static/js/app.4f3d9a1c.js?v=2.4.1",
+      "headers": {"Accept": "*/*", "Referer": "https://example.com/"},
+      "note": "Static asset with a cache-busting query."
+    },
+    {
+      "id": "web-006",
+      "category": "Browser context",
+      "method": "GET",
+      "path": "/.well-known/security.txt",
+      "headers": {"Accept": "text/plain"},
+      "note": "Fetch of the well-known security contact file."
+    },
+    {
+      "id": "web-007",
+      "category": "Browser context",
+      "method": "POST",
+      "path": "/csp-report",
+      "headers": {"Content-Type": "application/csp-report"},
+      "body": "{\"csp-report\": {\"document-uri\": \"https://example.com/pricing\", \"violated-directive\": \"script-src-elem\", \"effective-directive\": \"script-src-elem\", \"original-policy\": \"default-src 'self'; script-src 'self'; report-uri /csp-report\", \"blocked-uri\": \"inline\", \"status-code\": 200}}",
+      "note": "Content-Security-Policy violation report sent by the browser."
+    },
+    {
+      "id": "web-008",
+      "category": "Browser context",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {"Content-Type": "text/plain;charset=UTF-8"},
+      "body": "{\"event\": \"page_view\", \"path\": \"/pricing\", \"title\": \"Pricing | Example\", \"duration_ms\": 5321}",
+      "note": "Analytics beacon sent with navigator.sendBeacon, which uses text/plain."
+    },
+    {
+      "id": "web-009",
+      "category": "Browser context",
+      "method": "POST",
+      "path": "/client-errors",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"message": "Uncaught TypeError: Cannot read properties of undefined (reading 'id')", "source": "https://example.com/static/js/app.4f3d9a1c.js", "line": 1, "column": 48213, "stack": "TypeError: Cannot read properties of undefined (reading 'id')\n    at HTMLButtonElement.onclick (https://example.com/cart:1:20)\n    at Array.map (<anonymous>)"},
+      "note": "Front-end error report with a JavaScript stack trace."
+    },
+    {
+      "id": "web-010",
+      "category": "Browser context",
+      "method": "POST",
+      "path": "/preferences",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "theme=dark&return_to=https%3A%2F%2Fexample.com%2Faccount%3Ftab%3Ddisplay%23fonts&font=%27Segoe+UI%27%2C+Arial%2C+sans-serif",
+      "note": "Preference save with a return URL and a CSS font list."
+    },
+    {
+      "id": "mp-009",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/support/tickets",
+      "multipart": [{"name": "subject", "content": "Can't print invoice"}, {"name": "message", "content": "It's stuck on \"Preparing...\" - see the attached log."}, {"name": "attachment", "filename": "print.log", "content_type": "text/plain", "content": "2026-12-01 09:00:01 INFO spooler started\n2026-12-01 09:00:03 ERROR open /var/spool/print/42: permission denied\n"}],
+      "note": "Support form with a log file attached."
+    },
+    {
+      "id": "mp-010",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/careers/apply",
+      "multipart": [{"name": "name", "content": "Zoë O'Hara"}, {"name": "cover_letter", "content": "Dear hiring team,\n\nI've led R&D teams for 8 years & would love to join you.\n\nKind regards,\nZoë"}, {"name": "cv", "filename": "CV Zoë O'Hara (2026).pdf", "content_type": "application/pdf", "content": "%PDF-1.4 synthetic placeholder document"}],
+      "note": "Job application; the file name has spaces, an apostrophe and parentheses."
+    },
+    {
+      "id": "mp-011",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/projects/12/uploads",
+      "multipart": [{"name": "file", "filename": "schema.sql", "content_type": "application/sql", "content": "CREATE TABLE customers (id serial PRIMARY KEY, name text NOT NULL);\nINSERT INTO customers (name) VALUES ('Maria');\n"}],
+      "note": "SQL schema uploaded to a project."
+    },
+    {
+      "id": "mp-012",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/projects/12/uploads",
+      "multipart": [{"name": "file", "filename": "index.html", "content_type": "text/html", "content": "<!doctype html>\n<html><head><title>Demo</title><script src=\"app.js\"></script></head><body><h1>Demo</h1></body></html>\n"}],
+      "note": "HTML page uploaded to a static hosting project."
+    },
+    {
+      "id": "mp-013",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/projects/12/uploads",
+      "multipart": [{"name": "file", "filename": "package.json", "content_type": "application/json", "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"build\": \"vite build && cp -r public dist\"}}"}],
+      "note": "package.json uploaded to a project."
+    },
+    {
+      "id": "mp-014",
+      "category": "Multipart upload",
+      "method": "POST",
+      "path": "/banking/statements/import",
+      "multipart": [{"name": "account", "content": "Business (EUR)"}, {"name": "file", "filename": "statement;2026-11.csv", "content_type": "application/vnd.ms-excel", "content": "Date;Description;Amount\n01.11.2026;\"Café, Köln\";-12,50\n02.11.2026;=SUM adjustments;+3,00\n"}],
+      "note": "Semicolon-separated bank statement, sent with the media type Windows browsers use for CSV."
+    },
+    {
+      "id": "gql-009",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"operationName": "AddComment", "query": "mutation AddComment($id: ID!, $body: String!) { addComment(postId: $id, body: $body) { id body createdAt } }", "variables": {"id": "812", "body": "Didn't work for me -- I had to select \"All rows\" from the menu & retry."}},
+      "note": "Mutation whose variable is free text with quotes, a double hyphen and an ampersand."
+    },
+    {
+      "id": "gql-010",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query Search($q: String!, $where: ProductFilter) { search(query: $q, where: $where, orderBy: PRICE_ASC) { totalCount nodes { __typename ... on Product { id name price } } } }", "variables": {"q": "men's boots", "where": {"price": {"lte": 120}, "inStock": true}}},
+      "note": "Search query with a where filter, an inline fragment and __typename."
+    },
+    {
+      "id": "gql-011",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": [{"operationName": "Me", "query": "query Me { me { id name } }", "variables": {}}, {"operationName": "Cart", "query": "query Cart { cart { id items { sku qty } } }", "variables": {}}],
+      "note": "Batched operations sent as a JSON array, as common clients do."
+    },
+    {
+      "id": "gql-012",
+      "category": "GraphQL",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query Dashboard($withStats: Boolean!) {\n  # header data\n  me { id name }\n  stats @include(if: $withStats) { orders revenue }\n}", "variables": {"withStats": true}},
+      "note": "Multi-line query with a comment and a directive."
+    },
+    {
+      "id": "i18n-009",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/messages",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"text": "J'espère que l'équipe n'a pas oublié l'ordre du jour d'aujourd'hui !"},
+      "note": "French sentence with many apostrophes."
+    },
+    {
+      "id": "i18n-010",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/messages",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"text": "Привет! Встреча перенесена на 15:00 — выберите удобное время из списка."},
+      "note": "Russian sentence with an em dash."
+    },
+    {
+      "id": "i18n-011",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/reviews",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"text": "Çok güzel bir ürün, İstanbul'a 2 günde geldi. Teşekkürler!"},
+      "note": "Turkish review with dotted and dotless letters."
+    },
+    {
+      "id": "i18n-012",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/reviews",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"text": "배송이 빨라요 ^^ 색상도 사진이랑 똑같습니다~ (재구매 의사 있음)"},
+      "note": "Korean review with text emoticons."
+    },
+    {
+      "id": "i18n-013",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/api/v1/messages",
+      "headers": {"Content-Type": "application/json; charset=utf-8"},
+      "body_json": {"text": "שלום, הפגישה נדחתה ליום ג' בשעה 10:30"},
+      "note": "Hebrew message with an apostrophe abbreviation."
+    },
+    {
+      "id": "i18n-014",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Nguy%E1%BB%85n+Th%E1%BB%8B+Minh+Khai&message=T%C3%B4i+mu%E1%BB%91n+%C4%91%E1%BB%95i+%C4%91%E1%BB%8Ba+ch%E1%BB%89+giao+h%C3%A0ng%3B+c%E1%BA%A3m+%C6%A1n%21",
+      "note": "Vietnamese contact form with a semicolon."
+    },
+    {
+      "id": "i18n-015",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2+%E0%B9%83%E0%B8%88%E0%B8%94%E0%B8%B5&message=%E0%B8%82%E0%B8%AD%E0%B9%83%E0%B8%9A%E0%B9%80%E0%B8%AA%E0%B8%99%E0%B8%AD%E0%B8%A3%E0%B8%B2%E0%B8%84%E0%B8%B2%E0%B8%AA%E0%B8%B3%E0%B8%AB%E0%B8%A3%E0%B8%B1%E0%B8%9A+25+%E0%B8%8A%E0%B8%B4%E0%B9%89%E0%B8%99+%E0%B8%A0%E0%B8%B2%E0%B8%A2%E0%B9%83%E0%B8%99%E0%B8%A7%E0%B8%B1%E0%B8%99%E0%B8%A8%E0%B8%B8%E0%B8%81%E0%B8%A3%E0%B9%8C%E0%B8%84%E0%B8%A3%E0%B8%B1%E0%B8%9A",
+      "note": "Thai contact form."
+    },
+    {
+      "id": "i18n-016",
+      "category": "Non-ASCII",
+      "method": "GET",
+      "path": "/search?q=%E3%80%8C%E6%9D%B1%E4%BA%AC%20OR%20%E5%A4%A7%E9%98%AA%E3%80%8D%20%E3%83%9B%E3%83%86%E3%83%AB%201%E6%B3%8A2%E6%97%A5",
+      "note": "Japanese search with corner brackets and an OR operator."
+    },
+    {
+      "id": "i18n-017",
+      "category": "Non-ASCII",
+      "method": "GET",
+      "path": "/wiki/%C3%9Cbergr%C3%B6%C3%9Fentr%C3%A4ger?action=edit&section=2",
+      "note": "Wiki page address with German umlauts."
+    },
+    {
+      "id": "i18n-018",
+      "category": "Non-ASCII",
+      "method": "POST",
+      "path": "/profile",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "display_name=%F0%9F%A6%84+Ella+%E2%9C%A8&bio=%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB+by+day%2C+%F0%9F%8E%B8+by+night+%7C+she%2Fher+%7C+%E2%98%95+%3E+%F0%9F%8D%B5",
+      "note": "Profile with multi-code-point emoji, pipes and a greater-than sign."
     }
   ]
 }
