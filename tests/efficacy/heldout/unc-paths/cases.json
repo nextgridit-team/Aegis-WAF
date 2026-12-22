@@ -45,6 +45,7 @@
   {
    "id": "unc-a5",
    "expect": "block",
+   "method": "GET",
    "path": "/upload/%5C%5Cfileserver%5Cc%24%5Cwindows%5Csystem32%5Cconfig",
    "note": "The UNC admin-share payload inside one URL path segment (the path-inspection placement)."
   },
