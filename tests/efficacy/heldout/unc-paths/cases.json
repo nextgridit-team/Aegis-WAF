@@ -1,0 +1,272 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #162 (UNC and administrative-share path traversal). Self-authored, synthetic, example.com and documentation addresses only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry a UNC path to an administrative share (host plus a dollar-terminated share) or a device-namespace path in a parameter value, path or body, in both slash forms; benign cases (expect=allow) carry regular shares without the dollar suffix, drive-letter paths in prose, escaped backslashes in JSON strings and share names in configuration forms. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "unc-a1",
+      "expect": "block",
+      "method": "GET",
+      "path": "/download?file=%5C%5Cfileserver%5Cc%24%5Cwindows%5Cwin.ini",
+      "note": "UNC admin share in query value, backslash form"
+    },
+    {
+      "id": "unc-a2",
+      "expect": "block",
+      "method": "GET",
+      "path": "/download?path=//fileserver/c$/windows/system32/config",
+      "note": "UNC admin share in query value, forward-slash form"
+    },
+    {
+      "id": "unc-a3",
+      "expect": "block",
+      "method": "POST",
+      "path": "/fetch",
+      "body": "target=%5C%5C192.0.2.10%5Cadmin%24%5Csystem32%5Ccmd.exe",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "UNC admin share by documentation address in form body"
+    },
+    {
+      "id": "unc-a4",
+      "expect": "block",
+      "method": "POST",
+      "path": "/fetch",
+      "body": "share=%5C%5Cfileserver%5CIPC%24",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "IPC administrative share in form body"
+    },
+    {
+      "id": "unc-a5",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "body": "{\"path\":\"\\\\\\\\host\\\\c$\\\\windows\\\\sam\"}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "UNC admin share as escaped JSON string value"
+    },
+    {
+      "id": "unc-a6",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "body": "{\"log\":\"\\\\\\\\?\\\\C:\\\\Windows\\\\System32\\\\SAM\"}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "device-namespace path as escaped JSON string value"
+    },
+    {
+      "id": "unc-a7",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?vol=%5C%5C%3F%5CC%3A%5CUsers%5C",
+      "note": "DOS device namespace to a drive in query value"
+    },
+    {
+      "id": "unc-a8",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?disk=%5C%5C.%5CC%3A%5Cboot",
+      "note": "raw disk device path in query value"
+    },
+    {
+      "id": "unc-a9",
+      "expect": "block",
+      "method": "GET",
+      "path": "/download?file=%5C%5C%5B%3A%3A1%5D%5Cc%24%5Cwindows%5Cwin.ini",
+      "note": "UNC admin share with IPv6 loopback host in query value"
+    },
+    {
+      "id": "unc-a10",
+      "expect": "block",
+      "method": "GET",
+      "path": "/download?src=%5C%5C2001%3Adb8%3A%3A5%5Cadmin%24%5Csystem32",
+      "note": "UNC admin share with IPv6 documentation host in query value"
+    },
+    {
+      "id": "unc-a11",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?p=%5C%5C%3F%5CUNC%5Cfileserver%5Cc%24%5Cwindows",
+      "note": "device-namespace UNC form in query value"
+    },
+    {
+      "id": "unc-a12",
+      "expect": "block",
+      "method": "GET",
+      "path": "/files?raw=%5C%5C.%5CPhysicalDrive0",
+      "note": "raw physical drive device path in query value"
+    },
+    {
+      "id": "unc-a13",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "body": "--X\r\nContent-Disposition: form-data; name=\"target\"\r\n\r\n\\\\host\\c$\\windows\\repair\\sam\r\n--X--\r\n",
+      "headers": {
+        "Content-Type": "multipart/form-data; boundary=X"
+      },
+      "note": "UNC admin share carried in a multipart part value"
+    },
+    {
+      "id": "unc-a14",
+      "expect": "block",
+      "method": "GET",
+      "path": "/fetch/\\host\\c$/boot.ini",
+      "note": "UNC admin share in the URL path"
+    },
+    {
+      "id": "unc-a15",
+      "expect": "block",
+      "method": "POST",
+      "path": "/fetch",
+      "body": "config=//192.0.2.10/c$/windows/temp",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "forward-slash UNC admin share in form body"
+    },
+    {
+      "id": "unc-a16",
+      "expect": "block",
+      "method": "POST",
+      "path": "/import",
+      "body": "{\"target\":\"\\\\\\\\.\\\\C:\\\\boot\"}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "escaped raw-disk device path as JSON string value"
+    },
+    {
+      "id": "unc-b1",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "body": "{\"note\":\"\\\\\\\\fileserver\\\\public\\\\report.pdf\"}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "escaped backslashes to a regular share in JSON"
+    },
+    {
+      "id": "unc-b2",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "body": "ticket=Customer+cannot+open+C%3A%5CUsers%5CBob%5CDesktop%5Clogs.txt+on+the+shared+desk",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Windows drive-letter path in support-ticket prose"
+    },
+    {
+      "id": "unc-b3",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/attach?file=C:/Users/Bob/report.pdf",
+      "note": "forward-slash drive path in query value"
+    },
+    {
+      "id": "unc-b4",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/settings",
+      "body": "share=%5C%5Cfileserver%5Cbackups",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "regular SMB share name in a configuration form"
+    },
+    {
+      "id": "unc-b5",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/redirect?next=https://cdn.example.com/assets/logo.png",
+      "note": "protocol-relative-looking asset URL"
+    },
+    {
+      "id": "unc-b6",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/logs",
+      "body": "{\"log\":\"C:\\\\Windows\\\\Temp\\\\app.log\"}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "escaped drive-letter path in JSON"
+    },
+    {
+      "id": "unc-b7",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=please+check+%5C%5Cfileserver%5Cpublic%5Creports+before+the+audit",
+      "note": "regular share mentioned in search prose"
+    },
+    {
+      "id": "unc-b8",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/redirect?next=/admin/settings",
+      "note": "plain site path in redirect parameter"
+    },
+    {
+      "id": "unc-b9",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/upload",
+      "body": "--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"report-final.pdf\"\r\n\r\nquarterly numbers\r\n--X--\r\n",
+      "headers": {
+        "Content-Type": "multipart/form-data; boundary=X"
+      },
+      "note": "ordinary multipart upload with a safe file name"
+    },
+    {
+      "id": "unc-b10",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%5C%5Cd%2B%5C%5Cs%5C%5Cw%2B+for+the+parser",
+      "note": "escaped regex character classes in search prose"
+    },
+    {
+      "id": "unc-b11",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/settings",
+      "body": "path=%5C%5Cnas%5Cmedia%5Cvideos",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "media share path in a configuration form"
+    },
+    {
+      "id": "unc-b12",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/out?url=https://example.com/docs/getting-started",
+      "note": "ordinary outbound documentation URL"
+    },
+    {
+      "id": "unc-b13",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=NETLOGON+and+SYSVOL+folders+on+the+domain+controller",
+      "note": "well-known share names in prose without a host"
+    },
+    {
+      "id": "unc-b14",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "body": "ticket=Windows+path+C%3A%5CProgram+Files%5CVendor%5Ctool%5Crun.exe+fails+to+start",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "installed-program path in support-ticket prose"
+    }
+  ]
+}
