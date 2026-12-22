@@ -80,6 +80,7 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 var nonPackClasses = map[string]bool{
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
+	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates

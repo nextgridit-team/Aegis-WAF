@@ -213,6 +213,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			}
 		}
 	}
+	selectPlainTextProcessor(transaction, r, inspected)
 	interruption, e := transaction.ProcessRequestBody()
 	if e != nil {
 		if result.Inspection != "partial" {
