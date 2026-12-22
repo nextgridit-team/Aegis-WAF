@@ -21,7 +21,9 @@ Two properties make that practical:
 - **It stays out of the way.** In the published small-request test below, the bundled CRS baseline added roughly 0.45 ms to mean latency over the direct path, in a two-container deployment you own.
 - **Your agent can operate it.** The management MCP endpoint gives an agent scoped, expiring keys, a downloadable skill, and an enforced offline impact simulation before any live protection change. Your agent and model run outside Aegis; there is no built-in inference.
 
-![Aegis feature overview: certificates, Coraza and OWASP CRS policies, traffic investigation and the two-container deployment](docs/graphics/aegis-overview.png)
+![Requests pass from clients through Aegis — TLS termination, OWASP CRS and custom rules, certificates and request history — to your applications; an AI agent operates Aegis over MCP](docs/graphics/aegis-gateway.svg)
+
+_Aegis terminates TLS, screens requests with OWASP CRS and your own rules, and forwards to your upstreams; your own AI agent operates the gateway over MCP._
 
 [Get started](#quickstart) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Performance and accuracy](#performance-and-protection-at-a-glance) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Project site](https://www.nextgridit.com/products/aegis-waf/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
 
