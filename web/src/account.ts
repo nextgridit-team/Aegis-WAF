@@ -20,6 +20,7 @@ type Administrator = {
   username: string;
   role: string;
   mfa_enabled: boolean;
+  application_scope: "all" | number[];
 };
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
@@ -112,16 +113,23 @@ export function makeAccountPage(c: Context) {
   }
 
   function administratorsMarkup(admins: Administrator[], me: Me) {
-    return `<section class="dashboard-panel"><h2>Administrators</h2><p>Owners manage accounts and credential minting; operators run the workspace; read-only accounts can view but not change anything. Password, MFA and session management remain self-service for every administrator.</p>${table(
-      ["Username", "Role", "MFA", ""],
+    return `<section class="dashboard-panel"><h2>Administrators</h2><p>Owners manage accounts and credential minting; operators run the workspace; read-only accounts can view but not change anything. Password, MFA and session management remain self-service for every administrator. An explicit application scope limits an administrator to those applications: every workspace-wide authority and unfiltered collection read is denied.</p>${table(
+      ["Username", "Role", "Scope", "MFA", ""],
       admins.map((a) => [
         `${esc(a.username)}${a.username === me.username ? " <small>(you)</small>" : ""}`,
         esc(roleLabels[a.role] ?? a.role),
+        scopeLabel(a),
         a.mfa_enabled ? badge("Enabled", "success") : badge("Off", "neutral"),
         a.username === me.username ? "" : roleSelect(a),
       ]),
       "Administrators",
     )}<form id="administrator-form">${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="off"')}${field("password", "Initial password", "", "password", 'required minlength="14" maxlength="72" autocomplete="new-password"')}<label class="field" for="administrator-role">Role</label><select id="administrator-role" name="role"><option value="read_only">Read-only</option><option value="operator">Operator</option><option value="owner">Owner</option></select><div class="form-actions"><button type="submit" class="primary" data-label="Create administrator">Create administrator</button></div></form></section>`;
+  }
+
+  function scopeLabel(a: Administrator) {
+    if (a.application_scope === "all") return "All applications";
+    const n = a.application_scope.length;
+    return `${n} application${n === 1 ? "" : "s"}`;
   }
 
   function roleSelect(a: Administrator) {
