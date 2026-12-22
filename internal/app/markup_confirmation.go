@@ -21,7 +21,7 @@ import (
 // The proof is by construction, not by resemblance. Every tag, attribute, URL
 // and style declaration must be on a list of forms that cannot run script,
 // load active content, submit data or cover the page, and every byte must
-// belong to such a tag, to a WordPress block comment or to plain text. Anything
+// belong to such a tag, to a comment without code or to plain text. Anything
 // the parser does not recognise is not inert, and its weight counts.
 //
 // Two forms of each value must be inert: the raw argument the application
@@ -87,7 +87,7 @@ var markupAttributes = map[string]func(string) bool{
 	"class": markupName.MatchString, "colspan": markupSize.MatchString, "decoding": markupName.MatchString,
 	"dir": markupName.MatchString, "height": markupSize.MatchString, "href": markupLink.MatchString,
 	"id": markupName.MatchString, "lang": markupName.MatchString, "loading": markupName.MatchString,
-	"rel": markupName.MatchString, "rowspan": markupSize.MatchString, "span": markupSize.MatchString,
+	"rel": markupName.MatchString, "role": markupName.MatchString, "rowspan": markupSize.MatchString, "span": markupSize.MatchString,
 	"src": markupImage.MatchString, "start": markupSize.MatchString, "style": markupStyle,
 	"target": markupName.MatchString, "title": markupPlain, "valign": markupName.MatchString,
 	"width": markupSize.MatchString,
@@ -161,18 +161,21 @@ func markupAttributeInert(element, name, value string) bool {
 	return check(value)
 }
 
-// markupComment returns the length of the WordPress block comment at the start
-// of text, or 0 when there is none.
+// markupComment returns the length of the WordPress block comment or the
+// comment of plain words at the start of text, or 0 when there is none.
 func markupComment(text string) int {
 	comment := markupBlock.FindString(text)
-	if comment == "" || strings.Contains(comment[len("<!--"):len(comment)-len("-->")], "--") {
+	if comment == "" {
+		return markupPlainComment(text)
+	}
+	if strings.Contains(comment[len("<!--"):len(comment)-len("-->")], "--") {
 		return 0
 	}
 	return len(comment)
 }
 
-// markupToken returns the length of the inert tag or WordPress block comment
-// at the start of text, or 0 when there is none.
+// markupToken returns the length of the inert tag or comment at the start
+// of text, or 0 when there is none.
 func markupToken(text string) int {
 	if strings.HasPrefix(text, "<!--") {
 		return markupComment(text)
@@ -208,24 +211,26 @@ func markupRun(text string) int {
 }
 
 // inertMarkup reports whether a value consists only of allowlisted markup and
-// plain text, with at least one tag or block comment, within the bounds.
+// plain text, with at least one tag or comment, within the bounds.
 func inertMarkup(value string) bool {
+	_, inert := parseMarkup(value)
+	return inert
+}
+
+// parseMarkup reports whether a value is inert, and the document tags in it.
+func parseMarkup(value string) (document markupDocument, inert bool) {
 	if len(value) > markupMaxBytes || strings.ContainsAny(value, "\\`") || markupScript.MatchString(value) {
-		return false
+		return document, false
 	}
 	for rest, tokens := value, 0; rest != ""; tokens++ {
-		next := markupRun
-		if rest[0] == '<' {
-			next = markupToken
-		}
-		length := next(rest)
+		length := document.next(rest)
 		if length == 0 || tokens == markupMaxTokens {
-			return false
+			return document, false
 		}
 		rest = rest[length:]
 	}
 	// Every "<" that got here opened an inert tag or comment.
-	return strings.Contains(value, "<")
+	return document, document.complete() && strings.Contains(value, "<")
 }
 
 // inertRawMarkup is inertMarkup for a value as the application receives it:
@@ -281,13 +286,13 @@ func allInertMarkup(values []string) bool {
 // claims it, and reports whether it did. A value the operator declared as rich
 // text is left to that waiver, so the evidence keeps naming the declaration.
 func (w *waiverContext) waiveMarkup(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	if !w.modes.markup || !markupWaivedRules[id] {
+	if !w.modes.markup || !markupWaivedRules[id] && !documentRules[id] {
 		return false
 	}
 	if richTextWaivedRules[id] && richTextArgument(w.modes.richText, data) {
 		return false
 	}
-	if !w.arguments.inert(state, data) {
+	if !w.arguments.inert(state, data) || documentRules[id] && !isMarkupDocument(data.Value()) {
 		return false
 	}
 	w.removed += weight
@@ -312,5 +317,6 @@ func normalizeMarkupConfirmation(value string) (string, error) {
 func (o managedSignatureOptions) appliesThreshold() bool {
 	return o.ProseConfirmation == "on" || o.GraphQLConfirmation == "on" ||
 		o.MarkupConfirmation == "on" || o.UploadNames == "on" ||
-		o.ImageConfirmation == "on" || o.ODataConfirmation == "on" || len(o.RichTextFields) > 0
+		o.ImageConfirmation == "on" || o.ODataConfirmation == "on" ||
+		o.DomainConfirmation == "on" || len(o.RichTextFields) > 0
 }

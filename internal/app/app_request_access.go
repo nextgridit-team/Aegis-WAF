@@ -129,6 +129,7 @@ var managedResultSignalSpecs = []managedResultSignalSpec{
 	{hit: func(m *managedSignatureResult) bool { return len(m.MarkupWaived) > 0 }, label: fixedLabel("markup_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.UploadNameWaived) > 0 }, label: fixedLabel("upload_name_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.ImageWaived) > 0 }, label: fixedLabel("image_confirmed")},
+	{hit: func(m *managedSignatureResult) bool { return len(m.DomainWaived) > 0 }, label: fixedLabel("domain_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.ODataWaived) > 0 }, label: fixedLabel("odata_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.HeaderFields) > 0 }, label: fixedLabel("header_signature")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.PathFields) > 0 }, label: fixedLabel("path_signature")},

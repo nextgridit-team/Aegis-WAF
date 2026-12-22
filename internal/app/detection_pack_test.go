@@ -86,6 +86,7 @@ var nonPackClasses = map[string]bool{
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
+	"domain-paths":     true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
@@ -98,6 +99,7 @@ var nonPackClasses = map[string]bool{
 	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
+	"html-documents":   true, // #311 markup confirmation: complete documents and comments, not pack rules
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
 	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
 
