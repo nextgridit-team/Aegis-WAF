@@ -461,8 +461,12 @@ func (a *App) mfaDisable(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	defer tx.Rollback(r.Context())
 	var pw string
-	if e = tx.QueryRow(r.Context(), "SELECT password_hash FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&pw); e != nil {
+	var ssoOnly bool
+	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
 		return e
+	}
+	if ssoOnly {
+		return invalid("this administrator account has no local password; it signs in through single sign-on")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.Password)) != nil {
 		return apiError{400, "current password rejected"}
@@ -518,8 +522,12 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, i identity)
 	}
 	defer tx.Rollback(r.Context())
 	var pw string
-	if e = tx.QueryRow(r.Context(), "SELECT password_hash FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&pw); e != nil {
+	var ssoOnly bool
+	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
 		return e
+	}
+	if ssoOnly {
+		return invalid("this administrator account has no local password; it signs in through single sign-on")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.CurrentPassword)) != nil {
 		return apiError{400, "current password rejected"}
