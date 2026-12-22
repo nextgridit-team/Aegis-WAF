@@ -578,3 +578,153 @@ func TestConfigImportForcesPlainHTTPWhenSealKeyIDMissing(t *testing.T) {
 		t.Fatalf("site referencing a key_id-less certificate kept redirect_https=%v (%v)", redirect, e)
 	}
 }
+
+// Re-importing a bundle must recognize its own rules: the canonicalized
+// spec comparison (site ID and runtime evidence stripped) matches the
+// stored row, so the second import reports skips instead of duplicating
+// rules.
+func TestConfigImportReimportsRulesAsSkips(t *testing.T) {
+	t.Parallel()
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	server := httptest.NewServer(a.Management())
+	defer server.Close()
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
+	drillLogin(t, &c, cfg, "admin", "rule reimport password")
+	specRaw, e := json.Marshal(probeRule("path", "", "equals", "/reimport"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	bundle := configBundle{
+		BundleVersion: configBundleVersion, Secrets: "excluded", SchemaVersion: 1,
+		Sites: []exportSite{{Name: "Reimport app", Hostnames: []string{"reimport.example.com"}, Upstream: "http://127.0.0.1:8080", Enabled: true}},
+		Rules: []exportRule{{Site: "Reimport app", Spec: specRaw, Enabled: true}},
+	}
+	for round, action := range []string{"create", "skip"} {
+		data := c.call("POST", "/api/config-import", map[string]any{"bundle": bundle, "dry_run": false}, 200)
+		var report importReport
+		if e := json.Unmarshal(data, &report); e != nil {
+			t.Fatal(e)
+		}
+		index := map[string]int{"create": 0, "update": 1, "skip": 2}[action]
+		if report.Summary["rules"][index] != 1 {
+			t.Fatalf("round %d: rules summary %v", round, report.Summary["rules"])
+		}
+		if n := countRows(t, a, "rules"); n != 1 {
+			t.Fatalf("round %d: %d rules stored", round, n)
+		}
+	}
+}
+
+// An alert rule whose exported channel name has no counterpart here is
+// imported without the destination and a warning telling the operator to
+// re-link it: channel payloads never travel in a bundle.
+func TestConfigImportWarnsOnMissingAlertChannel(t *testing.T) {
+	t.Parallel()
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	server := httptest.NewServer(a.Management())
+	defer server.Close()
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
+	drillLogin(t, &c, cfg, "admin", "missing channel password")
+	bundle := configBundle{
+		BundleVersion: configBundleVersion, Secrets: "excluded", SchemaVersion: 1,
+		AlertRules: []exportAlertRule{{Name: "orphan alert", Enabled: true, Kind: "blocked_volume", Threshold: 100, WindowMinutes: 5, CooldownMinutes: 30, Channels: []string{"nowhere"}}},
+	}
+	data := c.call("POST", "/api/config-import", map[string]any{"bundle": bundle, "dry_run": false}, 200)
+	if !bytes.Contains(data, []byte("has no matching channel")) {
+		t.Fatalf("missing channel warning absent: %s", data)
+	}
+	var channelIDs []int64
+	if e := a.db.QueryRow(context.Background(), "SELECT channel_ids FROM alert_rules WHERE spec->>'name'='orphan alert'").Scan(&channelIDs); e != nil {
+		t.Fatalf("alert rule not stored: %v", e)
+	}
+	if len(channelIDs) != 0 {
+		t.Fatalf("alert rule stored with unresolvable channels: %v", channelIDs)
+	}
+}
+
+// Rule feeds subscribe by URL and site; catalogue content re-syncs on
+// schedule, so the import creates the subscription and a re-import skips
+// it.
+func TestConfigImportCreatesRuleFeeds(t *testing.T) {
+	t.Parallel()
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	server := httptest.NewServer(a.Management())
+	defer server.Close()
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
+	drillLogin(t, &c, cfg, "admin", "rule feed password")
+	bundle := configBundle{
+		BundleVersion: configBundleVersion, Secrets: "excluded", SchemaVersion: 1,
+		Sites:     []exportSite{{Name: "Feed app", Hostnames: []string{"feed.example.com"}, Upstream: "http://127.0.0.1:8080", Enabled: true}},
+		RuleFeeds: []exportRuleFeed{{Name: "threat feed", URL: "https://feeds.example.com/rules.yaml", Site: "Feed app"}},
+	}
+	for round, action := range []string{"create", "skip"} {
+		data := c.call("POST", "/api/config-import", map[string]any{"bundle": bundle, "dry_run": false}, 200)
+		var report importReport
+		if e := json.Unmarshal(data, &report); e != nil {
+			t.Fatal(e)
+		}
+		index := map[string]int{"create": 0, "update": 1, "skip": 2}[action]
+		if report.Summary["rule_feeds"][index] != 1 {
+			t.Fatalf("round %d: rule_feeds summary %v", round, report.Summary["rule_feeds"])
+		}
+	}
+	if n := countRows(t, a, "rule_feeds"); n != 2 {
+		// One seeded community feed plus the imported subscription.
+		t.Fatalf("%d rule feeds stored", n)
+	}
+	var feedCount int
+	if e := a.db.QueryRow(context.Background(), "SELECT count(*) FROM rule_feeds f JOIN sites s ON s.id=f.site_id WHERE s.name='Feed app' AND f.url='https://feeds.example.com/rules.yaml'").Scan(&feedCount); e != nil || feedCount != 1 {
+		t.Fatalf("feed not linked to its site: %d %v", feedCount, e)
+	}
+}
+
+// The rate-state import restores the settings shape only: credentials stay
+// sealed on this deployment, and the normalized shape is what lands in the
+// row.
+func TestConfigImportRestoresRateStateShape(t *testing.T) {
+	t.Parallel()
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	server := httptest.NewServer(a.Management())
+	defer server.Close()
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c := testAPI{t, &http.Client{Jar: jar, Timeout: 10 * time.Second}, server.URL, ""}
+	drillLogin(t, &c, cfg, "admin", "rate state password")
+	bundle := configBundle{
+		BundleVersion: configBundleVersion, Secrets: "excluded", SchemaVersion: 1,
+		Settings: &exportSettings{RateState: json.RawMessage(`{"backend":"redis","address":"127.0.0.1:6379","timeout_ms":100}`)},
+	}
+	data := c.call("POST", "/api/config-import", map[string]any{"bundle": bundle, "dry_run": false}, 200)
+	if !bytes.Contains(data, []byte("rate_state")) {
+		t.Fatalf("rate-state settings not reported: %s", data)
+	}
+	var settings []byte
+	if e := a.db.QueryRow(context.Background(), "SELECT settings FROM rate_state WHERE id").Scan(&settings); e != nil {
+		t.Fatalf("rate_state not restored: %v", e)
+	}
+	var restored rateStateSettings
+	if e := json.Unmarshal(settings, &restored); e != nil {
+		t.Fatalf("rate-state settings are not valid JSON: %v", e)
+	}
+	if restored.Backend != "redis" || restored.Address != "127.0.0.1:6379" || restored.TimeoutMS != 100 {
+		t.Fatalf("rate-state shape not normalized: %s", settings)
+	}
+}

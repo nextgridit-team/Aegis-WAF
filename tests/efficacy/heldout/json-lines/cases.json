@@ -1,0 +1,381 @@
+{
+ "schema_version": 1,
+ "description": "Held-out set for issue #304 (JSON lines sent as text/plain). Self-authored and synthetic. Benign cases (expect=allow) are error-tracking envelopes, event lines and log lines as browser SDKs and clients send them. Attack cases (expect=block) put attacks in any line, hide them behind JSON escapes, mix other formats between the lines, or come from another site. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+ "cases": [
+  {
+   "id": "atk-sql-last-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\n{\"type\":\"event\"}\n{\"message\":\"x' UNION SELECT login, secret FROM accounts-- -\"}",
+   "note": "SQL in the payload line"
+  },
+  {
+   "id": "atk-sql-first-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"x' UNION SELECT login, secret FROM accounts-- -\"}\n{\"type\":\"event\"}\n{\"message\":\"ok\"}",
+   "note": "SQL in the header line"
+  },
+  {
+   "id": "atk-sql-escaped",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\n{\"type\":\"event\"}\n{\"message\":\"x\\u0027 \\u0055NION \\u0053ELECT login, secret FROM accounts-- -\"}",
+   "note": "Characters hidden by JSON escapes"
+  },
+  {
+   "id": "atk-xss-escaped",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\n{\"type\":\"event\"}\n{\"message\":\"\\u003cimg src=x onerror=alert(document.domain)\\u003e\"}",
+   "note": "Markup hidden by JSON escapes"
+  },
+  {
+   "id": "atk-operator",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\n{\"type\":\"login\"}\n{\"user\":\"ada\",\"password\":{\"$ne\":\"\"}}",
+   "note": "MongoDB operator as a key in a later line"
+  },
+  {
+   "id": "atk-command",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"ping\"}\n{\"host\":\"192.0.2.7; cat /etc/passwd\"}",
+   "note": "Shell command in the second line"
+  },
+  {
+   "id": "atk-traversal",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"file\"}\n{\"name\":\"../../../../etc/passwd\"}",
+   "note": "Path traversal in the second line"
+  },
+  {
+   "id": "atk-attack-in-key",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\n{\"<script>alert(1)</script>\":1}",
+   "note": "Script as a member name"
+  },
+  {
+   "id": "atk-duplicate-member",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\n{\"q\":\"x' UNION SELECT login, secret FROM accounts-- -\",\"q\":\"ok\"}",
+   "note": "Attack in the first of two equal members"
+  },
+  {
+   "id": "atk-line-array",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"batch\"}\n[{\"q\":\"ok\"},{\"q\":\"x' UNION SELECT login, secret FROM accounts-- -\"}]",
+   "note": "Attack inside an array line"
+  },
+  {
+   "id": "atk-crlf",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\r\n{\"message\":\"x' UNION SELECT login, secret FROM accounts-- -\"}",
+   "note": "Windows line breaks"
+  },
+  {
+   "id": "atk-form-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\nuid=7' OR '1'='1",
+   "note": "A form field after a JSON line"
+  },
+  {
+   "id": "atk-markup-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\n<svg onload=alert(document.cookie)>",
+   "note": "Markup after a JSON line"
+  },
+  {
+   "id": "atk-string-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\n\"\\u003cscript\\u003ealert(1)\\u003c/script\\u003e\"",
+   "note": "A JSON string with escaped script"
+  },
+  {
+   "id": "atk-broken-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\n{\"message\":\"\\u0027 OR \\u00271\\u0027=\\u00271\",}",
+   "note": "Broken JSON that a lenient reader accepts"
+  },
+  {
+   "id": "atk-comment-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\n/* x */ {\"q\":\"\\u003cscript\\u003ealert(1)\\u003c/script\\u003e\"}",
+   "note": "Comment in front of a document"
+  },
+  {
+   "id": "atk-multipart-line",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\n--b1\r\nContent-Disposition: form-data; name=\"u\"\r\n\r\n7' OR '1'='1\r\n--b1--",
+   "note": "Multipart after a JSON line"
+  },
+  {
+   "id": "atk-cross-site",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "cross-site",
+    "Origin": "https://other.example"
+   },
+   "body": "{\"type\":\"x\"}\n{\"email\":\"someone@example.net\"}",
+   "note": "Sent by another site"
+  },
+  {
+   "id": "atk-ndjson-type",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "application/x-ndjson",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"type\":\"x\"}\n{\"q\":\"x' UNION SELECT login, secret FROM accounts-- -\"}",
+   "note": "Attack under the NDJSON media type"
+  },
+  {
+   "id": "ben-error-event",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\n{\"type\":\"event\",\"content_type\":\"application/json\"}\n{\"level\":\"error\",\"platform\":\"javascript\",\"exception\":{\"values\":[{\"type\":\"TypeError\",\"value\":\"Cannot read properties of null (reading 'focus')\",\"stacktrace\":{\"frames\":[{\"filename\":\"https://shop.example.com/assets/main.js\",\"function\":\"openDialog\",\"lineno\":211,\"colno\":17,\"in_app\":true}]}}]},\"request\":{\"url\":\"https://shop.example.com/basket\"}}",
+   "note": "Error event of a browser SDK"
+  },
+  {
+   "id": "ben-session",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"sent_at\":\"2026-12-15T10:20:30.000Z\"}\n{\"type\":\"session\"}\n{\"sid\":\"0b7c1e\",\"init\":true,\"started\":\"2026-12-15T10:20:29.000Z\",\"status\":\"ok\",\"errors\":0,\"attrs\":{\"release\":\"shop@4.2.0\",\"environment\":\"production\"}}\n",
+   "note": "Session update"
+  },
+  {
+   "id": "ben-transaction",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"event_id\":\"4f1c2d3e4f5a4b6c8d7e6f5a4b3c2d1e\",\"sent_at\":\"2026-12-15T10:20:30.000Z\",\"sdk\":{\"name\":\"browser-sdk\",\"version\":\"8.40.0\"}}\n{\"type\":\"transaction\"}\n{\"transaction\":\"/orders/:id\",\"type\":\"transaction\",\"contexts\":{\"trace\":{\"trace_id\":\"771a43a4192642f0b136d5159a501700\",\"span_id\":\"9b2f1c3d4e5f6a7b\",\"op\":\"pageload\"}},\"spans\":[{\"op\":\"http.client\",\"description\":\"GET /api/orders/17\",\"start_timestamp\":1765794030.1,\"timestamp\":1765794030.4}]}",
+   "note": "Performance trace"
+  },
+  {
+   "id": "ben-two-items",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/7/envelope/",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"sent_at\":\"2026-12-15T10:20:30.000Z\"}\n{\"type\":\"client_report\"}\n{\"discarded_events\":[{\"reason\":\"sample_rate\",\"category\":\"transaction\",\"quantity\":3}]}\n{\"type\":\"user_report\"}\n{\"event_id\":\"4f1c\",\"name\":\"Dana Moss\",\"comments\":\"The page went blank after I clicked \\\"Pay\\\".\"}",
+   "note": "Two items in one envelope"
+  },
+  {
+   "id": "ben-event-lines",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/collect",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"e\":\"view\",\"path\":\"/pricing\"}\n{\"e\":\"click\",\"target\":\"#signup\"}\n{\"e\":\"scroll\",\"depth\":80}",
+   "note": "Analytics events, one per line"
+  },
+  {
+   "id": "ben-crlf",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/collect",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"e\":\"view\",\"path\":\"/pricing\"}\r\n{\"e\":\"leave\",\"seconds\":41}\r\n",
+   "note": "Windows line breaks"
+  },
+  {
+   "id": "ben-blank-lines",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/collect",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"e\":\"view\"}\n\n{\"e\":\"leave\"}\n\n",
+   "note": "Blank line between documents"
+  },
+  {
+   "id": "ben-array-lines",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/collect",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "[\"view\",\"/pricing\",1765794030]\n[\"click\",\"#signup\",1765794031]",
+   "note": "Array per line"
+  },
+  {
+   "id": "ben-nonascii",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/collect",
+   "headers": {
+    "Content-Type": "text/plain;charset=UTF-8",
+    "Sec-Fetch-Site": "same-origin",
+    "Sec-Fetch-Mode": "cors"
+   },
+   "body": "{\"e\":\"search\",\"term\":\"Müsli für Zoë – 山田\"}\n{\"e\":\"result\",\"count\":12}",
+   "note": "Text outside ASCII"
+  },
+  {
+   "id": "ben-no-metadata",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/logs",
+   "headers": {
+    "Content-Type": "text/plain"
+   },
+   "body": "{\"level\":\"info\",\"msg\":\"Upload finished in 812 ms\"}\n{\"level\":\"warn\",\"msg\":\"Retry 2 of 5\"}",
+   "note": "Log lines from a client that is not a browser"
+  }
+ ]
+}
