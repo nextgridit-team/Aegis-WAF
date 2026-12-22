@@ -52,6 +52,16 @@ from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, BLOCK_STATUS_CO
                           corpus_headers, corpus_request_body, corpus_sha, eventually,
                           heldout_expand, heldout_sets, replay_request_specs, run)
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
+parser.add_argument("--no-build", action="store_true", help="skip building the image, require --image to exist")
+parser.add_argument("--out", default=".", help="directory for efficacy-report.json / .md (default: current directory)")
+parser.add_argument("--heldout-only", action="store_true",
+                    help="skip GoTestWAF and the legit corpus; run only tests/efficacy/heldout/ and write heldout-report.json")
+args = parser.parse_args()
+IMAGE = args.image
+PROJECT = "aegis-efficacy-" + secrets.token_hex(4)
+
 with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
     temp = Path(temp)
     (temp / "scripts").mkdir()
