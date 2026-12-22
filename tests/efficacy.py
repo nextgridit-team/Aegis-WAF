@@ -645,7 +645,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         # it back down. The baseline policy is restored afterwards.
         scenario1 = {"control": {}, "enforce": {}, "restored": {}}
 
-        def scenario_probe(path="/.env"):
+        # The scanner probes the PHPUnit path: it is on the bot layer's
+        # sensitive-path list (so each probe contributes), and it is the one
+        # sensitive path the baseline policy forwards — /.env, /.git/ and
+        # /wp-config.php are all blocked by the baseline's own OS-file rules
+        # before the risk gate could evaluate them.
+        def scenario_probe(path="/vendor/phpunit/src/Util/PHP/eval-stdin.php"):
             status, request_id = public_request("GET", path, headers={"Host": SITE_HOST,
                                                                       "User-Agent": "Aegis-efficacy-scanner/1.0"})
             assert request_id, "scenario probe carried no X-Request-ID"
