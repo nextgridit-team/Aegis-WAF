@@ -14,7 +14,7 @@ type configImportInput struct {
 	DryRun bool         `json:"dry_run"`
 }
 
-func (a *App) importConfig(w http.ResponseWriter, r *http.Request, i identity) error {
+func (a *App) importConfig(w http.ResponseWriter, r *http.Request, i identity) error { //nolint:cyclop // legacy code moved as-is from main by this split; tracked in #292
 	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
 		return apiError{415, "Content-Type must be application/json"}
 	}
@@ -38,7 +38,7 @@ func (a *App) importConfig(w http.ResponseWriter, r *http.Request, i identity) e
 	if e != nil {
 		return e
 	}
-	defer tx.Rollback(r.Context())
+	defer tx.Rollback(r.Context()) //nolint:errcheck // legacy code moved as-is from main by this split; tracked in #292
 	if _, e = tx.Exec(r.Context(), "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return e
 	}

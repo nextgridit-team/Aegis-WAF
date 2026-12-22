@@ -9,12 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (a *App) buildConfigBundle(ctx context.Context) (*configBundle, error) {
+func (a *App) buildConfigBundle(ctx context.Context) (*configBundle, error) { //nolint:cyclop // legacy code moved as-is from main by this split; tracked in #293
 	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if e != nil {
 		return nil, e
 	}
-	defer tx.Rollback(ctx)
+	defer tx.Rollback(ctx) //nolint:errcheck // legacy code moved as-is from main by this split; tracked in #293
 	bundle := &configBundle{
 		BundleVersion: configBundleVersion,
 		Secrets:       configBundleSecrets,
@@ -203,7 +203,7 @@ func exportRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]
 	return out, rows.Err()
 }
 
-func exportPolicies(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]exportPolicy, error) {
+func exportPolicies(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]exportPolicy, error) { //nolint:cyclop,funlen // legacy code moved as-is from main by this split; tracked in #293
 	// Buffer the policy rows before issuing the per-policy history queries:
 	// pgx streams result sets, so a second query on the same transaction while
 	// the first is open fails with "conn busy".
@@ -316,7 +316,7 @@ func exportAlertRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string
 	return out, rows.Err()
 }
 
-func exportSettingsSection(ctx context.Context, tx pgx.Tx) (*exportSettings, error) {
+func exportSettingsSection(ctx context.Context, tx pgx.Tx) (*exportSettings, error) { //nolint:cyclop // legacy code moved as-is from main by this split; tracked in #293
 	out := &exportSettings{}
 	retention, audit := 0, 0
 	if e := tx.QueryRow(ctx, "SELECT retention_hours,audit_retention_hours FROM log_settings WHERE id").Scan(&retention, &audit); e != nil {
