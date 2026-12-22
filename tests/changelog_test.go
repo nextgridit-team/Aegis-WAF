@@ -10,13 +10,14 @@ import (
 )
 
 // go test runs test binaries with the package directory as the working
-// directory, so the self-test file is referenced by name.
+// directory, so the self-test file is referenced by name. CommandContext
+// binds the child to the test's context, so a timeout cancels it.
 func TestChangelogAssemblerSelfTest(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not available")
 	}
-	out, err := exec.Command(python, "changelog_test.py").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), python, "changelog_test.py").CombinedOutput()
 	if err != nil {
 		t.Fatalf("changelog assembler self-test failed: %v\n%s", err, out)
 	}
