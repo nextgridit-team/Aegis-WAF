@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -750,13 +752,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 	}))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
-	m.HandleFunc("GET /api/policies/{id}/history", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		id, e := resourceID(r)
-		if e != nil {
-			return e
-		}
-		return a.list(w, r, "SELECT revision,spec,actor,at FROM policy_revisions WHERE policy_id="+strconv.FormatInt(id, 10)+" ORDER BY revision DESC LIMIT 20")
-	}))
+	m.HandleFunc("GET /api/policies/{id}/history", a.wrap(true, a.listPolicyHistory))
 	m.HandleFunc("POST /api/policies/{id}/rollback", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		id, e := resourceID(r)
 		if e != nil {
@@ -846,4 +842,108 @@ func policyAPI(a *App, m *http.ServeMux) {
 		respond(w, 200, map[string]bool{"deleted": true})
 		return nil
 	}))
+}
+
+// historyLimit reads the shared revision-history paging parameter: 1..100,
+// defaulting to 20. Malformed or out-of-range values return 400.
+func historyLimit(r *http.Request) (int, error) {
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return 20, nil
+	}
+	limit, e := strconv.Atoi(raw)
+	if e != nil || limit < 1 || limit > 100 {
+		return 0, apiError{400, "history limit must be between 1 and 100"}
+	}
+	return limit, nil
+}
+
+// revisionChanged lists the top-level payload fields that differ between a
+// revision and the previous one. It returns nil when there is no previous
+// revision to compare against or when either payload is unreadable.
+func revisionChanged(previous, current []byte) []string {
+	var before, after map[string]json.RawMessage
+	if e := json.Unmarshal(previous, &before); e != nil {
+		return nil
+	}
+	if e := json.Unmarshal(current, &after); e != nil {
+		return nil
+	}
+	changed := []string{}
+	for key, value := range after {
+		if prior, ok := before[key]; !ok || !bytes.Equal(bytes.TrimSpace(prior), bytes.TrimSpace(value)) {
+			changed = append(changed, key)
+		}
+	}
+	for key := range before {
+		if _, ok := after[key]; !ok {
+			changed = append(changed, key)
+		}
+	}
+	sort.Strings(changed)
+	return changed
+}
+
+// listPolicyHistory returns a policy's recorded revisions. The default form
+// returns each revision's full spec; ?summary=true omits specs and reports the
+// top-level spec fields that changed relative to the previous revision. The
+// page size follows ?limit= (1..100, default 20).
+func (a *App) listPolicyHistory(w http.ResponseWriter, r *http.Request, _ identity) error {
+	id, e := resourceID(r)
+	if e != nil {
+		return e
+	}
+	limit, e := historyLimit(r)
+	if e != nil {
+		return e
+	}
+	if r.URL.Query().Get("summary") != "true" {
+		return a.list(w, r, fmt.Sprintf("SELECT revision,spec,actor,at FROM policy_revisions WHERE policy_id=%d ORDER BY revision DESC LIMIT %d", id, limit))
+	}
+	rows, e := a.db.Query(r.Context(), "SELECT revision,spec,actor,at FROM policy_revisions WHERE policy_id=$1 ORDER BY revision DESC LIMIT $2", id, limit+1)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	summary, e := policyHistorySummaries(rows, limit)
+	if e != nil {
+		return e
+	}
+	respond(w, 200, summary)
+	return nil
+}
+
+// policyHistorySummaries reads one row beyond the limit so the newest returned
+// revision still has a previous revision to diff against, and reduces each
+// recorded row to its revision, actor, time and changed-field list.
+func policyHistorySummaries(rows pgx.Rows, limit int) ([]map[string]any, error) {
+	type recordedRevision struct {
+		Revision int64
+		Spec     []byte
+		Actor    string
+		At       time.Time
+	}
+	var recorded []recordedRevision
+	for rows.Next() {
+		var row recordedRevision
+		if e := rows.Scan(&row.Revision, &row.Spec, &row.Actor, &row.At); e != nil {
+			return nil, e
+		}
+		recorded = append(recorded, row)
+	}
+	if e := rows.Err(); e != nil {
+		return nil, e
+	}
+	summary := make([]map[string]any, 0, len(recorded))
+	for n, row := range recorded {
+		if n == limit {
+			break
+		}
+		var changed []string
+		if n+1 < len(recorded) {
+			changed = revisionChanged(recorded[n+1].Spec, row.Spec)
+		}
+		summary = append(summary, map[string]any{"revision": row.Revision, "actor": row.Actor, "at": row.At, "changed": changed})
+	}
+	return summary, nil
 }
