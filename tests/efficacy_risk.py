@@ -37,6 +37,7 @@ import http.cookiejar
 import itertools
 import json
 import os
+import re
 import secrets
 import shutil
 import ssl
@@ -90,9 +91,9 @@ FINGERPRINT_CIPHERS = [
 ]
 BENIGN_FINGERPRINTS = 16
 # Scanner bursts for the reach phase (weight 1 each: challenge at 25, block
-# at 50 with default weights) and the decay phase (a challenge-tier peak).
+# at 50 with default weights). Both phases stop adaptively: the burst at the
+# block tier, the decay client at the challenge tier.
 REACH_PROBES = 60
-DECAY_PROBES = 28
 HALF_LIFE_S = 300
 
 
@@ -237,19 +238,33 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
     def container_request(container_id, method, path, body=None):
         """A request from a container on the compose network: its source IP
         is the container's, distinct from the host gateway. node:22-alpine
-        (already pulled for the upstream service) provides busybox wget."""
+        (already pulled for the upstream service) provides busybox wget.
+        Returns the HTTP status, or None when the transport itself failed;
+        a 4xx from the app is a real response, not a failure (CRS blocks
+        some scanner paths at PL1, and a blocked probe still scores)."""
         cmd = ["docker", "exec", container_id, "wget", "-q", "-O", "/dev/null",
                "--header", f"Host: {SITE_HOST}"]
         if body is not None:
             cmd += ["--post-data", body]
         cmd.append(f"http://app:8080{path}")
         result = run(*cmd, check=False)
-        if result.returncode:
-            # One retry: a cold first exec can race the network's DNS.
+        status = None
+        if result.returncode == 0:
+            status = 200
+        else:
+            # busybox wget prints "server returned error: HTTP/1.1 NNN" when
+            # the app answered with a non-2xx; anything else is transport.
+            match = re.search(r"HTTP/1\.[01] (\d{3})", result.stderr or "")
+            if match:
+                status = int(match.group(1))
+        if status is None:
             time.sleep(1)
             result = run(*cmd, check=False)
-        assert result.returncode == 0, (f"container request failed: {path} "
-                                         f"(exit {result.returncode}: {(result.stderr or '')[-200:]})")
+            match = re.search(r"HTTP/1\.[01] (\d{3})", result.stderr or "")
+            status = 200 if result.returncode == 0 else (int(match.group(1)) if match else None)
+        assert status is not None, (f"container request failed: {path} "
+                                    f"(exit {result.returncode}: {(result.stderr or '')[-200:]})")
+        return status
 
     try:
         dc("config", "--quiet")
@@ -351,6 +366,13 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
         # ---- Control phase: feature off ----------------------------------
         put_policy(client_risk={"mode": "off"})
         print("PASS: control policy applied (client_risk off)", flush=True)
+        # The control also records the scanner paths' own statuses (CRS
+        # blocks some at PL1 — a blocked probe still scores managed-rule
+        # hits — and the observe run must reproduce every status exactly).
+        control_scanner_status = {path: container_request(container("upstream"), "GET", path)
+                                  for path in SCANNER_PATHS}
+        print(f"PASS: control scanner-path statuses "
+              f"{json.dumps(control_scanner_status)}", flush=True)
         control_decisions = corpus_replay()
         control_blocked = sum(1 for d in control_decisions.values() if d["blocked"])
         control_records = risk_records()
@@ -387,39 +409,61 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
         print("PASS: client_risk observe on (default weights and thresholds, "
               f"half-life {HALF_LIFE_S} s)", flush=True)
 
+        def record_for(client_ip):
+            return next((r for r in risk_records()
+                         if r["identity_kind"] == "ip" and r["client_ip"] == client_ip), None)
+
         scanner_id = container("upstream")
-        tiers_seen, probes_sent = {}, 0
-        borderline_hits = 0
+        tiers_seen, probes_sent, borderline_hits = {}, 0, 0
+        scanner_status = {}
+        peak_ip = None
         for i in range(REACH_PROBES):
             path = SCANNER_PATHS[i % len(SCANNER_PATHS)]
-            container_request(scanner_id, "GET", path)
+            status = container_request(scanner_id, "GET", path)
+            scanner_status[path] = status
             probes_sent += 1
             if borderline:
                 probe = borderline[i % len(borderline)]
                 container_request(scanner_id, probe["method"], probe["path"], probe["body"])
                 borderline_hits += 1
-            if (i + 1) % 4 == 0 or i + 1 == REACH_PROBES:
-                for record in risk_records():
-                    if record["identity_kind"] == "ip" and record["tier"] not in tiers_seen:
-                        tiers_seen[record["tier"]] = probes_sent
-                if "block" in tiers_seen:
+            if (i + 1) % 3 == 0 or i + 1 == REACH_PROBES:
+                records = [r for r in risk_records() if r["identity_kind"] == "ip"]
+                if records and peak_ip is None:
+                    peak_ip = records[0]["client_ip"]
+                for record in records:
+                    tier = record["tier"]
+                    if tier not in tiers_seen:
+                        tiers_seen[tier] = probes_sent
+                if "block" in tiers_seen or "long_block" in tiers_seen:
                     break
-        peak = next((r for r in risk_records() if r["identity_kind"] == "ip"), None)
+        assert peak_ip, "scanner client produced no record"
+        assert scanner_status == control_scanner_status, (
+            f"scanner-path statuses changed with the feature on: {scanner_status} vs "
+            f"{control_scanner_status}")
+        peak = record_for(peak_ip)
         print(f"PASS: scenario 1 reach — tiers {tiers_seen} after {probes_sent} scanner probes "
               f"(+{borderline_hits} borderline probes); peak score "
               f"{peak and peak['score']} tier {peak and peak['tier']}", flush=True)
         report["scenario1"] = {"requests_to_tier": tiers_seen, "scanner_probes": probes_sent,
                                "borderline_probes": borderline_hits,
                                "scanner_path_list": SCANNER_PATHS,
+                               "scanner_path_status": scanner_status,
                                "peak_score": peak and peak["score"], "peak_tier": peak and peak["tier"]}
 
         # Decay phase: the helper-container client, a distinct identity,
-        # peaking just over the challenge tier, then two half-lives of silence.
-        for i in range(DECAY_PROBES):
+        # probing one at a time until it stands at the challenge tier, then
+        # two half-lives of silence.
+        helper_ip = None
+        helper_peak = None
+        for i in range(REACH_PROBES):
             container_request(helper_id, "GET", SCANNER_PATHS[i % len(SCANNER_PATHS)])
-        helper_records = [r for r in risk_records()
-                          if r["identity_kind"] == "ip" and r["client_ip"] != peak["client_ip"]]
-        helper_peak = helper_records[0] if helper_records else None
+            candidates = [r for r in risk_records() if r["identity_kind"] == "ip"
+                          and r["client_ip"] != peak_ip]
+            if candidates:
+                helper_ip = candidates[0]["client_ip"]
+                helper_peak = candidates[0]
+                if helper_peak["tier"] in ("challenge", "block"):
+                    break
         assert helper_peak, "decay client produced no record"
         stop_time = time.monotonic()
         print(f"PASS: scenario 1 decay clock started — helper record score "
