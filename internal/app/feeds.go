@@ -308,6 +308,7 @@ type feedFetchResult struct {
 	doc        feedDocument
 	manifest   ruleManifest
 	candidates []catalogueCandidate
+	detections []detectionFile
 	nextETag   string
 	unchanged  bool
 }
@@ -317,7 +318,7 @@ func (a *App) fetchFeedUpdate(ctx context.Context, target feedSyncTarget) (feedF
 	var result feedFetchResult
 	var e error
 	if target.site == 0 {
-		result.manifest, result.candidates, result.nextETag, result.unchanged, e = a.fetchCatalogue(ctx, target.url, target.etag)
+		result.manifest, result.candidates, result.detections, result.nextETag, result.unchanged, e = a.fetchCatalogue(ctx, target.url, target.etag)
 		return result, e
 	}
 	result.doc, result.nextETag, result.unchanged, e = a.fetchFeed(ctx, target.url, target.etag, target.site)
@@ -342,7 +343,7 @@ func (a *App) stageFeedSyncUpdate(ctx context.Context, tx pgx.Tx, id int64, targ
 		return nil
 	}
 	if target.site == 0 {
-		return commitCatalogue(ctx, tx, id, fetched.manifest, fetched.candidates, a.growthLimits())
+		return commitCatalogue(ctx, tx, catalogueCommit{ID: id, Manifest: fetched.manifest, Items: fetched.candidates, Detections: fetched.detections, Limits: a.growthLimits()})
 	}
 	return stageFeedItems(ctx, tx, id, fetched.doc, a.growthLimits())
 }

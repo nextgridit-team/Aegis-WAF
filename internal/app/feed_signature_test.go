@@ -106,18 +106,35 @@ func useTestReleaseTrust(t *testing.T, authority testReleaseAuthority) {
 	t.Cleanup(func() { releaseSignerTrust = previous })
 }
 
-// testDescriptor renders a schema 3 release descriptor with an optional
-// signature, keeping the shape explicit in one place.
-func testDescriptor(t *testing.T, packagePath, digest string, count int, size int64, signature *releaseSignature) []byte {
+// testDescriptorSpec is the shape of a release descriptor testDescriptor
+// renders; see testDescriptor.
+type testDescriptorSpec struct {
+	digest     string
+	count      int
+	detections int
+	size       int64
+	signature  *releaseSignature
+}
+
+// testDescriptor renders a release descriptor with an optional signature,
+// schema 4 (with a detection pack) when detections > 0, keeping the shape
+// explicit in one place. The package path is the shipped community archive.
+func testDescriptor(t *testing.T, spec testDescriptorSpec) []byte {
 	t.Helper()
+	schema := 3
+	pkg := map[string]any{"path": "community-rules.zip", "sha256": spec.digest, "rule_count": spec.count, "size_bytes": spec.size}
+	if spec.detections > 0 {
+		schema = 4
+		pkg["detections"] = map[string]any{"file_count": spec.detections}
+	}
 	document := map[string]any{
-		"schema_version": 3,
+		"schema_version": schema,
 		"name":           "Aegis community mitigation rules",
 		"revision":       9,
-		"package":        map[string]any{"path": packagePath, "sha256": digest, "rule_count": count, "size_bytes": size},
+		"package":        pkg,
 	}
-	if signature != nil {
-		document["signature"] = signature
+	if spec.signature != nil {
+		document["signature"] = spec.signature
 	}
 	raw, e := json.Marshal(document)
 	if e != nil {
@@ -131,7 +148,7 @@ func testDescriptor(t *testing.T, packagePath, digest string, count int, size in
 
 // signedPackageFixture loads the real community package and returns its bytes,
 // its rule count and a descriptor signature covering those exact bytes.
-func signedPackageFixture(t *testing.T, authority testReleaseAuthority, signerURI string) ([]byte, int, *releaseSignature) {
+func signedPackageFixture(t *testing.T, authority testReleaseAuthority, signerURI string) ([]byte, int, int, *releaseSignature) {
 	t.Helper()
 	raw, e := os.ReadFile("../../rules/community/community-rules.zip")
 	if e != nil {
@@ -143,13 +160,20 @@ func signedPackageFixture(t *testing.T, authority testReleaseAuthority, signerUR
 	}
 	var manifest struct {
 		Package struct {
-			RuleCount int `json:"rule_count"`
+			RuleCount  int `json:"rule_count"`
+			Detections *struct {
+				FileCount int `json:"file_count"`
+			} `json:"detections"`
 		} `json:"package"`
 	}
 	if e = json.Unmarshal(manifestRaw, &manifest); e != nil {
 		t.Fatal(e)
 	}
-	return raw, manifest.Package.RuleCount, authority.sign(t, raw, signerURI, time.Now())
+	detections := 0
+	if manifest.Package.Detections != nil {
+		detections = manifest.Package.Detections.FileCount
+	}
+	return raw, manifest.Package.RuleCount, detections, authority.sign(t, raw, signerURI, time.Now())
 }
 
 func digestOf(t *testing.T, raw []byte) string {
@@ -170,9 +194,9 @@ func catalogueTestApp(t *testing.T, descriptor, archive []byte) *App {
 }
 
 func TestOfficialCatalogueRejectsUnsignedRelease(t *testing.T) {
-	archive, ruleCount, _ := signedPackageFixture(t, newTestReleaseAuthority(t), testOfficialSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, int64(len(archive)), nil)
-	_, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
+	archive, ruleCount, detections, _ := signedPackageFixture(t, newTestReleaseAuthority(t), testOfficialSignerURI)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive))})
+	_, _, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e == nil {
 		t.Fatal("official catalogue accepted an unsigned release")
 	}
@@ -184,9 +208,9 @@ func TestOfficialCatalogueRejectsUnsignedRelease(t *testing.T) {
 func TestOfficialCatalogueVerifiesSignedRelease(t *testing.T) {
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
-	archive, ruleCount, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, int64(len(archive)), signature)
-	manifest, items, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
+	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive)), signature: signature})
+	manifest, items, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e != nil {
 		t.Fatal("signed official catalogue rejected", e)
 	}
@@ -198,11 +222,11 @@ func TestOfficialCatalogueVerifiesSignedRelease(t *testing.T) {
 func TestOfficialCatalogueRejectsTamperedPackage(t *testing.T) {
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
-	archive, ruleCount, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
+	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
 	tampered := append([]byte{}, archive...)
 	tampered[len(tampered)/2] ^= 1
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, tampered), ruleCount, int64(len(tampered)), signature)
-	_, _, _, _, e := catalogueTestApp(t, descriptor, tampered).fetchCatalogue(context.Background(), communityFeedURL, "")
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, tampered), count: ruleCount, detections: detections, size: int64(len(tampered)), signature: signature})
+	_, _, _, _, _, e := catalogueTestApp(t, descriptor, tampered).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e == nil || !strings.Contains(e.Error(), "signature") {
 		t.Fatal("tampered official package accepted", e)
 	}
@@ -211,9 +235,9 @@ func TestOfficialCatalogueRejectsTamperedPackage(t *testing.T) {
 func TestOfficialCatalogueRejectsForeignSigner(t *testing.T) {
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
-	archive, ruleCount, signature := signedPackageFixture(t, authority, testForeignSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, int64(len(archive)), signature)
-	_, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
+	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testForeignSignerURI)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive)), signature: signature})
+	_, _, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), communityFeedURL, "")
 	if e == nil || !strings.Contains(e.Error(), "release workflow") {
 		t.Fatal("foreign signer accepted as the official release workflow", e)
 	}
@@ -222,9 +246,9 @@ func TestOfficialCatalogueRejectsForeignSigner(t *testing.T) {
 func TestCustomCatalogueAcceptsForeignSignedRelease(t *testing.T) {
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
-	archive, ruleCount, signature := signedPackageFixture(t, authority, testForeignSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, int64(len(archive)), signature)
-	_, items, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), "https://example.com/release.json", "")
+	archive, ruleCount, detections, signature := signedPackageFixture(t, authority, testForeignSignerURI)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive)), signature: signature})
+	_, items, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), "https://example.com/release.json", "")
 	if e != nil {
 		t.Fatal("custom catalogue rejected a coherently signed foreign release", e)
 	}
@@ -234,9 +258,9 @@ func TestCustomCatalogueAcceptsForeignSignedRelease(t *testing.T) {
 }
 
 func TestCustomCatalogueAcceptsUnsignedRelease(t *testing.T) {
-	archive, ruleCount, _ := signedPackageFixture(t, newTestReleaseAuthority(t), testOfficialSignerURI)
-	descriptor := testDescriptor(t, "community-rules.zip", digestOf(t, archive), ruleCount, int64(len(archive)), nil)
-	_, items, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), "https://example.com/release.json", "")
+	archive, ruleCount, detections, _ := signedPackageFixture(t, newTestReleaseAuthority(t), testOfficialSignerURI)
+	descriptor := testDescriptor(t, testDescriptorSpec{digest: digestOf(t, archive), count: ruleCount, detections: detections, size: int64(len(archive))})
+	_, items, _, _, _, e := catalogueTestApp(t, descriptor, archive).fetchCatalogue(context.Background(), "https://example.com/release.json", "")
 	if e != nil {
 		t.Fatal("unsigned custom catalogue rejected", e)
 	}
@@ -251,7 +275,7 @@ func TestReleaseSignatureVerification(t *testing.T) {
 	}
 	authority := newTestReleaseAuthority(t)
 	useTestReleaseTrust(t, authority)
-	archive, _, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
+	archive, _, _, signature := signedPackageFixture(t, authority, testOfficialSignerURI)
 	if e := verifyReleaseSignature(archive, signature, true); e != nil {
 		t.Fatal("valid official signature rejected", e)
 	}
@@ -335,7 +359,7 @@ func TestReleaseSignatureFromReleaseAssets(t *testing.T) {
 	if digestOf(t, archive) != manifest.Package.SHA256 {
 		t.Fatal("packaged rules do not match the descriptor checksum")
 	}
-	if _, e := parseCataloguePackage(context.Background(), manifest, archive); e != nil {
+	if _, _, e := parseCataloguePackage(context.Background(), manifest, archive); e != nil {
 		t.Fatal(e)
 	}
 	if e := verifyReleaseSignature(archive, manifest.Signature, true); e != nil {

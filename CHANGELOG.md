@@ -27,11 +27,29 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Task lists, multi-line notes and Boolean searches no longer count as SQL injection (#232)
+
+- **Ordinary lists and notes pass by default.** Prose confirmation read one line of plain words only, so a checklist with "select", "delete" and "from" on different lines was blocked. It now accepts several lines, each with an optional `- ` or `- [ ]` marker, when libinjection clears every line and the whole text, with and without the markers.
+- **Boolean searches with an exclusion pass by default.** `(cat OR dog) AND food NOT "grain free"` was blocked by libinjection's own rule (942100). Its SQLi hits are no longer counted when a strict grammar shows that the value cannot be valid SQL. Searches that could be valid SQL, such as `(red OR blue) AND shoes`, still block.
+- **Evidence.** The hits stay in the rule IDs. Lists appear in `prose_waived_rule_ids`; searches appear in `search_waived_rule_ids` and add the `search_confirmed` signal.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behaviour.
+
+## Unreleased — Inert HTML in editor saves no longer counts as XSS (#231)
+
+- **Ordinary CMS and editor saves pass by default.** CRS scores any `style` attribute (941100), any image or styled section (941160) and any HTML comment (941180) as XSS, so visual-editor, newsletter and WordPress block-editor saves reached the default threshold. The new `managed_signatures.markup_confirmation` option (`on`, default, or `off`) does not count those three rules on a request argument when a strict allowlist parser shows that the whole value is inert: only structural and text elements and images, listed attributes, `http`, `https`, `mailto` or same-site links, image files without a query, listed style properties with plain values, and WordPress block comments. Both the raw value and the text CRS matched after decoding must be inert. Anything else counts as before: scripts, event handlers, script URLs, forms, frames, SVG, `position` or `url()` styles, unquoted attributes, other comments, and values over 64 KiB or 4,000 tokens. Every other rule still counts on these values.
+- **Evidence.** The hits stay in the rule IDs, are listed in `markup_waived_rule_ids` and add the `markup_confirmed` signal. A field declared in `rich_text_fields` keeps reporting `rich_text_waived`.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that must refuse all HTML in its fields should set `managed_signatures.markup_confirmation` to `off`, which restores the previous behavior. In stacked policies, `off` in any of them applies.
+
 ## Unreleased — MCP contract documents the policy write/rollback payloads and every catalog route (#113)
 
 - `get_management_contract` accepts an optional `operation` pattern (for example `POST /api/policies/{id}/rollback`) and returns only that operation's documentation and required scope instead of the whole contract.
 - The contract documents the policy create/replace, history, rollback and delete payloads from the handlers: the `policyInput` wrapper (`spec`, `applications`, `revision`, `refresh_rules`, `refresh_rule_ids`), revision and 404/409 semantics, the `{revision,target_revision}` rollback body and `{"rolled_back":true}` response.
 - The contract ends with a complete MCP operation index (all 124 catalog routes with their required key scopes). Tests enforce that every catalog route stays documented and that index scopes match the live scope function.
+
+## Unreleased — Prose confirmation accepts percent-encoded prose in multipart and JSON values (#217)
+
+- **An encoded sentence is waived like the same sentence as a query value.** Prose confirmation tested only an argument's raw value. Query and urlencoded-form values arrive decoded, but a multipart part or a JSON string from a client that percent- or plus-encoded the text does not. CRS's `urlDecodeUni` transformation decodes it and the SQLi/XSS regex rules match the words, while the waiver saw `%20` and declined, so "union was a great select" passed as `?q=` and blocked as a multipart field. Such a value now also qualifies when exactly one URL-decoding makes it plain prose with no `%` left; libinjection checks the decoded text, the 4 KiB bound applies to the raw value, and libinjection's own rules and every other family still count. Double-encoded values and values that are not prose after one decoding score as before.
+- **Upgrade note.** This is on by default for every policy with prose confirmation on. To restore the previous behaviour for a policy, set `managed_signatures.prose_confirmation_decoded` to `off`. Cost on the in-process benchmark: within noise; the decoding runs only for values a 941/942 regex rule matched, once the threshold was reached.
 
 ## Unreleased — go-jose bumped to v4.1.9, closing three reachable vulnerabilities on the OIDC sign-in path (#201)
 
@@ -101,6 +119,12 @@ Pre-rc1 hardening:
 
 - Catalogue rules may publish a `technology_scoped` flag with their `technology` labels. `php-multipart-request-guard` (revision 2) and `node-brotli-request-guard` (revision 3) ship scoped: they enforce only when a policy's `community_mitigations.technologies` lists a matching label and observe otherwise, so upload-dependent applications accept benign multipart/Brotli posts without disabling the guards. Following policies (including the shipped baseline) adopt the revised rules on their next successful sync and observe until the technology is selected; pinned policies keep their frozen snapshots until refreshed. Omitted `technologies` preserves the stored selection on update, and an explicit empty list clears it.
 - Follow-mode policies record `deselected` rule IDs when a policy write submits `rule_ids` without an official rule. The deselection applies immediately, survives later syncs (no silent resurrection) and clears on re-selection. `POST /api/rule-feeds/{id}/sync` now summarizes the outcome with `policies_updated` and `rules_deselected` alongside `synced`, and the policy editor exposes an **Application technologies** field. [Policies](docs/policies.md), [rule feeds](docs/rule-feeds.md).
+
+## Unreleased — Aegis detection pack (#149)
+
+- **SecLang detection files ship in the community feed (schema 4).** The signed community release now carries a second artifact kind: a detection pack of ModSecurity-syntax files under `rules/community/detections/*.conf` (NoSQL query operators, LDAP filter injection, SMTP/IMAP command and header injection, server-side template and SSI injection, modern XSS variants). Schema-4 manifests must declare the pack; schema-3 manifests must not carry one, so older engines reject the new artifact kind cleanly at the strict manifest gate instead of mis-parsing it. The pack travels with the same cosign signature, ZIP digest, revision guard and growth caps (≤32 files, 64 KiB per file) as the rule set.
+- **Pack rules score through the CRS anomaly engine.** A policy enables `managed_signatures.detection_pack` (baseline default; the web editor exposes it as a checkbox); the engine mounts the pack next to CRS and compiles it into the same WAF. Pack rules use Aegis IDs 600000–609999, run in phase 2 exactly — after CRS initialization, before the blocking evaluation — and carry no disruptive actions: they add to `tx.inbound_anomaly_score_pl1`, so the operator's mode, paranoia level and thresholds keep deciding. Excluded rule IDs and scoped exclusions accept pack IDs like CRS IDs; request attribution names the feed-shipped pack rules.
+- **Upgrade note.** Existing baseline policies gain `detection_pack: true` exactly once on upgrade (schema 36 stores per-feed packs); an operator who turns it off afterwards keeps that choice. The one-time marker is the field's presence in the spec, mirroring the community-mitigations upgrade.
 
 ## Unreleased — OIDC and LDAP application access
 
