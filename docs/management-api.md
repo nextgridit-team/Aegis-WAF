@@ -21,6 +21,7 @@ All endpoint paths below are relative to `/api` on the management listener. Stor
 - `GET /config-export`: download a secret-free configuration bundle (JSON, `Content-Disposition: attachment`) covering sites and hostnames, public certificate chains, policies with revisions and assignments, custom rules, curated managed-set references, rule-feed selections, address objects and groups, per-site header/protection/traffic settings, alert rules and the non-secret global settings (log windows, rate-state backend settings, AI provider endpoint, agent-access flag, local location, Geo source toggles). Private keys, ACME account keys, DNS credentials, provider credentials, notification channel payloads, rate-state passwords, agent key material and administrator rows are never included; the bundle states this in its `secrets` field. Bundle files are still sensitive (hostnames, policy shapes, address objects): the routes require an administrator session and are permanently excluded from the MCP operation catalog.
 - `POST /config-import` (`bundle`, `dry_run`): validate and apply a bundle inside one transaction under the configuration write lock, using the same validation the dashboard APIs apply — a crafted bundle cannot bypass it. `dry_run:true` runs the identical path, reports `{dry_run,changes:[{section,action,name,detail}],summary,warnings}` and mutates nothing. Unknown or newer bundle versions, and bundles exported from a newer database schema, are rejected with 400. Entities merge by natural identity (site, certificate and policy names; built-in keys; feed URLs) as create, update or skip. Restored certificates carry the public chain only: re-upload private keys or renew via ACME to serve TLS; notification destinations and provider credentials are never portable and must be re-entered, with alert-rule destinations re-linked by name when a channel of the same name exists. See the restore drill in [backups and recovery](deployment.md#backups-and-recovery).
 - Rule lifecycle, JSON schema, traffic settings, evidence and offline replay: see the [rules API](rules.md#management-api).
+- Policy create, replace, rollback and delete payloads: see [policy write and rollback payloads](#policy-write-and-rollback-payloads) below.
 
 For mutations, send `Content-Type: application/json`, `X-Requested-With: aegis-waf`, and the current `X-CSRF-Token` (except setup/login, which have no session yet). Errors return JSON with an `error` field. Database failures return 503 without claiming success; invalid input returns 400; conflicts return 409. Malformed or mis-shaped JSON bodies are rejected with 400 naming the problem — the unknown field name, the field path and types for a wrong type, or the malformed JSON byte offset — without echoing request values. A connection loss exactly at commit can leave an ambiguous result; refresh state before repeating a create operation.
 
@@ -120,7 +121,7 @@ See [setup, provider credentials, HMAC verification, delivery guarantees and MCP
 
 `POST /api/rule-feeds` accepts `name`, `url` and optional `site_id`. Omit `site_id` or use `0` for a version 3 packaged workspace release (legacy version 2 manifests remain supported); positive IDs retain version 1 application imports. `GET /api/rule-feeds` lists sources with sync state, `candidates`, `pending`, and each source's stored `rule_count` against the enforced `rule_limit`. `GET /api/rule-catalog` lists available shared rules with stable `id`, `feed_id`, `entry_id`, `revision`, `digest`, `spec`, `pack`, `cves`, `feed_name` and `official`. Use these IDs in policy group `rule_ids`, alongside native rule IDs. `GET /api/rule-feeds/{id}/items` includes full metadata, availability, and pinned-policy/update status. Existing sync/delete endpoints support both scopes; `/import` accepts legacy application sources only. A sync that would grow a source past `RULE_FEED_SOURCE_LIMIT` or the workspace past `COMMUNITY_RULE_BUDGET` is refused with the counts named; the source keeps its last-good catalogue and records the error, so a `feed_stale` alert carries the numbers.
 
-Policies store frozen specs with optional `feed` provenance. Ordinary saves preserve those snapshots. Policy writes accept `refresh_rule_ids:[id]` to refresh only selected rules, or `refresh_rules:true` for all selected snapshots. Send the complete policy input and its current `revision`. A spec read from `GET /api/policies` or MCP `list_policies` can be sent back unchanged: each group's expanded `rules` array is accepted verbatim and `rule_ids` are derived from its `rule_id` entries (an explicit `rule_ids` list wins when both are present; other entry content is read-only echo, and snapshots are re-resolved from the library or frozen copies). Removed entries/sources retain published copies but cannot supply a refresh. Official sync atomically updates enabled policies with `update_mode: "follow"`; pinned policies and custom sources retain their copies. Changed catalogue definitions invalidate existing MCP simulations. Simulate the exact policy write, including refresh fields, before executing it. Catalogue reads use the existing MCP read permission. See [format, limits and compatibility](rule-feeds.md).
+Policies store frozen specs with optional `feed` provenance. Both `GET /api/policies` and the MCP `list_policies` tool return each policy's `built_in` flag and its `applications` assignments (`site_id`, `source_cidrs`, `priority`) alongside `id`, `revision` and `spec`, so an agent can read assignments without per-policy callbacks. Ordinary saves preserve those snapshots. Policy writes accept `refresh_rule_ids:[id]` to refresh only selected rules, or `refresh_rules:true` for all selected snapshots. Send the complete policy input and its current `revision`. A spec read from `GET /api/policies` or MCP `list_policies` can be sent back unchanged: each group's expanded `rules` array is accepted verbatim and `rule_ids` are derived from its `rule_id` entries (an explicit `rule_ids` list wins when both are present; other entry content is read-only echo, and snapshots are re-resolved from the library or frozen copies). Removed entries/sources retain published copies but cannot supply a refresh. Official sync atomically updates enabled policies with `update_mode: "follow"`; pinned policies and custom sources retain their copies. Changed catalogue definitions invalidate existing MCP simulations. Simulate the exact policy write, including refresh fields, before executing it. Catalogue reads use the existing MCP read permission. See [format, limits and compatibility](rule-feeds.md).
 
 ## Policy-owned community mitigation selection
 
@@ -150,6 +151,13 @@ Policy `spec.connection_limits` optionally accepts `{enabled:true,max_concurrent
 Policy `spec.endpoint_rates` optionally accepts an ordered list of up to 32 path-pattern budget overrides: `[{"path_pattern":"/login","match":"prefix","requests_per_second":1,"burst":1,"scope":"per-client"}]`. `match` is `prefix` (default) or `exact` and follows scoped-exclusion path semantics: the request path and the pattern are compared with dot segments removed and duplicate slashes merged (`/./login` reaches an override saved as `/login`), and paths are never case-folded or decoded twice; `scope` is `per-client` (default) or `site-wide`. The first matching pattern wins, a request matching no override uses the policy's client and application defaults, and the client, application and matched-endpoint budgets all apply underneath each other, so an override can only tighten a budget. `requests_per_second` is 1–100000; `burst` must be at least the sustained rate and at most 1000000. Endpoint denials carry the `endpoint_rate` access-log signal, distinct from `client_rate` and `application_rate`; Observe records without refusing. Endpoint counters join the flood limiter's bucket space (and the shared Redis/Dragonfly operation) under the same failure semantics. Unknown keys in an override are rejected by name. Offline simulation evaluates endpoint budgets against its own fresh limiter, proving the configuration without reading or spending live counters.
 
 The upstream probe can return public `certificate:{pem,sha256,subject,issuer,not_after,dns_names,ip_addresses,expected_name,can_trust}` metadata. `dns_names` and `ip_addresses` contain the certificate's subject alternative names; `expected_name` is the TLS server name override or upstream URL hostname being checked, independently of the HTTP Host header. These peer-supplied names are diagnostic data, not verified backend identity. `can_trust` is offered for an unknown issuer only when hostname and validity checks pass; no private key or verification bypass is provided. Import an independently verified CA when possible; pinning the shown server certificate requires updating the pin on rotation.
+
+## Policy write and rollback payloads
+
+- `POST /api/policies`, `PUT /api/policies/{id}`: create or replace a policy with a complete body: `spec` (the full policy specification), `applications` (the full assignment array — each entry is `{site_id, source_cidrs, priority}`; every application appears at most once per policy, at most 100 assignments, CIDR entries need `priority` 0–9999 with smaller values matching first, and an entry with no CIDRs is that application's default assignment), `revision` (the stored revision the write expects — ignored on POST, required on PUT; a stale, missing or zero revision on PUT returns 409 `policy changed; reload before saving`, an unknown id 404 `policy not found`), and optional `refresh_rules:true` or `refresh_rule_ids:[942100]` to refresh stored catalogue rule snapshots instead of keeping them frozen (at most 100 targeted IDs, each a positive catalogue rule ID). A spec read from `GET /api/policies` or MCP `list_policies` round-trips unchanged — each group's expanded `rules` array is accepted verbatim, `rule_ids` are derived from its `rule_id` entries, and the other entry content is read-only echo; see [workspace rule catalogues](rule-feeds.md). Every save replaces the stored assignment set, bumps the revision by one, records the saved spec as a new history row, re-checks assignment composition (409) and audits `policy.saved`. POST is capped at 50 custom policies besides the bundled ones (409). The response is `{id}`; the stored revision is returned by the listing and history reads. Both routes require the MCP `enforce` scope, and MCP calls need the usual exact-candidate simulation receipt.
+- `GET /api/policies/{id}/history`: the 20 newest stored revisions for one policy — `{revision,spec,actor,at}`, newest first.
+- `POST /api/policies/{id}/rollback`: body `{revision, target_revision}`. `revision` is the current stored revision (stale → 409 `policy changed; reload before rollback`); `target_revision` names the history snapshot to restore (absent → 404 `policy version not found`). The restored spec is re-validated, a community mitigation selection is pinned (`update_mode:"pinned"`) so a later feed sync cannot undo the deliberate rollback, the stored revision is bumped by one, a history row is recorded, assignment composition is re-checked (409) and `policy.rolled_back` is audited. Response: `{"rolled_back":true}`. Requires the MCP `enforce` scope with a simulation receipt.
+- `DELETE /api/policies/{id}`: body `{revision}`; a missing policy or a stale revision returns 409 `policy changed or was removed; reload before deleting`. Deletion re-checks assignment composition and audits `policy.deleted`; the response is `{"deleted":true}`.
 
 ## Global log retention
 
@@ -242,3 +250,134 @@ OIDC uses code flow, PKCE, state, nonce and issuer/audience/signature checks. Pr
 Before `PUT /application-access/{id}` through MCP, run `simulate_rule_impact` for the exact input. Synthetic requests accept optional `identity:{subject,username?,email?,groups:[...]}`. Omit identity to test anonymous access; use an unrelated group for denial and a permitted group for acceptance. Claims are synthetic test data, never a way to authenticate a live request. Historical traffic has no retained identity claims and produces unknown for protected applications. Simulation tests group authorization and the configured WAF rules; it does not contact the identity provider or verify credentials. Provider edits/tests and session revocation do not require a simulation receipt. See the [application access guide](application-access.md).
 
 Callback permissions follow the saved application assignment automatically: only its exact HTTPS origin and fixed `/__aegis/auth/callback` path accept an OIDC response for its assigned enabled provider. There is no wildcard callback or independent source-IP bypass to configure. Callback state is browser/application/provider/revision-bound; malformed, duplicated and conflicting parameters are rejected. The `iss` parameter, when supplied, must match the configured issuer and is mandatory if the provider advertised issuer-response support when login began. LDAP has no OIDC callback. These protections apply equally to UI, API and MCP-created assignments.
+
+## MCP operation index
+
+Every route below is available through `management_operation` with the listed required key scope. Administrator-only routes — setup, login, sessions, administrators, MFA, password reset and the configuration export/import pair — are permanently outside the catalog. Payloads and limits are documented in the sections above and the linked guides; `get_management_contract` accepts an optional `operation` pattern (for example `"POST /api/policies/{id}/rollback"`) to return only that operation's documentation.
+
+| Operation | Required MCP scope |
+| --- | --- |
+| `DELETE /api/address-groups/{id}` | configuration |
+| `DELETE /api/address-objects/{id}` | configuration |
+| `DELETE /api/agent-keys/{id}` | agent_admin |
+| `DELETE /api/ai/provider` | configuration |
+| `DELETE /api/alert-rules/{id}` | configuration |
+| `DELETE /api/application-sessions/{id}` | enforce |
+| `DELETE /api/certificates/{id}` | certificates |
+| `DELETE /api/dns/credentials/{id}` | certificates |
+| `DELETE /api/identity-providers/{id}` | enforce |
+| `DELETE /api/notification-channels/{id}` | configuration |
+| `DELETE /api/policies/{id}` | enforce |
+| `DELETE /api/rule-feeds/{id}` | enforce |
+| `DELETE /api/rules/{id}` | enforce |
+| `DELETE /api/saved-searches/{id}` | configuration |
+| `DELETE /api/sites/{id}` | configuration |
+| `GET /api/access-logs` | evidence |
+| `GET /api/access-logs/export` | evidence |
+| `GET /api/access-logs/{id}` | evidence |
+| `GET /api/acme/accounts` | read |
+| `GET /api/acme/directory` | certificates |
+| `GET /api/acme/jobs` | read |
+| `GET /api/address-groups` | read |
+| `GET /api/address-objects` | read |
+| `GET /api/agent-access` | agent_admin |
+| `GET /api/agent-keys` | agent_admin |
+| `GET /api/ai/provider` | read |
+| `GET /api/alert-deliveries` | read |
+| `GET /api/alert-rules` | read |
+| `GET /api/alerts/{id}` | read |
+| `GET /api/alerts` | read |
+| `GET /api/application-access/{id}` | read |
+| `GET /api/application-access` | read |
+| `GET /api/application-presets` | read |
+| `GET /api/application-sessions` | read |
+| `GET /api/audit` | read |
+| `GET /api/certificates` | read |
+| `GET /api/dashboard` | read |
+| `GET /api/dashboard/regions` | read |
+| `GET /api/dns/credentials` | read |
+| `GET /api/endpoint-costs` | read |
+| `GET /api/geolocation/local` | read |
+| `GET /api/geolocation/status` | read |
+| `GET /api/identity-providers/{id}` | read |
+| `GET /api/identity-providers/presets` | read |
+| `GET /api/identity-providers` | read |
+| `GET /api/live-traffic` | read |
+| `GET /api/log-settings` | read |
+| `GET /api/metrics` | read |
+| `GET /api/notification-channels` | read |
+| `GET /api/policies/{id}/history` | read |
+| `GET /api/policies` | read |
+| `GET /api/policy-capacity` | read |
+| `GET /api/protection-settings` | read |
+| `GET /api/rate-state` | read |
+| `GET /api/rule-catalog` | read |
+| `GET /api/rule-feeds/{id}/items` | read |
+| `GET /api/rule-feeds` | read |
+| `GET /api/rules/{id}/history` | read |
+| `GET /api/rules` | read |
+| `GET /api/rules/schema` | read |
+| `GET /api/saved-searches/{id}/apply` | read |
+| `GET /api/saved-searches` | read |
+| `GET /api/signature-sets/catalogue` | read |
+| `GET /api/signature-sets/{id}/rules` | read |
+| `GET /api/signature-sets/{id}/updates` | read |
+| `GET /api/signature-sets` | read |
+| `GET /api/sites` | read |
+| `GET /api/status` | read |
+| `GET /api/traffic-events` | evidence |
+| `GET /api/traffic-settings` | read |
+| `POST /api/acme/certificates` | certificates |
+| `POST /api/acme/jobs/{id}/retry` | certificates |
+| `POST /api/address-groups` | configuration |
+| `POST /api/address-objects` | configuration |
+| `POST /api/ai/provider/test` | configuration |
+| `POST /api/alert-rules` | configuration |
+| `POST /api/alerts/{id}/acknowledge` | configuration |
+| `POST /api/application-access/{id}/revoke` | enforce |
+| `POST /api/certificates` | certificates |
+| `POST /api/certificates/{id}/renew` | certificates |
+| `POST /api/dns/credentials` | certificates |
+| `POST /api/geolocation/local/detect` | configuration |
+| `POST /api/geolocation/sync` | configuration |
+| `POST /api/geolocation/update` | configuration |
+| `POST /api/identity-providers` | configuration |
+| `POST /api/identity-providers/{id}/groups` | configuration |
+| `POST /api/identity-providers/{id}/test` | configuration |
+| `POST /api/notification-channels` | configuration |
+| `POST /api/notification-channels/{id}/test` | configuration |
+| `POST /api/policies` | enforce |
+| `POST /api/policies/{id}/rollback` | enforce |
+| `POST /api/rate-state/test` | configuration |
+| `POST /api/rule-feeds` | enforce |
+| `POST /api/rule-feeds/{id}/import` | enforce |
+| `POST /api/rule-feeds/{id}/sync` | enforce |
+| `POST /api/rules` | draft |
+| `POST /api/rules/{id}/activate` | enforce |
+| `POST /api/rules/{id}/disable` | enforce |
+| `POST /api/rules/{id}/rollback` | enforce |
+| `POST /api/rules/replay` | evidence |
+| `POST /api/saved-searches` | configuration |
+| `POST /api/signature-sets` | enforce |
+| `POST /api/sites` | configuration |
+| `POST /api/upstreams/test` | configuration |
+| `PUT /api/address-groups/{id}` | configuration |
+| `PUT /api/address-objects/{id}` | configuration |
+| `PUT /api/agent-access` | agent_admin |
+| `PUT /api/ai/provider` | configuration |
+| `PUT /api/alert-rules/{id}` | configuration |
+| `PUT /api/application-access/{id}` | enforce |
+| `PUT /api/certificates/{id}` | certificates |
+| `PUT /api/certificates/{id}/renewal` | certificates |
+| `PUT /api/dns/credentials/{id}` | certificates |
+| `PUT /api/geolocation/local` | configuration |
+| `PUT /api/identity-providers/{id}` | enforce |
+| `PUT /api/log-settings` | configuration |
+| `PUT /api/notification-channels/{id}` | configuration |
+| `PUT /api/policies/{id}` | enforce |
+| `PUT /api/protection-settings/{id}` | configuration |
+| `PUT /api/rate-state` | configuration |
+| `PUT /api/rules/{id}` | enforce |
+| `PUT /api/saved-searches/{id}` | configuration |
+| `PUT /api/sites/{id}` | configuration |
+| `PUT /api/traffic-settings/{id}` | configuration |
