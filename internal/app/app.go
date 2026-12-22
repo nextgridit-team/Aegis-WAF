@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -574,29 +573,19 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	var policyName string
 	var managed *managedSignatureRuntime
 	var managedOptions managedSignatureOptions
-	// engineCompiling marks a request that arrived while its engine was being
-	// compiled: Observe allows it (the event records "compiling") and Block
-	// fails closed with 503 — inspection is never skipped.
-	engineCompiling := false
 	if selected != nil {
 		policy = selected.Protection
 		activeRules = selected.Rules
 		policyID = selected.ID
 		policyRevision = selected.Revision
 		policyName = selected.Name
-		if selected.ManagedKey != "" {
-			managedOptions = selected.ManagedOptions
-			runtime, e := a.acquireManagedEngine(selected.ManagedSet, selected.ManagedKey, selected.ManagedOptions)
-			if e != nil {
-				if selected.ManagedOptions.Mode == "block" {
-					rt.site.rejectRequest(w, r, http.StatusServiceUnavailable, "managed_signature_engine_error")
-					return
-				}
-				slog.Error("managed signature engine compile failed", "policy", selected.ID, "error", e)
-			}
-			managed = runtime
-			engineCompiling = runtime == nil
-		}
+	}
+	// engineCompiling marks a request that arrived while its engine was being
+	// compiled: Observe allows it (the event records "compiling") and Block
+	// fails closed with 503 — inspection is never skipped.
+	managed, managedOptions, engineCompiling, engineReady := a.managedRequestEngine(rt.site, selected, w, r)
+	if !engineReady {
+		return
 	}
 	secureResponse = secureResponse || policy.forwardedProto(r) == "https"
 	exemptions := []string{}
@@ -716,13 +705,11 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	}
 	if !botEndpoint && (managed != nil || engineCompiling) && !network.Blocked && !network.BypassWAF && !protectionBlocked && !blocked {
 		if managed == nil {
-			// The engine is compiling. Inspection is never skipped: Observe
-			// allows the request and records why, Block fails closed.
-			if managedOptions.Mode == "block" {
-				rt.site.rejectRequest(w, r, http.StatusServiceUnavailable, "managed_signature_engine_compiling")
+			result, serve := managedCompilingResult(managedOptions, rt.site, w, r)
+			if !serve {
 				return
 			}
-			managedResult = managedSignatureResult{SetID: managedOptions.SetID, Mode: managedOptions.Mode, Inspection: "compiling", RuleIDs: []int{}}
+			managedResult = result
 		} else {
 			if managedOptions.ResponseMode != "off" {
 				ctx, cancel := context.WithCancel(r.Context())
@@ -929,63 +916,6 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type statusWriter struct {
-	limits         *connectionRequestState
-	responseSource string
-	http.ResponseWriter
-	status       int
-	wrote        bool
-	onHijack     func(net.Conn) net.Conn
-	beforeHeader func(http.Header)
-}
-
-func (w *statusWriter) WriteHeader(n int) {
-	if n >= 200 {
-		if w.limits != nil {
-			w.limits.responseStarted.Store(true)
-		}
-		w.limits.writeDeadline(w.ResponseWriter, n)
-	}
-	if !w.wrote && n >= 200 {
-		w.status = n
-		w.wrote = true
-		if w.beforeHeader != nil {
-			w.beforeHeader(w.Header())
-		}
-	}
-	w.ResponseWriter.WriteHeader(n)
-}
-func (w *statusWriter) Write(p []byte) (int, error) {
-	w.limits.writeDeadline(w.ResponseWriter, w.status)
-	if !w.wrote {
-		w.WriteHeader(200)
-	}
-	n, e := w.ResponseWriter.Write(p)
-	if n > 0 {
-		w.limits.progress()
-	}
-	return n, e
-}
-func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, buffer, e := http.NewResponseController(w.ResponseWriter).Hijack()
-	if e == nil {
-		w.status = http.StatusSwitchingProtocols
-		w.wrote = true
-	}
-	if e == nil && w.onHijack != nil {
-		conn = w.onHijack(conn)
-	}
-	return conn, buffer, e
-}
-
-type trackedConnection struct {
-	net.Conn
-	once   sync.Once
-	closed func()
-}
-
-func (c *trackedConnection) Close() error           { err := c.Conn.Close(); c.once.Do(c.closed); return err }
-func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (a *App) challenge(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		http.Error(w, "method not allowed", 405)
