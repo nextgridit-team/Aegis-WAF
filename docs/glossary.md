@@ -162,7 +162,7 @@ Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized r
 
 APIs receive more than JSON. Allow the media types your services actually use without dropping the content-type policy check.
 
-The allowlist extends the built-in form, JSON and XML families; it never removes them. An explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Allowed types outside the parsed families — binary uploads, protobuf, msgpack, gRPC-web — are forwarded as raw bytes and never scanned as text arguments, so byte-level checks do not fire on them. CSP reports and `text/plain` beacons are accepted without a list. Unknown types stay rejected by CRS 920420.
+The allowlist extends the built-in form, JSON and XML families; it never removes them. An explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Allowed types outside the parsed families — binary uploads, protobuf, msgpack, gRPC-web — are forwarded as raw bytes and never scanned as text arguments, so byte-level checks do not fire on them. CSP reports and text/plain beacons are accepted without a list. Unknown types stay rejected by CRS 920420.
 
 [Configuration guide](body-inspection.md)
 
