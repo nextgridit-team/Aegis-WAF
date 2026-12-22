@@ -91,7 +91,10 @@ type managedSignatureRuntime struct {
 	ProseConfirm   bool
 	// ProseDecoded: prose confirmation also accepts values that are prose
 	// once percent-decoded (issue #217); only with ProseConfirm.
-	ProseDecoded   bool
+	ProseDecoded bool
+	// UnixCommands is the pattern of 932235, for sentence confirmation
+	// (issue #334); only with ProseConfirm.
+	UnixCommands   *regexp.Regexp
 	GraphQLConfirm bool
 	// LiteralWAF inspects GraphQL string literals and confirmed upload
 	// names: the decode engine's detectors, compiled even when decode
@@ -745,7 +748,11 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	}
 	proseConfirm := options.ProseConfirmation == "on" && aegisThreshold
 	proseDecoded := proseConfirm && options.ProseDecoded == "on"
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	var unixCommands *regexp.Regexp
+	if proseConfirm {
+		unixCommands = unixCommandPattern(set)
+	}
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)

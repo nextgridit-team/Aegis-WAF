@@ -25,7 +25,8 @@ import (
 // (issue #165) qualify; XML attribute values never do. libinjection's own
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
 // protocol, ...) always count, except 921130 on text that mentions an HTTP
-// version (issue #314, version_confirmation.go).
+// version (issue #314, version_confirmation.go) and 932120 on text that
+// mentions PowerShell (issue #325, command_confirmation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -138,6 +139,9 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
+	// unixCommands is the pattern of 932235, for sentence confirmation (#334);
+	// nil without prose confirmation.
+	unixCommands *regexp.Regexp
 	// decoded: prose confirmation also accepts values that are prose once
 	// percent-decoded (#217); only with prose.
 	decoded bool
@@ -192,9 +196,9 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// whether it was checked for rule 921130 or for the SQL and XSS rules.
+// the rule it was checked for: 921130, 932120 or 0 for the SQL and XSS rules.
 type proseVerdict struct {
-	splitting bool
+	rule      int
 	name, key string
 }
 
@@ -221,6 +225,7 @@ type waiverContext struct {
 	quoted     waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
+	sentences  sentenceArguments
 	image      waiverFamily
 	images     imageArguments
 	odata      odataArguments
@@ -236,13 +241,18 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	switch {
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case id == powershellRule:
+		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
 		// XML values share one key and are judged one by one.
 		return check()
 	}
-	argument := proseVerdict{splitting: id == splittingRule, name: data.Variable().Name(), key: data.Key()}
+	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
+	if id == splittingRule || id == powershellRule {
+		argument.rule = id
+	}
 	verdict, known := w.proseVerdicts[argument]
 	if !known {
 		verdict = check()
@@ -281,7 +291,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -333,6 +343,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		structured: structuredArguments{},
 		quoted:     waiverFamily{seen: map[int]bool{}},
 		quotedArgs: placeholderArguments{},
+		sentences:  sentenceArguments{},
 		arguments:  markupArguments{},
 		markup:     waiverFamily{seen: map[int]bool{}},
 		image:      waiverFamily{seen: map[int]bool{}},
