@@ -730,6 +730,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.Decoded) > 0 {
 			signals = append(signals, "decoded_signature")
 		}
+		if len(managedResult.SAMLConfirmed) > 0 {
+			signals = append(signals, "saml_confirmed")
+		}
 		if managedResult.XML != nil {
 			signals = append(signals, "xml_"+managedResult.XML.Kind)
 		}
