@@ -21,3 +21,37 @@ jobs:
             echo "::error::The PR body must reference the issue it resolves, e.g. 'Closes #123' (see docs/agent-workflow.md)."
             exit 1
           fi
+  changelog:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate the fragment set and the assembler
+        run: |
+          python3 scripts/changelog.py check
+          python3 tests/changelog_test.py
+      - name: Changelog comes from fragments, not direct edits
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          changed="$(git diff --name-only "origin/$BASE_REF...HEAD")"
+          case "$HEAD_REF" in
+            release/*)
+              echo "Release branch: assembled changelog edits are expected."
+              exit 0
+              ;;
+          esac
+          if printf '%s\n' "$changed" | grep -qx 'CHANGELOG.md'; then
+            echo "::error::CHANGELOG.md is assembled from changelog.d/ fragments (issue #258). Add changelog.d/<issue>-<slug>.md instead of editing CHANGELOG.md."
+            exit 1
+          fi
+          code="$(printf '%s\n' "$changed" | grep -E '^(internal/|web/|cmd/|scripts/|rules/|skills/|experiments/|go\.mod|Dockerfile|Makefile)' || true)"
+          fragments="$(printf '%s\n' "$changed" | grep -c '^changelog\.d/.*\.md$' || true)"
+          if [ -n "$code" ] && [ "$fragments" -eq 0 ]; then
+            echo "::warning::This PR changes code paths without a changelog fragment; add changelog.d/<issue>-<slug>.md (docs-only and test-only changes need none)."
+          fi
