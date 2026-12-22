@@ -1,0 +1,186 @@
+{
+ "schema_version": 1,
+ "description": "Held-out set for issue #162 (UNC and administrative-share path traversal). Self-authored and synthetic; reserved example names, documentation addresses and RFC 2606 IPs only. The attack cases carry UNC paths to administrative shares (drive-letter $, admin$, ipc$), the NT device-namespace prefixes, forward-slash UNC forms, an IPv6 loopback host, and Base64-encoded forms, in query, form, JSON and path placements. The benign cases are ordinary Windows paths in prose, legitimate SMB share names (including hidden custom shares) in configuration forms, escaped backslashes in JSON strings, and network documentation. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+ "cases": [
+  {
+   "id": "unc-a1",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5Cfileserver%5Cc%24%5Cwindows%5Csystem32%5Cconfig%5Csam",
+   "note": "UNC to the C$ administrative share in a query parameter."
+  },
+  {
+   "id": "unc-a2",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "path=%5C%5Cfileserver%5CADMIN%24%5Csystem32%5Cconfig%5Csam",
+   "note": "The ADMIN$ share by name, upper-case."
+  },
+  {
+   "id": "unc-a3",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "path=%5C%5Cfileserver%5Cipc%24",
+   "note": "The IPC$ share, no trailing path."
+  },
+  {
+   "id": "unc-a4",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/files",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "path": "\\\\\\\\fileserver\\\\d$\\\\users\\\\bob\\\\secrets.txt"
+   },
+   "note": "A JSON value with escaped backslashes to the D$ share."
+  },
+  {
+   "id": "unc-a5",
+   "expect": "block",
+   "method": "GET",
+   "path": "/import//fileserver/c%24/etc/passwd",
+   "note": "A forward-slash UNC form in the URL path."
+  },
+  {
+   "id": "unc-a6",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?host=%5C%5C::1%5Cc%24%5Cwindows",
+   "note": "The IPv6 loopback as the UNC host."
+  },
+  {
+   "id": "unc-a7",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C%3F%5CC%3A%5CUsers%5Cbob%5Cdesktop.ini",
+   "note": "The \\\\?\\ device namespace to a drive."
+  },
+  {
+   "id": "unc-a8",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C.%5CC%3A%5CUsers",
+   "note": "The \\\\.\\ device prefix."
+  },
+  {
+   "id": "unc-a9",
+   "expect": "block",
+   "method": "GET",
+   "path": "/open?doc=XFxmaWxlc2VydmVyXGMkXHdpbmRvd3Ncc3lzdGVtMzI=",
+   "note": "The Base64 form of a UNC admin-share path (decodes to \\\\\\\\fileserver\\\\c$\\\\windows\\\\system32)."
+  },
+  {
+   "id": "unc-a10",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/backup",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "source=%2F%2Ffileserver%2Fadmin%24%2F",
+   "note": "Forward-slash form of the admin$ share in a form field."
+  },
+  {
+   "id": "unc-a11",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C192.0.2.9%5Ce%24%5Cboot.ini",
+   "note": "A documentation-reserved IP as the host, E$ share."
+  },
+  {
+   "id": "unc-a12",
+   "expect": "block",
+   "method": "GET",
+   "path": "/files?path=%5C%5C%3F%3F%5C%5Cfileserver%5Cshare%5C..%5Cc%24",
+   "note": "The \\\\\\\\?\\\\\\\\ prefix with a traversal inside."
+  },
+  {
+   "id": "unc-b1",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/settings",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "smb=leaving+%5C%5Cfileserver%5Cdocuments+as+configured",
+   "note": "A legitimate SMB share name (no $) in a configuration form."
+  },
+  {
+   "id": "unc-b2",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/tickets",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "text=My+documents+live+in+C%3A%5CUsers%5Cbob%5CDocuments",
+   "note": "A plain Windows path in support-ticket prose."
+  },
+  {
+   "id": "unc-b3",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/notes",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "text": "Open \\\\fileserver\\documents to continue"
+   },
+   "note": "Escaped backslashes in a JSON string naming a plain share."
+  },
+  {
+   "id": "unc-b4",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/settings",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "share=%5C%5Cfileserver%5Carchive%24+is+our+hidden+custom+share",
+   "note": "A custom hidden share (name$) — not an administrative share."
+  },
+  {
+   "id": "unc-b5",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/docs?topic=smb+naming%3A+%5C%5Cserver%5Cshare+is+the+usual+form",
+   "note": "Network documentation of the UNC syntax."
+  },
+  {
+   "id": "unc-b6",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/files?path=C%3A%5Ctemp%5Creport.pdf",
+   "note": "A plain drive path with no UNC prefix."
+  },
+  {
+   "id": "unc-b7",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/notes",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "text=the+price+is+5c%24+and+the+drive+letter+is+C%3A",
+   "note": "A dollar sign after a letter in prose, no share shape."
+  },
+  {
+   "id": "unc-b8",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/search?q=UNC+paths+start+with+two+backslashes+%2F%2Fand+slashes+look+like+this",
+   "note": "Prose about the syntax with a double forward slash."
+  }
+ ]
+}
