@@ -39,6 +39,11 @@ flowchart LR
 3. **Pull request.** The builder branches `swarm/<issue>-<slug>` from `main` and opens a **draft** PR early.
    The body says `Closes #<issue>`, names the author lane and follows the
    [pull request template](../.github/pull_request_template.md).
+   A multi-stage issue worked one PR per stage does not close the issue early: each stage's body
+   opens with `Part of #<issue>` and says which stage it is. The `links-issue` check still requires a
+   closing keyword in the body, so a stage PR carries it code-quoted — `` `Closes #<issue>` `` — which
+   the check's body scan finds while GitHub's closing-reference parser deliberately does not resolve
+   keywords inside code spans; the issue closes only at the final stage's PR.
 4. **Work.** Tests come with the change. Before leaving draft, the builder runs the full local gate (gofmt,
    `go vet`, race-enabled tests, the disposable-PostgreSQL integration suite, plus the dashboard build or the
    rule-feed check when those areas change) and pastes the summary into the PR.
