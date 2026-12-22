@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/corazawaf/coraza/v3/collection"
-	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 	"github.com/corazawaf/coraza/v3/types/variables"
 )
@@ -104,22 +102,11 @@ func TestVersionsOnlyInArguments(t *testing.T) {
 	}
 }
 
-// lookupCounter counts how often the values of an argument are looked up.
-type lookupCounter struct {
-	plugintypes.TransactionState
-	lookups int
-}
-
-func (s *lookupCounter) Collection(variables.RuleVariable) collection.Collection {
-	s.lookups++
-	return nil
-}
-
 // TestProseChecksArgumentOnce: every value of a repeated parameter is a match
 // of its own; the argument is still checked only once per kind of rule.
 func TestProseChecksArgumentOnce(t *testing.T) {
 	t.Parallel()
-	state := &lookupCounter{}
+	state := &countingState{}
 	w := waiverContext{modes: waiverModes{prose: true}, proseVerdicts: map[proseVerdict]bool{}}
 	for range 3 {
 		for _, id := range []int{splittingRule, 942190, 942360} {

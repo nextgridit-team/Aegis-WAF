@@ -164,6 +164,7 @@ type waiverOutcome struct {
 	markupWaived   []int
 	uploadNames    []string
 	imageWaived    []int
+	quotedWaived   []int // part of prose confirmation (#308)
 	odataWaived    []int
 	odataStrings   []decodeCandidate
 	documents      map[string]*graphqlDocument
@@ -210,6 +211,9 @@ type waiverContext struct {
 	arguments  markupArguments
 	operators  operatorVariables
 	uploads    uploadNames
+	quoted     waiverFamily
+	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
+	quotedArgs placeholderArguments
 	image      waiverFamily
 	images     imageArguments
 	odata      odataArguments
@@ -223,7 +227,7 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
 	case id == splittingRule:
-		check = func() bool { return versionArgument(state, data) }
+		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
@@ -269,7 +273,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) {
+			if !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -277,7 +281,8 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 }
 
 // proseDecision applies the anomaly threshold with unconfirmed weight
-// removed: prose weight when prose confirmation is set, grammar weight on
+// removed: prose weight and 942550 weight on quoted placeholders (issue #308)
+// when prose confirmation is set, grammar weight on
 // the arguments that parse as GraphQL documents when GraphQL confirmation
 // is set (issue #166; parsed only once the threshold was reached, and
 // returned for the literal pass), HTML-tag weight on inert markup when markup
@@ -317,6 +322,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		richText:   waiverFamily{seen: map[int]bool{}},
 		search:     waiverFamily{seen: map[int]bool{}},
 		structured: structuredArguments{},
+		quoted:     waiverFamily{seen: map[int]bool{}},
+		quotedArgs: placeholderArguments{},
 		arguments:  markupArguments{},
 		markup:     waiverFamily{seen: map[int]bool{}},
 		image:      waiverFamily{seen: map[int]bool{}},
@@ -342,6 +349,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		richTextWaived: ctx.richText.ids,
 		markupWaived:   ctx.markup.ids,
 		uploadNames:    ctx.uploads.confirmed,
+		quotedWaived:   ctx.quoted.ids,
 		imageWaived:    ctx.image.ids,
 		odataWaived:    ctx.odataRules.ids,
 		odataStrings:   ctx.odata.literals,

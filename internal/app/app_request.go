@@ -341,6 +341,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		if len(managedResult.ProseWaived) > 0 {
 			signals = append(signals, "prose_unconfirmed")
 		}
+		if len(managedResult.PlaceholderWaived) > 0 {
+			signals = append(signals, "placeholder_confirmed")
+		}
 		if len(managedResult.SearchWaived) > 0 {
 			signals = append(signals, "search_confirmed")
 		}

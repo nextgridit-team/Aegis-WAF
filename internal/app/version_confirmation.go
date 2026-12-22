@@ -4,10 +4,6 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/corazawaf/coraza/v3/collection"
-	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
-	"github.com/corazawaf/coraza/v3/types"
 )
 
 // Version confirmation (issue #314), part of prose confirmation. CRS 921130
@@ -57,17 +53,4 @@ func onlyMentionsVersion(values []string) bool {
 		found = found || versionMention.MatchString(value)
 	}
 	return found
-}
-
-// versionArgument reports whether a match is on a request argument that only
-// mentions a version. Headers and path segments that Aegis inspects as
-// arguments never qualify.
-func versionArgument(state plugintypes.TransactionState, data types.MatchData) bool {
-	name, key := data.Variable().Name(), data.Key()
-	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" ||
-		strings.HasPrefix(key, headerArgumentPrefix) || strings.HasPrefix(key, pathArgumentPrefix) {
-		return false
-	}
-	keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
-	return ok && onlyMentionsVersion(keyed.Get(key))
 }
