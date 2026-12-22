@@ -509,6 +509,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                 "preserve_host": current["preserve_host"], "enabled": current["enabled"],
                 "certificate_id": cert_id})
         print("PASS: TLS certificate attached to both sites", flush=True)
+
+        def tls_ready():
+            probe = fingerprint_contexts(1)[0]
+            https_request(probe, "GET", "/", headers={"Host": SITE_HOST})
+        eventually(tls_ready, seconds=60)
+        print("PASS: TLS handshake ready", flush=True)
         # Client fingerprinting is a site-level privacy decision (policies
         # inherit it): enable it on the site's protection override.
         current_site = next(s for s in api("/api/sites") if s["id"] == site_id)
