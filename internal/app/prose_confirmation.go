@@ -25,7 +25,8 @@ import (
 // (issue #165) qualify; XML attribute values never do. libinjection's own
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
 // protocol, ...) always count, except 921130 on text that mentions an HTTP
-// version (issue #314, version_confirmation.go).
+// version (issue #314, version_confirmation.go) and 932120 on text that
+// mentions PowerShell (issue #325, command_confirmation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -134,9 +135,13 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // waiverModes is the set of waiver families the operator enabled: prose
 // confirmation (#156), GraphQL confirmation (#166), inert-markup confirmation
 // (#231), upload-name confirmation (#252), image confirmation (#296), OData
-// confirmation (#297) and operator-declared rich-text fields (#192).
+// confirmation (#297), domain confirmation (#319) and operator-declared
+// rich-text fields (#192).
 type waiverModes struct {
 	prose bool
+	// unixCommands is the pattern of 932235, for sentence confirmation (#334);
+	// nil without prose confirmation.
+	unixCommands *regexp.Regexp
 	// decoded: prose confirmation also accepts values that are prose once
 	// percent-decoded (#217); only with prose.
 	decoded bool
@@ -151,6 +156,8 @@ type waiverModes struct {
 	images   bool
 	// odata bounds the literals of OData confirmation; 0 is off.
 	odata int
+	// domains: 920440 on paths that end in a domain name or e-mail address.
+	domains bool
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -166,6 +173,7 @@ type waiverOutcome struct {
 	imageWaived    []int
 	quotedWaived   []int // part of prose confirmation (#308)
 	odataWaived    []int
+	domainWaived   []int
 	odataStrings   []decodeCandidate
 	documents      map[string]*graphqlDocument
 }
@@ -185,9 +193,9 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// whether it was checked for rule 921130 or for the SQL and XSS rules.
+// the rule it was checked for: 921130, 932120 or 0 for the SQL and XSS rules.
 type proseVerdict struct {
-	splitting bool
+	rule      int
 	name, key string
 }
 
@@ -214,10 +222,12 @@ type waiverContext struct {
 	quoted     waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
+	sentences  sentenceArguments
 	image      waiverFamily
 	images     imageArguments
 	odata      odataArguments
 	odataRules waiverFamily
+	domain     waiverFamily
 }
 
 // proseClaims reports whether prose confirmation claims a match of the rule.
@@ -228,13 +238,18 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	switch {
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case id == powershellRule:
+		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
 		// XML values share one key and are judged one by one.
 		return check()
 	}
-	argument := proseVerdict{splitting: id == splittingRule, name: data.Variable().Name(), key: data.Key()}
+	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
+	if id == splittingRule || id == powershellRule {
+		argument.rule = id
+	}
 	verdict, known := w.proseVerdicts[argument]
 	if !known {
 		verdict = check()
@@ -273,7 +288,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -289,7 +304,8 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // confirmation is set (issue #231), 920120 weight on ordinary upload file
 // names (issue #252; returned for the detectors), the attack rules' weight on
 // image data URLs (issue #296), SQL weight on OData query options (issue #297;
-// their strings are returned for the detectors), and the rich-text waiver set's
+// their strings are returned for the detectors), 920440 weight on paths that end
+// in a domain name (issue #319), and the rich-text waiver set's
 // weight on
 // the arguments the operator declared as rich-text fields (issue #192).
 // evaluated reports that CRS found the threshold reached (949110 matched);
@@ -324,12 +340,14 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		structured: structuredArguments{},
 		quoted:     waiverFamily{seen: map[int]bool{}},
 		quotedArgs: placeholderArguments{},
+		sentences:  sentenceArguments{},
 		arguments:  markupArguments{},
 		markup:     waiverFamily{seen: map[int]bool{}},
 		image:      waiverFamily{seen: map[int]bool{}},
 		images:     imageArguments{},
 		odata:      odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
 		odataRules: waiverFamily{seen: map[int]bool{}},
+		domain:     waiverFamily{seen: map[int]bool{}},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
@@ -352,6 +370,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		quotedWaived:   ctx.quoted.ids,
 		imageWaived:    ctx.image.ids,
 		odataWaived:    ctx.odataRules.ids,
+		domainWaived:   ctx.domain.ids,
 		odataStrings:   ctx.odata.literals,
 		documents:      ctx.documents,
 	}
