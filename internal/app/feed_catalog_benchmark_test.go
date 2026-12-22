@@ -23,7 +23,7 @@ func BenchmarkCommunityCatalogue(b *testing.B) {
 	if e != nil {
 		b.Fatal(e)
 	}
-	candidates, e := parseCataloguePackage(context.Background(), manifest, raw)
+	candidates, _, e := parseCataloguePackage(context.Background(), manifest, raw)
 	if e != nil {
 		b.Fatal(e)
 	}

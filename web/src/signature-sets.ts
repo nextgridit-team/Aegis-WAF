@@ -30,6 +30,7 @@ export type ManagedSignatures = {
   response_body_limit_action: string;
   outbound_threshold: number;
   excluded_rule_ids: number[];
+  detection_pack?: boolean;
   application_presets?: string[];
   scoped_exclusions?: {
     rule_ids: number[];
