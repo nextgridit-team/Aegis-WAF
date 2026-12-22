@@ -27,6 +27,11 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Error-tracking envelopes and other JSON lines sent as text/plain are inspected, not refused (#304)
+
+- **Browser error reports pass by default.** Error-tracking SDKs send several JSON documents, one per line, as `text/plain`. Such a body was refused by rule 200100. When every line that is not blank is a complete JSON object or array, the lines are now inspected as one JSON array. A body with any other line, or from another site, is still refused.
+- **Upgrade note.** Part of `managed_signatures.text_media_types`, which is on by default, also for existing policies. An application that reads `text/plain` bodies now receives JSON lines; `off` refuses them again, together with CSV, TSV and other plain text.
+
 ## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
 
 - **The frozen policy snapshot no longer dominates request investigation responses.** `GET /api/access-logs/{id}` and the MCP `get_request_details` tool omitted nothing from the recorded policy spec, so a single investigation response could be megabytes with ~97% of it the snapshot. The response now omits `policy_snapshot` by default — the `event` field still names the policy and its revision, and the matched custom rules keep their recorded definitions, so drafting an exception needs nothing more. Pass `?include_policy_snapshot=true` (REST) or `include_policy_snapshot:true` (MCP tool input) for the full snapshot; the dashboard passes the flag where it renders the recorded definition.

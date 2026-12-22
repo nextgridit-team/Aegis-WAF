@@ -71,8 +71,9 @@ CRS request parsing remains content-type based for all profiles, including JSON 
 
 - A CSP report is parsed and inspected as JSON.
 - A `text/plain` body that is a complete JSON object or array is parsed and inspected as JSON.
+- A `text/plain` body with one complete JSON object or array per line, such as the envelope of an error-tracking SDK, is inspected as one JSON array of its lines (#304). Fields are named by position, as in `json.2.message`, blank lines do not count, and the limits on values, nesting and body size apply to all lines together. The application receives the body unchanged.
 - Other text is inspected as one argument, `text_document`, and, when it contains a `=`, also as form fields, both split at `&` and with one field per line.
-- A `text/plain` body is refused (HTTP 403, rule 200100) when it looks like another format: markup, incomplete JSON, a JSON string, multipart, control characters, invalid UTF-8, or JSON and character-reference escapes (`\u`, `\x`, `&#`). A broken percent escape or too many fields is refused as an unparseable body.
+- A `text/plain` body is refused (HTTP 403, rule 200100) when it looks like another format: markup, incomplete JSON, JSON lines mixed with anything else, a JSON string, multipart, control characters, invalid UTF-8, or JSON and character-reference escapes (`\u`, `\x`, `&#`). A broken percent escape or too many fields is refused as an unparseable body.
 - A cross-site `text/plain` body is refused by the same rule. Browsers send this type to other sites without a CORS preflight, so an application that reads JSON under any media type would otherwise be open to cross-site request forgery. `Sec-Fetch-Site` decides, or `Origin` compared with the host when it is missing. A collector that receives beacons from other sites needs `text/plain` in `allowed_content_types`.
 
 An explicit `allowed_content_types` list is final: these rules do not apply with one, and a type on that list is forwarded without decoding. The `api` and `streaming` profiles keep forwarding `application/csp-report` that way.

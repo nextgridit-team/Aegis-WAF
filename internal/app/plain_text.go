@@ -20,7 +20,8 @@ import (
 // text/plain, whatever the string holds, so the media type says nothing about
 // the format and the body has to:
 //   - a JSON object or array is read by the JSON body processor, like
-//     application/json;
+//     application/json, and so are several of them, one per line
+//     (json_lines.go);
 //   - other text is exposed whole as text_document and, when it holds a "=",
 //     also as form fields, because the receiver may read it either way;
 //   - text that looks like another format, or holds escapes that only another
@@ -63,29 +64,36 @@ SecRule REQBODY_PROCESSOR "@streq %[2]s" "id:%[3]d,phase:2,deny,status:403,t:non
 var errPlainTextFields = errors.New("text/plain body holds a broken escape or too many fields")
 
 // selectPlainTextProcessor picks the body processor for a text/plain request
-// from its body. Other requests, and bodies that must be refused, are left as
-// the rules set them.
-func selectPlainTextProcessor(tx types.Transaction, r *http.Request, body []byte) {
+// from its body, and returns the body in the form the processor reads, of at
+// most limit bytes. Other requests, and bodies that must be refused, are left
+// as the rules set them. It has to run before the body is written.
+func selectPlainTextProcessor(tx types.Transaction, r *http.Request, body []byte, limit int) []byte {
 	accessor, ok := tx.(interface {
 		Variables() plugintypes.TransactionVariables
 	})
 	if !ok {
-		return
+		return body
 	}
 	processor := accessor.Variables().RequestBodyProcessor()
 	if processor.Get() != plainRefusedProcessor || crossSiteRequest(r) {
-		return
+		return body
 	}
 	setter, ok := processor.(interface{ Set(string) })
 	if !ok {
-		return
+		return body
 	}
-	switch {
-	case jsonContainer(body):
+	if jsonContainer(body) {
 		setter.Set(jsonProcessor)
-	case plainText(string(body)):
+		return body
+	}
+	if array, valid := jsonLines(body, limit); valid {
+		setter.Set(jsonProcessor)
+		return array
+	}
+	if plainText(string(body)) {
 		setter.Set(plainTextProcessor)
 	}
+	return body
 }
 
 // crossSiteRequest reports whether a browser sent the request from another
