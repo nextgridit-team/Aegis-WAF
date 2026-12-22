@@ -311,5 +311,5 @@ func normalizeMarkupConfirmation(value string) (string, error) {
 // itself because at least one waiver family can remove weight.
 func (o managedSignatureOptions) appliesThreshold() bool {
 	return o.ProseConfirmation == "on" || o.GraphQLConfirmation == "on" ||
-		o.MarkupConfirmation == "on" || len(o.RichTextFields) > 0
+		o.MarkupConfirmation == "on" || o.UploadNames == "on" || len(o.RichTextFields) > 0
 }

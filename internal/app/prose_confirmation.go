@@ -132,7 +132,8 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 
 // waiverModes is the set of waiver families the operator enabled: prose
 // confirmation (#156), GraphQL confirmation (#166), inert-markup confirmation
-// (#231) and operator-declared rich-text fields (#192).
+// (#231), upload-name confirmation (#252) and operator-declared rich-text
+// fields (#192).
 type waiverModes struct {
 	prose bool
 	// decoded: prose confirmation also accepts values that are prose once
@@ -145,6 +146,7 @@ type waiverModes struct {
 	body     []byte
 	richText map[string]bool
 	markup   bool
+	uploads  bool
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -156,6 +158,7 @@ type waiverOutcome struct {
 	graphqlWaived  []int
 	richTextWaived []int
 	markupWaived   []int
+	uploadNames    []string
 	documents      map[string]*graphqlDocument
 }
 
@@ -190,6 +193,7 @@ type waiverContext struct {
 	markup     waiverFamily
 	arguments  markupArguments
 	operators  operatorVariables
+	uploads    uploadNames
 }
 
 // waiveData removes the weight of one matched value under the first family
@@ -222,7 +226,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveMarkup(state, id, data, weight) {
+			if !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -234,7 +238,9 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // the arguments that parse as GraphQL documents when GraphQL confirmation
 // is set (issue #166; parsed only once the threshold was reached, and
 // returned for the literal pass), HTML-tag weight on inert markup when markup
-// confirmation is set (issue #231), and the rich-text waiver set's weight on
+// confirmation is set (issue #231), 920120 weight on ordinary upload file
+// names (issue #252; returned for the detectors), and the rich-text waiver
+// set's weight on
 // the arguments the operator declared as rich-text fields (issue #192).
 // evaluated reports that CRS found the threshold reached (949110 matched);
 // block reports that it is still reached; the outcome lists the rule ids
@@ -282,6 +288,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		graphqlWaived:  ctx.graphql.ids,
 		richTextWaived: ctx.richText.ids,
 		markupWaived:   ctx.markup.ids,
+		uploadNames:    ctx.uploads.confirmed,
 		documents:      ctx.documents,
 	}
 }

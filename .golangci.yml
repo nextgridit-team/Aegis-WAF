@@ -1,0 +1,100 @@
+# Aegis engineering standard — strict golangci-lint profile (golangci-lint v2).
+# Mirrors the code-standards baseline used by the local development gate, so
+# local checks, PR CI and `make lint` all enforce the same rules
+# (docs/engineering-standards.md explains each rule and its linter).
+#
+# Enforcement is ratcheted: PR CI and `make lint` run with --new-from-rev set
+# to the PR base, so only new and changed lines must be clean. Legacy findings
+# across the repository are tracked by the debt burn-down in issue #202 and
+# do not block pull requests. Exceptions use a narrow `//nolint:<linter> //
+# reason` and must be listed in the PR.
+version: "2"
+
+run:
+  timeout: 10m
+  tests: true
+
+linters:
+  default: standard            # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose                # G7 response bodies closed
+    - contextcheck             # G3 context propagated
+    - cyclop                   # G5 cyclomatic complexity
+    - durationcheck
+    - errchkjson               # G2
+    - errorlint                # G2 %w wrapping, errors.Is/As
+    - exhaustive               # G1 switch over enums is exhaustive
+    - forcetypeassert          # G2 unchecked type assertions
+    - funlen                   # G5 function length
+    - gocheckcompilerdirectives
+    - gosec                    # G9/G4 security
+    - misspell
+    - nakedret
+    - nilerr                   # G2 returning nil while err != nil
+    - noctx                    # G3 requests carry a context
+    - revive                   # G5/G6/G12 structure and docs
+    - rowserrcheck             # G2/G7
+    - sqlclosecheck            # G7
+    - unconvert
+    - unparam
+    - wastedassign
+  settings:
+    cyclop:
+      max-complexity: 10
+    funlen:
+      lines: 60
+      statements: -1
+      ignore-comments: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    revive:
+      enable-all-rules: false
+      rules:
+        - name: argument-limit       # G5 parameters <= 5
+          arguments: [5]
+        - name: max-control-nesting  # G5 nesting <= 4
+          arguments: [4]
+        - name: flag-parameter       # G5 no boolean flag parameters
+        - name: deep-exit            # G2 no os.Exit/log.Fatal outside main/init
+        - name: unreachable-code     # G15
+        - name: exported             # G12 exported identifiers documented
+        - name: package-comments     # G12
+        - name: context-as-argument  # G3 ctx is the first parameter
+        - name: context-keys-type
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: error-naming
+        - name: unexported-return
+        - name: indent-error-flow
+        - name: early-return
+        - name: var-naming
+        - name: receiver-naming
+        - name: time-naming
+        - name: unused-parameter
+        - name: defer                # G7 defer misuse (loops, recover)
+        - name: unhandled-error      # G2
+          arguments:
+            - "fmt\\.(Fprint|Fprintf|Fprintln|Print|Printf|Println)"
+            - "(\\*?strings\\.Builder|\\*?bytes\\.Buffer)\\.Write.*"
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      # Table-driven tests are long by design; behaviour rules still apply.
+      - path: _test\.go
+        linters: [funlen, cyclop, forcetypeassert, gosec]
+
+issues:
+  # Report every finding: a gate must not hide one violation behind another.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

@@ -78,6 +78,7 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 // nonPackClasses are held-out sets recorded for detection mechanisms the pack
 // does not own; see the skip in heldOutCases for why they are not walked here.
 var nonPackClasses = map[string]bool{
+	"upload-names":     true, // #252 upload-name confirmation: attacks in multipart file names
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
@@ -88,6 +89,7 @@ var nonPackClasses = map[string]bool{
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
+	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
