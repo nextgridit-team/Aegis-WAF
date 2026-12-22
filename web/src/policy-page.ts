@@ -557,6 +557,9 @@ export function makePoliciesPage(c: C) {
         ...managedAPI,
         set_id: String(f.get("signature_set") || ""),
         mode: String(f.get("signature_mode") || "off"),
+        ...(f.has("signature_detection_pack")
+          ? { detection_pack: true }
+          : {}),
         paranoia_level: Number(f.get("signature_paranoia")),
         inbound_threshold: Number(f.get("signature_threshold")),
         body_limit_bytes: Number(f.get("signature_body_kib")) * 1024,
