@@ -215,29 +215,40 @@ func parseRiskReply(values []any, op riskOperation) (riskUpdateResult, error) {
 			out.scored[i] = true
 		}
 		if op.enforce && i == 0 {
-			if slot+1 >= len(values) {
-				return riskUpdateResult{}, errors.New("malformed risk reply")
-			}
-			code, e := strconv.Atoi(asString(values[slot]))
-			if e != nil || code < 0 || code > 2 {
-				return riskUpdateResult{}, errors.New("malformed risk reply")
-			}
-			ms, e := strconv.ParseInt(asString(values[slot+1]), 10, 64)
-			if e != nil || ms < 0 {
-				return riskUpdateResult{}, errors.New("malformed risk reply")
+			enforcement, e := parseRiskEnforcement(values, slot)
+			if e != nil {
+				return riskUpdateResult{}, e
 			}
 			out.enforced = true
-			out.enforcement = riskEnforcement{remain: time.Duration(ms) * time.Millisecond}
-			switch code {
-			case 1:
-				out.enforcement.action, out.enforcement.tier = riskActChallenge, "challenge"
-			case 2:
-				out.enforcement.action, out.enforcement.tier = riskActBlock, "block"
-			default:
-				out.enforcement.tier = "log"
-			}
+			out.enforcement = enforcement
 			slot += 2
 		}
+	}
+	return out, nil
+}
+
+// parseRiskEnforcement decodes the evaluated write's tier action code and the
+// block's remaining milliseconds from the reply slots.
+func parseRiskEnforcement(values []any, slot int) (riskEnforcement, error) {
+	if slot+1 >= len(values) {
+		return riskEnforcement{}, errors.New("malformed risk reply")
+	}
+	code, e := strconv.Atoi(asString(values[slot]))
+	if e != nil || code < 0 || code > 2 {
+		return riskEnforcement{}, errors.New("malformed risk reply")
+	}
+	ms, e := strconv.ParseInt(asString(values[slot+1]), 10, 64)
+	if e != nil || ms < 0 {
+		return riskEnforcement{}, errors.New("malformed risk reply")
+	}
+	out := riskEnforcement{remain: time.Duration(ms) * time.Millisecond}
+	switch code {
+	case 1:
+		out.action, out.tier = riskActChallenge, "challenge"
+	case 2:
+		out.action, out.tier = riskActBlock, "block"
+	default:
+		out.tier = "log"
 	}
 	return out, nil
 }
