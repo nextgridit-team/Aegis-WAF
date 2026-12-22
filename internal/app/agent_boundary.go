@@ -1,0 +1,650 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Agent-key boundaries (#224): application scope, tighten-only capability and
+// hard caps, enforced on the key's own invocation path. The model reuses the
+// per-application route classification from #142 (admin_scope.go), so an
+// agent-key invocation and a scoped administrator resolve the same request
+// to the same set of applications and fail closed the same way.
+//
+//   - application_scope: nil (or "all") keeps today's workspace-wide keys;
+//     an explicit array restricts every tool and management_operation call
+//     to those applications. Out-of-scope writes are refused and audited;
+//     out-of-scope reads return nothing — filtered through the list tools
+//     and site_id-filtered reads, and refused where the route can only
+//     answer workspace-wide.
+//   - tighten_only: a key that may only tighten. Writes are limited to the
+//     tightening allowlist below plus per-handler checks (ownership for
+//     removals, a TTL for blocks, a non-loosening policy delta for saves);
+//     every other write is refused and audited.
+//   - caps: a maximum number of concurrently active blocking rules and a
+//     maximum exclusion lifetime, enforced transactionally.
+
+// agentCaps bounds what one key may create. Zero values mean "no cap".
+type agentCaps struct {
+	MaxActiveBlocks     int `json:"max_active_blocks,omitempty"`
+	MaxExclusionSeconds int `json:"max_exclusion_seconds,omitempty"`
+}
+
+// hasAnyCap reports whether any cap is set.
+func (c agentCaps) hasAnyCap() bool {
+	return c.MaxActiveBlocks > 0 || c.MaxExclusionSeconds > 0
+}
+
+// validateAgentCaps checks a caller-supplied caps object.
+func validateAgentCaps(c agentCaps) error {
+	if c.MaxActiveBlocks < 0 || c.MaxActiveBlocks > 1000 {
+		return invalid("max_active_blocks must be between 0 and 1000")
+	}
+	if c.MaxExclusionSeconds < 0 || c.MaxExclusionSeconds > int(maxExclusionLifetime.Seconds()) {
+		return invalid("max_exclusion_seconds must be between 0 and 2592000")
+	}
+	return nil
+}
+
+// agentTightenWriteRoutes is the complete allowlist of write routes a
+// tighten-only key may reach; the handlers enforce the fine-grained rules
+// (ownership, temporary blocks, non-loosening policy deltas). Reads are
+// always permitted subject to the key's application scope. Everything not
+// listed is refused before any handler runs.
+var agentTightenWriteRoutes = map[string]bool{
+	"POST /api/rules":               true, // propose a rule (always a disabled draft)
+	"PUT /api/rules/{id}":           true, // edit own rule (ownership checked in the handler)
+	"DELETE /api/rules/{id}":        true, // remove own rule (ownership checked in the handler)
+	"POST /api/rules/replay":        true, // offline evaluation
+	"POST /api/rules/{id}/activate": true, // activate protection (TTL and caps checked in the handler)
+	"POST /api/rules/{id}/disable":  true, // retire own rule (ownership checked in the handler)
+	"POST /api/rules/{id}/rollback": true, // roll back own rule (ownership checked in the handler)
+	"PUT /api/policies/{id}":        true, // save policy (non-loosening delta checked in the handler)
+}
+
+// agentRefusedError marks a boundary refusal with the audit action to record.
+type agentRefusedError struct {
+	action  string
+	message string
+}
+
+func (e agentRefusedError) Error() string { return e.message }
+
+// agentActorName is the audit actor for one key.
+func agentActorName(id int64) string { return fmt.Sprintf("agent-key:%d", id) }
+
+// authorizeAgentInvocation enforces a key's boundary for one internal
+// invocation. It runs in wrap() beside the existing scope check, before any
+// handler, so no route registration can bypass it. A refusal is returned as
+// an agentRefusedError carrying the audit action; the caller refuses,
+// audits and answers 403.
+func (a *App) authorizeAgentInvocation(ctx context.Context, r *http.Request, p agentPrincipal) error {
+	if p.ApplicationScope != nil {
+		targets, ok := a.scopeTargets(ctx, r, r.Pattern)
+		if !ok || !scopeCovers(p.ApplicationScope, targets) {
+			return agentRefusedError{"agent.scope_refused", "operation is outside this key's application scope"}
+		}
+	}
+	if p.TightenOnly && r.Method != "GET" && r.Method != "HEAD" && !agentTightenWriteRoutes[r.Pattern] {
+		return agentRefusedError{"agent.tighten_refused", "tighten-only keys cannot perform this operation"}
+	}
+	return nil
+}
+
+// auditAgentRefusal records a boundary refusal. The refusal has already been
+// decided; a failed audit write is logged but never turns a refusal into an
+// allow.
+// auditTightenRefusal records a handler-side tighten-only refusal. The
+// handler already returns the refusal to the caller; this writes the
+// audit row the key's recent-refusals list is built from.
+func (a *App) auditTightenRefusal(ctx context.Context, actor, message string) {
+	if _, err := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.tighten_refused',$2)", actor, message); err != nil {
+		slog.WarnContext(ctx, "agent refusal audit write failed", "action", "agent.tighten_refused", "error", err)
+	}
+}
+
+func (a *App) auditAgentRefusal(ctx context.Context, p agentPrincipal, e agentRefusedError, resource string) {
+	if _, err := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,$2,$3)", agentActorName(p.ID), e.action, resource); err != nil {
+		slog.WarnContext(ctx, "agent refusal audit write failed", "action", e.action, "error", err)
+	}
+}
+
+// agentBoundaryJSON renders the key's effective boundary for
+// list_management_operations and the key list.
+func agentBoundaryJSON(p agentPrincipal) map[string]any {
+	boundary := map[string]any{"applications": "all", "tighten_only": p.TightenOnly}
+	if p.ApplicationScope != nil {
+		boundary["applications"] = p.ApplicationScope
+	}
+	if p.Caps.hasAnyCap() {
+		caps := map[string]any{}
+		if p.Caps.MaxActiveBlocks > 0 {
+			caps["max_active_blocks"] = p.Caps.MaxActiveBlocks
+		}
+		if p.Caps.MaxExclusionSeconds > 0 {
+			caps["max_exclusion_seconds"] = p.Caps.MaxExclusionSeconds
+		}
+		boundary["caps"] = caps
+	}
+	return boundary
+}
+
+// rowQuerierAgent is the query surface shared by the pool and transactions.
+type rowQuerierAgent interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+// agentRuleSite resolves a rule's site; ok=false means the rule does not
+// exist (the handler's own 404 answers that case).
+func agentRuleSite(ctx context.Context, q rowQuerierAgent, id int64) (int64, bool, error) {
+	var site int64
+	e := q.QueryRow(ctx, "SELECT site_id FROM rules WHERE id=$1", id).Scan(&site)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if e != nil {
+		return 0, false, e
+	}
+	return site, true, nil
+}
+
+// agentPolicySites resolves a policy's assigned applications.
+func (a *App) agentPolicySites(ctx context.Context, id int64) ([]int64, error) {
+	rows, e := a.db.Query(ctx, "SELECT site_id FROM policy_assignments WHERE policy_id=$1", id)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var sites []int64
+	for rows.Next() {
+		var site int64
+		if e = rows.Scan(&site); e != nil {
+			return nil, e
+		}
+		sites = append(sites, site)
+	}
+	return sites, rows.Err()
+}
+
+// agentAccessLogSite resolves a logged request's site; ok=false means the
+// request does not exist.
+func agentAccessLogSite(ctx context.Context, q rowQuerierAgent, id int64) (int64, bool, error) {
+	var site int64
+	e := q.QueryRow(ctx, "SELECT site_id FROM access_logs WHERE id=$1", id).Scan(&site)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if e != nil {
+		return 0, false, e
+	}
+	return site, true, nil
+}
+
+// ruleOwnedByActor reports whether a rule is an actor's own: the actor
+// created it (rule.created audit event) and no one else has ever revised
+// it (#224: a tighten-only key cannot retire or rewrite blocks it did
+// not create). The creation record lives in the audit trail because the
+// rules table predates authorship columns.
+func ruleOwnedByActor(ctx context.Context, q rowQuerierAgent, ruleID int64, actor string) (bool, error) {
+	var created bool
+	var revisedByOthers int
+	if e := q.QueryRow(ctx, `SELECT
+		EXISTS(SELECT 1 FROM audit_events WHERE actor=$2 AND action='rule.created' AND resource=$3),
+		(SELECT count(*) FROM rule_revisions WHERE rule_id=$1 AND actor<>$2)`,
+		ruleID, actor, strconv.FormatInt(ruleID, 10)).Scan(&created, &revisedByOthers); e != nil {
+		return false, e
+	}
+	return created && revisedByOthers == 0, nil
+}
+
+// agentActiveBlockCount counts the active blocking rules an actor owns
+// inside a transaction, under the same ownership rule as ruleOwnedByActor.
+func agentActiveBlockCount(ctx context.Context, q rowQuerierAgent, actor string) (int, error) {
+	var count int
+	e := q.QueryRow(ctx, `SELECT count(*) FROM rules r WHERE r.enabled AND r.expires_at>now() AND r.spec->>'action'='block'
+		AND EXISTS(SELECT 1 FROM audit_events e WHERE e.actor=$1 AND e.action='rule.created' AND e.resource=r.id::text)
+		AND NOT EXISTS(SELECT 1 FROM rule_revisions v WHERE v.rule_id=r.id AND v.actor<>$1)`, actor).Scan(&count)
+	return count, e
+}
+
+// agentCheckActivationCaps enforces the active-block cap for one rule
+// activation inside the caller's transaction. Re-activating the key's own
+// already-active block replaces it rather than adding one.
+func (a *App) agentCheckActivationCaps(ctx context.Context, q rowQuerierAgent, i identity, ruleID int64, action string) error {
+	if i.AgentCaps.MaxActiveBlocks <= 0 || action != "block" {
+		return nil
+	}
+	replaces, e := agentReplacesOwnActiveBlock(ctx, q, i.Username, ruleID)
+	if e != nil {
+		return e
+	}
+	if replaces {
+		return nil
+	}
+	count, e := agentActiveBlockCount(ctx, q, i.Username)
+	if e != nil {
+		return e
+	}
+	if count+1 > i.AgentCaps.MaxActiveBlocks {
+		message := fmt.Sprintf("this key may keep at most %d active blocking rules", i.AgentCaps.MaxActiveBlocks)
+		a.auditTightenRefusal(ctx, i.Username, message)
+		return invalid(message)
+	}
+	return nil
+}
+
+// agentReplacesOwnActiveBlock reports whether ruleID is an enabled,
+// unexpired blocking rule the actor owns: re-activating it replaces the
+// key's own block rather than adding one.
+func agentReplacesOwnActiveBlock(ctx context.Context, q rowQuerierAgent, actor string, ruleID int64) (bool, error) {
+	var enabled bool
+	var data []byte
+	var expires *time.Time
+	if e := q.QueryRow(ctx, "SELECT enabled,spec,expires_at FROM rules WHERE id=$1", ruleID).Scan(&enabled, &data, &expires); e != nil {
+		return false, e
+	}
+	var prior struct {
+		Action string `json:"action"`
+	}
+	if e := json.Unmarshal(data, &prior); e != nil {
+		return false, e
+	}
+	if !enabled || expires == nil || !time.Now().Before(*expires) || prior.Action != "block" {
+		return false, nil
+	}
+	return ruleOwnedByActor(ctx, q, ruleID, actor)
+}
+
+// tightenPolicyDelta refuses policy saves that loosen protection (#224).
+// It compares the prior stored spec with the newly normalized one: managed
+// thresholds and body limits may only tighten, policy-wide rule exclusions
+// may only shrink, added scoped exclusions must carry an expiry inside the
+// key's cap, and every other field — modes, allowlists, rate limits,
+// groups, community mitigations, endpoint rates — must not change at all.
+// lenientDeepEqual is reflect.DeepEqual with nil and empty slices treated
+// as equal: normalizePolicy materializes empty slices where a stored spec
+// round-trips them as absent (omitempty), and that is not a policy change.
+func lenientDeepEqual(a, b any) bool {
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Kind() == reflect.Slice && vb.Kind() == reflect.Slice && va.Len() == 0 && vb.Len() == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+func tightenPolicyDelta(caps agentCaps, prior, next policySpec) error {
+	if e := tightenFixedPolicyDelta(prior, next); e != nil {
+		return e
+	}
+	return tightenManagedDelta(caps, prior.ManagedSignatures, next.ManagedSignatures)
+}
+
+// tightenFixedPolicyDelta refuses any change to the policy fields that
+// carry no direction: modes, rate limits, groups, community mitigations
+// and endpoint rates must not change at all. The scalar entries hold
+// comparable values only; slices are compared below it with
+// lenientDeepEqual, because comparing them with == would panic.
+func tightenFixedPolicyDelta(prior, next policySpec) error {
+	for _, field := range []struct{ prior, next any }{
+		{prior.Mode, next.Mode},
+		{prior.FloodEnabled, next.FloodEnabled},
+		{prior.BotEnabled, next.BotEnabled},
+		{prior.BlockEmptyUA, next.BlockEmptyUA},
+		{prior.RequestsPerSecond, next.RequestsPerSecond},
+		{prior.Burst, next.Burst},
+		{prior.SiteRequestsPerSecond, next.SiteRequestsPerSecond},
+		{prior.SiteBurst, next.SiteBurst},
+	} {
+		if field.prior != field.next {
+			return invalid("tighten-only keys cannot change the policy's modes, rate limits, groups, community mitigations or endpoint rates")
+		}
+	}
+	for _, field := range []struct{ prior, next any }{
+		{prior.ConnectionLimits, next.ConnectionLimits},
+		{prior.Community, next.Community},
+		{prior.BotChallenge, next.BotChallenge},
+		{prior.NetworkAccess, next.NetworkAccess},
+		{prior.Groups, next.Groups},
+		{prior.EndpointRates, next.EndpointRates},
+	} {
+		if !lenientDeepEqual(field.prior, field.next) {
+			return invalid("tighten-only keys cannot change the policy's modes, rate limits, groups, community mitigations or endpoint rates")
+		}
+	}
+	return nil
+}
+
+// tightenManagedDelta classifies the managed-signature change: the set
+// may not switch, thresholds and limits may only tighten, policy-wide
+// exclusions may only shrink, added scoped exclusions are bounded by
+// tightenExclusionDelta, and every remaining field must be identical.
+func tightenManagedDelta(caps agentCaps, oldMS, newMS managedSignatureOptions) error {
+	if oldMS.SetID != newMS.SetID {
+		return invalid("tighten-only keys cannot switch the managed signature set")
+	}
+	for _, c := range []struct {
+		name        string
+		old, new    int
+		tightenMore bool
+	}{
+		// A higher paranoia level inspects more; lower anomaly-score
+		// thresholds and smaller body limits block more. A tighten-only
+		// key may move each only in the stricter direction.
+		{"paranoia level", oldMS.Paranoia, newMS.Paranoia, true},
+		{"inbound threshold", oldMS.Threshold, newMS.Threshold, false},
+		{"outbound threshold", oldMS.OutboundThreshold, newMS.OutboundThreshold, false},
+		{"body limit", oldMS.BodyLimit, newMS.BodyLimit, false},
+		{"response body limit", oldMS.ResponseBodyLimit, newMS.ResponseBodyLimit, false},
+	} {
+		if c.new != c.old && (c.new < c.old) == c.tightenMore {
+			return invalid("tighten-only keys cannot loosen the " + c.name)
+		}
+	}
+	for _, id := range newMS.Exclusions {
+		if !containsInt(oldMS.Exclusions, id) {
+			return invalid("tighten-only keys cannot exclude rules policy-wide; scope the exclusion to a path, parameter or client range instead")
+		}
+	}
+	if err := tightenExclusionDelta(caps, oldMS.ScopedExclusions, newMS.ScopedExclusions); err != nil {
+		return err
+	}
+	return tightenManagedRest(oldMS, newMS)
+}
+
+// tightenManagedRest requires every remaining managed-signature field
+// (modes, allowlists, presets, inspection toggles, media types,
+// rich-text fields, decode options) to be byte-identical.
+func tightenManagedRest(oldMS, newMS managedSignatureOptions) error {
+	oldRest, e := json.Marshal(managedOptionsExcept(oldMS))
+	if e != nil {
+		return e
+	}
+	newRest, e := json.Marshal(managedOptionsExcept(newMS))
+	if e != nil {
+		return e
+	}
+	if string(oldRest) != string(newRest) {
+		return invalid("tighten-only keys cannot change the managed signature modes, allowlists or inspection settings")
+	}
+	return nil
+}
+
+// managedOptionsExcept copies managed-signature options with the fields the
+// classifier handles directionally removed, so the remainder can be compared
+// for exact equality.
+func managedOptionsExcept(o managedSignatureOptions) managedSignatureOptions {
+	o.Paranoia, o.Threshold, o.OutboundThreshold = 0, 0, 0
+	o.BodyLimit, o.ResponseBodyLimit = 0, 0
+	o.Exclusions, o.ScopedExclusions = nil, nil
+	return o
+}
+
+// tightenExclusionDelta checks a scoped-exclusion list change: removals are
+// tightening, and every added entry must carry an expiry inside the key's
+// cap. Tighten-only keys always require one (#224: no standing exclusions).
+func tightenExclusionDelta(caps agentCaps, old, new []signatureException) error {
+	oldIndex := map[string]int{}
+	for _, e := range old {
+		oldIndex[exclusionKey(e)]++
+	}
+	for _, e := range new {
+		k := exclusionKey(e)
+		if oldIndex[k] > 0 {
+			oldIndex[k]--
+			continue
+		}
+		if e.ExpiresAt == nil {
+			return invalid("tighten-only keys must give every added scoped exclusion an expiry")
+		}
+		if caps.MaxExclusionSeconds > 0 && time.Until(*e.ExpiresAt) > time.Duration(caps.MaxExclusionSeconds)*time.Second {
+			return invalid(fmt.Sprintf("this key may add exclusions of at most %d seconds", caps.MaxExclusionSeconds))
+		}
+	}
+	return nil
+}
+
+// exclusionKey identities an exclusion by its scope, ignoring its expiry.
+func exclusionKey(e signatureException) string {
+	ruleIDs := make([]string, 0, len(e.RuleIDs))
+	for _, id := range e.RuleIDs {
+		ruleIDs = append(ruleIDs, fmt.Sprintf("%d", id))
+	}
+	return strings.Join(ruleIDs, ",") + "|" + e.PathPrefix + "|" + strings.Join(e.Parameters, ",") + "|" + strings.Join(e.ClientCIDRs, ",")
+}
+
+// agentToolBoundary enforces a key's boundary for one named tool call
+// before anything runs (#224). It returns the (possibly narrowed) request
+// payload and a query string that scoped dashboard and evidence reads must
+// carry. Reads that can only span the whole workspace are refused with
+// guidance toward the per-application read that works, and targets outside
+// the key's applications are refused.
+func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	if p.ApplicationScope == nil {
+		return payload, "", nil
+	}
+	switch tool {
+	case "list_signature_sets", "get_rule_schema", "list_applications", "list_policies", "list_rules":
+		// Signature sets and the schema carry no application data; the
+		// three list tools were swapped for scoped endpoints when the tool
+		// table was built.
+		return payload, "", nil
+	case "get_dashboard", "list_evidence":
+		return a.agentSingleSite(ctx, p, tool, payload)
+	case "list_access_logs":
+		return a.agentNarrowAccessLogs(ctx, p, tool, payload)
+	case "get_request_details":
+		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
+	case "replay_rule", "propose_rule":
+		return a.agentCheckPayloadSite(ctx, p, tool, payload)
+	case "activate_rule", "disable_rule":
+		return a.agentCheckRuleSite(ctx, p, tool, id, payload)
+	case "save_policy":
+		return a.agentCheckPolicySite(ctx, p, tool, id, payload)
+	}
+	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")
+}
+
+// agentRefuseScope records and returns a scope refusal for one tool call.
+func (a *App) agentRefuseScope(ctx context.Context, p agentPrincipal, tool, message string) (json.RawMessage, string, error) {
+	refusal := agentRefusedError{"agent.scope_refused", message}
+	a.auditAgentRefusal(ctx, p, refusal, tool)
+	return nil, "", refusal
+}
+
+// agentSingleSite serves dashboard and evidence reads, which only answer
+// for one application: a single-application key gets its query string and
+// anything wider is refused with guidance toward what works.
+func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	if len(p.ApplicationScope) != 1 {
+		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_operation on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
+	}
+	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
+}
+
+// agentNarrowAccessLogs narrows list_access_logs to one application: an
+// explicit site_id is checked against the scope, and an absent one is
+// filled in only when the key has exactly one application.
+func (a *App) agentNarrowAccessLogs(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	var body map[string]json.RawMessage
+	if e := json.Unmarshal(payload, &body); e != nil {
+		return nil, "", invalid("input must be an object")
+	}
+	if raw, ok := body["site_id"]; ok && len(raw) > 0 {
+		var site int64
+		if e := json.Unmarshal(raw, &site); e != nil || !scopeCovers(p.ApplicationScope, []int64{site}) {
+			return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+		}
+		return payload, "", nil
+	}
+	if len(p.ApplicationScope) != 1 {
+		return a.agentRefuseScope(ctx, p, tool, "name one application with site_id; this key is scoped to several")
+	}
+	body["site_id"] = json.RawMessage(strconv.FormatInt(p.ApplicationScope[0], 10))
+	narrowed, e := json.Marshal(body)
+	if e != nil {
+		return nil, "", e
+	}
+	return narrowed, "", nil
+}
+
+// agentCheckAccessLogSite refuses get_request_details for requests that
+// belong to another application.
+func (a *App) agentCheckAccessLogSite(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	site, ok, e := agentAccessLogSite(ctx, a.db, id)
+	if e != nil {
+		return nil, "", e
+	}
+	if !ok {
+		return payload, "", nil // the handler answers 404
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{site}) {
+		return a.agentRefuseScope(ctx, p, tool, "request is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckPayloadSite checks rule proposal and replay payloads, which
+// name their application inside the request body (a replay wraps the rule
+// under "rule"). An unparseable payload is refused rather than parsed as a
+// zero application.
+func (a *App) agentCheckPayloadSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	body := payload
+	if tool == "replay_rule" {
+		var wrapped struct {
+			Rule json.RawMessage `json:"rule"`
+		}
+		if e := json.Unmarshal(payload, &wrapped); e != nil || len(wrapped.Rule) == 0 {
+			return nil, "", invalid("input must carry a rule")
+		}
+		body = wrapped.Rule
+	}
+	var spec struct {
+		Scope struct {
+			SiteID int64 `json:"site_id"`
+		} `json:"scope"`
+	}
+	if e := json.Unmarshal(body, &spec); e != nil {
+		return nil, "", invalid("input must be an object")
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{spec.Scope.SiteID}) {
+		return a.agentRefuseScope(ctx, p, tool, "rule is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckRuleSite refuses activating or disabling a rule that belongs to
+// another application.
+func (a *App) agentCheckRuleSite(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	site, ok, e := agentRuleSite(ctx, a.db, id)
+	if e != nil {
+		return nil, "", e
+	}
+	if !ok {
+		return payload, "", nil // the handler answers 404
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{site}) {
+		return a.agentRefuseScope(ctx, p, tool, "rule is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckPolicySite refuses saving a policy whose assigned or newly
+// assigned applications fall outside the key's scope.
+func (a *App) agentCheckPolicySite(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	sites, e := a.agentPolicySites(ctx, id)
+	if e != nil {
+		return nil, "", e
+	}
+	var body struct {
+		Applications []struct {
+			SiteID int64 `json:"site_id"`
+		} `json:"applications"`
+	}
+	if e := json.Unmarshal(payload, &body); e != nil {
+		return nil, "", invalid("input must be an object")
+	}
+	for _, assignment := range body.Applications {
+		sites = append(sites, assignment.SiteID)
+	}
+	if !scopeCovers(p.ApplicationScope, sites) {
+		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentOwnRule enforces rule ownership for tighten-only keys inside the
+// caller's transaction (#224): only rules the key itself created and no one
+// else has revised may be edited, retired or rolled back.
+func (a *App) agentOwnRule(ctx context.Context, tx pgx.Tx, i identity, ruleID int64) error {
+	if !i.TightenOnly {
+		return nil
+	}
+	owned, e := ruleOwnedByActor(ctx, tx, ruleID, i.Username)
+	if e != nil {
+		return e
+	}
+	if !owned {
+		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only change their own rules")
+		return invalid("tighten-only keys may only change their own rules")
+	}
+	return nil
+}
+
+// tightenPolicySave runs the tighten-only policy classifier for one save
+// inside the save's own transaction (#224): the spec delta may not loosen,
+// and the assignment set may not drop an application, because un-assigning
+// un-protects it.
+func (a *App) tightenPolicySave(ctx context.Context, tx pgx.Tx, check tightenPolicyCheck) error {
+	if e := tightenPolicyDelta(check.caps, check.prior, check.next); e != nil {
+		a.auditTightenRefusal(ctx, check.actor, e.Error())
+		return e
+	}
+	rows, e := tx.Query(ctx, "SELECT site_id FROM policy_assignments WHERE policy_id=$1", check.policyID)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	old := map[int64]bool{}
+	for rows.Next() {
+		var site int64
+		if e = rows.Scan(&site); e != nil {
+			return e
+		}
+		old[site] = true
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	nextSites := map[int64]bool{}
+	for _, assignment := range check.assignments {
+		nextSites[assignment.SiteID] = true
+	}
+	for site := range old {
+		if !nextSites[site] {
+			a.auditTightenRefusal(ctx, check.actor, "tighten-only keys cannot remove applications from a policy")
+			return invalid("tighten-only keys cannot remove applications from a policy")
+		}
+	}
+	return nil
+}
+
+// tightenPolicyCheck carries one policy save through the tighten-only
+// classifier: which policy, for whom, under which caps, and the prior and
+// next state of the spec and assignments.
+type tightenPolicyCheck struct {
+	policyID    int64
+	actor       string
+	caps        agentCaps
+	prior, next policySpec
+	assignments []policyAssignment
+}

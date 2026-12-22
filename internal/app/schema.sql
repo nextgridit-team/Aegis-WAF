@@ -333,3 +333,15 @@ INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;
 -- management middleware before any handler runs.
 ALTER TABLE administrators ADD COLUMN IF NOT EXISTS application_scope jsonb NOT NULL DEFAULT '"all"';
 INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
+
+-- Version 36: agent-key boundaries (#224). Every existing key keeps
+-- workspace-wide authority: application_scope stays NULL until an operator
+-- records an explicit array of application ids. tighten_only restricts a key
+-- to changes that only tighten protection, and caps bound the active blocks
+-- and exclusion lifetimes a key may create. All three load per request, so
+-- recording a boundary takes effect on the key's next request, as revocation
+-- already does.
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS application_scope jsonb;
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS tighten_only boolean NOT NULL DEFAULT false;
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS caps jsonb;
+INSERT INTO schema_version VALUES (36) ON CONFLICT DO NOTHING;
