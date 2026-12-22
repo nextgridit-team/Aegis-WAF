@@ -145,15 +145,15 @@ The [v1.0 milestone](https://github.com/nextgridit-team/Aegis-WAF/milestone/1) h
 
 All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [Methodology, reproduction and raw reports](docs/benchmarks.md) · [Comparison with other proxies](docs/proxy-comparison.md).
 
-**Protection accuracy, measured on main** (2026-12-22, commit `8e80db8`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
+**Protection accuracy, measured on main** (2026-12-22, commit `89fbab3`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
 
-| Metric                                            | v1.0 exit criterion | Measured        |
-| ------------------------------------------------- | ------------------- | --------------- |
-| GoTestWAF attack test cases blocked                | ≥ 90%               | 517/675 (76.6%) |
-| GoTestWAF benign probes blocked                   | ≤ 5%                | 7/141 (4.96%)   |
-| Detector false positives on the legitimate corpus | ≤ 3%                | 2 of 62 (3.2%)  |
+| Metric                                            | v1.0 exit criterion | Measured          |
+| ------------------------------------------------- | ------------------- | ----------------- |
+| GoTestWAF attack test cases blocked                | ≥ 90%               | 517/675 (76.6%)   |
+| GoTestWAF benign probes blocked                   | ≤ 5%                | 7/141 (4.96%)     |
+| Detector false positives on the legitimate corpus | ≤ 3%                | 30 of 173 (17.3%) |
 
-GoTestWAF counts test cases, not individual requests: a case counts as blocked only when every encoder and placeholder variant of its payload is blocked. The legitimate corpus was 62 synthetic requests at that commit (it has since grown to 173 on main); on the held-out encoded-prose set, 9 of 9 attacks and 0 of 10 benign look-alikes were blocked. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces each remaining miss to a root cause and ships detection content through the community rule feed — read these numbers as a dated snapshot of active work, not a guarantee. Reproduce with `python3 tests/efficacy.py` from the repository root.
+GoTestWAF counts test cases, not individual requests: a case counts as blocked only when every encoder and placeholder variant of its payload is blocked. The legitimate corpus is 173 synthetic requests; 33 were blocked in total, 30 of them detector false positives and 3 the policy's deliberate upload guards. On the held-out encoded-prose set, 9 of 9 attacks and 0 of 10 benign look-alikes were blocked. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces each remaining miss to a root cause and ships detection content through the community rule feed — read these numbers as a dated snapshot of active work, not a guarantee. Reproduce with `python3 tests/efficacy.py` from the repository root.
 
 ## Screenshots
 
