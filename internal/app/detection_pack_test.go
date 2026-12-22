@@ -87,6 +87,7 @@ var nonPackClasses = map[string]bool{
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
 	"odata-options":    true, // #297 OData confirmation: query options beside operators, not pack rules
+	"json-lines":       true, // #304 JSON lines as text/plain: body format handling, not pack rules
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
