@@ -254,6 +254,9 @@ func (a *App) inspectDecoded(runtime *managedSignatureRuntime, main types.Transa
 			return true, http.StatusForbidden
 		}
 	}
+	if runtime.Options.SAMLConfirmation == "on" {
+		result.SAMLConfirmed = confirmSAML(candidates)
+	}
 	return a.inspectCandidates(runtime, runtime.DecodeWAF, candidates, r, ip, reliable, result)
 }
 
