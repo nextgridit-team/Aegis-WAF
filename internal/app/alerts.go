@@ -250,9 +250,9 @@ func normalizeAlertRule(in *alertRule) error {
 		return invalid("provide name, threshold 1–1000000, window 1–60 minutes and cooldown 1–10080 minutes")
 	}
 	switch in.Kind {
-	case "blocked_volume", "upstream_errors", "certificate_expiry", "acme_failure", "inspection_saturation", "feed_stale", "flood_capacity_exceeded", "management_plaintext_non_loopback":
+	case "blocked_volume", "upstream_errors", "certificate_expiry", "acme_failure", "inspection_saturation", "feed_stale", "flood_capacity_exceeded", "management_plaintext_non_loopback", "access_log_loss":
 	default:
-		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded or management_plaintext_non_loopback")
+		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback or access_log_loss")
 	}
 	if in.Kind == "certificate_expiry" && in.Threshold > 90 {
 		return invalid("certificate expiry threshold is days (1–90)")
@@ -267,6 +267,9 @@ func normalizeAlertRule(in *alertRule) error {
 	}
 	if in.Kind == "management_plaintext_non_loopback" && in.SiteID != 0 {
 		return invalid("management plaintext applies to this replica's management listener; do not scope it to an application")
+	}
+	if in.Kind == "access_log_loss" && in.SiteID != 0 {
+		return invalid("access log loss is per replica, not per application; do not scope it to an application")
 	}
 	seen := map[int64]bool{}
 	for _, id := range in.ChannelIDs {
