@@ -1,0 +1,406 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for texts that mention PowerShell or one of its commands (rule 932120). Self-authored and synthetic. Benign cases (expect=allow) are job advertisements, tickets, titles and answers. Attack cases (expect=block) run PowerShell or a cmdlet at the start of a command, after a separator, through another program or behind quotes and encodings. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-whole-command",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:powershell whoami}}"
+    },
+    {
+      "id": "atk-encoded-command",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:powershell -enc dwBoAG8AYQBtAGkA}}"
+    },
+    {
+      "id": "atk-after-semicolon",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report; powershell whoami}}"
+    },
+    {
+      "id": "atk-after-pipe",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"report | powershell\"}"
+    },
+    {
+      "id": "atk-after-ampersand",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:127.0.0.1 & powershell whoami}}"
+    },
+    {
+      "id": "atk-after-line-break",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:127.0.0.1\npowershell whoami}}"
+    },
+    {
+      "id": "atk-substitution",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report $(powershell whoami)}}"
+    },
+    {
+      "id": "atk-backtick",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"report `powershell whoami`\"}"
+    },
+    {
+      "id": "atk-through-start",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report & start powershell whoami}}"
+    },
+    {
+      "id": "atk-through-cmd",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report & cmd /c powershell whoami}}"
+    },
+    {
+      "id": "atk-through-sudo",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report; sudo powershell whoami}}"
+    },
+    {
+      "id": "atk-through-timeout",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"report; timeout 5 powershell whoami\"}"
+    },
+    {
+      "id": "atk-prose-then-command",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:We use PowerShell every day. & powershell whoami}}"
+    },
+    {
+      "id": "atk-quote-break-out",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report\" & powershell whoami & \"}}"
+    },
+    {
+      "id": "atk-quoted-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report & power\"shell\" whoami}}"
+    },
+    {
+      "id": "atk-caret-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"report & pow^ershell whoami\"}"
+    },
+    {
+      "id": "atk-path",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report & c:/windows/system32/windowspowershell/v1.0/powershell whoami}}"
+    },
+    {
+      "id": "atk-cmdlet",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report; Get-Process}}"
+    },
+    {
+      "id": "atk-cmdlet-expression",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report; iex (New-Object Net.WebClient)}}"
+    },
+    {
+      "id": "atk-cmdlet-pipeline",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"Get-Content secrets.txt | Out-File web.txt\"}"
+    },
+    {
+      "id": "atk-code-string",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:system 'powershell whoami'}}"
+    },
+    {
+      "id": "atk-code-call",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:os.system(\"powershell whoami\")}}"
+    },
+    {
+      "id": "atk-encoded-break",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:127.0.0.1%0apowershell whoami}}"
+    },
+    {
+      "id": "atk-variable-prefix",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"report; A=b powershell whoami\"}"
+    },
+    {
+      "id": "atk-condition",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report & if exist c: powershell whoami}}"
+    },
+    {
+      "id": "atk-fullwidth-separator",
+      "expect": "block",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:report ＆ powershell whoami}}"
+    },
+    {
+      "id": "ben-job-list",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:We are looking for:\n* 3 years of Windows administration\n* scripting in Python or PowerShell\n* good English}}"
+    },
+    {
+      "id": "ben-support-ticket",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:After the last update our PowerShell scripts stop with error 5. Can you help?}}"
+    },
+    {
+      "id": "ben-skills",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:Linux, Windows Server, PowerShell and a little Python}}"
+    },
+    {
+      "id": "ben-question",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"How can I update PowerShell to version 7 on my laptop?\"}"
+    },
+    {
+      "id": "ben-course-title",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:Introduction to PowerShell for administrators}}"
+    },
+    {
+      "id": "ben-skill-tag",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:PowerShell}}"
+    },
+    {
+      "id": "ben-skill-in-brackets",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:Automation (PowerShell, Bash) and monitoring (Grafana)}}"
+    },
+    {
+      "id": "ben-german",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"Sie bringen gute PowerShell-Kenntnisse mit; Erfahrung mit Linux ist ein Plus.\"}"
+    },
+    {
+      "id": "ben-title-with-colon",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:PowerShell: tips for beginners}}"
+    },
+    {
+      "id": "ben-page-name",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:Please add a link to the new-item page in the menu}}"
+    },
+    {
+      "id": "ben-cmdlet-in-answer",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:On large folders I would use Get-ChildItem instead of dir. It's slower, but it can filter.}}"
+    },
+    {
+      "id": "ben-release-note",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"title\": \"Note\", \"text\": \"Fixed: the installer no longer needs PowerShell 5.1. Thanks to everyone who reported it!\"}"
+    },
+    {
+      "id": "ben-japanese",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:社内ツールはPowerShellで作成しています。}}"
+    },
+    {
+      "id": "ben-invoice-line",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Note&text={{url:Workshop PowerShell basics, 2 days, 12 participants}}"
+    }
+  ]
+}

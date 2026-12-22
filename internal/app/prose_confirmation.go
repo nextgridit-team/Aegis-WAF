@@ -25,7 +25,8 @@ import (
 // (issue #165) qualify; XML attribute values never do. libinjection's own
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
 // protocol, ...) always count, except 921130 on text that mentions an HTTP
-// version (issue #314, version_confirmation.go).
+// version (issue #314, version_confirmation.go) and 932120 on text that
+// mentions PowerShell (issue #325, command_confirmation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -189,9 +190,9 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// whether it was checked for rule 921130 or for the SQL and XSS rules.
+// the rule it was checked for: 921130, 932120 or 0 for the SQL and XSS rules.
 type proseVerdict struct {
-	splitting bool
+	rule      int
 	name, key string
 }
 
@@ -233,13 +234,18 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	switch {
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case id == powershellRule:
+		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
 		// XML values share one key and are judged one by one.
 		return check()
 	}
-	argument := proseVerdict{splitting: id == splittingRule, name: data.Variable().Name(), key: data.Key()}
+	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
+	if id == splittingRule || id == powershellRule {
+		argument.rule = id
+	}
 	verdict, known := w.proseVerdicts[argument]
 	if !known {
 		verdict = check()
