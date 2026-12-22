@@ -132,6 +132,17 @@ func TestClientRiskEnforceBlocksAtThreshold(t *testing.T) {
 	if w.Code != 429 {
 		t.Fatalf("a standing block must hold, got %d", w.Code)
 	}
+	// The memory backend's evidence carries the block's end (the record's
+	// view, not just the shared backend's hash).
+	var listing struct {
+		Clients []riskEvidence `json:"clients"`
+	}
+	if e := json.Unmarshal(api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d", mustSiteID(t, api, "Risk enforce enforce.test")), nil, 200), &listing); e != nil {
+		t.Fatal(e)
+	}
+	if len(listing.Clients) == 0 || listing.Clients[0].BlockedUntil == nil {
+		t.Fatalf("the evidence object must carry blocked_until, got: %+v", listing.Clients)
+	}
 }
 
 func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {

@@ -188,7 +188,7 @@ func (l *riskLimiter) list(q riskListQuery) riskListResult {
 		if q.hasCursor && score >= q.cursorScore {
 			continue
 		}
-		page = append(page, riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: score, halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires})
+		page = append(page, riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: score, halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires, blockedUntil: rec.block.blockedUntil})
 	}
 	sort.Slice(page, func(i, j int) bool {
 		if page[i].score != page[j].score {
@@ -214,7 +214,7 @@ func (l *riskLimiter) record(key string) (riskRecordView, bool) {
 	if !ok {
 		return riskRecordView{}, false
 	}
-	return riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: riskDecay(rec.score, rec.at, now, rec.halfLife), halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires}, true
+	return riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: riskDecay(rec.score, rec.at, now, rec.halfLife), halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires, blockedUntil: rec.block.blockedUntil}, true
 }
 
 // riskEvidence is the contribution/explain response (the design's §6 shape).
