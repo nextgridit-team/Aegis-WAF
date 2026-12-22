@@ -27,6 +27,10 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Risk-scoring stage 5: measured efficacy (#212)
+
+- **Client-risk efficacy scenarios.** `tests/efficacy_risk.py` scripts the two part-10 scenarios from the client-risk-scoring design against the isolated stack, with a feature-off control: the multi-request scanner (tier assignment reaches the challenge tier within a bounded probe count, the block tier under sustained probing, and the record decays below the log tier within two half-lives of stopping) and the shared-IP benign population (the legit corpus plus the held-out benign sets from one source IP with fingerprinting off, and over HTTPS with per-client TLS fingerprints and the bad actor interleaved — per-case zero false-positive rise, tier reach per identity, and the NAT separation). Tier actions are stage 3; the scenarios measure tier assignment, and the numbers are posted to the Scorecard (#108). The corpus/held-out/replay request plumbing moved to `tests/efficacy_lib.py`, shared with the single-request harness (no behavior change).
+
 ## Unreleased — Texts that mention PowerShell are no longer refused (#325)
 
 - **Mentions pass by default.** CRS 932120 looks for the word `powershell` and 420 PowerShell command names anywhere in an argument, so job advertisements, tickets and phrases such as "the new-item page" were refused. Prose confirmation now leaves this rule's weight out when no value can run a listed command.
