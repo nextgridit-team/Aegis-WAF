@@ -16,7 +16,8 @@ import (
 // /files/{key}), so a payload in a segment reaches SQL, templates and shells
 // like a parameter does, while the same payload as ?q= blocks. Each segment
 // that carries syntax is added to the main signature transaction as an
-// argument named path.<n> (n = its 1-based position in the escaped path), so
+// argument named path.<n> (n = its index in the "/"-split escaped path, so
+// 1-based for an origin-form path and 0 for a target such as "*"), so
 // the same detectors, threshold, prose confirmation and exclusions apply (a
 // scoped exclusion's parameters can name path.<n>), at no extra transaction.
 // CRS rules that already read the path count once per rule, not twice.
@@ -58,6 +59,22 @@ func pathArguments(escapedPath string) (out []pathArgument, limit bool) {
 		out = append(out, pathArgument{name: pathArgumentPrefix + strconv.Itoa(n), value: value})
 	}
 	return out, false
+}
+
+// addPathArguments adds the segments pathArguments selects to tx as GET
+// arguments and returns their names, which the caller owns and clears. limit
+// is pathArguments' bound result; the segments within the bound are still
+// added, so Observe mode inspects them. The segment values may carry personal
+// data, so the temporary list is cleared before returning.
+func addPathArguments(tx types.Transaction, escapedPath string) (added map[string]bool, limit bool) {
+	arguments, limit := pathArguments(escapedPath)
+	defer clear(arguments)
+	added = make(map[string]bool, len(arguments))
+	for _, argument := range arguments {
+		tx.AddGetRequestArgument(argument.name, argument.value)
+		added[argument.name] = true
+	}
+	return added, limit
 }
 
 // collectPathFields names the path segments whose values matched a rule, as
