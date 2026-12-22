@@ -24,7 +24,8 @@ import (
 // it. Request arguments and the element content of parsed XML documents
 // (issue #165) qualify; XML attribute values never do. libinjection's own
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
-// protocol, ...) always count.
+// protocol, ...) always count, except 921130 on text that mentions an HTTP
+// version (issue #314, version_confirmation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -183,11 +184,20 @@ func (f *waiverFamily) add(id int) {
 	}
 }
 
+// proseVerdict identifies one check of prose confirmation: the argument, and
+// whether it was checked for rule 921130 or for the SQL and XSS rules.
+type proseVerdict struct {
+	splitting bool
+	name, key string
+}
+
 // waiverContext walks the matched rules and removes the weight of the
 // values a waiver family claims. CRS adds a rule's weight once per matched
 // value, so the weight is removed per waived value; any other value of the
 // same rule still counts.
 type waiverContext struct {
+	proseVerdicts map[proseVerdict]bool
+
 	modes     waiverModes
 	documents map[string]*graphqlDocument
 	removed   int
@@ -210,6 +220,29 @@ type waiverContext struct {
 	odataRules waiverFamily
 }
 
+// proseClaims reports whether prose confirmation claims a match of the rule.
+// A repeated parameter has one match per value, so the verdict on an argument
+// is remembered instead of checking all its values again for every match.
+func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
+	check := func() bool { return proseArgument(state, data, w.modes) }
+	switch {
+	case id == splittingRule:
+		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case !proseConfirmable(id):
+		return false
+	case data.Variable().Name() == "REQUEST_XML":
+		// XML values share one key and are judged one by one.
+		return check()
+	}
+	argument := proseVerdict{splitting: id == splittingRule, name: data.Variable().Name(), key: data.Key()}
+	verdict, known := w.proseVerdicts[argument]
+	if !known {
+		verdict = check()
+		w.proseVerdicts[argument] = verdict
+	}
+	return verdict
+}
+
 // waiveData removes the weight of one matched value under the first family
 // that claims it. The families are mutually exclusive per value, matching
 // the single-pass decision they replaced: a data point waived by one
@@ -219,7 +252,7 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.graphql && graphqlArgument(w.documents, data) && w.graphqlWaives(id):
 		w.removed += weight
 		w.graphql.add(id)
-	case w.modes.prose && proseConfirmable(id) && proseArgument(state, data, w.modes):
+	case w.modes.prose && w.proseClaims(state, id, data):
 		w.removed += weight
 		w.prose.add(id)
 	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
@@ -281,6 +314,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		return true, true, outcome
 	}
 	ctx := waiverContext{
+		proseVerdicts: map[proseVerdict]bool{},
+
 		modes:      modes,
 		prose:      waiverFamily{seen: map[int]bool{}},
 		graphql:    waiverFamily{seen: map[int]bool{}},
