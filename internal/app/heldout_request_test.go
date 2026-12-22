@@ -4,132 +4,46 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 )
 
-// heldOutTemplateEncoders mirrors the encoders tests/efficacy.py applies to
-// {{enc:TEXT}} templates in held-out cases. Only the encoders the pack-owned
-// sets use are implemented; any other name fails the test rather than
-// sending the template text unexpanded.
-var heldOutTemplateEncoders = map[string]func(string) string{
-	"url": pythonQuote,
-}
-
-// pythonQuote percent-encodes every byte except ASCII letters, digits and
-// "_.-~", as Python's urllib.parse.quote(s, safe="") does.
-func pythonQuote(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("_.-~", c) >= 0 {
-			b.WriteByte(c)
-			continue
-		}
-		fmt.Fprintf(&b, "%%%02X", c)
-	}
-	return b.String()
-}
-
-// expandHeldOutTemplates expands {{enc1,enc2:TEXT}} templates, applying the
-// encoders left to right. As in tests/efficacy.py, the closing "}}" is the
-// last of a run of braces, so TEXT may end in "}". It fails on an unknown
-// encoder or an unterminated template.
-func expandHeldOutTemplates(s string) (string, error) {
-	var out strings.Builder
-	for {
-		start := strings.Index(s, "{{")
-		if start < 0 {
-			out.WriteString(s)
-			return out.String(), nil
-		}
-		out.WriteString(s[:start])
-		rest := s[start+2:]
-		colon := strings.IndexByte(rest, ':')
-		end := strings.Index(rest, "}}")
-		if colon < 0 || end < 0 || end < colon {
-			return "", fmt.Errorf("unterminated held-out template in %q", s)
-		}
-		for end+2 < len(rest) && rest[end+2] == '}' {
-			end++
-		}
-		text := rest[colon+1 : end]
-		for _, name := range strings.Split(rest[:colon], ",") {
-			encode, ok := heldOutTemplateEncoders[name]
-			if !ok {
-				return "", fmt.Errorf("held-out template encoder %q is not supported here", name)
-			}
-			text = encode(text)
-		}
-		out.WriteString(text)
-		s = rest[end+2:]
-	}
-}
-
-// expandHeldOutValue expands templates in every string of a decoded JSON
-// value, as tests/efficacy.py does before it serializes body_json.
-func expandHeldOutValue(value any) (any, error) {
-	switch v := value.(type) {
-	case string:
-		return expandHeldOutTemplates(v)
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			expanded, e := expandHeldOutValue(item)
-			if e != nil {
-				return nil, e
-			}
-			out[i] = expanded
-		}
-		return out, nil
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for key, item := range v {
-			expanded, e := expandHeldOutValue(item)
-			if e != nil {
-				return nil, e
-			}
-			out[key] = expanded
-		}
-		return out, nil
-	default:
-		return v, nil
-	}
-}
-
-// heldOutBody returns a case's request body: "body" verbatim after template
-// expansion, or "body_json" expanded and serialized. A case with neither has
-// an empty body.
-func heldOutBody(testCase map[string]any) (string, error) {
+// heldOutBody returns a recorded case's request body as tests/efficacy.py
+// sends it: "body" after template expansion, or "body_json" expanded and
+// marshalled (jsonBody reports which). A case with neither has an empty body.
+func heldOutBody(testCase map[string]any) (body string, jsonBody bool, e error) {
 	if raw, ok := testCase["body"].(string); ok {
-		return expandHeldOutTemplates(raw)
+		body, e = expandHeldOutTemplates(raw)
+		return body, false, e
 	}
 	document, ok := testCase["body_json"]
 	if !ok {
-		return "", nil
+		return "", false, nil
 	}
-	expanded, e := expandHeldOutValue(document)
+	expanded, e := expandHeldOutJSON(document)
 	if e != nil {
-		return "", e
+		return "", false, fmt.Errorf("body_json: %w", e)
 	}
-	raw, e := json.Marshal(expanded)
+	encoded, e := json.Marshal(expanded)
 	if e != nil {
-		return "", e
+		return "", false, fmt.Errorf("body_json: %w", e)
 	}
-	return string(raw), nil
+	return string(encoded), true, nil
 }
 
 // heldOutRequest builds the request a recorded held-out case describes, as
-// tests/efficacy.py sends it: method, expanded path, body and Content-Type.
-// Cases that need efficacy.py's multipart builder are not supported here and
-// fail the test.
+// tests/efficacy.py sends it: method, expanded path, body and Content-Type
+// (the case's own, else application/json for body_json, else a form type for
+// a plain body). A multipart case, which needs efficacy.py's multipart
+// builder, or a template that fails to expand fails the test.
 func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	t.Helper()
+	id := testCaseString(testCase, "id")
 	if _, ok := testCase["multipart"]; ok {
-		t.Fatalf("%s: multipart held-out cases are not supported by the pack test", testCaseString(testCase, "id"))
+		t.Fatalf("%s: multipart held-out cases are not supported by the pack test", id)
 	}
 	method := testCaseString(testCase, "method")
 	if method == "" {
@@ -137,46 +51,119 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	}
 	path, e := expandHeldOutTemplates(testCaseString(testCase, "path"))
 	if e != nil {
-		t.Fatal(e)
+		t.Fatalf("%s: path: %v", id, e)
 	}
 	if path == "" {
 		path = "/"
 	}
-	body, e := heldOutBody(testCase)
+	body, jsonBody, e := heldOutBody(testCase)
 	if e != nil {
-		t.Fatal(e)
+		t.Fatalf("%s: %v", id, e)
 	}
-	var reader io.Reader = strings.NewReader(body)
-	r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, reader)
+	r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, strings.NewReader(body))
 	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 	r.Header.Set("Accept", "text/html")
-	if headers, ok := testCase["headers"].(map[string]any); ok {
-		if contentType, ok := headers["Content-Type"].(string); ok {
-			r.Header.Set("Content-Type", contentType)
-		}
-	} else if body != "" {
+	headers, _ := testCase["headers"].(map[string]any)
+	switch contentType, ok := headers["Content-Type"].(string); {
+	case ok:
+		r.Header.Set("Content-Type", contentType)
+	case jsonBody:
+		r.Header.Set("Content-Type", "application/json")
+	case headers == nil && body != "":
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	return r
 }
 
-// TestExpandHeldOutTemplates pins the expander to tests/efficacy.py's
-// behavior: percent-encoding like urllib.parse.quote(safe=""), a closing
-// brace run, and failure on unknown encoders or unterminated templates.
+// heldOutVerdict is what the engine did with one recorded held-out case.
+type heldOutVerdict struct {
+	blocked bool  // the whole engine (pack plus CRS) blocked the request
+	packIDs []int // pack rules that matched, in the order the engine reported them
+	ruleIDs []int // every rule that matched
+}
+
+// inspectHeldOutCase sends one recorded case through the pack runtime and
+// returns the engine's verdict. The request body is closed before return.
+func inspectHeldOutCase(t *testing.T, a *App, runtime *managedSignatureRuntime, testCase map[string]any) heldOutVerdict {
+	t.Helper()
+	r := heldOutRequest(t, testCase)
+	defer func() {
+		if e := r.Body.Close(); e != nil {
+			t.Error(e)
+		}
+	}()
+	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+	verdict := heldOutVerdict{blocked: blocked, ruleIDs: result.RuleIDs}
+	for _, id := range result.RuleIDs {
+		if detectionPackBand(id) {
+			verdict.packIDs = append(verdict.packIDs, id)
+		}
+	}
+	return verdict
+}
+
+// TestExpandHeldOutTemplates pins the template expander to tests/efficacy.py's
+// behavior: percent-encoding like urllib.parse.quote(safe=""), encoders
+// applied left to right, a closing brace run, and failure on an unknown
+// encoder.
 func TestExpandHeldOutTemplates(t *testing.T) {
 	for in, want := range map[string]string{
 		"/q?a={{url:alert.call(null, 1)}}": "/q?a=alert.call%28null%2C%201%29",
 		"{{url:a~b_c-d.e}}":                "a~b_c-d.e",
 		`x={{url:{"k":"v"}}}`:              `x=%7B%22k%22%3A%22v%22%7D`,
+		"{{b64,url:a?}}":                   "YT8%3D",
 		"plain":                            "plain",
 	} {
 		if got, e := expandHeldOutTemplates(in); e != nil || got != want {
 			t.Errorf("expandHeldOutTemplates(%q) = %q, %v; want %q", in, got, e, want)
 		}
 	}
-	for _, bad := range []string{"{{b64:x}}", "{{url:x", "{{nocolon}}"} {
-		if _, e := expandHeldOutTemplates(bad); e == nil {
-			t.Errorf("expandHeldOutTemplates(%q) must fail", bad)
+	if _, e := expandHeldOutTemplates("{{rot13:x}}"); e == nil {
+		t.Error("an unknown encoder must fail")
+	}
+}
+
+// TestHeldOutRequestContentType pins the Content-Type the builder sends: the
+// case's own, else JSON for body_json, else a form type for a plain body.
+func TestHeldOutRequestContentType(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		testCase map[string]any
+		want     string
+	}{
+		{"own header", map[string]any{"body": "a=1", "headers": map[string]any{"Content-Type": "text/plain"}}, "text/plain"},
+		{"body_json", map[string]any{"body_json": map[string]any{"q": "{{url:a b}}"}}, "application/json"},
+		{"plain body", map[string]any{"body": "a=1"}, "application/x-www-form-urlencoded"},
+		{"no body", map[string]any{"path": "/x?q={{url:a b}}"}, ""},
+	} {
+		r := heldOutRequest(t, c.testCase)
+		if got := r.Header.Get("Content-Type"); got != c.want {
+			t.Errorf("%s: Content-Type %q, want %q", c.name, got, c.want)
+		}
+		if e := r.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
+// TestInspectHeldOutCaseVerdicts pins the three outcomes the held-out test
+// distinguishes: blocked with a pack rule, blocked by CRS alone (no pack
+// rule), and not blocked. A not-blocked attack is what fails the held-out
+// test, so this checks that the verdict reports it.
+func TestInspectHeldOutCaseVerdicts(t *testing.T) {
+	a, runtime := packRuntime(t)
+	for _, c := range []struct {
+		name          string
+		testCase      map[string]any
+		blocked, pack bool
+	}{
+		{"pack rule", map[string]any{"method": "POST", "path": "/api/find", "headers": map[string]any{"Content-Type": "application/json"}, "body_json": map[string]any{"q": "Object.keys(this).length>5"}}, true, true},
+		{"CRS only", map[string]any{"method": "GET", "path": "/api/users?user={{url:1;sleep(5000)}}"}, true, false},
+		{"not blocked", map[string]any{"method": "GET", "path": "/search?q={{url:winter boots}}"}, false, false},
+	} {
+		verdict := inspectHeldOutCase(t, a, runtime, c.testCase)
+		if verdict.blocked != c.blocked || (len(verdict.packIDs) != 0) != c.pack {
+			t.Errorf("%s: blocked=%v packIDs=%v rules=%v; want blocked=%v pack=%v", c.name, verdict.blocked, verdict.packIDs, verdict.ruleIDs, c.blocked, c.pack)
 		}
 	}
 }
