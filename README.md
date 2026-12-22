@@ -1,25 +1,29 @@
 # Aegis WAF
 
-**Protect the applications you host. Manage TLS, application policies and live traffic from one dashboard.**
+**A self-hosted application security gateway: web application firewall, reverse proxy and TLS for the applications you host — operable by your own AI agent.**
 
 [![Build and publish](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml/badge.svg?branch=main)](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml)
+[![Release](https://img.shields.io/github/v/release/nextgridit-team/Aegis-WAF)](https://github.com/nextgridit-team/Aegis-WAF/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-167565)](LICENSE)
 [![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8)](go.mod)
 [![Docs](https://img.shields.io/badge/docs-index-167565)](docs/README.md)
 
-Aegis is an open-source, self-hosted web application firewall and reverse proxy for the HTTP(S) applications you host, aimed at self-hosters and small teams rather than multi-tenant or CDN-scale deployments. It combines Coraza and OWASP Core Rule Set (CRS) signatures, automatic certificates and reusable protection policies behind one browser dashboard. The supported deployment is two containers — Aegis and PostgreSQL — inside your own Docker host.
+Aegis is an open-source, self-hosted application security gateway that drops in between your firewall and the HTTP(S) applications you host. It terminates TLS, forwards requests to your upstreams, and screens each request with OWASP Core Rule Set (CRS) signatures, community mitigations and your own rules before it reaches the application. Certificates, policies and request history are managed from one browser dashboard, and an optional management MCP endpoint lets your own AI agent investigate traffic and operate protections. The supported deployment is two containers — Aegis and PostgreSQL — on your own Docker host, aimed at self-hosters and small teams rather than multi-tenant or CDN-scale deployments.
 
 Project page: **https://www.nextgridit.com/products/aegis-waf/**. Bugs and feature requests: [Issues](https://github.com/nextgridit-team/Aegis-WAF/issues).
 
 ## Why Aegis exists
 
-Offensive tooling is getting faster and more automated, and protection that depends on slow manual log review falls behind. Aegis is a lightweight Go WAF and reverse proxy that added less than a millisecond to mean latency in the published small-request test below.
+Attacks on web applications are automated and fast, and protection that depends on reviewing logs after the fact arrives too late. Aegis puts request screening, certificate automation and request history in one gateway, so a small team can see what is happening to its traffic and answer with policy. It is a security gateway, not a SOC platform: Aegis exports structured events and metrics to the collector and SIEM you already run instead of rebuilding them.
 
-An optional management MCP endpoint lets your own agents read security telemetry, investigate matched rules, and stage policy changes as disabled drafts; going live requires an explicitly permitted key and a fresh offline impact simulation.
+Two properties make that practical:
+
+- **It stays out of the way.** In the published small-request test below, the bundled CRS baseline added roughly 0.45 ms to mean latency over the direct path, in a two-container deployment you own.
+- **Your agent can operate it.** The management MCP endpoint gives an agent scoped, expiring keys, a downloadable skill, and an enforced offline impact simulation before any live protection change. Your agent and model run outside Aegis; there is no built-in inference.
 
 ![Aegis feature overview: certificates, Coraza and OWASP CRS policies, traffic investigation and the two-container deployment](docs/graphics/aegis-overview.png)
 
-[Get started](#quickstart) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Performance](#performance-at-a-glance) · [Project site](https://www.nextgridit.com/products/aegis-waf/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
+[Get started](#quickstart) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Performance and accuracy](#performance-and-protection-at-a-glance) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Project site](https://www.nextgridit.com/products/aegis-waf/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
 
 <a id="deploy-with-docker-compose"></a>
 
@@ -45,7 +49,7 @@ curl -fsS http://127.0.0.1:9090/readyz   # {"ready":true}
 
 `livez` proves the process is running. `readyz` reports whether a configuration snapshot has loaded and returns 503 until then. Both are management-listener endpoints.
 
-Open **http://localhost:9090 on the Docker host**. Read the generated setup code, then create your administrator in the browser:
+Open **http://localhost:9090 on the Docker host**, read the generated setup code, then create your administrator in the browser:
 
 ```sh
 cat secrets/bootstrap_secret
@@ -59,7 +63,8 @@ Choose a unique 14–72-byte password. There are no default credentials; the set
 | HTTPS      | `0.0.0.0:443 → 8443`    | Protected applications and TLS termination     |
 | Management | `127.0.0.1:9090 → 9090` | Dashboard, management API and health endpoints |
 
-**Installing on a server or through Dockge?** Localhost refers to the Docker host. Follow [remote HTTPS management](docs/deployment.md#remote-https-management) to access the dashboard from another machine. Keep administration separate from public application traffic; remote plain HTTP cannot retain the required Secure session cookie.
+> [!WARNING]
+> Keep administration separate from public application traffic. The management listener is loopback-only by default; reaching it from another machine requires [remote HTTPS management](docs/deployment.md#remote-https-management), because a plain HTTP LAN address cannot retain the required Secure session cookie.
 
 **Evaluating without public ports?** Publish loopback-only alternatives instead of 80/443:
 
@@ -71,27 +76,9 @@ Keep those variables for later Compose commands, or store them in `.env`. HTTP-t
 
 **Updating and removing.** `docker compose pull && docker compose up -d --wait` in the same directory updates in place; keep the secret files and the PostgreSQL volume. `docker compose down` removes the containers; adding `-v` also deletes the database volume and its configuration and history.
 
-**Common first-run snags.** `localhost:9090` means the Docker host's loopback — from another machine use [remote HTTPS management](docs/deployment.md#remote-https-management), and note that plain HTTP on a LAN address cannot keep the Secure session cookie. If ports 80/443 are taken, set `HTTP_PUBLISH`/`HTTPS_PUBLISH`. An upstream of `localhost` points at the Aegis container, not your host.
+**Common first-run snags.** `localhost:9090` means the Docker host's loopback. If ports 80/443 are taken, set `HTTP_PUBLISH`/`HTTPS_PUBLISH`. An upstream of `localhost` points at the Aegis container, not your host.
 
 For custom ports, native management TLS, backups and multiple replicas, see [deployment](docs/deployment.md).
-
-<a id="what-it-does-today"></a>
-<a id="why-aegis"></a>
-
-## What Aegis does
-
-- **Give each application its own protection.** Apply reusable policies with OWASP CRS request signatures, optional response inspection, custom rule groups, synchronized rule feeds and targeted exclusions. Use different policies for internal and external sources.
-- **Tune signatures to the application.** Start custom policies in Observe with a 1–5 Sensitivity control. Build reusable curated sets from installed CRS detections, then select them per policy. Published selections stay pinned while you review source updates. [Sensitivity and curated sets](docs/managed-signatures.md#sensitivity-and-curated-sets).
-- **Choose targeted mitigation rules.** The [community catalogue](docs/rule-feeds.md) syncs independently versioned CVE rules every 12 hours through a compact release descriptor and package. Policies can follow the official feed automatically, adopting validated additions, revisions and withdrawals on sync, or keep pinned selections that change only when you refresh them. The shipped baseline follows the official feed and includes every bundled community mitigation.
-- **Manage certificates in the browser.** Request and renew ACME certificates through Cloudflare DNS-01, including wildcards, or HTTP-01. Upload existing PEM certificates and request an early ACME renewal without restarting.
-- **See what happened.** Inspect recorded requests and matched rules, follow live traffic maps, and collect structured JSON events or authenticated Prometheus metrics. Configure [alerts](docs/alerts.md) with notification destinations or a signed webhook to your own AI agent. Filter the dashboard by application or view the whole gateway.
-- **Control who reaches your applications.** Reuse IP address objects and groups, configure trusted proxies, HSTS and headers, and tune CIDR/Geo decisions and HTTP flood rates. Selective self-hosted image/audio CAPTCHA challenges suspicious traffic and grants bounded clearance after a successful solve.
-- **Put a login gate in front of selected applications.** Use OIDC (authorization code with PKCE) or LDAP, allow only configured groups or roles, and revoke application sessions. MFA and session policy remain the identity provider's responsibility. [Application access](docs/application-access.md).
-- **Handle streaming APIs.** Choose Website, API or SSE/streaming per proxy host. API/SSE return JSON denials without browser CAPTCHA. Policies provide API method controls and optional connection, duration and idle limits. Optional response inspection uses bounded overlapping windows for streams; it can stop future output but cannot retract bytes already delivered.
-- **Connect your own agent.** An optional management MCP endpoint offers scoped, expiring keys, a downloadable skill and enforced offline simulation before live protection changes. Your agent and model run outside Aegis; no built-in inference is required.
-- **Keep your logs where you need them.** Completed requests, security decisions and administrative audits reach Docker stdout as structured JSON. Keep six hours of traffic-log history by default (administrative audits keep a separate forensic window), adjust both under **System → Logs & retention**, and use your collector or SIEM for longer retention. [Logging guide](docs/logging.md).
-- **Own the deployment.** The app runs as non-root with a read-only root filesystem. Private keys and saved provider credentials are encrypted before storage with an external encryption key. [Security boundaries](docs/security.md).
-- **Keep your data on your host.** No analytics, telemetry or phone-home is built in. Aegis makes outbound requests only for integrations you configure (ACME, rule feed, Cloudflare DNS-01, identity provider, alert webhooks) and actions you start.
 
 ## Protect your first application
 
@@ -99,9 +86,26 @@ For custom ports, native management TLS, backups and multiple replicas, see [dep
 2. **Connect your application.** Add its exact hostnames, reachable HTTP(S) upstream, endpoint type and certificate in **Applications**. Point client DNS and public traffic at Aegis. Use **Test upstream** to check connectivity before saving; private HTTPS backends support explicit per-host certificate trust. Configure trusted proxies first if another proxy sits in front. [Upstream setup](docs/upstreams.md).
 3. **Assign a policy.** Select the included **Baseline protection** policy for CRS protection, or create a custom policy in **Policies** with Standard sensitivity and Observe mode. The baseline uses Block mode, paranoia level 1, threshold 5 and a 1 MiB body limit, with all shipped community mitigations enabled. It takes effect only when assigned; review application compatibility and use Observe while tuning.
 
-Configure community rules under **Policies → Edit → Community mitigations**, with enable/disable and all/individual selection. The baseline selects every bundled community mitigation, including broad endpoint-containment and multipart/Brotli guards. Review coverage and legitimate application operations before assigning it; these partial mitigations do not replace vendor fixes. [Catalogue workflow](docs/rule-feeds.md).
+With the baseline assigned, an obvious injection probe — `<script>alert(1)</script>` in a query parameter — is answered with the Aegis block page and recorded with its matched rules. Open **Dashboard** or the application's **Recent traffic** to inspect the decision.
+
+Community mitigations are reviewed under **Policies → Edit → Community mitigations**, with enable/disable and all/individual selection; the baseline selects every bundled community mitigation. Review coverage and legitimate application operations before assigning it; these partial mitigations do not replace vendor fixes. [Catalogue workflow](docs/rule-feeds.md).
 
 See the [guided setup and investigation workflow](docs/getting-started.md) for signature browsing, exclusions and internal/external assignments. Bot/flood controls and request-content evidence require explicit configuration.
+
+## What Aegis does
+
+- **Give each application its own protection.** Apply reusable policies with OWASP CRS request signatures, optional response inspection, custom rule groups, synchronized rule feeds and targeted exclusions. Use different policies for internal and external sources.
+- **Operate it with your own agent.** The optional management MCP endpoint offers scoped, expiring keys, a downloadable agent skill and an enforced offline impact simulation before live protection changes. Your agent and model run outside Aegis; no built-in inference is required. [Agent access](docs/agent-access.md).
+- **Tune signatures to the application.** Start custom policies in Observe with a 1–5 Sensitivity control. Build reusable curated sets from installed CRS detections, then select them per policy. Published selections stay pinned while you review source updates. [Sensitivity and curated sets](docs/managed-signatures.md#sensitivity-and-curated-sets).
+- **Choose targeted mitigation rules.** The [community catalogue](docs/rule-feeds.md) syncs independently versioned CVE rules every 12 hours through a compact release descriptor and package. Policies can follow the official feed automatically, adopting validated additions, revisions and withdrawals on sync, or keep pinned selections that change only when you refresh them. The shipped baseline follows the official feed and includes every bundled community mitigation.
+- **Manage certificates in the browser.** Request and renew ACME certificates through Cloudflare DNS-01, including wildcards, or HTTP-01. Upload existing PEM certificates and request an early ACME renewal without restarting.
+- **See what happened.** Inspect recorded requests and matched rules, follow live traffic maps, and collect structured JSON events or authenticated Prometheus metrics. Configure [alerts](docs/alerts.md) with notification destinations or a signed webhook to your own AI agent. Filter the dashboard by application or view the whole gateway.
+- **Control who reaches your applications.** Reuse IP address objects and groups, configure trusted proxies, HSTS and headers, and tune CIDR/Geo decisions and HTTP flood rates. Selective self-hosted image/audio CAPTCHA challenges suspicious traffic and grants bounded clearance after a successful solve.
+- **Put a login gate in front of selected applications.** Use OIDC (authorization code with PKCE) or LDAP, allow only configured groups or roles, and revoke application sessions. MFA and session policy remain the identity provider's responsibility. [Application access](docs/application-access.md).
+- **Handle streaming APIs.** Choose Website, API or SSE/streaming per proxy host. API/SSE return JSON denials without browser CAPTCHA. Policies provide API method controls and optional connection, duration and idle limits. Optional response inspection uses bounded overlapping windows for streams; it can stop future output but cannot retract bytes already delivered.
+- **Keep your logs where you need them.** Completed requests, security decisions and administrative audits reach Docker stdout as structured JSON. Keep six hours of traffic-log history by default (administrative audits keep a separate forensic window), adjust both under **System → Logs & retention**, and use your collector or SIEM for longer retention. [Logging guide](docs/logging.md).
+- **Own the deployment.** The app runs as non-root with a read-only root filesystem. Private keys and saved provider credentials are encrypted before storage with an external encryption key. [Security boundaries](docs/security.md).
+- **Keep your data on your host.** No analytics, telemetry or phone-home is built in. Aegis makes outbound requests only for integrations you configure (ACME, rule feed, Cloudflare DNS-01, identity provider, alert webhooks) and actions you start.
 
 ## How it runs
 
@@ -121,11 +125,13 @@ Adjacent references: [comparison with HAProxy, NGINX Proxy Manager and SafeLine]
 
 ## Project status and releases
 
-Aegis is an early, actively developed implementation. Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` moves with the nightly build and is not a version. Check the matching entry in the dated [change history](CHANGELOG.md).
+Aegis is an early, actively developed implementation; the first signed release candidate is [v0.1.0-rc1](https://github.com/nextgridit-team/Aegis-WAF/releases) (2026-11-18). Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` moves with the nightly build and is not a version. Check the matching entry in the dated [change history](CHANGELOG.md).
 
 Some upgrades change the PostgreSQL schema or the sealed cache format and require the published sequence in [updates](docs/updating.md); others need only a pull and recreate. There is no automatic updater, Docker-socket mount or sidecar worker.
 
-## Performance at a glance
+The [v1.0 milestone](https://github.com/nextgridit-team/Aegis-WAF/milestone/1) holds the exit criteria for the first stable release — protection accuracy, security gates in CI, client risk scoring in Observe mode and the core agent toolkit — and [v1.1](https://github.com/nextgridit-team/Aegis-WAF/milestone/2) collects everything else. Client risk scoring is currently a merged [design proposal](docs/client-risk-scoring.md), not implemented behavior. This README lists shipped behavior; the [change history](CHANGELOG.md) is the record of what shipped and when.
+
+## Performance and protection at a glance
 
 | Workload                    | Requests/sec | Mean latency | p99 latency |
 | --------------------------- | -----------: | -----------: | ----------: |
@@ -136,6 +142,16 @@ Some upgrades change the PostgreSQL schema or the sealed cache format and requir
 **Latest lab reference, 2026-10-25:** one verification run on an AMD Ryzen 9 7950X3D, Linux/amd64, Go 1.26.10. Each phase used 64,000 small HTTP/1.1 keep-alive GETs and 16 client threads. These measurements predate all-request stdout export. PostgreSQL access logging and gateway instrumentation were on; evidence capture, response inspection and bot/flood controls were off. CRS used Block mode, PL1 and threshold 5, without exclusions. The CRS mean was approximately 0.45 ms above the direct path; its total mean was 1.47 ms. [Raw report](docs/benchmarks/platform-hardening-20261025.json).
 
 All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [Methodology, reproduction and raw reports](docs/benchmarks.md) · [Comparison with other proxies](docs/proxy-comparison.md).
+
+**Protection accuracy, measured on main** (2026-12-22, commit `8e80db8`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
+
+| Metric                                            | v1.0 exit criterion | Measured        |
+| ------------------------------------------------- | ------------------- | --------------- |
+| GoTestWAF attack test cases blocked                | ≥ 90%               | 517/675 (76.6%) |
+| GoTestWAF benign probes blocked                   | ≤ 5%                | 7/141 (4.96%)   |
+| Detector false positives on the legitimate corpus | ≤ 3%                | 2 of 62 (3.2%)  |
+
+GoTestWAF counts test cases, not individual requests: a case counts as blocked only when every encoder and placeholder variant of its payload is blocked. The legitimate corpus was 62 synthetic requests at that commit (it has since grown to 173 on main); on the held-out encoded-prose set, 9 of 9 attacks and 0 of 10 benign look-alikes were blocked. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces each remaining miss to a root cause and ships detection content through the community rule feed — read these numbers as a dated snapshot of active work, not a guarantee. Reproduce with `python3 tests/efficacy.py` from the repository root.
 
 ## Screenshots
 
@@ -151,9 +167,6 @@ Open **Dashboard → Live traffic map** to follow recorded traffic on the world 
 
 Choose the detection rules your application needs, then tune their sensitivity in its policy. [See the policy sensitivity control](docs/screenshots/policy-sensitivity.png) and [the full workflow](docs/managed-signatures.md#sensitivity-and-curated-sets).
 
-<a id="structured-security-logs"></a>
-<a id="update-and-recover"></a>
-
 ## Documentation
 
 Start with the **[documentation index](docs/README.md)**, or go directly to:
@@ -163,13 +176,13 @@ Start with the **[documentation index](docs/README.md)**, or go directly to:
 | Deploy, update and recover                   | [Deployment](docs/deployment.md) · [Updates](docs/updating.md) · [Architecture](docs/architecture.md)                                                                                                             |
 | Understand certificate and secret storage    | [Certificate lifecycle](docs/certificates.md) · [Encryption at rest](docs/encryption-at-rest.md)                                                                                                                  |
 | Apply signatures and tune protection         | [Policies](docs/policies.md) · [Managed signatures](docs/managed-signatures.md) · [Rule catalogues](docs/rule-feeds.md) · [Body inspection](docs/body-inspection.md) · [Security tuning](docs/security-tuning.md) |
-| Investigate requests and collect telemetry   | [Request details](docs/request-investigation.md) · [JSON security logs](docs/logging.md) · [Prometheus metrics](docs/observability.md) · [Evidence privacy](docs/evidence-privacy.md)                             |
-| Scale shared rate budgets                    | [Redis/Dragonfly setup and failure behavior](docs/shared-rate-state.md)                                                                                                                                           |
+| Investigate requests and collect telemetry  | [Request details](docs/request-investigation.md) · [JSON security logs](docs/logging.md) · [Prometheus metrics](docs/observability.md) · [Evidence privacy](docs/evidence-privacy.md)                              |
+| Scale shared rate budgets                    | [Redis/Dragonfly setup and failure behavior](docs/shared-rate-state.md)                                                                                                                                            |
 | Configure country restrictions               | [Geo blocking in a policy](docs/geolocation.md#apply-geo-blocking-to-an-application)                                                                                                                              |
 | Require application sign-in and group access | [OIDC and LDAP providers](docs/application-access.md)                                                                                                                                                             |
-| Connect an external agent                    | [MCP access, permissions and skill](docs/agent-access.md)                                                                                                                                                         |
-| Evaluate fit, alternatives and maturity      | [Comparison notes](docs/proxy-comparison.md) · [Project status](#project-status-and-releases) · [Limitations](docs/limitations.md)                                                                                |
-| Report a vulnerability privately             | [Security policy](SECURITY.md)                                                                                                                                                                                    |
+| Connect an external agent                    | [MCP access, permissions and skill](docs/agent-access.md)                                                                                                                                                        |
+| Evaluate fit, alternatives and maturity       | [Comparison notes](docs/proxy-comparison.md) · [Project status](#project-status-and-releases) · [Limitations](docs/limitations.md)                                                                                   |
+| Report a vulnerability privately             | [Security policy](SECURITY.md)                                                                                                                                                                                     |
 
 ## Current limits
 
