@@ -32,7 +32,7 @@ func normalizeSiteTraffic(site *Site) error {
 	return normalizeBlockPage(site)
 }
 func newSiteProxy(target *url.URL, site Site, headers HeaderSettings, a *App) *httputil.ReverseProxy {
-	proxy := newProxyWithHeaders(target, site.PreserveHost, headers)
+	proxy := newProxyWithHeaders(target, preserveHost(site.PreserveHost), headers)
 	transport := proxy.Transport.(*http.Transport)
 	if a != nil {
 		// Refused forwarding destinations are audited with their class, like
