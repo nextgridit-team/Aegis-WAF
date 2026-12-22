@@ -68,7 +68,7 @@ func TestArrayConstantsStayBlocked(t *testing.T) {
 		"word condition":      `7 or '{a}' is not null`,
 		"quote and condition": `x' and '{a}' is not null`,
 		"second statement":    `7; select '{a}'`,
-		"encoded operator":    `7 or tags %40%3E '{a}'`,
+		"encoded operator":    `tags %40%3E '{a}'`,
 		"encoded quotes":      `tags @> %27{a}%27`,
 		"unsupported escape":  `"{a}" %u0040`,
 		"operator beside tag": `<a href="{{u}}">x</a> tags @> '{a}`,
@@ -98,7 +98,8 @@ func TestArrayConstantsStayBlocked(t *testing.T) {
 	}
 }
 
-// TestPlaceholdersOnlyInArguments: names, headers and other rules count.
+// TestPlaceholdersOnlyInArguments: names, headers, cookies and other rules
+// count.
 func TestPlaceholdersOnlyInArguments(t *testing.T) {
 	t.Parallel()
 	a, runtime := proseRuntime(t, "block", nil)
@@ -110,11 +111,14 @@ func TestPlaceholdersOnlyInArguments(t *testing.T) {
 			t.Errorf("%s passed: %v", name, result.RuleIDs)
 		}
 	}
-	r := proseRequest("POST", "/profile", "a=b")
-	defer func() { _ = r.Body.Close() }()
-	r.Header.Set("X-Text", `"{a}"`)
-	if result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); !blocked || len(result.PlaceholderWaived) != 0 {
-		t.Errorf("header: blocked=%v ids=%v", blocked, result.RuleIDs)
+	for header, value := range map[string]string{"X-Text": `"{a}"`, "Cookie": `a='{a}'`} {
+		r := proseRequest("POST", "/profile", "a=b")
+		r.Header.Set(header, value)
+		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+		_ = r.Body.Close()
+		if !blocked || len(result.PlaceholderWaived) != 0 {
+			t.Errorf("%s: blocked=%v ids=%v", header, blocked, result.RuleIDs)
+		}
 	}
 }
 
