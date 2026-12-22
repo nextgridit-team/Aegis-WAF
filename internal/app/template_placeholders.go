@@ -61,23 +61,31 @@ func placeholderValue(value string) bool {
 		if !strings.HasPrefix(after, "{") {
 			// A bare $ before a letter reads as a variable (933135); before
 			// anything else it is an amount or a stray sign.
-			return after == "" || !isLetterByte(after[0])
+			if after != "" && isLetterByte(after[0]) {
+				return false
+			}
+			rest = after
+			continue
 		}
-		end := strings.IndexByte(after, '}')
-		if end < 0 {
-			return false
-		}
-		name := after[1:end]
-		if end-1 > placeholderMaxName || !placeholderName.MatchString(name) ||
-			slices.Contains(placeholderReserved, name) {
+		end, ok := placeholderEnd(after)
+		if !ok || count == placeholderMaxCount {
 			return false
 		}
 		count++
-		if count > placeholderMaxCount {
-			return false
-		}
 		rest = after[end+1:]
 	}
+}
+
+// placeholderEnd checks the `${` at the start of after: the index of its
+// closing brace, and whether its content is one plain or dotted name that no
+// shell or runtime fills with a meaning.
+func placeholderEnd(after string) (end int, ok bool) {
+	end = strings.IndexByte(after, '}')
+	if end < 0 || end-1 > placeholderMaxName {
+		return end, false
+	}
+	name := after[1:end]
+	return end, placeholderName.MatchString(name) && !slices.Contains(placeholderReserved, name)
 }
 
 // isLetterByte reports whether c opens a word a rule could read as a name.

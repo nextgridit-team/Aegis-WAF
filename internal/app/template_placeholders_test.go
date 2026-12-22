@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -11,7 +12,7 @@ import (
 func placeholderForm(t *testing.T, body string) (*App, *managedSignatureRuntime, *http.Request) {
 	t.Helper()
 	a, runtime := decodeRuntime(t, "block", nil)
-	req, e := http.NewRequest("POST", "http://template.test/admin/t", strings.NewReader(body))
+	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader(body))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -39,7 +40,7 @@ func TestPlaceholdersPassWithEvidence(t *testing.T) {
 	}
 	// JSON values confirm the same way.
 	a, runtime := decodeRuntime(t, "block", nil)
-	req, e := http.NewRequest("POST", "http://template.test/admin/translations", strings.NewReader(`{"welcome": "Hello ${name}!", "footer": "Sent to ${user.email}."}`))
+	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/translations", strings.NewReader(`{"welcome": "Hello ${name}!", "footer": "Sent to ${user.email}."}`))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -81,7 +82,7 @@ func TestPlaceholderLookAlikesStayBlocked(t *testing.T) {
 func TestPlaceholderSetting(t *testing.T) {
 	t.Parallel()
 	a, runtime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.PlaceholderConfirmation = "off" })
-	req, e := http.NewRequest("POST", "http://template.test/admin/t", strings.NewReader("body=Hi+%24%7Bname%7D"))
+	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader("body=Hi+%24%7Bname%7D"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -133,7 +134,7 @@ func TestPlaceholderValue(t *testing.T) {
 func TestPlaceholderHeaderAndPath(t *testing.T) {
 	t.Parallel()
 	a, runtime := decodeRuntime(t, "block", nil)
-	req, e := http.NewRequest("POST", "http://template.test/admin/t", strings.NewReader("t=1"))
+	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader("t=1"))
 	if e != nil {
 		t.Fatal(e)
 	}
