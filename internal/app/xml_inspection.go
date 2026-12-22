@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"io"
 	"strings"
 	"unicode/utf16"
@@ -128,7 +129,7 @@ func scanXML(data []byte, strict bool) string {
 		offset := decoder.InputOffset()
 		token, e := decoder.RawToken()
 		if e != nil {
-			if e != io.EOF && found == "" {
+			if e != nil && !errors.Is(e, io.EOF) && found == "" {
 				// A document the tokenizer cannot follow: a lenient
 				// upstream parser may still read declarations after the
 				// error, so look for them in the bytes that remain.

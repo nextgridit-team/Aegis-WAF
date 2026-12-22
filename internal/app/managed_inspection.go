@@ -104,7 +104,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	responseState, _ := r.Context().Value(managedResponseKey{}).(*managedResponseState)
 	defer func() {
 		if responseState == nil || responseState.tx != transaction {
-			transaction.Close()
+			// Best-effort cleanup: the matches are collected above and the
+			// transaction is discarded, so its close error has no handler.
+			_ = transaction.Close()
 		}
 	}()
 	defer func() { collectManagedMatches(transaction, runtime, &result) }()
@@ -195,6 +197,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			}
 			inspected = prefix[:runtime.Options.BodyLimit]
 		}
+		inspected = selectPlainTextProcessor(transaction, r, inspected, runtime.Options.BodyLimit)
 		if rawContentTypes[requestContentType(r)] {
 			// Allowed types outside the parsed families are forwarded as raw
 			// bytes: the engine never decodes them into arguments, so the
@@ -210,6 +213,8 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 				return result, true, code
 			}
 		}
+	} else {
+		selectPlainTextProcessor(transaction, r, nil, runtime.Options.BodyLimit)
 	}
 	interruption, e := transaction.ProcessRequestBody()
 	if e != nil {
@@ -231,17 +236,33 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			decoded:    runtime.ProseDecoded,
 			structured: runtime.Options.structuredText(),
 			graphql:    runtime.GraphQLConfirm,
+			body:       inspected,
 			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 			markup:     runtime.Options.MarkupConfirmation == "on",
+			uploads:    runtime.Options.UploadNames == "on",
+			images:     runtime.Options.ImageConfirmation == "on",
+			odata:      runtime.Options.odataLiteralLimit(),
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
+		result.PlaceholderWaived = outcome.quotedWaived
 		result.GraphQLWaived = outcome.graphqlWaived
 		result.RichTextWaived = outcome.richTextWaived
 		result.MarkupWaived = outcome.markupWaived
+		result.ImageWaived = outcome.imageWaived
+		result.ODataWaived = outcome.odataWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
+		}
+		if len(outcome.uploadNames) > 0 {
+			result.UploadNameWaived = []int{uploadNameRule}
+			if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, uploadInspection(outcome.uploadNames), r, ip, reliable, &result); reject {
+				return result, true, code
+			}
+		}
+		if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, outcome.odataStrings, r, ip, reliable, &result); reject {
+			return result, true, code
 		}
 		if len(outcome.graphqlWaived) > 0 {
 			// The grammar weight was not counted, so the data the documents
