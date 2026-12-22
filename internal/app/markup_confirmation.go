@@ -306,10 +306,3 @@ func normalizeMarkupConfirmation(value string) (string, error) {
 	}
 	return value, invalid("markup confirmation must be on or off")
 }
-
-// appliesThreshold reports whether Aegis has to apply the inbound threshold
-// itself because at least one waiver family can remove weight.
-func (o managedSignatureOptions) appliesThreshold() bool {
-	return o.ProseConfirmation == "on" || o.GraphQLConfirmation == "on" ||
-		o.MarkupConfirmation == "on" || len(o.RichTextFields) > 0
-}

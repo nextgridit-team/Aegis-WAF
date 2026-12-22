@@ -453,15 +453,15 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 
 // decideThreshold applies the per-transaction threshold decision that
 // replaces the engine's own 949110 block for every policy now that engines
-// are shared: CRS computes and logs the anomaly score, and the threshold
-// set above (before any phase-1 rule ran) makes 949110's match carry this
-// policy's limit. It only applies when the set carries 949110 and at least
-// one waiver family can remove weight; with no confirmation switch enabled
-// no weight is waived, so the decision is exactly the engine's own deny.
-// It returns the outcome so the literal pass can examine the waived
-// GraphQL documents.
+// are shared: the engine compiles 949110 as pass unconditionally (the
+// engine is shared across tuning, so the denial cannot live in it), CRS
+// computes and logs the anomaly score, and the threshold set above (before
+// any phase-1 rule ran) makes 949110's match carry this policy's limit.
+// With no confirmation switch enabled no weight is waived, so the decision
+// is exactly the engine's own deny. It returns the outcome so the literal
+// pass can examine the waived GraphQL documents.
 func (d *managedInspection) decideThreshold(tx types.Transaction) (waiverOutcome, bool, int) {
-	if !d.runtime.HasBlockingRule || !d.options.appliesThreshold() {
+	if !d.runtime.HasBlockingRule {
 		return waiverOutcome{}, false, 0
 	}
 	proseConfirm := d.options.ProseConfirmation == "on" && d.runtime.HasBlockingRule

@@ -58,13 +58,14 @@ func bundledDetectionPack(t *testing.T) (detectionPack, int) {
 // compilePackRuntime compiles from the derived set a detection-pack policy
 // refresh would build (see mergedDetectionSet), with the shared-engine
 // compile's three-value return.
-func compilePackRuntime(t *testing.T, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
+func compilePackRuntime(t *testing.T, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, error) {
 	t.Helper()
 	merged, e := mergedDetectionSet(set, pack)
 	if e != nil {
-		return nil, options, e
+		return nil, e
 	}
-	return compileManagedSignatures(merged, options)
+	runtime, _, e := compileManagedSignatures(merged, options)
+	return runtime, e
 }
 
 func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignatureOptions) {
@@ -78,7 +79,7 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignature
 		t.Fatal("shipped release carries no detection files")
 	}
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
-	runtime, _, e := compilePackRuntime(t, set, options, pack)
+	runtime, e := compilePackRuntime(t, set, options, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -239,7 +240,7 @@ func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
 	}
 	pack, _ := bundledDetectionPack(t)
 	observeOptions := managedSignatureOptions{SetID: set.ID, Mode: "observe", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
-	observe, _, e := compilePackRuntime(t, set, observeOptions, pack)
+	observe, e := compilePackRuntime(t, set, observeOptions, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -280,7 +281,7 @@ func TestDetectionPackScopedExclusions(t *testing.T) {
 	}
 	pack, _ := bundledDetectionPack(t)
 	excludedOptions := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: fired}
-	excluded, _, e := compilePackRuntime(t, set, excludedOptions, pack)
+	excluded, e := compilePackRuntime(t, set, excludedOptions, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -301,7 +302,7 @@ func TestDetectionPackScopedExclusions(t *testing.T) {
 		t.Fatal("pack id accepted as a known exclusion without the pack compiled")
 	}
 	// Inside the pack band but not shipped in this pack.
-	if _, _, e := compilePackRuntime(t, set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600999}}, pack); e == nil {
+	if _, e := compilePackRuntime(t, set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600999}}, pack); e == nil {
 		t.Fatal("unshipped pack id accepted as a known exclusion")
 	}
 }
@@ -322,7 +323,7 @@ func TestDetectionPackRuntimeKeyAndReportable(t *testing.T) {
 		t.Fatalf("pack identity missing from runtime key: %q", key)
 	}
 	pack, _ := bundledDetectionPack(t)
-	runtime, _, e := compilePackRuntime(t, set, options, pack)
+	runtime, e := compilePackRuntime(t, set, options, pack)
 	if e != nil {
 		t.Fatal(e)
 	}

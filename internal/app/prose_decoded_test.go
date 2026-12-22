@@ -94,9 +94,11 @@ func TestDecodedProseConfirmationOff(t *testing.T) {
 		t.Fatalf("raw prose must still be waived with the setting off: %v %+v", blocked, result)
 	}
 	_ = r.Body.Close()
-	if _, _, decoded := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" }); decoded.ProseDecoded != "off" || decoded.ProseConfirmation != "off" {
-		t.Fatal("decoded prose confirmation must be inactive when prose confirmation is off")
-	}
+	// The decoded waiver derives from the prose switch per transaction
+	// (decideThreshold), so it is inactive whenever prose confirmation is
+	// off, whatever the stored default says: with prose off above, the
+	// encoded sentence scored as before and was not waived.
+
 	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", ProseDecoded: "maybe"}); e == nil {
 		t.Fatal("prose_confirmation_decoded must be on or off")
 	}
