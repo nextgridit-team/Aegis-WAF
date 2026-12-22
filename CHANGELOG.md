@@ -27,6 +27,13 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Task lists, multi-line notes and Boolean searches no longer count as SQL injection (#232)
+
+- **Ordinary lists and notes pass by default.** Prose confirmation read one line of plain words only, so a checklist with "select", "delete" and "from" on different lines was blocked. It now accepts several lines, each with an optional `- ` or `- [ ]` marker, when libinjection clears every line and the whole text, with and without the markers.
+- **Boolean searches with an exclusion pass by default.** `(cat OR dog) AND food NOT "grain free"` was blocked by libinjection's own rule (942100). Its SQLi hits are no longer counted when a strict grammar shows that the value cannot be valid SQL. Searches that could be valid SQL, such as `(red OR blue) AND shoes`, still block.
+- **Evidence.** The hits stay in the rule IDs. Lists appear in `prose_waived_rule_ids`; searches appear in `search_waived_rule_ids` and add the `search_confirmed` signal.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behaviour.
+
 ## Unreleased — MCP contract documents the policy write/rollback payloads and every catalog route (#113)
 
 - `get_management_contract` accepts an optional `operation` pattern (for example `POST /api/policies/{id}/rollback`) and returns only that operation's documentation and required scope instead of the whole contract.
