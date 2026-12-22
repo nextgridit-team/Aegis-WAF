@@ -106,11 +106,12 @@ func markupImageLegibleAfter(content []byte, position int) bool {
 	return false
 }
 
-// markupPictureTextPattern is the prose shape with a trailing colon allowed,
-// because editor saves lead into a picture with one ("Here is the
+// markupPictureTextPattern is the prose shape opened to single words, because
+// editor saves label pictures with them ("Before:"), and with a trailing
+// colon, because they lead into a picture with one ("Here is the
 // screenshot:"). The class still excludes every metacharacter the
 // command-family patterns need.
-var markupPictureTextPattern = regexp.MustCompile(`^[\p{L}\p{N}]+(?:[ ,.!?:]+[\p{L}\p{N}]+)+[.!?:]?$`)
+var markupPictureTextPattern = regexp.MustCompile(`^[\p{L}\p{N}]+(?:[ ,.!?:]+[\p{L}\p{N}]+)*[.!?:]?$`)
 
 // markupPictureText reports whether a text run of a picture-bearing save is
 // plain prose that leads into the picture: the shape above, and libinjection
@@ -131,10 +132,15 @@ func markupPictureText(text string) bool {
 func markupImageData(value string) bool {
 	prefix, encoded, found := strings.Cut(value, ",")
 	matches := markupImagePrefixes[prefix]
-	// The decoder skips line breaks, which must not be in the value.
+	// The decoder skips line breaks, which must not be in the value. A space
+	// in the encoded part is the urlDecodeUni view of a "+" — the transform
+	// the XSS-family rules apply before matching — and no Base64 string holds
+	// a space of its own, so mapping it back is unambiguous and changes no
+	// byte of the decoded content the checks below see.
 	if !found || matches == nil || strings.ContainsAny(encoded, "\r\n") {
 		return false
 	}
+	encoded = strings.ReplaceAll(encoded, " ", "+")
 	if len(encoded) > base64.StdEncoding.EncodedLen(markupImageMaxBytes) {
 		return false
 	}
