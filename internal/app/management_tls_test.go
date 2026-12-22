@@ -40,6 +40,7 @@ func TestManagementCertificateIndependentOfSites(t *testing.T) {
 	}
 }
 func TestManagementTLSLoginIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	ctx := context.Background()

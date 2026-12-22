@@ -104,7 +104,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	responseState, _ := r.Context().Value(managedResponseKey{}).(*managedResponseState)
 	defer func() {
 		if responseState == nil || responseState.tx != transaction {
-			transaction.Close()
+			// Best-effort cleanup: the matches are collected above and the
+			// transaction is discarded, so its close error has no handler.
+			_ = transaction.Close()
 		}
 	}()
 	defer func() { collectManagedMatches(transaction, runtime, &result) }()
@@ -211,6 +213,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			}
 		}
 	}
+	selectPlainTextProcessor(transaction, r, inspected)
 	interruption, e := transaction.ProcessRequestBody()
 	if e != nil {
 		if result.Inspection != "partial" {
@@ -231,6 +234,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			decoded:    runtime.ProseDecoded,
 			structured: runtime.Options.structuredText(),
 			graphql:    runtime.GraphQLConfirm,
+			body:       inspected,
 			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 			markup:     runtime.Options.MarkupConfirmation == "on",
 		})

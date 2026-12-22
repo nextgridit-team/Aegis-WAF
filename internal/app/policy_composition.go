@@ -155,7 +155,7 @@ func mostProtectiveMode(modes ...string) string {
 // (first) member's identity and description carry the composed spec.
 func composePolicySpecs(members []scopeMember) (policySpec, error) {
 	lead := members[0].Spec
-	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members)}
+	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members)}
 	flood := floodMembers(members)
 	if len(flood) == 0 {
 		flood = members
@@ -242,6 +242,42 @@ func maxInt(values []int) int {
 		}
 	}
 	return out
+}
+
+// composeClientRisk merges client risk scoring: any member enabling it (mode
+// off means absent) enables it, and among enabling members every field takes
+// its most protective value — the higher weight per signal, the longer
+// half-life, the lower threshold, the shorter block, the higher escalation.
+// Stage 2 is observe-only, so the merged mode can only be observe.
+func composeClientRisk(members []scopeMember) *clientRiskSettings {
+	enabled := []scopeMember{}
+	for _, member := range members {
+		if member.Spec.ClientRisk != nil && member.Spec.ClientRisk.Mode != "off" {
+			enabled = append(enabled, member)
+		}
+	}
+	if len(enabled) == 0 {
+		return members[0].Spec.ClientRisk
+	}
+	out := *enabled[0].Spec.ClientRisk
+	out.Mode = "observe"
+	out.Weights = &clientRiskWeights{
+		ManagedRuleHit:   maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ManagedRuleHit })),
+		ScannerPath:      maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ScannerPath })),
+		Upstream4xx:      maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.Upstream4xx })),
+		ChallengeFailure: maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ChallengeFailure })),
+		RateDenial:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.RateDenial })),
+	}
+	out.HalfLifeS = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.HalfLifeS }))
+	out.Thresholds = &clientRiskThresholds{
+		Log:       minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.Log })),
+		Challenge: minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.Challenge })),
+		Block:     minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.Block })),
+		LongBlock: minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.LongBlock })),
+	}
+	out.BlockMinutes = minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.BlockMinutes }))
+	out.EscalationFactor = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.EscalationFactor }))
+	return &out
 }
 
 // composeBotChallenge merges anti-bot settings: any member enabling the
@@ -434,6 +470,7 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //   - structured text confirmation: off, which counts more weight, beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
+//   - SAML confirmation: off, which inspects the whole document, beats on
 //   - stream window: smallest non-zero member value
 //
 // Members whose effective mode is off contribute nothing.
@@ -480,6 +517,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		out.Exclusions = append(out.Exclusions, options.Exclusions...)
 		out.ScopedExclusions = append(out.ScopedExclusions, options.ScopedExclusions...)
 		out.RichTextFields = append(out.RichTextFields, options.RichTextFields...)
+		if options.SAMLConfirmation == "off" {
+			out.SAMLConfirmation = "off"
+		}
 		if options.StreamWindowBytes != 0 && (out.StreamWindowBytes == 0 || options.StreamWindowBytes < out.StreamWindowBytes) {
 			out.StreamWindowBytes = options.StreamWindowBytes
 		}

@@ -16,6 +16,7 @@ import (
 )
 
 func TestAtomicReloadPreservesActiveConnections(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	proceed := make(chan struct{})
 	var once sync.Once

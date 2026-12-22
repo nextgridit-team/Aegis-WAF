@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -137,6 +136,8 @@ type App struct {
 	botWork                       chan struct{}
 	simulationWork                chan struct{}
 	botClearances                 botClearanceCache
+	riskScores                    riskLimiter
+	riskChallengeFailures         botClearanceCache
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
 	replicaID                     string
@@ -718,17 +719,31 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if wrapper, ok := inspected.Body.(*bufferedSignatureBody); ok {
 				inspected.Body = originalBody
-				wrapper.Close()
+				// Best-effort cleanup: the response is already written, so
+				// the underlying body's close error has no handler left.
+				_ = wrapper.Close()
 			}
 		}()
 	}
 	a.prom.observeInspection("request", time.Since(start))
 	defer func() {
+		// Client risk scoring (stage 2, Observe — docs/client-risk-scoring.md):
+		// apply this request's contributions once the response is complete.
+		// The update runs off the response path; its signals join the access
+		// row (risk_elevated at the log tier, plus availability and capacity
+		// degradation) before the event is built.
+		if policy != nil && policy.ClientRisk != nil && policy.ClientRisk.Mode == "observe" {
+			contrib := clientRiskEvidence{path: path, signals: signals, managedRuleHits: len(managedResult.RuleIDs), challengeFailed: botDecision.ChallengeFailed, status: rec.status, responseSource: rec.responseSource}
+			signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: contrib.counts()})...)
+		}
 		if len(managedResult.RuleIDs) > 0 {
 			signals = append(signals, "managed_signature")
 		}
 		if len(managedResult.Decoded) > 0 {
 			signals = append(signals, "decoded_signature")
+		}
+		if len(managedResult.SAMLConfirmed) > 0 {
+			signals = append(signals, "saml_confirmed")
 		}
 		if managedResult.XML != nil {
 			signals = append(signals, "xml_"+managedResult.XML.Kind)
@@ -865,7 +880,11 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(rec, r, "https://"+requestHost(r.Host)+r.URL.RequestURI(), 308)
 			return
 		}
-		a.requireBotChallenge(rec, r, botReq, reliableIdentity)
+		// The failed-challenge contribution is attributed inside
+		// requireBotChallenge (once per challenge id); the signal joins
+		// the access row with the other risk signals.
+		botReq.identityReliable = reliableIdentity
+		botDecision.ChallengeFailed = a.requireBotChallenge(rec, r, botReq)
 		return
 	}
 	if !secureResponse && rt.site.RedirectHTTPS {
@@ -906,63 +925,6 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type statusWriter struct {
-	limits         *connectionRequestState
-	responseSource string
-	http.ResponseWriter
-	status       int
-	wrote        bool
-	onHijack     func(net.Conn) net.Conn
-	beforeHeader func(http.Header)
-}
-
-func (w *statusWriter) WriteHeader(n int) {
-	if n >= 200 {
-		if w.limits != nil {
-			w.limits.responseStarted.Store(true)
-		}
-		w.limits.writeDeadline(w.ResponseWriter, n)
-	}
-	if !w.wrote && n >= 200 {
-		w.status = n
-		w.wrote = true
-		if w.beforeHeader != nil {
-			w.beforeHeader(w.Header())
-		}
-	}
-	w.ResponseWriter.WriteHeader(n)
-}
-func (w *statusWriter) Write(p []byte) (int, error) {
-	w.limits.writeDeadline(w.ResponseWriter, w.status)
-	if !w.wrote {
-		w.WriteHeader(200)
-	}
-	n, e := w.ResponseWriter.Write(p)
-	if n > 0 {
-		w.limits.progress()
-	}
-	return n, e
-}
-func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	conn, buffer, e := http.NewResponseController(w.ResponseWriter).Hijack()
-	if e == nil {
-		w.status = http.StatusSwitchingProtocols
-		w.wrote = true
-	}
-	if e == nil && w.onHijack != nil {
-		conn = w.onHijack(conn)
-	}
-	return conn, buffer, e
-}
-
-type trackedConnection struct {
-	net.Conn
-	once   sync.Once
-	closed func()
-}
-
-func (c *trackedConnection) Close() error           { err := c.Conn.Close(); c.once.Do(c.closed); return err }
-func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func (a *App) challenge(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		http.Error(w, "method not allowed", 405)

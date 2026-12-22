@@ -26,6 +26,7 @@ func TestAddressValues(t *testing.T) {
 	}
 }
 func TestAddressObjectsIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	management := httptest.NewServer(a.Management())

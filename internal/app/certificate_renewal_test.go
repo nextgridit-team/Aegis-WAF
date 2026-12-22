@@ -10,6 +10,7 @@ import (
 )
 
 func TestCertificateRenewalSettings(t *testing.T) {
+	t.Parallel()
 	a, b, api, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	var id, uploaded int64

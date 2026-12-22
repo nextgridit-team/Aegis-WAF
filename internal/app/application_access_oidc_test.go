@@ -21,6 +21,7 @@ import (
 )
 
 func TestApplicationOIDCAndReplicaEnforcement(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, forwarded := captchaFixture(t)
 	key, e := rsa.GenerateKey(rand.Reader, 2048)
 	if e != nil {

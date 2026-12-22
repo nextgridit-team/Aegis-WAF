@@ -14,6 +14,7 @@ import (
 )
 
 func TestApplicationAccessMCPWorkflow(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	server := httptest.NewTLSServer(a.Management())
 	defer server.Close()
