@@ -33,6 +33,12 @@ Pre-rc1 hardening:
 - **Evidence.** The hits stay in the rule IDs, are listed in `markup_waived_rule_ids` and add the `markup_confirmed` signal. A field declared in `rich_text_fields` keeps reporting `rich_text_waived`.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that must refuse all HTML in its fields should set `managed_signatures.markup_confirmation` to `off`, which restores the previous behavior. In stacked policies, `off` in any of them applies.
 
+## Unreleased — MCP contract documents the policy write/rollback payloads and every catalog route (#113)
+
+- `get_management_contract` accepts an optional `operation` pattern (for example `POST /api/policies/{id}/rollback`) and returns only that operation's documentation and required scope instead of the whole contract.
+- The contract documents the policy create/replace, history, rollback and delete payloads from the handlers: the `policyInput` wrapper (`spec`, `applications`, `revision`, `refresh_rules`, `refresh_rule_ids`), revision and 404/409 semantics, the `{revision,target_revision}` rollback body and `{"rolled_back":true}` response.
+- The contract ends with a complete MCP operation index (all 124 catalog routes with their required key scopes). Tests enforce that every catalog route stays documented and that index scopes match the live scope function.
+
 ## Unreleased — go-jose bumped to v4.1.9, closing three reachable vulnerabilities on the OIDC sign-in path (#201)
 
 - **The JOSE library behind OIDC sign-in is patched.** `govulncheck` reported three vulnerabilities the code reaches through the application-access OIDC verifier (`finishOIDC` → `IDTokenVerifier.Verify`), all in `github.com/go-jose/go-jose/v4` v4.1.4: GO-2026-6810 (denial of service parsing JWKs with RSA keys), GO-2026-6812 (stack exhaustion parsing deeply nested JSON) and GO-2026-6813 (panics in JSON parsing and CBC-HMAC processing). An OIDC provider's discovery or JWKS response, or a token presented at sign-in, reaches those parsers. The module is bumped to v4.1.9, which fixes all three plus five further upstream advisories (JWK thumbprint RSA validation, embedded unexported JSON fields, header presence detection, RSA size limits in certificate verification, and JWE/JWS recipient and signature caps) and restores `OpaqueSigner` support for unrecognized public key types lost in v4.1.5. `govulncheck ./...` now reports zero reachable vulnerabilities.
