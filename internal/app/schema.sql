@@ -351,3 +351,18 @@ ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS application_scope jsonb;
 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS tighten_only boolean NOT NULL DEFAULT false;
 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS caps jsonb;
 INSERT INTO schema_version VALUES (37) ON CONFLICT DO NOTHING;
+
+-- Version 38: access-evidence sequence and loss accounting (#273). Every
+-- access event is stamped with its replica id and a per-replica, monotonically
+-- increasing sequence number before it enters the logging queue, so a dropped
+-- event leaves a gap any reader can detect. replica_metrics heartbeats gain
+-- the per-cause drop counters and the emitted counter, which together with the
+-- persisted sequence reconcile delivered + lost = generated per replica.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS replica text NOT NULL DEFAULT '';
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS sequence bigint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS access_logs_replica_sequence ON access_logs(replica,sequence);
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS emitted_logs bigint NOT NULL DEFAULT 0;
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_queue_full bigint NOT NULL DEFAULT 0;
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_database_logs bigint NOT NULL DEFAULT 0;
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_crash_recovery bigint NOT NULL DEFAULT 0;
+INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;
