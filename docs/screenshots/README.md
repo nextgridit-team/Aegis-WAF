@@ -1,5 +1,9 @@
 # README screenshots
 
+## Dashboard redesign audit — 2026-12-22
+
+The `redesign-audit/` directory holds the stage-1 task-flow audit captures for the dashboard redesign (#248), produced by `tests/dashboard-walk.cjs` against the built bundle from the branch of the redesign document, with a stubbed management API serving synthetic fixtures (reserved `example.com`/documentation addresses only, no real traffic or credentials). The walker records full-page screenshots of every step of the six operator jobs plus dark, mobile (390 px) and empty states, the per-page API calls, console errors and the landing Tab focus order (`focus-order.json`); the run used for the document completed with 20 screenshots, 0 console errors and 0 failed steps. Regenerate with `cd tests && NODE_PATH=$PWD/node_modules BROWSER_EXECUTABLE=/path/to/chromium WALK_OUT=/tmp/aegis-dashboard-walk node dashboard-walk.cjs`. These images show the audited interface at that revision; they are audit evidence, not a claim about live proxy enforcement.
+
 ## Applications workspace — 2026-10-27
 
 `applications-overview.png`, `application-detail.png` and `application-dark.png` are unedited browser captures from the passing `tests/applications-ui.cjs` fixture, using the Applications changes in the working tree based on `74d1493`. The fixture serves the built application assets and intercepts APIs with synthetic applications, certificates, policies and request records. It verifies search/filtering, effective modes, CIDR overrides, missing data, request-to-exception drafting and saves, browser history, escaping and 320–1440px layouts. These images show the rendered UI; they do not establish live proxy enforcement or public certificate validity. No production settings or credentials appear. Run `BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:applications` to regenerate them under `/tmp/aegis-applications-ui`.
