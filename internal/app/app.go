@@ -66,7 +66,6 @@ type snapshot struct {
 	rateState         *sharedRateState
 	localGeo          *localGeoPolicy
 	managedSets       map[string]signatureSet
-	managedWAFs       map[string]*managedSignatureRuntime
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
 	certificates      map[int64]*tls.Certificate
@@ -121,6 +120,7 @@ type App struct {
 	regions                       atomic.Pointer[regionCache]
 	geoHTTP                       http.RoundTripper
 	managedSlots                  chan struct{}
+	engines                       *engineCache
 	cacheMu                       sync.Mutex
 	cacheAt                       time.Time
 	cacheVersion                  int64
@@ -170,7 +170,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.SnapshotCacheFile != "" {
 		if e := a.restoreSnapshotCache(); e != nil {
@@ -573,13 +573,30 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	var policyID, policyRevision int64
 	var policyName string
 	var managed *managedSignatureRuntime
+	var managedOptions managedSignatureOptions
+	// engineCompiling marks a request that arrived while its engine was being
+	// compiled: Observe allows it (the event records "compiling") and Block
+	// fails closed with 503 — inspection is never skipped.
+	engineCompiling := false
 	if selected != nil {
 		policy = selected.Protection
 		activeRules = selected.Rules
 		policyID = selected.ID
 		policyRevision = selected.Revision
 		policyName = selected.Name
-		managed = selected.Managed
+		if selected.ManagedKey != "" {
+			managedOptions = selected.ManagedOptions
+			runtime, e := a.acquireManagedEngine(selected.ManagedSet, selected.ManagedKey, selected.ManagedOptions)
+			if e != nil {
+				if selected.ManagedOptions.Mode == "block" {
+					rt.site.rejectRequest(w, r, http.StatusServiceUnavailable, "managed_signature_engine_error")
+					return
+				}
+				slog.Error("managed signature engine compile failed", "policy", selected.ID, "error", e)
+			}
+			managed = runtime
+			engineCompiling = runtime == nil
+		}
 	}
 	secureResponse = secureResponse || policy.forwardedProto(r) == "https"
 	exemptions := []string{}
@@ -697,30 +714,40 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 			signals = append(signals, "method_would_block")
 		}
 	}
-	if !botEndpoint && managed != nil && !network.Blocked && !network.BypassWAF && !protectionBlocked && !blocked {
-		if managed.Options.ResponseMode != "off" {
-			ctx, cancel := context.WithCancel(r.Context())
-			defer cancel()
-			state := &managedResponseState{runtime: managed, result: &managedResult, blocked: &managedBlocked, cancel: cancel, app: a, site: rt.site, clientIP: clientIP, reliable: reliableIdentity}
-			defer state.Close()
-			r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, state))
-		}
-		r = r.WithContext(withEndpointProfile(r.Context(), rt.site.TrafficProfile))
-		inspected := r
-		originalBody := r.Body
-		managedResult, managedBlocked, managedStatus = a.inspectManaged(managed, r, clientIP, reliableIdentity)
-		// The request-body wrapper owns the only reservation when response
-		// inspection is off, and a request that stops before the body is
-		// forwarded (dead upstream, redirect, rejected limit) never reads it
-		// back. Guarantee the release at handler scope like the response side
-		// does with state.Close above; the release is once-guarded, so closing
-		// after the prefix-drain fast path cannot double-release.
-		defer func() {
-			if wrapper, ok := inspected.Body.(*bufferedSignatureBody); ok {
-				inspected.Body = originalBody
-				wrapper.Close()
+	if !botEndpoint && (managed != nil || engineCompiling) && !network.Blocked && !network.BypassWAF && !protectionBlocked && !blocked {
+		if managed == nil {
+			// The engine is compiling. Inspection is never skipped: Observe
+			// allows the request and records why, Block fails closed.
+			if managedOptions.Mode == "block" {
+				rt.site.rejectRequest(w, r, http.StatusServiceUnavailable, "managed_signature_engine_compiling")
+				return
 			}
-		}()
+			managedResult = managedSignatureResult{SetID: managedOptions.SetID, Mode: managedOptions.Mode, Inspection: "compiling", RuleIDs: []int{}}
+		} else {
+			if managedOptions.ResponseMode != "off" {
+				ctx, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				state := &managedResponseState{runtime: managed, options: managedOptions, result: &managedResult, blocked: &managedBlocked, cancel: cancel, app: a, site: rt.site, clientIP: clientIP, reliable: reliableIdentity}
+				defer state.Close()
+				r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, state))
+			}
+			r = r.WithContext(withEndpointProfile(r.Context(), rt.site.TrafficProfile))
+			inspected := r
+			originalBody := r.Body
+			managedResult, managedBlocked, managedStatus = a.inspectManaged(managed, managedOptions, r, clientIP, reliableIdentity)
+			// The request-body wrapper owns the only reservation when response
+			// inspection is off, and a request that stops before the body is
+			// forwarded (dead upstream, redirect, rejected limit) never reads it
+			// back. Guarantee the release at handler scope like the response side
+			// does with state.Close above; the release is once-guarded, so closing
+			// after the prefix-drain fast path cannot double-release.
+			defer func() {
+				if wrapper, ok := inspected.Body.(*bufferedSignatureBody); ok {
+					inspected.Body = originalBody
+					wrapper.Close()
+				}
+			}()
+		}
 	}
 	a.prom.observeInspection("request", time.Since(start))
 	defer func() {

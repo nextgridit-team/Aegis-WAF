@@ -25,7 +25,7 @@ func TestAPIPolicyControlsIntegration(t *testing.T) {
 			t.Fatal(e)
 		}
 		binding := selectPolicy(replica.active.Load().policyBindings[site], netip.MustParseAddr("198.51.100.2"), true)
-		if binding == nil || binding.Protection.connectionLimits == nil || binding.Protection.connectionLimits.MaxConcurrent != 3 || binding.Protection.connectionMode != "block" || binding.Managed.Options.StreamWindowBytes != 4096 {
+		if binding == nil || binding.Protection.connectionLimits == nil || binding.Protection.connectionLimits.MaxConcurrent != 3 || binding.Protection.connectionMode != "block" || binding.ManagedOptions.StreamWindowBytes != 4096 {
 			t.Fatal("policy settings not loaded")
 		}
 		req := httptest.NewRequest("PATCH", "http://bot.test/api/items", strings.NewReader(`{"name":"chair"}`))

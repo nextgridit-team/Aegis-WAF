@@ -701,7 +701,7 @@ func (a *App) applyBundle(ctx context.Context, tx pgx.Tx, bundle *configBundle, 
 	if e = importSettings(ctx, tx, bundle, report); e != nil {
 		return nil, e
 	}
-	if e = checkPolicyAssignments(ctx, tx, a.managedEngineLimit()); e != nil {
+	if e = checkPolicyAssignments(ctx, tx); e != nil {
 		return nil, e
 	}
 	if e = validateAddressConsumers(ctx, tx); e != nil {
@@ -1266,13 +1266,8 @@ func importPolicies(ctx context.Context, tx pgx.Tx, bundle *configBundle, report
 			action = "update"
 		}
 		if action == "create" {
-			var count int
-			if e = tx.QueryRow(ctx, "SELECT count(*) FROM policies p WHERE NOT EXISTS(SELECT 1 FROM built_in_policies b WHERE b.policy_id=p.id)").Scan(&count); e != nil {
-				return e
-			}
-			if count >= 50 {
-				return apiError{409, "at most 50 custom policies are supported"}
-			}
+			// No policy-count cap on import either: scale is bounded by
+			// hardware, not by the number of policies (#236).
 			if e = tx.QueryRow(ctx, "INSERT INTO policies(spec,revision) VALUES($1,$2) RETURNING id", raw, item.Revision).Scan(&id); e != nil {
 				return e
 			}

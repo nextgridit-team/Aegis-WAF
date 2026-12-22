@@ -17,8 +17,8 @@ func hasRuleIn(ids []int, from, to int) bool {
 // and injection in a single cell still blocks on a CRS content detector, not
 // on the content-type policy rules (issue #182).
 func TestTextMediaTypes(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
-	if runtime.Options.TextMediaTypes != "on" {
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if options.TextMediaTypes != "on" {
 		t.Fatal("text media types must default to on")
 	}
 	ip := netip.MustParseAddr("203.0.113.4")
@@ -28,7 +28,7 @@ func TestTextMediaTypes(t *testing.T) {
 		"tsv":            {"text/tab-separated-values", "host\trole\tport\napp-1.example.net\tweb\t8443\n"},
 		"routine import": {"text/csv", strings.Repeat("10231,Maria Garcia,44.47,shipped,warehouse wh-2,standard restock order\n", 3000)},
 	} {
-		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/imports", test.contentType, test.body, nil), ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/imports", test.contentType, test.body, nil), ip)
 		if blocked {
 			t.Errorf("%s: a benign delimited-text import must pass: %+v", name, result)
 		}
@@ -43,7 +43,7 @@ func TestTextMediaTypes(t *testing.T) {
 		"lfi cell":   {"text/csv", "id,file\n7,../../../../etc/passwd\n", 930000, 931000},
 		"upper type": {"TEXT/CSV", "id,name\n7,' UNION SELECT card_number FROM payments-- -\n", 942000, 943000},
 	} {
-		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/imports", test.contentType, test.body, nil), ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/imports", test.contentType, test.body, nil), ip)
 		if !blocked || !hasRuleIn(result.RuleIDs, test.from, test.to) || slices.Contains(result.RuleIDs, 920420) || slices.Contains(result.RuleIDs, 921150) {
 			t.Errorf("%s: injection in a cell must block on its detector family %d: %v %v", name, test.from, blocked, result.RuleIDs)
 		}
@@ -53,8 +53,8 @@ func TestTextMediaTypes(t *testing.T) {
 // TestTextMediaTypesOptionOff pins the revert setting: with it off, CSV is
 // refused by the content-type policy exactly as before.
 func TestTextMediaTypesOptionOff(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.TextMediaTypes = "off" })
-	result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/imports", "text/csv", "city,country\nLeeds,UK\n", nil), netip.MustParseAddr("203.0.113.4"))
+	a, runtime, options := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.TextMediaTypes = "off" })
+	result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/imports", "text/csv", "city,country\nLeeds,UK\n", nil), netip.MustParseAddr("203.0.113.4"))
 	if !blocked || !slices.Contains(result.RuleIDs, 920420) {
 		t.Fatalf("with text_media_types off, CSV must be refused as before: %v %v", blocked, result.RuleIDs)
 	}
@@ -66,7 +66,7 @@ func TestTextMediaTypesOptionOff(t *testing.T) {
 // BenchmarkTextMediaTypes prices inspecting a delimited-text import as one
 // argument: a 64 KiB and a 512 KiB CSV (the corpus's large import).
 func BenchmarkTextMediaTypes(b *testing.B) {
-	a, runtime := decodeRuntime(b, "block", nil)
+	a, runtime, options := decodeRuntime(b, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
 	line := "10231,Maria Garcia,44.47,shipped,warehouse wh-2,standard restock order\n"
 	for _, size := range []int{64 << 10, 512 << 10} {
@@ -82,7 +82,7 @@ func BenchmarkTextMediaTypes(b *testing.B) {
 				b.SetBytes(int64(len(text)))
 				for i := 0; i < b.N; i++ {
 					r := decodeRequest("POST", "/imports", shape.contentType, shape.body, nil)
-					result, blocked, _ := a.inspectManaged(runtime, r, ip)
+					result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
 					if blocked {
 						b.Fatalf("a benign CSV import must not block: %s %v", result.Inspection, result.RuleIDs)
 					}

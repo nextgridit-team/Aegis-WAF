@@ -27,6 +27,7 @@ type managedResponseState struct {
 	clientIP netip.Addr
 	reliable bool
 	runtime  *managedSignatureRuntime
+	options  managedSignatureOptions
 	result   *managedSignatureResult
 	blocked  *bool
 	tx       types.Transaction
@@ -51,7 +52,7 @@ func (s *managedResponseState) Close() {
 		}
 	})
 }
-func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntime, result *managedSignatureResult) {
+func collectManagedMatches(tx types.Transaction, options managedSignatureOptions, runtime *managedSignatureRuntime, result *managedSignatureResult) {
 	ids := map[int]bool{}
 	for _, id := range result.RuleIDs {
 		ids[id] = true
@@ -84,7 +85,7 @@ func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntim
 		result.RuleIDs = result.RuleIDs[:128]
 	}
 	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
-		result.RequestBodyError = engineRuleReason(engineRule, runtime.Options.ArgumentLimit)
+		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
 	}
 }
 
@@ -149,14 +150,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 		if recover() != nil {
 			err = s.reject("error")
 		}
-		collectManagedMatches(tx, s.runtime, s.result)
+		collectManagedMatches(tx, s.options, s.runtime, s.result)
 		tx.Close()
 		s.tx = nil
 		if !buffered {
 			s.Close()
 		}
 	}()
-	options := s.runtime.Options
+	options := s.options
 	enforce := options.ResponseMode == "block"
 	for key, values := range response.Header {
 		for _, value := range values {
@@ -222,6 +223,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 		return s.reject("error")
 	}
 	if reject, _ := managedInterruption(interruption); reject && enforce {
+		return s.reject("match")
+	}
+	// The engine is DetectionOnly: CRS's outbound blocking evaluation
+	// (959100, phase 4) matches without disrupting, and the per-transaction
+	// outbound threshold set before phase 3 made its comparison carry this
+	// policy's threshold. Apply its denial here, exactly where the compiled
+	// engine's deny interrupted.
+	if enforce && matchedOutboundThreshold(tx) {
 		return s.reject("match")
 	}
 	// Replay exactly the consumed bytes, including the sentinel byte. The body

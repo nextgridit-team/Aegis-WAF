@@ -22,7 +22,7 @@ func BenchmarkCuratedManaged(b *testing.B) {
 		set  signatureSet
 	}{{"full_source", source}, {"one_detector_plus_support", lean}} {
 		b.Run(tc.name, func(b *testing.B) {
-			runtime, e := compileManagedSignatures(tc.set, managedSignatureOptions{SetID: tc.set.ID, Mode: "observe"})
+			runtime, options, e := compileManagedSignatures(tc.set, managedSignatureOptions{SetID: tc.set.ID, Mode: "observe"})
 			if e != nil {
 				b.Fatal(e)
 			}
@@ -35,7 +35,7 @@ func BenchmarkCuratedManaged(b *testing.B) {
 				request := httptest.NewRequest("GET", "http://app.test/products?q=chair", nil)
 				request.Header.Set("User-Agent", "browser")
 				request.Header.Set("Accept", "text/html")
-				result, blocked, _ := app.inspectManaged(runtime, request, ip)
+				result, blocked, _ := app.inspectManaged(runtime, options, request, ip)
 				if blocked || len(result.RuleIDs) > 0 {
 					b.Fatal("ordinary control request unexpectedly matched")
 				}

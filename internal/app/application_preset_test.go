@@ -18,7 +18,7 @@ func TestApplicationPresetWordPressEditor(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20, ApplicationPresets: []string{"wordpress"}})
+	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20, ApplicationPresets: []string{"wordpress"}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -42,7 +42,7 @@ func TestApplicationPresetWordPressEditor(t *testing.T) {
 			r.Header.Set("Content-Type", contentType)
 		}
 		r.Header.Set("User-Agent", "Regression client")
-		_, got, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+		_, got, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 		if got != blocked {
 			t.Fatalf("%s: blocked=%v want %v", name, got, blocked)
 		}
@@ -65,7 +65,7 @@ func TestApplicationPresetWordPressEditor(t *testing.T) {
 		jsonBody(map[string]any{"title": blockContent}), true)
 	// Without the preset the block-editor save is still blocked (the issue
 	// repro on main).
-	bare, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20})
+	bare, bareOptions, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -75,7 +75,7 @@ func TestApplicationPresetWordPressEditor(t *testing.T) {
 	r := httptest.NewRequest("POST", "http://regression.test/wp-json/wp/v2/posts/1", strings.NewReader(jsonBody(map[string]any{"title": "Hello", "content": blockContent, "status": "publish"})))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("User-Agent", "Regression client")
-	if _, blocked, _ := a.inspectManaged(bare, r, netip.MustParseAddr("198.51.100.1"), true); !blocked {
+	if _, blocked, _ := a.inspectManaged(bare, bareOptions, r, netip.MustParseAddr("198.51.100.1"), true); !blocked {
 		t.Fatal("block-editor save must stay blocked without the preset")
 	}
 	r.Body.Close()

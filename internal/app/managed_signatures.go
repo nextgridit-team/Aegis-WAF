@@ -66,18 +66,20 @@ type signatureSet struct {
 	Files     signatureFS        `json:"files,omitempty"`
 }
 type managedSignatureRuntime struct {
-	Options   managedSignatureOptions
+	// Key is the shared-engine cache key this engine is indexed under (see
+	// managedEngineKey); the engine is shared by every policy whose options
+	// carry the same key. Per-policy fields never live here: the request and
+	// response paths read them from the binding's ManagedOptions.
+	Key       string
 	Set       signatureSet
 	WAF       coraza.WAF
 	StreamWAF coraza.WAF
 	DecodeWAF coraza.WAF
-	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
-	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
-	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166) or
-	// the rich-text field rules' weight (RichTextFields, issue #192).
-	AegisThreshold bool
-	ProseConfirm   bool
-	GraphQLConfirm bool
+	// HasBlockingRule reports whether the set carries CRS's inbound anomaly
+	// evaluation (949110). The prose, GraphQL and rich-text confirmations
+	// only change the blocking decision when it does; per-request switches
+	// live in the binding's options.
+	HasBlockingRule bool
 	// LiteralWAF inspects GraphQL string literals: the decode engine's
 	// detectors, compiled even when decode inspection itself is off.
 	LiteralWAF coraza.WAF
@@ -429,22 +431,28 @@ func readSignatureSet(ctx context.Context, tx pgx.Tx, id string) (signatureSet, 
 	}
 	return set, nil
 }
-func compileManagedSignatures(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, error) {
+
+// compileManagedSignatures builds the shared engine family for one engine
+// key. The returned options are the validated, normalized set the caller
+// must carry on the binding: the runtime itself is shared across policies,
+// so every per-transaction tuning read (mode, thresholds, exclusions,
+// methods, content types) comes from those options, not the engine.
+func compileManagedSignatures(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, managedSignatureOptions, error) {
 	options, e := normalizeManagedSignatures(options)
 	if e != nil {
-		return nil, e
+		return nil, options, e
 	}
 	options = effectiveManagedOptions(options, options.Mode)
 	known := signatureIDs(set.Files)
 	for _, id := range options.Exclusions {
 		if !known[id] {
-			return nil, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+			return nil, options, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
 		}
 	}
 	for _, exception := range options.ScopedExclusions {
 		for _, id := range exception.RuleIDs {
 			if !known[id] {
-				return nil, invalid("scoped exception rule is not in this set")
+				return nil, options, invalid("scoped exception rule is not in this set")
 			}
 		}
 	}
@@ -452,17 +460,18 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	// here, after operator entries were checked, so preset rules missing
 	// from a curated set are skipped instead of failing the policy.
 	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
-	engineMode := "DetectionOnly"
-	if options.Mode == "block" {
-		engineMode = "On"
-	}
+	// The engine is always DetectionOnly: mode, thresholds, exclusions,
+	// methods and content types are applied per transaction (issue #236), so
+	// a block-mode engine is byte-identical to the observe-mode engine every
+	// other policy with these compile-relevant fields shares. Denials are
+	// taken by the request and response paths from the matched rules.
+	// Connector bounds are authoritative. One extra engine byte avoids treating
+	// an exactly-at-limit body as oversize (Coraza rejects on >=).
 	responseAccess := "Off"
 	if options.ResponseMode != "off" {
 		responseAccess = "On"
 	}
-	// Connector bounds are authoritative. One extra engine byte avoids treating
-	// an exactly-at-limit body as oversize (Coraza rejects on >=).
-	settings := fmt.Sprintf(`SecRuleEngine %s
+	settings := fmt.Sprintf(`SecRuleEngine DetectionOnly
 SecAuditEngine Off
 SecDebugLogLevel 0
 SecResponseBodyAccess %s
@@ -476,31 +485,23 @@ SecRequestBodyNoFilesLimit %d
 SecRequestBodyInMemoryLimit %d
 SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
-SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
-`, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
-	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
+SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d"
+`, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia)
+	// The anomaly thresholds are NOT set here: REQUEST-901-INITIALIZATION
+	// defaults them only when unset, so applyManagedTuning's per-transaction
+	// values win and engines are shared across thresholds.
+	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n")
 	decodeConfiguration := configuration
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
-	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on" || len(options.RichTextFields) > 0) && known[proseBlockingRule]
-	if aegisThreshold {
-		// CRS still computes and logs the anomaly score; the threshold is
-		// applied in inspectManaged (prose_confirmation.go).
-		configuration = configuration.WithDirectives(fmt.Sprintf(`SecRuleUpdateActionById %d "pass"`, proseBlockingRule))
-	}
-	if options.ResponseMode == "observe" {
-		configuration = configuration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
-	}
+	// Buffered response inspection runs on the request engine's own
+	// transaction, so the response rules join that engine whenever response
+	// inspection is on (stream windows compile their own engine below).
+	// ResponseMode observe/block share it: the engine stays DetectionOnly
+	// and the buffered path applies the denial itself.
 	if options.ResponseMode != "off" {
 		configuration = configuration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
-	}
-	if len(options.Exclusions) > 0 {
-		ids := []string{}
-		for _, id := range options.Exclusions {
-			ids = append(ids, strconv.Itoa(id))
-		}
-		configuration = configuration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
 	}
 	reportable := map[int]bool{}
 	configuration = experimental.WAFConfigWithRuleObserver(configuration, func(rule types.RuleMetadata) {
@@ -513,23 +514,17 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	})
 	waf, e := coraza.NewWAF(configuration)
 	if e != nil {
-		return nil, invalid("managed signature configuration could not compile")
+		return nil, options, invalid("managed signature configuration could not compile")
 	}
-	// The decode engine also inspects GraphQL string literals.
+	// The decode engine also inspects GraphQL string literals. Rule
+	// exclusions are per-transaction removals now, so neither engine compiles
+	// an exclusion slice.
 	var decodeWAF, literalWAF coraza.WAF
-	graphqlConfirm := options.GraphQLConfirmation == "on" && aegisThreshold
+	graphqlConfirm := options.GraphQLConfirmation == "on" && known[proseBlockingRule]
 	if options.DecodeInspection == "on" || graphqlConfirm {
-		removed := ""
-		if len(options.Exclusions) > 0 {
-			ids := []string{}
-			for _, id := range options.Exclusions {
-				ids = append(ids, strconv.Itoa(id))
-			}
-			removed = "SecRuleRemoveById " + strings.Join(ids, " ")
-		}
-		literalWAF, e = compileDecodeWAF(decodeConfiguration, removed)
+		literalWAF, e = compileDecodeWAF(decodeConfiguration, "")
 		if e != nil {
-			return nil, invalid("decode inspection configuration could not compile")
+			return nil, options, invalid("decode inspection configuration could not compile")
 		}
 		if options.DecodeInspection == "on" {
 			decodeWAF = literalWAF
@@ -537,32 +532,16 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	}
 	var streamWAF coraza.WAF
 	if options.ResponseMode != "off" {
-		if options.ResponseMode == "observe" {
-			streamConfiguration = streamConfiguration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
-		}
 		streamConfiguration = streamConfiguration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
-		if len(options.Exclusions) > 0 {
-			ids := []string{}
-			for _, id := range options.Exclusions {
-				ids = append(ids, strconv.Itoa(id))
-			}
-			streamConfiguration = streamConfiguration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
-		}
 		streamWAF, e = coraza.NewWAF(streamConfiguration)
 		if e != nil {
-			return nil, invalid("streaming signature configuration could not compile")
+			return nil, options, invalid("streaming signature configuration could not compile")
 		}
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
-}
-func managedRuntimeKey(o managedSignatureOptions) string {
-	raw, _ := json.Marshal(o)
-	return string(raw)
+	return &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, HasBlockingRule: known[proseBlockingRule], LiteralWAF: literalWAF, Reportable: reportable}, options, nil
 }
 func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.managedSets = map[string]signatureSet{}
-	next.managedWAFs = map[string]*managedSignatureRuntime{}
-	old := a.active.Load()
 	for site, bindings := range next.policyBindings {
 		for n := range bindings {
 			binding := &bindings[n]
@@ -579,27 +558,49 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 				}
 				next.managedSets[set.ID] = set
 			}
-			key := managedRuntimeKey(options)
-			runtime := next.managedWAFs[key]
-			if runtime == nil && old != nil {
-				runtime = old.managedWAFs[key]
+			// Validate the options against this set exactly as the compile
+			// would: an unknown exclusion or scoped-exception rule ID fails
+			// the refresh here, the same failure point the compile-time check
+			// used to own. The engine itself compiles on first use and is
+			// shared by every policy with the same managedEngineKey, so a
+			// snapshot never compiles and never counts engines.
+			validated, e := validateManagedOptions(set, options)
+			if e != nil {
+				return e
 			}
-			if runtime == nil {
-				if len(next.managedWAFs) >= a.managedEngineLimit() {
-					return fmt.Errorf("at most %d active managed signature configurations per replica", a.managedEngineLimit())
-				}
-				var e error
-				runtime, e = compileManagedSignatures(set, options)
-				if e != nil {
-					return e
-				}
-			}
-			next.managedWAFs[key] = runtime
-			binding.Managed = runtime
+			binding.ManagedOptions = validated
+			binding.ManagedKey = managedEngineKey(validated)
+			binding.ManagedSet = &set
 		}
 		next.policyBindings[site] = bindings
 	}
 	return nil
+}
+
+// validateManagedOptions runs the compile's option validation without
+// building an engine: normalization, set membership for every exclusion and
+// scoped-exception rule ID, and application-preset expansion.
+func validateManagedOptions(set signatureSet, options managedSignatureOptions) (managedSignatureOptions, error) {
+	options, e := normalizeManagedSignatures(options)
+	if e != nil {
+		return options, e
+	}
+	options = effectiveManagedOptions(options, options.Mode)
+	known := signatureIDs(set.Files)
+	for _, id := range options.Exclusions {
+		if !known[id] {
+			return options, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+		}
+	}
+	for _, exception := range options.ScopedExclusions {
+		for _, id := range exception.RuleIDs {
+			if !known[id] {
+				return options, invalid("scoped exception rule is not in this set")
+			}
+		}
+	}
+	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
+	return options, nil
 }
 func signatureAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/application-presets", a.wrap(true, a.listApplicationPresets))

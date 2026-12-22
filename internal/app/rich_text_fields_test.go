@@ -20,25 +20,25 @@ const (
 	richTextHTMLBody     = "slug=about-us&content=%3Csection+style%3D%22max-width%3A48rem%22%3E%3Ch2%3EAbout%3C%2Fh2%3E%3Cp%3EWe+build+tooling+for+small+teams.%3C%2Fp%3E%3C%2Fsection%3E"
 )
 
-func richTextRuntime(t testing.TB, mode string, fields ...richTextField) (*App, *managedSignatureRuntime) {
+func richTextRuntime(t testing.TB, mode string, fields ...richTextField) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
-	a, runtime := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.RichTextFields = fields })
-	return a, runtime
+	a, runtime, options := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.RichTextFields = fields })
+	return a, runtime, options
 }
 
 func TestRichTextFieldsLetBenignEditorSavesThrough(t *testing.T) {
 	// Baseline: without declarations the corpus saves block at the default
 	// threshold — the red-first precondition the feature exists for.
-	plain, plainRuntime := proseRuntime(t, "block", nil)
+	plain, plainRuntime, plainOptions := proseRuntime(t, "block", nil)
 	for name, r := range map[string]*http.Request{
 		"markdown": proseRequest("POST", "/kb/articles/draft", richTextMarkdownBody),
 		"html":     proseRequest("POST", "/pages/44/save", richTextHTMLBody),
 	} {
-		if result, blocked, status := plain.inspectManaged(plainRuntime, r, netip.MustParseAddr("203.0.113.4")); !blocked || status != http.StatusForbidden {
+		if result, blocked, status := plain.inspectManaged(plainRuntime, plainOptions, r, netip.MustParseAddr("203.0.113.4")); !blocked || status != http.StatusForbidden {
 			t.Fatalf("%s: precondition failed — the save must block without declarations (blocked=%v %d %+v)", name, blocked, status, result)
 		}
 	}
-	a, runtime := richTextRuntime(t, "block",
+	a, runtime, options := richTextRuntime(t, "block",
 		richTextField{PathPrefix: "/kb/articles", ArgumentNames: []string{"body"}},
 		richTextField{PathPrefix: "/pages/", ArgumentNames: []string{"content"}},
 	)
@@ -47,7 +47,7 @@ func TestRichTextFieldsLetBenignEditorSavesThrough(t *testing.T) {
 		"html":     proseRequest("POST", "/pages/44/save", richTextHTMLBody),
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, blocked, status := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+			result, blocked, status := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 			if blocked {
 				t.Fatalf("benign editor save blocked: %d %+v", status, result)
 			}
@@ -68,17 +68,17 @@ func TestRichTextFieldsLetBenignEditorSavesThrough(t *testing.T) {
 		})
 	}
 	// Observe mode reports the waiver without blocking.
-	observe, observeRuntime := richTextRuntime(t, "observe",
+	observe, observeRuntime, observeOptions := richTextRuntime(t, "observe",
 		richTextField{PathPrefix: "/pages/", ArgumentNames: []string{"content"}},
 	)
-	result, blocked, _ := observe.inspectManaged(observeRuntime, proseRequest("POST", "/pages/44/save", richTextHTMLBody), netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := observe.inspectManaged(observeRuntime, observeOptions, proseRequest("POST", "/pages/44/save", richTextHTMLBody), netip.MustParseAddr("203.0.113.4"))
 	if blocked || len(result.RichTextWaived) == 0 {
 		t.Fatalf("observe mode must report the waiver without blocking: blocked=%v %+v", blocked, result)
 	}
 }
 
 func TestRichTextFieldsKeepAttacksBlocked(t *testing.T) {
-	a, runtime := richTextRuntime(t, "block",
+	a, runtime, options := richTextRuntime(t, "block",
 		richTextField{PathPrefix: "/pages/", ArgumentNames: []string{"content"}},
 	)
 	// Every payload sits in the DECLARED argument of a declared path.
@@ -90,7 +90,7 @@ func TestRichTextFieldsKeepAttacksBlocked(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			body := "slug=about-us&content=" + url.QueryEscape(payload)
-			result, blocked, status := a.inspectManaged(runtime, proseRequest("POST", "/pages/44/save", body), netip.MustParseAddr("203.0.113.4"))
+			result, blocked, status := a.inspectManaged(runtime, options, proseRequest("POST", "/pages/44/save", body), netip.MustParseAddr("203.0.113.4"))
 			if !blocked || status != http.StatusForbidden {
 				t.Errorf("attack in a declared field passed: %d %+v", status, result)
 			}
@@ -107,11 +107,11 @@ func TestRichTextFieldsKeepAttacksBlocked(t *testing.T) {
 	// An attack in an UNDECLARED argument of the same request keeps its
 	// full weight: the waiver is per declared argument name.
 	body := "slug=" + url.QueryEscape("<script>alert(document.cookie)</script>") + "&content=About+us"
-	if result, blocked, _ := a.inspectManaged(runtime, proseRequest("POST", "/pages/44/save", body), netip.MustParseAddr("203.0.113.4")); !blocked {
+	if result, blocked, _ := a.inspectManaged(runtime, options, proseRequest("POST", "/pages/44/save", body), netip.MustParseAddr("203.0.113.4")); !blocked {
 		t.Fatalf("attack in an undeclared argument passed: %+v", result)
 	}
 	// The same argument name on an undeclared path keeps its weight too.
-	if result, blocked, _ := a.inspectManaged(runtime, proseRequest("POST", "/comments", "slug=about-us&content="+url.QueryEscape("<script>alert(document.cookie)</script>")), netip.MustParseAddr("203.0.113.4")); !blocked {
+	if result, blocked, _ := a.inspectManaged(runtime, options, proseRequest("POST", "/comments", "slug=about-us&content="+url.QueryEscape("<script>alert(document.cookie)</script>")), netip.MustParseAddr("203.0.113.4")); !blocked {
 		t.Fatalf("attack on an undeclared path passed: %+v", result)
 	}
 }
@@ -119,10 +119,10 @@ func TestRichTextFieldsKeepAttacksBlocked(t *testing.T) {
 func TestRichTextFieldsScopeAndValidation(t *testing.T) {
 	// Path scoping: a declaration for /kb/articles does not waive a save to
 	// /pages/44/save even when the argument name matches.
-	scoped, scopedRuntime := richTextRuntime(t, "block",
+	scoped, scopedRuntime, scopedOptions := richTextRuntime(t, "block",
 		richTextField{PathPrefix: "/kb/articles", ArgumentNames: []string{"content"}},
 	)
-	if result, blocked, _ := scoped.inspectManaged(scopedRuntime, proseRequest("POST", "/pages/44/save", richTextHTMLBody), netip.MustParseAddr("203.0.113.4")); !blocked {
+	if result, blocked, _ := scoped.inspectManaged(scopedRuntime, scopedOptions, proseRequest("POST", "/pages/44/save", richTextHTMLBody), netip.MustParseAddr("203.0.113.4")); !blocked {
 		t.Fatalf("declaration leaked across paths: %+v", result)
 	}
 	// Path matching uses the normalized spelling (#63): dot segments and

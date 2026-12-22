@@ -44,7 +44,7 @@ func TestCuratedSignatureSelection(t *testing.T) {
 	}
 	a := &App{managedSlots: make(chan struct{}, 64)}
 	for _, mode := range []string{"observe", "block"} {
-		runtime, e := compileManagedSignatures(curated, managedSignatureOptions{SetID: curated.ID, Mode: mode})
+		runtime, options, e := compileManagedSignatures(curated, managedSignatureOptions{SetID: curated.ID, Mode: mode})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -56,7 +56,7 @@ func TestCuratedSignatureSelection(t *testing.T) {
 			r := httptest.NewRequest("GET", "http://app.test/search?q="+url.QueryEscape(tc.query), nil)
 			r.Header.Set("User-Agent", "browser")
 			r.Header.Set("Accept", "text/html")
-			result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+			result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 			if blocked != (tc.attack && mode == "block") {
 				t.Fatalf("curated %s blocked=%v attack=%v result=%+v", mode, blocked, tc.attack, result)
 			}
@@ -157,7 +157,7 @@ func TestCuratedSignatureIntegration(t *testing.T) {
 			t.Fatal(e)
 		}
 		binding := replica.active.Load().policyBindings[site][0]
-		if binding.Managed.Options.Mode != "observe" {
+		if binding.ManagedOptions.Mode != "observe" {
 			t.Fatal("policy observe did not cap curated enforcement")
 		}
 	}
@@ -177,7 +177,7 @@ func TestCuratedSignatureIntegration(t *testing.T) {
 		if e := replica.refresh(ctx); e != nil {
 			t.Fatal(e)
 		}
-		if replica.active.Load().policyBindings[site][0].Managed.Set.ID != curated.ID {
+		if replica.active.Load().policyBindings[site][0].ManagedSet.ID != curated.ID {
 			t.Fatal("policy did not stay pinned")
 		}
 	}
@@ -189,9 +189,8 @@ func TestCuratedSignatureIntegration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	cachedRuntime := restored.policyBindings[site][0].Managed
-	defer closeManagedRuntime(cachedRuntime)
-	if cachedRuntime.Set.Curation == nil || cachedRuntime.Set.ID != curated.ID || cachedRuntime.Set.Curation.SourceDigest != source.Digest {
+	cachedSet := restored.policyBindings[site][0].ManagedSet
+	if cachedSet == nil || cachedSet.Curation == nil || cachedSet.ID != curated.ID || cachedSet.Curation.SourceDigest != source.Digest {
 		t.Fatal("sealed recovery cache lost curated provenance")
 	}
 	if !requiresRuleSimulation("PUT /api/policies/{id}") || agentScopeFor("POST /api/signature-sets") != "enforce" {
@@ -216,16 +215,16 @@ func TestCuratedResponseSelection(t *testing.T) {
 				t.Fatal(e)
 			}
 			options := managedSignatureOptions{SetID: set.ID, Mode: "block", ResponseMode: "block"}
-			runtime, e := compileManagedSignatures(set, options)
+			runtime, options, e := compileManagedSignatures(set, options)
 			if e != nil {
 				t.Fatal(e)
 			}
 			defer closeManagedRuntime(runtime)
 			a := managedPublicFixture(t, upstream.URL, options)
 			binding := &a.active.Load().policyBindings[1][0]
-			closeManagedRuntime(binding.Managed)
-			binding.Managed = runtime
-			binding.ManagedOptions = runtime.Options
+			binding.ManagedOptions = options
+			binding.ManagedKey = runtime.Key
+			binding.ManagedSet = &set
 			r := httptest.NewRequest("GET", "http://managed.test/", nil)
 			r.Header.Set("User-Agent", "browser")
 			r.Header.Set("Accept", "text/html")

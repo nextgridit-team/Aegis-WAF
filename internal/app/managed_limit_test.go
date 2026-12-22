@@ -5,142 +5,159 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"strings"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 )
 
-// managedLimitConfig loads a Config through LoadConfig exactly like the
-// container entrypoint, with the supplied MANAGED_ENGINE_LIMIT and the test
+// managedMemoryConfig loads a Config through LoadConfig exactly like the
+// container entrypoint, with the supplied MANAGED_ENGINE_MEMORY and the test
 // database as backing store.
-func managedLimitConfig(t *testing.T, dsn, secret, limit string) (Config, error) {
+func managedMemoryConfig(t *testing.T, dsn, secret, memory string) (Config, error) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", dsn)
 	t.Setenv("BOOTSTRAP_SECRET", secret)
 	t.Setenv("ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)))
-	if limit != "" {
-		t.Setenv("MANAGED_ENGINE_LIMIT", limit)
+	if memory != "" {
+		t.Setenv("MANAGED_ENGINE_MEMORY", memory)
 	} else {
-		t.Setenv("MANAGED_ENGINE_LIMIT", "")
+		t.Setenv("MANAGED_ENGINE_MEMORY", "")
 	}
 	return LoadConfig()
 }
 
-func TestManagedEngineLimitConfigParsing(t *testing.T) {
+func TestManagedEngineMemoryConfigParsing(t *testing.T) {
 	cases := []struct {
-		name  string
-		limit string
-		want  int
+		name   string
+		memory string
+		want   int64
 	}{
-		{"unset defaults to eight", "", managedConfigurationLimit},
-		{"minimum", "1", 1},
-		{"raised", "16", 16},
-		{"maximum", "64", 64},
+		{"unset defaults to four gibibytes", "", defaultManagedEngineMemory},
+		{"minimum", strconv.FormatInt(minManagedEngineMemory, 10), minManagedEngineMemory},
+		{"raised", "8589934592", 8589934592},
+		{"maximum", strconv.FormatInt(maxManagedEngineMemory, 10), maxManagedEngineMemory},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, e := managedLimitConfig(t, "postgres://configured", "bootstrap-secret-of-at-least-32-chars", tc.limit)
+			cfg, e := managedMemoryConfig(t, "postgres://configured", "bootstrap-secret-of-at-least-32-chars", tc.memory)
 			if e != nil {
 				t.Fatal(e)
 			}
-			if cfg.ManagedEngineLimit != tc.want {
-				t.Fatalf("MANAGED_ENGINE_LIMIT=%q gave %d, want %d", tc.limit, cfg.ManagedEngineLimit, tc.want)
+			if cfg.ManagedEngineMemory != tc.want {
+				t.Fatalf("MANAGED_ENGINE_MEMORY=%q gave %d, want %d", tc.memory, cfg.ManagedEngineMemory, tc.want)
 			}
 		})
 	}
-	for _, raw := range []string{"0", "65", "-1", "eight", "2.5"} {
+	for _, raw := range []string{"0", strconv.FormatInt(minManagedEngineMemory-1, 10), strconv.FormatInt(maxManagedEngineMemory+1, 10), "-1", "2.5", "eight"} {
 		t.Run("rejects "+raw, func(t *testing.T) {
-			if _, e := managedLimitConfig(t, "postgres://configured", "bootstrap-secret-of-at-least-32-chars", raw); e == nil {
-				t.Fatalf("MANAGED_ENGINE_LIMIT=%q accepted", raw)
+			if _, e := managedMemoryConfig(t, "postgres://configured", "bootstrap-secret-of-at-least-32-chars", raw); e == nil {
+				t.Fatalf("MANAGED_ENGINE_MEMORY=%q accepted", raw)
 			}
 		})
 	}
 }
 
-// The env-configured budget drives every surface: the save-time 409 fires at
-// the third distinct configuration, the capacity surface reports it, and both
-// the load-time compile guard and the snapshot-cache restore guard enforce it.
-// On main the env var is ignored, so the third save succeeds and this fails.
-func TestManagedEngineLimitEnforced(t *testing.T) {
-	cfg, e := managedLimitConfig(t, testDB(t).DatabaseURL, strings.Repeat("b", 40), "2")
-	if e != nil {
-		t.Fatal(e)
-	}
-	cfg.Refresh = 25 * time.Millisecond
-	api, setID, site, a := capacityFixtureWithConfig(t, cfg)
-	api.call("POST", "/api/policies", capacityPolicy("Posture one", setID, site, 21, true), 200)
-	api.call("POST", "/api/policies", capacityPolicy("Posture two", setID, site, 22, false), 200)
-	// The third distinct configuration exceeds the configured budget.
-	body := api.call("POST", "/api/policies", capacityPolicy("Posture three", setID, site, 23, false), 409)
-	if !strings.Contains(string(body), "at most 2") {
-		t.Fatalf("save-time capacity message does not name the configured limit: %s", body)
-	}
-	// The capacity surface reports the configured budget.
-	data := api.call("GET", "/api/policy-capacity", nil, 200)
-	var report capacityReport
-	json.Unmarshal(data, &report)
-	if report.Limit != 2 || report.Distinct != 2 || report.Remaining != 0 {
-		t.Fatalf("capacity surface = %+v, want limit 2 distinct 2 remaining 0", report)
-	}
-	// The load-time compile guard enforces the same configured budget.
-	protection, e := compileProtection(defaultProtection())
-	if e != nil {
-		t.Fatal(e)
-	}
-	next := &snapshot{policyBindings: map[int64][]compiledPolicyBinding{}}
-	for n := 0; n <= 2; n++ {
-		options, e := normalizeManagedSignatures(managedSignatureOptions{SetID: setID, Mode: "observe", Threshold: 30 + n})
-		if e != nil {
-			t.Fatal(e)
-		}
-		next.policyBindings[site] = append(next.policyBindings[site], compiledPolicyBinding{ManagedOptions: effectiveManagedOptions(options, "observe"), Priority: 10000 + n, Protection: protection})
-	}
-	tx, e := a.db.Begin(context.Background())
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer tx.Rollback(context.Background())
-	if e = a.loadManagedSignatures(context.Background(), tx, next); e == nil {
-		t.Fatal("third distinct configuration compiled at load time under limit 2")
-	} else if !strings.Contains(e.Error(), "at most 2") {
-		t.Fatalf("load-time capacity message does not name the configured limit: %s", e)
-	}
-	// The snapshot-cache restore guard uses the live limit: a sealed snapshot
-	// carrying more engines than the current budget fails closed to
-	// full-database startup.
-	restore, e := managedLimitRestoreFixture(a, setID, site, protection, 3)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e = a.decodeSnapshot(restore, time.Now()); e == nil {
-		t.Fatal("oversized cached signature configuration restored under limit 2")
-	} else if !strings.Contains(e.Error(), "at most 2") {
-		t.Fatalf("restore capacity message does not name the configured limit: %s", e)
-	}
-}
-
-// managedLimitRestoreFixture seals a cached snapshot with count distinct
-// managed configurations bound to one site under the replica's own key and
-// AAD, mirroring the format the restore path reads.
-func managedLimitRestoreFixture(a *App, setID string, site int64, protection *protectionPolicy, count int) ([]byte, error) {
+// The engine-count budget is gone (issue #236): distinct configurations save
+// freely, engines compile on demand inside a memory budget, and the LRU
+// evicts and recompiles under pressure while inspection keeps working. This
+// drives the whole lifecycle through the live data plane — save, refresh,
+// proxied request, capacity surface.
+func TestManagedEngineScalingEndToEnd(t *testing.T) {
+	cfg := testDB(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
-		return nil, e
+		t.Fatal(e)
 	}
-	cache := cachedSnapshot{Format: snapshotCacheFormat, At: time.Now(), Version: 2, ManagedSets: map[string]signatureSet{set.ID: set}, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}}
-	for n := 0; n < count; n++ {
-		priority := 10001 + n
-		cidrs := []string{fmt.Sprintf("198.51.100.%d/32", n+1)}
-		if n == 0 {
-			priority = 10000
-			cidrs = []string{}
+	// A budget that fits exactly one bundled engine: the second compile
+	// evicts the first, and re-requesting the first recompiles it.
+	unit := engineEstimate(&set)
+	if unit <= engineBaseBytes {
+		t.Fatalf("bundled engine estimate %d too small to exercise eviction", unit)
+	}
+	budget := unit + engineBaseBytes
+	if budget < minManagedEngineMemory {
+		budget = minManagedEngineMemory
+	}
+	if unit*2 <= budget {
+		t.Fatalf("budget %d must not fit two engines (unit %d)", budget, unit)
+	}
+	cfg.ManagedEngineMemory = budget
+	cfg.Refresh = 25 * time.Millisecond
+	api, setID, site, a := capacityFixtureWithConfig(t, cfg)
+	// Two policies whose managed options differ only in compile-relevant
+	// fields (paranoia), so they mint two distinct engine keys: scoped
+	// posture one and the site default posture two.
+	one := capacityPolicy("Posture one", setID, site, 21, false)
+	one.Spec.Mode = "block"
+	one.Spec.ManagedSignatures.Paranoia = 1
+	one.Spec.ManagedSignatures.Mode = "block"
+	one.Spec.ManagedSignatures.Threshold = 5
+	two := capacityPolicy("Posture two", setID, site, 22, true)
+	two.Spec.Mode = "block"
+	two.Spec.ManagedSignatures.Paranoia = 2
+	two.Spec.ManagedSignatures.Mode = "block"
+	two.Spec.ManagedSignatures.Threshold = 5
+	// The default posture must exist before a scoped policy can save.
+	api.call("POST", "/api/policies", two, 200)
+	api.call("POST", "/api/policies", one, 200)
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	probe := func(remote string) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "http://capacity.test"+sqliPath(""), nil)
+		r.RemoteAddr = remote + ":1234"
+		r.Header.Set("User-Agent", "browser")
+		r.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		a.Public(w, r)
+		event := <-a.access
+		if w.Code != 403 || len(event.managed.RuleIDs) == 0 {
+			t.Fatalf("inspection must survive eviction churn: status %d event %+v", w.Code, event.managed)
 		}
-		cache.Bindings[site] = append(cache.Bindings[site], cachedBinding{ManagedOptions: managedSignatureOptions{SetID: setID, Mode: "observe", Threshold: 40 + n}, ID: int64(n + 1), Revision: 1, Name: fmt.Sprintf("cached-%d", n), Priority: priority, CIDRs: cidrs, Protection: protection.ProtectionSettings})
 	}
-	raw, e := json.Marshal(cache)
-	if e != nil {
-		return nil, e
+	// First request compiles posture one's engine on demand.
+	probe("198.51.100.21")
+	stats := a.engines.stats()
+	if stats.Engines != 1 || stats.Compiles != 1 {
+		t.Fatalf("after first request: %+v, want 1 engine 1 compile", stats)
 	}
-	return seal(a.cfg.Key, a.cacheAAD(), raw)
+	// A request for the default posture compiles the second engine, which
+	// evicts the first under the budget.
+	probe("203.0.113.7")
+	stats = a.engines.stats()
+	if stats.Engines != 1 || stats.Evictions != 1 {
+		t.Fatalf("after second request: %+v, want 1 engine 1 eviction", stats)
+	}
+	// Re-requesting posture one recompiles its evicted engine.
+	probe("198.51.100.21")
+	stats = a.engines.stats()
+	if stats.Engines != 1 || stats.Evictions != 2 || stats.Recompiles != 1 {
+		t.Fatalf("after third request: %+v, want 1 engine 2 evictions 1 recompile", stats)
+	}
+	// The capacity surface reports the memory budget, the distinct engine
+	// keys and the live pool counters as guidance.
+	data := api.call("GET", "/api/policy-capacity", nil, 200)
+	var report struct {
+		MemoryBudget int64 `json:"memory_budget"`
+		Estimated    int64 `json:"estimated_bytes"`
+		Distinct     int   `json:"distinct"`
+		Engines      int64 `json:"engines"`
+		Evictions    int64 `json:"evictions"`
+		Recompiles   int64 `json:"recompiles"`
+	}
+	json.Unmarshal(data, &report)
+	if report.MemoryBudget != budget || report.Distinct != 2 || report.Engines != 1 || report.Evictions != 2 || report.Recompiles != 1 || report.Estimated != unit*2 {
+		t.Fatalf("capacity report = %+v, want budget %d distinct 2 engines 1 evictions 2 recompiles 1 estimated %d", report, budget, unit*2)
+	}
+	// The scoped posture still routes by source address: a request from the
+	// default scope selects posture two's engine — which the third probe's
+	// recompile evicted — so it recompiles that engine rather than silently
+	// reusing the resident posture-one engine.
+	before := a.engines.stats()
+	probe("203.0.113.8")
+	if after := a.engines.stats(); after.Compiles != before.Compiles+1 || after.Recompiles != before.Recompiles+1 {
+		t.Fatalf("default posture must recompile its own evicted engine, not reuse the scoped one: %+v -> %+v", before, after)
+	}
 }

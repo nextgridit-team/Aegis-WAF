@@ -57,7 +57,7 @@ func TestUnwrapEncoded(t *testing.T) {
 	}
 }
 
-func decodeRuntime(t testing.TB, mode string, mutate func(*managedSignatureOptions)) (*App, *managedSignatureRuntime) {
+func decodeRuntime(t testing.TB, mode string, mutate func(*managedSignatureOptions)) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -67,11 +67,11 @@ func decodeRuntime(t testing.TB, mode string, mutate func(*managedSignatureOptio
 	if mutate != nil {
 		mutate(&options)
 	}
-	runtime, e := compileManagedSignatures(set, options)
+	runtime, validated, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
 	}
-	return &App{managedSlots: make(chan struct{}, 64)}, runtime
+	return &App{managedSlots: make(chan struct{}, 64)}, runtime, validated
 }
 
 func decodeRequest(method, target, contentType, body string, headers map[string]string) *http.Request {
@@ -88,8 +88,8 @@ func decodeRequest(method, target, contentType, body string, headers map[string]
 }
 
 func TestDecodeInspectionBlocksEncodedAttacks(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
-	if runtime.Options.DecodeInspection != "on" || runtime.DecodeWAF == nil {
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if options.DecodeInspection != "on" || runtime.DecodeWAF == nil {
 		t.Fatal("decode inspection must default to on")
 	}
 	xss := b64(`<img src=x onerror=alert(document.domain)>`)
@@ -110,7 +110,7 @@ func TestDecodeInspectionBlocksEncodedAttacks(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r := decodeRequest(test.method, test.target, test.contentType, test.body, test.headers)
-			result, blocked, status := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+			result, blocked, status := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 			if !blocked || status != http.StatusForbidden {
 				t.Fatalf("encoded attack passed: blocked=%v status=%d result=%+v", blocked, status, result)
 			}
@@ -128,7 +128,7 @@ func TestDecodeInspectionBlocksEncodedAttacks(t *testing.T) {
 }
 
 func TestDecodeInspectionPassesBenignEncodedValues(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	for _, test := range []struct {
 		name, method, target, contentType, body string
 		headers                                 map[string]string
@@ -141,7 +141,7 @@ func TestDecodeInspectionPassesBenignEncodedValues(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r := decodeRequest(test.method, test.target, test.contentType, test.body, test.headers)
-			result, blocked, status := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+			result, blocked, status := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 			if blocked || len(result.Decoded) > 0 {
 				t.Fatalf("benign encoded value blocked: status=%d result=%+v", status, result)
 			}
@@ -156,45 +156,45 @@ func TestDecodeInspectionPassesBenignEncodedValues(t *testing.T) {
 }
 
 func TestDecodeInspectionBoundsFailClosed(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	deep := b64(b64(b64("<svg onload=alert(1)>")))
 	r := decodeRequest("GET", "/s?q="+url.QueryEscape(deep), "", "", nil)
-	result, blocked, status := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, status := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	if !blocked || status != http.StatusForbidden || result.Inspection != "decode_limit" {
 		t.Fatalf("over-depth value not failed closed: %v %d %+v", blocked, status, result)
 	}
 	long := b64(strings.Repeat("plain readable text ", 4000))
 	r = decodeRequest("POST", "/f", "application/x-www-form-urlencoded", "doc="+url.QueryEscape(long), nil)
-	result, blocked, _ = a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ = a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	if !blocked || result.Inspection != "decode_limit" {
 		t.Fatalf("over-long encoded text not failed closed: %v %+v", blocked, result)
 	}
 	image := base64.StdEncoding.EncodeToString(append([]byte{0x89, 'P', 'N', 'G', 0, 1, 2, 0xff}, make([]byte, 80<<10)...))
 	r = decodeRequest("POST", "/f", "application/x-www-form-urlencoded", "img="+url.QueryEscape(image), nil)
-	if result, blocked, _ = a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); blocked {
+	if result, blocked, _ = a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
 		t.Fatalf("over-long encoded binary must be skipped, not blocked: %+v", result)
 	}
-	observer, observeRuntime := decodeRuntime(t, "observe", nil)
+	observer, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
 	r = decodeRequest("GET", "/s?q="+url.QueryEscape(deep), "", "", nil)
-	if result, blocked, _ = observer.inspectManaged(observeRuntime, r, netip.MustParseAddr("203.0.113.4")); blocked || result.Inspection != "decode_limit" {
+	if result, blocked, _ = observer.inspectManaged(observeRuntime, observeOptions, r, netip.MustParseAddr("203.0.113.4")); blocked || result.Inspection != "decode_limit" {
 		t.Fatalf("observe must record, not block, a decode limit: %v %+v", blocked, result)
 	}
 }
 
 func TestDecodeInspectionSettingsAndExceptions(t *testing.T) {
 	attack := "/s?q=" + url.QueryEscape(b64(`<img src=x onerror=alert(1)>`))
-	off, offRuntime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.DecodeInspection = "off" })
+	off, offRuntime, offOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.DecodeInspection = "off" })
 	if offRuntime.DecodeWAF != nil {
 		t.Fatal("decode engine compiled while off")
 	}
-	if result, blocked, _ := off.inspectManaged(offRuntime, decodeRequest("GET", attack, "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked || len(result.Decoded) > 0 {
+	if result, blocked, _ := off.inspectManaged(offRuntime, offOptions, decodeRequest("GET", attack, "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked || len(result.Decoded) > 0 {
 		t.Fatalf("decode inspection ran while off: %+v", result)
 	}
 	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", DecodeInspection: "maybe"}); e == nil {
 		t.Fatal("invalid decode inspection value accepted")
 	}
-	observer, observeRuntime := decodeRuntime(t, "observe", nil)
-	result, blocked, _ := observer.inspectManaged(observeRuntime, decodeRequest("GET", attack, "", "", nil), netip.MustParseAddr("203.0.113.4"))
+	observer, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
+	result, blocked, _ := observer.inspectManaged(observeRuntime, observeOptions, decodeRequest("GET", attack, "", "", nil), netip.MustParseAddr("203.0.113.4"))
 	if blocked || len(result.Decoded) == 0 {
 		t.Fatalf("observe must record decoded matches without blocking: %v %+v", blocked, result)
 	}
@@ -203,13 +203,13 @@ func TestDecodeInspectionSettingsAndExceptions(t *testing.T) {
 	for _, field := range result.Decoded {
 		ids = append(ids, field.RuleIDs...)
 	}
-	scoped, scopedRuntime := decodeRuntime(t, "block", func(o *managedSignatureOptions) {
+	scoped, scopedRuntime, scopedOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) {
 		o.ScopedExclusions = []signatureException{{RuleIDs: ids, PathPrefix: "/s", Parameters: []string{"q"}}}
 	})
-	if result, blocked, _ = scoped.inspectManaged(scopedRuntime, decodeRequest("GET", attack, "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked {
+	if result, blocked, _ = scoped.inspectManaged(scopedRuntime, scopedOptions, decodeRequest("GET", attack, "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked {
 		t.Fatalf("scoped parameter exception ignored by the decode layer: %+v", result)
 	}
-	if result, blocked, _ = scoped.inspectManaged(scopedRuntime, decodeRequest("GET", strings.Replace(attack, "?q=", "?r=", 1), "", "", nil), netip.MustParseAddr("203.0.113.4")); !blocked {
+	if result, blocked, _ = scoped.inspectManaged(scopedRuntime, scopedOptions, decodeRequest("GET", strings.Replace(attack, "?q=", "?r=", 1), "", "", nil), netip.MustParseAddr("203.0.113.4")); !blocked {
 		t.Fatalf("scoped exception leaked to another parameter: %+v", result)
 	}
 }
@@ -227,11 +227,11 @@ func BenchmarkDecodeInspection(b *testing.B) {
 	for _, name := range []string{"encoded", "plain"} {
 		for _, mode := range []string{"on", "off"} {
 			b.Run(name+"/decode="+mode, func(b *testing.B) {
-				a, runtime := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.DecodeInspection = mode })
+				a, runtime, options := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.DecodeInspection = mode })
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					if _, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", targets[name], "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked {
+					if _, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", targets[name], "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked {
 						b.Fatal("benign request blocked")
 					}
 				}

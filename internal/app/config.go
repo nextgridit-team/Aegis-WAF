@@ -19,7 +19,7 @@ type Config struct {
 	SnapshotCacheFile                                                        string
 	SnapshotCacheMaxAge                                                      time.Duration
 	ManagementTLS                                                            bool
-	ManagedEngineLimit                                                       int
+	ManagedEngineMemory                                                      int64
 	FeedSourceRuleLimit                                                      int
 	CommunityRuleBudget                                                      int
 	DatabaseURL, BootstrapSecret, KeyID, HTTPAddr, HTTPSAddr, ManagementAddr string
@@ -78,9 +78,9 @@ func LoadConfig() (Config, error) {
 	if e != nil {
 		return c, errors.New("MANAGEMENT_TLS must be true or false")
 	}
-	c.ManagedEngineLimit, e = strconv.Atoi(env("MANAGED_ENGINE_LIMIT", strconv.Itoa(managedConfigurationLimit)))
-	if e != nil || c.ManagedEngineLimit < 1 || c.ManagedEngineLimit > managedEngineMaxLimit {
-		return c, fmt.Errorf("MANAGED_ENGINE_LIMIT must be between 1 and %d", managedEngineMaxLimit)
+	c.ManagedEngineMemory, e = strconv.ParseInt(env("MANAGED_ENGINE_MEMORY", strconv.FormatInt(defaultManagedEngineMemory, 10)), 10, 64)
+	if e != nil || c.ManagedEngineMemory < minManagedEngineMemory || c.ManagedEngineMemory > maxManagedEngineMemory {
+		return c, fmt.Errorf("MANAGED_ENGINE_MEMORY must be between %d and %d bytes", minManagedEngineMemory, maxManagedEngineMemory)
 	}
 	c.FeedSourceRuleLimit, e = strconv.Atoi(env("RULE_FEED_SOURCE_LIMIT", strconv.Itoa(defaultFeedSourceRuleLimit)))
 	if e != nil || c.FeedSourceRuleLimit < 1 || c.FeedSourceRuleLimit > maxPackedCatalogueRules {

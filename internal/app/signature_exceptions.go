@@ -7,11 +7,10 @@ import (
 	"net/netip"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
-	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
+	"github.com/corazawaf/coraza/v3/types/variables"
 )
 
 // Exceptions are typed and scoped; no caller-provided SecLang is accepted.
@@ -100,35 +99,20 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 	}
 	return values, nil
 }
-func exceptionDirectives(values []signatureException) string {
-	var out strings.Builder
-	for n, v := range values {
-		actions := []string{fmt.Sprintf("id:%d", 110000+n), "phase:1", "pass", "nolog", "t:none"}
-		for _, id := range v.RuleIDs {
-			if len(v.Parameters) == 0 {
-				actions = append(actions, "ctl:ruleRemoveById="+strconv.Itoa(id))
-			} else {
-				for _, p := range v.Parameters {
-					actions = append(actions, fmt.Sprintf("ctl:ruleRemoveTargetById=%d;ARGS:%s", id, p))
-				}
-			}
-		}
-		fmt.Fprintf(&out, "SecRule TX:AEGIS_EXCEPTION_%d \"@eq 1\" \"%s\"\n", n, strings.Join(actions, ","))
-	}
-	return out.String()
-}
+
+// exceptionDirectives previously compiled the scoped exceptions into
+// per-config reactive removal rules; with shared engines (issue #236) the
+// removals are applied per transaction by applySignatureExceptions instead.
 func applySignatureExceptions(tx types.Transaction, values []signatureException, r *http.Request, ip netip.Addr, reliable bool) error {
 	if len(values) == 0 {
 		return nil
 	}
-	accessor, ok := tx.(interface {
-		Variables() plugintypes.TransactionVariables
-	})
+	state, ok := tx.(txManagedTuning)
 	if !ok {
-		return fmt.Errorf("transaction variables unavailable")
+		return fmt.Errorf("transaction tuning unavailable")
 	}
 	path := matchPath(r.URL.Path)
-	for n, v := range values {
+	for _, v := range values {
 		if v.PathPrefix != "" && !strings.HasPrefix(path, matchPath(v.PathPrefix)) {
 			continue
 		}
@@ -148,7 +132,21 @@ func applySignatureExceptions(tx types.Transaction, values []signatureException,
 				continue
 			}
 		}
-		accessor.Variables().TX().Set(fmt.Sprintf("aegis_exception_%d", n), []string{"1"})
+		// The scope matched: remove the claimed rules from this transaction
+		// directly. The per-config compile used to mint reactive phase-1
+		// ctl:ruleRemoveById rules keyed on these predicates (which made
+		// every scoped-exclusion shape its own engine); the removals are
+		// identical because they apply before any phase-1 detection rule
+		// runs.
+		for _, id := range v.RuleIDs {
+			if len(v.Parameters) == 0 {
+				state.RemoveRuleByID(id)
+				continue
+			}
+			for _, parameter := range v.Parameters {
+				state.RemoveRuleTargetByID(id, variables.Args, parameter, nil)
+			}
+		}
 	}
 	return nil
 }
