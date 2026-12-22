@@ -93,7 +93,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 	if e := a.db.QueryRow(ctx, "SELECT feed_id FROM built_in_rule_feeds WHERE key='aegis-community'").Scan(&feedID); e != nil {
 		t.Fatal(e)
 	}
-	if e := a.syncFeed(ctx, feedID, true, "test-setup"); e != nil {
+	if _, e := a.syncFeedNow(ctx, feedID, "test-setup"); e != nil {
 		t.Fatal(e)
 	}
 	var upstream string
@@ -236,7 +236,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 		t.Fatal("missing automatic policy audit records", auditCount)
 	}
 	// The ETag/304 path is idempotent, and rollback freezes the chosen history.
-	if e := a.syncFeed(ctx, feedID, true, "test"); e != nil {
+	if _, e := a.syncFeedNow(ctx, feedID, "test"); e != nil {
 		t.Fatal(e)
 	}
 	_, rev := readFollowingPolicy(t, a, targets[0].id)
@@ -244,7 +244,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 		t.Fatal("304 duplicated history", rev)
 	}
 	api.call("POST", fmt.Sprintf("/api/policies/%d/rollback", targets[0].id), map[string]int64{"revision": rev, "target_revision": 1}, 200)
-	if e := a.syncFeed(ctx, feedID, true, "test"); e != nil {
+	if _, e := a.syncFeedNow(ctx, feedID, "test"); e != nil {
 		t.Fatal(e)
 	}
 	rolled, _ := readFollowingPolicy(t, a, targets[0].id)
@@ -259,7 +259,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 		all[clone.ID+".json"], _ = json.Marshal(clone)
 	}
 	release.Store(followFixture(t, authority, manifest.Revision+3, all))
-	if e := a.syncFeed(ctx, feedID, true, "test"); e == nil {
+	if _, e := a.syncFeedNow(ctx, feedID, "test"); e == nil {
 		t.Fatal("oversized automatic policy accepted")
 	}
 	var stored int
