@@ -719,7 +719,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if wrapper, ok := inspected.Body.(*bufferedSignatureBody); ok {
 				inspected.Body = originalBody
-				wrapper.Close()
+				// Best-effort cleanup: the response is already written, so
+				// the underlying body's close error has no handler left.
+				_ = wrapper.Close()
 			}
 		}()
 	}
@@ -739,6 +741,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(managedResult.Decoded) > 0 {
 			signals = append(signals, "decoded_signature")
+		}
+		if len(managedResult.SAMLConfirmed) > 0 {
+			signals = append(signals, "saml_confirmed")
 		}
 		if managedResult.XML != nil {
 			signals = append(signals, "xml_"+managedResult.XML.Kind)

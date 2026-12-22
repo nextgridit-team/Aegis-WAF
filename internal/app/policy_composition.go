@@ -470,6 +470,7 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //   - structured text confirmation: off, which counts more weight, beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
+//   - SAML confirmation: off, which inspects the whole document, beats on
 //   - stream window: smallest non-zero member value
 //
 // Members whose effective mode is off contribute nothing.
@@ -516,6 +517,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		out.Exclusions = append(out.Exclusions, options.Exclusions...)
 		out.ScopedExclusions = append(out.ScopedExclusions, options.ScopedExclusions...)
 		out.RichTextFields = append(out.RichTextFields, options.RichTextFields...)
+		if options.SAMLConfirmation == "off" {
+			out.SAMLConfirmation = "off"
+		}
 		if options.StreamWindowBytes != 0 && (out.StreamWindowBytes == 0 || options.StreamWindowBytes < out.StreamWindowBytes) {
 			out.StreamWindowBytes = options.StreamWindowBytes
 		}
