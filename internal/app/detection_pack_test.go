@@ -146,41 +146,89 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 	return classes
 }
 
+// heldOutVerdict is what the engine did with one recorded held-out case.
+type heldOutVerdict struct {
+	blocked bool  // the whole engine (pack plus CRS) blocked the request
+	packIDs []int // pack rules that matched, in the order the engine reported them
+	ruleIDs []int // every rule that matched
+}
+
+// inspectHeldOutCase sends one recorded case through the pack runtime and
+// returns the engine's verdict. The request body is closed before return.
+func inspectHeldOutCase(t *testing.T, a *App, runtime *managedSignatureRuntime, testCase map[string]any) heldOutVerdict {
+	t.Helper()
+	r := heldOutRequest(t, testCase)
+	defer func() {
+		if e := r.Body.Close(); e != nil {
+			t.Error(e)
+		}
+	}()
+	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+	verdict := heldOutVerdict{blocked: blocked, ruleIDs: result.RuleIDs}
+	for _, id := range result.RuleIDs {
+		if detectionPackBand(id) {
+			verdict.packIDs = append(verdict.packIDs, id)
+		}
+	}
+	return verdict
+}
+
+// TestInspectHeldOutCaseVerdicts pins the three outcomes the held-out test
+// distinguishes: blocked with a pack rule, blocked by CRS alone (no pack
+// rule), and not blocked. A not-blocked attack is what fails the held-out
+// test, so this checks that the verdict reports it.
+func TestInspectHeldOutCaseVerdicts(t *testing.T) {
+	a, runtime := packRuntime(t)
+	for _, c := range []struct {
+		name          string
+		testCase      map[string]any
+		blocked, pack bool
+	}{
+		{"pack rule", map[string]any{"method": "POST", "path": "/api/find", "headers": map[string]any{"Content-Type": "application/json"}, "body_json": map[string]any{"q": "Object.keys(this).length>5"}}, true, true},
+		{"CRS only", map[string]any{"method": "GET", "path": "/api/users?user={{url:1;sleep(5000)}}"}, true, false},
+		{"not blocked", map[string]any{"method": "GET", "path": "/search?q={{url:winter boots}}"}, false, false},
+	} {
+		verdict := inspectHeldOutCase(t, a, runtime, c.testCase)
+		if verdict.blocked != c.blocked || (len(verdict.packIDs) != 0) != c.pack {
+			t.Errorf("%s: blocked=%v packIDs=%v rules=%v; want blocked=%v pack=%v", c.name, verdict.blocked, verdict.packIDs, verdict.ruleIDs, c.blocked, c.pack)
+		}
+	}
+}
+
 // TestDetectionPackHeldOutCases pins the pack against the recorded held-out
-// sets: every attack must be seen by a pack rule (adding to the anomaly score
-// so the operator's mode and threshold decide), and no benign look-alike may
-// be matched by a pack rule. The cases are never edited to satisfy this test.
+// sets (owner decision 2026-12-22): every attack in a pack-owned set must be
+// blocked by the whole engine, pack plus CRS, and the test reports per attack
+// whether a pack rule matched or CRS alone covered it. An attack the engine
+// does not block fails; nothing is waived. No benign look-alike may be
+// matched by a pack rule. The cases are never edited to satisfy this test.
 func TestDetectionPackHeldOutCases(t *testing.T) {
 	a, runtime := packRuntime(t)
-	var attacks, benign int
+	var attacks, benign, packCovered, crsOnly int
 	for class, cases := range heldOutCases(t) {
 		for _, testCase := range cases {
-			r := heldOutRequest(t, testCase)
-			result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
-			var packIDs []int
-			for _, id := range result.RuleIDs {
-				if detectionPackBand(id) {
-					packIDs = append(packIDs, id)
-				}
-			}
-			expect := testCaseString(testCase, "expect")
+			verdict := inspectHeldOutCase(t, a, runtime, testCase)
 			id := testCaseString(testCase, "id")
-			if expect == "block" {
-				attacks++
-				if len(packIDs) == 0 {
-					t.Errorf("%s %s: no pack rule matched the recorded attack", class, id)
-				}
-			} else {
+			if testCaseString(testCase, "expect") != "block" {
 				benign++
-				if len(packIDs) != 0 {
-					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, packIDs)
+				if len(verdict.packIDs) != 0 {
+					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, verdict.packIDs)
 				}
+				continue
 			}
-			if e := r.Body.Close(); e != nil {
-				t.Fatal(e)
+			attacks++
+			switch {
+			case !verdict.blocked:
+				t.Errorf("%s %s: the engine did not block the recorded attack (rules %v)", class, id, verdict.ruleIDs)
+			case len(verdict.packIDs) != 0:
+				packCovered++
+				t.Logf("%s %s: blocked, pack rules %v", class, id, verdict.packIDs)
+			default:
+				crsOnly++
+				t.Logf("%s %s: blocked, covered by CRS only (rules %v)", class, id, verdict.ruleIDs)
 			}
 		}
 	}
+	t.Logf("held-out attacks: %d; matched by a pack rule: %d; covered by CRS only: %d", attacks, packCovered, crsOnly)
 	if attacks < 30 || benign < 20 {
 		t.Fatalf("held-out corpus too small: %d attacks, %d benigns", attacks, benign)
 	}
