@@ -53,6 +53,12 @@ Pre-rc1 hardening:
 - The contract documents the policy create/replace, history, rollback and delete payloads from the handlers: the `policyInput` wrapper (`spec`, `applications`, `revision`, `refresh_rules`, `refresh_rule_ids`), revision and 404/409 semantics, the `{revision,target_revision}` rollback body and `{"rolled_back":true}` response.
 - The contract ends with a complete MCP operation index (all 124 catalog routes with their required key scopes). Tests enforce that every catalog route stays documented and that index scopes match the live scope function.
 
+## Unreleased — GraphQL variables named like database operators are no longer blocked (#276)
+
+- **GraphQL requests with variables such as `$where`, `$in` or `$type` pass again with the detection pack on.** The pack's rules for database operators (600000, 600001) matched those names in the `query` argument and reached the default threshold alone. GraphQL confirmation now leaves these two rules out on a value that parses as a GraphQL document, as it already did for the matching CRS rule (942290). A `$` in any key of the JSON body keeps the weight. Operators in the request's `variables`, in string literals, in other fields and in text that is not valid GraphQL still count.
+- **Evidence.** The hits stay in the rule IDs and are listed in `graphql_waived_rule_ids`.
+- **Upgrade note.** Applies wherever `managed_signatures.graphql_confirmation` is `on`, the default. Set it to `off` to count every hit on GraphQL documents.
+
 ## Unreleased — Prose confirmation accepts percent-encoded prose in multipart and JSON values (#217)
 
 - **An encoded sentence is waived like the same sentence as a query value.** Prose confirmation tested only an argument's raw value. Query and urlencoded-form values arrive decoded, but a multipart part or a JSON string from a client that percent- or plus-encoded the text does not. CRS's `urlDecodeUni` transformation decodes it and the SQLi/XSS regex rules match the words, while the waiver saw `%20` and declined, so "union was a great select" passed as `?q=` and blocked as a multipart field. Such a value now also qualifies when exactly one URL-decoding makes it plain prose with no `%` left; libinjection checks the decoded text, the 4 KiB bound applies to the raw value, and libinjection's own rules and every other family still count. Double-encoded values and values that are not prose after one decoding score as before.
