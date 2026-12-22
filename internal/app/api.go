@@ -137,6 +137,11 @@ type identity struct {
 	// nil: they are not administrator sessions and keep their own scope
 	// model in agentAccess.
 	ApplicationScope []int64
+	// TightenOnly and AgentCaps carry an agent key's boundary (#224) onto
+	// the shared handlers, which enforce ownership, TTLs, caps and policy
+	// deltas. Both stay zero for administrator sessions.
+	TightenOnly bool
+	AgentCaps   agentCaps
 }
 type endpoint func(http.ResponseWriter, *http.Request, identity) error
 
@@ -154,7 +159,21 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				respond(w, 403, map[string]string{"error": "agent operation rejected"})
 				return
 			}
-			who = identity{Username: fmt.Sprintf("agent-key:%d", invocation.Principal.ID)}
+			// Key boundaries (#224) sit beside the scope check, before any
+			// handler, exactly like the administrator application-scope
+			// check below: application scope, tighten-only and caps load
+			// with the key on every request, and refusals are audited.
+			if e := a.authorizeAgentInvocation(ctx, r, invocation.Principal); e != nil {
+				var refusal agentRefusedError
+				if errors.As(e, &refusal) {
+					a.auditAgentRefusal(ctx, invocation.Principal, refusal, r.Pattern)
+					respond(w, 403, map[string]string{"error": refusal.message})
+					return
+				}
+				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
+				return
+			}
+			who = identity{Username: fmt.Sprintf("agent-key:%d", invocation.Principal.ID), ApplicationScope: invocation.Principal.ApplicationScope, TightenOnly: invocation.Principal.TightenOnly, AgentCaps: invocation.Principal.Caps}
 		}
 		if auth && !internal {
 			var cookie *http.Cookie
@@ -491,6 +510,17 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request, i identity) error {
 func (a *App) list(w http.ResponseWriter, r *http.Request, sql string) error {
 	var data []byte
 	if e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM ("+sql+") x").Scan(&data); e != nil {
+		return e
+	}
+	respond(w, 200, json.RawMessage(data))
+	return nil
+}
+
+// listArgs is list with bind parameters — used by the scoped list
+// endpoints that filter on an agent key's application scope (#224).
+func (a *App) listArgs(w http.ResponseWriter, r *http.Request, sql string, args ...any) error {
+	var data []byte
+	if e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM ("+sql+") x", args...).Scan(&data); e != nil {
 		return e
 	}
 	respond(w, 200, json.RawMessage(data))
