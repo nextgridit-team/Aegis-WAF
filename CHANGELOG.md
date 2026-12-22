@@ -59,6 +59,12 @@ Pre-rc1 hardening:
 - **Boolean searches with an exclusion pass by default.** `(cat OR dog) AND food NOT "grain free"` was blocked by libinjection's own rule (942100). Its SQLi hits are no longer counted when a strict grammar shows that the value cannot be valid SQL. Searches that could be valid SQL, such as `(red OR blue) AND shoes`, still block.
 - **Evidence.** The hits stay in the rule IDs. Lists appear in `prose_waived_rule_ids`; searches appear in `search_waived_rule_ids` and add the `search_confirmed` signal.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behaviour.
+## Unreleased — SAML attributes named mail and values with an ampersand no longer count as shell commands (#255)
+
+- **More sign-ins pass by default.** CRS read the markup around a value as shell syntax, so an attribute named `mail` or a department called `Sales & Service` was refused as command injection (932235). The values of a confirmed SAML message are now decoded and inspected one by one, like form fields, and the remaining markup is inspected as well.
+- **No rule is waived.** Every detector runs on every part, and commands in names and values still block. A message with more than 256 different values is inspected as one text, as before.
+- **Upgrade note.** Part of `managed_signatures.saml_confirmation`, which is on by default, also for existing policies; `off` restores the inspection of the whole message. Values are now also matched by rules that look at the start of a field, so SQL or a command that fills a whole attribute value can be refused where it passed before.
+
 ## Unreleased — SAML sign-in through the POST binding is no longer blocked as XSS (#233)
 
 - **SAML messages pass by default.** The Base64 inspection decodes `SAMLResponse` and `SAMLRequest`, and CRS then scored the XML envelope as XSS (941130 matches the word `xmlns`, 941100 reports the XML declaration), so every sign-in was refused with 403. When a strict parser confirms a SAML 2.0 message, the XML declaration and the known namespace declarations are left out of the inspected text.

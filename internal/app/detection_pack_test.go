@@ -89,6 +89,7 @@ var nonPackClasses = map[string]bool{
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
+	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
