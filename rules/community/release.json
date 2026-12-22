@@ -4,11 +4,11 @@
   "revision": 18,
   "package": {
     "path": "community-rules.zip",
-    "sha256": "45e9f9a3c0e09d925922b9f00f1efc06d866017d46dab4fd9777c4245ebd1522",
+    "sha256": "2042c61782060e4d3bc83a462e18f15b945350b1857fce6dbfca97af04ca0926",
     "rule_count": 100,
-    "size_bytes": 143002,
+    "size_bytes": 144077,
     "detections": {
-      "file_count": 8
+      "file_count": 9
     }
   }
 }
