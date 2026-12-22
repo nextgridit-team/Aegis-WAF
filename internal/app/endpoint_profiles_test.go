@@ -63,6 +63,7 @@ func TestEndpointProfileSimulation(t *testing.T) {
 }
 
 func TestMachineEndpointBotIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, id, forwarded := captchaFixture(t)
 	upstream := a.active.Load().routes["bot.test"].site.Upstream
 	p := defaultProtection()

@@ -162,6 +162,7 @@ func TestGraphQLConfirmationIgnoresHeaders(t *testing.T) {
 // json.<index>.query arguments, so the weight-bearing document is placed at
 // every index of the array.
 func TestGraphQLConfirmationCapIsDeterministic(t *testing.T) {
+	t.Parallel()
 	a, runtime := decodeRuntime(t, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
 	batch := func(weightBearer int, size int) string {

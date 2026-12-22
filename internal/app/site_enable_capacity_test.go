@@ -15,6 +15,7 @@ import (
 // returned 200 while load-time kept the previous snapshot, silently freezing
 // the running configuration.
 func TestSaveSiteEnableToggleEnforcesConfigBudget(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	management := httptest.NewServer(a.Management())

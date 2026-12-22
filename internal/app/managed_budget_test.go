@@ -18,6 +18,7 @@ import (
 // carrying more engines than a stale literal silently degrades the replica to
 // full-database startup.
 func TestManagedConfigurationBudgetDerivesFromConstant(t *testing.T) {
+	t.Parallel()
 	api, setID, site, a := capacityFixture(t)
 	for n := 0; n < managedConfigurationLimit; n++ {
 		api.call("POST", "/api/policies", capacityPolicy(fmt.Sprintf("Posture %d", n), setID, site, 20+n, n == 0), 200)
@@ -58,6 +59,7 @@ func TestManagedConfigurationBudgetDerivesFromConstant(t *testing.T) {
 // binding set referencing more distinct managed configurations than
 // managedConfigurationLimit must be rejected with a message naming the limit.
 func TestSnapshotCacheManagedCapacityDerivesFromConstant(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	a := &App{cfg: Config{Key: make([]byte, 32), KeyID: "primary", DatabaseURL: "postgres://cache-test", SnapshotCacheFile: filepath.Join(t.TempDir(), "snapshot"), SnapshotCacheMaxAge: time.Hour}}
 	set, e := bundledSignatureSet()

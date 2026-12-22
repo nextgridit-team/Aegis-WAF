@@ -101,6 +101,7 @@ func scopingHasID(ids []int64, want int64) bool {
 // Technology-scoped catalogue guards enforce only on policies that select the
 // guarded technology; unscoped catalogue rules enforce as before.
 func TestCommunityTechnologyScoping(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	ids := []int64{}
@@ -157,6 +158,7 @@ func TestCommunityTechnologyScoping(t *testing.T) {
 // A fresh install must accept benign multipart uploads on Baseline: the PHP
 // multipart guard is technology-scoped and Baseline selects no technology.
 func TestBaselineMultipartAllowed(t *testing.T) {
+	t.Parallel()
 	a, b, api, _, _ := captchaFixture(t)
 	ctx := context.Background()
 	var baseline int64

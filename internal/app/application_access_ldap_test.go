@@ -148,6 +148,7 @@ func testLDAPDirectory(t *testing.T, startTLS bool) (string, string) {
 }
 
 func TestApplicationLDAPLogin(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	for _, startTLS := range []bool{false, true} {
 		t.Run(fmt.Sprintf("startTLS=%t", startTLS), func(t *testing.T) {

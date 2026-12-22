@@ -70,6 +70,7 @@ func TestUpstreamProbeNoRedirectAndHTTPFailure(t *testing.T) {
 }
 
 func TestUpstreamTrustIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, id, _ := captchaFixture(t)
 	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "trusted application") }))
 	defer up.Close()
