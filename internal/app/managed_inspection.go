@@ -242,6 +242,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			uploads:    runtime.Options.UploadNames == "on",
 			images:     runtime.Options.ImageConfirmation == "on",
 			odata:      runtime.Options.odataLiteralLimit(),
+			domains:    runtime.Options.DomainConfirmation == "on",
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
@@ -251,6 +252,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.MarkupWaived = outcome.markupWaived
 		result.ImageWaived = outcome.imageWaived
 		result.ODataWaived = outcome.odataWaived
+		result.DomainWaived = outcome.domainWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden

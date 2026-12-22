@@ -27,6 +27,13 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — URLs that end in a .com domain or e-mail address are no longer refused (#319)
+
+- **Domains in paths pass by default.** CRS 920440 refuses restricted file extensions, and its list holds `.com` for DOS programs. URLs such as `/dns/zones/example.com` and `/users/dana@example.com` were refused, while the same URLs with `.org` passed. The new `managed_signatures.domain_confirmation` option (`on`, default, or `off`) does not count this rule when the path ends in a domain name or e-mail address.
+- **Programs and other extensions still block.** The weight counts as before for the names of DOS programs (`command.com`), for paths through directories such as `cgi-bin` or `scripts`, for encoded names, and for every other extension, such as `example.com.sql` or `example.com.key`. A `.com` program under another name, in another directory, looks like a domain and is no longer refused by this rule.
+- **Evidence.** The hit stays in the rule IDs, is listed in `domain_waived_rule_ids` and adds the `domain_confirmed` signal.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.domain_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies.
+
 ## Unreleased — Message templates with quoted placeholders are no longer refused (#308)
 
 - **Templates and translations pass by default.** CRS 942550 looks for JSON and array constants in SQL and also matches a quoted placeholder, so texts such as `<a href="{{url}}">`, `Could not open "{0}".` and `File '{name}' was not found.` were refused. Prose confirmation now leaves this rule's weight out when everything it matches in an argument is a quoted placeholder.
