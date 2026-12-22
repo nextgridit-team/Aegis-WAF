@@ -137,6 +137,8 @@ type App struct {
 	botWork                       chan struct{}
 	simulationWork                chan struct{}
 	botClearances                 botClearanceCache
+	riskScores                    riskLimiter
+	riskChallengeFailures         botClearanceCache
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
 	replicaID                     string
@@ -724,6 +726,15 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	}
 	a.prom.observeInspection("request", time.Since(start))
 	defer func() {
+		// Client risk scoring (stage 2, Observe — docs/client-risk-scoring.md):
+		// apply this request's contributions once the response is complete.
+		// The update runs off the response path; its signals join the access
+		// row (risk_elevated at the log tier, plus availability and capacity
+		// degradation) before the event is built.
+		if policy != nil && policy.ClientRisk != nil && policy.ClientRisk.Mode == "observe" {
+			contrib := clientRiskEvidence{path: path, signals: signals, managedRuleHits: len(managedResult.RuleIDs), challengeFailed: botDecision.ChallengeFailed, status: rec.status, responseSource: rec.responseSource}
+			signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, counts: contrib.counts()})...)
+		}
 		if len(managedResult.RuleIDs) > 0 {
 			signals = append(signals, "managed_signature")
 		}
@@ -859,7 +870,11 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(rec, r, "https://"+requestHost(r.Host)+r.URL.RequestURI(), 308)
 			return
 		}
-		a.requireBotChallenge(rec, r, botReq, reliableIdentity)
+		// The failed-challenge contribution is attributed inside
+		// requireBotChallenge (once per challenge id); the signal joins
+		// the access row with the other risk signals.
+		botReq.identityReliable = reliableIdentity
+		botDecision.ChallengeFailed = a.requireBotChallenge(rec, r, botReq)
 		return
 	}
 	if !secureResponse && rt.site.RedirectHTTPS {

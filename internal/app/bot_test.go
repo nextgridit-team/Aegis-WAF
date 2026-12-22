@@ -223,7 +223,7 @@ func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
 	for i := range digits {
 		digits[i] += '0'
 	}
-	proof, e := a.solveBotChallenge(context.Background(), br, next, string(digits), 30)
+	proof, _, e := a.solveBotChallenge(context.Background(), br, next, string(digits), 30)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -271,7 +271,7 @@ func TestCaptchaAttemptsOriginReplayAndExpiry(t *testing.T) {
 		wg.Add(1)
 		go func(app *App) {
 			defer wg.Done()
-			proof, e := app.solveBotChallenge(context.Background(), botRequest{scope: claims.Scope, binding: claims.Binding}, claims, answer, 30)
+			proof, _, e := app.solveBotChallenge(context.Background(), botRequest{scope: claims.Scope, binding: claims.Binding}, claims, answer, 30)
 			if e == nil && proof.ID != "" {
 				successes.Add(1)
 			}
