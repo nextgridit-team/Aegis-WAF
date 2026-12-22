@@ -199,6 +199,8 @@ type waiverContext struct {
 	operators  operatorVariables
 	uploads    uploadNames
 	quoted     waiverFamily
+	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
+	quotedArgs placeholderArguments
 	image      waiverFamily
 	images     imageArguments
 }
@@ -279,6 +281,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		search:     waiverFamily{seen: map[int]bool{}},
 		structured: structuredArguments{},
 		quoted:     waiverFamily{seen: map[int]bool{}},
+		quotedArgs: placeholderArguments{},
 		arguments:  markupArguments{},
 		markup:     waiverFamily{seen: map[int]bool{}},
 		image:      waiverFamily{seen: map[int]bool{}},

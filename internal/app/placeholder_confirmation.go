@@ -180,11 +180,25 @@ func argumentValues(state plugintypes.TransactionState, data types.MatchData) []
 	return keyed.Get(key)
 }
 
+// placeholderArguments remembers, per request, whether an argument is
+// confirmed. A repeated parameter has one match per value, and each value must
+// not be checked again for every match.
+type placeholderArguments map[string]bool
+
+func (m placeholderArguments) confirmed(state plugintypes.TransactionState, data types.MatchData) bool {
+	id := data.Variable().Name() + ":" + data.Key()
+	verdict, known := m[id]
+	if !known {
+		verdict = allPlaceholders(argumentValues(state, data))
+		m[id] = verdict
+	}
+	return verdict
+}
+
 // waivePlaceholder removes the weight of one matched value when placeholder
-// confirmation claims it, and reports whether it did. The rule matches an
-// argument once, so nothing is remembered between calls.
+// confirmation claims it, and reports whether it did.
 func (w *waiverContext) waivePlaceholder(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	if !w.modes.prose || id != jsonSQLRule || !allPlaceholders(argumentValues(state, data)) {
+	if !w.modes.prose || id != jsonSQLRule || !w.quotedArgs.confirmed(state, data) {
 		return false
 	}
 	w.removed += weight

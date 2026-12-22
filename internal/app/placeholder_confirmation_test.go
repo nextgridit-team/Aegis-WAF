@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	crs "github.com/corazawaf/coraza-coreruleset/crs/v4"
+	"github.com/corazawaf/coraza/v3/collection"
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	"github.com/corazawaf/coraza/v3/types/variables"
 )
 
 // TestJSONSQLPatternIsCurrent: the copy of rule 942550's expression must be
@@ -119,6 +122,31 @@ func TestPlaceholdersOnlyInArguments(t *testing.T) {
 		if !blocked || len(result.PlaceholderWaived) != 0 {
 			t.Errorf("%s: blocked=%v ids=%v", header, blocked, result.RuleIDs)
 		}
+	}
+}
+
+// countingState counts how often the values of an argument are looked up.
+type countingState struct {
+	plugintypes.TransactionState
+	lookups int
+}
+
+func (s *countingState) Collection(variables.RuleVariable) collection.Collection {
+	s.lookups++
+	return nil
+}
+
+// TestRepeatedParameterIsCheckedOnce: every value of a repeated parameter is a
+// match of its own; the argument is still checked only once.
+func TestRepeatedParameterIsCheckedOnce(t *testing.T) {
+	t.Parallel()
+	state := &countingState{}
+	w := waiverContext{modes: waiverModes{prose: true}, quotedArgs: placeholderArguments{}}
+	for range 3 {
+		w.waivePlaceholder(state, jsonSQLRule, imageMatch{}, 5)
+	}
+	if state.lookups != 1 {
+		t.Errorf("checked %d times", state.lookups)
 	}
 }
 
