@@ -362,6 +362,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		if len(managedResult.ImageWaived) > 0 {
 			signals = append(signals, "image_confirmed")
 		}
+		if len(managedResult.ODataWaived) > 0 {
+			signals = append(signals, "odata_confirmed")
+		}
 		if len(managedResult.HeaderFields) > 0 {
 			signals = append(signals, "header_signature")
 		}
