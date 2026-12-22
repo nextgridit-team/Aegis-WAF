@@ -131,6 +131,12 @@ type identity struct {
 	ID                   int64
 	Username, CSRF, Role string
 	MFAEnabled           bool
+	// ApplicationScope is the administrator's per-application authority set.
+	// nil means "all applications" — the default for every administrator
+	// unless an explicit scope is recorded. Agent-key invocations also carry
+	// nil: they are not administrator sessions and keep their own scope
+	// model in agentAccess.
+	ApplicationScope []int64
 }
 type endpoint func(http.ResponseWriter, *http.Request, identity) error
 
@@ -157,7 +163,8 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				respond(w, 401, map[string]string{"error": "authentication required"})
 				return
 			}
-			e = a.db.QueryRow(ctx, "SELECT a.id,a.username,a.role,a.mfa_enrolled_at IS NOT NULL,s.csrf FROM sessions s JOIN administrators a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>now()", hash(cookie.Value)).Scan(&who.ID, &who.Username, &who.Role, &who.MFAEnabled, &who.CSRF)
+			var rawScope []byte
+			e = a.db.QueryRow(ctx, "SELECT a.id,a.username,a.role,a.mfa_enrolled_at IS NOT NULL,s.csrf,a.application_scope FROM sessions s JOIN administrators a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>now()", hash(cookie.Value)).Scan(&who.ID, &who.Username, &who.Role, &who.MFAEnabled, &who.CSRF, &rawScope)
 			if errors.Is(e, pgx.ErrNoRows) {
 				respond(w, 401, map[string]string{"error": "session expired"})
 				return
@@ -166,12 +173,24 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				respond(w, 503, map[string]string{"error": "session store unavailable"})
 				return
 			}
+			// A scope that fails to parse denies everything except
+			// self-service: the column only ever holds validated values, so
+			// an unparseable one means the record was tampered with.
+			who.ApplicationScope = parseApplicationScope(rawScope)
 			// Role enforcement lives here, before any handler runs, so the
 			// operation-domain matrix applies to every route registration and
 			// cannot be bypassed by an individual handler or the dashboard.
 			// Agent-key invocations keep their own scope check instead.
 			if !roleAtLeast(who.Role, adminRouteRole(r.Pattern)) {
 				respond(w, 403, map[string]string{"error": "insufficient administrator role for this operation"})
+				return
+			}
+			// Application-scope enforcement sits beside the role check in the
+			// same middleware: a scoped administrator cannot reach
+			// out-of-scope applications or workspace-wide authorities through
+			// any route registration, and unrecognized requests fail closed.
+			if !a.authorizeAdminScope(ctx, r, who) {
+				respond(w, 403, map[string]string{"error": "operation is outside this administrator's application scope"})
 				return
 			}
 			// Session inventory accounting: a best-effort last-seen refresh,

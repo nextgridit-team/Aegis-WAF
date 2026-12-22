@@ -327,9 +327,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS saved_searches_owner_name ON saved_searches(ow
 CREATE INDEX IF NOT EXISTS saved_searches_owner ON saved_searches(owner);
 INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;
 
--- Version 35: detection packs (issue #149). SecLang detection files shipped as
+-- Version 35: per-application administrator authority scoping (#142).
+-- "all" — the default, preserving today's behavior for every existing
+-- administrator — or an explicit array of application ids, enforced in the
+-- management middleware before any handler runs.
+ALTER TABLE administrators ADD COLUMN IF NOT EXISTS application_scope jsonb NOT NULL DEFAULT '"all"';
+INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
+-- Version 36: detection packs (issue #149). SecLang detection files shipped as
 -- a feed artifact type; one row per feed, replaced wholesale per release. The
 -- revision guard mirrors rule_catalog: a release that changes pack contents
 -- must carry a higher manifest revision.
 CREATE TABLE IF NOT EXISTS detection_packs(feed_id integer PRIMARY KEY REFERENCES rule_feeds ON DELETE CASCADE,revision integer NOT NULL,digest text NOT NULL,files jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
-INSERT INTO schema_version VALUES(35) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES(36) ON CONFLICT DO NOTHING;
