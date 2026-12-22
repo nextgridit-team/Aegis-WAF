@@ -733,7 +733,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		// degradation) before the event is built.
 		if policy != nil && policy.ClientRisk != nil && policy.ClientRisk.Mode == "observe" {
 			contrib := clientRiskEvidence{path: path, signals: signals, managedRuleHits: len(managedResult.RuleIDs), challengeFailed: botDecision.ChallengeFailed, status: rec.status, responseSource: rec.responseSource}
-			signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, counts: contrib.counts()})...)
+			signals = append(signals, a.accumulateClientRisk(r, clientRiskRequest{cfg: policy.ClientRisk, site: rt.site.ID, clientIP: clientIP, fingerprint: fingerprint, reliable: reliableIdentity, counts: contrib.counts()})...)
 		}
 		if len(managedResult.RuleIDs) > 0 {
 			signals = append(signals, "managed_signature")

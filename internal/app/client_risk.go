@@ -52,10 +52,18 @@ const (
 	riskTTLFloor     = time.Hour
 	riskTTLCeiling   = 72 * time.Hour
 	riskIDPattern    = `^[0-9a-f]{64}$`
-	// riskEpsilon absorbs float64 noise in tier comparisons: N integer
-	// contributions earned within milliseconds decay by O(1e-7) and must
-	// still cross an integer threshold set at N.
-	riskEpsilon         = 1e-9
+	// riskEpsilon absorbs inter-request decay in tier comparisons so a
+	// request that itself crosses a boundary is acted on, not the next one
+	// (design part 4). Decay is lazy, so every earlier contribution of a
+	// burst decays while the later ones arrive: at the default 1800s
+	// half-life, ten weight-1 contributions 10ms apart land ~1.7e-4 below
+	// the threshold set at 10 (the round-1 review measured this as the
+	// boundary firing one request late). 1e-3 covers that cumulative wobble
+	// with ~6x margin, and tighter cadences at the 300s half-life floor;
+	// it can never fire early because consecutive earned levels are at
+	// least one integer weight (>= 1 point) apart, three orders above the
+	// tolerance.
+	riskEpsilon         = 1e-3
 	riskChallengeDedupT = 24 * time.Hour
 )
 
@@ -261,8 +269,11 @@ type riskWrite struct {
 
 // riskOperation carries everything one request's deferred risk update needs.
 // writes holds the fingerprint record first when the request carried one and
-// always holds the coarse IP record last; writes[0] is therefore the record
-// the design evaluates (fingerprint when present, IP otherwise).
+// the coarse IP record when the trusted-proxy configuration resolved the
+// request's identity; writes[0] is therefore the record the design evaluates
+// (fingerprint when present, IP otherwise), and a request whose identity
+// resolved to neither (no fingerprint, unresolvable forwarded chain) carries
+// no writes at all.
 type riskOperation struct {
 	site       int64
 	ip         string
@@ -846,25 +857,36 @@ type clientRiskRequest struct {
 	site        int64
 	clientIP    netip.Addr
 	fingerprint string
+	reliable    bool
 	counts      [riskSignalCount]int
 }
 
-// accumulateClientRisk applies the request's contributions to both identity
-// records (fingerprint when present, and always the coarse IP record) and
-// returns the signals for the access row. The evaluated record is the
-// fingerprint record when the request carried one, the IP record otherwise;
-// risk_elevated fires when its post-update score reached the log tier. A
-// backend failure degrades to risk_state_unavailable (Observe continues), and
-// capacity overflow admits the request unscored with risk_capacity_exceeded.
-// The update runs after the response completes, so this never delays
-// forwarding; WithoutCancel keeps the shared client's context values after
-// the client disconnects.
+// accumulateClientRisk applies the request's contributions to the identity
+// records and returns the signals for the access row: the fingerprint record
+// when the request carried one, and the coarse IP record only when the
+// trusted-proxy configuration resolved the request's identity — an
+// unresolvable forwarded chain resolves to the PROXY's own address, and
+// scoring it would let any client behind the proxy raise the shared egress's
+// record (design part 1.1: an unreliable identity is never scored, so with
+// no fingerprint either the request is not scored at all). The evaluated
+// record is the fingerprint record when the request carried one, the IP
+// record otherwise; risk_elevated fires when its post-update score reached
+// the log tier. A backend failure degrades to risk_state_unavailable
+// (Observe continues), and capacity overflow admits the request unscored
+// with risk_capacity_exceeded. The update runs after the response completes,
+// so this never delays forwarding; WithoutCancel keeps the shared client's
+// context values after the client disconnects.
 func (a *App) accumulateClientRisk(r *http.Request, q clientRiskRequest) []string {
 	op := riskOperation{site: q.site, ip: q.clientIP.String(), halfLife: time.Duration(q.cfg.HalfLifeS) * time.Second, thresholds: q.cfg.Thresholds.array(), weights: q.cfg.Weights.array()}
 	if q.fingerprint != "" {
 		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "fingerprint", q.fingerprint), kind: "fingerprint", counts: q.counts})
 	}
-	op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", q.clientIP.String()), kind: "ip", counts: q.counts})
+	if q.reliable {
+		op.writes = append(op.writes, riskWrite{key: a.riskMAC(q.site, "ip", q.clientIP.String()), kind: "ip", counts: q.counts})
+	}
+	if len(op.writes) == 0 {
+		return nil
+	}
 	result, e := riskUpdate(context.WithoutCancel(r.Context()), &a.riskScores, op)
 	if e != nil {
 		return []string{"risk_state_unavailable"}

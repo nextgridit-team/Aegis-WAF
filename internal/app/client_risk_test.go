@@ -248,9 +248,12 @@ func TestClientRiskObserveSignalsAndEndpoints(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 	p := defaultProtection()
-	// Threshold 5 with weight-1 scanner paths: five probes stay below the
-	// log tier, the sixth crosses it with decay-proof margin.
-	p.ClientRisk = &clientRiskSettings{Mode: "observe", Thresholds: &clientRiskThresholds{Log: 5, Challenge: 25, Block: 50, LongBlock: 100}}
+	// Default log threshold 10 with weight-1 scanner paths: the tenth probe
+	// is the boundary-crossing request — design part 4's "acted on, not the
+	// next one". The max half-life keeps the boundary deterministic under
+	// load; TestClientRiskBoundaryEpsilon pins the tolerance itself at the
+	// default half-life and the review's 10ms cadence.
+	p.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 10, Challenge: 25, Block: 50, LongBlock: 100}}
 	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Risk app", "hostnames": []string{"risk.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
@@ -273,9 +276,9 @@ func TestClientRiskObserveSignalsAndEndpoints(t *testing.T) {
 		}
 		return nil, accessEvent{}
 	}
-	// Five scanner-path probes stay below the log threshold: Observe mode
+	// Nine scanner-path probes stay below the log threshold: Observe mode
 	// takes no traffic action and records no risk signal.
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 9; i++ {
 		w, event := probe("/.env")
 		if w.Code != 200 || event.blocked {
 			t.Fatalf("observe mode must not affect traffic: %d", w.Code)
@@ -284,7 +287,7 @@ func TestClientRiskObserveSignalsAndEndpoints(t *testing.T) {
 			t.Fatal("risk_elevated fired below the threshold")
 		}
 	}
-	// The sixth probe crosses the log tier: the access row carries the
+	// The tenth probe crosses the log tier: the access row carries the
 	// signal, still with no traffic effect.
 	w, event := probe("/.env")
 	if w.Code != 200 || event.blocked {
@@ -305,13 +308,13 @@ func TestClientRiskObserveSignalsAndEndpoints(t *testing.T) {
 		t.Fatalf("unexpected listing: %+v", listing)
 	}
 	client := listing.Clients[0]
-	if client.IdentityKind != "ip" || client.ClientIP != "198.51.100.7" || client.Tier != "log" || client.Score != 6 {
+	if client.IdentityKind != "ip" || client.ClientIP != "198.51.100.7" || client.Tier != "log" || client.Score != 10 {
 		t.Fatalf("unexpected record: %+v", client)
 	}
-	if client.Contributions["scanner_paths"].Count != 6 || client.Contributions["scanner_paths"].Points != 6 {
+	if client.Contributions["scanner_paths"].Count != 10 || client.Contributions["scanner_paths"].Points != 10 {
 		t.Fatalf("scanner contributions not explained: %+v", client.Contributions)
 	}
-	if client.HalfLifeS != 1800 || client.BlockedUntil != nil {
+	if client.HalfLifeS != 86400 || client.BlockedUntil != nil {
 		t.Fatalf("stage 2 must be observe-only: %+v", client)
 	}
 	// Explain: the same object by id; a foreign id is a 404 with no
@@ -320,7 +323,7 @@ func TestClientRiskObserveSignalsAndEndpoints(t *testing.T) {
 	if e := json.Unmarshal(api.call("GET", "/api/client-risk/"+client.ID, nil, 200), &explained); e != nil {
 		t.Fatal(e)
 	}
-	if explained.ID != client.ID || explained.Score != 6 || explained.Tier != "log" {
+	if explained.ID != client.ID || explained.Score != 10 || explained.Tier != "log" {
 		t.Fatalf("unexpected explanation: %+v", explained)
 	}
 	api.call("GET", "/api/client-risk/"+base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("ab", 32))), nil, 404)
@@ -330,7 +333,7 @@ func TestClientRiskObserveSignalsAndEndpoints(t *testing.T) {
 	api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d&limit=101", site), nil, 400)
 	api.call("GET", "/api/client-risk?site_id=0", nil, 400)
 	api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d&cursor=%s", site, "!!"), nil, 400)
-	api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d&cursor=%s", site, encodeRiskCursor(6)), nil, 200)
+	api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d&cursor=%s", site, encodeRiskCursor(10)), nil, 200)
 	// The record's identity key is the site-scoped HMAC, not the raw IP.
 	key, e := base64.RawURLEncoding.DecodeString(client.ID)
 	if e != nil || string(key) == "198.51.100.7" || len(key) != 64 {
@@ -385,6 +388,187 @@ func TestClientRiskOffByDefault(t *testing.T) {
 	}
 	if len(listing.Clients) != 0 {
 		t.Fatal("records scored without the feature enabled")
+	}
+}
+
+// TestClientRiskBoundaryEpsilon pins design part 4's boundary contract at
+// the review's cadence: ten weight-1 contributions 10ms apart at the default
+// 1800s half-life land ~1.7e-4 below the threshold set at 10 (every earlier
+// contribution of the burst decays while the later ones arrive), and the
+// tenth must still cross it — acted on, not the next one. The timestamps are
+// synthetic, so the wobble is deterministic: riskEpsilon must stay
+// proportionate to real decay noise, not float64 rounding.
+func TestClientRiskBoundaryEpsilon(t *testing.T) {
+	a := &App{}
+	thresholds := [4]int{10, 25, 50, 100}
+	weights := [riskSignalCount]int{2, 1, 1, 8, 1}
+	at := time.UnixMilli(1700000000000)
+	counts := [riskSignalCount]int{}
+	counts[riskSignalScannerPaths] = 1
+	op := riskOperation{site: 1, ip: "198.51.100.5", halfLife: 1800 * time.Second, thresholds: thresholds, weights: weights, writes: []riskWrite{{key: "boundary", kind: "ip", counts: counts}}}
+	for i := 1; i <= 10; i++ {
+		result := a.riskScores.contribute(at.Add(time.Duration(i-1)*10*time.Millisecond), op)
+		tier := riskTier(result.scores[0], thresholds)
+		if i < 10 && tier != "none" {
+			t.Fatalf("probe %d fired early at %v: the tolerance must never cross an unearned boundary", i, result.scores[0])
+		}
+		if i == 10 && tier != "log" {
+			t.Fatalf("the boundary-crossing probe 10 did not fire (score %v): the tolerance must absorb real inter-request decay", result.scores[0])
+		}
+	}
+}
+
+// TestClientRiskUnreliableIdentityNotScored pins the identity model's hard
+// line (design part 1.1): a request whose identity the trusted-proxy
+// configuration cannot resolve is never scored at all. Garbage and overlong
+// forwarded chains through a trusted proxy resolve to the PROXY's own
+// address with reliableIdentity=false — their contributions must land in no
+// record (not the proxy's, not a phantom), while a clean chain through the
+// same proxy still scores the real client. The 86400s half-life keeps the
+// control's boundary crossing deterministic under load; the epsilon itself
+// is pinned by TestClientRiskBoundaryEpsilon.
+func TestClientRiskUnreliableIdentityNotScored(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	api := clientRiskAdmin(t, a)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	p := defaultProtection()
+	// The transport peer is the trusted proxy; the forwarded chain carries
+	// the (unresolvable) client identity.
+	p.TrustedProxies = []string{"198.51.100.99/32"}
+	p.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 25, Block: 50, LongBlock: 100}}
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Unreliable", "hostnames": []string{"unreliable.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	probe := func(forwarded string) accessEvent {
+		t.Helper()
+		r := httptest.NewRequestWithContext(context.Background(), "GET", "https://unreliable.test/.env", nil)
+		r.TLS = &tls.ConnectionState{ServerName: "unreliable.test"}
+		r.RemoteAddr = "198.51.100.99:4000"
+		r.Header.Set("X-Forwarded-For", forwarded)
+		r.Header.Set("User-Agent", "Mozilla/5.0 Chrome/144")
+		r.Header.Set("Accept", "text/html")
+		r.Header.Set("Accept-Language", "en")
+		w := httptest.NewRecorder()
+		a.Public(w, r)
+		select {
+		case event := <-a.access:
+			return event
+		case <-time.After(time.Second):
+			t.Fatal("missing access event")
+		}
+		return accessEvent{}
+	}
+	// A garbage chain is unresolvable: the proxy's address comes back with
+	// reliableIdentity=false, and no record may receive the contribution —
+	// otherwise any client behind the proxy could raise the shared egress's
+	// record (the poisoning class the design excludes).
+	for i := 0; i < 3; i++ {
+		if event := probe("not-an-address"); containsSignal(event.signals, "risk_elevated") {
+			t.Fatal("an unresolvable identity was scored into a record", event.signals)
+		}
+	}
+	// An over-long chain (more than 32 entries) is equally unresolvable.
+	overlong := strings.Repeat("203.0.113.5,", 32) + "203.0.113.5"
+	for i := 0; i < 3; i++ {
+		if event := probe(overlong); containsSignal(event.signals, "risk_elevated") {
+			t.Fatal("an over-long chain was scored into a record", event.signals)
+		}
+	}
+	var listing struct {
+		Clients []riskEvidence `json:"clients"`
+	}
+	if e := json.Unmarshal(api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d", site), nil, 200), &listing); e != nil {
+		t.Fatal(e)
+	}
+	if len(listing.Clients) != 0 {
+		t.Fatalf("unreliable identities were scored: %+v", listing.Clients)
+	}
+	// Control: a clean single-entry chain through the same proxy resolves
+	// the real client and scores it — the fix must not suppress scoring
+	// wholesale.
+	for i := 0; i < 2; i++ {
+		if event := probe("203.0.113.50"); containsSignal(event.signals, "risk_elevated") {
+			t.Fatal("risk_elevated fired below the threshold")
+		}
+	}
+	if event := probe("203.0.113.50"); !containsSignal(event.signals, "risk_elevated") {
+		t.Fatal("the clean-chain control did not cross the log tier", event.signals)
+	}
+	if e := json.Unmarshal(api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d", site), nil, 200), &listing); e != nil {
+		t.Fatal(e)
+	}
+	if len(listing.Clients) != 1 || listing.Clients[0].IdentityKind != "ip" || listing.Clients[0].ClientIP != "203.0.113.50" || listing.Clients[0].Score != 3 || listing.Clients[0].Tier != "log" {
+		t.Fatalf("unexpected control record: %+v", listing.Clients)
+	}
+}
+
+// TestClientRiskFingerprintScoresDespiteUnreliableChain pins the other half
+// of design part 1.1: the fingerprint record is transport-derived (TLS
+// ClientHello, not header-spoofable), so it keeps scoring even when the
+// forwarded chain is unresolvable — but the proxy's IP record must not
+// appear alongside it.
+func TestClientRiskFingerprintScoresDespiteUnreliableChain(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	api := clientRiskAdmin(t, a)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	now := time.Now()
+	chain, key := testCertificate(t, []string{"unreliable-fp.test"}, 301, now.Add(-time.Hour), now.Add(24*time.Hour))
+	certID := mustID(t, api.call("POST", "/api/certificates", map[string]string{"name": "Unreliable TLS", "chain_pem": chain, "private_key_pem": key}, 200))
+	p := defaultProtection()
+	p.TrustedProxies = []string{"127.0.0.1/32"}
+	p.ClientFingerprinting = true
+	p.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 25, Block: 50, LongBlock: 100}}
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Unreliable FP", "hostnames": []string{"unreliable-fp.test"}, "upstream": up.URL, "certificate_id": certID, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	server, base := fingerprintTLSServer(t, a)
+	t.Cleanup(server.Close)
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "unreliable-fp.test"}}, Timeout: 60 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	for i := 0; i < 3; i++ {
+		r, e := http.NewRequestWithContext(context.Background(), "GET", base+"/.env", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		r.Host = "unreliable-fp.test"
+		r.Header.Set("X-Forwarded-For", "not-an-address")
+		res, e := client.Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e := res.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var listing struct {
+		Clients []riskEvidence `json:"clients"`
+	}
+	if e := json.Unmarshal(api.call("GET", fmt.Sprintf("/api/client-risk?site_id=%d", site), nil, 200), &listing); e != nil {
+		t.Fatal(e)
+	}
+	if len(listing.Clients) != 1 {
+		t.Fatalf("expected exactly the fingerprint record, got: %+v", listing.Clients)
+	}
+	record := listing.Clients[0]
+	if record.IdentityKind != "fingerprint" || record.Score != 3 || record.Tier != "log" {
+		t.Fatalf("fingerprint record not scored through the unresolvable chain: %+v", record)
+	}
+	if record.Contributions["scanner_paths"].Count != 3 || record.Contributions["scanner_paths"].Points != 3 {
+		t.Fatalf("scanner contributions missing from the fingerprint record: %+v", record.Contributions)
 	}
 }
 
