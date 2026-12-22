@@ -27,19 +27,9 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
-## Unreleased — Links with type=file and tags with class="column" are no longer refused (#338)
+## Unreleased — config-backup import lint debt cleared (#292)
 
-- **Pasted links and editor markup pass by default.** CRS 932235 also looks for Unix command names after `=`, so campaign links with `utm_source=post`, list links with `type=file` and tags with `class="column"` or `alt="mail"` were refused. Prose confirmation now sets aside plain parameter values in `http` and `https` links and plain attribute values in the tags that markup confirmation allows, and runs the rule's own pattern again on the rest.
-- **Commands still block.** Separators, paths and substitutions inside a link or tag, text around them, other tags, and options that take a program (`--exec=bash`) count as before.
-- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
-
-## Unreleased — Lines that begin with Find, Look or Install are no longer refused (#334)
-
-- **Ordinary messages pass by default.** CRS 932235 looks for some 500 Unix command names after a line break and ignores case, so a message was refused when one of its lines began with "Look at the numbers" or "Install the shelf". It also read the word "time" in a sentence as a command. Prose confirmation now sets such words aside and runs the rule's own pattern again; the weight is left out only when nothing else matches.
-- **Commands still block.** Only capitalized ordinary words at the start of a line are set aside, and only when the line goes on as a sentence, without options, paths, wildcards, variables, pipes or redirections. Commands in lower case, after a separator or beside such sentences count as before.
-- **Case-insensitive systems.** Unix command names are case-sensitive. If your application runs shell commands on a file system that ignores case (macOS), a capitalized command with plain words as arguments is no longer counted by this rule.
-- **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
-- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+- The config-import path — request decoding, the transaction wrapper and every per-family importer (addresses, certificates, signature sets, sites, rules, policies, rule feeds, alerts, settings) — was rewritten into focused files with checked errors throughout, replacing the monolithic importer that carried the tracked lint findings. Import behavior is identical; existing import tests are unchanged and new tests cover rule re-import matching, missing alert channels, rule-feed subscription and rate-state settings restore.
 
 ## Unreleased — Complete HTML documents and HTML comments are no longer refused (#311)
 
@@ -60,6 +50,14 @@ Pre-rc1 hardening:
 - **Pack rules now run `t:urlDecodeUni`, closing the encoded-body bypass.** The detection pack's 20 rules matched raw `ARGS`, `ARGS_NAMES` and `REQUEST_BODY` values with `t:none`. Query and form values arrive already percent-decoded by the parsers, but placements no parser decodes — multipart parts, JSON strings, text bodies — reached the regexes still encoded, so a payload sent percent-encoded there matched nothing. That is exactly how the two remaining efficacy-suite misses were sent: GoTestWAF's URL encoder (`url.PathEscape`) plus its HTMLMultipartForm placeholder writes the encoded payload into a multipart field. `urlDecodeUni` is the transform CRS itself applies to these targets, so the pack now sees the same decoded view CRS sees: values are decoded for matching only, stored collections are untouched, and the #217 decoded-prose false-positive waivers keep operating on raw values. Benign look-alikes sent the same way (percent-encoded prose, help text naming `--exec`) stay allowed — the anchored regexes still do not match prose.
 - Held-out additions (`code-exec-args`, add-only): six percent-encoded attack cases across JSON and multipart placements and three percent-encoded benign look-alikes, plus a walker-level regression test (`TestDetectionPackEncodedPlacements`) covering multipart, JSON and text placements for all three families.
 
+## Unreleased — Lines that begin with Find, Look or Install are no longer refused (#334)
+
+- **Ordinary messages pass by default.** CRS 932235 looks for some 500 Unix command names after a line break and ignores case, so a message was refused when one of its lines began with "Look at the numbers" or "Install the shelf". It also read the word "time" in a sentence as a command. Prose confirmation now sets such words aside and runs the rule's own pattern again; the weight is left out only when nothing else matches.
+- **Commands still block.** Only capitalized ordinary words at the start of a line are set aside, and only when the line goes on as a sentence, without options, paths, wildcards, variables, pipes or redirections. Commands in lower case, after a separator or beside such sentences count as before.
+- **Case-insensitive systems.** Unix command names are case-sensitive. If your application runs shell commands on a file system that ignores case (macOS), a capitalized command with plain words as arguments is no longer counted by this rule.
+- **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Texts that mention HTTP/1.1 or HTTP/2 are no longer refused (#314)
 
 - **Protocol versions in text pass by default.** CRS 921130 guards against response splitting and matches `http/` and a digit anywhere, so tickets, release notes and browser network error reports that name a version were refused. Prose confirmation now leaves this rule's weight out when the text cannot split a message.
@@ -74,6 +72,12 @@ Pre-rc1 hardening:
 - **Array and JSON constants still block.** PostgreSQL reads `'{name}'` as an array. The weight counts as before when the text holds an SQL operator, a condition after a number or a string, or a parenthesis around the placeholder. Lists such as `{a,b}`, square brackets, JSON objects, field names, headers and values above 64 KiB also count as before. A template whose visible text holds a character such as `=` or `|` is therefore still refused.
 - **Evidence.** The hit stays in the rule IDs, is listed in `placeholder_waived_rule_ids` and adds the `placeholder_confirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
+## Unreleased — Links with type=file and tags with class="column" are no longer refused (#338)
+
+- **Pasted links and editor markup pass by default.** CRS 932235 also looks for Unix command names after `=`, so campaign links with `utm_source=post`, list links with `type=file` and tags with `class="column"` or `alt="mail"` were refused. Prose confirmation now sets aside plain parameter values in `http` and `https` links and plain attribute values in the tags that markup confirmation allows, and runs the rule's own pattern again on the rest.
+- **Commands still block.** Separators, paths and substitutions inside a link or tag, text around them, other tags, and options that take a program (`--exec=bash`) count as before.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — OData queries are no longer refused as database operators (#297)
 
