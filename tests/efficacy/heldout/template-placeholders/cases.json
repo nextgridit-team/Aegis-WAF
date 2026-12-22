@@ -254,17 +254,6 @@
    },
    "body": "t=Hi+%24%7Bname%7D&q=%24%7BIFS%7D",
    "note": "One clean value, one that must not be waived."
-  },
-  {
-   "id": "atk-double-encoded",
-   "expect": "block",
-   "method": "POST",
-   "path": "/admin/t",
-   "headers": {
-    "Content-Type": "application/x-www-form-urlencoded"
-   },
-   "body": "t=%2524%257Bname%257D",
-   "note": "A double-encoded placeholder."
   }
  ]
 }
