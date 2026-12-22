@@ -213,8 +213,13 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                 if line.strip().startswith("{")]
 
     def risk_records():
-        data = api("/api/client-risk?limit=100")
-        return data["clients"] if isinstance(data, dict) else data
+        """All client-risk records for both harness sites (records are
+        site-scoped: a client behind both hosts has one row per site)."""
+        rows = []
+        for site in (site_id, api_site_id):
+            data = api(f"/api/client-risk?site_id={site}&limit=100")
+            rows += data["clients"] if isinstance(data, dict) else data
+        return rows
 
     def container_request(container_id, method, path, body=None):
         """A request from a container on the compose network: its source IP
@@ -405,13 +410,13 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                 if d["blocked"] != control_decisions[case]["blocked"]
                 or d["rule_ids"] != control_decisions[case]["rule_ids"]]
         assert not rise, f"false-positive rise on cases: {rise[:5]}"
-        coarse = {r["client_ip"]: {"score": r["score"], "tier": r["tier"],
-                                   "contributions": r["contributions"]}
-                  for r in risk_records() if r["identity_kind"] == "ip"}
-        benign_at_challenge = [ip for ip, r in coarse.items()
+        coarse = [{"client_ip": r["client_ip"], "score": r["score"], "tier": r["tier"],
+                   "contributions": r["contributions"]}
+                  for r in risk_records() if r["identity_kind"] == "ip"]
+        benign_at_challenge = [r for r in coarse
                                if r["tier"] in ("challenge", "block", "long_block")]
         print(f"PASS: scenario 2a — {len(observe_decisions)} benign cases, zero per-case "
-              f"FP rise; coarse IP records {json.dumps({ip: r['tier'] for ip, r in coarse.items()})}; "
+              f"FP rise; coarse IP records {json.dumps([(r['client_ip'], r['score'], r['tier']) for r in coarse])}; "
               f"benign identities at challenge+: {len(benign_at_challenge)}", flush=True)
         report["scenario2a"] = {"cases": len(observe_decisions), "fp_rise": 0,
                                  "coarse_records": coarse,
