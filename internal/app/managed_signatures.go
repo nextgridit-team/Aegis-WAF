@@ -33,6 +33,7 @@ type managedSignatureOptions struct {
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
 	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
+	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
@@ -73,7 +74,8 @@ type managedSignatureRuntime struct {
 	DecodeWAF coraza.WAF
 	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
 	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
-	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166) or
+	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166),
+	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231) or
 	// the rich-text field rules' weight (RichTextFields, issue #192).
 	AegisThreshold bool
 	ProseConfirm   bool
@@ -115,6 +117,9 @@ type managedSignatureResult struct {
 	// field was not counted toward the inbound threshold (issue #192);
 	// they stay in RuleIDs.
 	RichTextWaived []int `json:"rich_text_waived_rule_ids,omitempty"`
+	// MarkupWaived lists the XSS rules whose weight was not counted because
+	// the argument is inert markup (issue #231); they stay in RuleIDs.
+	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -194,6 +199,10 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
 		return o, invalid("GraphQL confirmation must be on or off")
+	}
+	var e error
+	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
+		return o, e
 	}
 	if o.Paranoia == 0 {
 		o.Paranoia = 1
@@ -298,7 +307,6 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	sort.Ints(out)
 	o.Exclusions = out
-	var e error
 	o.ScopedExclusions, e = normalizeSignatureExceptions(o.ScopedExclusions)
 	if e != nil {
 		return o, e
@@ -483,7 +491,7 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
 	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
 	configuration = requestConfiguration
-	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on" || len(options.RichTextFields) > 0) && known[proseBlockingRule]
+	aegisThreshold := options.appliesThreshold() && known[proseBlockingRule]
 	if aegisThreshold {
 		// CRS still computes and logs the anomaly score; the threshold is
 		// applied in inspectManaged (prose_confirmation.go).

@@ -22,14 +22,15 @@ const (
 
 func richTextRuntime(t testing.TB, mode string, fields ...richTextField) (*App, *managedSignatureRuntime) {
 	t.Helper()
-	a, runtime := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.RichTextFields = fields })
+	// Markup confirmation (#231) is off so these tests isolate the declaration.
+	a, runtime := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.RichTextFields, o.MarkupConfirmation = fields, "off" })
 	return a, runtime
 }
 
 func TestRichTextFieldsLetBenignEditorSavesThrough(t *testing.T) {
 	// Baseline: without declarations the corpus saves block at the default
 	// threshold — the red-first precondition the feature exists for.
-	plain, plainRuntime := proseRuntime(t, "block", nil)
+	plain, plainRuntime := richTextRuntime(t, "block")
 	for name, r := range map[string]*http.Request{
 		"markdown": proseRequest("POST", "/kb/articles/draft", richTextMarkdownBody),
 		"html":     proseRequest("POST", "/pages/44/save", richTextHTMLBody),
