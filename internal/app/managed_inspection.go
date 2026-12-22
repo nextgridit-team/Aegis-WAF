@@ -98,7 +98,8 @@ type managedInspection struct {
 // at which each interrupted.
 func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request, ip netip.Addr, resolved ...bool) (result managedSignatureResult, blocked bool, status int) {
 	result = managedSignatureResult{SetID: runtime.Set.ID, Version: runtime.Set.Version, Mode: options.Mode, Inspection: "complete", RuleIDs: []int{}}
-	if blocked, status = a.reserveManagedSlot(options, &result); blocked {
+	reserved, blocked, status := a.reserveManagedSlot(options, &result)
+	if blocked || !reserved {
 		return result, blocked, status
 	}
 	var releaseOnce sync.Once
@@ -130,17 +131,19 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 }
 
 // reserveManagedSlot takes an inspection slot. On exhaustion Observe
-// records the busy inspection and passes; Block fails closed.
-func (a *App) reserveManagedSlot(options managedSignatureOptions, result *managedSignatureResult) (bool, int) {
+// records the busy inspection and skips it; Block fails closed. The
+// reserved flag distinguishes a taken slot from a skipped observe so the
+// release path never drains a slot it did not take.
+func (a *App) reserveManagedSlot(options managedSignatureOptions, result *managedSignatureResult) (reserved bool, blocked bool, status int) {
 	select {
 	case a.managedSlots <- struct{}{}:
-		return false, 0
+		return true, false, 0
 	default:
 		result.Inspection = "busy"
 		if options.Mode == "observe" {
-			return false, 0
+			return false, false, 0
 		}
-		return true, http.StatusServiceUnavailable
+		return false, true, http.StatusServiceUnavailable
 	}
 }
 
