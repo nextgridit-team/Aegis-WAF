@@ -232,8 +232,16 @@ func (a *App) lockFeedForSync(ctx context.Context, id int64) (*pgxpool.Conn, fee
 	if e != nil {
 		return nil, feedSyncTarget{}, e
 	}
+	// The advisory lock key mixes the schema into the feed id: PostgreSQL
+	// advisory locks are database-global and ignore search_path, so schemas
+	// sharing one database (parallel tests, or deployments that partition a
+	// database by schema) must not block each other's syncs of the same feed
+	// id. In a single-schema deployment every session resolves the same
+	// current_schema(), so XOR-ing its hash is a fixed bijection on feed
+	// ids — distinct feeds keep distinct keys, the same feed keeps the same
+	// key across sessions, and lock semantics are unchanged.
 	var locked bool
-	if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(700020,$1::int)", id).Scan(&locked); e != nil {
+	if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(700020,$1::int # hashtext(current_schema()))", id).Scan(&locked); e != nil {
 		conn.Release()
 		return nil, feedSyncTarget{}, e
 	}
@@ -253,7 +261,9 @@ func (a *App) lockFeedForSync(ctx context.Context, id int64) (*pgxpool.Conn, fee
 // connection to the pool. A failed unlock closes the connection instead: the
 // pool then destroys it, and the server-side lock dies with the session.
 func unlockFeedSync(ctx context.Context, conn *pgxpool.Conn, id int64) {
-	if _, e := conn.Exec(ctx, "SELECT pg_advisory_unlock(700020,$1::int)", id); e != nil {
+	// The key derivation must mirror lockFeedForSync exactly: the unlock
+	// runs on the locked session, which resolves the same current_schema().
+	if _, e := conn.Exec(ctx, "SELECT pg_advisory_unlock(700020,$1::int # hashtext(current_schema()))", id); e != nil {
 		if closeErr := conn.Conn().Close(ctx); closeErr != nil {
 			slog.Error("failed to close the locked feed connection", "feed_id", id, "error", closeErr)
 		}
