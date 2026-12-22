@@ -53,6 +53,7 @@ type managedSignatureOptions struct {
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	SAMLConfirmation        string               `json:"saml_confirmation,omitempty"`
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	TextMediaTypes          string               `json:"text_media_types,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
@@ -109,6 +110,9 @@ type managedSignatureResult struct {
 	// Decoded names the request values whose Base64-decoded form matched
 	// (field, transformation chain, rule ids); never the decoded text.
 	Decoded []decodedField `json:"decoded,omitempty"`
+	// SAMLConfirmed names the arguments whose decoded value is a SAML message
+	// inspected without its XML envelope (issue #233).
+	SAMLConfirmed []string `json:"saml_confirmed_fields,omitempty"`
 	// XML names the field and kind of an XML entity declaration, external
 	// DTD or XInclude (layer "xml", issue #160); never the declaration.
 	XML *xmlFinding `json:"xml,omitempty"`
@@ -344,6 +348,10 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, e
 	}
 	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
+	if e != nil {
+		return o, e
+	}
+	o.SAMLConfirmation, e = normalizeSAMLConfirmation(o.SAMLConfirmation)
 	if e != nil {
 		return o, e
 	}

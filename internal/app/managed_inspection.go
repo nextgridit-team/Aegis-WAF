@@ -104,7 +104,9 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	responseState, _ := r.Context().Value(managedResponseKey{}).(*managedResponseState)
 	defer func() {
 		if responseState == nil || responseState.tx != transaction {
-			transaction.Close()
+			// Best-effort cleanup: the matches are collected above and the
+			// transaction is discarded, so its close error has no handler.
+			_ = transaction.Close()
 		}
 	}()
 	defer func() { collectManagedMatches(transaction, runtime, &result) }()
