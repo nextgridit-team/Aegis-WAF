@@ -76,6 +76,8 @@ type snapshot struct {
 }
 type accessEvent struct {
 	requestID, host, siteName                            string
+	replica                                              string
+	sequence                                             uint64
 	stdoutEmitted                                        bool
 	localGeo                                             *localGeoPolicy
 	observedCountry, locationSource, locationReferenceIP string
@@ -149,7 +151,8 @@ type App struct {
 	dbOK                          atomic.Bool
 	initialized                   atomic.Bool
 	access                        chan accessEvent
-	dropped                       atomic.Uint64
+	accessSequence                atomic.Uint64
+	loss                          accessLossCounters
 	stdoutDropped                 atomic.Uint64
 	unexportedAccess              atomic.Int64
 	unexportedAudit               atomic.Int64

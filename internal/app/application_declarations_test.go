@@ -241,11 +241,11 @@ func TestRichTextFieldMigrationMovesLegacyPolicyEntries(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	// The shipped version-38 block, extracted from the embedded schema, so
+	// The shipped version-39 block, extracted from the embedded schema, so
 	// the test runs what deployments run rather than a copy of it.
-	start := strings.Index(schema, "\n-- Version 38:")
+	start := strings.Index(schema, "\n-- Version 39:")
 	if start < 0 {
-		t.Fatal("schema.sql lost its version 38 block")
+		t.Fatal("schema.sql lost its version 39 block")
 	}
 	block := schema[start:]
 	if next := strings.Index(block[1:], "\n-- Version "); next >= 0 {
@@ -253,7 +253,7 @@ func TestRichTextFieldMigrationMovesLegacyPolicyEntries(t *testing.T) {
 	}
 	runMigration := func() {
 		if _, e := a.db.Exec(ctx, block); e != nil {
-			t.Fatalf("version 38 migration failed: %v", e)
+			t.Fatalf("version 39 migration failed: %v", e)
 		}
 	}
 	runMigration()
