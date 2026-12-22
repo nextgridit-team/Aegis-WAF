@@ -27,6 +27,12 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Upload file names with an apostrophe or semicolon are no longer refused (#252)
+
+- **Names such as `Mary O'Neill.pdf` upload by default.** CRS 920120 refuses any upload whose file name contains an apostrophe or a semicolon. The new `managed_signatures.upload_name_confirmation` option (`on`, default, or `off`) does not count that rule on file names when every part header has the exact form browsers send and every such name is ordinary: apostrophes inside or directly after words, semicolons only before a number, and no file extension in front of either. Names that hide a second name or file type, or that carry SQL, shell or script text, count as before, and so do names with `=`, `&`, `"`, `\` or `%` beside an apostrophe or semicolon. Because 920120 was the only default rule that stopped SQL text in file names, confirmed names now also run through the CRS attack detectors.
+- **Evidence.** The hit stays in the rule IDs, is listed in `upload_name_waived_rule_ids` and adds the `upload_name_confirmed` signal.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that passes file names unescaped to a database or a shell should fix that, and can set `managed_signatures.upload_name_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies.
+
 ## Unreleased — Task lists, multi-line notes and Boolean searches no longer count as SQL injection (#232)
 
 - **Ordinary lists and notes pass by default.** Prose confirmation read one line of plain words only, so a checklist with "select", "delete" and "from" on different lines was blocked. It now accepts several lines, each with an optional `- ` or `- [ ]` marker, when libinjection clears every line and the whole text, with and without the markers.

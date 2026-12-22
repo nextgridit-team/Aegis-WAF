@@ -36,6 +36,7 @@ type managedSignatureOptions struct {
 	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
+	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
@@ -77,7 +78,8 @@ type managedSignatureRuntime struct {
 	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
 	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
 	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166),
-	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231) or
+	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231),
+	// 920120 weight on ordinary file names (UploadNames, issue #252) or
 	// the rich-text field rules' weight (RichTextFields, issue #192).
 	AegisThreshold bool
 	ProseConfirm   bool
@@ -85,8 +87,9 @@ type managedSignatureRuntime struct {
 	// once percent-decoded (issue #217); only with ProseConfirm.
 	ProseDecoded   bool
 	GraphQLConfirm bool
-	// LiteralWAF inspects GraphQL string literals: the decode engine's
-	// detectors, compiled even when decode inspection itself is off.
+	// LiteralWAF inspects GraphQL string literals and confirmed upload
+	// names: the decode engine's detectors, compiled even when decode
+	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
 }
@@ -129,6 +132,9 @@ type managedSignatureResult struct {
 	// MarkupWaived lists the XSS rules whose weight was not counted because
 	// the argument is inert markup (issue #231); they stay in RuleIDs.
 	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
+	// UploadNameWaived lists 920120 when its weight was not counted because
+	// the uploaded file names are ordinary (issue #252); it stays in RuleIDs.
+	UploadNameWaived []int `json:"upload_name_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -220,6 +226,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, invalid("GraphQL confirmation must be on or off")
 	}
 	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
+		return o, e
+	}
+	if o.UploadNames, e = normalizeUploadNames(o.UploadNames); e != nil {
 		return o, e
 	}
 	if o.Paranoia == 0 {
@@ -541,10 +550,10 @@ SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setva
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
-	// The decode engine also inspects GraphQL string literals.
+	// The decode engine also inspects GraphQL string literals and file names.
 	var decodeWAF, literalWAF coraza.WAF
 	graphqlConfirm := options.GraphQLConfirmation == "on" && aegisThreshold
-	if options.DecodeInspection == "on" || graphqlConfirm {
+	if options.DecodeInspection == "on" || graphqlConfirm || options.UploadNames == "on" {
 		removed := ""
 		if len(options.Exclusions) > 0 {
 			ids := []string{}
