@@ -356,6 +356,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) { //nolint:cyclop,f
 		if len(managedResult.UploadNameWaived) > 0 {
 			signals = append(signals, "upload_name_confirmed")
 		}
+		if len(managedResult.ImageWaived) > 0 {
+			signals = append(signals, "image_confirmed")
+		}
 		if len(managedResult.HeaderFields) > 0 {
 			signals = append(signals, "header_signature")
 		}
