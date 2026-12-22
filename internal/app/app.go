@@ -981,5 +981,9 @@ func (a *App) challenge(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprint(w, response)
+	if _, e := fmt.Fprint(w, response); e != nil {
+		// The challenge body failed mid-write; the connection is the
+		// visitor's and nothing recoverable remains to send.
+		slog.Warn("writing the ACME challenge response failed", "error", e)
+	}
 }

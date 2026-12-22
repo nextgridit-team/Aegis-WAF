@@ -65,8 +65,10 @@ func (c *botClearanceCache) remember(key string, expires int64) {
 }
 func (a *App) botMAC(purpose, value string) string {
 	h := hmac.New(sha256.New, a.cfg.Key)
-	io.WriteString(h, "aegis-bot-v1:"+purpose+":")
-	io.WriteString(h, value)
+	// hash.Hash's Write is documented never to return an error, so these
+	// discards name an impossible error rather than dropping a real one.
+	_, _ = io.WriteString(h, "aegis-bot-v1:"+purpose+":")
+	_, _ = io.WriteString(h, value)
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (a *App) encodeBotCookie(c botClaims) (string, error) {
