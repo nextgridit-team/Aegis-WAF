@@ -137,10 +137,12 @@ type waiverModes struct {
 	prose bool
 	// decoded: prose confirmation also accepts values that are prose once
 	// percent-decoded (#217); only with prose.
-	decoded  bool
-	graphql  bool
-	markup   bool
-	richText map[string]bool
+	decoded bool
+	// structured: also lists and Boolean searches (#232); only with prose.
+	structured bool
+	graphql    bool
+	richText   map[string]bool
+	markup     bool
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -148,6 +150,7 @@ type waiverModes struct {
 // literal pass.
 type waiverOutcome struct {
 	waived         []int
+	searchWaived   []int
 	graphqlWaived  []int
 	richTextWaived []int
 	markupWaived   []int
@@ -179,8 +182,11 @@ type waiverContext struct {
 	prose     waiverFamily
 	graphql   waiverFamily
 	richText  waiverFamily
-	markup    waiverFamily
-	arguments markupArguments
+	search    waiverFamily
+	// structured is the per-argument memo of structured_text.go.
+	structured structuredArguments
+	markup     waiverFamily
+	arguments  markupArguments
 }
 
 // waiveData removes the weight of one matched value under the first family
@@ -198,6 +204,8 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
 		w.removed += weight
 		w.richText.add(id)
+	default:
+		w.waiveStructured(state, id, data, weight)
 	}
 }
 
@@ -247,23 +255,27 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		return true, true, outcome
 	}
 	ctx := waiverContext{
-		modes:     modes,
-		arguments: markupArguments{},
-		markup:    waiverFamily{seen: map[int]bool{}},
-		prose:     waiverFamily{seen: map[int]bool{}},
-		graphql:   waiverFamily{seen: map[int]bool{}},
-		richText:  waiverFamily{seen: map[int]bool{}},
+		modes:      modes,
+		prose:      waiverFamily{seen: map[int]bool{}},
+		graphql:    waiverFamily{seen: map[int]bool{}},
+		richText:   waiverFamily{seen: map[int]bool{}},
+		search:     waiverFamily{seen: map[int]bool{}},
+		structured: structuredArguments{},
+		arguments:  markupArguments{},
+		markup:     waiverFamily{seen: map[int]bool{}},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
 	}
 	ctx.scan(tx, state)
 	sort.Ints(ctx.prose.ids)
+	sort.Ints(ctx.search.ids)
 	sort.Ints(ctx.graphql.ids)
 	sort.Ints(ctx.richText.ids)
 	sort.Ints(ctx.markup.ids)
 	return true, score-ctx.removed >= threshold, waiverOutcome{
 		waived:         ctx.prose.ids,
+		searchWaived:   ctx.search.ids,
 		graphqlWaived:  ctx.graphql.ids,
 		richTextWaived: ctx.richText.ids,
 		markupWaived:   ctx.markup.ids,

@@ -33,6 +33,7 @@ type managedSignatureOptions struct {
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
 	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
 	ProseDecoded            string               `json:"prose_confirmation_decoded,omitempty"`
+	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
@@ -111,6 +112,10 @@ type managedSignatureResult struct {
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
 	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// SearchWaived lists the SQLi rules whose weight was not counted because
+	// the argument is a Boolean search that cannot be valid SQL (issue
+	// #232); they stay in RuleIDs.
+	SearchWaived []int `json:"search_waived_rule_ids,omitempty"`
 	// GraphQLFields names the arguments confirmed as valid GraphQL documents
 	// and GraphQLWaived the regex rules whose weight on them was not counted;
 	// their string literals were inspected separately (Decoded, chain
@@ -204,13 +209,16 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
 		return o, invalid("prose confirmation of decoded values must be on or off")
 	}
+	var e error
+	if o.ProseStructured, e = normalizeStructuredText(o.ProseStructured); e != nil {
+		return o, e
+	}
 	if o.GraphQLConfirmation == "" {
 		o.GraphQLConfirmation = "on"
 	}
 	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
 		return o, invalid("GraphQL confirmation must be on or off")
 	}
-	var e error
 	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
 		return o, e
 	}
