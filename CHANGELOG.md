@@ -41,6 +41,12 @@ Pre-rc1 hardening:
 - **The decision is ordered and scoped.** It runs after network access and the per-request rules — a clear attack still blocks per-request, and network access still wins — and only for a request that would otherwise reach the upstream. The evaluated record is the fingerprint's when the request carried one (a shared egress cannot raise other fingerprints' tiers behind a NAT) and the resolved IP's otherwise. Enforce mode fails closed with `503` when the risk state cannot be evaluated, mirroring the bot layer's state-unavailable precedent; in Observe mode a shared-backend error still only signals. The response-time contributions — the upstream 4xx and the failed-challenge attribution (weight 8, once per challenge id, the same evidence observe mode reads) — still land after the response completes and affect the next request's evaluation, so a bot that ignores challenges escalates to the block tier at the same rate in both modes. A request the per-request rules blocked never reaches the tier evaluation, so its managed-rule hits do not accumulate in enforce mode (the design doc scopes this observe/enforce asymmetry).
 - **Visibility.** Tier actions record `risk_challenge`, `risk_block` and `risk_long_block` alongside `risk_elevated`; the evidence object's `blocked_until` now carries the enforcement block's end. Both state backends (memory and Redis/Dragonfly, whose Lua script runs the same ladder server-side) persist `block_until`, the escalation count and the reset clock. A new Scenario 1 phase in the efficacy harness drives a multi-request scanner: a control run with the feature off forwards every probe, enforce mode reaches the challenge tier in bounded requests and the temporary-block tier under sustained probing, and the record's half-life arithmetic is asserted against the decay claim.
 
+## Unreleased — UNC and administrative-share paths are detected (#162)
+
+- **Two detection-pack rules.** A UNC path to an administrative share (`\\host\c$\…`, `admin$`, `ipc$`, forward-slash forms, any host including IPv6) and the NT device-namespace prefixes (`\\?\`, `\\.\`, `\\??\` followed by a drive, a separator or a device word) now add critical weight to the inbound score (pack rule IDs 600060 and 600061, class `path-traversal`). Plain traversal rules look for `../` and sensitive file names; these shapes match neither.
+- **Precision.** Legitimate SMB shares (no `$`), custom hidden shares (`\\server\archive$`), plain Windows paths and prose that mentions a dollar amount or the UNC syntax do not match.
+- **Coverage.** Query parameters, form fields, JSON values (escaped backslashes), single path segments (through path inspection), Base64-encoded values (through decode inspection) and percent-encoded values in placements no request parser decodes (multipart parts, JSON strings), through the pack rules' `urlDecodeUni` transform. Signed feed release 16.
+
 ## Unreleased — Texts that mention PowerShell are no longer refused (#325)
 
 - **Mentions pass by default.** CRS 932120 looks for the word `powershell` and 420 PowerShell command names anywhere in an argument, so job advertisements, tickets and phrases such as "the new-item page" were refused. Prose confirmation now leaves this rule's weight out when no value can run a listed command.
@@ -65,6 +71,12 @@ Pre-rc1 hardening:
 - **Programs and other extensions still block.** The weight counts as before for the names of DOS programs (`command.com`), for paths through directories such as `cgi-bin` or `scripts`, for encoded names, and for every other extension, such as `example.com.sql` or `example.com.key`. A `.com` program under another name, in another directory, looks like a domain and is no longer refused by this rule.
 - **Evidence.** The hit stays in the rule IDs, is listed in `domain_waived_rule_ids` and adds the `domain_confirmed` signal.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.domain_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies.
+
+## Unreleased — Replies that quote the headers of the earlier mail are no longer refused (#355)
+
+- **Quoted mails pass by default.** Detection pack rule 600020 looks for mail headers at the start of a line, so a reply or note that quotes `From:`, `To:` and `Subject:` of an earlier mail was refused. A mail header section ends at its first empty line. Prose confirmation therefore sets aside `From`, `To`, `CC`, `Subject` and `Reply-To` lines that stand below some text and an empty line, and runs the rule's own pattern again on the rest.
+- **Injected headers still block.** Header lines without text and an empty line above them, `BCC` and MIME headers, SMTP and IMAP commands, encoded line breaks, and values that mix kinds of line breaks count as before. So does a value that begins with the quoted headers.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The hit stays in the evidence, and 600020 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — detection pack rules percent-decode body values (#222)
 
@@ -93,6 +105,12 @@ Pre-rc1 hardening:
 - **Array and JSON constants still block.** PostgreSQL reads `'{name}'` as an array. The weight counts as before when the text holds an SQL operator, a condition after a number or a string, or a parenthesis around the placeholder. Lists such as `{a,b}`, square brackets, JSON objects, field names, headers and values above 64 KiB also count as before. A template whose visible text holds a character such as `=` or `|` is therefore still refused.
 - **Evidence.** The hit stays in the rule IDs, is listed in `placeholder_waived_rule_ids` and adds the `placeholder_confirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
+## Unreleased — Links with type=file and tags with class="column" are no longer refused (#338)
+
+- **Pasted links and editor markup pass by default.** CRS 932235 also looks for Unix command names after `=`, so campaign links with `utm_source=post`, list links with `type=file` and tags with `class="column"` or `alt="mail"` were refused. Prose confirmation now sets aside plain parameter values in `http` and `https` links and plain attribute values in the tags that markup confirmation allows, and runs the rule's own pattern again on the rest.
+- **Commands still block.** Separators, paths and substitutions inside a link or tag, text around them, other tags, and options that take a program (`--exec=bash`) count as before.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — OData queries are no longer refused as database operators (#297)
 
