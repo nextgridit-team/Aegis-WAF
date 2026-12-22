@@ -289,7 +289,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
 
         baseline = next(policy for policy in api("/api/policies") if policy["built_in"])
 
-        def put_policy(client_risk=None, fingerprinting=None):
+        def put_policy(client_risk=None):
             spec = baseline["spec"]
             write_spec = {key: value for key, value in spec.items()
                           if key not in ("groups", "community_mitigations")}
@@ -304,8 +304,6 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                     "rule_ids": [rule["rule_id"] for rule in community.get("rules") or []]}
             if client_risk is not None:
                 write_spec["client_risk"] = client_risk
-            if fingerprinting is not None:
-                write_spec["client_fingerprinting"] = fingerprinting
             current = next(policy for policy in api("/api/policies") if policy["built_in"])
             api(f"/api/policies/{current['id']}", "PUT", {"spec": write_spec,
                 "revision": current["revision"],
@@ -491,8 +489,15 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                                  "benign_at_challenge": benign_at_challenge}
 
         # ---- Scenario 2b: fingerprinting on, distinct TLS clients ---------
-        put_policy(client_risk={"mode": "observe", "half_life_s": HALF_LIFE_S}, fingerprinting=True)
-        print("PASS: client_fingerprinting on", flush=True)
+        # Client fingerprinting is a site-level privacy decision (policies
+        # inherit it): enable it on the site's protection override.
+        current_site = next(s for s in api("/api/sites") if s["id"] == site_id)
+        api(f"/api/sites/{site_id}", "PUT", {
+            "name": current_site["name"], "hostnames": current_site["hostnames"],
+            "upstream": current_site["upstream"], "redirect_https": current_site["redirect_https"],
+            "preserve_host": current_site["preserve_host"], "enabled": current_site["enabled"],
+            "protection": {"client_fingerprinting": True}})
+        print("PASS: site client_fingerprinting on", flush=True)
         contexts = fingerprint_contexts(BENIGN_FINGERPRINTS + 1)
         # Pre-flight: keep only contexts whose TLS handshake the server
         # accepts (CBC suites are Go-supported but not guaranteed); each
