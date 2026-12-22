@@ -240,12 +240,14 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
 			markup:     runtime.Options.MarkupConfirmation == "on",
 			uploads:    runtime.Options.UploadNames == "on",
+			images:     runtime.Options.ImageConfirmation == "on",
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
 		result.GraphQLWaived = outcome.graphqlWaived
 		result.RichTextWaived = outcome.richTextWaived
 		result.MarkupWaived = outcome.markupWaived
+		result.ImageWaived = outcome.imageWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
