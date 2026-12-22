@@ -1,11 +1,10 @@
 # Client risk scoring: cross-request reputation with decay and graduated enforcement
 
-Status: **design proposal — no behavior change, owner decision required.** Written
-2026-12-21 for issue #198 (epic #197, stage 1). Nothing in this document is
-implemented; the accompanying change adds this document, a pointer from the
-documentation index and a pointer from [current limitations](limitations.md).
-Product code starts only after this design merges, and the stage 2–5 issues are
-filed after that, not here.
+Status: **stage 2 shipped in Observe mode (#209); the enforcement tiers and later
+stages remain design.** Written 2026-12-21 for issue #198 (epic #197, stage 1).
+Stage 2 shipped the score accumulation, decay and the `risk_elevated` signal with
+no traffic action; the enforcement tiers below (challenge, block, long-block) and
+the later stages are not implemented yet, and this document is the design for them.
 
 Aegis judges every request on its own. CRS anomaly scoring adds up evidence
 *within* one request, the flood budgets judge one instant, and then the request
