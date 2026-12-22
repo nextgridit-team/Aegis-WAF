@@ -769,6 +769,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		if len(managedResult.ImageWaived) > 0 {
 			signals = append(signals, "image_confirmed")
 		}
+		if len(managedResult.PlaceholderWaived) > 0 {
+			signals = append(signals, "placeholder_confirmed")
+		}
 		if len(managedResult.HeaderFields) > 0 {
 			signals = append(signals, "header_signature")
 		}
