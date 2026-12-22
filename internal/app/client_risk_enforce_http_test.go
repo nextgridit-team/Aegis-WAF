@@ -163,7 +163,9 @@ func TestClientRiskEnforceChallengeRoutesThroughBotFlow(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		res.Body.Close()
+		if e := res.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
 		return res
 	}
 	for i := 0; i < 2; i++ {
@@ -267,7 +269,9 @@ func TestClientRiskEnforceNATSeparation(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		res.Body.Close()
+		if e := res.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
 		return res.StatusCode
 	}
 	benignGet := func() int {
@@ -280,7 +284,9 @@ func TestClientRiskEnforceNATSeparation(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		res.Body.Close()
+		if e := res.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
 		return res.StatusCode
 	}
 	if code := benignGet(); code != 200 {
