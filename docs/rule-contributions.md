@@ -39,6 +39,43 @@ Checks cover bounded rules, required metadata, SHA-256, revisions and positive /
 negative regression cases. They do not prove exploit coverage or low false-positive
 rates for every application.
 
+## Contribute a detection file
+
+Detection files extend coverage for attack classes where the CRS anomaly engine
+has known gaps (NoSQL query operators, LDAP filter injection, mail header and
+command injection, template/SSI injection, modern XSS variants). They are
+ModSecurity/SecLang syntax under `rules/community/detections/<class>.conf` and
+ship inside the same signed release package as the JSON rules, so the submission
+path is identical: fork, add a file, run the checks above, open a PR. The
+builder collects `detections/*.conf` automatically and bumps the release
+descriptor to schema 4.
+
+Authoring constraints, enforced at parse time on every load:
+
+- IDs live in the 600000–609999 band, one stable ID per rule, kebab-case file
+  names (`[a-z0-9][a-z0-9-]*.conf`), at most 32 files of 64 KiB each per pack.
+- Every rule is `phase:2`, `pass`, `t:none,t:urlDecodeUni` (optionally followed
+  by `t:lowercase`) and `severity:'CRITICAL'` with a `msg:'...'` summary, an
+  `attack-class/<name>` tag and a `paranoia-level/1` tag. Phase 1 is rejected:
+  pack rules must score after CRS initialization (rule 901) sets the scoring
+  variables and before the blocking evaluation (rule 949) reads them. The
+  `urlDecodeUni` transform decodes percent-encoded values for matching — the
+  same transform CRS applies to these targets — so a payload sent percent-
+  encoded in a placement no parser decodes (multipart part, JSON string, text
+  body) reaches the regex decoded, like query and form values already do.
+- No disruptive actions (`deny`, `drop`, `redirect`, …). Pack rules only carry
+  `setvar:tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}` — the
+  policy's mode, paranoia level and thresholds keep deciding.
+- Regexes are Go RE2 (coraza): no lookaheads and no backreferences.
+- The file's rules apply to every policy with
+  `managed_signatures.detection_pack` enabled; operators can exclude a pack
+  rule ID like any CRS rule.
+
+Record benign look-alikes as held-out cases (`tests/efficacy/heldout/`) in the
+same PR: a detection file whose matches raise the benign block rate is a
+regression, not a tuning exercise. Never edit recorded cases to make a number
+improve; add new cases instead.
+
 ## Maintainer review and publication
 
 Review the actual declarative definition and all compatibility notes. Check the

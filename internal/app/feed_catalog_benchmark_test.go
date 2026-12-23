@@ -3,9 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
-	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
 	"net/http/httptest"
 	"testing"
+
+	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
 )
 
 // Measures this actual catalogue's bounded matcher path, including fresh fact
@@ -23,7 +24,7 @@ func BenchmarkCommunityCatalogue(b *testing.B) {
 	if e != nil {
 		b.Fatal(e)
 	}
-	candidates, e := parseCataloguePackage(context.Background(), manifest, raw)
+	candidates, _, e := parseCataloguePackage(context.Background(), manifest, raw)
 	if e != nil {
 		b.Fatal(e)
 	}

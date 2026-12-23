@@ -21,7 +21,8 @@ func contentTypeRequest(method, path, contentType, body string) *http.Request {
 
 // TestContentTypeProfiles pins the profile defaults: API and streaming sites
 // accept NDJSON, octet-stream and CSP-report bodies without operator
-// configuration; web sites keep the CRS default families only.
+// configuration; web sites keep the CRS default families, and every site
+// accepts what browsers send on their own: CSP reports and text/plain (#286).
 func TestContentTypeProfiles(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -32,7 +33,8 @@ func TestContentTypeProfiles(t *testing.T) {
 		"web": {
 			"application/x-ndjson":              403,
 			"application/octet-stream":          403,
-			"application/csp-report":            403,
+			"application/csp-report":            200,
+			"text/plain":                        200,
 			"application/json":                  200,
 			"application/vnd.api+json":          200,
 			"application/xml":                   200,
@@ -46,7 +48,7 @@ func TestContentTypeProfiles(t *testing.T) {
 			"application/x-protobuf":     403,
 			"application/msgpack":        403,
 			"application/grpc-web+proto": 403,
-			"text/plain":                 403,
+			"text/plain":                 200,
 			"application/x-evil":         403,
 		},
 		"streaming": {

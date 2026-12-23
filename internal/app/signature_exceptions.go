@@ -9,10 +9,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 )
+
+// maxExclusionLifetime bounds how far out any scoped exception may expire.
+const maxExclusionLifetime = 30 * 24 * time.Hour
 
 // Exceptions are typed and scoped; no caller-provided SecLang is accepted.
 // Path and source predicates are ANDed. Parameter targets only exempt that
@@ -22,6 +26,11 @@ type signatureException struct {
 	PathPrefix  string   `json:"path_prefix,omitempty"`
 	ClientCIDRs []string `json:"client_cidrs,omitempty"`
 	Parameters  []string `json:"parameters,omitempty"`
+	// ExpiresAt bounds the exception's lifetime; the engine stops honoring
+	// it once the time passes. Tighten-only and capped agent keys must set
+	// it on every exclusion they add (#224); administrators may leave it
+	// unset for a standing exclusion.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 var exceptionParameter = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -29,7 +38,7 @@ var exceptionParameter = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 // scopedExclusionKeys is the complete allowlist of JSON keys a scoped
 // exception accepts. Unknown keys are rejected by name so a misspelled scope
 // cannot silently widen an exclusion.
-var scopedExclusionKeys = map[string]bool{"rule_ids": true, "path_prefix": true, "parameters": true, "client_cidrs": true}
+var scopedExclusionKeys = map[string]bool{"rule_ids": true, "path_prefix": true, "parameters": true, "client_cidrs": true, "expires_at": true}
 
 // rejectUnknownScopedExclusionKeys scans a raw policy-save request body for
 // scoped exclusion objects carrying keys outside the allowlist. It runs before
@@ -80,8 +89,11 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 			return nil, invalid("scope an exception to a path, client range or parameter")
 		}
 		for _, id := range v.RuleIDs {
+			if detectionPackBand(id) {
+				continue
+			}
 			if id < 910000 || (id >= 949000 && id < 950000) || id >= 959000 {
-				return nil, invalid("scoped exceptions apply to request detection IDs 910000–948999 or response detection IDs 950000–958999")
+				return nil, invalid("scoped exceptions apply to pack detection IDs 600000–609999, request detection IDs 910000–948999 or response detection IDs 950000–958999")
 			}
 			if id >= 950000 && len(v.Parameters) > 0 {
 				return nil, invalid("response exceptions use path/client scopes, not request parameters")
@@ -90,6 +102,14 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 		for _, p := range v.Parameters {
 			if !exceptionParameter.MatchString(p) {
 				return nil, invalid("parameter names must contain 1–64 letters, digits, dots, underscores or hyphens")
+			}
+		}
+		if v.ExpiresAt != nil {
+			if v.ExpiresAt.Before(time.Now()) {
+				return nil, invalid("scoped exception expiry must be in the future")
+			}
+			if v.ExpiresAt.After(time.Now().Add(maxExclusionLifetime)) {
+				return nil, invalid("scoped exception expiry must be at most 30 days out")
 			}
 		}
 		cidrs, _, e := normalizeNetworkCIDRs(v.ClientCIDRs)
@@ -127,8 +147,15 @@ func applySignatureExceptions(tx types.Transaction, values []signatureException,
 	if !ok {
 		return fmt.Errorf("transaction variables unavailable")
 	}
+	now := time.Now()
 	path := matchPath(r.URL.Path)
 	for n, v := range values {
+		// An expired exception stops being honored: the SecRule that would
+		// raise its TX variable never fires, so its ctl:ruleRemoveById
+		// directives stay inert and the rules keep inspecting.
+		if v.ExpiresAt != nil && !now.Before(*v.ExpiresAt) {
+			continue
+		}
 		if v.PathPrefix != "" && !strings.HasPrefix(path, matchPath(v.PathPrefix)) {
 			continue
 		}

@@ -232,8 +232,16 @@ func (a *App) lockFeedForSync(ctx context.Context, id int64) (*pgxpool.Conn, fee
 	if e != nil {
 		return nil, feedSyncTarget{}, e
 	}
+	// The advisory lock key mixes the schema into the feed id: PostgreSQL
+	// advisory locks are database-global and ignore search_path, so schemas
+	// sharing one database (parallel tests, or deployments that partition a
+	// database by schema) must not block each other's syncs of the same feed
+	// id. In a single-schema deployment every session resolves the same
+	// current_schema(), so XOR-ing its hash is a fixed bijection on feed
+	// ids — distinct feeds keep distinct keys, the same feed keeps the same
+	// key across sessions, and lock semantics are unchanged.
 	var locked bool
-	if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(700020,$1::int)", id).Scan(&locked); e != nil {
+	if e = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock(700020,$1::int # hashtext(current_schema()))", id).Scan(&locked); e != nil {
 		conn.Release()
 		return nil, feedSyncTarget{}, e
 	}
@@ -253,7 +261,9 @@ func (a *App) lockFeedForSync(ctx context.Context, id int64) (*pgxpool.Conn, fee
 // connection to the pool. A failed unlock closes the connection instead: the
 // pool then destroys it, and the server-side lock dies with the session.
 func unlockFeedSync(ctx context.Context, conn *pgxpool.Conn, id int64) {
-	if _, e := conn.Exec(ctx, "SELECT pg_advisory_unlock(700020,$1::int)", id); e != nil {
+	// The key derivation must mirror lockFeedForSync exactly: the unlock
+	// runs on the locked session, which resolves the same current_schema().
+	if _, e := conn.Exec(ctx, "SELECT pg_advisory_unlock(700020,$1::int # hashtext(current_schema()))", id); e != nil {
 		if closeErr := conn.Conn().Close(ctx); closeErr != nil {
 			slog.Error("failed to close the locked feed connection", "feed_id", id, "error", closeErr)
 		}
@@ -298,6 +308,7 @@ type feedFetchResult struct {
 	doc        feedDocument
 	manifest   ruleManifest
 	candidates []catalogueCandidate
+	detections []detectionFile
 	nextETag   string
 	unchanged  bool
 }
@@ -307,7 +318,7 @@ func (a *App) fetchFeedUpdate(ctx context.Context, target feedSyncTarget) (feedF
 	var result feedFetchResult
 	var e error
 	if target.site == 0 {
-		result.manifest, result.candidates, result.nextETag, result.unchanged, e = a.fetchCatalogue(ctx, target.url, target.etag)
+		result.manifest, result.candidates, result.detections, result.nextETag, result.unchanged, e = a.fetchCatalogue(ctx, target.url, target.etag)
 		return result, e
 	}
 	result.doc, result.nextETag, result.unchanged, e = a.fetchFeed(ctx, target.url, target.etag, target.site)
@@ -332,7 +343,7 @@ func (a *App) stageFeedSyncUpdate(ctx context.Context, tx pgx.Tx, id int64, targ
 		return nil
 	}
 	if target.site == 0 {
-		return commitCatalogue(ctx, tx, id, fetched.manifest, fetched.candidates, a.growthLimits())
+		return commitCatalogue(ctx, tx, catalogueCommit{ID: id, Manifest: fetched.manifest, Items: fetched.candidates, Detections: fetched.detections, Limits: a.growthLimits()})
 	}
 	return stageFeedItems(ctx, tx, id, fetched.doc, a.growthLimits())
 }
@@ -369,7 +380,13 @@ func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETa
 	return tx.Commit(ctx)
 }
 func (a *App) FeedWorker(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
+	// Zero keeps the production cadence; tests inject a shorter interval so
+	// scheduled-sync enforcement is observed without waiting a full tick.
+	interval := a.cfg.FeedInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {

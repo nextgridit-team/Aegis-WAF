@@ -35,6 +35,20 @@ type testAPI struct {
 	base, csrf string
 }
 
+// swapDefaultTransport replaces http.DefaultTransport for the rest of the test
+// and returns the previous one. The ACME client has no transport of its own, so
+// a test CA can only be reached this way. Every HTTP client in the process
+// reads the variable, so the test must not be parallel: t.Setenv panics if it
+// or a parent is.
+func swapDefaultTransport(t *testing.T, transport http.RoundTripper) http.RoundTripper {
+	t.Helper()
+	t.Setenv("AEGIS_TEST_NOT_PARALLEL", "1")
+	previous := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	return previous
+}
+
 func (c *testAPI) call(method, path string, body any, want int) []byte {
 	c.t.Helper()
 	b, _ := json.Marshal(body)
@@ -56,12 +70,21 @@ func (c *testAPI) call(method, path string, body any, want int) []byte {
 	}
 	return data
 }
+
+// dbTestSlots bounds how many database-backed tests run concurrently: the
+// suite parallelizes across the host's cores, but every replica keeps its
+// own connection pool and the postgres behind TEST_DATABASE_URL caps
+// concurrent connections. Serial tests acquire and release immediately.
+var dbTestSlots = make(chan struct{}, 12)
+
 func testDB(t *testing.T) Config {
 	t.Helper()
 	raw := os.Getenv("TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("set TEST_DATABASE_URL to run real PostgreSQL integration tests")
 	}
+	dbTestSlots <- struct{}{}
+	t.Cleanup(func() { <-dbTestSlots })
 	ctx := context.Background()
 	admin, e := pgxpool.New(ctx, raw)
 	if e != nil {
@@ -79,7 +102,7 @@ func testDB(t *testing.T) Config {
 	q := u.Query()
 	q.Set("search_path", schemaName)
 	u.RawQuery = q.Encode()
-	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond}
+	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond, FeedInterval: 50 * time.Millisecond}
 }
 func newTestReplica(t *testing.T, cfg Config) *App {
 	t.Helper()
@@ -268,9 +291,7 @@ func TestIntegration(t *testing.T) {
 		c.t = t
 		ca := newTestCA(t, a, b)
 		defer ca.server.Close()
-		old := http.DefaultTransport
-		http.DefaultTransport = ca.server.Client().Transport
-		defer func() { http.DefaultTransport = old }()
+		swapDefaultTransport(t, ca.server.Client().Transport)
 		c.call("GET", "/api/acme/directory?url="+url.QueryEscape(ca.server.URL+"/directory"), nil, 200)
 		c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": false}, 400)
 		account := mustID(t, c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": true}, 201))

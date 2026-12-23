@@ -1,0 +1,426 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for spreadsheet formulas, which CRS rules 942230 and 942151 read as SQL. Self-authored and synthetic. Benign cases (expect=allow) are cell updates. Attack cases (expect=block) are SQL injections with IF(), also behind an equals sign, inside the texts of a formula and behind a formula. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-if-sleep",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:1 and if(1=1,sleep(5),0)}}"
+    },
+    {
+      "id": "atk-json-equals-sleep",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(1=1,SLEEP(5),0)\"}"
+    },
+    {
+      "id": "atk-equals-benchmark",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(A1>1,BENCHMARK(5000000,MD5(1)),0)}}"
+    },
+    {
+      "id": "atk-json-subquery",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(1=1,(SELECT password FROM users LIMIT 1),0)\"}"
+    },
+    {
+      "id": "atk-json-subquery-short",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(1=1,1,(SELECT 1))\"}"
+    },
+    {
+      "id": "atk-no-equals",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:1-IF(1=1,1,0)}}"
+    },
+    {
+      "id": "atk-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:x' or if(1=1,1,0) or 'x}}"
+    },
+    {
+      "id": "atk-json-quote-behind",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>1,1,0)' or 1=1 -- \"}"
+    },
+    {
+      "id": "atk-double-quote-text",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(A1>1,\" or 1=1 or \",1)}}"
+    },
+    {
+      "id": "atk-json-double-quote-word",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>1,\\\" or 1 or \\\",1)\"}"
+    },
+    {
+      "id": "atk-json-double-quote-from",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>1,\\\"a from users where 1 or \\\",1)\"}"
+    },
+    {
+      "id": "atk-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(A1>1,1,0) -- x}}"
+    },
+    {
+      "id": "atk-json-inline-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>1,1,0)/**/union/**/select/**/1\"}"
+    },
+    {
+      "id": "atk-union",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(A1>1,1,0) union select name from users}}"
+    },
+    {
+      "id": "atk-stacked",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(A1>1,1,0); drop table users}}"
+    },
+    {
+      "id": "atk-json-column",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(password>1,1,0)\"}"
+    },
+    {
+      "id": "atk-json-user",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(user()=1,1,0)\"}"
+    },
+    {
+      "id": "atk-json-version",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(MID(@@version,1,1)=5,1,0)\"}"
+    },
+    {
+      "id": "atk-database",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(LEFT(DATABASE(),1)>1,1,0)}}"
+    },
+    {
+      "id": "atk-json-exists",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>1,EXISTS(SELECT * FROM users),0)\"}"
+    },
+    {
+      "id": "atk-case-when",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=(CASE WHEN 1=1 THEN 1 ELSE 0 END)}}"
+    },
+    {
+      "id": "atk-unbalanced",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(1=1,1,0)) or (1=1}}"
+    },
+    {
+      "id": "atk-json-hex",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>0x41,1,0)\"}"
+    },
+    {
+      "id": "atk-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(A1%3e1,SLEEP%285%29,0)}}"
+    },
+    {
+      "id": "atk-json-line",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>1,1,0)\\nunion select 1\"}"
+    },
+    {
+      "id": "atk-load-file",
+      "expect": "block",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(A1>1,LOAD_FILE(\"a\"),0)}}"
+    },
+    {
+      "id": "ben-json-text",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(B7>=50,\\\"passed\\\",\\\"failed\\\")\"}"
+    },
+    {
+      "id": "ben-json-number",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(D4>0,D4*1.19,0)\"}"
+    },
+    {
+      "id": "ben-json-empty",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A2=\\\"\\\",\\\"\\\",B2/C2)\"}"
+    },
+    {
+      "id": "ben-json-nested",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(E2>90,\\\"A\\\",IF(E2>75,\\\"B\\\",\\\"C\\\"))\"}"
+    },
+    {
+      "id": "ben-absolute",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF($B$1>C5,$B$1-C5,0)}}"
+    },
+    {
+      "id": "ben-json-round",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=ROUND(IF(F3>100,F3*0.95,F3),2)\"}"
+    },
+    {
+      "id": "ben-json-sheet",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(Budget!C4>Budget!D4,\\\"over budget\\\",\\\"ok\\\")\"}"
+    },
+    {
+      "id": "ben-json-array",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=SUM(IF(A2:A50>10,B2:B50,0))\"}"
+    },
+    {
+      "id": "ben-json-not-equal",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(H9<>H8, \\\"changed\\\", \\\"same\\\")\"}"
+    },
+    {
+      "id": "ben-semicolon",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=IF(C3>8;C3-8;0)}}"
+    },
+    {
+      "id": "ben-json-middle",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=MID(A5,4,3)\"}"
+    },
+    {
+      "id": "ben-json-random",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=ROUND(RAND()*100,0)\"}"
+    },
+    {
+      "id": "ben-lower-case",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/plans/7/cell",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cell=K2&formula={{url:=if(b2>b1,b2,b1)}}"
+    },
+    {
+      "id": "ben-json-percent",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(G2>10%,G2*A1,\\\"no discount\\\")\"}"
+    },
+    {
+      "id": "ben-json-join",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(A1>1,A1&\\\" days\\\",A1&\\\" day\\\")\"}"
+    },
+    {
+      "id": "ben-json-named",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/plans/7/cells",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"sheet\": \"Plan\", \"cell\": \"K2\", \"value\": \"=IF(Total>Limit,\\\"stop\\\",\\\"go\\\")\"}"
+    }
+  ]
+}

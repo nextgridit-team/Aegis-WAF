@@ -36,6 +36,7 @@ func TestManagementPlaintextNonLoopbackConfig(t *testing.T) {
 	}
 }
 func TestStatusReportsManagementPlaintextNonLoopback(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.ManagementAddr = ":9090"
 	a := newTestReplica(t, cfg)

@@ -39,8 +39,8 @@ func TestFullAccessQueueNeverBlocksAction(t *testing.T) {
 			if blocking {
 				want = 403
 			}
-			if status != want || a.dropped.Load() != 1 {
-				t.Fatal("action/log saturation mismatch", status, a.dropped.Load())
+			if status != want || a.loss.total() != 1 || a.loss.queueFull.Load() != 1 {
+				t.Fatal("action/log saturation mismatch", status, a.loss.snapshot())
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("full logging queue blocked traffic action")

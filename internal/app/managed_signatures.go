@@ -33,12 +33,19 @@ type managedSignatureOptions struct {
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
 	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
 	ProseDecoded            string               `json:"prose_confirmation_decoded,omitempty"`
+	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
+	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
+	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
+	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
+	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
+	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
+	DetectionPack           bool                 `json:"detection_pack"`
 	Paranoia                int                  `json:"paranoia_level"`
 	Threshold               int                  `json:"inbound_threshold"`
 	BodyLimit               int                  `json:"body_limit_bytes"`
@@ -49,6 +56,7 @@ type managedSignatureOptions struct {
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	SAMLConfirmation        string               `json:"saml_confirmation,omitempty"`
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	TextMediaTypes          string               `json:"text_media_types,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
@@ -74,18 +82,29 @@ type managedSignatureRuntime struct {
 	DecodeWAF coraza.WAF
 	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
 	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
-	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166) or
+	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166),
+	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231),
+	// 920120 weight on ordinary file names (UploadNames, issue #252) or
 	// the rich-text field rules' weight (RichTextFields, issue #192).
 	AegisThreshold bool
 	ProseConfirm   bool
 	// ProseDecoded: prose confirmation also accepts values that are prose
 	// once percent-decoded (issue #217); only with ProseConfirm.
-	ProseDecoded   bool
+	ProseDecoded bool
+	// UnixCommands is the pattern of 932235, for sentence confirmation
+	// (issue #334); only with ProseConfirm.
+	UnixCommands *regexp.Regexp
+	// MailHeaders is the pattern of 600020 (issue #355); only with ProseConfirm.
+	MailHeaders    *regexp.Regexp
 	GraphQLConfirm bool
-	// LiteralWAF inspects GraphQL string literals: the decode engine's
-	// detectors, compiled even when decode inspection itself is off.
+	// LiteralWAF inspects GraphQL string literals and confirmed upload
+	// names: the decode engine's detectors, compiled even when decode
+	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
+	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
+	// #364); only with ProseConfirm.
+	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -102,6 +121,9 @@ type managedSignatureResult struct {
 	// Decoded names the request values whose Base64-decoded form matched
 	// (field, transformation chain, rule ids); never the decoded text.
 	Decoded []decodedField `json:"decoded,omitempty"`
+	// SAMLConfirmed names the arguments whose decoded value is a SAML message
+	// inspected without its XML envelope (issue #233).
+	SAMLConfirmed []string `json:"saml_confirmed_fields,omitempty"`
 	// XML names the field and kind of an XML entity declaration, external
 	// DTD or XInclude (layer "xml", issue #160); never the declaration.
 	XML *xmlFinding `json:"xml,omitempty"`
@@ -109,6 +131,14 @@ type managedSignatureResult struct {
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
 	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// PlaceholderWaived lists 942550 when its weight was not counted because it
+	// matched only quoted template placeholders (issue #308); it stays in
+	// RuleIDs.
+	PlaceholderWaived []int `json:"placeholder_waived_rule_ids,omitempty"`
+	// SearchWaived lists the SQLi rules whose weight was not counted because
+	// the argument is a Boolean search that cannot be valid SQL (issue
+	// #232); they stay in RuleIDs.
+	SearchWaived []int `json:"search_waived_rule_ids,omitempty"`
 	// GraphQLFields names the arguments confirmed as valid GraphQL documents
 	// and GraphQLWaived the regex rules whose weight on them was not counted;
 	// their string literals were inspected separately (Decoded, chain
@@ -119,6 +149,22 @@ type managedSignatureResult struct {
 	// field was not counted toward the inbound threshold (issue #192);
 	// they stay in RuleIDs.
 	RichTextWaived []int `json:"rich_text_waived_rule_ids,omitempty"`
+	// MarkupWaived lists the XSS rules whose weight was not counted because
+	// the argument is inert markup (issue #231); they stay in RuleIDs.
+	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
+	// UploadNameWaived lists 920120 when its weight was not counted because
+	// the uploaded file names are ordinary (issue #252); it stays in RuleIDs.
+	UploadNameWaived []int `json:"upload_name_waived_rule_ids,omitempty"`
+	// ImageWaived lists the attack rules whose weight was not counted because
+	// the argument is an image data URL (issue #296); they stay in RuleIDs.
+	ImageWaived []int `json:"image_waived_rule_ids,omitempty"`
+	// ODataWaived lists the SQL injection rules whose weight was not counted
+	// on OData query options (issue #297); they stay in RuleIDs.
+	ODataWaived []int `json:"odata_waived_rule_ids,omitempty"`
+	// DomainWaived lists 920440 when its weight was not counted because the
+	// path ends in a domain name or e-mail address (issue #319); it stays in
+	// RuleIDs.
+	DomainWaived []int `json:"domain_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -199,11 +245,30 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
 		return o, invalid("prose confirmation of decoded values must be on or off")
 	}
+	var e error
+	if o.ProseStructured, e = normalizeStructuredText(o.ProseStructured); e != nil {
+		return o, e
+	}
 	if o.GraphQLConfirmation == "" {
 		o.GraphQLConfirmation = "on"
 	}
 	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
 		return o, invalid("GraphQL confirmation must be on or off")
+	}
+	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
+		return o, e
+	}
+	if o.UploadNames, e = normalizeUploadNames(o.UploadNames); e != nil {
+		return o, e
+	}
+	if o.ImageConfirmation, e = normalizeImageConfirmation(o.ImageConfirmation); e != nil {
+		return o, e
+	}
+	if o.ODataConfirmation, e = normalizeODataConfirmation(o.ODataConfirmation); e != nil {
+		return o, e
+	}
+	if o.DomainConfirmation, e = normalizeDomainConfirmation(o.DomainConfirmation); e != nil {
+		return o, e
 	}
 	if o.Paranoia == 0 {
 		o.Paranoia = 1
@@ -298,8 +363,8 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	ids := map[int]bool{}
 	out := []int{}
 	for _, id := range o.Exclusions {
-		if id < 900000 || id > 999999 {
-			return o, invalid("excluded rule IDs must be CRS rule IDs")
+		if (id < 900000 || id > 999999) && !detectionPackBand(id) {
+			return o, invalid("excluded rule IDs must be CRS or detection pack rule IDs")
 		}
 		if !ids[id] {
 			ids[id] = true
@@ -308,7 +373,6 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	sort.Ints(out)
 	o.Exclusions = out
-	var e error
 	o.ScopedExclusions, e = normalizeSignatureExceptions(o.ScopedExclusions)
 	if e != nil {
 		return o, e
@@ -318,6 +382,10 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, e
 	}
 	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
+	if e != nil {
+		return o, e
+	}
+	o.SAMLConfirmation, e = normalizeSAMLConfirmation(o.SAMLConfirmation)
 	if e != nil {
 		return o, e
 	}
@@ -440,28 +508,49 @@ func readSignatureSet(ctx context.Context, tx pgx.Tx, id string) (signatureSet, 
 	return set, nil
 }
 func compileManagedSignatures(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, error) {
-	options, e := normalizeManagedSignatures(options)
-	if e != nil {
-		return nil, e
-	}
-	options = effectiveManagedOptions(options, options.Mode)
+	return compileManagedSignaturesWithPack(set, options, detectionPack{})
+}
+
+// packEnabled reports whether the detection pack participates in this
+// compile: the option must be on and the feed must have shipped files.
+func packEnabled(options managedSignatureOptions, pack detectionPack) bool {
+	return options.DetectionPack && len(pack.Files) > 0
+}
+
+// knownSignatureIDs collects the rule IDs of the curated set, plus the
+// pack's when it participates, so exclusions can name pack rules too.
+func knownSignatureIDs(set signatureSet, options managedSignatureOptions, pack detectionPack) map[int]bool {
 	known := signatureIDs(set.Files)
+	if packEnabled(options, pack) {
+		// Scoped exclusions may name pack rules; they are compiled from the
+		// same files this policy will load.
+		for id := range signatureIDs(pack.Files) {
+			known[id] = true
+		}
+	}
+	return known
+}
+
+// validateManagedExclusions rejects unknown rule IDs in both plain and
+// scoped exclusions.
+func validateManagedExclusions(options managedSignatureOptions, known map[int]bool) error {
 	for _, id := range options.Exclusions {
 		if !known[id] {
-			return nil, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+			return invalid(fmt.Sprintf("rule %d is not in this signature set", id))
 		}
 	}
 	for _, exception := range options.ScopedExclusions {
 		for _, id := range exception.RuleIDs {
 			if !known[id] {
-				return nil, invalid("scoped exception rule is not in this set")
+				return invalid("scoped exception rule is not in this set")
 			}
 		}
 	}
-	// Selected application presets expand to additional scoped exclusions
-	// here, after operator entries were checked, so preset rules missing
-	// from a curated set are skipped instead of failing the policy.
-	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
+	return nil
+}
+
+// managedSettings renders the engine bootstrap directives for one option set.
+func managedSettings(options managedSignatureOptions) string {
 	engineMode := "DetectionOnly"
 	if options.Mode == "block" {
 		engineMode = "On"
@@ -472,7 +561,7 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	}
 	// Connector bounds are authoritative. One extra engine byte avoids treating
 	// an exactly-at-limit body as oversize (Coraza rejects on >=).
-	settings := fmt.Sprintf(`SecRuleEngine %s
+	return fmt.Sprintf(`SecRuleEngine %s
 SecAuditEngine Off
 SecDebugLogLevel 0
 SecResponseBodyAccess %s
@@ -488,82 +577,186 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
 `, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
-	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
-	decodeConfiguration := configuration
-	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
-	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
-	configuration = requestConfiguration
-	aegisThreshold := (options.ProseConfirmation == "on" || options.GraphQLConfirmation == "on" || len(options.RichTextFields) > 0) && known[proseBlockingRule]
+}
+
+// mergePackFiles merges the pack's files over the curated set, rejecting
+// name collisions.
+func mergePackFiles(setFiles, packFiles signatureFS) (signatureFS, error) {
+	merged := make(signatureFS, len(setFiles)+len(packFiles))
+	for name, content := range setFiles {
+		merged[name] = content
+	}
+	for name, content := range packFiles {
+		if _, clash := merged[name]; clash {
+			return nil, invalid("detection pack file collides with a signature set file")
+		}
+		merged[name] = content
+	}
+	return merged, nil
+}
+
+// packMergedFiles returns the curated set's files, merged with the feed's
+// detection pack when the policy enables it (issue #149).
+func packMergedFiles(set signatureSet, options managedSignatureOptions, pack detectionPack) (signatureFS, error) {
+	if !packEnabled(options, pack) {
+		return set.Files, nil
+	}
+	return mergePackFiles(set.Files, pack.Files)
+}
+
+// exclusionRemovalDirective renders the SecRuleRemoveById directive for the
+// given exclusions, or an empty string.
+func exclusionRemovalDirective(exclusions []int) string {
+	if len(exclusions) == 0 {
+		return ""
+	}
+	ids := []string{}
+	for _, id := range exclusions {
+		ids = append(ids, strconv.Itoa(id))
+	}
+	return "SecRuleRemoveById " + strings.Join(ids, " ")
+}
+
+// observeResponseDirective downgrades the response phase to detection-only.
+func observeResponseDirective() string {
+	return `SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`
+}
+
+// buildRequestConfiguration layers the mode-dependent request-phase
+// directives onto the shared configuration and reports whether the Aegis
+// prose threshold applies.
+func buildRequestConfiguration(configuration coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (coraza.WAFConfig, bool) {
+	aegisThreshold := options.appliesThreshold() && known[proseBlockingRule]
 	if aegisThreshold {
 		// CRS still computes and logs the anomaly score; the threshold is
 		// applied in inspectManaged (prose_confirmation.go).
 		configuration = configuration.WithDirectives(fmt.Sprintf(`SecRuleUpdateActionById %d "pass"`, proseBlockingRule))
 	}
 	if options.ResponseMode == "observe" {
-		configuration = configuration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
+		configuration = configuration.WithDirectives(observeResponseDirective())
 	}
 	if options.ResponseMode != "off" {
 		configuration = configuration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
 	}
-	if len(options.Exclusions) > 0 {
-		ids := []string{}
-		for _, id := range options.Exclusions {
-			ids = append(ids, strconv.Itoa(id))
-		}
-		configuration = configuration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
+	if removal := exclusionRemovalDirective(options.Exclusions); removal != "" {
+		configuration = configuration.WithDirectives(removal)
 	}
-	reportable := map[int]bool{}
-	configuration = experimental.WAFConfigWithRuleObserver(configuration, func(rule types.RuleMetadata) {
+	return configuration, aegisThreshold
+}
+
+// reportableRuleObserver collects the rule IDs that surface as reportable
+// signature matches.
+func reportableRuleObserver(reportable map[int]bool) func(rule types.RuleMetadata) {
+	return func(rule types.RuleMetadata) {
 		// Engine setup rules (2000xx) carry a msg directive and explain body
 		// and argument denials that are not signature matches (issue #117).
+		// Detection pack rules (6000xx) are feed-shipped SecLang detections.
 		engine := rule.ID() >= 200000 && rule.ID() < 201000
-		if (rule.ID() >= 910000 && rule.ID() < 959000 || engine) && signatureMessage.MatchString(rule.Raw()) {
+		if (rule.ID() >= 910000 && rule.ID() < 959000 || detectionPackBand(rule.ID()) || engine) && signatureMessage.MatchString(rule.Raw()) {
 			reportable[rule.ID()] = true
 		}
-	})
+	}
+}
+
+// compileDecodingWAFs builds the decode engine and the literal engine (GraphQL
+// and OData strings, confirmed upload names) when a feature needs them; nil WAFs mean
+// the features are off. It also reports whether GraphQL confirmation applies.
+func compileDecodingWAFs(decodeConfiguration coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, graphqlConfirm bool, e error) {
+	graphqlConfirm = options.GraphQLConfirmation == "on" && known[proseBlockingRule]
+	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
+	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
+	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm {
+		return nil, nil, false, nil
+	}
+	removed := exclusionRemovalDirective(options.Exclusions)
+	literalWAF, e = compileDecodeWAF(decodeConfiguration, removed)
+	if e != nil {
+		return nil, nil, false, invalid("decode inspection configuration could not compile")
+	}
+	if options.DecodeInspection == "on" {
+		decodeWAF = literalWAF
+	}
+	return decodeWAF, literalWAF, graphqlConfirm, nil
+}
+
+// compileStreamWAF builds the response-phase engine; a nil WAF means the
+// response phase is off.
+func compileStreamWAF(streamConfiguration coraza.WAFConfig, options managedSignatureOptions) (coraza.WAF, error) {
+	if options.ResponseMode == "off" {
+		return nil, nil
+	}
+	if options.ResponseMode == "observe" {
+		streamConfiguration = streamConfiguration.WithDirectives(observeResponseDirective())
+	}
+	streamConfiguration = streamConfiguration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
+	if removal := exclusionRemovalDirective(options.Exclusions); removal != "" {
+		streamConfiguration = streamConfiguration.WithDirectives(removal)
+	}
+	streamWAF, e := coraza.NewWAF(streamConfiguration)
+	if e != nil {
+		return nil, invalid("streaming signature configuration could not compile")
+	}
+	return streamWAF, nil
+}
+
+// compileManagedSignaturesWithPack merges the feed's SecLang detection pack
+// (issue #149) into the curated set when the policy enables detection_pack.
+// Pack rules are included before the CRS request rules so their anomaly-score
+// contributions land before the blocking evaluation; they carry no disruptive
+// actions, so mode and threshold keep deciding.
+func compileManagedSignaturesWithPack(set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, error) {
+	options, e := normalizeManagedSignatures(options)
+	if e != nil {
+		return nil, e
+	}
+	options = effectiveManagedOptions(options, options.Mode)
+	known := knownSignatureIDs(set, options, pack)
+	if e := validateManagedExclusions(options, known); e != nil {
+		return nil, e
+	}
+	// Selected application presets expand to additional scoped exclusions
+	// here, after operator entries were checked, so preset rules missing
+	// from a curated set are skipped instead of failing the policy.
+	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
+	files, e := packMergedFiles(set, options, pack)
+	if e != nil {
+		return nil, e
+	}
+	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + "\n" + exceptionDirectives(options.ScopedExclusions))
+	if packEnabled(options, pack) {
+		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
+	}
+	decodeConfiguration := configuration
+	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
+	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
+	configuration = requestConfiguration
+	configuration, aegisThreshold := buildRequestConfiguration(configuration, options, known)
+	reportable := map[int]bool{}
+	configuration = experimental.WAFConfigWithRuleObserver(configuration, reportableRuleObserver(reportable))
 	waf, e := coraza.NewWAF(configuration)
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
-	// The decode engine also inspects GraphQL string literals.
-	var decodeWAF, literalWAF coraza.WAF
-	graphqlConfirm := options.GraphQLConfirmation == "on" && aegisThreshold
-	if options.DecodeInspection == "on" || graphqlConfirm {
-		removed := ""
-		if len(options.Exclusions) > 0 {
-			ids := []string{}
-			for _, id := range options.Exclusions {
-				ids = append(ids, strconv.Itoa(id))
-			}
-			removed = "SecRuleRemoveById " + strings.Join(ids, " ")
-		}
-		literalWAF, e = compileDecodeWAF(decodeConfiguration, removed)
-		if e != nil {
-			return nil, invalid("decode inspection configuration could not compile")
-		}
-		if options.DecodeInspection == "on" {
-			decodeWAF = literalWAF
+	// The decode engine also inspects GraphQL string literals and file names.
+	decodeWAF, literalWAF, graphqlConfirm, e := compileDecodingWAFs(decodeConfiguration, options, known)
+	if e != nil {
+		return nil, e
+	}
+	streamWAF, e := compileStreamWAF(streamConfiguration, options)
+	if e != nil {
+		return nil, e
+	}
+	proseConfirm := options.ProseConfirmation == "on" && aegisThreshold
+	proseDecoded := proseConfirm && options.ProseDecoded == "on"
+	var unixCommands, mailHeaders *regexp.Regexp
+	var windowsCommands map[int]*regexp.Regexp
+	if proseConfirm {
+		unixCommands, windowsCommands = unixCommandPattern(set), windowsCommandPatterns(set)
+		if packEnabled(options, pack) {
+			mailHeaders = mailHeaderPattern(pack)
 		}
 	}
-	var streamWAF coraza.WAF
-	if options.ResponseMode != "off" {
-		if options.ResponseMode == "observe" {
-			streamConfiguration = streamConfiguration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
-		}
-		streamConfiguration = streamConfiguration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
-		if len(options.Exclusions) > 0 {
-			ids := []string{}
-			for _, id := range options.Exclusions {
-				ids = append(ids, strconv.Itoa(id))
-			}
-			streamConfiguration = streamConfiguration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
-		}
-		streamWAF, e = coraza.NewWAF(streamConfiguration)
-		if e != nil {
-			return nil, invalid("streaming signature configuration could not compile")
-		}
-	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: options.ProseConfirmation == "on" && aegisThreshold, ProseDecoded: options.ProseConfirmation == "on" && options.ProseDecoded == "on" && aegisThreshold, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, MailHeaders: mailHeaders, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommands}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)
@@ -573,6 +766,7 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 	next.managedSets = map[string]signatureSet{}
 	next.managedWAFs = map[string]*managedSignatureRuntime{}
 	old := a.active.Load()
+	var pack *detectionPack
 	for site, bindings := range next.policyBindings {
 		for n := range bindings {
 			binding := &bindings[n]
@@ -590,6 +784,18 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 				next.managedSets[set.ID] = set
 			}
 			key := managedRuntimeKey(options)
+			if options.DetectionPack {
+				if pack == nil {
+					loaded, e := loadDetectionPack(ctx, tx)
+					if e != nil {
+						return e
+					}
+					pack = &loaded
+				}
+				// The pack identity joins the cache key: a pack revision must
+				// not reuse a runtime compiled from older files.
+				key += "+" + pack.Digest
+			}
 			runtime := next.managedWAFs[key]
 			if runtime == nil && old != nil {
 				runtime = old.managedWAFs[key]
@@ -599,7 +805,11 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 					return fmt.Errorf("at most %d active managed signature configurations per replica", a.managedEngineLimit())
 				}
 				var e error
-				runtime, e = compileManagedSignatures(set, options)
+				if options.DetectionPack && pack != nil {
+					runtime, e = compileManagedSignaturesWithPack(set, options, *pack)
+				} else {
+					runtime, e = compileManagedSignatures(set, options)
+				}
 				if e != nil {
 					return e
 				}

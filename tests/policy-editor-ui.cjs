@@ -61,6 +61,14 @@ const path = require("node:path");
           scope: "site-wide",
         },
       ],
+      deception: {
+        traps: [
+          { path_pattern: "/.env" },
+          { path_pattern: "/gone", match: "exact", method: "POST" },
+        ],
+        decoy_response: "content",
+        decoy_content: "<!doctype html><html><body>gone</body></html>",
+      },
       bot_challenge: {
         enabled: false,
         score_threshold: 73,
@@ -277,6 +285,14 @@ const path = require("node:path");
       scope: "per-client",
       ...rate,
     }));
+    expected.deception = {
+      traps: [
+        { path_pattern: "/.env", match: "prefix" },
+        { path_pattern: "/gone", match: "exact", method: "POST" },
+      ],
+      decoy_response: "content",
+      decoy_content: "<!doctype html><html><body>gone</body></html>",
+    };
     expected.groups = original.groups.map(({ rules, ...g }) => ({
       ...g,
       rule_ids: [],
@@ -368,6 +384,39 @@ const path = require("node:path");
     assert.equal(await remove.isEnabled(), true);
     await remove.click();
     assert.equal(await form().locator(".policy-endpoint-rate-row").count(), 2);
+    // Deception traps: the structured editor drives the JSON field.
+    await form().getByRole("button", { name: "Add trap" }).click();
+    const trapRow = form().locator(".policy-deception-trap-row").last();
+    await trapRow.getByLabel("Path pattern", { exact: true }).fill("/.git/");
+    await trapRow.getByLabel("Method", { exact: true }).selectOption("POST");
+    const trapsJSON = form().locator("[name=deception]");
+    assert.equal(JSON.parse(await trapsJSON.inputValue()).traps.length, 3);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).traps.at(-1), {
+      path_pattern: "/.git/",
+      match: "prefix",
+      method: "POST",
+    });
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).decoy_content, "<!doctype html><html><body>gone</body></html>");
+    await form()
+      .getByRole("button", { name: "Load suggested starter list" })
+      .click();
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 11);
+    assert.equal(
+      JSON.parse(await trapsJSON.inputValue()).traps[0].path_pattern,
+      "/.env",
+    );
+    await form().locator("#deception-decoy-response").selectOption("not_found");
+    assert.equal(
+      "decoy_response" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
+    await form()
+      .locator(".policy-deception-trap-row")
+      .last()
+      .getByRole("button", { name: "Remove trap" })
+      .click();
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 10);
+    await page.screenshot({ path: path.join(artifacts, "deception.png") });
     await page.screenshot({ path: path.join(artifacts, "traffic.png") });
     await section("Signature protection");
     assert.match(
@@ -757,9 +806,32 @@ const path = require("node:path");
       Object.hasOwn(saved.spec.managed_signatures, "application_presets"),
       false,
     );
+    // Detection pack: checkbox round-trips a boolean and stays absent when off.
+    await open();
+    await section("Signature protection");
+    const packBox = form().locator('[name=signature_detection_pack]');
+    assert.equal(await packBox.isChecked(), false);
+    await packBox.check();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(saved.spec.managed_signatures.detection_pack, true);
+    await open();
+    await section("Signature protection");
+    assert.equal(await packBox.isChecked(), true);
+    await packBox.uncheck();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      Object.hasOwn(saved.spec.managed_signatures, "detection_pack"),
+      false,
+    );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults",
+      "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults; detection pack",
     );
   } finally {
     await browser.close();

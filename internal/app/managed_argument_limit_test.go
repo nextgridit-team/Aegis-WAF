@@ -55,6 +55,7 @@ func hasRuleID(event accessEvent, id int) bool {
 // request_body_parse_error signal and a short reason recorded on the access
 // row. No values from the body are recorded.
 func TestArgumentLimitBoundary(t *testing.T) {
+	t.Parallel()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
 	}))
@@ -101,6 +102,7 @@ func TestArgumentLimitBoundary(t *testing.T) {
 // recorded reason, and the same body passes once the policy raises the
 // bounded argument limit.
 func TestArgumentLimitBulkAndTuning(t *testing.T) {
+	t.Parallel()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
 	}))

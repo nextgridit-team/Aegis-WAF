@@ -117,6 +117,7 @@ const (
 // holds the whole surface — the read-only POST /api/policies below succeeds
 // there, which is exactly the gap issue #52 describes.
 func TestAdministratorRoleMatrix(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = cfg
 	owner := adminClient(t, s)
@@ -202,6 +203,7 @@ func TestAdministratorRoleMatrix(t *testing.T) {
 // and one-time recovery codes. On main there is no MFA: password login
 // immediately mints a session for an enrolled administrator.
 func TestAdministratorMFAEnrollmentAndLogin(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = a
 	c := adminClient(t, s)
@@ -332,6 +334,7 @@ func ownerCallAdministrators(t *testing.T, c testAPI) []byte {
 
 // Disabling MFA requires the current password plus a fresh second factor.
 func TestAdministratorMFADisable(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	_ = a
 	c := adminClient(t, s)
@@ -402,6 +405,7 @@ func mustEnrollSecret(t *testing.T, c testAPI) string {
 
 // Password change requires the current password and revokes every session.
 func TestAdministratorPasswordChange(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "pw-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
@@ -443,6 +447,7 @@ func adminLoginBad(t *testing.T, c testAPI, username, password string) {
 // inserted directly by the test) redeems a password change, clears MFA and
 // revokes sessions. There is no unauthenticated token creation path.
 func TestAdministratorPasswordReset(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	c := adminClient(t, s)
 	c.call("POST", "/api/setup", map[string]string{"username": "reset-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
@@ -489,6 +494,7 @@ func TestAdministratorPasswordReset(t *testing.T) {
 // request: sessions live in PostgreSQL, so a revoke on one replica is visible
 // to every other replica immediately.
 func TestAdministratorSessions(t *testing.T) {
+	t.Parallel()
 	cfg, a, s := adminFixture(t)
 	b := newTestReplica(t, cfg)
 	s2 := httptest.NewServer(b.Management())

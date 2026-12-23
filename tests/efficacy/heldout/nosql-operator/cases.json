@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #149 (NoSQL query-operator injection). Self-authored, synthetic, example.com and documentation addresses only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry operator syntax ($-operator keys or tokens) in different request locations; benign cases (expect=allow) share the $-token and comparison surface without being operator syntax. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "nosql-a1",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/search",
+      "body": "{\"query\":{\"username\":{\"$gt\":\"\"}},\"limit\":1}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "operator as JSON key"
+    },
+    {
+      "id": "nosql-a2",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin&pass%5B%24ne%5D=x",
+      "note": "array-style parameter name carrying $ne"
+    },
+    {
+      "id": "nosql-a3",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%24ne%3D%7C%7C1%3D1",
+      "note": "operator token in value, url-encoded"
+    },
+    {
+      "id": "nosql-a4",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%24regex%3A%5Eadmin",
+      "note": "$regex anchor in value"
+    },
+    {
+      "id": "nosql-a5",
+      "expect": "block",
+      "method": "POST",
+      "path": "/find",
+      "body": "user%5B%24where%5D=this.password.match%28%2F.%2F%29",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "$where with javascript"
+    },
+    {
+      "id": "nosql-a6",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?filter%5Bprice%5D%5B%24gte%5D=10",
+      "note": "nested array-style operator key"
+    },
+    {
+      "id": "nosql-a7",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/users",
+      "body": "{\"$or\":[{\"name\":{\"$exists\":true}}]}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "$or with $exists"
+    },
+    {
+      "id": "nosql-a8",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%7B%22%24and%22%3A%5B%7B%22status%22%3A%7B%22%24nin%22%3A%5B%5D%7D%7D%5D%7D",
+      "note": "$and/$nin operator chain, url-encoded"
+    },
+    {
+      "id": "nosql-b1",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=price+under+%2450+%28sale%29",
+      "note": "currency amount in prose"
+    },
+    {
+      "id": "nosql-b2",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/validate",
+      "body": "{\"$schema\":\"https://example.com/person.json\",\"name\":\"Ada\"}",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "note": "JSON-schema key that legitimately starts with $"
+    },
+    {
+      "id": "nosql-b3",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=rate%3A+EUR+%3E+USD+this+quarter",
+      "note": "comparison character in financial prose"
+    },
+    {
+      "id": "nosql-b4",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/form",
+      "body": "message=shipping+cost%3A+%241200+%28gt.+last+year%29",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "cost note with $ and abbreviation"
+    },
+    {
+      "id": "nosql-b5",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%245+footlong+deal+today",
+      "note": "price-led advertising text"
+    }
+  ]
+}

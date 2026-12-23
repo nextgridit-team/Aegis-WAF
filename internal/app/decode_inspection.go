@@ -64,6 +64,7 @@ type decodeCandidate struct {
 	field string // operator-facing location, e.g. ARGS:token
 	chain []string
 	value string
+	saml  bool // a confirmed SAML message (saml_confirmation.go)
 }
 
 func compileDecodeWAF(configuration coraza.WAFConfig, exclusions string) (coraza.WAF, error) {
@@ -254,6 +255,10 @@ func (a *App) inspectDecoded(runtime *managedSignatureRuntime, main types.Transa
 			return true, http.StatusForbidden
 		}
 	}
+	if runtime.Options.SAMLConfirmation == "on" {
+		result.SAMLConfirmed = confirmSAML(candidates)
+		candidates = separateSAMLValues(candidates, runtime.Options.ArgumentLimit)
+	}
 	return a.inspectCandidates(runtime, runtime.DecodeWAF, candidates, r, ip, reliable, result)
 }
 
@@ -270,7 +275,10 @@ func (a *App) inspectCandidates(runtime *managedSignatureRuntime, engine coraza.
 	} else {
 		tx = engine.NewTransaction()
 	}
-	defer tx.Close()
+	// Best-effort cleanup: the matches are collected inline below (the
+	// tx.MatchedRules loop before any return) and the transaction is
+	// discarded, so its close error has no handler.
+	defer func() { _ = tx.Close() }()
 	tx.ProcessConnection(ip.String(), 0, "", 0)
 	if e := applySignatureExceptions(tx, runtime.Options.ScopedExclusions, r, ip, reliable); e != nil {
 		result.Inspection = "error"

@@ -83,7 +83,7 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		}
 	}
 	attrs := []slog.Attr{
-		slog.String("request_id", e.requestID), slog.String("host", e.host), slog.String("site_name", e.siteName), slog.String("policy_name", e.policyName),
+		slog.String("request_id", e.requestID), slog.String("replica", e.replica), slog.Uint64("sequence", e.sequence), slog.String("host", e.host), slog.String("site_name", e.siteName), slog.String("policy_name", e.policyName),
 		slog.String("country", e.country), slog.String("region_code", e.regionCode), slog.String("region_name", e.regionName),
 		slog.Int("schema_version", 1), slog.String("event", kind), slog.String("action", action), slog.Time("timestamp", e.at.UTC()), slog.Time("request_at", e.at),
 		slog.Int64("site_id", e.site), slog.Int64("policy_id", e.policyID), slog.Int64("policy_revision", e.policyRevision), slog.String("client_ip", e.peer), slog.String("method", e.method), slog.Int("status", e.status), slog.String("response_source", responseSource), slog.Int64("duration_ms", e.duration),
