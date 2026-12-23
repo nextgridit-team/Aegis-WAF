@@ -24,8 +24,20 @@ type Config struct {
 	CommunityRuleBudget                                                      int
 	DatabaseURL, BootstrapSecret, KeyID, HTTPAddr, HTTPSAddr, ManagementAddr string
 	Key                                                                      []byte
+	PreviousKeys                                                             map[string][]byte
 	Refresh                                                                  time.Duration
 	FeedInterval                                                             time.Duration
+	AccessSpoolDir                                                           string
+	AccessSpoolMaxBytes                                                      int64
+	AccessSpoolMaxAge                                                        time.Duration
+
+	// BcryptCost overrides the administrator password-hash cost; zero means
+	// the production default (12). Tests set a cheaper cost because a
+	// race-enabled build on a small runner multiplies the hashing time
+	// (#378); no deployment sets it. Out-of-range values fall back to 12
+	// today because the field has no operator surface; if it ever gains one,
+	// config validation should reject them instead.
+	BcryptCost int
 }
 
 func secret(name string) (string, error) {
@@ -72,6 +84,13 @@ func LoadConfig() (Config, error) {
 		return c, errors.New("ENCRYPTION_KEY must be a base64-encoded 32-byte key")
 	}
 	c.KeyID = env("ENCRYPTION_KEY_ID", "primary")
+	previous, e := secret("ENCRYPTION_KEY_PREVIOUS")
+	if e != nil {
+		return c, e
+	}
+	if c.PreviousKeys, e = parsePreviousKeys(previous, c.KeyID); e != nil {
+		return c, e
+	}
 	c.HTTPAddr = env("HTTP_ADDR", ":8080")
 	c.HTTPSAddr = env("HTTPS_ADDR", ":8443")
 	c.ManagementAddr = env("MANAGEMENT_ADDR", ":9090")
@@ -91,6 +110,18 @@ func LoadConfig() (Config, error) {
 	if e != nil || c.CommunityRuleBudget < 1 || c.CommunityRuleBudget > maxCommunityRuleBudget {
 		return c, fmt.Errorf("COMMUNITY_RULE_BUDGET must be between 1 and %d", maxCommunityRuleBudget)
 	}
+	c.AccessSpoolDir = env("ACCESS_SPOOL_DIR", "")
+	c.AccessSpoolMaxBytes, e = strconv.ParseInt(env("ACCESS_SPOOL_MAX_BYTES", strconv.FormatInt(64<<20, 10)), 10, 64)
+	if e != nil || c.AccessSpoolMaxBytes < 1<<20 || c.AccessSpoolMaxBytes > 1<<30 {
+		return c, errors.New("ACCESS_SPOOL_MAX_BYTES must be between 1048576 and 1073741824 bytes")
+	}
+	c.AccessSpoolMaxAge, e = time.ParseDuration(env("ACCESS_SPOOL_MAX_AGE", "24h"))
+	if e != nil || c.AccessSpoolMaxAge < time.Minute || c.AccessSpoolMaxAge > 7*24*time.Hour {
+		return c, errors.New("ACCESS_SPOOL_MAX_AGE must be between 1m and 168h")
+	}
+	if c.AccessSpoolDir != "" && !filepath.IsAbs(c.AccessSpoolDir) {
+		return c, errors.New("ACCESS_SPOOL_DIR must be an absolute path")
+	}
 	c.SnapshotCacheFile = env("SNAPSHOT_CACHE_FILE", "")
 	c.SnapshotCacheMaxAge, e = time.ParseDuration(env("SNAPSHOT_CACHE_MAX_AGE", "24h"))
 	if e != nil || c.SnapshotCacheMaxAge <= 0 || c.SnapshotCacheMaxAge > 7*24*time.Hour {
@@ -100,7 +131,7 @@ func LoadConfig() (Config, error) {
 		return c, errors.New("SNAPSHOT_CACHE_FILE must be an absolute path")
 	}
 	if c.SnapshotCacheFile != "" {
-		for _, name := range []string{"DATABASE_URL_FILE", "ENCRYPTION_KEY_FILE", "BOOTSTRAP_SECRET_FILE"} {
+		for _, name := range []string{"DATABASE_URL_FILE", "ENCRYPTION_KEY_FILE", "ENCRYPTION_KEY_PREVIOUS_FILE", "BOOTSTRAP_SECRET_FILE"} {
 			if source := os.Getenv(name); source != "" {
 				absolute, _ := filepath.Abs(source)
 				if filepath.Clean(absolute) == filepath.Clean(c.SnapshotCacheFile) {

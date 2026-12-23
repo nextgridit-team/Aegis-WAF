@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func placeholderForm(t *testing.T, body string) (*App, *managedSignatureRuntime, *http.Request) {
+func templateForm(t *testing.T, body string) (*App, *managedSignatureRuntime, *http.Request) {
 	t.Helper()
 	a, runtime := decodeRuntime(t, "block", nil)
 	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader(body))
@@ -32,10 +32,10 @@ func TestPlaceholdersPassWithEvidence(t *testing.T) {
 		"amount beside": "body=Your+invoice+of+%24100+is+due%3B+pay+by+%24%7Bdue_date%7D.",
 		"trailing sign": "body=Total%3A+%2450+and+%24%7Btax%7D",
 	} {
-		a, runtime, req := placeholderForm(t, body)
+		a, runtime, req := templateForm(t, body)
 		result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
-		if blocked || len(result.PlaceholderWaived) == 0 {
-			t.Errorf("%s: blocked=%v waived=%v ids=%v", name, blocked, result.PlaceholderWaived, result.RuleIDs)
+		if blocked || len(result.TemplateWaived) == 0 {
+			t.Errorf("%s: blocked=%v waived=%v ids=%v", name, blocked, result.TemplateWaived, result.RuleIDs)
 		}
 	}
 	// JSON values confirm the same way.
@@ -46,8 +46,8 @@ func TestPlaceholdersPassWithEvidence(t *testing.T) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
-	if blocked || len(result.PlaceholderWaived) == 0 {
-		t.Errorf("json: blocked=%v waived=%v ids=%v", blocked, result.PlaceholderWaived, result.RuleIDs)
+	if blocked || len(result.TemplateWaived) == 0 {
+		t.Errorf("json: blocked=%v waived=%v ids=%v", blocked, result.TemplateWaived, result.RuleIDs)
 	}
 }
 
@@ -70,10 +70,10 @@ func TestPlaceholderLookAlikesStayBlocked(t *testing.T) {
 		"sql beside":     "body=Hi+%24%7Buser.name%7D%2C+x%27+UNION+SELECT+login+FROM+accounts--+-",
 		"second value":   "t=Hi+%24%7Bname%7D&q=%24%7BIFS%7D",
 	} {
-		a, runtime, req := placeholderForm(t, body)
+		a, runtime, req := templateForm(t, body)
 		result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
 		if !blocked {
-			t.Errorf("%s: passed, ids=%v waived=%v", name, result.RuleIDs, result.PlaceholderWaived)
+			t.Errorf("%s: passed, ids=%v waived=%v", name, result.RuleIDs, result.TemplateWaived)
 		}
 	}
 }
@@ -81,15 +81,15 @@ func TestPlaceholderLookAlikesStayBlocked(t *testing.T) {
 // TestPlaceholderSetting: off restores the refusal.
 func TestPlaceholderSetting(t *testing.T) {
 	t.Parallel()
-	a, runtime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.PlaceholderConfirmation = "off" })
+	a, runtime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.TemplateConfirmation = "off" })
 	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader("body=Hi+%24%7Bname%7D"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
-	if !blocked || len(result.PlaceholderWaived) != 0 {
-		t.Errorf("off: blocked=%v waived=%v", blocked, result.PlaceholderWaived)
+	if !blocked || len(result.TemplateWaived) != 0 {
+		t.Errorf("off: blocked=%v waived=%v", blocked, result.TemplateWaived)
 	}
 }
 
@@ -102,9 +102,10 @@ func TestPlaceholderValue(t *testing.T) {
 		"Hi ${user.name}":                    true,
 		"${a} ${b.c} ${d}":                   true,
 		"$100 and ${tax}":                    true,
-		"Total: $50":                         true,
-		"":                                   true,
-		"no dollars":                         true,
+		"Total: $50":                         false,
+		"":                                   false,
+		"no dollars":                         false,
+		"<p>(from 9 am)</p>":                 false,
 		"${x:-y}":                            false,
 		"${x=${path}}":                       false,
 		"${${x}}":                            false,
@@ -119,13 +120,13 @@ func TestPlaceholderValue(t *testing.T) {
 		"$HOME":                              false,
 		"${" + strings.Repeat("n", 65) + "}": false,
 	} {
-		if got := placeholderValue(value); got != want {
+		if got := templateValue(value); got != want {
 			t.Errorf("%q: got %v want %v", value, got, want)
 		}
 	}
 	var many strings.Builder
 	many.WriteString(strings.Repeat("${x} ", 33))
-	if placeholderValue(many.String()) {
+	if templateValue(many.String()) {
 		t.Error("33 placeholders confirmed")
 	}
 }
@@ -141,8 +142,8 @@ func TestPlaceholderHeaderAndPath(t *testing.T) {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Template", "Hi ${name}")
 	result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
-	if !blocked || len(result.PlaceholderWaived) != 0 {
-		t.Errorf("header: blocked=%v waived=%v ids=%v", blocked, result.PlaceholderWaived, result.RuleIDs)
+	if !blocked || len(result.TemplateWaived) != 0 {
+		t.Errorf("header: blocked=%v waived=%v ids=%v", blocked, result.TemplateWaived, result.RuleIDs)
 	}
 	_ = url.Values{}
 }

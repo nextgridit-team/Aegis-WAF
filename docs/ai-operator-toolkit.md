@@ -51,7 +51,8 @@ line why it is gateway work or why it belongs in an external stack.
 - **Alerts and wake-up.** Trigger rules (`blocked_volume`,
   `upstream_errors`, `certificate_expiry`, `acme_failure`,
   `inspection_saturation`, `feed_stale`, `flood_capacity_exceeded`,
-  `management_plaintext_non_loopback` — `internal/app/alerts.go:254`),
+  `management_plaintext_non_loopback`, `access_log_loss` —
+  `internal/app/alerts.go:254`),
   destinations including a signed automation webhook, and an inbox readable
   through scoped `management_operation` calls. The MCP server itself never
   pushes (docs/alerts.md).
@@ -517,7 +518,7 @@ and small, 4 follow precedent):
 
 - Measurements: one trial stack from `origin/main` at `e553f91` (2026-12-21),
   scripted minimal-agent driver wrapping the harness `MCP` client; per-call
-  records in the PR body tables; raw JSON retained by the author lane
+  records in the PR body tables; raw JSON retained by the author
   (scratch, not committed — every number appears in the tables above).
 - The harness drift finding: `prose_waived_rule_ids: [942190]` on the
   documented FP row; `solve` fails at `expect_status(public, FP_URL, 403)`

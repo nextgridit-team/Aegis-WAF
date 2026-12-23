@@ -102,10 +102,11 @@ func (a *App) aiCredentials(ctx context.Context, input aiProviderInput) (aiProvi
 		if previous.BaseURL != input.BaseURL {
 			return input, previous, invalid("enter a new key or choose No API key when changing the endpoint")
 		}
-		if previous.keyID != a.cfg.KeyID {
+		sealingKey, e := a.cfg.keyFor(previous.keyID)
+		if e != nil {
 			return input, previous, errors.New("AI credential encryption key is unavailable")
 		}
-		key, e := open(a.cfg.Key, previous.keyID+":ai-provider:"+previous.BaseURL, previous.cipher)
+		key, e := open(sealingKey, previous.keyID+":ai-provider:"+previous.BaseURL, previous.cipher)
 		if e != nil {
 			return input, previous, e
 		}

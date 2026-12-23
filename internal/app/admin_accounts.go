@@ -97,6 +97,16 @@ func totpAAD(id int64, pending bool) string {
 }
 
 // newRecoveryCode mints one sixteen-character lowercase code. Codes are
+// passwordCost is the bcrypt cost administrator passwords hash at: the
+// configured override or the production default 12 (#378; tests set a
+// cheaper cost for the race suite).
+func (a *App) passwordCost() int {
+	if a.cfg.BcryptCost >= bcrypt.MinCost && a.cfg.BcryptCost <= 15 {
+		return a.cfg.BcryptCost
+	}
+	return 12
+}
+
 // stored only as bcrypt hashes and shown exactly once, at enrollment.
 func newRecoveryCode() string {
 	b := make([]byte, 10)
@@ -177,7 +187,11 @@ func (a *App) verifySecondFactor(ctx context.Context, tx pgx.Tx, adminID int64, 
 	if len(cipher) == 0 {
 		return false, false, 0, nil
 	}
-	secret, e := open(a.cfg.Key, keyID+":"+totpAAD(adminID, false), cipher)
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
+		return false, false, 0, e
+	}
+	secret, e := open(sealingKey, keyID+":"+totpAAD(adminID, false), cipher)
 	if e != nil {
 		return false, false, 0, e
 	}
@@ -374,7 +388,11 @@ func (a *App) mfaConfirm(w http.ResponseWriter, r *http.Request, i identity) err
 	if len(pendingCipher) == 0 {
 		return apiError{400, "start enrollment before confirming"}
 	}
-	secret, e := open(a.cfg.Key, keyID+":"+totpAAD(i.ID, true), pendingCipher)
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
+		return e
+	}
+	secret, e := open(sealingKey, keyID+":"+totpAAD(i.ID, true), pendingCipher)
 	if e != nil {
 		return e
 	}
@@ -413,7 +431,7 @@ func (a *App) mfaConfirm(w http.ResponseWriter, r *http.Request, i identity) err
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			hashed, e := bcrypt.GenerateFromPassword([]byte(codes[n]), 12)
+			hashed, e := bcrypt.GenerateFromPassword([]byte(codes[n]), a.passwordCost())
 			if e != nil {
 				mu.Lock()
 				if hashErr == nil {
@@ -461,8 +479,12 @@ func (a *App) mfaDisable(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	defer tx.Rollback(r.Context())
 	var pw string
-	if e = tx.QueryRow(r.Context(), "SELECT password_hash FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&pw); e != nil {
+	var ssoOnly bool
+	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
 		return e
+	}
+	if ssoOnly {
+		return invalid("this administrator account has no local password; it signs in through single sign-on")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.Password)) != nil {
 		return apiError{400, "current password rejected"}
@@ -518,8 +540,12 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, i identity)
 	}
 	defer tx.Rollback(r.Context())
 	var pw string
-	if e = tx.QueryRow(r.Context(), "SELECT password_hash FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&pw); e != nil {
+	var ssoOnly bool
+	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
 		return e
+	}
+	if ssoOnly {
+		return invalid("this administrator account has no local password; it signs in through single sign-on")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.CurrentPassword)) != nil {
 		return apiError{400, "current password rejected"}
@@ -527,7 +553,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, i identity)
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.NewPassword)) == nil {
 		return invalid("choose a new password different from the current one")
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -583,7 +609,7 @@ func (a *App) resetPassword(w http.ResponseWriter, r *http.Request, _ identity) 
 	if e != nil {
 		return e
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -745,7 +771,7 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 	if e != nil {
 		return e
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), a.passwordCost())
 	if e != nil {
 		return e
 	}
