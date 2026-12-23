@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -35,7 +37,13 @@ func (f *requestFlow) rejectEnforced() bool {
 	if f.protectionBlocked {
 		f.rec.Header().Set("Cache-Control", "no-store")
 		if f.protectionStatus == 429 {
-			f.rec.Header().Set("Retry-After", "1")
+			// The risk ladder's block answers with its remaining
+			// seconds; any other 429 keeps the legacy one-second hint.
+			if f.riskEnforced.remain > 0 {
+				f.rec.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(f.riskEnforced.remain.Seconds()))))
+			} else {
+				f.rec.Header().Set("Retry-After", "1")
+			}
 		}
 		f.rt.site.rejectRequest(f.rec, f.r, f.protectionStatus, "gateway_protection_denied")
 		return true

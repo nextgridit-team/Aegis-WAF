@@ -104,6 +104,7 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignature
 var nonPackClasses = map[string]bool{
 	"upload-names":     true, // #252 upload-name confirmation: attacks in multipart file names
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
+	"tag-parentheses":  true, // #424 HTML tags in front of a parenthesis that 932130 reads as process substitution, not pack rules
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"formulas":         true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules

@@ -13,17 +13,28 @@ func (f *requestFlow) recordAccessEvent() {
 }
 
 // appendClientRiskSignals applies this request's contributions to client risk
-// scoring (stage 2, Observe — docs/client-risk-scoring.md) once the response
-// is complete. The update runs off the response path; its signals join the
+// scoring (stage 2, docs/client-risk-scoring.md) once the response is
+// complete. The update runs off the response path; its signals join the
 // access row (risk_elevated at the log tier, plus availability and capacity
-// degradation) before the event is built.
+// degradation) before the event is built. In enforce mode the request-time
+// contributions were already applied by the tier evaluation, so the deferred
+// update carries the response-time contributions only: the upstream 4xx and
+// the bot-challenge failure (the same evidence the observe path reads — the
+// challenge's outcome is known only once the response is written, and the
+// weight-8 failure is what escalates a challenge-ignoring bot to the block
+// tier; riskMarkChallengeFailure attributes it once per challenge id).
 func (f *requestFlow) appendClientRiskSignals() {
 	policy := f.policy
-	if policy == nil || policy.ClientRisk == nil || policy.ClientRisk.Mode != "observe" {
+	if policy == nil || policy.ClientRisk == nil {
 		return
 	}
-	contrib := clientRiskEvidence{path: f.path, signals: f.signals, managedRuleHits: len(f.managedResult.RuleIDs), challengeFailed: f.botDecision.ChallengeFailed, status: f.rec.status, responseSource: f.rec.responseSource}
-	f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: contrib.counts()})...)
+	switch policy.ClientRisk.Mode {
+	case "observe":
+		contrib := clientRiskEvidence{path: f.path, signals: f.signals, managedRuleHits: len(f.managedResult.RuleIDs), challengeFailed: f.botDecision.ChallengeFailed, status: f.rec.status, responseSource: f.rec.responseSource}
+		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: contrib.counts()})...)
+	case "enforce":
+		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision)})...)
+	}
 }
 
 // appendConnectionSignals folds the connection-limit verdicts into the

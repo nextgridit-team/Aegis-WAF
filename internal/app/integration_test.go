@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -107,7 +109,11 @@ func testDB(t *testing.T) Config {
 	q := u.Query()
 	q.Set("search_path", schemaName)
 	u.RawQuery = q.Encode()
-	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond, FeedInterval: 50 * time.Millisecond}
+	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond, FeedInterval: 50 * time.Millisecond,
+		// A race-enabled build on a small runner multiplies the bcrypt
+		// hashing time past the test clients' timeout (#378); the cheapest
+		// sound cost keeps the tests fast without touching production.
+		BcryptCost: bcrypt.MinCost}
 }
 func newTestReplica(t *testing.T, cfg Config) *App {
 	t.Helper()
