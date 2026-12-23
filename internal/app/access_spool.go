@@ -132,6 +132,10 @@ func newAccessSpool(dir string, maxBytes int64, maxAge time.Duration) (*accessSp
 	s := &accessSpool{dir: dir, maxBytes: maxBytes, maxAge: maxAge, segments: segments}
 	if n := len(segments); n > 0 {
 		s.highSeq = segments[n-1].seq
+		// The records found on disk are the replay backlog, so the pending
+		// counter starts at their event count; consume and repair subtract
+		// from it as the drain delivers them.
+		s.pending.Store(countSpoolEvents(segments))
 	}
 	var total int64
 	for _, seg := range segments {
@@ -359,6 +363,10 @@ func (s *accessSpool) repairLocked(idx int, count int) error {
 }
 
 // deleteDrainedLocked unlinks sealed segments the cursor has fully passed.
+// The segment the cursor points at counts as passed once the cursor sits at
+// its end, so removing it must move the cursor to the next segment: next
+// resolves the cursor by seq, and a cursor left on the unlinked segment
+// would report the whole spool drained, hiding every later record.
 func (s *accessSpool) deleteDrainedLocked() {
 	for len(s.segments) > 1 {
 		seg := s.segments[0]
@@ -379,6 +387,11 @@ func (s *accessSpool) deleteDrainedLocked() {
 		}
 		s.bytes.Add(-seg.size)
 		s.segments = s.segments[1:]
+		if s.cursor.seq == seg.seq {
+			// The cursor sat at this segment's end: the drain continues
+			// at the next segment, so the cursor moves with it.
+			s.cursor = spoolPosition{seq: s.segments[0].seq}
+		}
 	}
 }
 

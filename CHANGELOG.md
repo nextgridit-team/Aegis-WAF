@@ -6,6 +6,10 @@ This records shipped behavior rather than proposed features. Container builds us
 - **`check-rule-revisions.py` gains `--pr`.** On source-only PRs the release-revision requirement is deferred to the community feed rebuild after merge; per-rule stable-ID and revision discipline is unchanged. PRs that do touch the descriptor, pushes to main and releases keep the full requirement.
 - **Community rule validation picks the mode per PR.** PRs and merge groups that do not touch `release.json` or `community-rules.zip` are checked in sources mode; pushes to main, releases and artifact-touching PRs (including the rebuild PR) run the full freshness check, so a stale artifact can never ship.
 - **Rule and detection PRs no longer conflict on the artifacts.** Each carries only its source files and tests; after merges the community feed rebuild PR regenerates both artifacts from main. `tests/rule-revisions.py` pins the contract: a source-only change passes sources mode and fails the full check, and regeneration passes both.
+## Unreleased — the access spool drains past a deleted sealed segment (#409)
+
+- **A record appended after kill-recovery is returned by the next read again.** Consuming the last record of a sealed segment unlinked the segment while the drain cursor still pointed at it; the next read resolved the cursor against a segment that no longer existed and reported the spool drained, so records in later segments — and everything appended after the restart on the same handle — never reached the database. `TestAccessSpoolKillRecovery` hit this once the child process had written enough to rotate, and the failure surfaced as an empty read for the post-recovery append. Unlinking the drained segment now moves the cursor to the next segment and the drain continues; deleting drained segments is unchanged.
+- **The pending-events counter is restored on recovery.** The counter started at zero after a restart while the on-disk records were the replay backlog, so status reported 0 pending events with a full spool waiting, and the counter drifted negative as the replay drain consumed records. Opening the spool now sums the readable records' event counts, stopping at the first torn or corrupt record exactly where the drain's repair stops, so consume and repair subtract from a counter that holds those events.
 
 ## Unreleased — held-out efficacy responses that are neither block nor allow fail the run (#330)
 
@@ -80,6 +84,9 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Detect LDAP extensible-match and nested-negation filter injection (#285)
+
+- The detection pack's LDAP filter rules gain three scoring rules: an extensible-match assertion (`attribute[:dn]:<dotted OID or rule name>:=value` — the shape `userPassword:2.5.13.18:=x`), an injected filter fragment (a wildcard or branch operator directly followed by a parenthesis, together with a nested negation `(!(` or an `objectclass=*` filter, in either order), and the same fragment shapes in their percent-encoded form — which is what multipart and JSON parts carry when a client URL-encodes a filter and no layer decodes it there. Times, host:port pairs, bare OIDs in documentation, Pascal's `x:=`, arithmetic like `3*(2+1)` and character-by-character percent-encoding documentation do not match. The signed feed is rebuilt.
 ## Unreleased — Client risk enforcement tiers act on the tier ladder (#210)
 
 - **Enforce mode ships the stage 3 tier ladder.** A policy's `client_risk.mode` gains `enforce` alongside `off` and `observe`. The request's contributions are added before the thresholds are compared, so the boundary-crossing request is acted on, not the next one. The challenge tier routes the request through the existing bot-challenge flow — the same caps, the same clearance grant, one challenge per request regardless of the mechanism — and degrades to the log tier's signal-only behavior when challenges are off or the endpoint is a machine endpoint; it never blocks. The block tier answers `429` with a `Retry-After` of the remaining seconds (`block_minutes`, default 10, doubling per subsequent block inside the decay window; the ladder restarts at the base duration after the score has stayed under the block threshold for one half-life), a standing block holds for its duration, and the long-block tier is a flat 24 hours. Permanent blocks are never automatic.
@@ -193,6 +200,13 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 )
+
+## Unreleased — Formulas in LaTeX notation such as $(a+b)^2$ are no longer refused as code (#434)
+
+- **Common formulas pass by default.** CRS rules 932130, 932280 and 933180 read `$(a+b)^2$`, the index in `$m_{i,j}$` and `$f(x) = 3x - 2$` as shell expressions or PHP calls. Prose confirmation now takes such formulas out of an argument of at most 8 KiB, and leaves the weight of a rule out when the rule finds nothing else there.
+- **Code still blocks.** Commands, paths and variables in brackets or braces, a command behind a formula, PHP calls that PHP can parse, and everything beside a formula count as before. A few formulas stay refused, for example those with words in the brackets, or `$(R + 1)$`, because R is a program.
+- **Evidence.** The hits stay in the rule IDs and are listed in `prose_waived_rule_ids`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default for every policy with managed signatures, including existing ones. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — config-backup import lint debt cleared (#292)
 
