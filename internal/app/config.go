@@ -24,6 +24,7 @@ type Config struct {
 	CommunityRuleBudget                                                      int
 	DatabaseURL, BootstrapSecret, KeyID, HTTPAddr, HTTPSAddr, ManagementAddr string
 	Key                                                                      []byte
+	PreviousKeys                                                             map[string][]byte
 	Refresh                                                                  time.Duration
 	FeedInterval                                                             time.Duration
 	AccessSpoolDir                                                           string
@@ -75,6 +76,13 @@ func LoadConfig() (Config, error) {
 		return c, errors.New("ENCRYPTION_KEY must be a base64-encoded 32-byte key")
 	}
 	c.KeyID = env("ENCRYPTION_KEY_ID", "primary")
+	previous, e := secret("ENCRYPTION_KEY_PREVIOUS")
+	if e != nil {
+		return c, e
+	}
+	if c.PreviousKeys, e = parsePreviousKeys(previous, c.KeyID); e != nil {
+		return c, e
+	}
 	c.HTTPAddr = env("HTTP_ADDR", ":8080")
 	c.HTTPSAddr = env("HTTPS_ADDR", ":8443")
 	c.ManagementAddr = env("MANAGEMENT_ADDR", ":9090")
@@ -115,7 +123,7 @@ func LoadConfig() (Config, error) {
 		return c, errors.New("SNAPSHOT_CACHE_FILE must be an absolute path")
 	}
 	if c.SnapshotCacheFile != "" {
-		for _, name := range []string{"DATABASE_URL_FILE", "ENCRYPTION_KEY_FILE", "BOOTSTRAP_SECRET_FILE"} {
+		for _, name := range []string{"DATABASE_URL_FILE", "ENCRYPTION_KEY_FILE", "ENCRYPTION_KEY_PREVIOUS_FILE", "BOOTSTRAP_SECRET_FILE"} {
 			if source := os.Getenv(name); source != "" {
 				absolute, _ := filepath.Abs(source)
 				if filepath.Clean(absolute) == filepath.Clean(c.SnapshotCacheFile) {

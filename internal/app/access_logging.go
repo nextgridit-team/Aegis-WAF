@@ -10,16 +10,26 @@ import (
 	"time"
 )
 
+// assignAccessSequence stamps the event with this replica's ID and the next
+// per-replica sequence number. It must run before any queue-full check: a
+// dropped event still consumes its sequence, so a gap in the persisted log is
+// detectable by any reader and reconciles with the loss counters.
+func (a *App) assignAccessSequence(event *accessEvent) {
+	event.replica = a.replicaID
+	event.sequence = a.accessSequence.Add(1)
+}
+
 func (a *App) logEarlyRequest(r *http.Request, started time.Time, status int, source, signal, requestID string) {
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 	event := accessEvent{at: time.Now(), host: hostField(r.Host), method: r.Method, status: status, duration: time.Since(started).Milliseconds(), peer: peer, responseSource: source, blocked: signal != "", requestID: requestID}
 	if signal != "" {
 		event.signals = []string{signal}
 	}
+	a.assignAccessSequence(&event)
 	select {
 	case a.access <- event:
 	default:
-		a.dropped.Add(1)
+		a.loss.recordQueueFull(1)
 		a.stdoutDropped.Add(1)
 	}
 }
@@ -64,7 +74,7 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 				}
 				continue
 			}
-			a.dropped.Add(uint64(len(batch)))
+			a.loss.recordDatabaseUnavailable(uint64(len(batch)))
 		}
 		if a.spool != nil {
 			if err := a.spool.Close(); err != nil {
@@ -76,7 +86,7 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 	defer tick.Stop()
 	batch := make([]accessEvent, 0, 1000)
 	defer func() {
-		a.dropped.Add(uint64(len(batch)))
+		a.loss.recordDatabaseUnavailable(uint64(len(batch)))
 		a.stdoutDropped.Add(uint64(len(batch)))
 		for _, event := range batch {
 			if event.releaseEvidence != nil {
@@ -101,7 +111,7 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 		select {
 		case batches <- batch:
 		default:
-			a.dropped.Add(uint64(len(batch)))
+			a.loss.recordQueueFull(uint64(len(batch)))
 		}
 		batch = make([]accessEvent, 0, 1000)
 	}
@@ -196,7 +206,7 @@ func (a *App) storeDirectBatch(ctx context.Context, store func(context.Context, 
 	persisted := false
 	defer func() {
 		if !persisted {
-			a.dropped.Add(uint64(len(batch)))
+			a.loss.recordDatabaseUnavailable(uint64(len(batch)))
 		}
 	}()
 	work, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -309,23 +319,36 @@ func addEvents(counter *atomic.Uint64, events int) {
 }
 
 // countSpoolLoss accounts a batch the spool refused or failed to persist.
+// The spool is the writer's durable sink: a refusal or write failure is a
+// delivery-layer loss, recorded as database-unavailable at the coarse cause
+// (the by-cause gauge keeps the fine-grained reason) so the per-replica
+// arithmetic delivered + lost = generated stays honest.
 func (a *App) countSpoolLoss(err error, events int) {
 	if errors.Is(err, errSpoolFull) {
 		addEvents(&a.spoolOverflow, events)
 	} else {
 		addEvents(&a.spoolWriteFailed, events)
 	}
-	addEvents(&a.dropped, events)
+	if events > 0 {
+		a.loss.recordDatabaseUnavailable(uint64(events))
+	}
 }
 
-// countSpoolTorn accounts events lost to a torn record tail.
+// countSpoolTorn accounts events lost to a torn record tail, found while
+// replaying the spool after a restart: the crash-recovery cause.
 func (a *App) countSpoolTorn(events int) {
 	addEvents(&a.spoolCorrupt, events)
-	addEvents(&a.dropped, events)
+	if events > 0 {
+		a.loss.recordCrashRecovery(uint64(events))
+	}
 }
 
-// countSpoolExpired accounts events dropped past the spool age cap.
+// countSpoolExpired accounts events dropped past the spool age cap while the
+// spool was being drained: the durability promise ran out, recorded as a
+// crash-recovery loss (the by-cause gauge keeps the fine-grained reason).
 func (a *App) countSpoolExpired(events int) {
 	addEvents(&a.spoolExpired, events)
-	addEvents(&a.dropped, events)
+	if events > 0 {
+		a.loss.recordCrashRecovery(uint64(events))
+	}
 }

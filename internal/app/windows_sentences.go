@@ -1,0 +1,106 @@
+package app
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode/utf8"
+)
+
+// Windows sentences (issue #364), part of sentence confirmation. CRS 932125,
+// 932370 and 932380 look for the names of Windows programs and PowerShell
+// aliases after a line break. Many are ordinary words, so an address with the
+// line "San Francisco" or a message with "Update: the meeting moved" was
+// refused.
+//
+// Windows ignores case, so a capital letter alone proves nothing. Two lists of
+// words are replaced by a neutral one before the rule's own pattern is run
+// again: words that are no program at all, and programs that do nothing
+// harmful without an option, a path, a file name or an expression, on lines
+// that hold none of these. Whatever else the pattern finds still counts.
+
+var (
+	// windowsName begins a line and is not the name of a program: a command
+	// inside diskpart, the first part of a longer file name, or an alias with
+	// a full stop, as in "II. Results".
+	windowsName = regexp.MustCompile(`(^|[\r\n])([ \t]*)(?:(?:Desk|GPT|Microsoft|Offline|San)\b|(?:Fl|Ft|II|Sp)\.)([^\r\n]*)`)
+	// windowsNameRest is how a line goes on after such a name.
+	windowsNameRest = regexp.MustCompile(`^(?:[ \t]*$|[,.:!?)]+(?:\s|$)|['’]s\b|-[\p{L}\d]|[ \t]+[–—-][ \t]|[ \t]+["'(]?[\p{L}\d])`)
+	// windowsProgram begins a line and is a program or an alias.
+	windowsProgram = regexp.MustCompile(`(^|[\r\n])([ \t]*)(?:Excel|Expand|Explorer|FC|GM|Mount|Print|Remote|Replace|Te|Tracker|Update|UPDATE)\b([^\r\n]*)`)
+	// windowsArgument finds what such a program could act on: options, paths,
+	// file names, addresses, variables, assignments and expressions.
+	windowsArgument = regexp.MustCompile(`[(){}\[\]@=/]|[%!][\p{L}\d_]|(?:^|\D)\.[\p{L}\d_]|\d\.[\p{L}_]|:[^\s\d]`)
+
+	// windowsCommandSource finds the patterns of the rules in the rule set.
+	windowsCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:(932125|932370|932380),`)
+)
+
+// windowsCommands keeps the patterns compiled last, as unixCommands does.
+var windowsCommands struct {
+	sync.Mutex
+	source   string
+	patterns map[int]*regexp.Regexp
+}
+
+// windowsCommandPatterns returns the patterns of the three rules in a rule set
+// by rule id, compiled as the engine compiles them. A rule that cannot be read
+// is left out, and nothing is confirmed for it.
+func windowsCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
+	found := windowsCommandSource.FindAllSubmatch(set.Files[unixCommandFile], -1)
+	var source strings.Builder
+	for _, rule := range found {
+		source.Write(rule[0])
+	}
+	windowsCommands.Lock()
+	defer windowsCommands.Unlock()
+	if windowsCommands.patterns != nil && windowsCommands.source == source.String() {
+		return windowsCommands.patterns
+	}
+	patterns := make(map[int]*regexp.Regexp, len(found))
+	for _, rule := range found {
+		pattern, e := regexp.Compile("(?sm)" + strings.ReplaceAll(string(rule[1]), `\"`, `"`))
+		id, idError := strconv.Atoi(string(rule[2]))
+		if e != nil || idError != nil {
+			continue
+		}
+		patterns[id] = pattern
+	}
+	windowsCommands.source, windowsCommands.patterns = source.String(), patterns
+	return patterns
+}
+
+// neutralWindowsWords replaces the listed words that begin a sentence on a
+// line of their own.
+func neutralWindowsWords(value string) string {
+	value = neutralOpenings(value, windowsName, windowsNameRest.MatchString)
+	return neutralOpenings(value, windowsProgram, func(rest string) bool {
+		return sentenceRest.MatchString(rest) && !sentenceCommand.MatchString(rest) && !windowsArgument.MatchString(rest)
+	})
+}
+
+// neutralOpenings replaces the word that begins a line when the rest of the
+// line, without its plain tags, is harmless.
+func neutralOpenings(value string, opening *regexp.Regexp, harmless func(string) bool) string {
+	return opening.ReplaceAllStringFunc(value, func(line string) string {
+		part := opening.FindStringSubmatch(line)
+		if !harmless(sentenceTag.ReplaceAllString(part[3], " ")) {
+			return line
+		}
+		return part[1] + part[2] + sentenceWord + part[3]
+	})
+}
+
+// onlyWindowsSentences reports whether the pattern finds nothing in the values
+// once the listed words are replaced.
+func onlyWindowsSentences(pattern *regexp.Regexp, values []string) bool {
+	total := 0
+	for _, value := range values {
+		total += len(value)
+		if total > sentenceMaxBytes || !utf8.ValidString(value) || pattern.MatchString(neutralWindowsWords(value)) {
+			return false
+		}
+	}
+	return len(values) > 0
+}

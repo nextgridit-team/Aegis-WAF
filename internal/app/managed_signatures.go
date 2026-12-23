@@ -39,6 +39,7 @@ type managedSignatureOptions struct {
 	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
 	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
 	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
+	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
@@ -89,13 +90,21 @@ type managedSignatureRuntime struct {
 	ProseConfirm   bool
 	// ProseDecoded: prose confirmation also accepts values that are prose
 	// once percent-decoded (issue #217); only with ProseConfirm.
-	ProseDecoded   bool
+	ProseDecoded bool
+	// UnixCommands is the pattern of 932235, for sentence confirmation
+	// (issue #334); only with ProseConfirm.
+	UnixCommands *regexp.Regexp
+	// MailHeaders is the pattern of 600020 (issue #355); only with ProseConfirm.
+	MailHeaders    *regexp.Regexp
 	GraphQLConfirm bool
 	// LiteralWAF inspects GraphQL string literals and confirmed upload
 	// names: the decode engine's detectors, compiled even when decode
 	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
+	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
+	// #364); only with ProseConfirm.
+	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -152,6 +161,10 @@ type managedSignatureResult struct {
 	// ODataWaived lists the SQL injection rules whose weight was not counted
 	// on OData query options (issue #297); they stay in RuleIDs.
 	ODataWaived []int `json:"odata_waived_rule_ids,omitempty"`
+	// DomainWaived lists 920440 when its weight was not counted because the
+	// path ends in a domain name or e-mail address (issue #319); it stays in
+	// RuleIDs.
+	DomainWaived []int `json:"domain_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -252,6 +265,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, e
 	}
 	if o.ODataConfirmation, e = normalizeODataConfirmation(o.ODataConfirmation); e != nil {
+		return o, e
+	}
+	if o.DomainConfirmation, e = normalizeDomainConfirmation(o.DomainConfirmation); e != nil {
 		return o, e
 	}
 	if o.Paranoia == 0 {
@@ -732,7 +748,15 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	}
 	proseConfirm := options.ProseConfirmation == "on" && aegisThreshold
 	proseDecoded := proseConfirm && options.ProseDecoded == "on"
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	var unixCommands, mailHeaders *regexp.Regexp
+	var windowsCommands map[int]*regexp.Regexp
+	if proseConfirm {
+		unixCommands, windowsCommands = unixCommandPattern(set), windowsCommandPatterns(set)
+		if packEnabled(options, pack) {
+			mailHeaders = mailHeaderPattern(pack)
+		}
+	}
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, MailHeaders: mailHeaders, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommands}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)

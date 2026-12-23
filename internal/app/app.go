@@ -76,6 +76,8 @@ type snapshot struct {
 }
 type accessEvent struct {
 	requestID, host, siteName                            string
+	replica                                              string
+	sequence                                             uint64
 	stdoutEmitted                                        bool
 	localGeo                                             *localGeoPolicy
 	observedCountry, locationSource, locationReferenceIP string
@@ -109,6 +111,8 @@ type accessEvent struct {
 	exemptions                                           []string
 }
 type App struct {
+	crawlers                      *crawlerVerifier
+	crawlersOnce                  sync.Once
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
@@ -148,8 +152,10 @@ type App struct {
 	active                        atomic.Pointer[snapshot]
 	dbOK                          atomic.Bool
 	initialized                   atomic.Bool
+	rotation                      keyRotation
 	access                        chan accessEvent
-	dropped                       atomic.Uint64
+	accessSequence                atomic.Uint64
+	loss                          accessLossCounters
 	stdoutDropped                 atomic.Uint64
 	spool                         *accessSpool
 	spoolOverflow                 atomic.Uint64
@@ -233,6 +239,9 @@ func (a *App) initialize(ctx context.Context) error {
 	if e = tx.Commit(ctx); e != nil {
 		return e
 	}
+	if e = a.checkSealedKeyIDs(ctx); e != nil {
+		return e
+	}
 	a.initialized.Store(true)
 	return nil
 }
@@ -241,6 +250,10 @@ func (a *App) Background(ctx context.Context) {
 	logCtx, cancelLogs := context.WithCancel(ctx)
 	go func() { defer close(logDone); a.RunWorker(logCtx, "access-log", a.logWorker) }()
 	defer func() { cancelLogs(); <-logDone }()
+	rotDone := make(chan struct{})
+	rotCtx, cancelRot := context.WithCancel(ctx)
+	go func() { defer close(rotDone); a.RunWorker(rotCtx, "key-rotation", a.runKeyRotation) }()
+	defer func() { cancelRot(); <-rotDone }()
 	ticker := time.NewTicker(a.cfg.Refresh)
 	defer ticker.Stop()
 	for {
@@ -334,11 +347,12 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 			rows.Close()
 			return nil, e
 		}
-		if kid != a.cfg.KeyID {
+		sealingKey, e := a.cfg.keyFor(kid)
+		if e != nil {
 			rows.Close()
 			return nil, errors.New("unknown encryption key identifier")
 		}
-		key, e := open(a.cfg.Key, kid+":certificate", enc)
+		key, e := open(sealingKey, kid+":certificate", enc)
 		if e != nil {
 			rows.Close()
 			return nil, e

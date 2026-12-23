@@ -2,8 +2,9 @@ package app
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5"
 	"strconv"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const legacyCommunityFeedURL = "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/manifest.json"

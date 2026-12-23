@@ -100,8 +100,8 @@ func TestRunAccessLoggerSpoolOutage(t *testing.T) {
 			t.Fatalf("request %s delivered %d times", id, n)
 		}
 	}
-	if a.dropped.Load() != 0 || spoolLossTotal(a) != 0 {
-		t.Fatalf("dropped = %d, spool losses = %d; the outage must not lose requests", a.dropped.Load(), spoolLossTotal(a))
+	if a.loss.total() != 0 || spoolLossTotal(a) != 0 {
+		t.Fatalf("dropped = %d, spool losses = %d; the outage must not lose requests", a.loss.total(), spoolLossTotal(a))
 	}
 	if got := a.spool.Snapshot().PendingEvents; got != 0 {
 		t.Fatalf("pending = %d, want 0 after delivery", got)
@@ -149,8 +149,14 @@ func TestRunAccessLoggerSpoolOverflow(t *testing.T) {
 	// Everything generated was either delivered, spooled or counted:
 	// the store never succeeded, so every big batch that did not fit is
 	// counted as overflow, and the small events sit in the spool.
-	if a.dropped.Load() != a.spoolOverflow.Load() {
-		t.Fatalf("dropped = %d, overflow = %d; the total counter and the cause must agree", a.dropped.Load(), a.spoolOverflow.Load())
+	if a.loss.total() != a.spoolOverflow.Load() {
+		t.Fatalf("dropped = %d, overflow = %d; the total counter and the cause must agree", a.loss.total(), a.spoolOverflow.Load())
+	}
+	if a.loss.databaseUnavailable.Load() != a.spoolOverflow.Load() {
+		t.Fatalf("database-unavailable = %d, overflow = %d; a spool refusal must count as a database-unavailable loss", a.loss.databaseUnavailable.Load(), a.spoolOverflow.Load())
+	}
+	if a.loss.crashRecovery.Load() != 0 || a.loss.queueFull.Load() != 0 {
+		t.Fatalf("unexpected coarse causes during a live outage: crashRecovery=%d queueFull=%d", a.loss.crashRecovery.Load(), a.loss.queueFull.Load())
 	}
 	if a.spoolExpired.Load() != 0 || a.spoolCorrupt.Load() != 0 || a.spoolWriteFailed.Load() != 0 {
 		t.Fatalf("unexpected loss causes: expired=%d corrupt=%d writeFailed=%d", a.spoolExpired.Load(), a.spoolCorrupt.Load(), a.spoolWriteFailed.Load())
@@ -193,8 +199,8 @@ func TestRunAccessLoggerShutdownSpoolsLeftovers(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if a.dropped.Load() != 0 || spoolLossTotal(a) != 0 {
-		t.Fatalf("dropped = %d, spool losses = %d; shutdown must not lose requests", a.dropped.Load(), spoolLossTotal(a))
+	if a.loss.total() != 0 || spoolLossTotal(a) != 0 {
+		t.Fatalf("dropped = %d, spool losses = %d; shutdown must not lose requests", a.loss.total(), spoolLossTotal(a))
 	}
 	// Restart over the same spool directory with a healthy store.
 	recovered, e := newAccessSpool(dir, 64<<20, time.Hour)
@@ -227,8 +233,74 @@ func TestRunAccessLoggerShutdownSpoolsLeftovers(t *testing.T) {
 			t.Fatalf("request %s replayed %d times", id, n)
 		}
 	}
-	if b.dropped.Load() != 0 || spoolLossTotal(b) != 0 {
-		t.Fatalf("replay dropped = %d, losses = %d", b.dropped.Load(), spoolLossTotal(b))
+	if b.loss.total() != 0 || spoolLossTotal(b) != 0 {
+		t.Fatalf("replay dropped = %d, losses = %d", b.loss.total(), spoolLossTotal(b))
+	}
+}
+
+// TestRunAccessLoggerTornTailCountsCrashRecovery proves the stage-2 wiring
+// main reserved the crash-recovery cause for: events lost to a torn record
+// tail while the spool replays after a restart are counted by the loss
+// recorder under crash_recovery (and by the spool-corrupt gauge), keeping
+// delivered + lost = generated honest.
+func TestRunAccessLoggerTornTailCountsCrashRecovery(t *testing.T) {
+	dir := t.TempDir()
+	spool, e := newAccessSpool(dir, 64<<20, time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := &App{access: make(chan accessEvent, 8192), spool: spool}
+	dead := &recordingStore{injectFailureEvery: 1} // never stores
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.runAccessLogger(ctx, dead.store)
+	}()
+	for i := 0; i < 40; i++ {
+		a.access <- accessEvent{at: time.Now(), requestID: fmt.Sprintf("t%d", i), method: "GET", status: 200, peer: "127.0.0.1"}
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if snapshot := a.spool.Snapshot(); snapshot.PendingEvents >= 40 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	// The clean shutdown closed the segment; crash the disk after the fact by
+	// appending a record header whose payload never arrives.
+	appendTornTail(t, dir, 7)
+	recovered, e := newAccessSpool(dir, 64<<20, time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b := &App{access: make(chan accessEvent, 8), spool: recovered}
+	fresh := &recordingStore{}
+	rctx, rcancel := context.WithCancel(context.Background())
+	rdone := make(chan struct{})
+	go func() {
+		defer close(rdone)
+		b.runAccessLogger(rctx, fresh.store)
+	}()
+	deadline = time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) && fresh.count() < 40 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	rcancel()
+	<-rdone
+	if got := fresh.count(); got != 40 {
+		t.Fatalf("replayed deliveries = %d, want the 40 intact events", got)
+	}
+	if b.loss.crashRecovery.Load() != 7 || b.spoolCorrupt.Load() != 7 {
+		t.Fatalf("crashRecovery = %d, spoolCorrupt = %d; the torn tail's 7 declared events must count as crash-recovery losses", b.loss.crashRecovery.Load(), b.spoolCorrupt.Load())
+	}
+	if b.loss.databaseUnavailable.Load() != 0 || b.loss.queueFull.Load() != 0 {
+		t.Fatalf("unexpected coarse causes: databaseUnavailable=%d queueFull=%d", b.loss.databaseUnavailable.Load(), b.loss.queueFull.Load())
+	}
+	if total := b.loss.total(); total != 7 {
+		t.Fatalf("loss total = %d, want 7", total)
 	}
 }
 

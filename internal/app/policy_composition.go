@@ -169,6 +169,11 @@ func composePolicySpecs(members []scopeMember) (policySpec, error) {
 		return composed, e
 	}
 	composed.ManagedSignatures = managed
+	deception, e := composeDeception(members)
+	if e != nil {
+		return composed, e
+	}
+	composed.Deception = deception
 	rates := []endpointRateRule{}
 	for _, member := range members {
 		rates = append(rates, member.Spec.EndpointRates...)
@@ -267,6 +272,7 @@ func composeClientRisk(members []scopeMember) *clientRiskSettings {
 		Upstream4xx:      maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.Upstream4xx })),
 		ChallengeFailure: maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ChallengeFailure })),
 		RateDenial:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.RateDenial })),
+		TrapPath:         maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.TrapPath })),
 	}
 	out.HalfLifeS = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.HalfLifeS }))
 	out.Thresholds = &clientRiskThresholds{
@@ -522,6 +528,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		if options.ODataConfirmation == "off" {
 			out.ODataConfirmation = "off"
+		}
+		if options.DomainConfirmation == "off" {
+			out.DomainConfirmation = "off"
 		}
 		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
 		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
