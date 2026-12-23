@@ -46,6 +46,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -237,11 +238,21 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
 
     def risk_records():
         """All client-risk records for both harness sites (records are
-        site-scoped: a client behind both hosts has one row per site)."""
+        site-scoped: a client behind both hosts has one row per site).
+        Follows the listing's cursor until it is exhausted, so a population
+        past one page cannot be silently truncated."""
         rows = []
         for site in (site_id, api_site_id):
-            data = api(f"/api/client-risk?site_id={site}&limit=100")
-            rows += data["clients"] if isinstance(data, dict) else data
+            cursor = None
+            while True:
+                query = f"/api/client-risk?site_id={site}&limit=100"
+                if cursor is not None:
+                    query += f"&cursor={urllib.parse.quote(str(cursor))}"
+                data = api(query)
+                rows += data["clients"] if isinstance(data, dict) else data
+                cursor = data.get("next_cursor") if isinstance(data, dict) else None
+                if not cursor:
+                    break
         return rows
 
     def container_request(container_id, method, path, body=None):
@@ -363,11 +374,24 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                 return events
             events = eventually(collect, seconds=120)
             decisions = {}
+            unresolved = []
             for row in sent:
                 event = events.get(row["aegis_request_id"], {})
-                decisions[row["id"]] = {"status": row["status"],
-                                        "blocked": row["status"] in (400, 403, 413),
+                status = row["status"]
+                # #330's discipline: a response that is neither a block status
+                # (403/413/400) nor a 2xx/3xx allow is unresolved — a 5xx from
+                # a broken stack must fail the run, not compare equal between
+                # the control and feature-on replays as a silent allow. The
+                # single-request harness classifies through the shared
+                # efficacy_heldout_status module (#395); until that merges,
+                # this harness carries the same classification inline.
+                if not (200 <= status < 400 or status in (400, 403, 413)):
+                    unresolved.append(f"{row['id']}: HTTP {status}")
+                decisions[row["id"]] = {"status": status,
+                                        "blocked": status in (400, 403, 413),
                                         "rule_ids": base_rule_ids(event.get("rule_triggered") or [])}
+            assert not unresolved, (f"{len(unresolved)} replayed requests answered an "
+                                    f"unexpected status: {unresolved[:5]}")
             return decisions
 
         # ---- Control phase: feature off ----------------------------------
