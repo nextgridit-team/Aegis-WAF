@@ -495,7 +495,7 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	if e := rejectUnknownScopedExclusionKeys(body); e != nil {
 		return e
 	}
-	if e := rejectUnknownRichTextFieldKeys(body); e != nil {
+	if e := rejectPolicyRichTextFieldKeys(body); e != nil {
 		return e
 	}
 	if e := rejectUnknownEndpointRateKeys(body); e != nil {

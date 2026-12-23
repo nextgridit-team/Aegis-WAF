@@ -67,6 +67,11 @@ Pre-rc1 hardening:
 - **New pack rules 600080–600082 (class `shell-commands`).** Each needs a shell separator or substitution (`;` `|` `&`, newline, backtick, `$(`) right before the command. 600080 covers `getent` with an NSS database name (`hosts`, `passwd`, `shadow`, …). 600081 covers `dig`, `host`, `drill`, `nslookup` or `resolvectl query` with a dotted host name, after options. 600082 covers Windows `set /a` with an arithmetic expression. Prose such as "; host the dinner" or "plan && set a goal" does not match.
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field where users paste shell sessions (for example a support form) can now score. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
 
+## Unreleased — Field declarations move from the policy to the application (#301)
+
+- **Rich-text field declarations are per-application state (schema 41: the API contract import carries 40 on main).** A declaration is now `{path_prefix, location, field_name, content_type}` on the application rather than `rich_text_fields` on the shared policy, so one application's editor fields no longer widen the request scoring of every other application sharing that policy. Applications with different declarations keep sharing one engine: waivers are computed per request from the site's declarations and the policy's switches, never compiled into the engine key (#236). New `application_declarations` table, `GET /api/application-declarations` and revision-guarded `GET`/`PUT /api/application-declarations/{id}` (audited as `application_declarations.saved`), a Field declarations panel and editor on the application page, and a Field declarations honour switch replacing the policy's rich-text textarea. A policy save that still carries `managed_signatures.rich_text_fields` is refused with a pointer to the new route.
+- **Migration is decision-equivalent and idempotent.** Schema version 41 copies each policy's `rich_text_fields` to its assigned applications — a plain argument name becomes both a `form` and a `query` declaration, a `json.`-prefixed name becomes one `json` declaration (dotted names nest) — then strips the key from the policy; re-running the migration copies nothing. The policy keeps `declarations` (`on`, default, or `off`; `off` in any stacked policy applies) and `declaration_content_types` (allowlist, empty for all honoured).
+- **Declarations ride configuration backup.** Export includes each site's declarations; import validates and normalizes them through the same rules as the API. Waived rules stay logged (`rich_text_waived_rule_ids`, `rich_text_waived` signal): 941100/941160/932235/932370 keep their weight waived on declared fields only, while script tags, event handlers, URL schemes and every other family still count.
 ## Unreleased — client risk scoring stage 4: operator tools (#211)
 
 Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
@@ -93,6 +98,7 @@ Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
 - **New pack rules 600090–600092 (class `modern-xss`).** A script sink (`alert`, `confirm`, `prompt`, `print`, `eval`, `setTimeout`, `setInterval`, `execScript`, `Function`) invoked indirectly now scores. 600090 covers the sink, optionally in parentheses or a comma expression, followed by `.call(`, `.apply(` or `.bind(`. 600091 covers `Reflect.apply(` naming a sink. 600092 covers `call.call(` or `apply.call(` naming a sink. Whitespace and short `/* */` comments around the dot are allowed. The receiver must be the sink, so `fn.call(this)` and `(handler).apply(ctx, args)` do not match.
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that carries JavaScript invoking these functions now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
 
+
 ## Unreleased — administrators can sign in through one OIDC provider (#100)
 
 - **Single OIDC provider for administrator sign-in (schema 39).** Configured owner-side with `PUT /api/administrators/sso`: issuer (HTTPS), client id, a client secret sealed at rest, an optional CA and the role claim name (default `aegis_role`). The browser sign-in is one flow row per attempt — browser-bound, PKCE and nonce, ten minutes, single use — and the callback verifies the ID token's issuer, audience, nonce and signature before anything else. Multi-factor enforcement belongs to the provider; the management plane requests only `openid`.
@@ -101,10 +107,12 @@ Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
 - **Local sign-in always remains the recovery path.** SSO configuration cannot disable local password sign-in, and the host-side reset token works for any account, SSO-provisioned included. Application sign-in sessions remain a separate plane: an application session cookie can never satisfy administrator authentication (tested).
 - The dashboard login page offers single sign-on when the provider is enabled, and the endpoints stay out of the MCP operation catalog (account authority, like the rest of `/api/administrators`).
 
+
 ## Unreleased — The detection pack catches NoSQL server-side JavaScript injection (#278)
 
 - **New pack rules 600070–600072 (class `nosql-server-js`).** They score a value that carries server-evaluated JavaScript into a NoSQL context. 600070 covers a statement separator, a timer variable and a loop (a busy-wait stall). 600071 covers `this.<field>` used as a predicate at the start of a value or after a quote, `||`, `&&` or `;return` breakout. 600072 covers database and map-reduce helpers applied to the document or a collection (`db.<coll>.find(`, `db.getCollectionNames(`, `emit(this`, `tojson(this`, `Object.keys(this)`).
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that legitimately carries MongoDB shell code now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 
 ## Unreleased — UNC and administrative-share paths are detected (#162)
 

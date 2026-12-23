@@ -160,8 +160,11 @@ type waiverModes struct {
 	// body is the request body as inspected, for the operator check (#276).
 	body []byte
 	// files is the rule set in use, for the list of 930120 (#371).
-	files    signatureFS
-	richText map[string]bool
+	files signatureFS
+	// richText carries the application's declared rich-text fields for this
+	// request, per placement (#301); empty when the policy does not honour
+	// declarations.
+	richText richTextWaivers
 	markup   bool
 	uploads  bool
 	images   bool
@@ -294,7 +297,7 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.prose && w.proseClaims(state, id, data):
 		w.removed += weight
 		w.prose.add(id)
-	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
+	case !w.modes.richText.empty() && richTextWaivedRules[id] && richTextArgument(state, w.modes.richText, data):
 		w.removed += weight
 		w.richText.add(id)
 	default:
