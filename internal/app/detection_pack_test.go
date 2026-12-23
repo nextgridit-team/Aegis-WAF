@@ -96,7 +96,8 @@ var nonPackClasses = map[string]bool{
 	"list-verbs":       true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
-	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
+	"function-words":   true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
+	"graphql-vars":     true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
 	"odata-options":    true, // #297 OData confirmation: query options beside operators, not pack rules
 	"json-lines":       true, // #304 JSON lines as text/plain: body format handling, not pack rules
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
