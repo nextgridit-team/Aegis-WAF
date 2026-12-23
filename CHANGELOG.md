@@ -1,5 +1,10 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — The detection pack catches SMTP session verbs injected after a line break (#389)
+
+- **New pack rule 600022 (class `mail-command`).** After a CR LF or LF, it scores `QUIT` or `NOOP` alone on the line, and `HELO`, `EHLO` or LMTP `LHLO` followed by a dotted host name or an address literal (`[192.0.2.1]`, `[IPv6:…]`). Verbs are upper case, as for rule 600020. A line that continues into prose ("QUIT SMOKING NOW", "HELO is the SMTP greeting") and words such as "QUITO" do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get this rule with the next community feed release. A field where users paste raw SMTP transcripts can now score. Exclude rule 600022, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 ## Unreleased — deception response actions (#246)
 
 - **Rules can answer with deception instead of a plain block.** Policy rule actions now include `divert`, `tarpit` and `decoy`, armed by the policy's optional `spec.deception_actions` settings block (`divert_upstream`, `divert_seconds`, `tarpit_seconds`, `tarpit_max_concurrent`, `tarpit_max_per_client`, `decoy_bytes`); saving a policy whose rules use one of these actions without its matching knob is rejected. Deception executes only under a block-mode policy, after the hard deny stages, and replaces the 403 a matching rule would otherwise return.
@@ -60,6 +65,14 @@ Pre-rc1 hardening:
 ## Unreleased — request-path rate state, bot MAC and ACME write handle their errors (#204)
 
 - **Inspection error hygiene, second slice.** The remaining request-path unchecked errors state what happens to them: closing a retired shared rate-state Redis client logs a warning instead of silently dropping a close failure that can signal a leaked connection (the client is discarded either way, so nothing else changes); the ACME challenge response write surfaces a mid-write failure with a warning instead of discarding it; the bot-cookie HMAC write is checked with `hash.Hash`'s documented never-errors contract commented, so a contract change surfaces instead of silently altering every issued cookie MAC; and the endpoint-rate key probe scans only bodies that parse, with the strict decode that follows still the sole reporter of malformed JSON — the same accept/reject outcomes with the intent explicit. No functional behavior change; slice 2 of the #202 stage-4 lint burn-down (#204), after the inspection slice (#227).
+## Unreleased — client risk scoring stage 4: operator tools (#211)
+
+Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
+
+- **MCP client-risk operations.** `GET /api/client-risk` and `GET /api/client-risk/{id}` join the `evidence` scope and `POST /api/client-risk/{id}/forgive` the `enforce` scope of the MCP operation catalogue, so agents can list scored clients, explain one record's contributions, and forgive it.
+- **Forgive.** Forgiving a client risk record zeroes it in one operation: the decayed view is returned (prior score and tier) and the record is deleted, clearing any block stored on it (enforcement arrives with stage 3, #210). Forgiving is not exemption — the client starts from zero and re-accumulates. Ids are opaque base64; foreign, expired or already-forgiven ids return the same 404 with no existence oracle and nothing audited. Successful forgiveness is audited as `risk.client_forgiven` with the actor, the record id, and the prior score and tier.
+- **Policy editor.** The client risk policy section (mode with `off`/`observe`, weights, thresholds, half-life, block minutes, escalation factor) is editable in the dashboard; absence from the spec means off, and block mode arrives with stage 3.
+- **Investigation risk column and tier filter.** Access-log rows carry a Risk column (tier headline, degradation notes, em dash for clean rows) and a `min_risk_tier` filter (`log`/`challenge`/`block`/`long_block` — rows whose client risk reached at least that tier) on the dashboard, the API and the bounded export.
 ## Unreleased — API contract import and endpoint inventory (#237)
 
 - **Applications declare their API surface.** `POST /api/sites/{id}/api-contract` imports an OpenAPI 3.0/3.1 document (JSON object or YAML text) per application; each import is versioned and audited (`api_contract.imported`), and the derived endpoint inventory replaces the previous one wholesale. `GET /api/sites/{id}/api-contract` summarizes the current import; `GET /api/sites/{id}/api-contract/endpoints` lists its inventory — method, path template, parameters (name, location, required) and request content types — ordered by path then method.
@@ -117,6 +130,12 @@ Pre-rc1 hardening:
 - **File access still blocks.** Values that are only a file name or a path, absolute paths, parent directories, URLs, backslashes and escapes count as before. So do names behind an option, a redirect, a program or statement that reads files, or an unknown word at the start of a line or behind `;`, `|` or `&`.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The hit stays in the evidence, and 930120 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation. An application that opens a file named by a whole sentence, or runs a field as a command, should keep the option off or validate that field.
 
+## Unreleased — Regular expressions with counts such as {6,20} are no longer refused (#397)
+
+- **Validation rules, redirect rules and JSON Schema pass by default.** CRS 932280 looks for shell brace expansion such as `{cat,file}` and matched the count in patterns such as `^[a-z0-9_-]{3,16}$`. Prose confirmation now leaves its weight out when every match in the argument is a count of numbers behind an element of a regular expression.
+- **Commands still block.** Braces with words, options, paths or empty pieces count as before, also beside or around such a count, and so do numbers in braces attached to a program, address or file name.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies. The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Online encryption-key rotation (#239)
 
 Sealed material — certificate private keys, ACME account keys, DNS-provider tokens, notification-channel and identity-provider secrets, bot-challenge answers, the shared rate-state password, AI-provider keys and administrator TOTP secrets — can now move to a new encryption key without downtime. `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys: the primary key stays the only sealing key, reads resolve each row's stored key identifier through the ring, and a background worker re-seals old rows onto the primary key in bounded per-row transactions with progress on `GET /api/key-rotation`. Rotation is reversible until the old key is removed, and removal is refused while any row still uses it: initialization fails naming the tables and counts, and the status route reports the stranded identifiers. Restarts and mid-rotation database restores resume from whatever is stored. [Rotation runbook](docs/deployment.md#encryption-key-rotation).
@@ -127,6 +146,7 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Commands still block.** The weight counts as before when a listed name begins a value or stands behind a separator, a bracket, a quote or a redirection, directly or through a program that starts others (`start`, `sudo`, `cmd /c`), and when the text holds escapes, shell variables or options beside the name. Titles that begin with the word, such as `PowerShell basics`, are therefore still refused; `PowerShell: basics` and `PowerShell` alone pass.
 - **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+)
 
 ## Unreleased — config-backup import lint debt cleared (#292)
 
@@ -208,6 +228,12 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 
 - **"Sales & Service" and its HTML form pass by default.** CRS 932235 reads `&` and `;` as the start of a command, so text such as `<p>Sales &amp; service</p>` or `caf&eacute; mail` was refused. Prose confirmation now sets aside a capitalised ordinary word behind an ampersand or entity, and a lower-case one behind an entity when only plain words stand between it and the closing tag of a common text element. The rule's own pattern runs again on the rest.
 - **Commands still block.** Options, paths, quotes, comments, separators, substitutions and line breaks before the closing tag count as before, and so do lower-case words outside of such an element. A word also still counts when another entity follows it in the same sentence.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
+## Unreleased — Sentences such as "parts & service in Exampleton" are no longer refused (#392)
+
+- **More everyday sentences pass by default.** CRS 932235 also reads lower-case words behind `;` or `&` as commands, so "Sales & service for bikes", "Cut & paste the text" and "We tried twice; make sure the door is open" were refused. Prose confirmation now sets such a word aside when a shell could do nothing with it: a word such as "the" or "sure" follows one of eleven listed commands, or a comma or another sign stands directly behind the word. "Last time", "second time" and similar phrases are recognised as well.
+- **Commands still block.** The rest of the clause must be plain words. Options, paths, file names, quotes, variables, assignments, pipes and redirections count as before, and so does any command in front of or behind the clause. Words such as find, head, tail, install and mail still count behind these signs, because their commands could still read, copy or send something.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Images sent as data URLs are no longer refused (#296)

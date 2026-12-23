@@ -265,6 +265,55 @@ func parseTime(text string) time.Time {
 	return time.UnixMilli(ms)
 }
 
+// riskForgiveScript reads one record hash and deletes it with its registry
+// membership in a single atomic EVALSHA, so a contribution racing the forgive
+// either lands before the read (and is forgiven with it) or after the delete
+// (and re-accumulates from zero). The reply is the remaining PTTL in
+// milliseconds followed by the hash's field/value pairs; an empty reply means
+// the record was already gone.
+var riskForgiveScript = redis.NewScript(`
+local fields=redis.call('HGETALL',KEYS[1])
+if #fields==0 then return {} end
+local ttl=redis.call('PTTL',KEYS[1])
+redis.call('DEL',KEYS[1])
+redis.call('ZREM',KEYS[2],KEYS[1])
+local out={ttl}
+for i=1,#fields do out[#out+1]=fields[i] end
+return out
+`)
+
+// riskForgive zeroes one record in the shared backend, returning the prior
+// view for the audit trail. The caller owns the response and audit; a shared
+// failure surfaces as the listing's 503.
+func (s *sharedRateState) riskForgive(ctx context.Context, key string) (riskRecordView, bool, error) {
+	client, release := s.acquire()
+	defer release()
+	prefix := "aegis{" + s.stored.Namespace + "}:risk:"
+	values, e := riskForgiveScript.Run(ctx, client, []string{prefix + key, prefix + "registry"}).Slice()
+	if e != nil {
+		return riskRecordView{}, false, e
+	}
+	if len(values) == 0 {
+		return riskRecordView{}, false, nil
+	}
+	fields := make(map[string]string, len(values)/2)
+	for i := 1; i+1 < len(values); i += 2 {
+		if name, ok := values[i].(string); ok {
+			if value, ok := values[i+1].(string); ok {
+				fields[name] = value
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return riskRecordView{}, false, nil
+	}
+	ttl := time.Duration(0)
+	if ms, ok := values[0].(int64); ok && ms > 0 {
+		ttl = time.Duration(ms) * time.Millisecond
+	}
+	return riskViewFromHash(key, fields, time.Now(), ttl), true, nil
+}
+
 // riskRecord loads one record by key from the shared backend.
 func (s *sharedRateState) riskRecord(ctx context.Context, key string) (riskRecordView, bool, error) {
 	client, release := s.acquire()

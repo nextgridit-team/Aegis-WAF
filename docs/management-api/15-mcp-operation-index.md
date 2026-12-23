@@ -40,6 +40,8 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/application-sessions` | read |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
+| `GET /api/client-risk` | evidence |
+| `GET /api/client-risk/{id}` | evidence |
 | `GET /api/dashboard` | read |
 | `GET /api/dashboard/regions` | read |
 | `GET /api/dns/credentials` | read |
@@ -86,6 +88,7 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/application-access/{id}/revoke` | enforce |
 | `POST /api/certificates` | certificates |
 | `POST /api/certificates/{id}/renew` | certificates |
+| `POST /api/client-risk/{id}/forgive` | enforce |
 | `POST /api/dns/credentials` | certificates |
 | `POST /api/geolocation/local/detect` | configuration |
 | `POST /api/geolocation/sync` | configuration |
