@@ -27,6 +27,7 @@ func TestTagParentheses(t *testing.T) {
 		taggedRemark, "<td>(incl. VAT)</td>", "<b>Note:</b> (see below)", "<br>(c) 2026", "<h2>Prices</h2>(all in euros)", "<b>all</b>(!)", "<li>(12) Tables", "<p>(1st floor)", "<p>(and/or)", "<p>(100% cotton)", "<p>(früher Beginn)", "size >(about) 30", "size > (about) 30", "size <(about) 30", "<p>( from 9)",
 		"<p>(Closed on Mondays)", "<br/>(Sundays)", "<br />(Sundays)", `<a href="https://www.example.com/a" title="Our menu">(PDF)</a>`,
 		"<b>x</b> (gluten free)", "<b>x</b>\t(gluten free)", "<p><em>(gluten free)", "x</p><em>(gluten free)", "<p></p>(gluten free)", "<em>(gluten free)</em></p>", "<em>(gluten free)</em><br>",
+		"<ul><li>(12)", "Tables:<br>(12)", "Tables: <br>(12)", "Tables;<br>(12)", "Tables,<br>(12)", "Free!<br>(12)", "Hall<br>(12 rooms)", "Hall<br>(First floor)", "size>(12)", strings.Repeat("<b>", tagMaxCount-1) + "(12)",
 		"<p>(from 9)</p>\n<p>(until 10)</p>", "<p>(" + strings.Repeat("a ", remarkMaxBytes/2) + ")",
 	} {
 		if !onlyTagParentheses(commands, []string{value}) {
@@ -52,6 +53,8 @@ func TestTagParenthesesCommands(t *testing.T) {
 		"known command": "<b>x</b> (whoami)", "known command in capitals": "<p>(Curl example.com)", "request command": "<p>(GET example.com)", "X command": "<p>(Xvfb now)", "mail": "<p>(Mail user)",
 		"capital without a tag": "x >(Calc)", "space without a tag": "x > (id)", "input with a space": "x <b>x < (id)", "quoted bracket": `x "<b" >(Calc)`, "quote in an attribute": `x '<a b="x'" >(Calc)`, "escaped bracket": `x <b\>(Calc)`, "single quotes": `<a b='x'>(Calc)`,
 		"line break in front": "<b>x</b>\n(id)", "carriage return in front": "<b>x</b>\r(id)", "space and return": "<b>x</b> \r(id)", "escaped first tag": `<p\><b>(id)`, "quoted first tag": `"<p>"<b>(id)`, "escaped tag behind": `<b>(id)</b\><i>`, "tags apart": "<p> <b>(id)", "tags apart behind": "<b>(id)</b> <i>",
+		"line break behind a tag": "<br>\n(id)", "carriage return behind a tag": "<br>\r(id)", "space and return behind a tag": "<br> \r(id)", "call in front of a space": "alert <x>(1)",
+		"call": "alert<x>(1)", "call behind a closing tag": "alert</x>(1)", "call behind two tags": "alert<x><y>(origin)", "call behind apart tags": "alert<x> <y>\n(1)", "call with a space": "alert<x> (origin)", "call with a name": "alert<x>(Date)", "call with this": "alert<x>(this)", "call with two arguments": "alert<x>(1, 2)", "call with an operator": "alert<x>(1 in x)", "call with a query": "union<x><y>(select a from b)", "call of an element": "a[b]<x>(1)", "optional call": "alert?.<x>(1)", "bracket in an attribute": `alert<x a="<">(1)`, "comment before a call": "alert/**/<x>(1)", "many tags": ";" + strings.Repeat("<b>", tagMaxCount) + "(1)",
 		"dollar parenthesis": "$(id)", "dollar brace": "${x}", "dollar bracket": "$[1]", "class in a path": "/b[i]n", "open expression": "$(id", "quote inside": `x >"(id)`, "separator inside": "x >;(id)", "escaped parenthesis": `x >\(id)`, "space inside": "x > \n(id)",
 		"long remark": "<p>(" + strings.Repeat("a ", remarkMaxBytes/2+1) + ")", "NUL": taggedRemark + "\x00", "invalid UTF-8": taggedRemark + "\xff", "large": taggedRemark + strings.Repeat("a", tagTextMaxBytes),
 	} {

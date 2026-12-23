@@ -23,6 +23,11 @@ import (
 //     nothing of it: a space stands behind the tag, or two tags touch directly
 //     in front of or behind the parentheses.
 //
+// The rule also stops script that is split by tags, such as alert<x>(1), which a
+// filter that removes tags turns into a call. So a remark counts when only tags
+// stand between it and something that can be called, unless its text cannot be
+// the argument of a call: two words with a space between, or a listed word.
+//
 // No text may begin with a command that 932235 knows, whatever its case. The
 // rule's weight on an argument is left out only when no other form that the
 // rule looks for remains in the values.
@@ -36,6 +41,8 @@ const (
 	remarkMaxBytes = 300
 	// tagMaxBytes is how far the check looks for a tag around a remark.
 	tagMaxBytes = 300
+	// tagMaxCount bounds the tags looked through in front of a remark.
+	tagMaxCount = 20
 	// remarkText is what may stand in the parentheses: no quote, separator,
 	// variable, redirection, wildcard, assignment or line break, and a slash
 	// only inside a word.
@@ -43,7 +50,7 @@ const (
 	// plainWords begin many remarks in parentheses. None is a program that
 	// could do harm with plain words behind it. "until" needs a number, because
 	// zsh runs the command behind it even without "do".
-	plainWords = `a|about|all|also|an|and/or|any|approx|as|auch|based|because|before|bis|both|by|c|ca|cf|currently|depending|e\.g|each|either|every|except|excl|excluding|for|from|i\.e|if|in|incl|included|includes|including|inclusive|inkl|it|its|max|maximum|min|minimum|mit|mostly|no|none|nur|oder|ohne|on|only|optional|other|our|over|per|please|plus|possibly|see|siehe|some|than|that|the|these|this|und|until [0-9]+|up|usually|valid|via|von|we|when|where|which|with|without|you|your|zzgl`
+	plainWords = `a|about|all|also|an|and/or|any|approx|as|auch|based|because|before|bis|both|by|c|ca|cf|currently|depending|e\.g|each|either|every|except|excl|excluding|for|from|i\.e|if|in|incl|included|includes|including|inclusive|inkl|it|its|max|maximum|min|minimum|mit|mostly|no|none|nur|oder|ohne|on|only|optional|other|our|over|per|please|plus|possibly|see|siehe|some|than|that|the|these|und|until [0-9]+|up|usually|valid|via|von|we|when|where|which|with|without|you|your|zzgl`
 	// plainTag is an HTML tag without attributes, up to its closing bracket.
 	plainTag = `</?[A-Za-z][A-Za-z0-9]*`
 )
@@ -57,6 +64,12 @@ var (
 	// whose name begins with a capital letter.
 	capitalStart   = regexp.MustCompile(`^ ?[A-Z][A-Za-z]+[.,:!?]*(?: |$)`)
 	capitalCommand = regexp.MustCompile(`^ ?(?:GET|HEAD|POST|PUT|DELETE|MAKEDEV|Mail|Rscript|X[A-Za-z]+)\b`)
+	// noArgument is a text that script cannot read as the argument of a call,
+	// or that names nothing there. Two words make one only with an operator
+	// or a keyword between or in front of them, which codeWord finds.
+	noArgument = regexp.MustCompile(`^ ?(?:[!?]+$|(?:` + plainWords + `)(?:[ .,:!?]|$))`)
+	twoWords   = regexp.MustCompile(`[\p{L}\p{N}] +[\p{L}\p{N}]`)
+	codeWord   = regexp.MustCompile(`(?i)\b(?:async|await|case|class|delete|function|in|instanceof|new|select|typeof|union|void|yield)\b`)
 	// tagInFront is a tag that ends a text. An attribute holds no quote, so an
 	// open quote in front of the tag cannot close inside it.
 	tagInFront = regexp.MustCompile(plainTag + `(?:[ ]+[A-Za-z-]+="[^"'<>` + "`" + `\\]*")*[ ]*/?>$`)
@@ -106,6 +119,9 @@ func withoutRemarks(value string) (rest, remarks string) {
 		if !remarkStart.MatchString(text) && !harmlessBehindTag(lastTags(value[:at[0]+1]), value[at[2]:at[3]], text, behind) {
 			continue
 		}
+		if couldBeArgument(text) && callable(value[:at[0]+1]) {
+			continue
+		}
 		kept.WriteString(value[copied:at[0]])
 		kept.WriteString(" ")
 		lines.WriteString("\n" + strings.TrimSpace(text) + "\n")
@@ -113,6 +129,33 @@ func withoutRemarks(value string) (rest, remarks string) {
 	}
 	kept.WriteString(value[copied:])
 	return kept.String(), lines.String()
+}
+
+// couldBeArgument reports whether script could read a text as the argument of
+// a call.
+func couldBeArgument(text string) bool {
+	if noArgument.MatchString(text) {
+		return false
+	}
+	return !twoWords.MatchString(text) || codeWord.MatchString(text)
+}
+
+// callable reports whether a text without the tags at its end could end in
+// something that script can call. Only an empty text and a few signs cannot;
+// more than tagMaxCount tags count as callable, which bounds the work.
+func callable(text string) bool {
+	for range tagMaxCount {
+		text = strings.TrimSpace(text)
+		if !strings.HasSuffix(text, ">") {
+			return text != "" && !strings.ContainsAny(text[len(text)-1:], ",:;!")
+		}
+		start := strings.LastIndexByte(text, '<')
+		if start < 0 {
+			return false
+		}
+		text = text[:start]
+	}
+	return true
 }
 
 // lastTags returns the end of a text from its second to last "<" on, which is
