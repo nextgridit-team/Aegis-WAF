@@ -42,7 +42,8 @@ type managedSignatureOptions struct {
 	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
-	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
+	Declarations            string               `json:"declarations,omitempty"`
+	DeclarationContentTypes []string             `json:"declaration_content_types,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
 	DetectionPack           bool                 `json:"detection_pack"`
@@ -85,7 +86,7 @@ type managedSignatureRuntime struct {
 	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166),
 	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231),
 	// 920120 weight on ordinary file names (UploadNames, issue #252) or
-	// the rich-text field rules' weight (RichTextFields, issue #192).
+	// the declared rich-text fields' rule weight (Declarations, #192/#301).
 	AegisThreshold bool
 	ProseConfirm   bool
 	// ProseDecoded: prose confirmation also accepts values that are prose
@@ -102,6 +103,9 @@ type managedSignatureRuntime struct {
 	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
+	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
+	// #364); only with ProseConfirm.
+	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -378,7 +382,11 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if e != nil {
 		return o, e
 	}
-	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
+	o.Declarations, e = normalizeDeclarationSwitch(o.Declarations)
+	if e != nil {
+		return o, e
+	}
+	o.DeclarationContentTypes, e = normalizeDeclarationContentTypes(o.DeclarationContentTypes)
 	if e != nil {
 		return o, e
 	}
@@ -746,13 +754,14 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	proseConfirm := options.ProseConfirmation == "on" && aegisThreshold
 	proseDecoded := proseConfirm && options.ProseDecoded == "on"
 	var unixCommands, mailHeaders *regexp.Regexp
+	var windowsCommands map[int]*regexp.Regexp
 	if proseConfirm {
-		unixCommands = unixCommandPattern(set)
+		unixCommands, windowsCommands = unixCommandPattern(set), windowsCommandPatterns(set)
 		if packEnabled(options, pack) {
 			mailHeaders = mailHeaderPattern(pack)
 		}
 	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, MailHeaders: mailHeaders, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, MailHeaders: mailHeaders, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommands}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)

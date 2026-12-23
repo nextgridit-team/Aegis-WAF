@@ -15,12 +15,12 @@ local now=tonumber(t[1])*1000+tonumber(t[2])/1000
 local half=tonumber(ARGV[1])
 local ttl=tonumber(ARGV[2])
 local ip=ARGV[3]
-local w={tonumber(ARGV[4]),tonumber(ARGV[5]),tonumber(ARGV[6]),tonumber(ARGV[7]),tonumber(ARGV[8])}
-local th={tonumber(ARGV[9]),tonumber(ARGV[10]),tonumber(ARGV[11]),tonumber(ARGV[12])}
-local site=ARGV[13]
-local enforce=tonumber(ARGV[14])
-local blockmin=tonumber(ARGV[15])
-local escf=tonumber(ARGV[16])
+local w={tonumber(ARGV[4]),tonumber(ARGV[5]),tonumber(ARGV[6]),tonumber(ARGV[7]),tonumber(ARGV[8]),tonumber(ARGV[9])}
+local th={tonumber(ARGV[10]),tonumber(ARGV[11]),tonumber(ARGV[12]),tonumber(ARGV[13])}
+local site=ARGV[14]
+local enforce=tonumber(ARGV[15])
+local blockmin=tonumber(ARGV[16])
+local escf=tonumber(ARGV[17])
 local registry=KEYS[3]
 local dead=redis.call('ZRANGE',registry,0,127)
 for _,member in ipairs(dead) do
@@ -30,7 +30,7 @@ local card=redis.call('ZCARD',registry)
 local overflow=0
 local scores={}
 for i=0,1 do
- local kind=ARGV[17+i*6]
+ local kind=ARGV[18+i*7]
  if kind~='' then
   local key=KEYS[1+i]
   local existed=redis.call('ZSCORE',registry,key)
@@ -42,7 +42,7 @@ for i=0,1 do
     scores[#scores+1]='0'
    end
   else
-   local prev=redis.call('HMGET',key,'score','at','half','c1','c2','c3','c4','c5','p1','p2','p3','p4','p5','bu','esc','us')
+   local prev=redis.call('HMGET',key,'score','at','half','c1','c2','c3','c4','c5','c6','p1','p2','p3','p4','p5','p6','bu','esc','us')
    local score=0
    if prev[1] and prev[2] then
     local phalf=half
@@ -52,14 +52,14 @@ for i=0,1 do
     score=tonumber(prev[1])*0.5^(elapsed/phalf)
    end
    local fields={'score',tostring(score),'at',now,'half',half,'kind',kind,'ip',ip,'site',site,'t1',th[1],'t2',th[2],'t3',th[3],'t4',th[4]}
-   for j=1,5 do
-    local c=tonumber(ARGV[18+i*6+(j-1)]) or 0
+   for j=1,6 do
+    local c=tonumber(ARGV[19+i*7+(j-1)]) or 0
     if c>0 then
      score=score+c*w[j]
      fields[#fields+1]='c'..j
      fields[#fields+1]=tostring((tonumber(prev[3+j]) or 0)+c)
      fields[#fields+1]='p'..j
-     fields[#fields+1]=tostring((tonumber(prev[8+j]) or 0)+c*w[j])
+     fields[#fields+1]=tostring((tonumber(prev[9+j]) or 0)+c*w[j])
     end
    end
    if not existed then fields[#fields+1]='first' fields[#fields+1]=now end
@@ -70,9 +70,9 @@ for i=0,1 do
    local remain=0
    if enforce==1 and i==0 then
     local eps=0.001
-    local bu=tonumber(prev[14]) or 0
-    local esc=tonumber(prev[15]) or 0
-    local us=tonumber(prev[16]) or 0
+    local bu=tonumber(prev[16]) or 0
+    local esc=tonumber(prev[17]) or 0
+    local us=tonumber(prev[18]) or 0
     if bu>now then
      action=2
      remain=bu-now
@@ -160,10 +160,10 @@ func (s *sharedRateState) riskUpdate(ctx context.Context, op riskOperation) (ris
 }
 
 // riskScriptArgs flattens one operation into the EVALSHA argument vector: the
-// half-life, TTL and identity, five weights, four thresholds, the site, then
-// the two write slots (kind plus five counts each, blank when unused).
+// half-life, TTL and identity, six weights, four thresholds, the site, then
+// the two write slots (kind plus six counts each, blank when unused).
 func riskScriptArgs(op riskOperation) []any {
-	args := make([]any, 0, 28)
+	args := make([]any, 0, 32)
 	args = append(args, int(op.halfLife.Seconds()), int(riskRecordTTL(op.halfLife).Milliseconds()), op.ip)
 	for _, weight := range op.weights {
 		args = append(args, weight)
@@ -179,10 +179,10 @@ func riskScriptArgs(op riskOperation) []any {
 	args = append(args, enforce, op.blockMinutes, op.escalationFactor)
 	for i := 0; i < 2; i++ {
 		if i < len(op.writes) {
-			args = append(args, op.writes[i].kind, op.writes[i].counts[0], op.writes[i].counts[1], op.writes[i].counts[2], op.writes[i].counts[3], op.writes[i].counts[4])
+			args = append(args, op.writes[i].kind, op.writes[i].counts[0], op.writes[i].counts[1], op.writes[i].counts[2], op.writes[i].counts[3], op.writes[i].counts[4], op.writes[i].counts[5])
 			continue
 		}
-		args = append(args, "", 0, 0, 0, 0, 0)
+		args = append(args, "", 0, 0, 0, 0, 0, 0)
 	}
 	return args
 }
@@ -380,6 +380,55 @@ func parseTime(text string) time.Time {
 		return time.Time{}
 	}
 	return time.UnixMilli(ms)
+}
+
+// riskForgiveScript reads one record hash and deletes it with its registry
+// membership in a single atomic EVALSHA, so a contribution racing the forgive
+// either lands before the read (and is forgiven with it) or after the delete
+// (and re-accumulates from zero). The reply is the remaining PTTL in
+// milliseconds followed by the hash's field/value pairs; an empty reply means
+// the record was already gone.
+var riskForgiveScript = redis.NewScript(`
+local fields=redis.call('HGETALL',KEYS[1])
+if #fields==0 then return {} end
+local ttl=redis.call('PTTL',KEYS[1])
+redis.call('DEL',KEYS[1])
+redis.call('ZREM',KEYS[2],KEYS[1])
+local out={ttl}
+for i=1,#fields do out[#out+1]=fields[i] end
+return out
+`)
+
+// riskForgive zeroes one record in the shared backend, returning the prior
+// view for the audit trail. The caller owns the response and audit; a shared
+// failure surfaces as the listing's 503.
+func (s *sharedRateState) riskForgive(ctx context.Context, key string) (riskRecordView, bool, error) {
+	client, release := s.acquire()
+	defer release()
+	prefix := "aegis{" + s.stored.Namespace + "}:risk:"
+	values, e := riskForgiveScript.Run(ctx, client, []string{prefix + key, prefix + "registry"}).Slice()
+	if e != nil {
+		return riskRecordView{}, false, e
+	}
+	if len(values) == 0 {
+		return riskRecordView{}, false, nil
+	}
+	fields := make(map[string]string, len(values)/2)
+	for i := 1; i+1 < len(values); i += 2 {
+		if name, ok := values[i].(string); ok {
+			if value, ok := values[i+1].(string); ok {
+				fields[name] = value
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return riskRecordView{}, false, nil
+	}
+	ttl := time.Duration(0)
+	if ms, ok := values[0].(int64); ok && ms > 0 {
+		ttl = time.Duration(ms) * time.Millisecond
+	}
+	return riskViewFromHash(key, fields, time.Now(), ttl), true, nil
 }
 
 // riskRecord loads one record by key from the shared backend.

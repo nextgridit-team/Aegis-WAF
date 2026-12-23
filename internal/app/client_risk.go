@@ -27,12 +27,13 @@ const (
 	riskSignalUpstream4xx
 	riskSignalChallengeFailures
 	riskSignalRateDenials
+	riskSignalTrapPaths
 	riskSignalCount
 )
 
 // riskContributionNames are the evidence object's keys (docs twin documents
-// the same five).
-var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials"}
+// the same six).
+var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths"}
 
 const (
 	riskRecordCap    = 100000
@@ -65,10 +66,11 @@ type clientRiskWeights struct {
 	Upstream4xx      int `json:"upstream_4xx"`
 	ChallengeFailure int `json:"challenge_failure"`
 	RateDenial       int `json:"rate_denial"`
+	TrapPath         int `json:"trap_path"`
 }
 
 func (w clientRiskWeights) array() [riskSignalCount]int {
-	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial}
+	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath}
 }
 
 // clientRiskThresholds are the tier boundaries the record carries; stage 2
@@ -96,7 +98,7 @@ type clientRiskSettings struct {
 }
 
 func defaultClientRiskWeights() *clientRiskWeights {
-	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1}
+	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8}
 }
 
 func defaultClientRiskThresholds() *clientRiskThresholds {

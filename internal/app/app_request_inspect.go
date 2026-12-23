@@ -63,6 +63,7 @@ func (f *requestFlow) runProtection() {
 // policy when it applies, and carries the network's would-block decision
 // onto the signal list.
 func (f *requestFlow) evaluateBotPolicy(r *http.Request) {
+	f.identifyCrawler(r)
 	if f.botEligible() {
 		f.applyBotDecision(r)
 	}
@@ -81,6 +82,9 @@ func (f *requestFlow) botEligible() bool {
 		return false
 	}
 	if f.network.Blocked || f.network.BypassWAF || f.protectionBlocked {
+		return false
+	}
+	if f.crawlerVerified && policy.BotChallenge.VerifiedCrawlerMode == "allow" {
 		return false
 	}
 	return !f.reliableIdentity || !matchesCIDRs(policy.botExempt, f.clientIP)
@@ -141,9 +145,34 @@ func (f *requestFlow) riskEligible() bool {
 
 // applyBotDecision turns the bot score into a decision: observe it, block it
 // outright, or ask for challenge clearance.
+// identifyCrawler resolves a known-crawler user-agent claim against the
+// published ranges and, within the lookup budget, forward-confirmed reverse
+// DNS (#240). The eligibility gate reads the verdict before the bot decision.
+func (f *requestFlow) identifyCrawler(r *http.Request) {
+	if f.policy == nil || f.policy.BotChallenge.VerifiedCrawlerMode == "off" {
+		return
+	}
+	claim := crawlerClaim(r.UserAgent())
+	if claim == nil {
+		return
+	}
+	f.crawlerClaimed = true
+	if verdict := f.app.verifier().verify(r.Context(), f.clientIP, claim); verdict.verified != "" {
+		f.crawlerVerified = true
+		if f.policy.BotChallenge.VerifiedCrawlerMode == "allow" {
+			f.signals = append(f.signals, "verified_crawler_"+verdict.method)
+		}
+	}
+}
+
 func (f *requestFlow) applyBotDecision(r *http.Request) {
 	policy := f.policy
 	f.botDecision = f.app.botScore(policy, f.rt.site.ID, r, f.clientIP, f.start, f.rt.site.TrafficProfile)
+	if f.crawlerClaimed && !f.crawlerVerified {
+		// The client claims a crawler identity it cannot prove.
+		f.botDecision.Score = min(f.botDecision.Score+70, 100)
+		f.botDecision.Reasons = append(f.botDecision.Reasons, "spoofed_crawler")
+	}
 	if f.botDecision.StateUnavailable {
 		f.signals = append(f.signals, "bot_rate_state_unavailable")
 	}
@@ -212,8 +241,10 @@ func (f *requestFlow) evaluateRequestRules() {
 	}
 	f.results = []RuleResult{}
 	f.blocked = false
+	f.deception = ""
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF {
 		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.start)
+		f.deception = deceptionActionFor(f.results)
 	}
 	f.evidence = f.app.deferEvidence(f.capturePolicy(), facts, f.results, f.start, f.rt.site.ID)
 }
@@ -252,11 +283,32 @@ func (f *requestFlow) evaluateMethodPolicy() {
 	}
 }
 
+// evaluateTrapPolicy records a deception trap hit: when the request's method
+// and path match one of the selected policy's trap routes, the flow marks
+// the request trap-answered and appends the trap_path signal the risk
+// scorer reads. The decoy itself is served after the enforcement stages by
+// answerTrap; clients with a WAF bypass never match traps, because the
+// bypass promises no interference.
+func (f *requestFlow) evaluateTrapPolicy() {
+	if f.network.BypassWAF {
+		return
+	}
+	policy := f.policy
+	if policy == nil || len(policy.traps) == 0 {
+		return
+	}
+	if decoy, hit := policy.matchTrap(f.r.Method, f.path); hit {
+		f.trapHit = true
+		f.trapDecoy = decoy
+		f.signals = append(f.signals, "trap_path")
+	}
+}
+
 // beginManagedInspection runs managed-signature request inspection and, when
 // response inspection is also on, arms the response state the proxy reads.
 // It returns the cleanup Public defers, or nil when nothing was inspected.
 func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
-	if f.botEndpoint || f.managed == nil || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked {
+	if f.botEndpoint || f.trapHit || f.managed == nil || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked {
 		return nil
 	}
 	managed := f.managed
@@ -267,7 +319,11 @@ func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
 		cleanup.state = &managedResponseState{runtime: managed, result: &f.managedResult, blocked: &f.managedBlocked, cancel: cancel, app: f.app, site: f.rt.site, clientIP: f.clientIP, reliable: f.reliableIdentity}
 		r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, cleanup.state))
 	}
-	r = r.WithContext(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile))
+	// The application's declarations are request-scoped (#301): they
+	// ride the request like the endpoint profile, so the shared engine
+	// never sees them.
+	waivers := effectiveRichTextWaivers(managed.Options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
+	r = r.WithContext(withRichTextWaivers(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile), waivers))
 	f.r = r
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body

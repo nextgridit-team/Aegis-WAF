@@ -164,6 +164,7 @@ already record.
 | Scanner-path request | 1 | the bot sensitive-path probe list and its normalized-path scoring (`bot.go`, `matchPath`) |
 | Upstream 4xx response (400, 401, 403, 404, 405, 410; excluding 429, which the rate signal already carries; WAF-answered requests excluded — their evidence is the rule-hit signal) | 1 | access event status + `responseSource` |
 | Failed bot challenge (a challenge that expired unused or exhausted its five attempts) | 8 | `bot_challenges` outcome, `botDecision.Decision` |
+| Deception trap hit (a matched decoy route from the policy's [deception](policies.md#stacking-and-composition) traps; the answer is a decoy, not a block) | 8 | `evaluateTrapPolicy`, answered before managed inspection |
 | Rate-limit denial (`client_rate`, `endpoint_rate`, `fingerprint_rate`; the per-application `application_rate` signal does **not** score — it is not client-attributable) | 1 | flood budget decisions in `protectResolved` |
 
 Defaults follow the bot-suspicion table's calibration logic (strong verified
@@ -171,7 +172,8 @@ signals high, weak spoofable signals low) and the epic's compounding-FP risk:
 the weak per-request signals (scanner paths, 4xx, rate denials) sit at weight
 1 so that ordinary noise — a user clicking a dead link, a misconfigured client
 — cannot reach a tier alone in any realistic window; the strong signals
-(challenge failure, rule hits) carry the escalation. A blocked SQLi attempt
+(challenge failure, rule hits, deception trap hits) carry the escalation. A
+blocked SQLi attempt
 contributes like a below-threshold one: the block already handled that
 request; the score records that the client did it.
 
@@ -375,7 +377,7 @@ Zeroes the record and clears any block in one operation, audited as
 exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
-`client_risk` object — `mode` (`off`/`observe`/`block`), `weights` (the five
+`client_risk` object — `mode` (`off`/`observe`/`block`), `weights` (the six
 signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
@@ -383,7 +385,8 @@ policy field; no new mutation route). Example write fragment:
 
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
- "scanner_path":1,"upstream_4xx":1,"challenge_failure":8,"rate_denial":1},
+ "scanner_path":1,"upstream_4xx":1,"challenge_failure":8,"rate_denial":1,
+ "trap_path":8},
  "half_life_s":1800,"thresholds":{"log":10,"challenge":25,"block":50,
  "long_block":100},"block_minutes":10,"escalation_factor":2}}}
 ```

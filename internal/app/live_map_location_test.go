@@ -2,9 +2,10 @@ package app
 
 import (
 	"encoding/json"
-	"github.com/oschwald/maxminddb-golang/v2"
 	"os"
 	"testing"
+
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
 func TestLiveRegionalMapCoordinates(t *testing.T) {

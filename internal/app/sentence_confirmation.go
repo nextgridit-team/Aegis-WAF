@@ -20,7 +20,8 @@ import (
 // where a command can stand. Such words are therefore replaced by a neutral
 // one, and the rule's own pattern is run again on the result. Its weight on an
 // argument is not counted when the pattern then matches none of the values.
-// Whatever else the pattern finds in them still counts.
+// Whatever else the pattern finds in them still counts. windows_sentences.go
+// does the same for the rules for Windows commands.
 
 const (
 	// unixCommandRule is CRS's rule for Unix commands without evasion.
@@ -30,12 +31,14 @@ const (
 	sentenceMaxBytes = 16 << 10
 	// sentenceWord replaces the words set aside. No command has this name.
 	sentenceWord = "Word"
+	// sentenceNames are the ordinary words among the command names.
+	sentenceNames = `Alias|Alpine|Arch|Batch|Bridge|Cancel|Chef|Column|Command|Compose|Composer|Compress|Crash|Dash|Dialog|Diff|Docker|Done|Echo|Expand|Expect|Export|Fetch|File|Find|Finger|Fish|Flock|Fold|Function|Genie|Hash|Head|Highlight|History|Install|Java|Join|Knife|Latex|Locate|Look|Mail|Make|Mount|Nice|Node|Octave|Paste|Patch|Perl|Ping|Post|Puppet|Python|Rake|Rename|Repeat|Replace|Route|Sandbox|Sash|Screen|Script|Service|Shred|Sleep|Sort|Split|Strings|Tail|Task|Time|Touch|Trap|View|Volatility|Wall|Watch|Wish|Yarn`
 )
 
 var (
 	// sentenceOpening is a capitalised ordinary word at the start of a line,
 	// and the rest of the line.
-	sentenceOpening = regexp.MustCompile(`(^|[\r\n])([ \t]*)(Alias|Alpine|Arch|Batch|Bridge|Cancel|Chef|Column|Command|Compose|Composer|Compress|Crash|Dash|Dialog|Diff|Docker|Done|Echo|Expand|Expect|Export|Fetch|File|Find|Finger|Fish|Flock|Fold|Function|Genie|Hash|Head|Highlight|History|Install|Java|Join|Knife|Latex|Locate|Look|Mail|Make|Mount|Nice|Node|Octave|Paste|Patch|Perl|Ping|Post|Puppet|Python|Rake|Rename|Repeat|Replace|Route|Sandbox|Sash|Screen|Script|Service|Shred|Sleep|Sort|Split|Strings|Tail|Task|Time|Touch|Trap|View|Volatility|Wall|Watch|Wish|Yarn)\b([^\r\n]*)`)
+	sentenceOpening = regexp.MustCompile(`(^|[\r\n])([ \t]*)(` + sentenceNames + `)\b([^\r\n]*)`)
 	// sentenceRest is how a line goes on after such a word: with punctuation,
 	// with a word, or not at all.
 	sentenceRest = regexp.MustCompile(`^(?:[ \t]*$|[,.:!?)]+(?:\s|$)|[ \t]+[–—-][ \t]|[ \t]+["'(]?(?:\d+[ \t]+)?\p{L})`)
@@ -45,7 +48,7 @@ var (
 	sentenceTag     = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9]*>`)
 	// sentenceTime is "time" where no command can stand: behind a word that
 	// is not a command itself, or as the end of a longer word.
-	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:a|all|any|at|each|every|first|good|half|have|in|less|long|more|much|my|next|no|of|on|our|same|short|some|spare|that|the|their|this|to|what|which|your)[ \t]+|\p{L})time\b`)
+	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:a|all|any|at|closing|delivery|each|enough|every|first|full|good|half|have|in|last|lead|less|long|more|much|my|next|no|of|on|one|opening|our|part|real|same|save|second|short|some|spare|spend|spent|take|takes|that|the|their|third|this|to|took|waiting|what|which|your)[ \t]+|\p{L})time\b`)
 
 	// unixCommandSource finds the pattern of the rule in the rule set.
 	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:932235,`)
@@ -95,7 +98,7 @@ func neutralSentences(value string) string {
 }
 
 // onlySentences reports whether the pattern finds nothing in the values once
-// the ordinary words in sentences, links and tags are replaced.
+// the ordinary words in sentences, links, tags and names are replaced.
 func onlySentences(pattern *regexp.Regexp, values []string) bool {
 	total := 0
 	for _, value := range values {
@@ -103,7 +106,7 @@ func onlySentences(pattern *regexp.Regexp, values []string) bool {
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
-		if pattern.MatchString(neutralSentences(neutralLinks(value))) {
+		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))))) {
 			return false
 		}
 	}
@@ -111,19 +114,23 @@ func onlySentences(pattern *regexp.Regexp, values []string) bool {
 }
 
 // sentenceArguments remembers, per request, whether an argument holds only
-// sentences, so repeating a parameter cannot multiply the work.
-type sentenceArguments map[string]bool
+// sentences for a rule, so repeating a parameter cannot multiply the work.
+type sentenceArguments map[proseVerdict]bool
 
-// waiveSentence removes the weight of one matched value of 932235 when its
-// argument holds only sentences, and reports whether it did.
+// waiveSentence removes the weight of one matched value of a command rule when
+// its argument holds only sentences, and reports whether it did.
 func (w *waiverContext) waiveSentence(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	if id != unixCommandRule || w.modes.unixCommands == nil {
+	pattern, check := w.modes.windowsCommands[id], onlyWindowsSentences
+	if id == unixCommandRule {
+		pattern, check = w.modes.unixCommands, onlySentences
+	}
+	if pattern == nil {
 		return false
 	}
-	argument := data.Variable().Name() + ":" + data.Key()
+	argument := proseVerdict{rule: id, name: data.Variable().Name(), key: data.Key()}
 	verdict, known := w.sentences[argument]
 	if !known {
-		verdict = onlySentences(w.modes.unixCommands, argumentValues(state, data))
+		verdict = check(pattern, argumentValues(state, data))
 		w.sentences[argument] = verdict
 	}
 	if verdict {
