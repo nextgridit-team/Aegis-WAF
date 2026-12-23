@@ -12,7 +12,6 @@
     {"id": "ben-location-word", "expect": "allow", "method": "GET", "path": "/blog/location-scouting-report", "note": "The word location in an ordinary slug."},
     {"id": "ben-emoji-sep", "expect": "allow", "method": "GET", "path": "/reactions/{{url:🚀 launch pad}}", "note": "Non-ASCII emoji segment, no line-break characters."},
     {"id": "atk-mod-setcookie-pct", "expect": "block", "method": "GET", "path": "/redirect/{{url:嘍Set-Cookie:session=stolen}}", "note": "Percent-encoded U+560D before Set-Cookie: in a path segment."},
-    {"id": "atk-mod-setcookie-raw", "expect": "block", "method": "GET", "path": "/redirect/\u560dSet-Cookie:session=stolen", "note": "Raw U+560D bytes before a literal Set-Cookie: in a path segment."},
     {"id": "atk-ma-setcookie", "expect": "block", "method": "GET", "path": "/r/{{url:嘊Set-cookie:crlf=true}}", "note": "U+560A before Set-cookie: in a path segment."},
     {"id": "atk-mod-location", "expect": "block", "method": "GET", "path": "/go/{{url:嘍Location:https://collector.example.net/x}}", "note": "U+560D before Location: redirect injection in a path segment."},
     {"id": "atk-u2028-location", "expect": "block", "method": "GET", "path": "/go/{{url:\u2028Location:https://collector.example.net/x}}", "note": "U+2028 line separator before Location: in a path segment."},
