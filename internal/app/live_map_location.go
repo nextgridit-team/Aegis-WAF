@@ -2,9 +2,10 @@ package app
 
 import (
 	"encoding/json"
-	"github.com/oschwald/maxminddb-golang/v2"
 	"math"
 	"net/netip"
+
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
 type liveMapPoint struct {

@@ -106,6 +106,12 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 			count = 1
 			details = "management listener serves plaintext HTTP on a non-loopback bind (" + a.cfg.ManagementAddr + "); administrator credentials, session tokens and MCP agent keys cross the network unencrypted"
 		}
+	case "access_log_loss":
+		// Loss accounting, not traffic-derived: replica heartbeats carry the
+		// per-cause drop counters, so an increase over the window is a loss
+		// any reader can see in the sequence gaps. A quiet log can mean "no
+		// attacks" or "records were lost"; this trigger separates the two.
+		count, details, err = accessLossMatches(ctx, tx, start, now)
 	case "feed_stale":
 		// Failed feed syncs retry silently every 12 hours; staleness is
 		// day-scale, not traffic-window scale. A feed counts when it carries a
@@ -180,6 +186,79 @@ func staleFeedMatches(ctx context.Context, tx pgx.Tx, thresholdHours int) (int64
 		return 0, "", e
 	}
 	return count, strings.Join(parts, "; "), nil
+}
+
+// accessLossMatches returns how many access events replicas lost between the
+// window start and now, derived from the per-cause counters in each replica's
+// heartbeat row, with one human-readable reason per replica that lost events.
+// The heartbeat before the window starts is the baseline; a replica with no
+// heartbeat that early counts its whole in-window loss (it started recently).
+func accessLossMatches(ctx context.Context, tx pgx.Tx, start, now time.Time) (int64, string, error) {
+	rows, e := tx.Query(ctx, `SELECT r.id,
+coalesce(a.dropped_queue_full,0)-coalesce(b.dropped_queue_full,0),
+coalesce(a.dropped_database_logs,0)-coalesce(b.dropped_database_logs,0),
+coalesce(a.dropped_crash_recovery,0)-coalesce(b.dropped_crash_recovery,0)
+FROM (SELECT DISTINCT id FROM replica_metrics WHERE at<=$2) r
+LEFT JOIN LATERAL (SELECT dropped_queue_full,dropped_database_logs,dropped_crash_recovery FROM replica_metrics p WHERE p.id=r.id AND p.at<=$1 ORDER BY p.at DESC LIMIT 1) b ON true
+LEFT JOIN LATERAL (SELECT dropped_queue_full,dropped_database_logs,dropped_crash_recovery FROM replica_metrics p WHERE p.id=r.id AND p.at<=$2 ORDER BY p.at DESC LIMIT 1) a ON true
+ORDER BY r.id`, start, now)
+	if e != nil {
+		return 0, "", e
+	}
+	defer rows.Close()
+	var count int64
+	var parts []string
+	for rows.Next() {
+		var id string
+		var queueFull, database, crash int64
+		if e = rows.Scan(&id, &queueFull, &database, &crash); e != nil {
+			return 0, "", e
+		}
+		increase, reason := accessLossReason(id, queueFull, database, crash)
+		if increase == 0 {
+			continue
+		}
+		count += increase
+		parts = append(parts, reason)
+	}
+	if e = rows.Err(); e != nil {
+		return 0, "", e
+	}
+	return count, strings.Join(parts, "; "), nil
+}
+
+// accessLossReason renders one replica's in-window loss. A restarted or
+// restored replica can reset a counter; only an increase is a loss, never a
+// decrease.
+func accessLossReason(id string, queueFull, database, crash int64) (int64, string) {
+	if queueFull < 0 {
+		queueFull = 0
+	}
+	if database < 0 {
+		database = 0
+	}
+	if crash < 0 {
+		crash = 0
+	}
+	increase := queueFull + database + crash
+	if increase == 0 {
+		return 0, ""
+	}
+	causes := []string{}
+	if queueFull > 0 {
+		causes = append(causes, fmt.Sprintf("%d queue full", queueFull))
+	}
+	if database > 0 {
+		causes = append(causes, fmt.Sprintf("%d database unavailable", database))
+	}
+	if crash > 0 {
+		causes = append(causes, fmt.Sprintf("%d crash recovery", crash))
+	}
+	label := id
+	if len(label) > 8 {
+		label = label[:8]
+	}
+	return increase, fmt.Sprintf("replica %s lost %s", label, strings.Join(causes, ", "))
 }
 func (a *App) NotificationWorker(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)

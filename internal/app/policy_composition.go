@@ -155,7 +155,7 @@ func mostProtectiveMode(modes ...string) string {
 // (first) member's identity and description carry the composed spec.
 func composePolicySpecs(members []scopeMember) (policySpec, error) {
 	lead := members[0].Spec
-	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members)}
+	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members), DeceptionActions: composeDeceptionActions(members)}
 	flood := floodMembers(members)
 	if len(flood) == 0 {
 		flood = members
@@ -169,6 +169,11 @@ func composePolicySpecs(members []scopeMember) (policySpec, error) {
 		return composed, e
 	}
 	composed.ManagedSignatures = managed
+	deception, e := composeDeception(members)
+	if e != nil {
+		return composed, e
+	}
+	composed.Deception = deception
 	rates := []endpointRateRule{}
 	for _, member := range members {
 		rates = append(rates, member.Spec.EndpointRates...)
@@ -186,6 +191,20 @@ func memberModes(members []scopeMember) []string {
 		modes = append(modes, member.Spec.Mode)
 	}
 	return modes
+}
+
+// composeDeceptionActions picks the whole deception action settings block
+// from the first member that configures one: settings stay policy-owned
+// rather than mixing fields across stacked policies. A later member's
+// deception rules keep working under that block; without any block they
+// degrade to a plain block.
+func composeDeceptionActions(members []scopeMember) *deceptionActionSettings {
+	for _, member := range members {
+		if member.Spec.DeceptionActions != nil && *member.Spec.DeceptionActions != (deceptionActionSettings{}) {
+			return member.Spec.DeceptionActions
+		}
+	}
+	return nil
 }
 func anyFloodEnabled(members []scopeMember) bool {
 	for _, member := range members {
@@ -267,6 +286,7 @@ func composeClientRisk(members []scopeMember) *clientRiskSettings {
 		Upstream4xx:      maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.Upstream4xx })),
 		ChallengeFailure: maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ChallengeFailure })),
 		RateDenial:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.RateDenial })),
+		TrapPath:         maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.TrapPath })),
 	}
 	out.HalfLifeS = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.HalfLifeS }))
 	out.Thresholds = &clientRiskThresholds{
@@ -469,6 +489,8 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //   - markup confirmation: off, which counts more weight, beats on
 //   - structured text confirmation: off, which counts more weight, beats on
 //   - upload name confirmation: likewise, off beats on
+//   - image confirmation: likewise, off beats on
+//   - OData confirmation: likewise, off beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
 //   - SAML confirmation: off, which inspects the whole document, beats on
@@ -514,6 +536,15 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		}
 		if options.UploadNames == "off" {
 			out.UploadNames = "off"
+		}
+		if options.ImageConfirmation == "off" {
+			out.ImageConfirmation = "off"
+		}
+		if options.ODataConfirmation == "off" {
+			out.ODataConfirmation = "off"
+		}
+		if options.DomainConfirmation == "off" {
+			out.DomainConfirmation = "off"
 		}
 		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
 		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)

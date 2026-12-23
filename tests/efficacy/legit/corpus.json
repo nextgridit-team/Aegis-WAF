@@ -2545,6 +2545,1775 @@
       "headers": {"Content-Type": "application/json", "If-Match": "W/\"412-9f1c\"", "Prefer": "return=representation"},
       "body_json": {"title": "Terms (v3)", "body": "1. Scope\n1.1 These terms apply to all orders; deviations need our written consent."},
       "note": "Replacement of a document with a conditional header."
+    },
+    {
+      "id": "con-001",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Order+48213+not+arrived&message=Hello%2C%0D%0A%0D%0AI+ordered+a+coffee+grinder+on+2+December+and+it+has+not+arrived+yet.+The+tracking+page+still+says+%22label+created%22.%0D%0A%0D%0ACould+you+please+check+what+happened%3F%0D%0A%0D%0AKind+regards%0D%0ADana+Moss",
+      "note": "Customer asks about a late parcel."
+    },
+    {
+      "id": "con-002",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Wrong+size&message=Hi+there%2C%0D%0Athe+jacket+is+too+small.+Can+I+swap+it+for+a+size+L%3F+I+have+not+worn+it+and+the+tags+are+still+on.%0D%0AThanks%21",
+      "note": "Exchange request."
+    },
+    {
+      "id": "con-003",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Invoice+address&message=Please+change+the+billing+address+on+invoice+2026-1187%3A%0D%0A%0D%0AMoss+%26+Reed+Ltd%0D%0A12+Harbour+Street%0D%0AExampleton+EX1+2AB%0D%0A%0D%0AEverything+else+is+fine.",
+      "note": "Address correction with an ampersand in a company name."
+    },
+    {
+      "id": "con-004",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Dana Moss", "email": "dana.moss@example.com", "subject": "Login problem", "message": "I can't log in any more. I reset my password twice, but the page just reloads.\n\nWhat I tried:\n- another browser\n- clearing the cache\n- my phone\n\nNothing helped."},
+      "note": "Login problem with a list of steps."
+    },
+    {
+      "id": "con-005",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Dana Moss", "email": "dana.moss@example.com", "subject": "App crashes on start", "message": "The app closes right after the splash screen since the last update.\nPhone: Example One, version 14\nApp: 5.2.1\n\nReinstalling did not help. Restarting the phone did not help either."},
+      "note": "Bug report from an app user."
+    },
+    {
+      "id": "con-006",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Cancel+my+subscription&message=Please+cancel+my+subscription+at+the+end+of+the+month+and+send+me+a+confirmation+by+e-mail.%0D%0A%0D%0ACustomer+number%3A+5520-8814",
+      "note": "Cancellation."
+    },
+    {
+      "id": "con-007",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Opening+hours&message=Are+you+open+on+24+December%3F+And+until+when+can+I+pick+up+an+order+on+that+day%3F",
+      "note": "Short question."
+    },
+    {
+      "id": "con-008",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Broken+link+on+your+site&message=The+link+to+the+size+guide+on+this+page+does+not+work%3A+https%3A%2F%2Fwww.example.com%2Fwomen%2Fjackets%3Fcolor%3Dblue%26size%3Dm%0D%0AI+get+%22page+not+found%22.",
+      "note": "Visitor reports a broken link."
+    },
+    {
+      "id": "con-009",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Feedback&message=Great+service%21+Your+colleague+Sam+called+me+back+within+ten+minutes+and+fixed+the+problem.%0D%0ASending+a+big+thank+you+to+the+team.",
+      "note": "Praise."
+    },
+    {
+      "id": "con-010",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Refund&message=I+returned+the+two+lamps+three+weeks+ago+%28return+number+R-20931%29+and+still+have+no+refund.%0D%0ALast+time+it+took+five+days%3B+this+time+nobody+answers.%0D%0APlease+look+into+it.",
+      "note": "Refund reminder."
+    },
+    {
+      "id": "con-011",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Dana Moss", "email": "dana.moss@example.com", "subject": "Printer offline", "message": "Our printer on the second floor shows \"offline\" again.\nSwitching it off and on helps for an hour or so, then it is gone again. Other printers work."},
+      "note": "Internal help desk ticket."
+    },
+    {
+      "id": "con-012",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Dana Moss", "email": "dana.moss@example.com", "subject": "New laptop for Kim", "message": "Kim starts on 4 January and needs:\n1. laptop with docking station\n2. access to the shared drive (Sales)\n3. mail account and calendar\n4. key card for the main door\n\nCan this be ready by then?"},
+      "note": "Onboarding request."
+    },
+    {
+      "id": "con-013",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Question+about+warranty&message=Does+the+warranty+cover+the+battery+as+well%3F+The+manual+says+%222+years+on+all+parts%2A%22%2C+but+I+can%27t+find+the+footnote.",
+      "note": "Question with quotes and an asterisk."
+    },
+    {
+      "id": "con-014",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Vacation+home&message=Good+evening%2C%0D%0Awe+would+like+to+stay+from+12+to+19+July%2C+two+adults+and+three+children+%284%2C+7+and+11%29.%0D%0AIs+there+a+washing+machine%3F+Can+we+bring+a+small+dog%3F%0D%0AWhat+would+the+total+be%2C+including+cleaning%3F",
+      "note": "Holiday rental inquiry."
+    },
+    {
+      "id": "con-015",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Meter+reading&message=Meter+77120934%0D%0AReading+on+20+December%3A+18%2C452+kWh%0D%0APrevious+reading%3A+17%2C903+kWh%0D%0A%0D%0AMove-out+date+is+31+December.+Final+bill+please+to+the+new+address.",
+      "note": "Meter reading for a utility company."
+    },
+    {
+      "id": "con-016",
+      "category": "Contact and support",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.com&subject=Complaint+about+noise&message=For+the+third+night+in+a+row+there+was+loud+music+from+the+bar+next+door+until+3+am.%0D%0ACalling+them+does+not+help.+Who+can+I+talk+to%3F",
+      "note": "Complaint to a landlord."
+    },
+    {
+      "id": "cht-001",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Morning everyone!"},
+      "note": "Greeting."
+    },
+    {
+      "id": "cht-002",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "sorry, running 10 min late, start without me"},
+      "note": "Informal message in lower case."
+    },
+    {
+      "id": "cht-003",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "can someone take notes today?\nI'll do it next week"},
+      "note": "Two lines in lower case."
+    },
+    {
+      "id": "cht-004",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Lunch?\n12:30 at the usual place\nTell Kim & Sam"},
+      "note": "Lunch plan."
+    },
+    {
+      "id": "cht-005",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "I think we should wait; the numbers for November are not final yet."},
+      "note": "Sentence with a semicolon."
+    },
+    {
+      "id": "cht-006",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "lol yes 😂😂 see you there <3"},
+      "note": "Emoji and a heart."
+    },
+    {
+      "id": "cht-007",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Reminder:\nTimesheets are due today\nTravel expenses by Friday\nHave a nice weekend!"},
+      "note": "Reminder with several lines."
+    },
+    {
+      "id": "cht-008",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "@sam did you see this? https://news.example.org/2026/12/city-council-vote?ref=share&id=8841"},
+      "note": "Mention and shared link."
+    },
+    {
+      "id": "cht-009",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Who has the key for room 2.14? Need it at 3pm (just for an hour)."},
+      "note": "Question about a key."
+    },
+    {
+      "id": "cht-010",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "ok, then let's do Tuesday - same time, same place"},
+      "note": "Agreement with a dash."
+    },
+    {
+      "id": "cht-011",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Nice+post%21+I+tried+it+with+oat+milk+instead+of+cream+and+it+was+even+better.%0D%0ANext+time+I%27d+add+a+bit+less+sugar.&post=118",
+      "note": "Blog comment."
+    },
+    {
+      "id": "cht-012",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Totally+disagree.+First%2C+the+price+went+up+by+20%25.+Second%2C+nobody+asked+for+this+feature.+And+third%3A+where+is+dark+mode%3F&post=118",
+      "note": "Critical blog comment."
+    },
+    {
+      "id": "cht-013",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Thanks+for+sharing%21+Does+anyone+know+if+this+also+works+with+gas+stoves%3F&post=118",
+      "note": "Question below a recipe."
+    },
+    {
+      "id": "cht-014",
+      "category": "Chat and comments",
+      "method": "POST",
+      "path": "/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=My+grandmother+used+to+say%3A+%22Good+things+take+time.%22+She+was+right+%3A-%29&post=118",
+      "note": "Comment with a quotation."
+    },
+    {
+      "id": "rev-001",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/products/1881/reviews",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "rating=5&title=Exactly+as+described&text=Quick+delivery%2C+well+packed.%0D%0AWorks+fine+so+far.+Would+buy+again%21",
+      "note": "Positive product review."
+    },
+    {
+      "id": "rev-002",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/products/1881/reviews",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "rating=2&title=Stopped+working+after+a+week&text=First+week%3A+great.+Then+the+left+button+got+stuck.%0D%0ASupport+was+friendly%2C+but+shipping+it+back+costs+%249.90+and+takes+14+days.%0D%0ANot+worth+it.",
+      "note": "Negative product review."
+    },
+    {
+      "id": "rev-003",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/products/1881/reviews",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "rating=4&title=Good+value&text=%2B+light+and+quiet%0D%0A%2B+battery+lasts+all+day%0D%0A-+cable+too+short%0D%0A-+no+case+included",
+      "note": "Review with pros and cons."
+    },
+    {
+      "id": "rev-004",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/api/reviews",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rating": "5", "title": "Lovely little hotel", "text": "Clean rooms, friendly staff, breakfast until 11.\nView over the old harbour.\nParking is difficult, take the train if you can."},
+      "note": "Hotel review."
+    },
+    {
+      "id": "rev-005",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/api/reviews",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rating": "3", "title": "Food great, service slow", "text": "We waited 45 minutes for our main course. The fish & chips were excellent, though.\nMake a reservation at the weekend!"},
+      "note": "Restaurant review."
+    },
+    {
+      "id": "rev-006",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/api/reviews",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rating": "1", "title": "Never again", "text": "Room smelled of smoke, shower was cold and the wifi didn't work.\nThe reception just said \"we can't do anything about it\"."},
+      "note": "Angry hotel review."
+    },
+    {
+      "id": "rev-007",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/products/1881/reviews",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "rating=4&title=Runs+small&text=I%27m+5%279%22+and+usually+wear+M%2C+but+had+to+order+L.+Colour+is+a+bit+darker+than+in+the+picture.",
+      "note": "Clothing review with a height in feet and inches."
+    },
+    {
+      "id": "rev-008",
+      "category": "Reviews",
+      "method": "POST",
+      "path": "/products/1881/reviews",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "rating=5&title=Best+book+I+read+this+year&text=I+could+not+put+it+down.+The+ending%3F+No+spoilers%2C+but+wow...%0D%0AJoin+our+reading+group+if+you+want+to+talk+about+it.",
+      "note": "Book review."
+    },
+    {
+      "id": "tsk-001",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/api/tasks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Prepare board meeting", "description": "Agenda:\n1. Results Q4\n2. Budget 2027\n3. New office\n\nRoom is booked, coffee ordered. Slides by Monday!"},
+      "note": "Task with an agenda."
+    },
+    {
+      "id": "tsk-002",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Groceries&body=milk%0D%0Aeggs+%2812%29%0D%0Abread%0D%0A2+kg+potatoes%0D%0Asomething+for+dessert",
+      "note": "Shopping list in a notes app."
+    },
+    {
+      "id": "tsk-003",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/api/tasks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Fix checkout wording", "description": "The button says \"Buy\", but legal wants \"Order with obligation to pay\".\nAlso change it in the French version.\nTest on mobile, please."},
+      "note": "Task in a tracker."
+    },
+    {
+      "id": "tsk-004",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Packing+list&body=Passport%2C+tickets%2C+charger%0D%0AWarm+socks%0D%0AMedicine%0D%0ABook+for+the+train%0D%0ACheck%3A+windows+closed%3F+heating+down%3F",
+      "note": "Packing list."
+    },
+    {
+      "id": "tsk-005",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Call+with+supplier&body=Notes+from+the+call+with+Kim+%2814+Dec%29%3A%0D%0A%2A+price+stays+the+same+until+March%0D%0A%2A+delivery+time+now+6+weeks+instead+of+4%0D%0A%2A+they+can%27t+deliver+the+blue+ones%3B+alternative+is+dark+grey%0D%0ANext+step%3A+compare+with+the+offer+from+the+other+supplier",
+      "note": "Meeting notes with bullets."
+    },
+    {
+      "id": "tsk-006",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Renovation&body=Kitchen%0D%0A-+remove+old+tiles%0D%0A-+paint+walls+%282+coats%29%0D%0A-+install+new+sink%0D%0A%0D%0ABathroom%0D%0A-+replace+mirror%0D%0A-+fix+dripping+tap",
+      "note": "Renovation plan."
+    },
+    {
+      "id": "tsk-007",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/api/tasks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Homework 3b", "description": "Read chapter 4 and answer questions 1 to 6.\nWrite at least half a page about the main character.\nHand in by Thursday."},
+      "note": "Homework in a school app."
+    },
+    {
+      "id": "tsk-008",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Garden+in+spring&body=Cut+back+the+roses+in+March.%0D%0AOrder+seeds%3A+tomatoes%2C+basil%2C+beans.%0D%0AMove+the+big+pot+to+the+sunny+side.%0D%0AAsk+Sam+for+the+ladder",
+      "note": "Garden notes."
+    },
+    {
+      "id": "tsk-009",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/api/tasks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Release checklist", "description": "Update the version number\nWrite release notes\nSend the announcement to all customers\nWatch the error rate for one hour\nTell support that we are done"},
+      "note": "Checklist of a product team."
+    },
+    {
+      "id": "tsk-010",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Workout&body=Monday%3A+run+5+km%0D%0AWednesday%3A+3+x+12+push-ups%2C+plank+60+s%0D%0AFriday%3A+swim%0D%0ASunday%3A+rest",
+      "note": "Training plan."
+    },
+    {
+      "id": "tsk-011",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Ideas+for+the+party&body=Theme+80s%3F+Everyone+brings+a+dish+%26+a+drink.%0D%0AMusic%3A+Sam.+Games%3A+Kim.%0D%0AFind+out+who+is+allergic+to+nuts%21%0D%0AMax.+25+people",
+      "note": "Party plan."
+    },
+    {
+      "id": "tsk-012",
+      "category": "Tasks and notes",
+      "method": "POST",
+      "path": "/api/tasks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Water plants", "description": "every Tuesday + Friday; the big one only once a week"},
+      "note": "Recurring reminder."
+    },
+    {
+      "id": "lnk-001",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/bookmarks/add",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "url=https%3A%2F%2Fwww.example.com%2Fshoes%3Fgender%3Dwomen%26size%3D39%26sort%3Dprice_asc&tags=later%2C+home",
+      "note": "Bookmark of a filtered product list."
+    },
+    {
+      "id": "lnk-002",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/bookmarks/add",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "url=https%3A%2F%2Fvideo.example.com%2Fwatch%3Fv%3DdQ3x9PzT2aE%26t%3D95s&tags=later%2C+home",
+      "note": "Bookmark of a video position."
+    },
+    {
+      "id": "lnk-003",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/bookmarks/add",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "url=https%3A%2F%2Fmaps.example.org%2Fplace%2FOld%2BTown%2F%4052.51630%2C13.37770%2C17z%3Fentry%3Dshare&tags=later%2C+home",
+      "note": "Bookmark of a map position."
+    },
+    {
+      "id": "lnk-004",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/bookmarks/add",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "url=https%3A%2F%2Fwww.example.org%2Fwiki%2FList_of_rivers_%28Europe%29%23Longest_rivers&tags=later%2C+home",
+      "note": "Bookmark with brackets and an anchor."
+    },
+    {
+      "id": "lnk-005",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/bookmarks/add",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "url=https%3A%2F%2Fshop.example.net%2Fsale%3Futm_source%3Dnewsletter%26utm_medium%3Demail%26utm_campaign%3Dwinter_sale%26utm_content%3Dheader&tags=later%2C+home",
+      "note": "Bookmark from a newsletter."
+    },
+    {
+      "id": "lnk-006",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Has anyone read this? https://blog.example.org/2026/11/why-we-moved-to-a-four-day-week/?share=mail"},
+      "note": "Post with a shared article."
+    },
+    {
+      "id": "lnk-007",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Flat hunting again... https://homes.example.com/search?type=flat&rooms=3-4&max=1400&city=Exampleton&view=list"},
+      "note": "Post with a search link."
+    },
+    {
+      "id": "lnk-008",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Slides from today: https://drive.example.com/file/d/1aB2c3D4e5F6/view?usp=sharing\nRecording follows tomorrow."},
+      "note": "Post with a shared file."
+    },
+    {
+      "id": "lnk-009",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Tickets are here -> https://tickets.example.com/event/8841?date=2027-02-14&from=home&lang=en"},
+      "note": "Post with a ticket link."
+    },
+    {
+      "id": "lnk-010",
+      "category": "Pasted links",
+      "method": "POST",
+      "path": "/api/posts",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Two options:\nhttps://hotel.example.com/book?in=2027-05-01&out=2027-05-04&guests=2\nhttps://hotel.example.net/r/77?rate=flex&breakfast=yes"},
+      "note": "Post with two booking links."
+    },
+    {
+      "id": "edt-001",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/admin/pages/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=About+us&content=%3Ch2%3EAbout+us%3C%2Fh2%3E%0D%0A%3Cp%3EWe+are+a+small+team+in+Exampleton.+Since+1998+we+have+been+repairing+bicycles.%3C%2Fp%3E%0D%0A%3Cp%3EVisit+us+or+call+%3Cstrong%3E%2B44+1632+960+001%3C%2Fstrong%3E.%3C%2Fp%3E",
+      "note": "Simple page."
+    },
+    {
+      "id": "edt-002",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/admin/pages/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Opening+hours&content=%3Ctable+class%3D%22table+table-striped%22%3E%3Ctbody%3E%3Ctr%3E%3Ctd%3EMonday%3C%2Ftd%3E%3Ctd%3E9%3A00+-+18%3A00%3C%2Ftd%3E%3C%2Ftr%3E%3Ctr%3E%3Ctd%3ESaturday%3C%2Ftd%3E%3Ctd%3E10%3A00+-+14%3A00%3C%2Ftd%3E%3C%2Ftr%3E%3C%2Ftbody%3E%3C%2Ftable%3E",
+      "note": "Page with a table."
+    },
+    {
+      "id": "edt-003",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/admin/pages/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Team&content=%3Cdiv+class%3D%22row%22%3E%3Cdiv+class%3D%22col-md-6%22%3E%3Cimg+src%3D%22%2Fuploads%2Fdana.jpg%22+alt%3D%22Dana+Moss%22+width%3D%22300%22+height%3D%22200%22%3E%3Ch3%3EDana+Moss%3C%2Fh3%3E%3Cp%3EHead+of+workshop%3C%2Fp%3E%3C%2Fdiv%3E%3Cdiv+class%3D%22col-md-6%22%3E%3Cimg+src%3D%22%2Fuploads%2Fsam.jpg%22+alt%3D%22Sam+Reed%22+width%3D%22300%22+height%3D%22200%22%3E%3Ch3%3ESam+Reed%3C%2Fh3%3E%3Cp%3ESales+%26amp%3B+service%3C%2Fp%3E%3C%2Fdiv%3E%3C%2Fdiv%3E",
+      "note": "Page with pictures in columns."
+    },
+    {
+      "id": "edt-004",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/admin/pages/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Winter+sale&content=%3Cp+style%3D%22text-align%3Acenter%22%3E%3Cspan+style%3D%22font-size%3A24px%22%3EUp+to+50%25+off%3C%2Fspan%3E%3C%2Fp%3E%3Cp+style%3D%22text-align%3Acenter%22%3E%3Ca+class%3D%22btn+btn-primary%22+href%3D%22%2Fsale%22%3EShop+now%3C%2Fa%3E%3C%2Fp%3E",
+      "note": "Page with styles and a button."
+    },
+    {
+      "id": "edt-005",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/api/pages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Recipe", "content": "<h2>Pancakes</h2><ul><li>250 g flour</li><li>2 eggs</li><li>½ l milk</li></ul><ol><li>Mix everything.</li><li>Let it rest for 20 minutes.</li><li>Fry in butter until golden.</li></ol>"},
+      "note": "Recipe with lists."
+    },
+    {
+      "id": "edt-006",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/api/pages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "News", "content": "<p><em>14 December 2026</em></p><p>From January we open on Sundays, too. <a href=\"https://www.example.com/news/sunday\" target=\"_blank\" rel=\"noopener noreferrer\">Read more</a></p>"},
+      "note": "News item with a link."
+    },
+    {
+      "id": "edt-007",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/api/pages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Quote", "content": "<blockquote><p>\"Friendly, quick and fair.\"</p><footer>A customer</footer></blockquote><hr><p>Tell us what you think!</p>"},
+      "note": "Page with a quotation."
+    },
+    {
+      "id": "edt-008",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/api/pages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Product text", "content": "<p>The <b>Trail 3</b> has 24 gears, disc brakes and mudguards.</p><p>Weight:&nbsp;13.8&nbsp;kg<br>Frame:&nbsp;aluminium<br>Colours:&nbsp;black, green</p>"},
+      "note": "Text with line breaks and hard spaces."
+    },
+    {
+      "id": "edt-009",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/admin/pages/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Contact&content=%3Cp%3EBicycle+Moss%3Cbr+%2F%3E12+Harbour+Street%3Cbr+%2F%3EExampleton%3C%2Fp%3E%3Cp%3E%3Ca+href%3D%22mailto%3Ainfo%40example.com%22%3Einfo%40example.com%3C%2Fa%3E+%7C+%3Ca+href%3D%22tel%3A%2B441632960001%22%3E%2B44+1632+960+001%3C%2Fa%3E%3C%2Fp%3E",
+      "note": "Contact page with mail and phone links."
+    },
+    {
+      "id": "edt-010",
+      "category": "Editor HTML",
+      "method": "POST",
+      "path": "/admin/pages/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Imprint&content=%3Ch1+id%3D%22imprint%22%3EImprint%3C%2Fh1%3E%3Cp%3EResponsible+for+the+content%3A+Dana+Moss%3C%2Fp%3E%3Cp%3EVAT+no.%3A+GB+000+0000+00%3C%2Fp%3E%3Cp%3E%3Csmall%3ELast+change%3A+1+Dec+2026%3C%2Fsmall%3E%3C%2Fp%3E",
+      "note": "Legal page."
+    },
+    {
+      "id": "frm-001",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/profile",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "display_name=Sam+O%27Reed&bio=Dad+of+two%2C+runner%2C+bad+guitar+player.%0D%0AWorking+in+logistics.+Opinions+are+my+own.&website=https%3A%2F%2Fsam.example.org&birthday=1986-04-09",
+      "note": "Profile with a short biography."
+    },
+    {
+      "id": "frm-002",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/api/profile",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"headline": "Nurse | Mountain biker | Coffee lover", "about": "More than ten years in intensive care.\nLooking for a part-time position from March.", "languages": ["English", "Spanish"]},
+      "note": "Professional profile with bars in the headline."
+    },
+    {
+      "id": "frm-003",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/apply",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Kim+Example&position=Shop+assistant&letter=Dear+Ms+Moss%2C%0D%0A%0D%0AI+saw+your+advertisement+and+would+like+to+apply.+For+the+last+three+years+I+have+been+working+in+a+bookshop%2C+where+I+advise+customers%2C+order+goods+and+close+the+till+in+the+evening.%0D%0A%0D%0AI+could+start+on+1+February.%0D%0A%0D%0AYours+sincerely%0D%0AKim+Example",
+      "note": "Application with a letter."
+    },
+    {
+      "id": "frm-004",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/survey/12",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "q1=very+satisfied&q2=once+a+month&q3=More+parking+spaces%0D%0ALonger+opening+hours+on+Thursday%0D%0ASort+out+the+long+queue+at+the+till&q4=yes",
+      "note": "Survey with a free-text answer."
+    },
+    {
+      "id": "frm-005",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/event/register",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "company=Reed%2C+Moss+%26+Partners&participants=3&diet=1+x+vegetarian%2C+1+x+no+nuts&comment=We+arrive+by+train+at+9%3A40.+Is+there+someone+to+pick+us+up%3F",
+      "note": "Event registration."
+    },
+    {
+      "id": "frm-006",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/school/absence",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "child=Alex+Moss&class=3b&from=2027-01-11&to=2027-01-12&reason=Fever+and+a+cough.+Alex+will+bring+the+homework+on+Wednesday.",
+      "note": "Sick note for a school."
+    },
+    {
+      "id": "frm-007",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/ads/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Dining+table%2C+oak%2C+180x90+cm&price=120&text=Selling+our+old+dining+table.+A+few+scratches%2C+see+pictures.%0D%0AFour+chairs+can+be+had+for+40+more.%0D%0APick+up+only%2C+2nd+floor%2C+no+lift%21%0D%0ACash+or+bank+transfer",
+      "note": "Classified advertisement."
+    },
+    {
+      "id": "frm-008",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/api/delivery-notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"order": "48213", "note": "Ring twice. If nobody is at home, leave it with the neighbours (No. 14) or behind the bins.\nMind the dog!"},
+      "note": "Note for a parcel carrier."
+    },
+    {
+      "id": "frm-009",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/doctor/appointment",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=new&reason=Back+pain+for+about+two+weeks%2C+worse+in+the+morning.%0D%0ATouch+my+toes%3F+Not+possible+at+the+moment...%0D%0AI+take+ibuprofen+400+%281-0-1%29.",
+      "note": "Request for a doctor's appointment."
+    },
+    {
+      "id": "frm-010",
+      "category": "Forms and profiles",
+      "method": "POST",
+      "path": "/lost-and-found",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "item=Child%27s+backpack%2C+red&where=Bus+42%2C+Tuesday+around+8+am&details=Contains+a+lunch+box%2C+a+pencil+case+and+a+soft+toy+%28rabbit%29.%0D%0AName+tag+%22Alex+M.%22+inside.",
+      "note": "Lost property form."
+    },
+    {
+      "id": "ltr-001",
+      "category": "Letters and newsletters",
+      "method": "POST",
+      "path": "/newsletter/draft",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Your+December+news&body=Dear+customers%2C%0D%0A%0D%0Athe+year+is+almost+over%2C+and+we+would+like+to+say+thank+you.%0D%0A%0D%0AWhat%27s+new%3A%0D%0A-+Opening+hours%3A+from+January+also+on+Sundays%0D%0A-+Workshop%3A+book+your+spring+check+online%0D%0A-+Voucher%3A+10%25+off+with+the+code+WINTER10%0D%0A%0D%0AHappy+holidays%0D%0AYour+team+at+Bicycle+Moss",
+      "note": "Newsletter draft."
+    },
+    {
+      "id": "ltr-002",
+      "category": "Letters and newsletters",
+      "method": "POST",
+      "path": "/api/mail/send",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Invitation to the summer party", "body": "Dear neighbours,\n\non Saturday, 19 June, we celebrate our 10th anniversary!\n\nWhen: 3 pm until late\nWhere: courtyard, 12 Harbour Street\nBring: good mood, a salad or a cake\n\nPlease let us know by 1 June if you are coming.\n\nDana & Sam"},
+      "note": "Invitation."
+    },
+    {
+      "id": "ltr-003",
+      "category": "Letters and newsletters",
+      "method": "POST",
+      "path": "/api/mail/send",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Offer 2026-311", "body": "Dear Mr Reed,\n\nthank you for your inquiry. We are pleased to offer you:\n\n10 office chairs \"Basic\" at 89.00 each = 890.00\nDelivery and assembly = 60.00\nTotal = 950.00 (plus VAT)\n\nThe offer is valid for 30 days.\n\nBest regards\nDana Moss\nSales"},
+      "note": "Offer with a calculation."
+    },
+    {
+      "id": "ltr-004",
+      "category": "Letters and newsletters",
+      "method": "POST",
+      "path": "/api/mail/send",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Minutes of 14 December", "body": "Present: Dana, Kim, Sam\nExcused: Alex\n\n1. Heating\nThe repair costs about 1,200. Kim gets a second offer.\n\n2. Garden\nPost a list for volunteers in the hallway.\nMount the new sign at the gate.\n\n3. Any other business\nNone\n\nNext meeting: 11 January, 7 pm"},
+      "note": "Minutes of a residents' meeting."
+    },
+    {
+      "id": "ltr-005",
+      "category": "Letters and newsletters",
+      "method": "POST",
+      "path": "/newsletter/draft",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Out+of+office&body=Thank+you+for+your+message.+I+am+away+until+6+January+and+will+not+read+my+mail.%0D%0AIn+urgent+cases+please+contact+Kim+Example+%28kim%40example.com%2C+extension+114%29.",
+      "note": "Out-of-office text."
+    },
+    {
+      "id": "ltr-006",
+      "category": "Letters and newsletters",
+      "method": "POST",
+      "path": "/newsletter/draft",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Rent+increase&body=Dear+Ms+Example%2C%0D%0A%0D%0Aas+of+1+March+the+monthly+rent+changes+from+780.00+to+805.00.+The+reason+is+the+new+insulation+of+the+roof+%28see+our+letter+of+3+September%29.%0D%0A%0D%0AIf+you+have+questions%2C+call+us+Monday+to+Thursday+between+9+and+12.%0D%0A%0D%0AYours+faithfully%0D%0AMoss+Property+Management",
+      "note": "Letter from a landlord."
+    },
+    {
+      "id": "ltr-007",
+      "category": "Letters and newsletters",
+      "method": "POST",
+      "path": "/api/mail/send",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Class trip", "body": "Dear parents,\n\nour trip to the castle is on Friday. Please remember:\n\nPacked lunch and a drink\nRain jacket\nSignature on the form\n\nMeeting point is the main entrance at 7:45. Time of return: about 4 pm.\n\nMany thanks\nK. Example"},
+      "note": "Letter to parents."
+    },
+    {
+      "id": "lng-001",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/kontakt",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "betreff=R%C3%BCckfrage+zur+Rechnung&nachricht=Guten+Tag%2C%0D%0A%0D%0Aauf+der+Rechnung+2026-1187+fehlt+der+Rabatt+von+10+%25.%0D%0AK%C3%B6nnen+Sie+das+bitte+pr%C3%BCfen%3F%0D%0A%0D%0AMit+freundlichen+Gr%C3%BC%C3%9Fen%0D%0ADana+Mo%C3%9F",
+      "note": "German contact form."
+    },
+    {
+      "id": "lng-002",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/api/aufgaben",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"titel": "Umzug", "text": "Kartons besorgen\nStrom ummelden\nPost nachsenden lassen\nSchlüssel übergeben (31.12.)"},
+      "note": "German to-do list."
+    },
+    {
+      "id": "lng-003",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "objet=Commande+48213&message=Bonjour%2C%0D%0A%0D%0Aj%27ai+re%C3%A7u+l%27article%2C+mais+il+manque+le+c%C3%A2ble.%0D%0APouvez-vous+me+l%27envoyer+s%27il+vous+pla%C3%AEt+%3F%0D%0A%0D%0AMerci+d%27avance%0D%0ADana",
+      "note": "French contact form with apostrophes."
+    },
+    {
+      "id": "lng-004",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/contacto",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "asunto=Reserva+para+el+s%C3%A1bado&mensaje=%C2%A1Hola%21%0D%0A%C2%BFTienen+una+mesa+para+seis+personas+a+las+21%3A00%3F%0D%0ASi+es+posible%2C+en+la+terraza.%0D%0AGracias",
+      "note": "Spanish reservation."
+    },
+    {
+      "id": "lng-005",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/api/commenti",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"testo": "Bellissimo articolo! L'ho letto tutto d'un fiato.\nComplimenti all'autore, aspetto il prossimo."},
+      "note": "Italian comment."
+    },
+    {
+      "id": "lng-006",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/api/reviews",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rating": "4", "text": "Dobra jakość, szybka dostawa.\nNiestety pudełko było uszkodzone."},
+      "note": "Polish review."
+    },
+    {
+      "id": "lng-007",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/api/chat/rooms/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Nee hoor, geen probleem!\nTot morgen, dan bel ik je even op."},
+      "note": "Dutch chat message."
+    },
+    {
+      "id": "lng-008",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/contato",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "assunto=Troca&mensagem=Ol%C3%A1%2C+gostaria+de+trocar+o+tamanho.%0D%0APor+favor%2C+me+digam+como+fa%C3%A7o+para+devolver+o+produto.%0D%0AObrigada",
+      "note": "Portuguese exchange request."
+    },
+    {
+      "id": "lng-009",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/api/reviews",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rating": "5", "text": "とても使いやすいです。\n配送も早くて助かりました。また購入します!"},
+      "note": "Japanese review."
+    },
+    {
+      "id": "lng-010",
+      "category": "Other languages",
+      "method": "POST",
+      "path": "/iletisim",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "konu=Sipari%C5%9F&mesaj=Merhaba%2C%0D%0Asipari%C5%9Fim+h%C3%A2l%C3%A2+gelmedi.+Bilgi+verebilir+misiniz%3F%0D%0ATe%C5%9Fekk%C3%BCrler",
+      "note": "Turkish contact form."
+    },
+    {
+      "id": "ast-001",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"model": "assistant-small", "messages": [{"role": "system", "content": "You are a helpful assistant for the customers of a bicycle shop. Answer briefly and politely. If you do not know the answer, say so."}, {"role": "user", "content": "Which tyre pressure do I need for a 28 inch trekking bike?"}], "temperature": 0.3, "stream": true},
+      "note": "Chat request with a system prompt."
+    },
+    {
+      "id": "ast-002",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"conversation_id": "c-4471", "message": "Write a short and friendly reply to this mail:\n\n\"Dear Ms Moss, the delivery was two weeks late and one box was damaged. What will you do about it?\"\n\nOffer a 10% discount on the next order."},
+      "note": "Request to draft a reply to a quoted mail."
+    },
+    {
+      "id": "ast-003",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"conversation_id": "c-4472", "message": "Summarize the text below in three bullet points.\n\n---\nThe council met on Tuesday to discuss the new cycle path. Residents worry about parking spaces; the council says that 40 of 55 spaces will remain. Work starts in May and takes about six months.\n---"},
+      "note": "Request for a summary with separators."
+    },
+    {
+      "id": "ast-004",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/assistant/threads/91/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"role": "user", "content": [{"type": "text", "text": "Explain the difference between a left join and an inner join to a beginner. Use a table with customers and orders as an example, but no code."}]},
+      "note": "Learner asks about databases in plain words."
+    },
+    {
+      "id": "ast-005",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"conversation_id": "c-4473", "message": "Translate into French, keep the placeholders in curly brackets:\n\nHello {name},\nyour parcel {number} arrives on {date}."},
+      "note": "Translation request with placeholders."
+    },
+    {
+      "id": "ast-006",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/complete",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"prompt": "Act as a job interviewer for a position as a nurse. Ask me one question at a time and wait for my answer. Start with an easy one.", "max_tokens": 400},
+      "note": "Role-play prompt."
+    },
+    {
+      "id": "ast-007",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"conversation_id": "c-4474", "message": "I have eggs, rice, half an onion and some peas. What can I cook in 20 minutes? No meat please, and my daughter doesn't like it spicy."},
+      "note": "Everyday question."
+    },
+    {
+      "id": "ast-008",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"conversation_id": "c-4475", "message": "How do I calculate the average of column B in a spreadsheet, but only for rows where column A says \"paid\"? And how do I round it to two decimals?"},
+      "note": "Question about a spreadsheet."
+    },
+    {
+      "id": "ast-009",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/assistant/feedback",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"message_id": "m-88121", "rating": "down", "reason": "incorrect", "comment": "The answer is wrong. It says the shop is open on Sunday, but the website says Monday to Saturday. Also, please don't answer in English if I ask in German."},
+      "note": "Feedback on an answer."
+    },
+    {
+      "id": "ast-010",
+      "category": "AI assistants",
+      "method": "POST",
+      "path": "/api/assistants",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Order helper", "instructions": "# Role\nYou help customers with their orders.\n\n# Rules\n1. Never promise a delivery date.\n2. If the customer is angry, stay calm & offer a call back.\n3. Do not talk about politics, religion or competitors.\n\n# Tone\nFriendly, short sentences, no emojis.", "tools": [{"type": "function", "function": {"name": "get_order_status", "description": "Get the status of an order by its number", "parameters": {"type": "object", "properties": {"order_number": {"type": "string"}}, "required": ["order_number"]}}}]},
+      "note": "Definition of an assistant with instructions and a tool."
+    },
+    {
+      "id": "obs-001",
+      "category": "Log search and reports",
+      "method": "GET",
+      "path": "/logs/search?query=service%3Acheckout%20AND%20level%3Aerror%20NOT%20message%3A%22timeout%22&from=now-1h&to=now",
+      "headers": {"Accept": "application/json"},
+      "note": "Log search in the query language of a log viewer."
+    },
+    {
+      "id": "obs-002",
+      "category": "Log search and reports",
+      "method": "GET",
+      "path": "/api/v1/query_range?query=sum%28rate%28http_requests_total%7Bjob=%22shop%22%2Ccode=~%225..%22%7D%5B5m%5D%29%29%20by%20%28instance%29&start=1766400000&end=1766403600&step=15",
+      "headers": {"Accept": "application/json"},
+      "note": "Metric query of a monitoring dashboard."
+    },
+    {
+      "id": "obs-003",
+      "category": "Log search and reports",
+      "method": "POST",
+      "path": "/api/logs/query",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"expr": "{app=\"checkout\", env=\"prod\"} |= \"payment failed\" | json | duration > 2s", "limit": 100, "direction": "backward"},
+      "note": "Log query with labels and a filter."
+    },
+    {
+      "id": "obs-004",
+      "category": "Log search and reports",
+      "method": "POST",
+      "path": "/api/reports/run",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"report": "sales_by_region", "filters": [{"field": "order_date", "op": ">=", "value": "2026-10-01"}, {"field": "status", "op": "in", "value": ["paid", "shipped"]}, {"field": "total", "op": ">", "value": 100}], "group_by": ["region", "month"], "order_by": [{"field": "total", "dir": "desc"}]},
+      "note": "Report with filters and a sort order."
+    },
+    {
+      "id": "obs-005",
+      "category": "Log search and reports",
+      "method": "POST",
+      "path": "/api/alerts",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "High error rate", "condition": "avg(last_5m) > 0.05", "message": "Error rate on {{host.name}} is {{value}} (threshold {{threshold}}).\nCheck the load balancer first, then the database.\n@oncall-shop", "priority": 2},
+      "note": "Alert rule with a message template."
+    },
+    {
+      "id": "obs-006",
+      "category": "Log search and reports",
+      "method": "GET",
+      "path": "/api/analytics?dimensions=page%2Ccountry&metrics=visits%2Cbounce_rate&filters=country==DE%3Bvisits%3E10&sort=-visits&max-results=50",
+      "headers": {"Accept": "application/json"},
+      "note": "Web analytics export with filters."
+    },
+    {
+      "id": "obs-007",
+      "category": "Log search and reports",
+      "method": "POST",
+      "path": "/api/incidents/311/updates",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"status": "monitoring", "message": "We restarted the cache at 14:20 UTC. Error rates dropped from 12% to 0.3%. Root cause: the disk of node 3 was full. We keep watching."},
+      "note": "Update to an incident."
+    },
+    {
+      "id": "obs-008",
+      "category": "Log search and reports",
+      "method": "GET",
+      "path": "/tickets?jql=project%20=%20SHOP%20AND%20status%20in%20%28%22In%20Progress%22%2C%20Open%29%20AND%20assignee%20=%20currentUser%28%29%20ORDER%20BY%20priority%20DESC%2C%20updated%20DESC",
+      "headers": {"Accept": "application/json"},
+      "note": "Search in the query language of an issue tracker."
+    },
+    {
+      "id": "obs-009",
+      "category": "Log search and reports",
+      "method": "POST",
+      "path": "/api/dashboards/7/panels",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Conversion (orders / visits)", "type": "timeseries", "formula": "100 * orders / visits", "unit": "percent", "legend": "{{country}}", "thresholds": [{"color": "red", "value": 1.5}, {"color": "green", "value": 3}]},
+      "note": "Dashboard panel with a formula."
+    },
+    {
+      "id": "obs-010",
+      "category": "Log search and reports",
+      "method": "POST",
+      "path": "/api/segments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Inactive customers", "rules": {"and": [{"last_order": {"before": "2026-06-01"}}, {"or": [{"newsletter": true}, {"country": {"in": ["DE", "AT"]}}]}]}},
+      "note": "Customer segment with nested conditions."
+    },
+    {
+      "id": "tec-001",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/support/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Printer+offline&description=Since+this+morning+the+printer+on+the+2nd+floor+shows+%22offline%22.+I+turned+it+off+and+on+again+and+checked+the+cable.+The+display+says+error+0x00000bcb.%0D%0AOther+people+can+print.",
+      "note": "Printer problem with an error code."
+    },
+    {
+      "id": "tec-002",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/api/support/cases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "VPN drops every hour", "description": "The VPN connection drops about every 60 minutes. After that I have to log in again.\n\nLaptop: Example Book 14, Windows 11\nClient: version 5.1.8\nNetwork: at home, cable\n\nIt works fine in the office."},
+      "note": "Connection problem with details of the device."
+    },
+    {
+      "id": "tec-003",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/support/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Access+to+a+shared+folder&description=Hello%2C%0D%0Aplease+give+Kim+Example+%28new+in+accounting%29+read+access+to+the+folder+%5C%5Cfiles.example.com%5Cfinance%5C2026.+Her+manager+is+Dana+Moss.%0D%0AThank+you",
+      "note": "Request for access to a network folder."
+    },
+    {
+      "id": "tec-004",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/api/support/cases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Error during import", "description": "The import stops at line 312 with the message:\n\nInvalid value '12,50' for column 'price' (expected a number)\n\nWe use a comma as decimal separator. Can we change this in the settings?"},
+      "note": "Import problem with a quoted error message."
+    },
+    {
+      "id": "tec-005",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/support/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Mail+rejected&description=One+of+our+customers+cannot+write+to+us.+This+is+what+comes+back%3A%0D%0A%0D%0A550+5.1.1+%3Cinfo%40example.org%3E%3A+Recipient+address+rejected%3A+User+unknown%0D%0A%0D%0AThe+address+exists.+Could+you+have+a+look%3F",
+      "note": "Bounce message quoted in a ticket."
+    },
+    {
+      "id": "tec-006",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/api/support/cases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Slow since the update", "description": "After the update to 8.4 the overview needs more than 10 seconds to load. Before it was 1-2 seconds. CPU is at 95%, memory looks normal.\nWe already restarted the server and cleared the cache."},
+      "note": "Performance problem after an update."
+    },
+    {
+      "id": "tec-007",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/support/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Certificate+warning&description=Users+see+a+warning+when+they+open+https%3A%2F%2Fintranet.example.com%2F.+The+certificate+seems+to+have+expired+on+20+December.+Please+renew+it+as+soon+as+possible.",
+      "note": "Report of an expired certificate."
+    },
+    {
+      "id": "tec-008",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/api/support/cases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "New laptop for a colleague", "description": "Start date: 11 January 2027\nName: Alex Example\nTeam: Marketing\n\nNeeds: laptop, docking station, 2 monitors, headset\nSoftware: office suite, image editor\nGroups: marketing-all, vpn-users"},
+      "note": "Order of equipment for a new colleague."
+    },
+    {
+      "id": "tec-009",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/support/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Answer+to+case+5512&description=Hi+Sam%2C%0D%0A%0D%0Ayour+tip+worked%21+I+had+to+delete+the+old+profile+first+and+then+add+the+account+again.+Now+the+calendar+syncs+on+my+phone%2C+too.%0D%0A%0D%0AYou+can+close+the+case.%0D%0AThanks+%26+have+a+nice+weekend",
+      "note": "Customer confirms a solution."
+    },
+    {
+      "id": "tec-010",
+      "category": "Technical support",
+      "method": "POST",
+      "path": "/api/support/cases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Router settings", "description": "I would like to open port 8443 for our door camera (192.0.2.14). Under Network > Firewall > Port forwarding I can only choose TCP or UDP, not both.\nIs that a bug or am I in the wrong menu?"},
+      "note": "Question about router settings with a menu path."
+    },
+    {
+      "id": "hlt-001",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/patients/88/notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "type=consultation&text=Pt.+reports+headache+for+3+days%2C+worse+in+the+evening.+No+fever%2C+no+nausea.%0D%0ABP+135%2F85%2C+HR+72%2C+temp.+36.8+%C2%B0C.%0D%0APlan%3A+rest%2C+fluids%2C+ibuprofen+400+mg+if+needed+%28max.+3x%2Fday%29.+Return+if+no+better+in+one+week.",
+      "note": "Consultation note of a doctor."
+    },
+    {
+      "id": "hlt-002",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/api/prescriptions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"patient_id": 8812, "items": [{"drug": "Ramipril 5 mg", "dose": "1-0-0-0", "pack": "N3 (98-100 tabl.)", "remark": "Take before breakfast; don't combine with potassium"}], "repeat": true},
+      "note": "Repeat prescription."
+    },
+    {
+      "id": "hlt-003",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/claims/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "policy=HH-2219-004&date=2026-12-18&type=water&description=The+hose+of+the+washing+machine+burst+while+we+were+at+work.+The+water+ran+through+the+floor+into+the+flat+below+%28family+Reed%29.%0D%0ADamaged%3A+parquet+in+the+kitchen+%28approx.+12+m%C2%B2%29%2C+a+cupboard%2C+the+ceiling+below.%0D%0AA+plumber+turned+off+the+water+at+5%3A30+pm.+Photos+and+the+invoice+are+attached.",
+      "note": "Insurance claim for a water damage."
+    },
+    {
+      "id": "hlt-004",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/api/claims/7741/statement",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"role": "driver", "statement": "I was waiting at the red light in Station Road when the other car hit mine from behind. Speed: 0 km/h. The other driver said: \"Sorry, I was looking at my phone.\" The police came, file number 26/1187."},
+      "note": "Statement about a car accident."
+    },
+    {
+      "id": "hlt-005",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/api/contracts/33/clauses",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"number": "§ 7", "title": "Termination", "text": "(1) Either party may terminate this agreement by giving three months' written notice to the end of a quarter.\n(2) The right to terminate for good cause remains unaffected.\n(3) Notice must be given in writing; an e-mail is not sufficient."},
+      "note": "Clause of a contract."
+    },
+    {
+      "id": "hlt-006",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/legal/requests",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "kind=access&text=Dear+Sir+or+Madam%2C%0D%0A%0D%0Aunder+Article+15+GDPR+I+request+a+copy+of+all+personal+data+you+hold+about+me%2C+the+purposes+of+the+processing+and+the+recipients+of+the+data.%0D%0A%0D%0APlease+reply+within+one+month.%0D%0A%0D%0ADana+Moss%0D%0ACustomer+no.+5520-8814",
+      "note": "Request for access to personal data."
+    },
+    {
+      "id": "hlt-007",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/api/lab-results",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sample": "L-20261222-17", "values": [{"name": "Hb", "value": "13.9", "unit": "g/dl", "range": "12.0 - 16.0"}, {"name": "CRP", "value": "< 0.5", "unit": "mg/l", "range": "< 5"}, {"name": "HbA1c", "value": "5.4", "unit": "%", "range": "4.0 - 6.0"}, {"name": "eGFR", "value": "> 90", "unit": "ml/min/1.73m²", "range": "> 60"}], "comment": "No sign of inflammation."},
+      "note": "Laboratory results with units and limits."
+    },
+    {
+      "id": "hlt-008",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/physio/questionnaire",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "pain=6%2F10&since=October&when=When+I+get+up%2C+after+sitting+for+a+long+time+and+when+I+lift+things&medication=none&goals=Sleep+through+the+night%3B+play+tennis+again&allergies=nuts%2C+penicillin+%28rash%29",
+      "note": "Questionnaire before a therapy."
+    },
+    {
+      "id": "hlt-009",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/api/court/filings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"case": "4 C 118/26", "parties": "Moss ./. Reed", "text": "In the matter of Moss v. Reed we ask for an extension of the deadline until 31 January 2027. Reason: the expert report (exhibit K 4) was only received on 20 December."},
+      "note": "Short letter to a court."
+    },
+    {
+      "id": "hlt-010",
+      "category": "Health, insurance and law",
+      "method": "POST",
+      "path": "/api/vaccinations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-11-03", "vaccine": "Influenza 2026/27", "batch": "EX-A1 22/B", "site": "left upper arm", "reaction": "Slight redness, gone after 2 days"},
+      "note": "Entry in a vaccination record."
+    },
+    {
+      "id": "job-001",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Warehouse+worker+%28m%2Ff%2Fd%29&text=Your+tasks%0D%0A%2A+Receive+and+check+goods%0D%0A%2A+Pick+%26+pack+orders%0D%0A%2A+Drive+a+forklift%0D%0A%0D%0AYour+profile%0D%0A%2A+Forklift+licence+or+willingness+to+get+one%0D%0A%2A+Team+player%2C+reliable%2C+on+time%0D%0A%0D%0AWe+offer%0D%0A%2A+30+days+of+holiday%0D%0A%2A+16.50%2Fhour+%2B+bonus%0D%0A%2A+Free+drinks+and+fruit",
+      "note": "Job advertisement."
+    },
+    {
+      "id": "job-002",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/api/applications",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"job_id": 118, "name": "Kim Example", "cv": "EXPERIENCE\n2021 - today: Data analyst, Example Insurance\n- Reports in SQL and Python, dashboards for sales\n- Select and train new colleagues\n2018 - 2021: Junior analyst, Moss & Reed Ltd\n\nEDUCATION\nB.Sc. Statistics, University of Exampleton (2:1)\n\nSKILLS\nSQL, Python, R, Excel, Git; English (C1), Spanish (B2)"},
+      "note": "Application with a CV as text."
+    },
+    {
+      "id": "job-003",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/api/leave-requests",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"from": "2027-02-08", "to": "2027-02-19", "type": "holiday", "comment": "Alex covers for me. If 2 weeks are too long, one week is OK as well."},
+      "note": "Holiday request."
+    },
+    {
+      "id": "job-004",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/hr/reviews/2026",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "strengths=Works+very+independently+and+always+finds+a+solution.+Colleagues+like+to+ask+for+advice.&improve=Should+delegate+more.+Sometimes+takes+on+too+much+at+the+same+time.&goals=1%29+Finish+the+training+as+team+leader%0D%0A2%29+Cut+the+number+of+open+tickets+by+half%0D%0A3%29+Set+up+the+new+shift+plan&rating=4+of+5",
+      "note": "Annual review of an employee."
+    },
+    {
+      "id": "job-005",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/timesheets/2026-51",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "mon=08%3A00-16%3A30+%280%3A30+break%29&tue=08%3A15-17%3A00+%280%3A45+break%29&wed=sick&thu=home+office+9-17&fri=08%3A00-14%3A00&remark=Overtime+from+Tuesday%3A+please+pay+out",
+      "note": "Weekly time sheet."
+    },
+    {
+      "id": "job-006",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/api/expenses",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"trip": "Trade fair Exampleville", "items": [{"type": "train", "amount": "118.40", "text": "Return ticket, 2nd class"}, {"type": "hotel", "amount": "2 x 94.00", "text": "Breakfast incl."}, {"type": "meal", "amount": "31.50", "text": "Dinner with customer (Reed & Sons)"}], "total": "337.90"},
+      "note": "Travel expenses."
+    },
+    {
+      "id": "job-007",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/api/onboarding/tasks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"tasks": ["Get your badge at the reception", "Set a password and enable two-factor login", "Read the safety instructions", "Meet your mentor (Dana, room 2.14)", "Order business cards"]},
+      "note": "Tasks for the first week of a new colleague."
+    },
+    {
+      "id": "job-008",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/api/shifts/swap",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-27", "give": "early (6-14)", "take": "late (14-22)", "with": "sam.reed", "message": "Can you swap with me? My son has a football match in the afternoon - you'd save my day :)"},
+      "note": "Two colleagues swap a shift."
+    },
+    {
+      "id": "job-009",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/hr/references",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "employee=Alex+Example&text=Mr+Example+worked+for+our+company+from+1+March+2022+to+31+December+2026+as+a+clerk+in+the+purchasing+department.%0D%0A%0D%0AHe+carried+out+all+tasks+to+our+complete+satisfaction.+His+conduct+towards+superiors%2C+colleagues+and+customers+was+exemplary+at+all+times.%0D%0A%0D%0AHe+leaves+at+his+own+request.+We+regret+this+and+wish+him+all+the+best.",
+      "note": "Draft of a reference letter."
+    },
+    {
+      "id": "job-010",
+      "category": "Jobs and staff",
+      "method": "POST",
+      "path": "/api/surveys/88/answers",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"answers": {"satisfaction": 7, "workload": "too high since the update of the ordering system", "wish": "A quieter office, better chairs & more plants", "recommend": "yes, but..."}},
+      "note": "Anonymous staff survey."
+    },
+    {
+      "id": "sht-001",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/api/sheets/12/cells",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sheet": "Budget", "updates": [{"cell": "B12", "value": "=SUM(B2:B11)"}, {"cell": "C12", "value": "=B12*1.19"}]},
+      "note": "Sums and a tax calculation."
+    },
+    {
+      "id": "sht-002",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/api/sheets/12/cells",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sheet": "Budget", "updates": [{"cell": "D2", "value": "=IF(C2>1000,\"check\",\"ok\")"}]},
+      "note": "Formula with a condition."
+    },
+    {
+      "id": "sht-003",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/api/sheets/14/cells",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sheet": "Members", "updates": [{"cell": "F2", "value": "=VLOOKUP(A2,Prices!A:C,3,FALSE)"}, {"cell": "G2", "value": "=COUNTIF(E2:E200,\"paid\")"}]},
+      "note": "Lookup in another table and a count."
+    },
+    {
+      "id": "sht-004",
+      "category": "Spreadsheets and tables",
+      "method": "PUT",
+      "path": "/api/sheets/14/values/Members!A2:D4",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"values": [["Dana", "Moss", "1986-04-09", "paid"], ["Kim", "Example", "1991-11-30", "open"], ["Sam", "O'Reed", "1978-02-14", "paid"]]},
+      "note": "Block of rows pasted into a table."
+    },
+    {
+      "id": "sht-005",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/api/sheets/12/format",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"range": "B2:B12", "numberFormat": "#,##0.00 [$€-407];[Red]-#,##0.00 [$€-407]", "bold": true, "background": "#FFF2CC"},
+      "note": "Number format of a column."
+    },
+    {
+      "id": "sht-006",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/api/sheets/12/rules",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"range": "D2:D50", "type": "CUSTOM_FORMULA", "formula": "=AND(D2<>\"\",D2<TODAY())", "style": {"color": "#CC0000"}},
+      "note": "Conditional format for dates in the past."
+    },
+    {
+      "id": "sht-007",
+      "category": "Spreadsheets and tables",
+      "method": "PATCH",
+      "path": "/api/tables/orders/rows",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rows": [{"id": 118, "customer": "Reed & Sons", "note": "call before delivery"}, {"id": 119, "customer": "Example GmbH", "note": "gate 4, ask for Kim"}]},
+      "note": "Rows of an online table."
+    },
+    {
+      "id": "sht-008",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/api/tables/orders/views",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Open orders > 500", "filter": "AND({Status}='open', {Total}>500)", "sort": [{"field": "Due date", "direction": "asc"}], "hidden": ["Internal note"]},
+      "note": "View with a filter formula."
+    },
+    {
+      "id": "sht-009",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/api/sheets/12/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"cell": "B7", "text": "Is this figure right? Last year it was 4,200, now it's 12,400. Maybe one digit too many?"},
+      "note": "Comment on a cell."
+    },
+    {
+      "id": "sht-010",
+      "category": "Spreadsheets and tables",
+      "method": "POST",
+      "path": "/tables/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "target=stock&data=Item%09Size%09Stock%09Price%0D%0AT-shirt%2C+blue%09M%0914%0919.90%0D%0AT-shirt%2C+blue%09L%090%0919.90%0D%0ACap+%22Harbour%22%09one+size%0932%0914.50",
+      "note": "Rows pasted from a spreadsheet, separated by tabs."
+    },
+    {
+      "id": "lgs-001",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/api/shipments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"from": {"name": "Moss & Reed Ltd", "street": "12 Harbour Street", "city": "Exampleton"}, "to": {"name": "Käthe Müller", "street": "Lindenstr. 4a, 3. OG links", "city": "12345 Musterstadt"}, "goods": "Used books, no commercial value", "weight": "2.4 kg", "service": ["signature", "insurance <= 500 EUR"]},
+      "note": "Shipment with a customs description."
+    },
+    {
+      "id": "lgs-002",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/api/tracking/events",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"parcel": "EX123456789DE", "events": [{"time": "2026-12-21T18:02:11+01:00", "code": "HUB", "text": "Arrived at sorting centre"}, {"time": "2026-12-22T07:44:00+01:00", "code": "OUT", "text": "Out for delivery"}, {"time": "2026-12-22T11:20:35+01:00", "code": "NOT", "text": "Not at home - card left, pick up from 3 pm"}]},
+      "note": "Events of a parcel."
+    },
+    {
+      "id": "lgs-003",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/service-reports",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "order=S-2026-771&work=Replaced+circulation+pump%2C+vented+radiators+on+all+floors.%0D%0ATest+run+OK%2C+pressure+1.6+bar.%0D%0AFilter+is+dirty+-%3E+replace+at+next+service.&parts=1+x+pump+25-60%2C+2+x+seal+1+1%2F2%22&time=2.5+h+%2B+0.5+h+travel",
+      "note": "Report of a heating engineer."
+    },
+    {
+      "id": "lgs-004",
+      "category": "Logistics and field service",
+      "method": "PUT",
+      "path": "/api/devices/th-0042/config",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Living room", "schedule": {"mon-fri": [{"at": "06:00", "target": 21.0}, {"at": "22:00", "target": 17.5}], "sat,sun": [{"at": "08:00", "target": 21.5}]}, "offset": -0.5, "child_lock": false},
+      "note": "Settings of a thermostat."
+    },
+    {
+      "id": "lgs-005",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/api/devices/gw-7/telemetry",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"ts": 1766430000, "values": {"temp": 4.2, "hum": 81, "door": "closed", "batt": "87%"}, "status": "OK; next report in 900 s"},
+      "note": "Measured values of a gateway."
+    },
+    {
+      "id": "lgs-006",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/api/routes/optimize",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"start": "Depot North", "stops": [{"id": 1, "address": "1 High Street", "window": "08:00-10:00"}, {"id": 2, "address": "Unit 5, Old Mill (behind the petrol station)", "window": "any"}], "avoid": ["tolls", "city centre after 11:00"], "vehicle": {"height": "< 3.5 m", "max_weight": "7.5 t"}},
+      "note": "Planning of a delivery tour."
+    },
+    {
+      "id": "lgs-007",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/warehouse/inventory",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "location=A-03-12%2F2&item=4006381333931&expected=120&counted=117&remark=3+pcs.+damaged%2C+moved+to+shelf+Z.+Cut+open+by+the+delivery+service%3F",
+      "note": "Result of a stock-taking."
+    },
+    {
+      "id": "lgs-008",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/api/automations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"alias": "Lights off at night", "trigger": {"platform": "time", "at": "23:30:00"}, "condition": {"condition": "state", "entity_id": "binary_sensor.motion_hall", "state": "off", "for": "00:10:00"}, "action": [{"service": "light.turn_off", "target": {"area_id": "ground_floor"}}]},
+      "note": "Rule in a smart-home application."
+    },
+    {
+      "id": "lgs-009",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/api/fleet/damages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"vehicle": "EX-MR 118", "km": 88214, "text": "Scratch on the rear left door, approx. 20 cm. Happened in the car park; nobody left a note. Van can still be used. See photos 1-3."},
+      "note": "Damage report for a van."
+    },
+    {
+      "id": "lgs-010",
+      "category": "Logistics and field service",
+      "method": "POST",
+      "path": "/pickup/request",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-28&time=between+9+and+12&parcels=3+%2860x40x40+cm%2C+18+kg+each%29&access=Ring+at+%22Moss%22%2C+4th+floor%2C+lift+is+out+of+order.+Dog+is+friendly+%3A-%29&return=yes%3B+printer+label+attached",
+      "note": "Request to pick up a return."
+    },
+    {
+      "id": "tpl-001",
+      "category": "Settings and templates",
+      "method": "PUT",
+      "path": "/api/templates/mail/order-shipped",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Your order {{ order.number }} is on its way", "text": "Hello {{ customer.first_name }},\n\ngood news: your order has left our warehouse.\nTrack it here: {{ tracking_url }}\n\nYour team at {{ shop.name }}"},
+      "note": "Mail template with placeholders."
+    },
+    {
+      "id": "tpl-002",
+      "category": "Settings and templates",
+      "method": "POST",
+      "path": "/settings/notifications",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "new_message=%25s+sent+you+a+message&reminder=Don%27t+forget%3A+%251%24s+starts+at+%252%24s&sale=Only+today%3A+20%25+off+everything%21",
+      "note": "Texts for push messages."
+    },
+    {
+      "id": "tpl-003",
+      "category": "Settings and templates",
+      "method": "PATCH",
+      "path": "/api/translations/de",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"cart.items": "{count, plural, one {# Artikel} other {# Artikel}}", "cart.empty": "Ihr Warenkorb ist leer", "error.required": "Bitte füllen Sie das Feld \"{field}\" aus.", "login.forgot": "Passwort vergessen?"},
+      "note": "Strings of a translation file."
+    },
+    {
+      "id": "tpl-004",
+      "category": "Settings and templates",
+      "method": "POST",
+      "path": "/admin/settings/seo",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title_pattern=%25title%25+%7C+%25sitename%25&description=Bicycles%2C+parts+%26+service+in+Exampleton.+Order+online+or+visit+our+shop.&robots=index%2C+follow&canonical=https%3A%2F%2Fwww.example.com%2F",
+      "note": "Settings for search engines."
+    },
+    {
+      "id": "tpl-005",
+      "category": "Settings and templates",
+      "method": "POST",
+      "path": "/api/webhooks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"url": "https://hooks.example.net/shop?source=orders&v=2", "events": ["order.created", "order.updated", "refund.*"], "secret_name": "shop-hook", "headers": {"X-Source": "shop"}, "active": true},
+      "note": "Webhook with a header and events."
+    },
+    {
+      "id": "tpl-006",
+      "category": "Settings and templates",
+      "method": "POST",
+      "path": "/admin/rules/spam",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "words=casino%0D%0Acheap+watches%0D%0Aclick+here+now%0D%0Awork+from+home%0D%0Afree+money&action=hold+for+review&max_links=3",
+      "note": "Word list of a spam filter."
+    },
+    {
+      "id": "tpl-007",
+      "category": "Settings and templates",
+      "method": "POST",
+      "path": "/api/workflows",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Approve invoice", "steps": [{"id": "check", "type": "approval", "assignee": "role:accounting", "when": "amount > 1000 || supplier.isNew"}, {"id": "pay", "type": "export", "after": ["check"], "format": "SEPA XML"}], "on_reject": "notify:creator"},
+      "note": "Steps of an approval workflow."
+    },
+    {
+      "id": "tpl-008",
+      "category": "Settings and templates",
+      "method": "POST",
+      "path": "/admin/chatbot/answers",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "keywords=hours%2C+open%2C+closed%2C+sunday&answer=We%27re+open+Monday+to+Friday+from+9+to+6+and+on+Saturday+from+10+to+2.%0D%0AType+%22agent%22+to+talk+to+a+human.",
+      "note": "Prepared answers of a chatbot."
+    },
+    {
+      "id": "tpl-009",
+      "category": "Settings and templates",
+      "method": "PUT",
+      "path": "/api/themes/active",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"colors": {"primary": "#0b5fff", "text": "rgb(33, 37, 41)"}, "font": "\"Open Sans\", Arial, sans-serif", "custom_css": ".header { background: #fff; border-bottom: 1px solid #ddd; }\n.btn:hover { opacity: .8 }"},
+      "note": "Colours and style of a shop theme."
+    },
+    {
+      "id": "tpl-010",
+      "category": "Settings and templates",
+      "method": "POST",
+      "path": "/api/validation-rules",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"fields": [{"name": "zip", "pattern": "^[0-9]{5}$", "message": "Please enter 5 digits"}, {"name": "phone", "pattern": "^\\+?[0-9 ()/-]{6,20}$", "message": "Only digits, spaces and + ( ) / -"}, {"name": "code", "pattern": "^(AB|CD)-\\d{3,6}$"}]},
+      "note": "Rules for the fields of a form."
+    },
+    {
+      "id": "lei-001",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/recipes/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Grandma%27s+apple+cake&ingredients=3-4+apples%0D%0A200+g+flour%0D%0A1%2F2+tsp+cinnamon%0D%0A100+g+butter%2C+soft%0D%0A2+eggs&steps=Heat+the+oven+to+180+%C2%B0C.%0D%0APeel+the+apples+%26+cut+them+into+slices.%0D%0AMix+butter%2C+sugar+and+eggs%3B+add+the+flour.%0D%0ATop+with+apples+and+bake+for+45+min.%0D%0ALeave+to+cool.+Enjoy%21",
+      "note": "Recipe with quantities."
+    },
+    {
+      "id": "lei-002",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/api/events",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "5K fun run", "start": "2027-05-08T10:00", "text": "Start & finish: town hall. Who can take part? Everyone!\nFee: 5 (kids free). Sign up by 1 May.\nLast year's best time: 16:42 - can you beat it?", "tags": ["running", "family"]},
+      "note": "Event of a sports club."
+    },
+    {
+      "id": "lei-003",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/club/results",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "match=FC+Exampleton+II+-+SV+Muster+3%3A2+%281%3A2%29&report=What+a+comeback%21+After+a+weak+first+half+the+coach+changed+the+system+to+4-3-3.+Reed+scored+twice+%2858%27%2C+71%27%29%2C+Moss+hit+the+post%2C+and+in+the+last+minute+Alex+headed+the+ball+in.%0D%0ANext+match%3A+Sunday%2C+3+pm%2C+away.",
+      "note": "Match report of a football club."
+    },
+    {
+      "id": "lei-004",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/api/games/77/chat",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "gg wp! who's up for another round? need 1 healer + 1 tank, no noobs pls xD"},
+      "note": "Chat in an online game."
+    },
+    {
+      "id": "lei-005",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/api/playlists",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Road trip '26", "tracks": ["The Examples - Drive (Live at Harbour Hall)", "DJ Muster feat. Kim E. - Cut the Rope [Remix]", "Reed & Moss - Who Let It Go?", "Los Ejemplos - Más y más"]},
+      "note": "Playlist with song titles."
+    },
+    {
+      "id": "lei-006",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/library/reviews",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "book=The+Lighthouse+Keeper%27s+Daughter&stars=4&review=I+couldn%27t+put+it+down%21+The+story+jumps+between+1912+and+today%2C+and+only+in+the+last+chapter+you+find+out+who+wrote+the+letters.%0D%0AHalf+a+star+less+because+of+the+rushed+ending.+If+you+like+family+secrets%2C+read+it.",
+      "note": "Review of a novel."
+    },
+    {
+      "id": "lei-007",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/api/groups/9/polls",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"question": "Where shall we go in summer?", "options": ["Sea", "Mountains", "City trip (2-3 days)", "Stay at home & save money"], "multiple": true, "closes": "2027-01-15"},
+      "note": "Poll in a group."
+    },
+    {
+      "id": "lei-008",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/garden/diary",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-04-18&entry=Sowed+carrots+and+radishes+in+bed+2%2C+put+up+a+net+against+pigeons.+Tomatoes+on+the+window+sill+are+10+cm+tall+-%3E+repot+next+week.%0D%0ASnails+got+the+lettuce.+Again%21%21",
+      "note": "Entry in a garden diary."
+    },
+    {
+      "id": "lei-009",
+      "category": "Leisure and clubs",
+      "method": "POST",
+      "path": "/api/tournaments/5/rules",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rules": "1. Time control: 15 min + 10 s per move.\n2. Touch-move applies.\n3. A player who arrives more than 15 min late loses the game.\n4. Draw offers only after move 30.\n5. Phones must be switched off."},
+      "note": "Rules of a chess tournament."
+    },
+    {
+      "id": "lei-010",
+      "category": "Leisure and clubs",
+      "method": "PATCH",
+      "path": "/api/photos/881",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"caption": "Sunrise over the harbour, f/8, 1/125 s, ISO 100", "tags": ["sunrise", "harbour", "long-exposure"], "album": "Autumn '26", "location": "54.32° N, 10.14° E"},
+      "note": "Caption and tags of a picture."
+    },
+    {
+      "id": "prp-001",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/listings/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Bright+3-room+flat+with+balcony&rent=780+%2B+180+utilities&text=74+m%C2%B2%2C+2nd+floor%2C+built+1998%2C+fitted+kitchen.%0D%0ABath+with+window%3B+cellar+and+bike+room.%0D%0A5+min.+to+the+station%2C+school+%26+shops+nearby.%0D%0ANo+pets+please.+Free+from+1+March.%0D%0AView+by+appointment+only+%28Sat+10-12%29.",
+      "note": "Advertisement of a flat."
+    },
+    {
+      "id": "prp-002",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/api/viewings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"listing": 4471, "message": "Hello Ms Moss,\nwe (2 adults, 1 child) are very interested in the flat. Both of us work full-time. Could we have a look at it on Saturday?\nWe can bring payslips and a reference from our landlord.\nBest wishes\nThe Example family"},
+      "note": "Request to view a flat."
+    },
+    {
+      "id": "prp-003",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/tenants/defects",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "flat=12+Harbour+Street%2C+3rd+floor+left&defect=The+light+in+the+stairwell+is+broken+and+the+front+door+doesn%27t+lock.+Somebody+has+been+in+the+cellar%3B+my+bike+is+still+there%2C+but+the+lock+is+cut.%0D%0APlease+send+someone+soon.",
+      "note": "Tenant reports a defect."
+    },
+    {
+      "id": "prp-004",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/api/vehicles",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"make": "Example", "model": "Estate 2.0 TDI", "year": 2019, "km": 118000, "fuel": "diesel", "features": ["A/C", "tow bar", "heated seats", "8 tyres (S/W)"], "text": "Well maintained, full service history, MOT until 06/2027. Small dent at the back, see picture 4. Price is negotiable (within reason!)."},
+      "note": "Advertisement of a used car."
+    },
+    {
+      "id": "prp-005",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/quotes/request",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "trade=painter&details=Paint+2+bedrooms+%2814+and+16+m%C2%B2%29+and+the+hallway%2C+walls+and+ceilings%2C+white.+Old+wallpaper+must+come+off+first.%0D%0ACeiling+height+2.60+m.+Furniture+can+be+moved+to+the+living+room.&when=end+of+January+or+later&budget=up+to+1%2C500",
+      "note": "Request for a quote from a painter."
+    },
+    {
+      "id": "prp-006",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/api/quotes/2026-118/items",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"items": [{"pos": "1.1", "text": "Remove old tiles incl. disposal", "qty": 18, "unit": "m²", "price": 24.5}, {"pos": "1.2", "text": "Supply + lay new tiles 60x60, grey", "qty": 18, "unit": "m²", "price": 79}, {"pos": "2", "text": "Shower drain, stainless steel, w/ siphon", "qty": 1, "unit": "pc", "price": 189}]},
+      "note": "Items of a quote."
+    },
+    {
+      "id": "prp-007",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/api/meters/readings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"flat": "3L", "date": "2026-12-31", "readings": {"electricity": "18234.7 kWh", "gas": "4417 m³", "water cold": "211.044", "water hot": "87.910"}, "read_by": "tenant"},
+      "note": "Readings of the meters in a flat."
+    },
+    {
+      "id": "prp-008",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/garage/appointments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "plate=EX-KM+42&service=Winter+tyres%2C+oil+change&remark=Brakes+squeak+when+cold.+Warning+light+comes+on+now+and+then%2C+then+goes+off+again.%0D%0ACan+I+wait+there+or+do+you+have+a+loan+car%3F",
+      "note": "Appointment at a garage."
+    },
+    {
+      "id": "prp-009",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/api/buildings/7/notices",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "No hot water on Thursday", "text": "On 14 January, 8 am - 1 pm, the hot water will be turned off (maintenance). Cold water is not affected.\nPlease keep the cellar corridor clear & lock the back door.\nQuestions? Mail to house@example.com"},
+      "note": "Notice for the residents of a house."
+    },
+    {
+      "id": "prp-010",
+      "category": "Property, vehicles and trades",
+      "method": "POST",
+      "path": "/handover",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "keys=4+%282x+front+door%2C+1x+mailbox%2C+1x+cellar%29&rooms=Kitchen%3A+OK%0D%0ABath%3A+crack+in+the+wash+basin%0D%0ALiving+room%3A+3+drill+holes%2C+floor+scratched+near+the+door%0D%0ABedroom%3A+OK&deposit=Return+1%2C560.00+less+80.00+for+the+basin&signed=D.+Moss+%2F+K.+Example",
+      "note": "Record of the handover of a flat."
     }
   ]
 }
