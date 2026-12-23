@@ -235,6 +235,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			prose:        runtime.ProseConfirm,
 			decoded:      runtime.ProseDecoded,
 			unixCommands: runtime.UnixCommands,
+			mailHeaders:  runtime.MailHeaders,
 			structured:   runtime.Options.structuredText(),
 			graphql:      runtime.GraphQLConfirm,
 			body:         inspected,
@@ -244,6 +245,8 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			images:       runtime.Options.ImageConfirmation == "on",
 			odata:        runtime.Options.odataLiteralLimit(),
 			domains:      runtime.Options.DomainConfirmation == "on",
+
+			windowsCommands: runtime.WindowsCommands,
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
