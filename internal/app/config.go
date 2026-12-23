@@ -27,6 +27,11 @@ type Config struct {
 	PreviousKeys                                                             map[string][]byte
 	Refresh                                                                  time.Duration
 	FeedInterval                                                             time.Duration
+	// BcryptCost overrides the administrator password-hash cost; zero means
+	// the production default (12). Tests set a cheaper cost because a
+	// race-enabled build on a small runner multiplies the hashing time
+	// (#378); no deployment sets it.
+	BcryptCost int
 }
 
 func secret(name string) (string, error) {

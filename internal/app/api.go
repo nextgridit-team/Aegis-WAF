@@ -383,7 +383,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if len(body.Username) < 3 || len(body.Username) > 64 || strings.TrimSpace(body.Username) != body.Username || len(body.Password) < 14 || len(body.Password) > 72 {
 		return invalid("username must be 3–64 characters; password must be 14–72 bytes")
 	}
-	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), 12)
+	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -415,6 +415,8 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	return nil
 }
 
+// The dummy hash equalizes unknown-username login timing; it keeps the
+// production cost because it is generated before any configuration is read.
 var dummyPassword, _ = bcrypt.GenerateFromPassword([]byte("invalid-login-timing-placeholder"), 12)
 
 func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
