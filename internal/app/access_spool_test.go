@@ -119,6 +119,66 @@ func TestAccessSpoolSealedSegmentsDeletedAfterDrain(t *testing.T) {
 	}
 }
 
+// TestAccessSpoolDrainContinuesPastDeletedSegment reproduces the kill-recovery
+// failure: consuming the last record of a sealed segment unlinks that segment
+// while the cursor still points at it, so the next read reports the spool
+// drained and records in later segments, including fresh appends, stay
+// unread. The drain must continue at the next segment instead.
+func TestAccessSpoolDrainContinuesPastDeletedSegment(t *testing.T) {
+	dir := t.TempDir()
+	// An 8 MiB cap gives a 2 MiB segment max, so ~40 batches of ~60 KiB
+	// rotate across several segments.
+	first := testSpool(t, dir, 8<<20, time.Hour)
+	now := time.Now()
+	for i := 0; i < 40; i++ {
+		batch := make([]accessEvent, 50)
+		for n := range batch {
+			batch[n] = accessEvent{at: now, requestID: fmt.Sprintf("r%d-%d", i, n), evidence: &evidenceEvent{id: fmt.Sprintf("e%d-%d", i, n), at: now, expires: now.Add(time.Hour), data: make([]byte, 512)}}
+		}
+		if e := first.Append(batch, now); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if len(spoolSegmentPaths(t, dir)) < 2 {
+		t.Fatal("expected rotation across several segments")
+	}
+	if e := first.Close(); e != nil {
+		t.Fatal(e)
+	}
+	// The consumer reopens the spool after the process restarts.
+	second := testSpool(t, dir, 8<<20, time.Hour)
+	delivered := 0
+	for {
+		read, e := second.next(now.Add(time.Second))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if read.Record == nil {
+			break
+		}
+		delivered++
+		second.consume(len(read.Record.Events))
+	}
+	if delivered != 40 {
+		t.Fatalf("delivered %d records after drain, want 40: the drain stopped at the deleted sealed segment", delivered)
+	}
+	if got := second.pending.Load(); got != 0 {
+		t.Fatalf("pending = %d after drain, want 0", got)
+	}
+	if remaining := spoolSegmentPaths(t, dir); len(remaining) != 1 {
+		t.Fatalf("sealed segments kept after drain: %v", remaining)
+	}
+	// The record appended after recovery, on the same handle, must read back.
+	if e := second.Append(spoolTestBatch("after"), now); e != nil {
+		t.Fatal(e)
+	}
+	read, e := second.next(now.Add(time.Second))
+	if e != nil || read.Record == nil || read.Record.Events[0].RequestID != "after" {
+		t.Fatalf("append after drain: %+v %v", read, e)
+	}
+	second.consume(1)
+}
+
 func TestAccessSpoolCapOverflow(t *testing.T) {
 	dir := t.TempDir()
 	spool := testSpool(t, dir, 1<<20, time.Hour)
