@@ -488,8 +488,14 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
         coarse = [{"client_ip": r["client_ip"], "score": r["score"], "tier": r["tier"],
                    "contributions": r["contributions"]}
                   for r in risk_records() if r["identity_kind"] == "ip"]
+        # Scenario 1's scanner and decay-helper containers are known bad
+        # identities by this point, not part of the benign population, so
+        # the challenge-tier count excludes them — otherwise the metric
+        # overstates benign identities at enforcement tiers.
+        scenario1_ips = {peak_ip, helper_ip}
         benign_at_challenge = [r for r in coarse
-                               if r["tier"] in ("challenge", "block", "long_block")]
+                               if r["tier"] in ("challenge", "block", "long_block")
+                               and r["client_ip"] not in scenario1_ips]
         print(f"PASS: scenario 2a — {len(observe_decisions)} benign cases, zero per-case "
               f"FP rise; coarse IP records {json.dumps([(r['client_ip'], r['score'], r['tier']) for r in coarse])}; "
               f"benign identities at challenge+: {len(benign_at_challenge)}", flush=True)
@@ -593,11 +599,21 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
               f"{len(benign_fp)} benign fingerprint records plus the bad actor; "
               f"benign fingerprints at challenge+: {len(benign_fp_at_challenge)}; "
               f"bad actor tiers {[r['tier'] for r in bad_records]}", flush=True)
+        # The API-profile corpus entries went to the API site, whose
+        # fingerprinting stays off, so their contributions landed on that
+        # site's coarse host record — outside this scenario's fingerprint
+        # claim (2a already measures the coarse worst case). Record where
+        # they landed so the reader does not have to infer it.
+        api_site_rows = api(f"/api/client-risk?site_id={api_site_id}&limit=100")
+        api_site_records = api_site_rows["clients"] if isinstance(api_site_rows, dict) else api_site_rows
+        api_site_coarse = {r["client_ip"]: r["tier"] for r in api_site_records
+                           if r["identity_kind"] == "ip"}
         report["scenario2b"] = {"corpus_requests": benign_requests, "bad_actor_probes": bad_probes,
                                 "fingerprint_records": len(fingerprints),
                                 "benign_at_challenge": len(benign_fp_at_challenge),
                                 "fingerprint_tiers": {r["id"]: r["tier"] for r in fingerprints},
-                                "bad_actor_tiers": [r["tier"] for r in bad_records]}
+                                "bad_actor_tiers": [r["tier"] for r in bad_records],
+                                "api_site_coarse_tiers": api_site_coarse}
 
         # ---- Scenario 1 decay: two half-lives -----------------------------
         remaining = 2 * HALF_LIFE_S - (time.monotonic() - stop_time)

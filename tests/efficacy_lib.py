@@ -4,7 +4,8 @@ tests/efficacy.py (the single-request batteries: GoTestWAF, the legit corpus,
 the held-out sets) and tests/efficacy_risk.py (the client-risk scenarios from
 docs/client-risk-scoring.md part 10) replay the same corpora through the same
 shapes; this module is the one home for that plumbing. It holds only pure
-helpers and constants — no side effects, no stack management.
+helpers and constants — no stack or state management; the import-time reads
+(git rev-parse, git status, sha256sum) are read-only provenance probes.
 """
 
 import base64
