@@ -83,6 +83,7 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 var nonPackClasses = map[string]bool{
 	"upload-names":     true, // #252 upload-name confirmation: attacks in multipart file names
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
+	"tag-parentheses":  true, // #424 HTML tags in front of a parenthesis that 932130 reads as process substitution, not pack rules
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"formulas":         true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
@@ -91,6 +92,7 @@ var nonPackClasses = map[string]bool{
 	"command-mentions": true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
 	"file-mentions":    true, // #371 file names in text beside names and paths as values, not pack rules
 	"regex-counts":     true, // #397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules
+	"list-verbs":       true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates

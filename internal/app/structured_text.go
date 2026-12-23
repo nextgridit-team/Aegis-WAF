@@ -21,6 +21,9 @@ import (
 //     reports the shape itself (942100), so its verdict cannot be the check.
 //     The SQLi rules are waived only when the grammar shows that the value
 //     cannot be part of a valid SQL statement; see isBooleanSearch.
+//
+// Tasks and steps such as "2. Create an account (free)" are the third shape
+// (issue #429); see statement_verbs.go. Only 942360 is waived on them.
 
 const (
 	// searchMaxBytes and searchMaxTokens bound a Boolean search.
@@ -231,6 +234,9 @@ func (w *waiverContext) waiveStructured(state plugintypes.TransactionState, id i
 	}
 	switch {
 	case proseConfirmable(id) && w.structured.all(state, data, "list", isListText):
+		w.removed += weight
+		w.prose.add(id)
+	case id == statementRule && w.structured.all(state, data, "verbs", onlyTaskVerbs):
 		w.removed += weight
 		w.prose.add(id)
 	case searchConfirmable(id) && w.structured.all(state, data, "search", isBooleanSearch):
