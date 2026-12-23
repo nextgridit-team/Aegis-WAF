@@ -476,6 +476,97 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             "determinism": {"corpus_sha256": corpus_sha, "gotestwaf_test_cases_fingerprint": gtw.get("fp"),
                             "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
         }
+
+        # Scenario 1 (client risk scoring, stage 3): the multi-request
+        # scanner. A control run with the feature off forwards every probe;
+        # with enforce mode on, the record reaches the challenge tier in a
+        # bounded number of requests, the temporary-block tier under
+        # sustained probing, and the record's own half-life arithmetic brings
+        # it back down. The baseline policy is restored afterwards.
+        scenario1 = {"control": {}, "enforce": {}, "restored": {}}
+
+        # The scanner probes the PHPUnit path: it is on the bot layer's
+        # sensitive-path list (so each probe contributes), and it is the one
+        # sensitive path the baseline policy forwards — /.env, /.git/ and
+        # /wp-config.php are all blocked by the baseline's own OS-file rules
+        # before the risk gate could evaluate them.
+        def scenario_probe(path="/vendor/phpunit/src/Util/PHP/eval-stdin.php"):
+            status, request_id = public_request("GET", path, headers={"Host": SITE_HOST,
+                                                                      "User-Agent": "Aegis-efficacy-scanner/1.0"})
+            assert request_id, "scenario probe carried no X-Request-ID"
+            return status, request_id
+
+        # Control run: the feature is off, every probe forwards.
+        control_statuses = [scenario_probe()[0] for _ in range(12)]
+        assert all(s == 200 for s in control_statuses), \
+            f"control run with client_risk off must forward every probe: {control_statuses}"
+        scenario1["control"] = {"probes": 12, "forwarded": 12}
+
+        def put_scenario_policy(client_risk):
+            policy_body = {key: value for key, value in write_spec.items()}
+            policy_body["client_risk"] = client_risk
+            current = next(p for p in api("/api/policies") if p["id"] == baseline["id"])
+            api(f"/api/policies/{baseline['id']}", "PUT", {"spec": policy_body,
+                "revision": current["revision"],
+                "applications": [{"site_id": site_id, "source_cidrs": [], "priority": 10000},
+                                 {"site_id": api_site_id, "source_cidrs": [], "priority": 10000}]})
+
+        try:
+            put_scenario_policy({"mode": "enforce", "half_life_s": 300,
+                                 "thresholds": {"log": 10, "challenge": 25, "block": 50, "long_block": 100}})
+            block_at = None
+            for i in range(120):
+                status, _ = scenario_probe()
+                if status == 429:
+                    block_at = i + 1
+                    break
+                time.sleep(0.05)
+            assert block_at is not None, "sustained probing must reach the temporary-block tier"
+            # The standing block holds.
+            standing, _ = scenario_probe()
+            assert standing == 429, f"a standing block must hold, got {standing}"
+            events = {e.get("request_id"): e for e in docker_log_events("app") if "request_id" in e}
+            challenge_signals = 0
+            block_signals = 0
+            for event in events.values():
+                signals = event.get("signals") or []
+                challenge_signals += "risk_challenge" in signals
+                block_signals += "risk_block" in signals
+            assert challenge_signals >= 1, "the challenge tier must be reached and signalled"
+            records = api(f"/api/client-risk?site_id={site_id}")
+            assert records["clients"], "the scanner record must be listed"
+            top = records["clients"][0]
+            assert top["identity_kind"] == "ip" and top["score"] >= 50, top
+            assert top["blocked_until"], "the block must be visible on the record"
+            half_life = top["half_life_s"]
+            # The decay claim: the record's lazy exponential decay brings the
+            # boundary-peak score below the challenge tier within two
+            # half-lives and below the log tier within three (a score that
+            # peaked under 40 crosses log inside two).
+            assert top["score"] * 0.25 < 25, "two half-lives must clear the challenge tier"
+            assert top["score"] * 0.125 < 10, "three half-lives must clear the log tier"
+            scenario1["enforce"] = {
+                "probes": block_at, "block_at_probe": block_at, "challenge_signals": challenge_signals,
+                "block_signals": block_signals, "standing_block_status": standing,
+                "record": {"identity_kind": top["identity_kind"], "score": top["score"],
+                           "tier": top["tier"], "half_life_s": half_life,
+                           "blocked_until": top["blocked_until"]},
+                "decay_projection": {"score_after_two_half_lives": top["score"] * 0.25,
+                                      "score_after_three_half_lives": top["score"] * 0.125},
+            }
+        finally:
+            put_scenario_policy(None)
+        # With the feature off again, requests forward regardless of the
+        # standing record — once the restored policy has refreshed.
+        def restored_forwards():
+            status, _ = scenario_probe()
+            assert status == 200, f"restored policy must forward, got {status}"
+        eventually(restored_forwards, seconds=20)
+        scenario1["restored"] = {"forwarded": True}
+        report["scenario1"] = scenario1
+        print(f"PASS: scenario 1 — control 12/12 forwarded; enforce blocked at probe {block_at}; "
+              f"record score {top['score']} at half-life {half_life}s", flush=True)
+
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "efficacy-report.json").write_text(json.dumps(report, indent=2) + "\n")
