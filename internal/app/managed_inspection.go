@@ -244,6 +244,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			markup:       runtime.Options.MarkupConfirmation == "on",
 			uploads:      runtime.Options.UploadNames == "on",
 			images:       runtime.Options.ImageConfirmation == "on",
+			templates:    runtime.Options.TemplateConfirmation == "on",
 			odata:        runtime.Options.odataLiteralLimit(),
 			domains:      runtime.Options.DomainConfirmation == "on",
 
@@ -258,6 +259,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.ImageWaived = outcome.imageWaived
 		result.ODataWaived = outcome.odataWaived
 		result.DomainWaived = outcome.domainWaived
+		result.TemplateWaived = outcome.templateWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden

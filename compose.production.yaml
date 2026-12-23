@@ -1,0 +1,73 @@
+# Production variant of compose.yaml. Differences, by design:
+#   - the app image has no default and no pull_policy: always: AEGIS_IMAGE must
+#     name an explicit, digest-pinned reference (image@sha256:...), so a recreate
+#     or upgrade only ever happens when the operator changes the digest;
+#   - deploy through scripts/deploy-production.sh, which refuses to start
+#     without a digest-pinned AEGIS_IMAGE.
+# Keep the service definitions in sync with compose.yaml; see
+# docs/deployment.md "Production deployment with a pinned digest".
+services:
+  app:
+    image: ${AEGIS_IMAGE:?set AEGIS_IMAGE to a digest-pinned image reference, for example ghcr.io/nextgridit-team/aegis-waf@sha256:<digest> (docs/deployment.md)}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "${AEGIS_DOCKER_LOG_MAX_SIZE:-100m}"
+        max-file: "${AEGIS_DOCKER_LOG_MAX_FILES:-5}"
+    environment:
+      DATABASE_URL_FILE: /run/secrets/database_url
+      ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      BOOTSTRAP_SECRET_FILE: /run/secrets/bootstrap_secret
+      ENCRYPTION_KEY_ID: primary
+      HTTP_ADDR: :8080
+      HTTPS_ADDR: :8443
+      # The management listener serves plaintext by default. The loopback
+      # publish below keeps it host-local; for any non-loopback publish,
+      # store a certificate and set MANAGEMENT_TLS: "true" (docs/deployment.md).
+      MANAGEMENT_ADDR: :9090
+      TMPDIR: /tmp
+    secrets:
+      - database_url
+      - encryption_key
+      - bootstrap_secret
+    ports:
+      - "${HTTP_PUBLISH:-0.0.0.0:80}:8080"
+      - "${HTTPS_PUBLISH:-0.0.0.0:443}:8443"
+      - "${MANAGEMENT_PUBLISH:-127.0.0.1:9090}:9090"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 25s
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aegis_waf
+      POSTGRES_USER: aegis_waf
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U aegis_waf -d aegis_waf"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+secrets:
+  database_url:
+    file: ./secrets/database_url
+  postgres_password:
+    file: ./secrets/postgres_password
+  encryption_key:
+    file: ./secrets/encryption_key
+  bootstrap_secret:
+    file: ./secrets/bootstrap_secret
+volumes:
+  postgres:

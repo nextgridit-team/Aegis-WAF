@@ -31,7 +31,7 @@ _Aegis terminates TLS with automatic certificates, screens requests with OWASP C
 
 ## Quickstart
 
-Use a Linux/amd64 Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings.
+Use a Linux/amd64 Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. This path runs the moving `latest` image and is for evaluation; for production traffic, follow the [pinned-digest deployment](docs/deployment.md#production-deployment-with-a-pinned-digest) instead.
 
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git
