@@ -20,7 +20,10 @@ func TestClientRiskSettingsNormalization(t *testing.T) {
 	if _, e := normalizeClientRisk(&clientRiskSettings{Mode: "block"}); e == nil {
 		t.Fatal("stage 2 accepted block mode")
 	}
-	if _, e := normalizeClientRisk(&clientRiskSettings{Mode: "enforce"}); e == nil {
+	if _, e := normalizeClientRisk(&clientRiskSettings{Mode: "enforce"}); e != nil {
+		t.Fatal("enforce mode must be accepted at stage 3")
+	}
+	if _, e := normalizeClientRisk(&clientRiskSettings{Mode: "sometimes"}); e == nil {
 		t.Fatal("unknown mode accepted")
 	}
 	if _, e := normalizeClientRisk(&clientRiskSettings{Mode: "observe", Weights: &clientRiskWeights{ManagedRuleHit: 101}}); e == nil {
