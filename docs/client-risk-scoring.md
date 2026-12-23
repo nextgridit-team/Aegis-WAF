@@ -340,7 +340,7 @@ holds. The evidence shape (also the `explain` API response):
 
 Concrete shapes. All routes are administrator-session (CSRF) as usual; MCP
 reaches them through the route catalogue with the scopes below, and the docs
-twins (`docs/management-api.md` ↔ `agent_management_contract.md`) gain the
+contract's area files under `docs/management-api/` gain the
 same sections.
 
 **List highest-scoring clients:**
@@ -556,8 +556,8 @@ and small, 4 follow precedent):
   `internal/app/app.go:615-780` (signals list, event construction).
 - Investigation filters, cursor and export cap: `internal/app/investigation.go:16-60`,
   `docs/request-investigation.md`.
-- MCP catalogue, scopes and contract twins: `internal/app/mcp_operations.go:27-72`,
-  `agent_management_contract.md`.
+- MCP catalogue, scopes and the contract's area files: `internal/app/mcp_operations.go:27-72`,
+  `docs/management-api/`.
 - Efficacy harness phases and held-out set conventions: `tests/efficacy.py`.
 - Technology-scoped guard precedent (#157) and the #145 accuracy program's
   false-positive discipline inform §8 and §10.

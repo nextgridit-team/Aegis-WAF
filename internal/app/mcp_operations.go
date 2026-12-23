@@ -3,15 +3,17 @@ package app
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	aegis "github.com/nextgridit-team/Aegis-WAF"
 )
 
 type agentInvocationKey struct{}
@@ -282,8 +284,49 @@ func (a *App) addManagementOperation(server *mcp.Server, allowed map[string]stri
 	})
 }
 
-//go:embed agent_management_contract.md
-var agentManagementContract string
+// agentManagementContract is the management API contract served by the
+// get_management_contract tool: the area files under docs/management-api/
+// matched by [0-9][0-9]-*.md, concatenated once at startup in numeric name
+// order (#404). The embed carries the compiled-in copies of those files, so
+// the served contract is always exactly the area files the binary was built
+// from.
+var agentManagementContract = concatManagementContract()
+
+// concatManagementContract concatenates the embedded area files in numeric
+// name order. ReadDir returns the entries sorted by name, which for the
+// two-digit area numbering is the numeric order; the defensive name filter
+// keeps the served contract correct if the embed pattern is ever broadened.
+func concatManagementContract() string {
+	entries, e := fs.ReadDir(aegis.ManagementAPIAreaFiles, aegis.ManagementAPIAreaDir)
+	if e != nil {
+		panic("management contract: " + e.Error())
+	}
+	var b strings.Builder
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !areaFileName(name) {
+			continue
+		}
+		data, e := aegis.ManagementAPIAreaFiles.ReadFile(aegis.ManagementAPIAreaDir + "/" + name)
+		if e != nil {
+			panic("management contract: " + e.Error())
+		}
+		if len(data) == 0 {
+			panic("management contract: empty area file: " + name)
+		}
+		b.Write(data)
+	}
+	if b.Len() == 0 {
+		panic("management contract: no area files")
+	}
+	return b.String()
+}
+
+// areaFileName reports whether name is an area file: two digits, a dash, then
+// a .md basename.
+func areaFileName(name string) bool {
+	return len(name) > 6 && name[0] >= '0' && name[0] <= '9' && name[1] >= '0' && name[1] <= '9' && name[2] == '-' && strings.HasSuffix(name, ".md")
+}
 
 // contractSections splits the embedded contract on its ## headers, keeping
 // the leading # preamble as the first documentation section. It returns the

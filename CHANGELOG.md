@@ -1,5 +1,10 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — the management API contract is served from its area files (#404)
+
+- **No more generated twins.** `docs/management-api.md` and `internal/app/agent_management_contract.md` — two byte-identical generated copies that changed in 50 and 48 of the last 115 commits and conflicted on every API change — are gone. The Go binary embeds the area files under `docs/management-api/` directly and concatenates them at startup for the `get_management_contract` MCP tool, so the area files are the single source of truth with nothing to regenerate; `make management-api-check` and CI now prove the served contract equals the area files on disk.
+- **The hotspot area file is split.** `03-address-objects-geo-agents.md` — which held three unrelated areas and changed in 19 of those commits — is now six focused area files (address objects, geolocation and location dashboards, agent access and keys, managed signatures, agent scopes, dashboards and live traffic), with the rest renumbered to keep the contract order.
+
 ## Unreleased — deception response actions (#246)
 
 - **Rules can answer with deception instead of a plain block.** Policy rule actions now include `divert`, `tarpit` and `decoy`, armed by the policy's optional `spec.deception_actions` settings block (`divert_upstream`, `divert_seconds`, `tarpit_seconds`, `tarpit_max_concurrent`, `tarpit_max_per_client`, `decoy_bytes`); saving a policy whose rules use one of these actions without its matching knob is rejected. Deception executes only under a block-mode policy, after the hard deny stages, and replaces the 403 a matching rule would otherwise return.

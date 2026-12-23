@@ -52,7 +52,7 @@ For LDAP, the default membership search covers direct groups. Nested membership 
 
 ## Agent setup without dashboard interaction
 
-Use Read, Configuration and Enforce permissions on an existing source-restricted MCP key. Discover presets and current application settings, create the provider with approved credentials, run its test, then discover LDAP group DNs or obtain exact OIDC role/claim values. The complete input shapes are in `get_management_contract` and [the API reference](management-api.md#application-access-oidc-and-ldap).
+Use Read, Configuration and Enforce permissions on an existing source-restricted MCP key. Discover presets and current application settings, create the provider with approved credentials, run its test, then discover LDAP group DNs or obtain exact OIDC role/claim values. The complete input shapes are in `get_management_contract` and [the API reference](management-api/19-application-access.md#application-access-oidc-and-ldap).
 
 For application 123, provider 7, and an existing `finance.example.com` host, a simulation call can use:
 
