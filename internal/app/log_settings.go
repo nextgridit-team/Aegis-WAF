@@ -2,8 +2,9 @@ package app
 
 import (
 	"encoding/json"
-	"github.com/jackc/pgx/v5"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type logSettingsInput struct {

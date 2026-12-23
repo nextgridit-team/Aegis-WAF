@@ -235,7 +235,7 @@ func buildAgentOperation(ctx context.Context, input agentOperationRequest) (*htt
 // to keep future edits from accidentally enabling credential minting or
 // account creation.
 func agentOperationDenied(method, path string) bool {
-	return (method == "POST" && (path == "/api/agent-keys" || path == "/api/acme/accounts")) || path == "/api/setup" || path == "/api/login" || path == "/api/logout" || path == "/api/me"
+	return (method == "POST" && (path == "/api/agent-keys" || path == "/api/acme/accounts")) || path == "/api/setup" || path == "/api/login" || path == "/api/logout" || path == "/api/me" || strings.HasPrefix(path, "/api/login/sso") || path == "/api/administrators/sso"
 }
 
 // resolveAgentOperation resolves the route pattern and required scope,

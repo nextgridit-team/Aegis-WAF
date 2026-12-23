@@ -50,6 +50,8 @@ type cachedBinding struct {
 	NetworkMode      string
 	ManagedOptions   managedSignatureOptions
 	EndpointRates    []compiledEndpointRate
+	Traps            []compiledTrap
+	Decoy            compiledDecoy
 	// Contributors carries the stacked-scope composition (one entry per
 	// contributing policy, composition order); single-policy scopes hold one.
 	Contributors []composedPolicyRef
@@ -139,7 +141,7 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 	}
 	for site, bindings := range s.policyBindings {
 		for _, b := range bindings {
-			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, EndpointRates: b.Protection.endpoints, Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
 			if b.Protection.network != nil {
 				binding.NetworkAccess = b.Protection.network.Settings
 				binding.NetworkMode = b.Protection.network.Mode
@@ -282,6 +284,14 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				return nil, errors.New("invalid cached connection mode")
 			}
 			p.endpoints, e = validateCachedEndpointRates(b.EndpointRates)
+			if e != nil {
+				return nil, e
+			}
+			p.traps, e = validateCachedTraps(b.Traps)
+			if e != nil {
+				return nil, e
+			}
+			p.decoy, e = validateCachedDecoy(b.Decoy)
 			if e != nil {
 				return nil, e
 			}
