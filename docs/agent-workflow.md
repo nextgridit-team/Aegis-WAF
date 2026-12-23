@@ -36,6 +36,11 @@ flowchart LR
    `Closes #<issue>` and follows the
    [pull request template](../.github/pull_request_template.md): what changed and why, the acceptance
    checklist from the issue, verification, and risk and rollback.
+   A multi-stage issue worked one PR per stage does not close the issue early: each stage's body
+   opens with `Part of #<issue>` and says which stage it is. The `links-issue` check still requires a
+   closing keyword in the body, so a stage PR carries it code-quoted — `` `Closes #<issue>` `` — which
+   the check's body scan finds while GitHub's closing-reference parser deliberately does not resolve
+   keywords inside code spans; the issue closes only at the final stage's PR.
 5. **Work.** Tests come with the change. Before leaving draft, run the full local gate (gofmt,
    `go vet`, race-enabled tests, the disposable-PostgreSQL integration suite, plus the dashboard build
    or the rule-feed check when those areas change) and paste the summary into the PR. See the
