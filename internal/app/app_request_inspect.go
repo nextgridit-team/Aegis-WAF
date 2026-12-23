@@ -266,7 +266,11 @@ func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
 		cleanup.state = &managedResponseState{runtime: managed, result: &f.managedResult, blocked: &f.managedBlocked, cancel: cancel, app: f.app, site: f.rt.site, clientIP: f.clientIP, reliable: f.reliableIdentity}
 		r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, cleanup.state))
 	}
-	r = r.WithContext(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile))
+	// The application's declarations are request-scoped (#301): they
+	// ride the request like the endpoint profile, so the shared engine
+	// never sees them.
+	waivers := effectiveRichTextWaivers(managed.Options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
+	r = r.WithContext(withRichTextWaivers(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile), waivers))
 	f.r = r
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body
