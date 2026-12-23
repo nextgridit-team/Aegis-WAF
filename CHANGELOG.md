@@ -4,6 +4,7 @@ This records shipped behavior rather than proposed features. Container builds us
 
 - **Pack rules 600090–600092 (class `modern-xss`) now also read XML element text and attribute values.** A body under `text/xml`, `application/xml`, `application/soap+xml` or a `+xml` type is parsed by the XML body processor, so its text reached neither `ARGS` nor `REQUEST_BODY`, and a sink such as `alert.call(null,1)` inside a SOAP element was not scored. The rules now add the `XML:/*` (element text, CDATA included) and `XML://@*` (attribute values) targets; the patterns are unchanged.
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get this change with the next community feed release. An XML API that carries JavaScript calling these functions through `call`, `apply` or `bind` in element text or attributes can now score; exclude rules 600090–600092 for that path if so.
+
 ## Unreleased — The detection pack catches SMTP session verbs injected after a line break (#389)
 
 - **New pack rule 600022 (class `mail-command`).** After a CR LF or LF, it scores `QUIT` or `NOOP` alone on the line, and `HELO`, `EHLO` or LMTP `LHLO` followed by a dotted host name or an address literal (`[192.0.2.1]`, `[IPv6:…]`). Verbs are upper case, as for rule 600020. A line that continues into prose ("QUIT SMOKING NOW", "HELO is the SMTP greeting") and words such as "QUITO" do not match.
