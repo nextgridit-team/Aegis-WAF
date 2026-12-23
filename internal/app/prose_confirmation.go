@@ -31,6 +31,8 @@ import (
 // The detection pack's 600020 does not count on text that quotes the headers
 // of a mail (issue #355, mail_confirmation.go), and its 600010 not on text whose
 // parentheses only look like an LDAP filter (issue #415, filter_lookalikes.go).
+// 932130, 932280 and 933180 do not count on formulas in LaTeX notation (issue
+// #434, math_notation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -41,6 +43,8 @@ import (
 // markup_confirmation.go) removes HTML-tag weight on inert markup. 930120 does
 // not count on text that mentions a file (issue #371, file_mentions.go), and
 // 932280 not on the counts of regular expressions (issue #397, regex_counts.go).
+// 942100, 942151 and 933160 do not count on calculations (issue #432,
+// calculation_confirmation.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -253,14 +257,24 @@ type waiverContext struct {
 func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
+	case w.calculationArgument(state, id, data):
+		return true
 	case id == shellExpressionRule && w.modes.unixCommands != nil:
-		check = func() bool { return onlyTagParentheses(w.modes.unixCommands, argumentValues(state, data)) }
+		check = func() bool {
+			values := argumentValues(state, data)
+			return onlyTagParentheses(w.modes.unixCommands, values) || onlyMathNotation(id, values)
+		}
+	case id == phpVariableCallRule:
+		check = func() bool { return onlyMathNotation(id, argumentValues(state, data)) }
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
 	case id == fileNameRule:
 		check = func() bool { return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) }
 	case id == braceRule:
-		check = func() bool { return onlyRegexCounts(argumentValues(state, data)) }
+		check = func() bool {
+			values := argumentValues(state, data)
+			return onlyRegexCounts(values) || onlyMathNotation(id, values)
+		}
 	case id == powershellRule:
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:

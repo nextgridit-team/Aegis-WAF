@@ -4,6 +4,14 @@ This records shipped behavior rather than proposed features. Container builds us
 
 - **No more generated twins.** `docs/management-api.md` and `internal/app/agent_management_contract.md` — two byte-identical generated copies that changed in 50 and 48 of the last 115 commits and conflicted on every API change — are gone. The Go binary embeds the area files under `docs/management-api/` directly and concatenates them at startup for the `get_management_contract` MCP tool, so the area files are the single source of truth with nothing to regenerate; `make management-api-check` and CI now prove the served contract equals the area files on disk.
 - **The hotspot area file is split.** `03-address-objects-geo-agents.md` — which held three unrelated areas and changed in 19 of those commits — is now six focused area files (address objects, geolocation and location dashboards, agent access and keys, managed signatures, agent scopes, dashboards and live traffic), with the rest renumbered to keep the contract order.
+## Unreleased — held-out efficacy responses that are neither block nor allow fail the run (#330)
+
+- **A held-out response outside the block statuses (403/413/400) and the 2xx/3xx allows now counts as unresolved and fails the efficacy run.** Before, a 5xx under host load counted every attack in the affected sets as missed and every benign case as allowed while the run still passed. Unresolved cases are named per set in the RESULT line, the markdown report and a FAIL line before a non-zero exit; block and allow counts are unchanged for runs without them. The classification lives in a shared import-safe module (tests/efficacy_heldout_status.py) with a Python self-test and a Go wrapper in the `go test ./...` bar.
+## Unreleased — The detection pack's call, apply and bind sink rules inspect XML and SOAP bodies (#390)
+
+- **Pack rules 600090–600092 (class `modern-xss`) now also read XML element text and attribute values.** A body under `text/xml`, `application/xml`, `application/soap+xml` or a `+xml` type is parsed by the XML body processor, so its text reached neither `ARGS` nor `REQUEST_BODY`, and a sink such as `alert.call(null,1)` inside a SOAP element was not scored. The rules now add the `XML:/*` (element text, CDATA included) and `XML://@*` (attribute values) targets; the patterns are unchanged.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get this change with the next community feed release. An XML API that carries JavaScript calling these functions through `call`, `apply` or `bind` in element text or attributes can now score; exclude rules 600090–600092 for that path if so.
+
 ## Unreleased — the race suite's config-backup tests no longer time out at login (#378)
 
 - **A configurable bcrypt cost for tests.** The `Config` gains `BcryptCost` (zero = the production default 12, unchanged for every deployment); the integration tests set the cheapest sound cost because a race-enabled build on a small runner measures a cost-12 hash pair at ~2.1 seconds — past the test clients' timeout while the package runs in parallel. No production timeout or hash cost changed; the unknown-username timing dummy keeps the production cost.
@@ -134,6 +142,13 @@ Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
 - **Bounds and privacy.** Published ranges answer without DNS; reverse lookups are cached for 6 hours in a bounded IP-keyed cache (the documented retention — nothing else is stored), rate-limited to four per second per replica and time-boxed at 3 seconds; a failed or timed-out lookup is never verified. No cross-application profiling, nothing exported, and the mode is the operator control that turns the signal off.
 - Session behaviour, endpoint sequences and Aegis-observed reputation follow in the filed stages.
 
+## Unreleased — Calculations such as (250-25)*1.19 or sqrt(16) are no longer refused as SQL (#432)
+
+- **Calculations and function definitions pass by default.** libinjection (942100) and the CRS rules 942151 and 933160 read brackets and mathematical functions as SQL or PHP. Their weight on an argument is no longer counted when each of its values is one calculation: numbers, variables of one letter, arithmetic signs, brackets and a fixed list of functions, for example `sqrt(3^2+4^2)`, `sin(30°) = 0.5` or `f(x) = 2*sin(x) + 1`.
+- **SQL still blocks.** Other names, texts, subqueries, comments and functions such as `sleep` count as before, and so does everything before or behind a calculation. A comparison of plain numbers such as `log(1000) = 3` is still refused, because `abs(1)=1` is a condition that is always true.
+- **Evidence.** The hits stay in the rule IDs and are listed in `prose_waived_rule_ids`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default for every policy with managed signatures, including existing ones. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation. To keep refusing calculations in one application only, use a separate policy there.
+
 ## Unreleased — Spreadsheet formulas such as =IF(C2>1000,"check","ok") are no longer refused (#382)
 
 - **Formulas pass by default.** CRS rules 942230 and 942151 read `IF(` with a comparison and function names such as `MID(` as SQL. Prose confirmation now reads a value that begins with `=` as a spreadsheet formula. The weight of the two rules is left out when the whole value is one formula of known functions, cells, numbers, short texts and operators.
@@ -175,6 +190,13 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 )
+
+## Unreleased — Formulas in LaTeX notation such as $(a+b)^2$ are no longer refused as code (#434)
+
+- **Common formulas pass by default.** CRS rules 932130, 932280 and 933180 read `$(a+b)^2$`, the index in `$m_{i,j}$` and `$f(x) = 3x - 2$` as shell expressions or PHP calls. Prose confirmation now takes such formulas out of an argument of at most 8 KiB, and leaves the weight of a rule out when the rule finds nothing else there.
+- **Code still blocks.** Commands, paths and variables in brackets or braces, a command behind a formula, PHP calls that PHP can parse, and everything beside a formula count as before. A few formulas stay refused, for example those with words in the brackets, or `$(R + 1)$`, because R is a program.
+- **Evidence.** The hits stay in the rule IDs and are listed in `prose_waived_rule_ids`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default for every policy with managed signatures, including existing ones. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — config-backup import lint debt cleared (#292)
 
@@ -276,6 +298,13 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Images that carry code still block.** The decoded content is searched for script markup and for PHP, ASP and JSP code, because PHP can run a data URL it is told to include. Fewer than one in a hundred compressed images resemble code by chance and are refused as before. SVG, other types, text around the URL and images inside HTML are inspected as before.
 - **Evidence.** The hits stay in the rule IDs, are listed in `image_waived_rule_ids` and add the `image_confirmed` signal.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that never expects images in fields can set `managed_signatures.image_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies. The body limit is unchanged: at the default of 64 KiB, images up to about 45 KB fit.
+
+## Unreleased — Tasks and steps such as "- Create an account" are no longer refused as SQL (#429)
+
+- **To-do lists, steps and notes pass by default.** CRS rule 942360 reads Create, Select, Update, Delete, Insert, Load, Rename or Drop behind a list marker, a number, a symbol or an empty line as the beginning of an SQL statement. Its weight on an argument is no longer counted when every such verb is followed by a word such as "a", "the", "your" or "new" and then by words that cannot be the rest of a statement.
+- **SQL statements still block.** That includes statements that use such a word as an alias (`delete a from members a`), statements beside a task, and every text above 4 KiB. All other rules count as before. Tasks without such a word, for example `- Update dependencies`, can still be refused.
+- **Evidence.** The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behavior; this also turns off the checks for lists and Boolean searches.
 
 ## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
 
