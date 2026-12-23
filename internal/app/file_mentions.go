@@ -185,28 +185,20 @@ func neutralMentions(value string) string {
 	if plain == 0 {
 		return value
 	}
-	begins := beginsValue
-	return mentionPart.ReplaceAllStringFunc(value, func(part string) string {
-		replaced, ok := neutralPart(part, begins)
-		begins = beginsPart
-		if !ok {
-			return part
-		}
-		return replaced
-	})
+	return mentionPart.ReplaceAllStringFunc(value, neutralPart)
 }
 
 // neutralPart replaces the file names in one part of a text, unless the part
-// can be a command. The function begins judges how a part without a sign in
-// front starts.
-func neutralPart(part string, begins func([]string) bool) (string, bool) {
+// can be a command. Only the first part of a value has no sign in front.
+func neutralPart(part string) string {
 	sign := part[:len(part)-len(strings.TrimLeft(part, partSigns))]
 	words := mentionWord.FindAllString(part[len(sign):], -1)
+	begins := beginsValue
 	if sign != "" {
 		begins = beginsPart
 	}
 	if len(words) == 0 || mentionOption.MatchString(part) || !begins(words) {
-		return part, false
+		return part
 	}
 	// A quoted name directly behind a bracket is the argument of a function.
 	before := strings.Trim(sign, "\r\n")
@@ -218,7 +210,10 @@ func neutralPart(part string, begins func([]string) bool) (string, bool) {
 		}
 		return name[1] + name[2] + sentenceWord + name[4]
 	})
-	return replaced, !strings.Contains(quotedWord.ReplaceAllString(replaced, ""), "`")
+	if strings.Contains(quotedWord.ReplaceAllString(replaced, ""), "`") {
+		return part
+	}
+	return replaced
 }
 
 // isFileName reports whether a match of mentionName has an extension.
