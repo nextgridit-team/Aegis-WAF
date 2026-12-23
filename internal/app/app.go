@@ -60,6 +60,7 @@ type sitePolicySummary struct {
 }
 type snapshot struct {
 	applicationAccess map[int64]applicationAccessSnapshot
+	siteDeclarations  map[int64][]fieldDeclaration
 	rateState         *sharedRateState
 	localGeo          *localGeoPolicy
 	managedSets       map[string]signatureSet
@@ -448,6 +449,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = loadApplicationAccess(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadApplicationDeclarations(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	return next, nil

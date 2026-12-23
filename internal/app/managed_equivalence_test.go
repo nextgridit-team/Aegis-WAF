@@ -30,11 +30,12 @@ import (
 
 // equivalenceCase is one policy shape plus the probes that pin its behavior.
 type equivalenceCase struct {
-	name       string
-	policyMode string                  // policy mode (off/observe/block)
-	traffic    string                  // site traffic profile (web when empty)
-	managed    managedSignatureOptions // signature tuning (SetID filled per run)
-	probes     []equivalenceProbe
+	name         string                  // case name
+	policyMode   string                  // policy mode (off/observe/block)
+	traffic      string                  // site traffic profile (web when empty)
+	managed      managedSignatureOptions // signature tuning (SetID filled per run)
+	declarations []fieldDeclaration      // application-level field declarations (#301)
+	probes       []equivalenceProbe
 }
 
 // equivalenceProbe is one request and the response status it must produce.
@@ -212,12 +213,9 @@ func equivalenceCases() []equivalenceCase {
 			},
 		},
 		{
-			name:       "rich-text-fields",
-			policyMode: "block",
-			managed: managedSignatureOptions{RichTextFields: []richTextField{
-				{PathPrefix: "/kb/articles", ArgumentNames: []string{"body"}},
-				{PathPrefix: "/pages/", ArgumentNames: []string{"content"}},
-			}},
+			name:         "rich-text-fields",
+			policyMode:   "block",
+			declarations: editorDeclarations("/kb/articles", "/pages/"),
 			probes: []equivalenceProbe{
 				{name: "markdown", method: "POST", path: "/kb/articles/draft", content: "application/x-www-form-urlencoded", form: equivalenceRichMD, remote: "203.0.113.4:1234", wantStatus: 202},
 				{name: "html", method: "POST", path: "/pages/44/save", content: "application/x-www-form-urlencoded", form: equivalenceRichHT, remote: "203.0.113.4:1234", wantStatus: 202},
@@ -384,6 +382,11 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 				"enabled": true, "redirect_https": false, "traffic_profile": traffic, "stream_window_bytes": 8192,
 				"protection": defaultProtection(),
 			}, 200))
+			// Rich-text waivers are application-level now (#301): the case's
+			// declarations ride the site, not the policy options.
+			if len(tc.declarations) > 0 {
+				caseAPI.call("PUT", "/api/application-declarations/"+fmt.Sprint(site), map[string]any{"declarations": tc.declarations, "revision": 0}, 200)
+			}
 			input := policyInput{Spec: policySpecInput{
 				Name: "Equivalence " + tc.name, Mode: tc.policyMode, FloodEnabled: true,
 				RequestsPerSecond: 100000, Burst: 100000, SiteRequestsPerSecond: 100000, SiteBurst: 100000,
@@ -491,9 +494,6 @@ func mergeEquivalenceOptions(base *managedSignatureOptions, overlay managedSigna
 	}
 	if overlay.GraphQLConfirmation != "" {
 		base.GraphQLConfirmation = overlay.GraphQLConfirmation
-	}
-	if overlay.RichTextFields != nil {
-		base.RichTextFields = overlay.RichTextFields
 	}
 	if overlay.Exclusions != nil {
 		base.Exclusions = overlay.Exclusions

@@ -39,7 +39,8 @@ type managedSignatureOptions struct {
 	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
-	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
+	Declarations            string               `json:"declarations,omitempty"`
+	DeclarationContentTypes []string             `json:"declaration_content_types,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
 	DetectionPack           bool                 `json:"detection_pack"`
@@ -86,8 +87,7 @@ type managedSignatureRuntime struct {
 	// image confirmations only change the blocking decision when it does;
 	// those per-request switches live in the binding's options, not this
 	// shared runtime (issue #236).
-	HasBlockingRule bool
-	// UnixCommands is the pattern of 932235, for sentence confirmation
+	HasBlockingRule bool // UnixCommands is the pattern of 932235, for sentence confirmation
 	// (issue #334). It is extracted from the set's rules, so the shared
 	// runtime carries it and the per-transaction modes gate its use on
 	// prose confirmation.
@@ -381,7 +381,11 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if e != nil {
 		return o, e
 	}
-	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
+	o.Declarations, e = normalizeDeclarationSwitch(o.Declarations)
+	if e != nil {
+		return o, e
+	}
+	o.DeclarationContentTypes, e = normalizeDeclarationContentTypes(o.DeclarationContentTypes)
 	if e != nil {
 		return o, e
 	}

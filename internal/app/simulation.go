@@ -89,6 +89,9 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-access/{id}" {
 		return true
 	}
+	if pattern == "PUT /api/application-declarations/{id}" {
+		return true
+	}
 	if strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/sites") || strings.HasPrefix(path, "/api/protection-settings") || pattern == "PUT /api/rate-state" {
 		return true
 	}
@@ -633,6 +636,11 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 		result := managedSignatureResult{}
 		managedBlocked := false
 		state := &managedResponseState{runtime: managed, options: managedOptions, result: &result, blocked: &managedBlocked, cancel: func() {}, app: app, site: route.site, clientIP: ip, reliable: true}
+		// Simulated requests are inspected with the application's own
+		// declarations (#301): the value rides the request like the live
+		// path attaches it, before the response state and endpoint profile
+		// stack on top of it.
+		request = request.WithContext(withRichTextWaivers(ctx, effectiveRichTextWaivers(managedOptions, snapshot.siteDeclarations[site], payload.Path)))
 		if managedOptions.ResponseMode != "off" && payload.Response != nil {
 			request = request.WithContext(context.WithValue(request.Context(), managedResponseKey{}, state))
 			defer state.Close()
