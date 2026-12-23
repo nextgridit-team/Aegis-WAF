@@ -193,7 +193,7 @@ func exportSignatureSets(ctx context.Context, tx pgx.Tx) ([]exportSignatureSet, 
 }
 
 func exportSites(ctx context.Context, tx pgx.Tx, certNames map[int64]string) ([]exportSite, error) {
-	rows, e := tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,p.settings,h.settings,t.settings FROM sites s LEFT JOIN protection_settings p ON p.site_id=s.id LEFT JOIN proxy_headers h ON h.site_id=s.id LEFT JOIN traffic_settings t ON t.site_id=s.id ORDER BY s.id")
+	rows, e := tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,p.settings,h.settings,t.settings,d.declarations FROM sites s LEFT JOIN protection_settings p ON p.site_id=s.id LEFT JOIN proxy_headers h ON h.site_id=s.id LEFT JOIN traffic_settings t ON t.site_id=s.id LEFT JOIN application_declarations d ON d.site_id=s.id ORDER BY s.id")
 	if e != nil {
 		return nil, e
 	}
@@ -203,7 +203,7 @@ func exportSites(ctx context.Context, tx pgx.Tx, certNames map[int64]string) ([]
 		var item exportSite
 		var id, certID *int64
 		var upstreamTLS []byte
-		if e = rows.Scan(&id, &item.Name, &item.Hostnames, &item.Upstream, &certID, &item.RedirectHTTPS, &item.PreserveHost, &item.Enabled, &item.TrafficProfile, &item.StreamWindow, &upstreamTLS, &item.BlockTitle, &item.BlockContact, &item.BlockReference, &item.Protection, &item.Headers, &item.Traffic); e != nil {
+		if e = rows.Scan(&id, &item.Name, &item.Hostnames, &item.Upstream, &certID, &item.RedirectHTTPS, &item.PreserveHost, &item.Enabled, &item.TrafficProfile, &item.StreamWindow, &upstreamTLS, &item.BlockTitle, &item.BlockContact, &item.BlockReference, &item.Protection, &item.Headers, &item.Traffic, &item.Declarations); e != nil {
 			return nil, e
 		}
 		if len(upstreamTLS) > 0 {
