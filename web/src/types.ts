@@ -92,6 +92,7 @@ export type Access = {
   peer: string;
   policy_name?: string;
   policy_revision?: number;
+  signals?: string[];
   protection_exemptions?: string[];
   rule_results: { rule_id: number; action: string; result: string }[];
 };
