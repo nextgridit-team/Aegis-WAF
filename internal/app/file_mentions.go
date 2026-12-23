@@ -185,10 +185,10 @@ func neutralMentions(value string) string {
 	if plain == 0 {
 		return value
 	}
-	first := true
+	begins := beginsValue
 	return mentionPart.ReplaceAllStringFunc(value, func(part string) string {
-		replaced, ok := neutralPart(part, first)
-		first = false
+		replaced, ok := neutralPart(part, begins)
+		begins = beginsPart
 		if !ok {
 			return part
 		}
@@ -197,11 +197,15 @@ func neutralMentions(value string) string {
 }
 
 // neutralPart replaces the file names in one part of a text, unless the part
-// can be a command.
-func neutralPart(part string, first bool) (string, bool) {
+// can be a command. The function begins judges how a part without a sign in
+// front starts.
+func neutralPart(part string, begins func([]string) bool) (string, bool) {
 	sign := part[:len(part)-len(strings.TrimLeft(part, partSigns))]
 	words := mentionWord.FindAllString(part[len(sign):], -1)
-	if len(words) == 0 || mentionOption.MatchString(part) || !beginsText(words, first && sign == "") {
+	if sign != "" {
+		begins = beginsPart
+	}
+	if len(words) == 0 || mentionOption.MatchString(part) || !begins(words) {
 		return part, false
 	}
 	// A quoted name directly behind a bracket is the argument of a function.
@@ -223,34 +227,48 @@ func isFileName(name []string) bool { return name != nil && strings.Contains(nam
 // quotable reports whether a quoted file name behind a word is part of a text.
 // Programming languages and SQL read a file with a quoted name.
 func quotable(before string) bool {
-	word := strings.ToLower(strings.Trim(before, `"'“”„*).,:!?`))
+	word := bareWord(before)
 	return before == "" || mentionMark.MatchString(before) || mentionPlain.MatchString(before) && !fileReaders[word] && word != "from"
 }
 
-// beginsText reports whether a part begins as a text and not as a command. The
-// first part of a value can begin with most words that do not read a file; a
-// shell could run what stands behind a separator, so the others need a word
-// that no program has as its name.
-func beginsText(words []string, first bool) bool {
+// beginsPart reports whether the words behind a separator begin a text. A shell
+// could run them, so they need a word that no program has as its name. At
+// the mark of a list a shell would look for a program with the name of the mark.
+func beginsPart(words []string) bool {
+	if mentionMark.MatchString(words[0]) {
+		return beginsValue(words)
+	}
+	if isFileName(mentionName.FindStringSubmatch(words[0])) {
+		return namesOneFile(words)
+	}
+	return mentionPlain.MatchString(words[0]) && sentenceStarts[bareWord(words[0])]
+}
+
+// beginsValue reports whether the first words of a value begin a text and not a
+// command. Most words that do not read a file are accepted.
+func beginsValue(words []string) bool {
 	if mentionMark.MatchString(words[0]) {
 		if words = words[1:]; len(words) == 0 {
 			return true
 		}
-		// A shell would look for a program with the name of the mark.
-		first = true
 	}
 	if isFileName(mentionName.FindStringSubmatch(words[0])) {
-		// It could be a program, such as python3.11, that reads another file.
-		return !slices.ContainsFunc(words[1:], func(word string) bool { return strings.Contains(strings.TrimRight(word, "\"'”“`).,:!?"), ".") })
+		return namesOneFile(words)
 	}
-	if !mentionPlain.MatchString(words[0]) {
+	word := bareWord(words[0])
+	if !mentionPlain.MatchString(words[0]) || fileReaders[strings.ReplaceAll(word, "'", "")] {
 		return false
-	}
-	word := strings.ToLower(strings.Trim(words[0], `"'“”„*).,:!?`))
-	if !first || sentenceStarts[word] {
-		return sentenceStarts[word]
 	}
 	// A word in lower case directly before a file has the form of a command.
 	command := len(words) > 1 && strings.ToLower(words[0]) == words[0] && isFileName(mentionName.FindStringSubmatch(words[1]))
-	return !command && !fileReaders[strings.ReplaceAll(word, "'", "")]
+	return !command || sentenceStarts[word]
 }
+
+// namesOneFile reports whether no word behind the first can name a file. The
+// first could be a program, such as python3.11, that reads another file.
+func namesOneFile(words []string) bool {
+	return !slices.ContainsFunc(words[1:], func(word string) bool { return strings.Contains(strings.TrimRight(word, "\"'”“`).,:!?"), ".") })
+}
+
+// bareWord returns a word in lower case without the signs around it.
+func bareWord(word string) string { return strings.ToLower(strings.Trim(word, `"'“”„*).,:!?`)) }
