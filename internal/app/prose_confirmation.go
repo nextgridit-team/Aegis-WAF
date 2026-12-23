@@ -29,7 +29,8 @@ import (
 // mentions PowerShell (issue #325, command_confirmation.go), and the command
 // rules on ordinary sentences (sentence_confirmation.go).
 // The detection pack's 600020 does not count on text that quotes the headers
-// of a mail (issue #355, mail_confirmation.go).
+// of a mail (issue #355, mail_confirmation.go), and its 600010 not on text whose
+// parentheses only look like an LDAP filter (issue #415, filter_lookalikes.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -256,6 +257,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
+	case id == filterRule:
+		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
