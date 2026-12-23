@@ -29,7 +29,8 @@ import (
 // mentions PowerShell (issue #325, command_confirmation.go), and the command
 // rules on ordinary sentences (sentence_confirmation.go).
 // The detection pack's 600020 does not count on text that quotes the headers
-// of a mail (issue #355, mail_confirmation.go).
+// of a mail (issue #355, mail_confirmation.go), and its 600010 not on text whose
+// parentheses only look like an LDAP filter (issue #415, filter_lookalikes.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -159,8 +160,11 @@ type waiverModes struct {
 	// body is the request body as inspected, for the operator check (#276).
 	body []byte
 	// files is the rule set in use, for the list of 930120 (#371).
-	files    signatureFS
-	richText map[string]bool
+	files signatureFS
+	// richText carries the application's declared rich-text fields for this
+	// request, per placement (#301); empty when the policy does not honour
+	// declarations.
+	richText richTextWaivers
 	markup   bool
 	uploads  bool
 	images   bool
@@ -265,6 +269,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
+	case id == filterRule:
+		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
@@ -297,7 +303,7 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.prose && w.proseClaims(state, id, data):
 		w.removed += weight
 		w.prose.add(id)
-	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
+	case !w.modes.richText.empty() && richTextWaivedRules[id] && richTextArgument(state, w.modes.richText, data):
 		w.removed += weight
 		w.richText.add(id)
 	default:
