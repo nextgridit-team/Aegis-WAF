@@ -261,6 +261,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	case data.Variable().Name() == "REQUEST_XML":
 		// XML values share one key and are judged one by one.
 		return check()
+	case (id == conditionalRule || id == sqlFunctionRule) && w.formulaArgument(state, data):
+		return true
 	}
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
 	if !proseConfirmable(id) {
