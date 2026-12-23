@@ -26,9 +26,10 @@ import (
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
 // protocol, ...) always count, except 921130 on text that mentions an HTTP
 // version (issue #314, version_confirmation.go) and 932120 on text that
-// mentions PowerShell (issue #325, command_confirmation.go). The detection
-// pack's 600020 does not count on text that quotes the headers of a mail
-// (issue #355, mail_confirmation.go).
+// mentions PowerShell (issue #325, command_confirmation.go), and the command
+// rules on ordinary sentences (sentence_confirmation.go).
+// The detection pack's 600020 does not count on text that quotes the headers
+// of a mail (issue #355, mail_confirmation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -163,6 +164,9 @@ type waiverModes struct {
 	odata int
 	// domains: 920440 on paths that end in a domain name or e-mail address.
 	domains bool
+	// windowsCommands holds the patterns of the rules for Windows commands by
+	// rule id (#364); nil without prose confirmation.
+	windowsCommands map[int]*regexp.Regexp
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
