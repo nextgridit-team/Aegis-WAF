@@ -2,11 +2,13 @@
 """Self-test for scripts/changelog.py (no network, no repository writes).
 
 Exercises the command functions against throwaway trees in a temporary
-directory: fragment validation, preview, assembly (including the empty-set
-and missing-pointer failures), malformed fragments, and render ordering.
+directory: fragment validation, preview, assembly (including the empty-set,
+missing-pointer and titled-section failures), malformed fragments, render
+ordering, and the repository file's migration invariant.
 """
 import importlib.util
 import io
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -147,6 +149,36 @@ class ChangelogToolTest(unittest.TestCase):
             code = changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22")
         self.assertEqual(code, 1)
         self.assertIn("no `## Unreleased`", err.getvalue())
+
+    def test_assemble_rejects_titled_unreleased_sections(self) -> None:
+        """A titled section is never an assembly target: a file that carries
+        only titled `## Unreleased — …` sections has no pointer, so assembly
+        fails before anything is written and no fragment is consumed."""
+        (self.root / "CHANGELOG.md").write_text(
+            "# Change history\n\n"
+            "## Unreleased — Old migration leftover (#5)\n\n- Kept.\n",
+            encoding="utf-8")
+        path = self.fragment("5-one.md")
+        before = path.read_text(encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22")
+        self.assertEqual(code, 1)
+        self.assertIn("no `## Unreleased`", err.getvalue())
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+        self.assertIn("- Kept.", self.root.joinpath("CHANGELOG.md").read_text(encoding="utf-8"))
+
+    def test_repository_changelog_is_fully_migrated(self) -> None:
+        """The repository's own CHANGELOG.md carries no titled Unreleased
+        sections once the fragment convention is active: every unreleased
+        entry lives in changelog.d/ and only the pointer remains."""
+        repo = Path(__file__).resolve().parent.parent
+        if not (repo / "changelog.d").is_dir():
+            self.skipTest("fragment convention not active in this tree")
+        text = (repo / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"^## Unreleased — .*$", text, re.MULTILINE), [])
+        self.assertEqual(re.findall(r"^## Unreleased$", text, re.MULTILINE),
+                         ["## Unreleased"])
 
     def test_assemble_rejects_bad_version_and_date(self) -> None:
         self.fragment("5-one.md")

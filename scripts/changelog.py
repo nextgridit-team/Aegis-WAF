@@ -190,12 +190,18 @@ def cmd_preview(root: Path) -> int:
 
 
 def replace_unreleased(changelog_text: str, replacement: str, root: Path) -> Result:
-    """Replace the `## Unreleased` section of CHANGELOG.md with `replacement`."""
+    """Replace the exact `## Unreleased` pointer section of CHANGELOG.md.
+
+    Only the untitled pointer heading matches — a titled
+    `## Unreleased — <title> (#N)` section is never an assembly target, so a
+    half-migrated file fails the assembly instead of being consumed here.
+    """
     lines = changelog_text.splitlines(keepends=True)
-    start = next((i for i, line in enumerate(lines) if re.match(r"^## Unreleased\b", line)), None)
+    start = next((i for i, line in enumerate(lines)
+                  if line.rstrip("\r\n") == "## Unreleased"), None)
     if start is None:
         return Result(False, None,
-                       f"{root / 'CHANGELOG.md'} has no `## Unreleased` section to assemble into")
+                       f"{root / 'CHANGELOG.md'} has no `## Unreleased` pointer section to assemble into")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     return Result(True, "".join(lines[:start]) + replacement + "".join(lines[end:]), None)
 
@@ -212,11 +218,18 @@ def resolve_release(version: str, date: str | None) -> Result:
     return Result(True, (version, resolved), None)
 
 
-def write_assembly(changelog: Path, replacement: str,
-                   fragments: list[Fragment]) -> Result:
-    """Write the updated CHANGELOG.md and consume the fragment files."""
+def write_assembly(changelog: Path, replacement: str) -> Result:
+    """Write the assembled CHANGELOG.md (fragments are consumed separately)."""
     try:
         changelog.write_text(replacement, encoding="utf-8")
+    except OSError as exc:
+        return Result(False, None, str(exc))
+    return Result(True, None, None)
+
+
+def consume_fragments(fragments: list[Fragment]) -> Result:
+    """Unlink the fragment files an assembly has folded into CHANGELOG.md."""
+    try:
         for fragment in fragments:
             fragment.path.unlink()
     except OSError as exc:
@@ -250,16 +263,37 @@ def cmd_assemble(root: Path, version: str, date: str | None) -> int:
     if not updated.status:
         print(f"error: {updated.error}", file=sys.stderr)
         return 1
-    written = write_assembly(changelog, updated.output, fragments)  # type: ignore[arg-type]
+    # JPL-5 pre-write validation: the dated section is present and the pointer
+    # it replaced is gone, checked on the assembled string BEFORE anything is
+    # written, so a failed assembly never consumes a fragment or mutates the
+    # changelog. Titled `## Unreleased — …` sections are not matched here (or
+    # by replace_unreleased); a half-migrated file fails early instead.
+    replacement = updated.output
+    assert isinstance(replacement, str)  # narrow the Result payload for the checks below
+    header = f"## {tag} — {day}"
+    if header not in replacement or re.search(r"^## Unreleased$", replacement, re.MULTILINE):
+        print(f"error: assembled text failed its pre-write check for {changelog}",
+              file=sys.stderr)
+        return 1
+    written = write_assembly(changelog, replacement)
     if not written.status:
         print(f"error: {written.error}", file=sys.stderr)
         return 1
-    # JPL-5 post-write self-check: the dated section is on disk and the
-    # Unreleased pointer it replaced is gone.
-    text = changelog.read_text(encoding="utf-8")
-    assert (f"## {tag} — {day}" in text
-            and not re.search(r"^## Unreleased\b", text, re.MULTILINE)), \
-        f"post-write check failed for {changelog}"
+    # Post-write check on disk, before the fragments are consumed: the dated
+    # section is there and no Unreleased pointer remains.
+    try:
+        on_disk = changelog.read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"error: cannot re-read {changelog}: {exc}", file=sys.stderr)
+        return 1
+    if header not in on_disk or re.search(r"^## Unreleased$", on_disk, re.MULTILINE):
+        print(f"error: post-write check failed for {changelog}; fragments kept",
+              file=sys.stderr)
+        return 1
+    consumed = consume_fragments(fragments)
+    if not consumed.status:
+        print(f"error: {consumed.error}", file=sys.stderr)
+        return 1
     print(f"changelog: assembled {len(fragments)} fragment(s) into {version}")
     return 0
 
