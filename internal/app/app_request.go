@@ -138,6 +138,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		defer cleanup()
 	}
 	a.prom.observeInspection("request", time.Since(f.start))
+	f.evaluateClientRisk()
 	defer f.recordAccessEvent()
 	if f.rejectEnforced() {
 		return
@@ -199,6 +200,10 @@ type requestFlow struct {
 	botBlocked  bool
 	botRequired bool
 	botReq      botRequest
+
+	// riskEnforced carries the risk ladder's block verdict (the tier's
+	// remaining duration) to the response stage that answers it.
+	riskEnforced riskEnforcement
 
 	signals           []string
 	protectionBlocked bool
