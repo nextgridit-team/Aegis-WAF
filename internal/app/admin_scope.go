@@ -45,7 +45,10 @@ var adminPathSiteRoutes = map[string]bool{
 	"PUT /api/sites/{id}": true, "DELETE /api/sites/{id}": true,
 	"PUT /api/protection-settings/{id}": true, "PUT /api/traffic-settings/{id}": true,
 	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
-	"POST /api/application-access/{id}/revoke": true,
+	"POST /api/application-access/{id}/revoke":   true,
+	"GET /api/sites/{id}/api-contract":           true,
+	"POST /api/sites/{id}/api-contract":          true,
+	"GET /api/sites/{id}/api-contract/endpoints": true,
 }
 
 // adminObjectSiteRoutes resolve their path id to the applications an object
