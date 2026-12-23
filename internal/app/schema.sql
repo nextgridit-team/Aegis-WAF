@@ -366,6 +366,7 @@ ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_queue_full bigint N
 ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_database_logs bigint NOT NULL DEFAULT 0;
 ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_crash_recovery bigint NOT NULL DEFAULT 0;
 INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;
+
 -- Version 39: administrator SSO via OIDC (#100, stage 1). One provider
 -- configuration row for the management plane, sealed the same way as DNS
 -- credentials. Per-flow state mirrors the application sign-in flows: one
@@ -403,3 +404,29 @@ CREATE TABLE IF NOT EXISTS admin_sso_identities(
 );
 ALTER TABLE administrators ALTER COLUMN password_hash DROP NOT NULL;
 INSERT INTO schema_version VALUES (39) ON CONFLICT DO NOTHING;
+-- Version 40: API contract import and endpoint inventory (#237 stage 1).
+-- One imported OpenAPI document per application, versioned by import and
+-- audited; the endpoint inventory derived from the current document is
+-- replaced wholesale on each import. Parameters carry name, location and
+-- the document's required flag; content types list the request body's
+-- media types. Observed-traffic columns and undeclared discovery join in
+-- stage 2. Numbered 40 because the SSO work carries Version 39 on main.
+CREATE TABLE IF NOT EXISTS api_contracts(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  document jsonb NOT NULL,
+  endpoints integer NOT NULL,
+  actor text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS api_contracts_site ON api_contracts(site_id);
+CREATE TABLE IF NOT EXISTS api_endpoints(
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  contract_id bigint NOT NULL REFERENCES api_contracts ON DELETE CASCADE,
+  method text NOT NULL,
+  path text NOT NULL,
+  parameters jsonb NOT NULL,
+  content_types text[] NOT NULL DEFAULT '{}',
+  PRIMARY KEY(site_id, method, path)
+);
+INSERT INTO schema_version VALUES (40) ON CONFLICT DO NOTHING;
