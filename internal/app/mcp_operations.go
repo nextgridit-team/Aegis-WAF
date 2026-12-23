@@ -27,8 +27,11 @@ type agentOperation struct {
 
 func agentScopeFor(pattern string) string {
 	method, path, _ := strings.Cut(pattern, " ")
-	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" {
+	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" {
 		return "evidence"
+	}
+	if pattern == "POST /api/client-risk/{id}/forgive" {
+		return "enforce"
 	}
 	if path == "/api/agent-access" || path == "/api/agent-keys" || strings.HasPrefix(path, "/api/agent-keys/") {
 		return "agent_admin"
@@ -80,6 +83,8 @@ func agentOperations() []agentOperation {
 		"GET /api/access-logs",
 		"GET /api/access-logs/export",
 		"GET /api/access-logs/{id}",
+		"GET /api/client-risk",
+		"GET /api/client-risk/{id}",
 		"GET /api/endpoint-costs",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
@@ -127,6 +132,7 @@ func agentOperations() []agentOperation {
 		"POST /api/ai/provider/test",
 		"POST /api/certificates",
 		"POST /api/certificates/{id}/renew",
+		"POST /api/client-risk/{id}/forgive",
 		"POST /api/dns/credentials",
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",
