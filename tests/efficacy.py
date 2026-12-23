@@ -189,6 +189,54 @@ HELDOUT_ENCODERS = {
 }
 
 
+def gotestwaf_upstream_requests(upstream_lines):
+    """Return the GoTestWAF requests the echo upstream logged, in order: method,
+    request target, content type and body head. These passed the WAF, so they
+    are the wire form of every attack miss and true-negative test."""
+    return [{"method": line.get("method"), "path": line.get("path"),
+             "content_type": line.get("content_type"), "body_head": line.get("body_head")}
+            for line in upstream_lines if line.get("gotestwaf_test")]
+
+
+def miss_payload_forms(miss):
+    """Return the texts a miss's payload can appear as on the wire: as sent, and
+    Base64-encoded for GoTestWAF's Base64 encoders (with and without padding)."""
+    payload = miss["payload"] or ""
+    if not miss["encoder"].startswith("Base64"):
+        return [payload] if payload else []
+    encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii")
+    return [encoded, encoded.rstrip("=")] if payload else []
+
+
+def upstream_request_text(request):
+    """Return a logged request's target and body head, each as sent,
+    percent-decoded and with + as space, so a payload matches however it was
+    encoded (multipart part values can arrive percent-encoded too)."""
+    texts = []
+    for raw in (request["path"] or "", request["body_head"] or ""):
+        texts += [raw, urllib.parse.unquote(raw), urllib.parse.unquote_plus(raw)]
+    return "\n".join(texts)
+
+
+def attach_upstream_requests(misses, requests):
+    """Best effort: give each attack miss the first upstream request whose target
+    or body head contains its payload in the miss's encoding. GoTestWAF's
+    X-GoTestWAF-Test value is an opaque hash, so matching is by content; misses
+    whose encoder hides the payload differently, whose payload starts past the
+    logged body head, or that travel in a header the echo does not log stay
+    unmatched. Returns the matched count."""
+    texts = [upstream_request_text(request) for request in requests]
+    matched = 0
+    for miss in misses:
+        forms = miss_payload_forms(miss)
+        for request, text in zip(requests, texts):
+            if any(form in text for form in forms):
+                miss["upstream"] = {"method": request["method"], "path": request["path"]}
+                matched += 1
+                break
+    return matched
+
+
 def heldout_expand(value):
     """Expand {{enc1,enc2:TEXT}} templates (encoders applied left to right) so
     held-out cases keep their plaintext payload readable in the case file."""
@@ -599,6 +647,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                           "payload": m["payload"], "matched_rule_ids": [],
                           "note": "no signature matched — this attack passed the WAF to the upstream"}
                          for i, m in enumerate(gtw.get("true_positive_tests_payloads", {}).get("bypassed", []))]
+        upstream_requests = gotestwaf_upstream_requests(upstream_lines)
+        misses_matched = attach_upstream_requests(attack_misses, upstream_requests)
         image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
         gtw_image_info = json.loads(run("docker", "image", "inspect", GOTESTWAF_IMAGE).stdout)[0]
         report = {
@@ -629,6 +679,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                             "blocked_probe_replays attribute each unique blocked payload "
                             "to rule ids by replaying it in GoTestWAF's placeholder shapes"},
                 "misses": attack_misses,
+                "misses_with_upstream_request": misses_matched,
+                "upstream_requests": upstream_requests,
                 "cross_check": {
                     "aegis_waf_block_events": sum(e.get("event") == "waf_block" for e in app_events),
                     "aegis_waf_observe_events": sum(e.get("event") == "waf_observe" for e in app_events),

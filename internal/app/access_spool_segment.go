@@ -1,8 +1,10 @@
 package app
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -197,4 +199,75 @@ func (s *accessSpool) readAt(seg *spoolSegment, p []byte, off int64) (int, error
 		}
 	}
 	return read, nil
+}
+
+// countSpoolEvents restores the pending counter after a restart: it sums the
+// event counts of every readable record, stopping where the drain's repair
+// would stop, so the consume and repair subtractions during replay land on a
+// counter that holds those events.
+func countSpoolEvents(segments []*spoolSegment) int64 {
+	var total int64
+	for _, seg := range segments {
+		count, ok := countSegmentEvents(seg)
+		total += count
+		if !ok {
+			break
+		}
+	}
+	return total
+}
+
+// countSegmentEvents walks one segment's records and returns their event
+// count. ok is false when the walk stopped at a torn or corrupt record; the
+// returned count then includes that record's declared events, which the
+// drain's repair subtracts when it truncates the tail.
+func countSegmentEvents(seg *spoolSegment) (int64, bool) {
+	f, e := os.Open(seg.path)
+	if e != nil {
+		return 0, false
+	}
+	defer func() { _ = f.Close() }()
+	var total int64
+	for off := int64(0); off < seg.size; {
+		count, length, ok, e := spoolRecordAt(f, off, seg.size)
+		if e != nil {
+			return total, false
+		}
+		if !ok {
+			return total + count, false
+		}
+		total += count
+		off += length
+	}
+	return total, true
+}
+
+// spoolRecordAt reads the record at off in an open segment and reports its
+// declared event count and total length. ok is false for a truncated or
+// corrupt record — the ones the drain's repair drops — and the count then
+// holds the declared events of that record, which the repair subtracts.
+func spoolRecordAt(f *os.File, off, segSize int64) (count, length int64, ok bool, err error) {
+	header := make([]byte, accessSpoolHeaderBytes)
+	n, e := f.ReadAt(header, off)
+	if e != nil && !errors.Is(e, io.EOF) {
+		return 0, 0, false, e
+	}
+	if n < accessSpoolHeaderBytes {
+		return 0, 0, false, nil // torn header: the drain reports no events for it
+	}
+	want := int64(binary.LittleEndian.Uint32(header[0:4]))
+	crc := binary.LittleEndian.Uint32(header[4:8])
+	count = int64(binary.LittleEndian.Uint32(header[8:12]))
+	if want < 2 || want > segSize-off-accessSpoolHeaderBytes {
+		// A torn write: its declared count is the loss the repair reports.
+		return count, 0, false, nil
+	}
+	payload := make([]byte, want)
+	if _, e := f.ReadAt(payload, off+accessSpoolHeaderBytes); e != nil {
+		return 0, 0, false, e
+	}
+	if crc32.ChecksumIEEE(payload) != crc {
+		return count, 0, false, nil // corrupt payload: the drain repairs it the same way
+	}
+	return count, accessSpoolHeaderBytes + want, true, nil
 }

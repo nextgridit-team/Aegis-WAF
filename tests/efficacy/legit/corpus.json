@@ -5027,6 +5027,702 @@
       "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "order=48213&item=TS-HB-LX-OW&reason=too+small&comment=Runs+small%3B+please+exchange+for+XXL.+If+not+available%2C+refund+to+my+card.+Tags+still+on%2C+never+worn.&label=print",
       "note": "Return of an article with a wish for an exchange."
+    },
+    {
+      "id": "acc-001",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/login",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "username=kim.example&password=Blue%3BKettle%2642%28moon%29&remember=1&csrf_token=b7f0c2d94e1a4c0f",
+      "note": "Sign-in with a password that holds signs."
+    },
+    {
+      "id": "acc-002",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/register",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Dana+Moss&email=dana.moss%40example.org&password=x7%24Rq%21vN%7C2pL%3Ce9&password_confirm=x7%24Rq%21vN%7C2pL%3Ce9&terms=on",
+      "note": "Registration with a generated password."
+    },
+    {
+      "id": "acc-003",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/api/auth/login",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"email": "sam@example.com", "password": "it's raining -- cats and dogs", "device": "Sam's laptop"},
+      "note": "Sign-in with a passphrase in quotes and spaces."
+    },
+    {
+      "id": "acc-004",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/api/account/password",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"current": "Winter=2025#", "new": "%Harbour'lights%/77", "sign_out_others": true},
+      "note": "Change of a password."
+    },
+    {
+      "id": "acc-005",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/account/security/question",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "question=What+was+the+name+of+your+first+pet%3F&answer=Mr.+O%27Whiskers+%28the+cat%29",
+      "note": "Security question with an answer."
+    },
+    {
+      "id": "acc-006",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/api/auth/passkey/finish",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"id": "Zk9xT0lDZ1hq", "type": "public-key", "response": {"clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0Iiwib3JpZ2luIjoiaHR0cHM6Ly93d3cuZXhhbXBsZS5jb20ifQ", "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAQ", "signature": "MEUCIQDx3k0b"}},
+      "note": "Sign-in with a passkey."
+    },
+    {
+      "id": "acc-007",
+      "category": "Sign-in and account",
+      "method": "GET",
+      "path": "/reset-password?token=q1Zy8-Ww_4sB~7k.Rt2&email=kim%2Bshop%40example.com&next=%2Faccount%3Ftab%3Dorders%26open%3D1",
+      "note": "Link from a mail to set a new password."
+    },
+    {
+      "id": "acc-008",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/account/profile",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "display_name=Kim+%7C+Example+Photo&bio=Photographer+%26+coffee+drinker.+Love%3A+mountains%2C+film+%2835mm%29+and+dogs+%3C3&website=https%3A%2F%2Fwww.example.net%2F~kim%2F&signature=--+%0AKim+Example%0APhone%3A+%2B1+%28555%29+010-0199",
+      "note": "Profile with a signature and links."
+    },
+    {
+      "id": "acc-009",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/api/account/notifications",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"channels": {"email": ["orders", "security"], "push": [], "sms": null}, "quiet_hours": {"from": "22:00", "to": "07:00", "tz": "Europe/Berlin"}},
+      "note": "Settings for messages of an account."
+    },
+    {
+      "id": "acc-010",
+      "category": "Sign-in and account",
+      "method": "POST",
+      "path": "/account/delete",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "reason=other&comment=I+have+two+accounts+and+want+to+keep+only+the+one+with+my+work+address.+Please+delete+all+data%2C+and+drop+me+a+line+when+it%27s+done.&confirm=DELETE",
+      "note": "Request to delete an account."
+    },
+    {
+      "id": "flt-001",
+      "category": "Lists, filters and sorting",
+      "method": "GET",
+      "path": "/shop/shoes?size%5B%5D=42&size%5B%5D=43&price%5Bfrom%5D=50&price%5Bto%5D=120&color=black%7Cwhite&sort=-price",
+      "note": "Shop filters with lists and a price range."
+    },
+    {
+      "id": "flt-002",
+      "category": "Lists, filters and sorting",
+      "method": "GET",
+      "path": "/api/orders?filter%5Btotal%5D%5Bgte%5D=100&filter%5Bstatus%5D%5Bin%5D=open%2Cpaid&sort=created_at%20desc&page%5Bsize%5D=50",
+      "note": "Filter with operators in the parameter names."
+    },
+    {
+      "id": "flt-003",
+      "category": "Lists, filters and sorting",
+      "method": "GET",
+      "path": "/admin/customers/data?draw=3&columns%5B0%5D%5Bdata%5D=name&columns%5B0%5D%5Bsearch%5D%5Bvalue%5D=&order%5B0%5D%5Bcolumn%5D=0&order%5B0%5D%5Bdir%5D=asc&start=0&length=25&search%5Bvalue%5D=O%27Reed",
+      "note": "Table widget that asks for a page of rows."
+    },
+    {
+      "id": "flt-004",
+      "category": "Lists, filters and sorting",
+      "method": "GET",
+      "path": "/real-estate/search?rooms=%3E%3D3&rent=800-1200&features=balcony%20AND%20lift&order=newest%20first",
+      "note": "Search for flats with ranges."
+    },
+    {
+      "id": "flt-005",
+      "category": "Lists, filters and sorting",
+      "method": "POST",
+      "path": "/api/reports/query",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"where": {"and": [{"field": "country", "op": "in", "value": ["DE", "AT", "CH"]}, {"or": [{"field": "total", "op": ">", "value": 500}, {"field": "vip", "op": "=", "value": true}]}]}, "group_by": ["month"], "order_by": [{"field": "month", "dir": "desc"}], "limit": 12},
+      "note": "Report with grouped conditions."
+    },
+    {
+      "id": "flt-006",
+      "category": "Lists, filters and sorting",
+      "method": "POST",
+      "path": "/api/views",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Overdue > 30 days", "columns": ["customer", "due", "open"], "filter": "due < today - 30d and open > 0", "sort": "open:desc"},
+      "note": "Saved view of a list with a formula column."
+    },
+    {
+      "id": "flt-007",
+      "category": "Lists, filters and sorting",
+      "method": "GET",
+      "path": "/library/catalog?q=title%3A%28garden%2A%20OR%20plants%29%20author%3A%22Moss%2C%20Dana%22%20year%3A%5B2010%20TO%202020%5D&sort=score%20desc%2C%20year%20asc",
+      "note": "Library search with fields and wildcards."
+    },
+    {
+      "id": "flt-008",
+      "category": "Lists, filters and sorting",
+      "method": "GET",
+      "path": "/flights?legs=HAM-LIS%3A2026-04-02%2CLIS-HAM%3A2026-04-12&pax=2ADT%2B1CHD&cabin=economy&max_stops=1",
+      "note": "Flight search with several legs."
+    },
+    {
+      "id": "flt-009",
+      "category": "Lists, filters and sorting",
+      "method": "GET",
+      "path": "/api/v2/products?fields=id%2Cname%2Cprice&include=images%2Cvariants%28stock%2Csku%29&ids=118%3B119%3B124&updated_since=2026-01-31T00%3A00%3A00%2B01%3A00",
+      "note": "Choice of fields and related data."
+    },
+    {
+      "id": "flt-010",
+      "category": "Lists, filters and sorting",
+      "method": "POST",
+      "path": "/admin/stock/filter",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "article=TS-%2A-L&warehouse=1%2C2&min=%3C10&group=supplier&having=open+orders&show=all",
+      "note": "Stock list with an article pattern."
+    },
+    {
+      "id": "blk-001",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/docs/77/changes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"rev": 41, "ops": [{"retain": 118}, {"insert": "Agenda", "attributes": {"bold": true, "header": 2}}, {"insert": "\n"}, {"delete": 6}]},
+      "note": "Change in a rich-text editor as a list of operations."
+    },
+    {
+      "id": "blk-002",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/pages/12/blocks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"blocks": [{"id": "a1", "type": "header", "data": {"text": "Opening hours", "level": 2}}, {"id": "a2", "type": "list", "data": {"style": "unordered", "items": ["Mon - Fri: 9 am - 6 pm", "Sat: 10 am - 2 pm <b>(new!)</b>"]}}, {"id": "a3", "type": "delimiter", "data": {}}], "version": "2.30.0"},
+      "note": "Page of a block editor."
+    },
+    {
+      "id": "blk-003",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/articles/5/content",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Read the "}, {"type": "text", "marks": [{"type": "link", "attrs": {"href": "https://www.example.com/guide?a=1&b=2#start", "target": "_blank"}}], "text": "full guide"}, {"type": "text", "text": " before you begin."}]}]},
+      "note": "Article as a tree of nodes with marks."
+    },
+    {
+      "id": "blk-004",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/builder/pages/3",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sections": [{"type": "hero", "props": {"title": "Fresh bread, every day", "cta": {"label": "Order now", "href": "/order"}, "style": {"background": "linear-gradient(90deg, #fff 0%, #f4e4c8 100%)", "padding": "calc(2rem + 1vw)"}}}, {"type": "columns", "props": {"ratio": "1/3+2/3"}}]},
+      "note": "Page builder with sections and styles."
+    },
+    {
+      "id": "blk-005",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/admin/pages/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Our+team&content=%3Ch2%3EOur+team%3C%2Fh2%3E%0A%5Bgallery+ids%3D%22118%2C119%2C124%22+columns%3D%223%22+link%3D%22file%22%5D%0A%0A%5Bbutton+url%3D%22%2Fcontact%22+color%3D%22blue%22%5DWrite+to+us%5B%2Fbutton%5D&status=draft",
+      "note": "Page with short codes of a CMS."
+    },
+    {
+      "id": "blk-006",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/newsletters/9/design",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Hi *|FNAME|*, your April news", "rows": [{"cells": [1, 1], "columns": [{"contents": [{"type": "text", "values": {"text": "<p style=\"font-size: 14px; line-height: 140%;\">Dear *|FNAME|*,</p>"}}]}]}]},
+      "note": "Design of a newsletter with merge fields."
+    },
+    {
+      "id": "blk-007",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/boards/4/shapes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"shapes": [{"id": "s1", "type": "note", "x": 120.5, "y": -40, "text": "Idea: free shipping > 50 €?"}, {"id": "s2", "type": "arrow", "from": "s1", "to": "s3", "label": "if yes"}, {"id": "s3", "type": "path", "d": "M10 80 C 40 10, 65 10, 95 80 S 150 150, 180 80"}]},
+      "note": "Shapes on a whiteboard."
+    },
+    {
+      "id": "blk-008",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/forms/21/definition",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"fields": [{"name": "phone", "label": "Phone (optional)", "type": "tel", "pattern": "[0-9 +()/-]*"}, {"name": "company", "label": "Company", "visibleIf": "{type} = 'business'"}, {"name": "vat", "label": "VAT ID", "requiredIf": "{type} = 'business' and {country} <> 'CH'"}]},
+      "note": "Form builder with rules for fields."
+    },
+    {
+      "id": "blk-009",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/slides/8",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Q1 results", "bullets": ["Revenue +12% (vs. Q1 2025)", "Costs flat", "Outlook: \"cautiously positive\""], "notes": "Pause here. Then: why did costs stay flat? -> new contract", "transition": "fade", "duration": 0.4},
+      "note": "Slide with speaker notes."
+    },
+    {
+      "id": "blk-010",
+      "category": "Block editors and page builders",
+      "method": "POST",
+      "path": "/api/docs/77/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"anchor": {"from": 1180, "to": 1204, "quote": "delivery within 3 days"}, "body": "Is that realistic? I'd write \"usually within 3-5 days\"; see also @Kim's note from Monday.", "resolved": false},
+      "note": "Comment on a marked passage of a document."
+    },
+    {
+      "id": "geo-001",
+      "category": "Maps and geodata",
+      "method": "POST",
+      "path": "/api/areas",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "Feature", "properties": {"name": "Zone A (centre)", "fee": 2.5}, "geometry": {"type": "Polygon", "coordinates": [[[9.98, 53.55], [10.02, 53.55], [10.02, 53.57], [9.98, 53.57], [9.98, 53.55]]]}},
+      "note": "Delivery area as GeoJSON."
+    },
+    {
+      "id": "geo-002",
+      "category": "Maps and geodata",
+      "method": "POST",
+      "path": "/gis/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Meadow+7&srid=4326&wkt=POLYGON%28%289.98+53.55%2C+10.02+53.55%2C+10.02+53.57%2C+9.98+53.57%2C+9.98+53.55%29%29",
+      "note": "Area as well-known text."
+    },
+    {
+      "id": "geo-003",
+      "category": "Maps and geodata",
+      "method": "GET",
+      "path": "/map/tiles/12/2163/1323.png?style=day&scale=2x&lang=en",
+      "note": "Tile of a map with style parameters."
+    },
+    {
+      "id": "geo-004",
+      "category": "Maps and geodata",
+      "method": "GET",
+      "path": "/api/places?bbox=9.9%2C53.5%2C10.1%2C53.6&types=cafe%7Cbakery&near=53.5511%2C9.9937&radius=1.5km",
+      "note": "Places inside a part of the map."
+    },
+    {
+      "id": "geo-005",
+      "category": "Maps and geodata",
+      "method": "GET",
+      "path": "/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=roads%2Crivers&STYLES=&CRS=EPSG%3A4326&BBOX=53.5%2C9.9%2C53.6%2C10.1&WIDTH=512&HEIGHT=512&FORMAT=image%2Fpng&CQL_FILTER=lanes%3E%3D2",
+      "note": "Request to a map server."
+    },
+    {
+      "id": "geo-006",
+      "category": "Maps and geodata",
+      "method": "POST",
+      "path": "/api/routes/plan",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"waypoints": ["Main Street 12, Springfield", "53°33'04.0\"N 9°59'37.0\"E", "home"], "avoid": ["tolls", "ferries"], "depart": "2026-04-02T07:30:00+02:00"},
+      "note": "Route with way points and options."
+    },
+    {
+      "id": "geo-007",
+      "category": "Maps and geodata",
+      "method": "POST",
+      "path": "/hikes/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Round+trip%3A+Lake+%26+Castle+%2812+km%2C+450+m+up%29&text=Start+at+the+car+park+%28P2%29.+Follow+the+red%2Fwhite+marks+to+the+bridge+-%3E+left+-%3E+after+200+m+right.+At+the+fork+%2847.5596%C2%B0+N%2C+10.7498%C2%B0+E%29+keep+to+the+lake.+Back+the+same+way+or+via+the+castle.&level=medium",
+      "note": "Description of a hike with directions."
+    },
+    {
+      "id": "geo-008",
+      "category": "Maps and geodata",
+      "method": "POST",
+      "path": "/api/tracks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Morning run", "polyline": "_p~iF~ps|U_ulLnnqC_mqNvxq`@", "distance_m": 8240, "splits": ["5'12\"", "5'08\"", "5'15\""]},
+      "note": "Recorded track as an encoded line."
+    },
+    {
+      "id": "geo-009",
+      "category": "Maps and geodata",
+      "method": "POST",
+      "path": "/addresses/verify",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "street=450+Main+St+%2312-B&city=Springfield&zip=01101&note=Ring+at+%22Example%2FMoss%22%2C+2nd+floor%3B+if+nobody%27s+home%2C+leave+it+at+the+shop+next+door+%28no.+448%29.",
+      "note": "Address with a unit and a note for the courier."
+    },
+    {
+      "id": "geo-010",
+      "category": "Maps and geodata",
+      "method": "POST",
+      "path": "/api/sensors/stations/14",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Bridge/North", "position": "POINT(9.9937 53.5511)", "elevation": "7 m (+/- 0.5)", "sensors": ["temp", "wind", "level"], "comment": "Moved 20 m north on 2026-03-02"},
+      "note": "Station of a measuring network."
+    },
+    {
+      "id": "bbc-001",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/reply",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "topic=4711&message=%5Bquote%3D%22Sam%22%5DWhich+tyres+do+you+use%3F%5B%2Fquote%5D%0A28-622+all+year.+%5Bb%5DNever%5B%2Fb%5D+had+a+flat+%3B-%29+See+%5Burl%3Dhttps%3A%2F%2Fwww.example.org%2Ftyres%3Fsize%3D28%5Dthis+list%5B%2Furl%5D.",
+      "note": "Reply with a quote in BBCode."
+    },
+    {
+      "id": "bbc-002",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=New+aquarium%3A+60+l+or+120+l%3F%3F&message=Hi+all%2C%0A%0AI+want+to+start+with+fish%3A%0A%5Blist%5D%5B%2A%5D10+neon+tetras+%5B%2A%5D2+snails+%5B%2A%5Dsome+plants%5B%2Flist%5D%0AIs+60+l+enough%2C+or+is+bigger+%3D+easier%3F+Thx%21%21%21&tags=aquarium%2Cbeginner",
+      "note": "Question about a hobby with a list."
+    },
+    {
+      "id": "bbc-003",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/reply",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "topic=4712&message=%3E+Does+it+run+on+batteries%3F%0A%0AYes%2C+4+x+AA.%0A%0A%3E+How+long%3F%0A%0Aabout+3+weeks+%7C%7C+5+with+the+good+ones+%3AD%0A%0A%3E%3E+I+read+2+days+somewhere%0AThat+was+the+old+model.",
+      "note": "Reply that quotes line by line."
+    },
+    {
+      "id": "bbc-004",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/edit",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "post=99120&message=%5Bs%5DSelling%5B%2Fs%5D+SOLD%3A+bike%2C+28%22%2C+21+gears%2C+120%2C-+VB%0A%0A%5Bsize%3D2%5D%5Bi%5DEdit+%28Mon%2C+9%3A14+pm%29%3A+sold%2C+thanks+everybody%21%5B%2Fi%5D%5B%2Fsize%5D&reason=sold",
+      "note": "Edited post with crossed-out text."
+    },
+    {
+      "id": "bbc-005",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/pm/send",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "to=dana_moss&subject=Re%3A+Re%3A+Saturday%3F&message=Hey+Dana%2C%0A%0ASat+works%2C+10ish+%40+the+station%3F+I%27ll+bring+the+map+%2B+coffee.+If+it+rains%3A+plan+B+%3D%3E+museum.%0A%0Acu%2C+Kim",
+      "note": "Private message about a meeting."
+    },
+    {
+      "id": "bbc-006",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/reply",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "topic=4720&message=My+setup+looks+like+this%3A%0A%0A++%5Brouter%5D---%5Bswitch%5D---%5Btv%5D%0A+++++++++++++++++%7C%0A++++++++++++++%5Bconsole%5D%0A%0AThe+TV+loses+its+connection+every+evening.+Cable+or+switch%3F",
+      "note": "Post with an ASCII drawing."
+    },
+    {
+      "id": "bbc-007",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/poll",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "question=Best+time+for+the+meet-up%3F&options=Fri%2C+6+pm%0ASat%2C+10+am%0ASat%2C+3+pm%0AI+can%27t+come+%3A%28&multiple=1&ends=2026-04-30",
+      "note": "Poll in a forum."
+    },
+    {
+      "id": "bbc-008",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/report",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "post=99131&reason=spam&text=User+%22BestDeals4U%22+posted+the+same+link+in+5+topics+%28%22cheap+watches%21%21%21+click+here%22%29.+Please+delete+%2B+ban.",
+      "note": "Report of a post to the moderators."
+    },
+    {
+      "id": "bbc-009",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/reply",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "topic=4725&message=WHAT%3F%21+300+%24+for+THAT%3F%3F%3F+%2Afacepalm%2A+...+no+way.+%3Crant%3E+They+changed+the+price+twice+this+week+%3C%2Frant%3E+Sorry%2C+had+to+be+said+%3B%29",
+      "note": "Emotional reply with signs and capitals."
+    },
+    {
+      "id": "bbc-010",
+      "category": "Forum posts",
+      "method": "POST",
+      "path": "/forum/reply",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "topic=4730&message=Level+7+solution%3A%0A%5Bspoiler%5D1%29+take+the+key+%28behind+the+painting%29%0A2%29+open+the+left+door+%26+wait%0A3%29+up%2C+up%2C+down%2C+left%0A4%29+use+rope+on+well+-%3E+done%5B%2Fspoiler%5D%0ATook+me+2+hrs...",
+      "note": "Tips with steps and a spoiler."
+    },
+    {
+      "id": "imp-001",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/contacts/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "data=Name%09E-mail%09City%0AKim+Example%09kim%40example.com%09Hamburg%0ASam+O%27Reed%09sam%40example.org%09St.+John%27s%0ADana+Moss%09dana%40example.net%09&delimiter=tab&header=1",
+      "note": "Contacts pasted from a table."
+    },
+    {
+      "id": "imp-002",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/products/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "csv=sku%3Bname%3Bprice%0ATS-1%3B%22T-shirt+%22%22Classic%22%22%22%3B19%2C90%0ATS-2%3B%22Mug%2C+0.3+l%22%3B8%2C50%0ATS-3%3B%22Pen+%26+pad%22%3B4%2C00&encoding=utf-8&separator=%3B",
+      "note": "Products pasted as CSV with quotes."
+    },
+    {
+      "id": "imp-003",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/api/imports/mapping",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"file": "customers_2026-03.csv", "mapping": {"A": "name", "B": "street + ' ' + number", "C": "zip"}, "on_duplicate": "update", "skip_rows": 1},
+      "note": "Mapping of columns for an import."
+    },
+    {
+      "id": "imp-004",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/bank/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "text=02.03.26%3BCARD+PAYMENT%3BEXAMPLE+MARKET%2F%2FHAMBURG%2FDE%3B-23%2C18%0A03.03.26%3BTRANSFER%3BRent+March%2C+flat+12+%2F+Moss%3B-890%2C00%0A04.03.26%3BINTEREST%3B%3B%2B0%2C42",
+      "note": "Lines of an account statement."
+    },
+    {
+      "id": "imp-005",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/api/lists/14/rows",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"start": "B2", "rows": [["Task", "Who", "Done?"], ["Order paper", "Kim", "x"], ["Call printer (urgent!)", "Sam", ""], ["Update prices >= 10 €", "Dana", "n/a"]]},
+      "note": "Rows pasted into an online table."
+    },
+    {
+      "id": "imp-006",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/glossary/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "entries=to+select+%3D+ausw%C3%A4hlen%0Ato+drop+sth.+%3D+etw.+fallen+lassen%0Aunion+%3D+Vereinigung%3B+Gewerkschaft%0Atable+%3D+Tisch%3B+Tabelle&source=en&target=de",
+      "note": "Glossary with terms and translations."
+    },
+    {
+      "id": "imp-007",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/timesheets/paste",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "week=2026-W11&text=Mon+8%3A00-16%3A30+%280%3A30+break%29%0ATue+8%3A15-17%3A00+%280%3A45%29%2C+dentist+1h%0AWed+off%0AThu+9-17%0AFri+8-12+%2B+13-15",
+      "note": "Working hours pasted from notes."
+    },
+    {
+      "id": "imp-008",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/api/inventory/count",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"location": "Shelf A/3", "lines": ["TS-1 | 14 | ok", "TS-2 | 0 | reorder!", "TS-3 | 7 | 2 damaged (box wet)"], "counted_by": "Kim", "at": "2026-03-14T18:05"},
+      "note": "Result of a stock count."
+    },
+    {
+      "id": "imp-009",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/results/upload",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "event=Spring+run+10k&text=++1.++Moss%2C+Dana++++++++W35+++0%3A41%3A07%0A++2.++Example%2C+Kim++++++M40+++0%3A42%3A55%0A++3.++O%27Reed%2C+Sam+++++++M30+++DNF+%28knee%29",
+      "note": "Results of a run pasted as fixed columns."
+    },
+    {
+      "id": "imp-010",
+      "category": "Pasted tables and imports",
+      "method": "POST",
+      "path": "/keywords/bulk",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "campaign=spring&keywords=%2Bgarden+%2Bchairs%0A%22wooden+table%22%0A%5Boutdoor+bench%5D%0A-free%0A-used%0Achairs+near+me&bid=0.35",
+      "note": "Many keywords with match types."
+    },
+    {
+      "id": "cit-001",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/papers/submit",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Sleep+and+shift+work%3A+a+survey+of+412+nurses&abstract=Background%3A+Shift+work+affects+sleep.+Methods%3A+Survey+%28n+%3D+412%3B+response+rate+61%25%29.+Results%3A+Poor+sleep+was+more+common+in+night+shifts+%28OR+%3D+2.3%2C+95%25+CI+%5B1.6%2C+3.4%5D%2C+p+%3C+.001%29.+Conclusion%3A+Breaks+help.&keywords=sleep%3B+shift+work%3B+nursing",
+      "note": "Abstract of a study with statistics."
+    },
+    {
+      "id": "cit-002",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/library/citations",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "bibtex=%40article%7Bmoss2021%2C%0A++author+%3D+%7BMoss%2C+Dana+and+O%27Reed%2C+Sam%7D%2C%0A++title+%3D+%7B%7BUrban+gardens%7D+in+small+towns%7D%2C%0A++journal+%3D+%7BJ.+Example+Stud.%7D%2C%0A++year+%3D+%7B2021%7D%2C%0A++volume+%3D+%7B12%7D%2C%0A++number+%3D+%7B3%7D%2C%0A++pages+%3D+%7B118--131%7D%2C%0A++doi+%3D+%7B10.5555%2F12345678%7D%0A%7D",
+      "note": "Reference in BibTeX."
+    },
+    {
+      "id": "cit-003",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"source": "Moss 2021, pp. 118-131", "text": "\"The garden is [...] a shared room\" (p. 120; my emphasis). Cf. Reed (2018: 44 ff.), who disagrees.", "tags": ["gardens", "ch. 2"]},
+      "note": "Excerpt from a book with page numbers."
+    },
+    {
+      "id": "cit-004",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/wiki/edit",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Harbour+lighthouse&text=The+%27%27%27Harbour+lighthouse%27%27%27+%28built+%7B%7BConvert%7C32%7Cm%7Cft%7D%7D%29+stands+in+%5B%5BSpringfield%5D%5D.%3Cref+name%3D%22moss%22%3EMoss%2C+D.%3A+%27%27Lights+of+the+coast%27%27%2C+2019%2C+p.+7.%3C%2Fref%3E%0A%0A%3D%3D+History+%3D%3D%0A%2A+1887%3A+first+light%0A%2A+1931%3A+electric+lamp%0A%0A%7B%7BCoord%7C53%7C33%7CN%7C9%7C59%7CE%7D%7D&summary=%2B+history%2C+ref+added",
+      "note": "Wiki text with links, a template and a reference."
+    },
+    {
+      "id": "cit-005",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/api/labs/results",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sample": "S-118/B", "values": ["Na+ 140 mmol/l", "K+ 4.1 mmol/l", "CRP < 5 mg/l", "pH 7.38 (7.35-7.45)"], "comment": "Haemolytic (+); please repeat K+."},
+      "note": "Values from a laboratory."
+    },
+    {
+      "id": "cit-006",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/chemistry/tasks",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "task=Balance%3A+C3H8+%2B+O2+-%3E+CO2+%2B+H2O&solution=C3H8+%2B+5+O2+-%3E+3+CO2+%2B+4+H2O+%28check%3A+C+3%2F3%2C+H+8%2F8%2C+O+10%2F10%29&hint=Start+with+C%2C+then+H%3B+O+last%21",
+      "note": "Task about chemical equations."
+    },
+    {
+      "id": "cit-007",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/reviews/peer",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "decision=minor&comments=1.+Table+2%3A+please+select+one+format+for+dates.%0A2.+l.+45%3A+%22where%22+-%3E+%22were%22.%0A3.+Fig.+3+is+missing+from+the+PDF%3B+update+or+drop+it.%0A4.+The+union+of+both+groups+%28n+%3D+87%29+is+not+explained.",
+      "note": "Comments of a reviewer on a manuscript."
+    },
+    {
+      "id": "cit-008",
+      "category": "Science and library texts",
+      "method": "GET",
+      "path": "/search/scholar?q=author%3A%22D%20Moss%22%20%22urban%20gardens%22%20-review%20source%3Ajournal&as_ylo=2015&as_yhi=2021",
+      "note": "Search for literature with fields."
+    },
+    {
+      "id": "cit-009",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/theses/register",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=%22Who+owns+the+street%3F%22+Parking+%26+public+space%2C+1950-1990&supervisor=Prof.+Dr.+S.+O%27Reed&outline=1+Introduction%3B+2+State+of+research%3B+2.1+Terms%3B+3+Method+%28interviews+%2B+archive%29%3B+4+Results%3B+5+Conclusion",
+      "note": "Registration of a thesis."
+    },
+    {
+      "id": "cit-010",
+      "category": "Science and library texts",
+      "method": "POST",
+      "path": "/api/observations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"species": "Alcedo atthis (L., 1758)", "count": "2 ad. + 1 juv.", "place": "Mill pond, SE bank", "weather": "8/8 cloud, 6 °C, wind W 2-3", "remark": "fishing from the reed; ringed? (left leg, not readable)"},
+      "note": "Observation of birds by an amateur."
+    },
+    {
+      "id": "crf-001",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/recipes/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Grandma%27s+apple+pie&ingredients=250+g+flour%0A1%2F2+tsp+salt%0A125+g+butter+%28cold%21%29%0A4-5+apples%0A2+tbsp+sugar+%2B+1+tsp+cinnamon&steps=1.+Cut+the+butter+into+the+flour%2C+add+salt+%26+3+tbsp+water.%0A2.+Chill+for+30+min.%0A3.+Peel+and+slice+the+apples.%0A4.+Bake+at+180+%C2%B0C%2F350+%C2%B0F+for+45+min.",
+      "note": "Recipe with amounts and steps."
+    },
+    {
+      "id": "crf-002",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/api/recipes/118/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"stars": 5, "text": "So good! I used half the sugar & added walnuts. Kids: \"more please\" :) Next time w/o raisins; who needs them?"},
+      "note": "Comment with changes to a recipe."
+    },
+    {
+      "id": "crf-003",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/patterns/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Ribbed+hat&gauge=22+sts+%3D+10+cm&text=CO+96+sts%2C+join.%0ARnd+1%3A+%2Ak2%2C+p2%3B+rep+from+%2A+to+end.%0ARep+rnd+1+until+5+cm.%0ADec+rnd%3A+%2Ak6%2C+k2tog%3B+rep+from+%2A+%2884+sts%29.%0ACut+yarn%2C+thread+through+rem+sts+%26+pull+tight.",
+      "note": "Knitting instructions with abbreviations."
+    },
+    {
+      "id": "crf-004",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/patterns/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Small+ball&text=R1%3A+6+sc+in+magic+ring+%286%29%0AR2%3A+inc+x+6+%2812%29%0AR3%3A+%281+sc%2C+inc%29+x+6+%2818%29%0AR4-6%3A+sc+around%0AR7%3A+%281+sc%2C+dec%29+x+6+%2812%29%2C+fill%0AR8%3A+dec+x+6+%286%29%3B+fasten+off&hook=3.5+mm",
+      "note": "Crochet pattern with rounds in brackets."
+    },
+    {
+      "id": "crf-005",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/projects/diy",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Simple+shelf+%2880+x+30+x+180+cm%29&material=4+boards+18+mm%0A16+screws+4x40%0Awood+glue%3B+sandpaper+120%2F240&text=Cut+-%3E+sand+-%3E+drill+%283+mm%29+-%3E+glue+-%3E+screw.+Mind+the+grain%21+Let+it+dry+for+24+h%2C+then+oil+it+%282+coats%29.",
+      "note": "Building instructions for a shelf."
+    },
+    {
+      "id": "crf-006",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/api/meal-plans",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"week": 14, "days": {"Mon": "Soup + bread", "Tue": "Pasta (leftovers)", "Wed": "-", "Thu": "Fish & chips", "Fri": "Pizza!!"}, "shopping": ["2x milk", "eggs (10)", "bread, sliced", "cat food"]},
+      "note": "Meal plan for a week."
+    },
+    {
+      "id": "crf-007",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/garden/diary",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-03-21&text=Sown%3A+tomatoes+%27Moneymaker%27+%28x12%29%2C+chilli%2C+basil.+Window+sill%2C+~20+%C2%B0C.+Moved+the+rosemary+outside.+Slugs%3A+0%2C+cats%3A+1+%3B-%29&weather=sunny%2F12%C2%B0",
+      "note": "Entry of a garden diary."
+    },
+    {
+      "id": "crf-008",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/beer/recipes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Pale+Ale+%237&malt=4.2+kg+pale+%2885%25%29%2C+0.5+kg+caramel+%2810%25%29%2C+0.25+kg+wheat+%285%25%29&hops=20+g+%40+60+min%3B+30+g+%40+5+min%3B+50+g+dry&notes=OG+1.052+-%3E+FG+1.011+%3D+~5.4%25+ABV%3B+20+l%3B+ferment+7+d+%40+18+%C2%B0C",
+      "note": "Recipe of a home brewer."
+    },
+    {
+      "id": "crf-009",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/sewing/questions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Seam+allowance%3A+incl.+or+excl.%3F&text=The+pattern+says+%22cut+2+on+fold%22+but+not+whether+the+1.5+cm+are+included.+If+not%2C+do+I+add+them+on+all+sides+or+only+at+the+edges%3F+Size+38%2F40%2C+fabric+is+140+cm+wide.",
+      "note": "Question about a sewing pattern."
+    },
+    {
+      "id": "crf-010",
+      "category": "Recipes and crafts",
+      "method": "POST",
+      "path": "/api/recipes/scale",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"recipe": 118, "from": 4, "to": 6, "lines": [{"text": "1 1/2 cups rice", "factor": 1.5}, {"text": "2 cloves garlic, minced", "factor": 1.5}, {"text": "salt/pepper to taste", "factor": null}]},
+      "note": "Recipe scaled to other portions."
     }
   ]
 }
