@@ -65,6 +65,11 @@ Pre-rc1 hardening:
 ## Unreleased — request-path rate state, bot MAC and ACME write handle their errors (#204)
 
 - **Inspection error hygiene, second slice.** The remaining request-path unchecked errors state what happens to them: closing a retired shared rate-state Redis client logs a warning instead of silently dropping a close failure that can signal a leaked connection (the client is discarded either way, so nothing else changes); the ACME challenge response write surfaces a mid-write failure with a warning instead of discarding it; the bot-cookie HMAC write is checked with `hash.Hash`'s documented never-errors contract commented, so a contract change surfaces instead of silently altering every issued cookie MAC; and the endpoint-rate key probe scans only bodies that parse, with the strict decode that follows still the sole reporter of malformed JSON — the same accept/reject outcomes with the intent explicit. No functional behavior change; slice 2 of the #202 stage-4 lint burn-down (#204), after the inspection slice (#227).
+## Unreleased — Field declarations move from the policy to the application (#301)
+
+- **Rich-text field declarations are per-application state (schema 41: the API contract import carries 40 on main).** A declaration is now `{path_prefix, location, field_name, content_type}` on the application rather than `rich_text_fields` on the shared policy, so one application's editor fields no longer widen the request scoring of every other application sharing that policy. Applications with different declarations keep sharing one engine: waivers are computed per request from the site's declarations and the policy's switches, never compiled into the engine key (#236). New `application_declarations` table, `GET /api/application-declarations` and revision-guarded `GET`/`PUT /api/application-declarations/{id}` (audited as `application_declarations.saved`), a Field declarations panel and editor on the application page, and a Field declarations honour switch replacing the policy's rich-text textarea. A policy save that still carries `managed_signatures.rich_text_fields` is refused with a pointer to the new route.
+- **Migration is decision-equivalent and idempotent.** Schema version 41 copies each policy's `rich_text_fields` to its assigned applications — a plain argument name becomes both a `form` and a `query` declaration, a `json.`-prefixed name becomes one `json` declaration (dotted names nest) — then strips the key from the policy; re-running the migration copies nothing. The policy keeps `declarations` (`on`, default, or `off`; `off` in any stacked policy applies) and `declaration_content_types` (allowlist, empty for all honoured).
+- **Declarations ride configuration backup.** Export includes each site's declarations; import validates and normalizes them through the same rules as the API. Waived rules stay logged (`rich_text_waived_rule_ids`, `rich_text_waived` signal): 941100/941160/932235/932370 keep their weight waived on declared fields only, while script tags, event handlers, URL schemes and every other family still count.
 ## Unreleased — client risk scoring stage 4: operator tools (#211)
 
 Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
@@ -91,6 +96,7 @@ Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
 - **New pack rules 600090–600092 (class `modern-xss`).** A script sink (`alert`, `confirm`, `prompt`, `print`, `eval`, `setTimeout`, `setInterval`, `execScript`, `Function`) invoked indirectly now scores. 600090 covers the sink, optionally in parentheses or a comma expression, followed by `.call(`, `.apply(` or `.bind(`. 600091 covers `Reflect.apply(` naming a sink. 600092 covers `call.call(` or `apply.call(` naming a sink. Whitespace and short `/* */` comments around the dot are allowed. The receiver must be the sink, so `fn.call(this)` and `(handler).apply(ctx, args)` do not match.
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that carries JavaScript invoking these functions now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
 
+
 ## Unreleased — administrators can sign in through one OIDC provider (#100)
 
 - **Single OIDC provider for administrator sign-in (schema 39).** Configured owner-side with `PUT /api/administrators/sso`: issuer (HTTPS), client id, a client secret sealed at rest, an optional CA and the role claim name (default `aegis_role`). The browser sign-in is one flow row per attempt — browser-bound, PKCE and nonce, ten minutes, single use — and the callback verifies the ID token's issuer, audience, nonce and signature before anything else. Multi-factor enforcement belongs to the provider; the management plane requests only `openid`.
@@ -99,10 +105,12 @@ Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
 - **Local sign-in always remains the recovery path.** SSO configuration cannot disable local password sign-in, and the host-side reset token works for any account, SSO-provisioned included. Application sign-in sessions remain a separate plane: an application session cookie can never satisfy administrator authentication (tested).
 - The dashboard login page offers single sign-on when the provider is enabled, and the endpoints stay out of the MCP operation catalog (account authority, like the rest of `/api/administrators`).
 
+
 ## Unreleased — The detection pack catches NoSQL server-side JavaScript injection (#278)
 
 - **New pack rules 600070–600072 (class `nosql-server-js`).** They score a value that carries server-evaluated JavaScript into a NoSQL context. 600070 covers a statement separator, a timer variable and a loop (a busy-wait stall). 600071 covers `this.<field>` used as a predicate at the start of a value or after a quote, `||`, `&&` or `;return` breakout. 600072 covers database and map-reduce helpers applied to the document or a collection (`db.<coll>.find(`, `db.getCollectionNames(`, `emit(this`, `tojson(this`, `Object.keys(this)`).
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that legitimately carries MongoDB shell code now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 
 ## Unreleased — UNC and administrative-share paths are detected (#162)
 
@@ -139,6 +147,12 @@ Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
 ## Unreleased — Online encryption-key rotation (#239)
 
 Sealed material — certificate private keys, ACME account keys, DNS-provider tokens, notification-channel and identity-provider secrets, bot-challenge answers, the shared rate-state password, AI-provider keys and administrator TOTP secrets — can now move to a new encryption key without downtime. `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys: the primary key stays the only sealing key, reads resolve each row's stored key identifier through the ring, and a background worker re-seals old rows onto the primary key in bounded per-row transactions with progress on `GET /api/key-rotation`. Rotation is reversible until the old key is removed, and removal is refused while any row still uses it: initialization fails naming the tables and counts, and the status route reports the stranded identifiers. Restarts and mid-rotation database restores resume from whatever is stored. [Rotation runbook](docs/deployment.md#encryption-key-rotation).
+
+## Unreleased — Footnotes, formulas and regular expressions are no longer refused as LDAP filters (#415)
+
+- **Ordinary parentheses pass by default.** The detection pack's rule 600010 matched `*)`, `)(`, `(|` and `(&` anywhere, so `Fields with a star (*) are required`, `(a+b)(a-b)`, `(&euro; 12)` and the redirect rule `^/archive/(.*)$` were refused. Prose confirmation now leaves its weight out when all parentheses balance, no filter item such as `(uid=…)` is there, and each of these signs belongs to a footnote, emphasis, a formula, an HTML entity or a regular expression.
+- **Injected filters still block**, also beside such a text. So does code that calls the result of an expression, such as `(name)(1)`, and a star attached to a name, such as `COUNT(*)`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies with the detection pack. The hit stays in the rule IDs, and 600010 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Texts that mention PowerShell are no longer refused (#325)
 
