@@ -268,6 +268,13 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Evidence.** The hits stay in the rule IDs, are listed in `image_waived_rule_ids` and add the `image_confirmed` signal.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that never expects images in fields can set `managed_signatures.image_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies. The body limit is unchanged: at the default of 64 KiB, images up to about 45 KB fit.
 
+## Unreleased — Calculations such as (250-25)*1.19 or sqrt(16) are no longer refused as SQL (#432)
+
+- **Calculations and function definitions pass by default.** libinjection (942100) and the CRS rules 942151 and 933160 read brackets and mathematical functions as SQL or PHP. Their weight on an argument is no longer counted when each of its values is one calculation: numbers, variables of one letter, arithmetic signs, brackets and a fixed list of functions, for example `sqrt(3^2+4^2)`, `sin(30°) = 0.5` or `f(x) = 2*sin(x) + 1`.
+- **SQL still blocks.** Other names, texts, subqueries, comments and functions such as `sleep` count as before, and so does everything before or behind a calculation. A comparison of plain numbers such as `log(1000) = 3` is still refused, because `abs(1)=1` is a condition that is always true.
+- **Evidence.** The hits stay in the rule IDs and are listed in `prose_waived_rule_ids`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default for every policy with managed signatures, including existing ones. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation. To keep refusing calculations in one application only, use a separate policy there.
+
 ## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
 
 - **The frozen policy snapshot no longer dominates request investigation responses.** `GET /api/access-logs/{id}` and the MCP `get_request_details` tool omitted nothing from the recorded policy spec, so a single investigation response could be megabytes with ~97% of it the snapshot. The response now omits `policy_snapshot` by default — the `event` field still names the policy and its revision, and the matched custom rules keep their recorded definitions, so drafting an exception needs nothing more. Pass `?include_policy_snapshot=true` (REST) or `include_policy_snapshot:true` (MCP tool input) for the full snapshot; the dashboard passes the flag where it renders the recorded definition.
