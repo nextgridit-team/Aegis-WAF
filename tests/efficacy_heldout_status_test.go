@@ -5,8 +5,10 @@
 package tests
 
 import (
+	"context"
 	"os/exec"
 	"testing"
+	"time"
 )
 
 // go test runs test binaries with the package directory as the working
@@ -16,7 +18,9 @@ func TestHeldoutStatusSelfTest(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 not available")
 	}
-	out, err := exec.Command(python, "efficacy_heldout_status_test.py").CombinedOutput()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, python, "efficacy_heldout_status_test.py").CombinedOutput()
 	if err != nil {
 		t.Fatalf("held-out status self-test failed: %v\n%s", err, out)
 	}
