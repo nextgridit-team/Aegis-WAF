@@ -439,10 +439,11 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 	if e := a.db.QueryRow(ctx, "SELECT c.domains,a.directory,a.account_url,a.key_cipher,a.key_id,c.challenge_type FROM certificates c JOIN acme_accounts a ON a.id=c.account_id WHERE c.id=$1", cert).Scan(&hosts, &directory, &kid, &encrypted, &keyID, &challengeType); e != nil {
 		return e
 	}
-	if keyID != a.cfg.KeyID {
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
 		return errors.New("unknown key identifier")
 	}
-	material, e := open(a.cfg.Key, keyID+":account", encrypted)
+	material, e := open(sealingKey, keyID+":account", encrypted)
 	if e != nil {
 		return e
 	}

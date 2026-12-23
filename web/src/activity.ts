@@ -136,17 +136,25 @@ export function makeActivityPage(c: Context) {
     else location.hash = next;
   }
   async function loadMore(page: "access" | "audit") {
+    // Applying a filter re-enters the view from scratch (render() bumps
+    // serial). If that happens while a Load-more request is in flight, the
+    // response belongs to the superseded filter: appending its rows would
+    // mix two datasets in one table, and storing its cursor would send the
+    // next Load more into the previous filter's sequence. Drop it instead.
+    const stamp = serial;
     try {
       if (page === "access") {
         const next = await c.api<AccessPage>(
           `/access-logs?${buildQuery(accessFilters, { cursor: accessCursor })}`,
         );
+        if (stamp !== serial) return;
         accessRows = accessRows.concat(next.rows);
         accessCursor = next.next_cursor;
       } else {
         const next = await c.api<AuditPage>(
           `/audit?${buildQuery(auditFilters, { cursor: auditCursor })}`,
         );
+        if (stamp !== serial) return;
         auditRows = auditRows.concat(next.rows);
         auditCursor = next.next_cursor;
       }

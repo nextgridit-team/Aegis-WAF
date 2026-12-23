@@ -372,11 +372,12 @@ func (a *App) botMedia(w http.ResponseWriter, r *http.Request, ctx context.Conte
 		botChallengeFailure(w, e)
 		return
 	}
-	if keyID != a.cfg.KeyID {
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
 		botChallengeFailure(w, errors.New("key unavailable"))
 		return
 	}
-	digits, e := open(a.cfg.Key, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
+	digits, e := open(sealingKey, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
 	if e != nil || len(digits) != 6 {
 		botChallengeFailure(w, errors.New("answer unavailable"))
 		return
@@ -444,10 +445,11 @@ func (a *App) pendingBotAnswer(ctx context.Context, tx pgx.Tx, b botRequest, cla
 	if e != nil {
 		return nil, e
 	}
-	if keyID != a.cfg.KeyID {
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
 		return nil, errors.New("key unavailable")
 	}
-	digits, e := open(a.cfg.Key, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
+	digits, e := open(sealingKey, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
 	if e != nil || len(digits) != 6 {
 		return nil, errors.New("answer unavailable")
 	}

@@ -96,6 +96,8 @@ func (e clientRiskEvidence) counts() [riskSignalCount]int {
 		switch signal {
 		case "client_rate", "endpoint_rate", "fingerprint_rate":
 			counts[riskSignalRateDenials]++
+		case "trap_path":
+			counts[riskSignalTrapPaths]++
 		}
 	}
 	return counts
