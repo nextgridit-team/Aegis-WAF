@@ -36,6 +36,7 @@ Continuous integration and `make management-api-check` run `scripts/generate-man
 | `12-policy-api.md` | Policy methods, stream windows, connection limits, write and rollback payloads |
 | `13-log-retention.md` | Traffic-log and audit retention windows |
 | `14-application-access.md` | OIDC and LDAP application access |
-| `15-mcp-operation-index.md` | The full MCP operation catalog with required scopes |
+| `15-application-declarations.md` | Per-application rich-text field declarations |
+| `16-mcp-operation-index.md` | The full MCP operation catalog with required scopes |
 
 See [maintaining project documentation](../maintaining-documentation.md) for the documentation standards.

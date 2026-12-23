@@ -324,6 +324,24 @@ const path = require("node:path");
         };
       if (p === "/api/protection-settings")
         json = sites.map((s) => ({ site_id: s.id, settings: local }));
+      if (p.startsWith("/api/application-declarations/")) {
+        const sid = Number(p.split("/").pop());
+        json =
+          sid === 1
+            ? {
+                site_id: 1,
+                revision: 2,
+                declarations: [
+                  {
+                    path_prefix: "/kb/articles",
+                    location: "form",
+                    field_name: "body",
+                    content_type: "rich-text",
+                  },
+                ],
+              }
+            : { site_id: sid, revision: 0, declarations: [] };
+      }
       if (p === "/api/access-logs/51")
         json = {
           event,
@@ -546,6 +564,63 @@ const path = require("node:path");
     assert.match(
       await page.locator("#view").innerText(),
       /Certificate expired/,
+    );
+    // Field declarations (#301): per-application state with its own editor,
+    // shown on the application page and saved through a revision-guarded PUT.
+    await go("applications/1");
+    await page
+      .getByRole("button", { name: "Field declarations", exact: true })
+      .click();
+    const declarationsPanel = page.locator("#application-declarations");
+    await declarationsPanel.waitFor();
+    assert.match(await declarationsPanel.innerText(), /\/kb\/articles/);
+    assert.match(await declarationsPanel.innerText(), /rich-text/);
+    await page
+      .getByRole("button", { name: "Edit declarations", exact: true })
+      .click();
+    const declarationsForm = page.locator("#declarations-form");
+    await declarationsForm.waitFor();
+    assert.match(
+      await declarationsForm.getByLabel("Declarations (JSON)").inputValue(),
+      /"field_name": "body"/,
+    );
+    await declarationsForm
+      .getByLabel("Declarations (JSON)")
+      .fill(
+        JSON.stringify([
+          {
+            path_prefix: "/kb/articles",
+            location: "form",
+            field_name: "body",
+            content_type: "rich-text",
+          },
+          {
+            path_prefix: "/api",
+            location: "json",
+            field_name: "post.content",
+            content_type: "rich-text",
+          },
+        ]),
+      );
+    await page
+      .getByRole("button", { name: "Save declarations", exact: true })
+      .click();
+    await declarationsForm.waitFor({ state: "detached" });
+    const declarationWrite = writes.find(
+      (w) => w.p === "/api/application-declarations/1",
+    );
+    assert.equal(declarationWrite.body.revision, 2);
+    assert.equal(declarationWrite.body.declarations.length, 2);
+    assert.deepEqual(declarationWrite.body.declarations[1], {
+      path_prefix: "/api",
+      location: "json",
+      field_name: "post.content",
+      content_type: "rich-text",
+    });
+    await go("applications/2");
+    assert.match(
+      await page.locator("#application-declarations").innerText(),
+      /No fields declared/,
     );
     await go("applications/999");
     await page
