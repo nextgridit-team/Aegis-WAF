@@ -26,7 +26,7 @@ func TestOnlyScriptWords(t *testing.T) {
 	for _, value := range []string{
 		scriptRemark,
 		"confirm (by phone)", "Confirm(by phone)", "import (2 files)", "alert (level 3)", "please confirm\n(by phone)",
-		"an alert (red)", "an alert\t(red)", "the import(s)", "The new import (CSV)", "the  new\timport (CSV)", "Der Import (Liste)", "für import (x)",
+		"an alert (red)", "an alert\t(red)", "the import(s)", "The new import (CSV)", "The NEW import (CSV)", "Room 2 alert (red)", "the  new\timport (CSV)", "Der Import (Liste)", "für import (x)",
 		"(the import (CSV)", "<p>An alert (red)</p>", "\"An alert (red)\"", "What does this alert (E17) mean?",
 		"Import (beta) is new", "import (articles, prices) stopped", "Alert (E17: 30 %) today", "import (beta) 2",
 		"The import (CSV) works, but the alert (red) stays.", "description = an alert (red)",
@@ -80,8 +80,12 @@ func TestOnlyScriptWords(t *testing.T) {
 		"invalid UTF-8":           scriptRemark + "\xff",
 		"too long":                scriptRemark + strings.Repeat(" ", scriptWordsBytes),
 		"too many hits":           strings.Repeat("an alert (red) ", scriptWordsHits),
-		"keyword cut at the end":  "alert (" + strings.Repeat("a", scriptRemarkBytes-4) + ") instanceof x",
-		"pair cut at the end":     "alert (x" + strings.Repeat(" ", scriptRemarkBytes-3) + "instanceof x)",
+		"keyword cut at the end":  "alert (" + strings.Repeat("a", scriptRemarkBytes-6) + ") instanceof x",
+		"pair cut at the end":     "alert (x" + strings.Repeat(" ", scriptRemarkBytes-5) + "instanceof x)",
+		"pair too far away":       "alert (x" + strings.Repeat(" ", scriptRemarkBytes) + "y or z)",
+		"line break before new":   "the\nnew alert (red)",
+		"line break in remark":    "import (a,\nb) is new",
+		"longer name":             "éalert (red)",
 		"front too far away":      "an" + strings.Repeat(" ", scriptFrontBytes) + "alert (red)",
 		"new without word before": "= new alert (red)",
 	} {
@@ -95,7 +99,8 @@ func TestOnlyScriptWords(t *testing.T) {
 // would show that nothing is called.
 func TestScriptReserved(t *testing.T) {
 	check := onlyScriptWords(scriptWordFiles(t))
-	for word := range scriptReserved {
+	for _, word := range strings.Fields(`as async await case class const default delete do else extends for function get
+		if in instanceof let new of return satisfies set static throw typeof unless until using var void while yield`) {
 		for _, value := range []string{word + " alert (red)", word + " new alert (red)", "alert (" + word + " x)", "alert (x " + word + ")", "alert (red) " + word} {
 			if check(value) {
 				t.Errorf("%q must count", value)
