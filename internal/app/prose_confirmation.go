@@ -28,7 +28,8 @@ import (
 // version (issue #314, version_confirmation.go) and 932120 on text that
 // mentions PowerShell (issue #325, command_confirmation.go). The detection
 // pack's 600020 does not count on text that quotes the headers of a mail
-// (issue #355, mail_confirmation.go).
+// (issue #355, mail_confirmation.go), and 930120 does not count on text that
+// mentions a file (issue #371, file_mentions.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -154,7 +155,9 @@ type waiverModes struct {
 	structured bool
 	graphql    bool
 	// body is the request body as inspected, for the operator check (#276).
-	body     []byte
+	body []byte
+	// files is the rule set in use, for the list of 930120 (#371).
+	files    signatureFS
 	richText map[string]bool
 	markup   bool
 	uploads  bool
@@ -198,7 +201,7 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// the rule it was checked for: 921130, 932120, 600020 or 0 for the SQL and XSS rules.
+// the rule it was checked for, or 0 for the SQL and XSS rules.
 type proseVerdict struct {
 	rule      int
 	name, key string
@@ -243,6 +246,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	switch {
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case id == fileNameRule:
+		check = func() bool { return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) }
 	case id == powershellRule:
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:
@@ -254,7 +259,7 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		return check()
 	}
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
-	if id == splittingRule || id == powershellRule || id == mailHeaderRule {
+	if !proseConfirmable(id) {
 		argument.rule = id
 	}
 	verdict, known := w.proseVerdicts[argument]
