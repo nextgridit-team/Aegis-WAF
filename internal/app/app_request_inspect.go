@@ -33,6 +33,13 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 		f.network = f.policy.network.evaluate(f.clientIP, f.reliableIdentity, func() string { return countryFor(f.s.geo, f.clientIP) })
 	}
 	f.applyClientFingerprint(f.r)
+	// Field learning (#326, stage 1): arm the inspection's field capture
+	// when the effective policy observes. The capture itself is bounded and
+	// the store is fed only from the deferred access closure, for allowed
+	// requests only.
+	if f.policy != nil && f.policy.FieldLearning != nil && f.policy.FieldLearning.Mode == "observe" {
+		f.r = f.r.WithContext(context.WithValue(f.r.Context(), fieldLearningKey{}, true))
+	}
 }
 
 // applyClientFingerprint stamps the per-site client fingerprint onto the

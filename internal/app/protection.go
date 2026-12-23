@@ -35,11 +35,14 @@ type ProtectionSettings struct {
 	// ClientRisk is the stage 2 client risk score (docs/client-risk-scoring.md):
 	// observe-only, contributing signals from what per-request decisions already
 	// record. Absence means off.
-	ClientRisk       *clientRiskSettings `json:"client_risk,omitempty"`
-	TrustedProxies   []string            `json:"trusted_proxies"`
-	ClientIPHeader   string              `json:"client_ip_header"`
-	FloodExemptCIDRs []string            `json:"flood_exempt_cidrs"`
-	BotExemptCIDRs   []string            `json:"bot_exempt_cidrs"`
+	ClientRisk *clientRiskSettings `json:"client_risk,omitempty"`
+	// FieldLearning is the stage-1 declaration learning mode (#326):
+	// observe records field shapes for allowed requests; absence means off.
+	FieldLearning    *fieldLearningSettings `json:"field_learning,omitempty"`
+	TrustedProxies   []string               `json:"trusted_proxies"`
+	ClientIPHeader   string                 `json:"client_ip_header"`
+	FloodExemptCIDRs []string               `json:"flood_exempt_cidrs"`
+	BotExemptCIDRs   []string               `json:"bot_exempt_cidrs"`
 }
 type protectionPolicy struct {
 	connectionLimits *connectionLimitSettings
@@ -80,6 +83,11 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 	}
 	if s.ClientRisk, err = normalizeClientRisk(s.ClientRisk); err != nil {
 		return nil, err
+	}
+	if s.FieldLearning != nil {
+		if err = s.FieldLearning.normalize(); err != nil {
+			return nil, err
+		}
 	}
 	p := &protectionPolicy{ProtectionSettings: s}
 	raw, _ := json.Marshal(s)

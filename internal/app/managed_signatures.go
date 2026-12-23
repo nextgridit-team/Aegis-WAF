@@ -108,6 +108,9 @@ type managedSignatureRuntime struct {
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
+	// LearningFields carries the bounded field snapshot the learning
+	// observer feeds from (#326, stage 1); nil when learning is off.
+	LearningFields []learningField `json:"-"`
 	StreamWindows      int    `json:"stream_windows,omitempty"`
 	SetID              string `json:"set_id,omitempty"`
 	Version            string `json:"version,omitempty"`

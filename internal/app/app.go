@@ -139,6 +139,8 @@ type App struct {
 	riskChallengeFailures         botClearanceCache
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
+	fieldLearning                 *fieldLearningStore
+	learningOnce                  sync.Once
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)

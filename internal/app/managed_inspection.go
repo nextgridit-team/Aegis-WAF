@@ -110,6 +110,13 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		}
 	}()
 	defer func() { collectManagedMatches(transaction, runtime, &result) }()
+	defer func() {
+		// Field learning (#326, stage 1): the capture is bounded and only
+		// armed when the application's learning mode asked for it.
+		if r.Context().Value(fieldLearningKey{}) != nil {
+			captureLearningFields(transaction, &result)
+		}
+	}()
 	_, port, _ := net.SplitHostPort(r.RemoteAddr)
 	clientPort, _ := strconv.Atoi(port)
 	transaction.ProcessConnection(ip.String(), clientPort, "", 0)

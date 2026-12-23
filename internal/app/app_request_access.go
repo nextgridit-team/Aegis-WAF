@@ -7,9 +7,28 @@ import "time"
 // enqueues the access row once the response is complete. Public defers it.
 func (f *requestFlow) recordAccessEvent() {
 	f.appendClientRiskSignals()
+	f.observeFieldLearning()
 	f.signals = append(f.signals, managedResultSignals(f.managedResult)...)
 	f.appendConnectionSignals()
 	f.enqueueAccessEvent(f.buildAccessEvent())
+}
+
+// observeFieldLearning feeds the learning observer (#326, stage 1) for allowed
+// requests only: a request Aegis blocked or flagged teaches nothing, so a
+// poisoned or hostile stream cannot shape a declaration. The fold happens
+// here, off the response path; the store keeps shapes and counts only.
+func (f *requestFlow) observeFieldLearning() {
+	policy := f.policy
+	if policy == nil || policy.FieldLearning == nil || policy.FieldLearning.Mode != "observe" {
+		return
+	}
+	if f.managedResult.LearningFields == nil || f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.network.Blocked || f.botDecision.Score > 0 {
+		return
+	}
+	f.app.learning().observe(f.rt.site.ID, f.r.Method, normalizePathClass(f.path), f.app.learningClientKey(f.rt.site.ID, f.clientIP), f.managedResult.LearningFields)
+	// The captured values are consumed: the store keeps shapes and counts
+	// only, and the transient snapshot does not outlive the fold.
+	f.managedResult.LearningFields = nil
 }
 
 // appendClientRiskSignals applies this request's contributions to client risk

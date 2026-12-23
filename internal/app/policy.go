@@ -63,6 +63,7 @@ type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
+	FieldLearning        *fieldLearningSettings   `json:"field_learning,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`

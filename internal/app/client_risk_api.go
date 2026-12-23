@@ -265,6 +265,7 @@ func (a *App) explainClientRisk(w http.ResponseWriter, r *http.Request, _ identi
 
 // clientRiskAPI registers the stage 2 read-only routes.
 func clientRiskAPI(a *App, m *http.ServeMux) {
+	m.HandleFunc("GET /api/field-learning", a.wrap(true, a.listFieldLearning))
 	m.HandleFunc("GET /api/client-risk", a.wrap(true, a.listClientRisk))
 	m.HandleFunc("GET /api/client-risk/{id}", a.wrap(true, a.explainClientRisk))
 }
