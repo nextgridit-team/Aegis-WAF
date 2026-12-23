@@ -118,8 +118,9 @@ var nonPackClasses = map[string]bool{
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
 	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
 
-	"quoted-placeholders": true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
-	"http-version-text":   true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
+	"quoted-placeholders":   true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
+	"template-placeholders": true, // #305 template confirmation: ${name} texts, not pack rules
+	"http-version-text":     true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
