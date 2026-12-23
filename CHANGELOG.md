@@ -1,5 +1,9 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — URL hosts written in Unicode enclosed alphanumerics (#422)
+
+- **Homoglyph URL hosts.** A host name written in circled Latin letters or fullwidth alphanumerics normalizes to an ordinary ASCII host under IDNA mapping, so a URL fetch with such a host works at the resolver while host-based and SSRF patterns see no recognizable host. Detection pack rule 600100 (`homoglyph-hosts.conf`) scores a homoglyph in a URL's authority (after a scheme or `www.`, before the first path separator — homoglyphs in an ASCII host's path or query do not count) or a bare dotted host of homoglyph letter labels, in query, form, JSON and XML values. Circled digits (list markers), parenthesized letters and mathematical alphanumeric symbols are not IDNA-mapped and do not match.
+
 ## Unreleased — The detection pack catches SMTP session verbs injected after a line break (#389)
 
 - **New pack rule 600022 (class `mail-command`).** After a CR LF or LF, it scores `QUIT` or `NOOP` alone on the line, and `HELO`, `EHLO` or LMTP `LHLO` followed by a dotted host name or an address literal (`[192.0.2.1]`, `[IPv6:…]`). Verbs are upper case, as for rule 600020. A line that continues into prose ("QUIT SMOKING NOW", "HELO is the SMTP greeting") and words such as "QUITO" do not match.
