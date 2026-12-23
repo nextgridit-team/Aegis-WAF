@@ -33,6 +33,8 @@ MCP live-protection mutations require `simulate_rule_impact` and a fresh `simula
 
 Use an actual existing site ID. `path_prefix` and `evidence_ids` are optional; evidence references must identify unexpired samples from that site at save time. The authenticated `GET /api/rules/schema` endpoint serves the JSON Schema. Unknown JSON properties are rejected. Runtime validation additionally checks site existence, protected fields, RE2 syntax, CIDRs and byte limits. Invalid edits preserve the previous working version.
 
+The rule action is `observe` or `block`; rules saved inside a policy group may additionally use the deception actions `divert`, `tarpit` and `decoy`, which require that policy's `spec.deception` settings block (see the management API policy documentation) and answer the client at the gateway instead of returning the plain 403.
+
 | Field       | Key                                           | Operators / meaning                                                                   |
 | ----------- | --------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `method`    | None                                          | `equals`, `in`; uppercase letters, e.g. `GET`                                         |

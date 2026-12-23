@@ -32,6 +32,7 @@ type policySpec struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
+	Deception             *deceptionSettings       `json:"deception,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -63,6 +64,7 @@ type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
+	Deception             *deceptionSettings       `json:"deception,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -100,6 +102,10 @@ type policyView struct {
 type compiledPolicyBinding struct {
 	ManagedOptions managedSignatureOptions
 	Managed        *managedSignatureRuntime
+	// Deception carries the policy's validated deception settings and, once
+	// wireDeceptions has run, the divert proxy built from the site's
+	// forwarding machinery. Nil when the policy configures no deception.
+	Deception *compiledDeception
 	// Contributors lists every policy stacked in this binding's scope, in
 	// composition order; ID, Revision and Name mirror the lead (first)
 	// contributor. Single-policy scopes carry one contributor.
@@ -203,6 +209,9 @@ func validatePolicySpec(s policySpec) error {
 	if s.Mode != "off" && s.Mode != "observe" && s.Mode != "block" {
 		return invalid("policy mode must be off, observe or block")
 	}
+	if e := validateDeceptionPolicy(s.Deception, storedPolicyGroups(s)); e != nil {
+		return e
+	}
 	if _, e := policyProtection(nil, s, 0); e != nil {
 		return e
 	}
@@ -305,6 +314,10 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		return policySpec{}, e
 	}
 	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	if in.Deception != nil {
+		deception := *in.Deception
+		s.Deception = &deception
+	}
 	if len(in.Groups) > 10 {
 		return s, invalid("at most 10 groups per policy")
 	}
@@ -707,6 +720,13 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 		return nil, e
 	}
 	binding.ManagedOptions = effectiveManagedOptions(binding.ManagedOptions, spec.Mode)
+	if settings := normalizeDeception(spec.Deception); settings != nil {
+		target, e := divertTargetFor(settings.DivertUpstream)
+		if e != nil {
+			return nil, e
+		}
+		binding.Deception = &compiledDeception{Settings: *settings, DivertTarget: target}
+	}
 	binding.Protection, e = policyProtection(base, spec, binding.ID)
 	if e != nil {
 		return nil, e
@@ -728,6 +748,13 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 				seen[rule.RuleID] = true
 				rule.Spec.Scope.SiteID = site
 				rule.Spec.Action = effectivePolicyRuleAction(member.Spec, rule)
+				// A deception action that lost its settings — the rule
+				// was edited after the policy was saved — degrades to a
+				// plain block rather than failing the snapshot: the
+				// client still never reaches the real upstream.
+				if deceptionAction(rule.Spec.Action) && !binding.deceptionReadyFor(rule.Spec.Action) {
+					rule.Spec.Action = "block"
+				}
 				compiled, e := compileRule(rule.Spec)
 				if e != nil {
 					return nil, e

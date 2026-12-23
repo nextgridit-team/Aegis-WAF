@@ -139,6 +139,7 @@ type App struct {
 	riskChallengeFailures         botClearanceCache
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
+	deception                     deceptionRuntime
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
@@ -420,6 +421,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
 		return nil, e
 	}
+	wireDeceptions(next)
 	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {
 		return nil, e
 	}
