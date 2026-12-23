@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal fmt lint management-api management-api-check
+.PHONY: build dashboard test integration container-test browser-test rehearsal production-test fmt lint management-api management-api-check
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -12,6 +12,9 @@ integration:
 container-test:
 	docker build -t aegis-waf:verification .
 	python3 tests/container-smoke.py
+production-test:
+	docker build -t aegis-waf:verification .
+	python3 tests/production-deploy.py --image aegis-waf:verification
 browser-test:
 	docker build -t aegis-waf:ui-verification .
 	python3 tests/acme-browser.py
@@ -20,7 +23,7 @@ rehearsal:
 	python3 tests/release-rehearsal.py --image "$(AEGIS_IMAGE)" $(REHEARSAL_ARGS)
 fmt:
 	gofmt -w cmd internal
-	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml $$(find ../docs -maxdepth 1 -name '*.md' ! -name 'management-api.md' | sort) ../README.md
+	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../compose.production.yaml $$(find ../docs -maxdepth 1 -name '*.md' ! -name 'management-api.md' | sort) ../README.md
 lint:
 	@base="$$(git merge-base HEAD origin/main)"; \
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev="$$base" ./...; \
