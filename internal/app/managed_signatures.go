@@ -36,9 +36,14 @@ type managedSignatureOptions struct {
 	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
+	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
+	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
+	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
+	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
-	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
+	Declarations            string               `json:"declarations,omitempty"`
+	DeclarationContentTypes []string             `json:"declaration_content_types,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
 	DetectionPack           bool                 `json:"detection_pack"`
@@ -52,6 +57,7 @@ type managedSignatureOptions struct {
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	SAMLConfirmation        string               `json:"saml_confirmation,omitempty"`
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	TextMediaTypes          string               `json:"text_media_types,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
@@ -78,18 +84,28 @@ type managedSignatureRuntime struct {
 	// AegisThreshold: CRS 949110 runs as pass and Aegis applies the inbound
 	// threshold, without unconfirmed prose SQLi/XSS weight (ProseConfirm,
 	// issue #148), GraphQL grammar weight (GraphQLConfirm, issue #166),
-	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231) or
-	// the rich-text field rules' weight (RichTextFields, issue #192).
+	// HTML-tag weight on inert markup (MarkupConfirmation, issue #231),
+	// 920120 weight on ordinary file names (UploadNames, issue #252) or
+	// the declared rich-text fields' rule weight (Declarations, #192/#301).
 	AegisThreshold bool
 	ProseConfirm   bool
 	// ProseDecoded: prose confirmation also accepts values that are prose
 	// once percent-decoded (issue #217); only with ProseConfirm.
-	ProseDecoded   bool
+	ProseDecoded bool
+	// UnixCommands is the pattern of 932235, for sentence confirmation
+	// (issue #334); only with ProseConfirm.
+	UnixCommands *regexp.Regexp
+	// MailHeaders is the pattern of 600020 (issue #355); only with ProseConfirm.
+	MailHeaders    *regexp.Regexp
 	GraphQLConfirm bool
-	// LiteralWAF inspects GraphQL string literals: the decode engine's
-	// detectors, compiled even when decode inspection itself is off.
+	// LiteralWAF inspects GraphQL string literals and confirmed upload
+	// names: the decode engine's detectors, compiled even when decode
+	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
+	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
+	// #364); only with ProseConfirm.
+	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -106,6 +122,9 @@ type managedSignatureResult struct {
 	// Decoded names the request values whose Base64-decoded form matched
 	// (field, transformation chain, rule ids); never the decoded text.
 	Decoded []decodedField `json:"decoded,omitempty"`
+	// SAMLConfirmed names the arguments whose decoded value is a SAML message
+	// inspected without its XML envelope (issue #233).
+	SAMLConfirmed []string `json:"saml_confirmed_fields,omitempty"`
 	// XML names the field and kind of an XML entity declaration, external
 	// DTD or XInclude (layer "xml", issue #160); never the declaration.
 	XML *xmlFinding `json:"xml,omitempty"`
@@ -113,6 +132,10 @@ type managedSignatureResult struct {
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
 	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// PlaceholderWaived lists 942550 when its weight was not counted because it
+	// matched only quoted template placeholders (issue #308); it stays in
+	// RuleIDs.
+	PlaceholderWaived []int `json:"placeholder_waived_rule_ids,omitempty"`
 	// SearchWaived lists the SQLi rules whose weight was not counted because
 	// the argument is a Boolean search that cannot be valid SQL (issue
 	// #232); they stay in RuleIDs.
@@ -130,6 +153,19 @@ type managedSignatureResult struct {
 	// MarkupWaived lists the XSS rules whose weight was not counted because
 	// the argument is inert markup (issue #231); they stay in RuleIDs.
 	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
+	// UploadNameWaived lists 920120 when its weight was not counted because
+	// the uploaded file names are ordinary (issue #252); it stays in RuleIDs.
+	UploadNameWaived []int `json:"upload_name_waived_rule_ids,omitempty"`
+	// ImageWaived lists the attack rules whose weight was not counted because
+	// the argument is an image data URL (issue #296); they stay in RuleIDs.
+	ImageWaived []int `json:"image_waived_rule_ids,omitempty"`
+	// ODataWaived lists the SQL injection rules whose weight was not counted
+	// on OData query options (issue #297); they stay in RuleIDs.
+	ODataWaived []int `json:"odata_waived_rule_ids,omitempty"`
+	// DomainWaived lists 920440 when its weight was not counted because the
+	// path ends in a domain name or e-mail address (issue #319); it stays in
+	// RuleIDs.
+	DomainWaived []int `json:"domain_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -221,6 +257,18 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, invalid("GraphQL confirmation must be on or off")
 	}
 	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
+		return o, e
+	}
+	if o.UploadNames, e = normalizeUploadNames(o.UploadNames); e != nil {
+		return o, e
+	}
+	if o.ImageConfirmation, e = normalizeImageConfirmation(o.ImageConfirmation); e != nil {
+		return o, e
+	}
+	if o.ODataConfirmation, e = normalizeODataConfirmation(o.ODataConfirmation); e != nil {
+		return o, e
+	}
+	if o.DomainConfirmation, e = normalizeDomainConfirmation(o.DomainConfirmation); e != nil {
 		return o, e
 	}
 	if o.Paranoia == 0 {
@@ -334,7 +382,15 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if e != nil {
 		return o, e
 	}
-	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
+	o.Declarations, e = normalizeDeclarationSwitch(o.Declarations)
+	if e != nil {
+		return o, e
+	}
+	o.DeclarationContentTypes, e = normalizeDeclarationContentTypes(o.DeclarationContentTypes)
+	if e != nil {
+		return o, e
+	}
+	o.SAMLConfirmation, e = normalizeSAMLConfirmation(o.SAMLConfirmation)
 	if e != nil {
 		return o, e
 	}
@@ -607,12 +663,14 @@ func reportableRuleObserver(reportable map[int]bool) func(rule types.RuleMetadat
 	}
 }
 
-// compileDecodingWAFs builds the decode and GraphQL-literal engines when
-// either is enabled; nil WAFs mean the features are off. It also reports
-// whether GraphQL confirmation applies.
+// compileDecodingWAFs builds the decode engine and the literal engine (GraphQL
+// and OData strings, confirmed upload names) when a feature needs them; nil WAFs mean
+// the features are off. It also reports whether GraphQL confirmation applies.
 func compileDecodingWAFs(decodeConfiguration coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, graphqlConfirm bool, e error) {
 	graphqlConfirm = options.GraphQLConfirmation == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm {
+	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
+	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
+	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm {
 		return nil, nil, false, nil
 	}
 	removed := exclusionRemovalDirective(options.Exclusions)
@@ -669,7 +727,7 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	if e != nil {
 		return nil, e
 	}
-	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n" + exceptionDirectives(options.ScopedExclusions))
+	configuration := coraza.NewWAFConfig().WithRootFS(files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(managedSettings(options) + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + "\n" + exceptionDirectives(options.ScopedExclusions))
 	if packEnabled(options, pack) {
 		configuration = configuration.WithDirectivesFromFile(detectionPackMount + "*.conf")
 	}
@@ -684,7 +742,7 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	if e != nil {
 		return nil, invalid("managed signature configuration could not compile")
 	}
-	// The decode engine also inspects GraphQL string literals.
+	// The decode engine also inspects GraphQL string literals and file names.
 	decodeWAF, literalWAF, graphqlConfirm, e := compileDecodingWAFs(decodeConfiguration, options, known)
 	if e != nil {
 		return nil, e
@@ -695,7 +753,15 @@ func compileManagedSignaturesWithPack(set signatureSet, options managedSignature
 	}
 	proseConfirm := options.ProseConfirmation == "on" && aegisThreshold
 	proseDecoded := proseConfirm && options.ProseDecoded == "on"
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable}, nil
+	var unixCommands, mailHeaders *regexp.Regexp
+	var windowsCommands map[int]*regexp.Regexp
+	if proseConfirm {
+		unixCommands, windowsCommands = unixCommandPattern(set), windowsCommandPatterns(set)
+		if packEnabled(options, pack) {
+			mailHeaders = mailHeaderPattern(pack)
+		}
+	}
+	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, AegisThreshold: aegisThreshold, ProseConfirm: proseConfirm, ProseDecoded: proseDecoded, UnixCommands: unixCommands, MailHeaders: mailHeaders, GraphQLConfirm: graphqlConfirm, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommands}, nil
 }
 func managedRuntimeKey(o managedSignatureOptions) string {
 	raw, _ := json.Marshal(o)

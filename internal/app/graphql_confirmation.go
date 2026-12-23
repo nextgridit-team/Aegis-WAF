@@ -16,9 +16,10 @@ import (
 // When the GraphQL-over-HTTP argument parses as a valid executable document,
 // its grammar — names, punctuation, numbers, variables — cannot carry an
 // injection; only string literals carry data. The threshold decision then
-// does not count regex-only SQLi/XSS/command-injection weight on that
-// argument, and the document's string literals are inspected on their own by
-// the CRS detectors (the decode engine). libinjection rules on the whole
+// does not count regex-only SQLi/XSS/command-injection weight, or the
+// detection pack's database operator weight, on that argument, and the
+// document's string literals are inspected on their own by the same detectors
+// (the decode engine). libinjection rules on the whole
 // argument and every other family still count. A value that does not parse,
 // or exceeds a bound, scores exactly as before, and a request that would
 // confirm more than graphqlMaxDocuments documents confirms none of them (the
@@ -37,8 +38,10 @@ const (
 var graphqlArgumentName = regexp.MustCompile(`^(?:json\.(?:[0-9]{1,4}\.)?)?query$`)
 
 // graphqlConfirmable reports whether a rule's weight on a valid GraphQL
-// document is grammar noise: regex command-injection, XSS and SQLi rules.
-// libinjection's rules (941100, 941101, 942100) always count.
+// document is grammar noise: regex command-injection, XSS and SQLi rules. The
+// detection pack's database operator rules have a check of their own
+// (graphql_operators.go). libinjection's rules
+// (941100, 941101, 942100) always count.
 func graphqlConfirmable(id int) bool {
 	switch {
 	case id == 941100 || id == 941101 || id == 942100:

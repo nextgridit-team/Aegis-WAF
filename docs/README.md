@@ -30,7 +30,8 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Tune inspection bounds and false positives              | [Body inspection controls](body-inspection.md) · [Security tuning](security-tuning.md)                                                                                                                                                      |
 | Configure trusted proxies, headers and CIDR exemptions  | [Headers and client identity](headers-and-cidrs.md)                                                                                                                                                                                         |
 | Configure selective local CAPTCHA and scoped clearance  | [Bot protection](bot-protection.md)                                                                                                                                                                                                         |
-| Understand the proposed client risk scoring design     | [Client risk scoring](client-risk-scoring.md)                                                                                                                                                                                              |
+| Understand client risk scoring in Observe mode         | [Client risk scoring](client-risk-scoring.md)                                                                                                                                                                                              |
+| Understand the proposed AI-operator toolkit design     | [AI-operator toolkit](ai-operator-toolkit.md)                                                                                                                                                                                             |
 | Reuse addresses and groups                              | [Address objects](address-objects.md)                                                                                                                                                                                                       |
 | Download Geo data and apply geographical decisions      | [Geolocation](geolocation.md)                                                                                                                                                                                                               |
 
@@ -52,14 +53,16 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Goal                                                           | Guide                                                                          |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Understand protection boundaries and operator responsibilities | [Security model](security.md) · [Encryption at rest](encryption-at-rest.md)    |
+| Sign administrators in locally or through one OIDC provider  | [Security model](security.md)                                                 |
 | Report a vulnerability privately                               | [Security policy](../SECURITY.md)                                              |
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |
 | Use the management API                                         | [API reference](management-api.md)                                             |
 | Build, test and inspect verification results                   | [Development](development.md) · [Verification](verification.md)                |
+| Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
 | Maintain accurate public documentation                         | [Documentation guidelines](maintaining-documentation.md)                       |
-| Follow how issues become reviewed, merged changes              | [Agent-assisted development workflow](agent-workflow.md)                       |
+| Follow how issues become reviewed, merged changes              | [Contributor workflow](agent-workflow.md)                                      |
 
 ## Proposals and research
 
@@ -69,4 +72,7 @@ These documents record ideas or design research; their inclusion does not mean t
 - [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
 - [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.
 - [Cloudflare rule design research](cloudflare-rule-design.md).
-- [Client risk scoring design](client-risk-scoring.md): signals, decay, tiers, storage, management API and staging for cross-request client reputation.
+- [Dashboard redesign stage 1](dashboard-redesign.md): task-flow audit of the six operator jobs with screenshots, information architecture, design-system tokens, the WCAG 2.2 AA target and the stack decision, followed by the staged rebuild plan.
+- [Client risk scoring design](client-risk-scoring.md): signals, decay, tiers, storage, management API and staging for cross-request client reputation; stage 2 (Observe mode) is shipped, the enforcement stages are proposed.
+- [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.
+- [Protocol coverage investigation](protocol-coverage.md): what body-inspecting WebSocket frames, binary gRPC and HTTP/3 would cost, priced against the current engine.

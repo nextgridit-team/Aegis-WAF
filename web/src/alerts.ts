@@ -68,6 +68,7 @@ const kinds: Record<string, string> = {
   feed_stale: "Rule feed staleness or sync failure",
   flood_capacity_exceeded: "Flood limiter capacity exceeded",
   management_plaintext_non_loopback: "Management plaintext (non-loopback)",
+  access_log_loss: "Access log loss (events dropped)",
 };
 export function makeAlertsPage(c: Context) {
   let serial = 0,

@@ -137,6 +137,11 @@ type identity struct {
 	// nil: they are not administrator sessions and keep their own scope
 	// model in agentAccess.
 	ApplicationScope []int64
+	// TightenOnly and AgentCaps carry an agent key's boundary (#224) onto
+	// the shared handlers, which enforce ownership, TTLs, caps and policy
+	// deltas. Both stay zero for administrator sessions.
+	TightenOnly bool
+	AgentCaps   agentCaps
 }
 type endpoint func(http.ResponseWriter, *http.Request, identity) error
 
@@ -154,7 +159,21 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				respond(w, 403, map[string]string{"error": "agent operation rejected"})
 				return
 			}
-			who = identity{Username: fmt.Sprintf("agent-key:%d", invocation.Principal.ID)}
+			// Key boundaries (#224) sit beside the scope check, before any
+			// handler, exactly like the administrator application-scope
+			// check below: application scope, tighten-only and caps load
+			// with the key on every request, and refusals are audited.
+			if e := a.authorizeAgentInvocation(ctx, r, invocation.Principal); e != nil {
+				var refusal agentRefusedError
+				if errors.As(e, &refusal) {
+					a.auditAgentRefusal(ctx, invocation.Principal, refusal, r.Pattern)
+					respond(w, 403, map[string]string{"error": refusal.message})
+					return
+				}
+				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
+				return
+			}
+			who = identity{Username: fmt.Sprintf("agent-key:%d", invocation.Principal.ID), ApplicationScope: invocation.Principal.ApplicationScope, TightenOnly: invocation.Principal.TightenOnly, AgentCaps: invocation.Principal.Caps}
 		}
 		if auth && !internal {
 			var cookie *http.Cookie
@@ -229,10 +248,12 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 func (a *App) Management() http.Handler {
 	m := http.NewServeMux()
 	applicationAccessAPI(a, m)
+	applicationDeclarationsAPI(a, m)
 	m.Handle("GET /metrics", a.metricsHandler())
 	m.HandleFunc("GET /api/metrics", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { a.serveMetrics(w, r); return nil }))
 	alertAPI(a, m)
 	rateStateAPI(a, m)
+	clientRiskAPI(a, m)
 	logSettingsAPI(a, m)
 	dashboardAPI(a, m)
 	signatureAPI(a, m)
@@ -261,6 +282,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/setup", a.wrap(false, a.setup))
 	m.HandleFunc("POST /api/login", a.wrap(false, a.login))
 	adminAPI(a, m)
+	adminSSORoutes(a, m)
 	m.HandleFunc("POST /api/logout", a.wrap(true, a.logout))
 	m.HandleFunc("GET /api/me", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		respond(w, 200, map[string]any{"username": i.Username, "csrf": i.CSRF, "role": i.Role, "mfa_enabled": i.MFAEnabled})
@@ -271,9 +293,10 @@ func (a *App) Management() http.Handler {
 		if s := a.active.Load(); s != nil {
 			v = s.version
 		}
-		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.dropped.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback()})
+		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.loss.total(), "dropped_access_logs_by_cause": a.loss.snapshot(), "access_events_generated": a.accessSequence.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "access_spool": a.spool.Snapshot(), "dropped_spool_overflow": a.spoolOverflow.Load(), "dropped_spool_expired": a.spoolExpired.Load(), "dropped_spool_corrupt": a.spoolCorrupt.Load(), "dropped_spool_write_failed": a.spoolWriteFailed.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback()})
 		return nil
 	}))
+	m.HandleFunc("GET /api/key-rotation", a.wrap(true, a.serveKeyRotation))
 	m.HandleFunc("GET /api/sites", a.wrap(true, a.listSites))
 	m.HandleFunc("GET /api/config-export", a.wrap(true, a.exportConfig))
 	m.HandleFunc("POST /api/config-import", a.wrap(true, a.importConfig))
@@ -281,6 +304,9 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
 	m.HandleFunc("PUT /api/sites/{id}", a.wrap(true, a.saveSite))
 	m.HandleFunc("DELETE /api/sites/{id}", a.wrap(true, a.deleteSite))
+	m.HandleFunc("GET /api/sites/{id}/api-contract", a.wrap(true, a.apiContractCurrent))
+	m.HandleFunc("POST /api/sites/{id}/api-contract", a.wrap(true, a.apiContractImport))
+	m.HandleFunc("GET /api/sites/{id}/api-contract/endpoints", a.wrap(true, a.apiContractEndpoints))
 	m.HandleFunc("GET /api/certificates", a.wrap(true, a.listCertificates))
 	m.HandleFunc("POST /api/certificates", a.wrap(true, a.upload))
 	m.HandleFunc("PUT /api/certificates/{id}", a.wrap(true, a.upload))
@@ -361,7 +387,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if len(body.Username) < 3 || len(body.Username) > 64 || strings.TrimSpace(body.Username) != body.Username || len(body.Password) < 14 || len(body.Password) > 72 {
 		return invalid("username must be 3–64 characters; password must be 14–72 bytes")
 	}
-	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), 12)
+	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -393,6 +419,8 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	return nil
 }
 
+// The dummy hash equalizes unknown-username login timing; it keeps the
+// production cost because it is generated before any configuration is read.
 var dummyPassword, _ = bcrypt.GenerateFromPassword([]byte("invalid-login-timing-placeholder"), 12)
 
 func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -412,7 +440,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var id int64
 	var pw string
 	var mfaEnrolled bool
-	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1", b.Username).Scan(&id, &pw, &mfaEnrolled)
+	// Accounts provisioned over SSO carry no local password; they are
+	// skipped exactly like unknown usernames so a local takeover of their
+	// name is impossible.
+	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1 AND password_hash IS NOT NULL", b.Username).Scan(&id, &pw, &mfaEnrolled)
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		return e
 	}
@@ -491,6 +522,17 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request, i identity) error {
 func (a *App) list(w http.ResponseWriter, r *http.Request, sql string) error {
 	var data []byte
 	if e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM ("+sql+") x").Scan(&data); e != nil {
+		return e
+	}
+	respond(w, 200, json.RawMessage(data))
+	return nil
+}
+
+// listArgs is list with bind parameters — used by the scoped list
+// endpoints that filter on an agent key's application scope (#224).
+func (a *App) listArgs(w http.ResponseWriter, r *http.Request, sql string, args ...any) error {
+	var data []byte
+	if e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM ("+sql+") x", args...).Scan(&data); e != nil {
 		return e
 	}
 	respond(w, 200, json.RawMessage(data))

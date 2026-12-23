@@ -58,6 +58,10 @@ func (p dnsTestProvider) Present(host, token, response string) error {
 }
 func (p dnsTestProvider) CleanUp(string, string, string) error { return nil }
 func TestDNSIntegration(t *testing.T) {
+	// Not parallel: like TestIntegration's ACME subtest, this test swaps the
+	// process-global http.DefaultTransport, which every parallel test's
+	// http.Client reads per call. Running exclusively keeps that write from
+	// racing them.
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	ctx := context.Background()
@@ -149,9 +153,7 @@ func TestDNSIntegration(t *testing.T) {
 	defer ca.server.Close()
 	ca.dns = true
 	ca.dnsValidate = func() bool { mu.Lock(); defer mu.Unlock(); return len(records) > 0 }
-	oldTransport := http.DefaultTransport
-	http.DefaultTransport = ca.server.Client().Transport
-	defer func() { http.DefaultTransport = oldTransport }()
+	oldTransport := swapDefaultTransport(t, ca.server.Client().Transport)
 	// The test transport above needs an independent plain HTTP transport to the fake API.
 	a.dnsTransport = dnsTestTransport(func(r *http.Request) (*http.Response, error) {
 		clone := r.Clone(r.Context())

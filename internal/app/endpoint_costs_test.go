@@ -77,6 +77,7 @@ func TestUpstreamTimeAbsentWhenNotForwarded(t *testing.T) {
 }
 
 func TestEndpointCostsAPI(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	server := httptest.NewServer(a.Management())

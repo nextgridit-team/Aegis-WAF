@@ -81,6 +81,7 @@ func TestAddressDisplaySpecificity(t *testing.T) {
 	}
 }
 func TestResponseStatusBreakdownIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	ctx := context.Background()

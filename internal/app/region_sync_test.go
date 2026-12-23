@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
-	"github.com/oschwald/maxminddb-golang/v2"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -14,6 +13,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
 func TestRegionalLookup(t *testing.T) {
@@ -34,6 +35,7 @@ func TestRegionalLookup(t *testing.T) {
 	}
 }
 func TestGeoSyncIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	ctx := context.Background()

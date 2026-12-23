@@ -10,6 +10,7 @@ import (
 )
 
 func TestIdentityProviderManagement(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	input := identityProviderInput{identityProviderSettings: identityProviderSettings{Name: "Company", Type: "oidc", Enabled: true, OIDC: &oidcSettings{Issuer: "https://identity.example.test", ClientID: "aegis"}}, Secret: "provider-secret-do-not-return"}
 	id := mustID(t, api.call("POST", "/api/identity-providers", input, 200))
@@ -58,6 +59,7 @@ func TestIdentityProviderManagement(t *testing.T) {
 }
 
 func TestApplicationAccessIndependentOfInspection(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, forwarded := captchaFixture(t)
 	id := mustID(t, api.call("POST", "/api/identity-providers", identityProviderInput{identityProviderSettings: identityProviderSettings{Name: "Independent access", Type: "oidc", Enabled: true, OIDC: &oidcSettings{Issuer: "https://identity.example.test", ClientID: "aegis"}}}, 200))
 	access := applicationAccessInput{applicationAccessSettings: applicationAccessSettings{Enabled: true, ProviderID: id, PublicOrigin: "https://bot.test", AllowedGroups: []string{"finance"}, SessionMinutes: 30}}

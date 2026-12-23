@@ -48,7 +48,7 @@ func readAegisXML(reader io.Reader) ([]string, []string, error) {
 	dec.Entity = xml.HTMLEntity
 	for {
 		token, err := dec.Token()
-		if err != nil && err != io.EOF && !isAegisXMLUnexpectedEOF(err) {
+		if err != nil && !errors.Is(err, io.EOF) && !isAegisXMLUnexpectedEOF(err) {
 			return nil, nil, err
 		}
 		if token == nil {

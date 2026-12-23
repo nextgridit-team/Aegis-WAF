@@ -36,6 +36,7 @@ func TestSimulationCandidateBinding(t *testing.T) {
 }
 
 func TestSimulationIntegration(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, forwarded := captchaFixture(t)
 	api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), defaultProtection(), 200)
 	rule := probeRule("path", "", "regex", `^/private`)

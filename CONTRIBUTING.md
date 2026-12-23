@@ -11,7 +11,9 @@ local checks, review criteria, false-positive reports and publication. The
 provides the information reviewers need. Prefer one rule per PR; closely related
 rules may share a submission when that makes review clearer.
 
-For application changes, follow [development and verification](docs/development.md).
+For application changes, follow [development and verification](docs/development.md), and meet the
+[engineering standard](docs/engineering-standards.md): `make lint` and the pull-request checks
+enforce it on changed lines.
 Every application change starts as an issue and lands through a reviewed pull request; see the
 [issue → PR → review → merge workflow](docs/agent-workflow.md).
 Describe every application change in a changelog fragment — a new
