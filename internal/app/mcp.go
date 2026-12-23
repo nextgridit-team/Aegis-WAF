@@ -24,6 +24,16 @@ type agentPrincipal struct {
 	ID     int64
 	Name   string
 	Scopes []string
+	// ApplicationScope, TightenOnly and Caps are the key's boundary (#224):
+	// nil scope means every application (the default for existing keys);
+	// tighten-only keys may only make changes that strengthen protection;
+	// caps bound the active blocks and exclusion lifetimes a key may create.
+	// All three load with the key on every request, so recording or changing
+	// a boundary takes effect on the next request, as revocation already
+	// does.
+	ApplicationScope []int64
+	TightenOnly      bool
+	Caps             agentCaps
 }
 type agentContextKey struct{}
 
@@ -106,14 +116,22 @@ func agentAPI(a *App, m *http.ServeMux) {
 		return nil
 	}))
 	m.HandleFunc("GET /api/agent-keys", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, "SELECT id,name,prefix,scopes,allowed_addresses,created_at,expires_at,revoked_at FROM agent_keys ORDER BY id DESC LIMIT 200")
+		// The boundary columns and the key's recent refused attempts
+		// (#224) ride on the list itself: the dashboard renders both from
+		// this one response.
+		return a.list(w, r, `SELECT k.id,k.name,k.prefix,k.scopes,k.allowed_addresses,k.application_scope,k.tighten_only,k.caps,k.created_at,k.expires_at,k.revoked_at,
+			(SELECT coalesce(jsonb_agg(jsonb_build_object('at',x.at,'action',x.action,'resource',x.resource) ORDER BY x.at DESC),'[]'::jsonb) FROM (SELECT at,action,resource FROM audit_events WHERE actor='agent-key:'||k.id::text AND action LIKE 'agent.%\_refused' ORDER BY at DESC LIMIT 5) x) AS recent_refusals
+			FROM agent_keys k ORDER BY k.id DESC LIMIT 200`)
 	}))
 	m.HandleFunc("POST /api/agent-keys", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		var input struct {
-			Name    string           `json:"name"`
-			Scopes  []string         `json:"scopes"`
-			Allowed addressSelection `json:"allowed_addresses"`
-			Days    int              `json:"expires_in_days"`
+			Name             string           `json:"name"`
+			Scopes           []string         `json:"scopes"`
+			Allowed          addressSelection `json:"allowed_addresses"`
+			Days             int              `json:"expires_in_days"`
+			ApplicationScope json.RawMessage  `json:"application_scope"`
+			TightenOnly      bool             `json:"tighten_only"`
+			Caps             agentCaps        `json:"caps"`
 		}
 		if e := decode(w, r, &input); e != nil {
 			return e
@@ -134,6 +152,13 @@ func agentAPI(a *App, m *http.ServeMux) {
 		if len(input.Scopes) == 0 {
 			input.Scopes = []string{"read"}
 		}
+		scope, e := a.validateApplicationScope(r.Context(), input.ApplicationScope)
+		if e != nil {
+			return e
+		}
+		if e := validateAgentCaps(input.Caps); e != nil {
+			return e
+		}
 		var random [32]byte
 		if _, e := rand.Read(random[:]); e != nil {
 			return e
@@ -141,22 +166,35 @@ func agentAPI(a *App, m *http.ServeMux) {
 		secret := "aegis_mcp_" + base64.RawURLEncoding.EncodeToString(random[:])
 		allowed, _ := json.Marshal(input.Allowed)
 		scopes, _ := json.Marshal(input.Scopes)
+		storedScope, e := storedScope(scope)
+		if e != nil {
+			return e
+		}
+		capsJSON := "null"
+		if input.Caps.hasAnyCap() {
+			caps, e := json.Marshal(input.Caps)
+			if e != nil {
+				return e
+			}
+			capsJSON = string(caps)
+		}
 		var id int64
-		if e := a.change(r.Context(), func(tx pgx.Tx) error {
+		ctx := r.Context()
+		if e = a.change(ctx, func(tx pgx.Tx) error {
 			var count int
-			if e := tx.QueryRow(r.Context(), "SELECT count(*) FROM agent_keys WHERE revoked_at IS NULL AND expires_at>now()").Scan(&count); e != nil {
+			if e := tx.QueryRow(ctx, "SELECT count(*) FROM agent_keys WHERE revoked_at IS NULL AND expires_at>now()").Scan(&count); e != nil {
 				return e
 			}
 			if count >= 100 {
 				return invalid("at most 100 active agent keys")
 			}
-			if e := tx.QueryRow(r.Context(), "INSERT INTO agent_keys(name,prefix,token_hash,scopes,allowed_addresses,expires_at) VALUES($1,$2,$3,$4,$5,now()+$6*interval '1 day') RETURNING id", input.Name, secret[:16], hash(secret), scopes, allowed, input.Days).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO agent_keys(name,prefix,token_hash,scopes,allowed_addresses,expires_at,application_scope,tighten_only,caps) VALUES($1,$2,$3,$4,$5,now()+$6*interval '1 day',$7::jsonb,$8,$9::jsonb) RETURNING id", input.Name, secret[:16], hash(secret), scopes, allowed, input.Days, storedScope, input.TightenOnly, capsJSON).Scan(&id); e != nil {
 				return e
 			}
-			if e := validateAgentAddresses(r.Context(), tx); e != nil {
+			if e := validateAgentAddresses(ctx, tx); e != nil {
 				return e
 			}
-			return audit(r.Context(), tx, i.Username, "agent.key_created", strconv.FormatInt(id, 10))
+			return audit(ctx, tx, i.Username, "agent.key_created", strconv.FormatInt(id, 10))
 		}); e != nil {
 			return e
 		}
@@ -226,8 +264,9 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	if len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ") || len(auth[0]) > 256 {
 		return p, apiError{401, "agent API key required"}
 	}
-	var raw, allowed []byte
-	e = tx.QueryRow(r.Context(), "SELECT id,name,scopes,allowed_addresses FROM agent_keys WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()", hash(strings.TrimPrefix(auth[0], "Bearer "))).Scan(&p.ID, &p.Name, &raw, &allowed)
+	var raw, allowed, scope, caps []byte
+	var tightenOnly bool
+	e = tx.QueryRow(r.Context(), "SELECT id,name,scopes,allowed_addresses,coalesce(application_scope,'\"all\"'),tighten_only,caps FROM agent_keys WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>now()", hash(strings.TrimPrefix(auth[0], "Bearer "))).Scan(&p.ID, &p.Name, &raw, &allowed, &scope, &tightenOnly, &caps)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return p, apiError{401, "agent API key rejected"}
 	}
@@ -236,6 +275,17 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	}
 	if e = json.Unmarshal(raw, &p.Scopes); e != nil {
 		return p, e
+	}
+	// A stored scope that fails to parse yields an empty set and denies
+	// everything except reads the catalog already gates: the column only
+	// ever holds validated values, so an unparseable one means the record
+	// was tampered with.
+	p.ApplicationScope = parseApplicationScope(scope)
+	p.TightenOnly = tightenOnly
+	if len(caps) > 0 {
+		if e = json.Unmarshal(caps, &p.Caps); e != nil {
+			return p, e
+		}
 	}
 	var selection addressSelection
 	if e = json.Unmarshal(allowed, &selection); e != nil {
@@ -320,20 +370,34 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 	listPolicies := func(w http.ResponseWriter, r *http.Request, _ identity) error {
 		return a.list(w, r, `SELECT p.id,p.revision,p.spec,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
 	}
+	scopedPolicies := func(w http.ResponseWriter, r *http.Request, _ identity) error {
+		return a.listArgs(w, r, `SELECT p.id,p.revision,p.spec,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p WHERE p.id IN (SELECT policy_id FROM policy_assignments WHERE site_id=ANY($1)) ORDER BY p.id`, principal.ApplicationScope)
+	}
+	scopedSites := func(w http.ResponseWriter, r *http.Request, _ identity) error {
+		return a.listArgs(w, r, "SELECT s.*,coalesce((SELECT (aa.settings->>'enabled')::bool FROM application_access aa WHERE aa.site_id=s.id),false) AS access_required,p.settings AS protection,h.settings AS headers,coalesce((SELECT jsonb_agg(jsonb_build_object('id',pol.id,'name',pol.spec->>'name','mode',pol.spec->>'mode','revision',pol.revision,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,pol.id) FROM policy_assignments b JOIN policies pol ON pol.id=b.policy_id WHERE b.site_id=s.id),'[]'::jsonb) AS policies FROM sites s LEFT JOIN protection_settings p ON p.site_id=s.id LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.id=ANY($1) ORDER BY s.id", principal.ApplicationScope)
+	}
+	scopedRules := func(w http.ResponseWriter, r *http.Request, _ identity) error {
+		return a.listArgs(w, r, `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules WHERE site_id=ANY($1) ORDER BY id`, principal.ApplicationScope)
+	}
+	applications, policies, rules := a.listSites, listPolicies, a.listRules
+	if principal.ApplicationScope != nil {
+		// Scoped keys see only their own applications, policies and rules.
+		applications, policies, rules = scopedSites, scopedPolicies, scopedRules
+	}
 	tools := []tool{
 		{"list_signature_sets", "Read loaded managed signature sets.", "read", "GET", func(w http.ResponseWriter, r *http.Request, _ identity) error {
 			return a.list(w, r, "SELECT id,name,version,digest,rule_count FROM signature_sets ORDER BY id")
 		}, false, false},
 		{"get_dashboard", "Read global traffic aggregates for the last 15 minutes.", "read", "GET", a.dashboard, false, false},
-		{"list_applications", "Read protected applications and their configuration.", "read", "GET", a.listSites, false, false},
-		{"list_policies", "Read policy definitions and revisions with each policy's built_in flag and applications assignments, mirroring GET /api/policies.", "read", "GET", listPolicies, false, false},
-		{"list_rules", "Read custom rule definitions and activation status.", "read", "GET", a.listRules, false, false},
+		{"list_applications", "Read protected applications and their configuration.", "read", "GET", applications, false, false},
+		{"list_policies", "Read policy definitions and revisions with each policy's built_in flag and applications assignments, mirroring GET /api/policies.", "read", "GET", policies, false, false},
+		{"list_rules", "Read custom rule definitions and activation status.", "read", "GET", rules, false, false},
 		{"get_rule_schema", "Read the declarative rule format, fact fields and bounds.", "read", "GET", func(w http.ResponseWriter, r *http.Request, _ identity) error {
 			respond(w, 200, json.RawMessage(ruleSchema))
 			return nil
 		}, false, false},
 		{"list_access_logs", "Read request metadata with optional filters (input keys: site_id, client_ip as exact IP or CIDR, blocked, status, rule_id, request_id, host, policy_id, path_class, from/to as RFC3339, limit up to 200) and cursor pagination; returns {rows,next_cursor}. The same filters, plus a bounded CSV/JSON export, are available through management_operation on GET /api/access-logs and /api/access-logs/export. No request bodies or retained evidence. Requires evidence permission.", "evidence", "GET", a.listAccess, false, true},
-		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content.", "evidence", "GET", a.requestDetails, true, false},
+		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content. The response omits the recorded policy snapshot by default; pass include_policy_snapshot true only when that definition itself is needed.", "evidence", "GET", a.requestDetails, true, false},
 		{"list_evidence", "Read opt-in retained traffic samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
@@ -354,6 +418,9 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			props["id"] = map[string]any{"type": "integer", "minimum": 1}
 			required = append(required, "id")
 		}
+		if t.name == "get_request_details" {
+			props["include_policy_snapshot"] = map[string]any{"type": "boolean", "description": "Return the full recorded policy snapshot; the default response omits it"}
+		}
 		if t.body {
 			props["input"] = map[string]any{"type": "object"}
 			required = append(required, "input")
@@ -364,9 +431,10 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				return agentError("permission denied"), nil
 			}
 			var args struct {
-				SimulationID string          `json:"simulation_id,omitempty"`
-				ID           int64           `json:"id"`
-				Input        json.RawMessage `json:"input"`
+				SimulationID          string          `json:"simulation_id,omitempty"`
+				ID                    int64           `json:"id"`
+				Input                 json.RawMessage `json:"input"`
+				IncludePolicySnapshot bool            `json:"include_policy_snapshot,omitempty"`
 			}
 			decoder := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
 			decoder.DisallowUnknownFields()
@@ -383,6 +451,13 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			if len(payload) == 0 {
 				payload = json.RawMessage(`{}`)
 			}
+			// Key boundaries (#224): scope the tool call to the key's
+			// applications before anything runs, narrowing list reads to
+			// the scope and refusing out-of-scope targets.
+			payload, scopeQuery, e := a.agentToolBoundary(ctx, current, t.name, args.ID, payload)
+			if e != nil {
+				return agentError(e.Error()), nil
+			}
 			path, pattern := "/api", ""
 			switch t.name {
 			case "activate_rule", "disable_rule":
@@ -393,11 +468,15 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				path = fmt.Sprintf("/api/policies/%d", args.ID)
 				pattern = "PUT /api/policies/{id}"
 			case "list_access_logs":
-				query, err := accessLogQueryFromInput(args.Input)
+				query, err := accessLogQueryFromInput(payload)
 				if err != nil {
 					return agentError(err.Error()), nil
 				}
 				path = "/api/access-logs" + query
+			case "get_request_details":
+				if args.IncludePolicySnapshot {
+					path = "/api?include_policy_snapshot=true"
+				}
 			}
 			if pattern != "" {
 				candidate, err := simulationCandidateHash(t.method, path, payload)
@@ -408,9 +487,14 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			}
 			r, _ := http.NewRequestWithContext(ctx, t.method, "http://internal"+path, bytes.NewReader(payload))
 			r.Header.Set("Content-Type", "application/json")
+			if scopeQuery != "" {
+				// A scoped key's dashboard and evidence reads carry the
+				// site filter the boundary chose (#224).
+				r.URL.RawQuery = scopeQuery
+			}
 			r.SetPathValue("id", strconv.FormatInt(args.ID, 10))
 			output := &agentOutput{header: http.Header{}, status: 200}
-			actor := identity{Username: fmt.Sprintf("agent-key:%d", current.ID)}
+			actor := identity{Username: fmt.Sprintf("agent-key:%d", current.ID), ApplicationScope: current.ApplicationScope, TightenOnly: current.TightenOnly, AgentCaps: current.Caps}
 			if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.tool_called',$2)", actor.Username, t.name); e != nil {
 				return agentError("audit store unavailable"), nil
 			}

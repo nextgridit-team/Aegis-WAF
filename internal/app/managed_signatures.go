@@ -33,6 +33,10 @@ type managedSignatureOptions struct {
 	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
+	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
+	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
+	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
+	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
 	RichTextFields          []richTextField      `json:"rich_text_fields,omitempty"`
@@ -49,6 +53,7 @@ type managedSignatureOptions struct {
 	OutboundThreshold       int                  `json:"outbound_threshold"`
 	ArgumentLimit           int                  `json:"argument_limit"`
 	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	SAMLConfirmation        string               `json:"saml_confirmation,omitempty"`
 	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
 	TextMediaTypes          string               `json:"text_media_types,omitempty"`
 	HeaderInspection        string               `json:"header_inspection,omitempty"`
@@ -77,15 +82,29 @@ type managedSignatureRuntime struct {
 	StreamWAF coraza.WAF
 	DecodeWAF coraza.WAF
 	// HasBlockingRule reports whether the set carries CRS's inbound anomaly
-	// evaluation (949110). The prose, GraphQL, markup and rich-text
-	// confirmations only change the blocking decision when it does; those
-	// per-request switches live in the binding's options, not this shared
-	// runtime (issue #236).
+	// evaluation (949110). The prose, GraphQL, markup, rich-text, upload and
+	// image confirmations only change the blocking decision when it does;
+	// those per-request switches live in the binding's options, not this
+	// shared runtime (issue #236).
 	HasBlockingRule bool
-	// LiteralWAF inspects GraphQL string literals: the decode engine's
-	// detectors, compiled even when decode inspection itself is off.
+	// UnixCommands is the pattern of 932235, for sentence confirmation
+	// (issue #334). It is extracted from the set's rules, so the shared
+	// runtime carries it and the per-transaction modes gate its use on
+	// prose confirmation.
+	UnixCommands *regexp.Regexp
+	// MailHeaders is the pattern of 600020 (issue #355), extracted from the
+	// detection pack mounted in the set; nil without the pack. The
+	// per-transaction modes gate its use on mail confirmation.
+	MailHeaders *regexp.Regexp
+	// LiteralWAF inspects GraphQL string literals and confirmed upload
+	// names: the decode engine's detectors, compiled even when decode
+	// inspection itself is off.
 	LiteralWAF coraza.WAF
 	Reportable map[int]bool
+	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
+	// #364). Set-derived like UnixCommands, so the shared runtime carries
+	// them and the modes gate their use on prose confirmation.
+	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -102,6 +121,9 @@ type managedSignatureResult struct {
 	// Decoded names the request values whose Base64-decoded form matched
 	// (field, transformation chain, rule ids); never the decoded text.
 	Decoded []decodedField `json:"decoded,omitempty"`
+	// SAMLConfirmed names the arguments whose decoded value is a SAML message
+	// inspected without its XML envelope (issue #233).
+	SAMLConfirmed []string `json:"saml_confirmed_fields,omitempty"`
 	// XML names the field and kind of an XML entity declaration, external
 	// DTD or XInclude (layer "xml", issue #160); never the declaration.
 	XML *xmlFinding `json:"xml,omitempty"`
@@ -109,6 +131,10 @@ type managedSignatureResult struct {
 	// prose that libinjection did not confirm; their weight was not counted
 	// toward the inbound threshold. They stay in RuleIDs.
 	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// PlaceholderWaived lists 942550 when its weight was not counted because it
+	// matched only quoted template placeholders (issue #308); it stays in
+	// RuleIDs.
+	PlaceholderWaived []int `json:"placeholder_waived_rule_ids,omitempty"`
 	// SearchWaived lists the SQLi rules whose weight was not counted because
 	// the argument is a Boolean search that cannot be valid SQL (issue
 	// #232); they stay in RuleIDs.
@@ -126,6 +152,19 @@ type managedSignatureResult struct {
 	// MarkupWaived lists the XSS rules whose weight was not counted because
 	// the argument is inert markup (issue #231); they stay in RuleIDs.
 	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
+	// UploadNameWaived lists 920120 when its weight was not counted because
+	// the uploaded file names are ordinary (issue #252); it stays in RuleIDs.
+	UploadNameWaived []int `json:"upload_name_waived_rule_ids,omitempty"`
+	// ImageWaived lists the attack rules whose weight was not counted because
+	// the argument is an image data URL (issue #296); they stay in RuleIDs.
+	ImageWaived []int `json:"image_waived_rule_ids,omitempty"`
+	// ODataWaived lists the SQL injection rules whose weight was not counted
+	// on OData query options (issue #297); they stay in RuleIDs.
+	ODataWaived []int `json:"odata_waived_rule_ids,omitempty"`
+	// DomainWaived lists 920440 when its weight was not counted because the
+	// path ends in a domain name or e-mail address (issue #319); it stays in
+	// RuleIDs.
+	DomainWaived []int `json:"domain_waived_rule_ids,omitempty"`
 	// HeaderFields names the request headers whose values, inspected as
 	// arguments header.<name>, matched a rule; never the values.
 	HeaderFields []string `json:"header_fields,omitempty"`
@@ -217,6 +256,18 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, invalid("GraphQL confirmation must be on or off")
 	}
 	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
+		return o, e
+	}
+	if o.UploadNames, e = normalizeUploadNames(o.UploadNames); e != nil {
+		return o, e
+	}
+	if o.ImageConfirmation, e = normalizeImageConfirmation(o.ImageConfirmation); e != nil {
+		return o, e
+	}
+	if o.ODataConfirmation, e = normalizeODataConfirmation(o.ODataConfirmation); e != nil {
+		return o, e
+	}
+	if o.DomainConfirmation, e = normalizeDomainConfirmation(o.DomainConfirmation); e != nil {
 		return o, e
 	}
 	if o.Paranoia == 0 {
@@ -331,6 +382,10 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, e
 	}
 	o.RichTextFields, e = normalizeRichTextFields(o.RichTextFields)
+	if e != nil {
+		return o, e
+	}
+	o.SAMLConfirmation, e = normalizeSAMLConfirmation(o.SAMLConfirmation)
 	if e != nil {
 		return o, e
 	}

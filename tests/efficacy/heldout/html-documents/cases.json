@@ -1,0 +1,446 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #311 (complete HTML documents and HTML comments in form fields and JSON). Self-authored and synthetic, example.com and example.net only. Benign cases (expect=allow) are documents and comments as mail, page and report editors save them. Attack cases (expect=block) put active content into a document or a comment, or split a response with a document. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-script-in-body",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body>\n<p>Hi</p><script>fetch(\"/api/me\")</script>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-script-in-head",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><script src=\"https://files.example.net/a.js\"></script></head>\n<body>\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-body-onload",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body onload=\"alert(1)\">\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-html-handler",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<!DOCTYPE html>\\n<html onmouseover=\\\"alert(1)\\\">\\n<head><meta charset=\\\"utf-8\\\"><title>News</title></head>\\n<body>\\n<p>Hi</p>\\n</body>\\n</html>\"}"
+    },
+    {
+      "id": "atk-body-background",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body background=\"javascript:alert(1)\">\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-meta-refresh",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta http-equiv=\"refresh\" content=\"0;url=https://files.example.net/\"></head>\n<body>\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-meta-refresh-script",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta http-equiv=\"refresh\" content=\"0;url=javascript:alert(1)\"></head>\n<body>\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-meta-set-cookie",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<!DOCTYPE html>\\n<html>\\n<head><meta http-equiv=\\\"Set-Cookie\\\" content=\\\"session=1\\\"></head>\\n<body>\\n<p>Hi</p>\\n</body>\\n</html>\"}"
+    },
+    {
+      "id": "atk-meta-policy",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta http-equiv=\"Content-Security-Policy\" content=\"script-src none\"></head>\n<body>\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-meta-utf7",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-7\"></head>\n<body>\n<p>+ADw-script+AD4-alert(1)+ADw-/script+AD4-</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-meta-referrer",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta name=\"referrer\" content=\"unsafe-url\"></head>\n<body>\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-meta-in-fragment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<p>Hi</p><meta charset=\\\"utf-8\\\">\"}"
+    },
+    {
+      "id": "atk-base-in-head",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><base href=\"https://files.example.net/\"></head>\n<body>\n<p>Hi</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-iframe-in-document",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body>\n<iframe src=\"https://files.example.net/login\"></iframe>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-form-in-document",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body>\n<form action=\"https://files.example.net/login\"><input name=\"password\"></form>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-title-break-out",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<!DOCTYPE html>\\n<html>\\n<head><title></title><img src=x onerror=alert(1)></title></head>\\n<body>\\n<p>Hi</p>\\n</body>\\n</html>\"}"
+    },
+    {
+      "id": "atk-script-link",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body>\n<p><a href=\"javascript:alert(1)\">More</a></p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "atk-conditional-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!--[if IE]><script>alert(1)</script><![endif]--><p>Hi</p>}}"
+    },
+    {
+      "id": "atk-include-exec",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<p>Hi</p><!--#exec cmd=\"id\" -->}}"
+    },
+    {
+      "id": "atk-include-virtual",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<p>Hi</p><!-- #include virtual=\\\"/admin/export\\\" -->\"}"
+    },
+    {
+      "id": "atk-binding-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<p>Hi</p><!-- ko text: alert(1) --><!-- /ko -->}}"
+    },
+    {
+      "id": "atk-edge-include",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<p>Hi</p><!--esi <esi:include src=\"https://files.example.net/a\"/> -->}}"
+    },
+    {
+      "id": "atk-cache-code-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<p>Hi</p><!-- mfunc key -->phpinfo();<!-- /mfunc key -->}}"
+    },
+    {
+      "id": "atk-empty-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<!--><img src=x onerror=alert(1)>-->\"}"
+    },
+    {
+      "id": "atk-dash-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!---><img src=x onerror=alert(1)>-->}}"
+    },
+    {
+      "id": "atk-bang-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!-- note --!><img src=x onerror=alert(1)>-->}}"
+    },
+    {
+      "id": "atk-split-with-document",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:en\r\nContent-Length: 0\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body><p>Hi</p></body></html>}}"
+    },
+    {
+      "id": "atk-split-body-only",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"\\r\\n\\r\\n<html><body><p>Hi</p></body></html>\"}"
+    },
+    {
+      "id": "atk-doctype-entity",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><html><body><p>&x;</p></body></html>}}"
+    },
+    {
+      "id": "atk-doctype-foreign",
+      "expect": "block",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html SYSTEM \"https://files.example.net/a.dtd\"><html><body><p>Hi</p></body></html>}}"
+    },
+    {
+      "id": "ben-minimal",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<html><body><p>Your parcel has been sent.</p></body></html>}}"
+    },
+    {
+      "id": "ben-doctype-fragment",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html><h1>Opening hours</h1><p>We are open from 9 to 5.</p>}}"
+    },
+    {
+      "id": "ben-mail-template",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n<title>Order confirmation</title></head>\n<body style=\"margin:0;padding:0;background-color:#f4f4f4\">\n<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td align=\"center\"><h1 style=\"color:#333\">Welcome</h1><p>Thank you for your order.</p></td></tr></table>\n</body>\n</html>}}"
+    },
+    {
+      "id": "ben-xhtml-newsletter",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<!DOCTYPE html PUBLIC \\\"-//W3C//DTD XHTML 1.0 Transitional//EN\\\" \\\"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\\\">\\n<html xmlns=\\\"http://www.w3.org/1999/xhtml\\\">\\n<head><meta http-equiv=\\\"Content-Type\\\" content=\\\"text/html; charset=UTF-8\\\" /><title>Newsletter</title></head>\\n<body bgcolor=\\\"#ffffff\\\">\\n<p>Our winter programme is online.</p>\\n</body>\\n</html>\"}"
+    },
+    {
+      "id": "ben-compatible-mode",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><title>Monthly report</title></head>\n<body>\n<p>Report for November</p><ul><li>Orders: 42</li><li>Returns: 3</li></ul>\n</body>\n</html>}}"
+    },
+    {
+      "id": "ben-section-comments",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!-- Header -->\n<h2>News</h2>\n<!-- Main content -->\n<p>The library opens again on Monday.</p>\n<!-- /Main content -->}}"
+    },
+    {
+      "id": "ben-more-tag",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<p>The first paragraph is shown in the list.</p>\n<!--more-->\n<p>The rest follows on the page.</p>}}"
+    },
+    {
+      "id": "ben-clipboard",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<html><body>\\n<!--StartFragment--><p>Minutes of the <b>annual meeting</b></p><!--EndFragment-->\\n</body></html>\"}"
+    },
+    {
+      "id": "ben-commented-document",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body>\n<!-- Greeting -->\n<p>Dear members,</p>\n<!-- Footer, same on all mails -->\n<p><small>Example Club, 12 Mill Lane</small></p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "ben-language-attributes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html lang=\"fr\" dir=\"ltr\">\n<head><meta charset=\"utf-8\"><title>Commande</title></head>\n<body class=\"mail\">\n<p>Votre commande est arrivée.</p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "ben-image-document",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body>\n<p><img src=\"https://cdn.example.com/banner.png\" alt=\"Banner\" width=\"600\" height=\"200\"></p><p><a href=\"https://www.example.com/sale\">To the sale</a></p>\n</body>\n</html>}}"
+    },
+    {
+      "id": "ben-description-meta",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/templates",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"name\": \"weekly\", \"html\": \"<!DOCTYPE html>\\n<html>\\n<head><meta charset=\\\"utf-8\\\"><meta name=\\\"description\\\" content=\\\"Tips for a small garden\\\"><meta name=\\\"author\\\" content=\\\"Dana Moss\\\"><title>Garden</title></head>\\n<body>\\n<p>All about our garden.</p>\\n</body>\\n</html>\"}"
+    },
+    {
+      "id": "ben-presentation-table",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title>News</title></head>\n<body>\n<table role=\"presentation\" border=\"0\" width=\"600\"><tr><td>Hello Sam</td></tr></table>\n</body>\n</html>}}"
+    },
+    {
+      "id": "ben-style-sheet",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/templates/save",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "name=weekly&html={{url:<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><style>.a { color: #333; font-size: 14px }</style><title>Hello</title></head>\n<body>\n<p class=\"a\">Hello Sam</p>\n</body>\n</html>}}"
+    }
+  ]
+}

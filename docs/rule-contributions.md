@@ -54,11 +54,15 @@ Authoring constraints, enforced at parse time on every load:
 
 - IDs live in the 600000–609999 band, one stable ID per rule, kebab-case file
   names (`[a-z0-9][a-z0-9-]*.conf`), at most 32 files of 64 KiB each per pack.
-- Every rule is `phase:2`, `pass`, `t:none` and `severity:'CRITICAL'` with a
-  `msg:'...'` summary, an `attack-class/<name>` tag and a `paranoia-level/1`
-  tag. Phase 1 is rejected: pack rules must score after CRS initialization
-  (rule 901) sets the scoring variables and before the blocking evaluation
-  (rule 949) reads them.
+- Every rule is `phase:2`, `pass`, `t:none,t:urlDecodeUni` (optionally followed
+  by `t:lowercase`) and `severity:'CRITICAL'` with a `msg:'...'` summary, an
+  `attack-class/<name>` tag and a `paranoia-level/1` tag. Phase 1 is rejected:
+  pack rules must score after CRS initialization (rule 901) sets the scoring
+  variables and before the blocking evaluation (rule 949) reads them. The
+  `urlDecodeUni` transform decodes percent-encoded values for matching — the
+  same transform CRS applies to these targets — so a payload sent percent-
+  encoded in a placement no parser decodes (multipart part, JSON string, text
+  body) reaches the regex decoded, like query and form values already do.
 - No disruptive actions (`deny`, `drop`, `redirect`, …). Pack rules only carry
   `setvar:tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}` — the
   policy's mode, paranoia level and thresholds keep deciding.

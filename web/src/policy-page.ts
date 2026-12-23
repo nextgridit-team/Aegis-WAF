@@ -6,6 +6,7 @@ import {
 } from "./policy-api-settings";
 import { mountPolicyExceptions } from "./policy-exceptions-editor";
 import { mountPolicyEndpointRates } from "./policy-endpoint-rates-editor";
+import { mountPolicyDeception } from "./policy-deception-editor";
 import { mountPolicyPickers } from "./policy-editor-pickers";
 import { mountPolicyLayout } from "./policy-editor-layout";
 import { mountPolicyControls } from "./policy-editor-controls";
@@ -116,7 +117,18 @@ type Spec = {
   site_requests_per_second: number;
   site_burst: number;
   endpoint_rates?: EndpointRateOverride[];
+  deception?: DeceptionSettings;
   groups: Group[];
+};
+type DeceptionSettings = {
+  traps?: TrapRule[];
+  decoy_response?: string;
+  decoy_content?: string;
+};
+type TrapRule = {
+  method?: string;
+  path_pattern: string;
+  match?: string;
 };
 type EndpointRateOverride = {
   path_pattern: string;
@@ -325,6 +337,7 @@ export function makePoliciesPage(c: C) {
     const pickers = mountPolicyPickers(form);
     mountPolicyExceptions(form, { api, esc });
     mountPolicyEndpointRates(form, { esc });
+    mountPolicyDeception(form, { esc });
     const readCommunity = mountCommunity(form, catalogue);
     const readAPI = mountPolicyAPI(form, spec.connection_limits);
     const modeSelect = form.elements.namedItem(
@@ -653,6 +666,7 @@ export function makePoliciesPage(c: C) {
           endpoint_rates: JSON.parse(
             String(f.get("endpoint_rates") || "[]"),
           ),
+          deception: JSON.parse(String(f.get("deception") || "null")),
           network_access: readNetworkAccess(f),
           managed_signatures: managedSignatures,
           groups,

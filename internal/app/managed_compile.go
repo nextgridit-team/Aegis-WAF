@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3"
@@ -59,7 +60,14 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	if e != nil {
 		return nil, options, e
 	}
-	return &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, HasBlockingRule: known[proseBlockingRule], LiteralWAF: literalWAF, Reportable: reportable}, options, nil
+	// Set-derived confirmation patterns ride the shared runtime: their
+	// extraction depends on the set (and its mounted detection pack) alone,
+	// while the per-transaction waiver modes decide whether they are used.
+	var mailHeaders *regexp.Regexp
+	if setHasDetectionPack(set) {
+		mailHeaders = mailHeaderPattern(mountedDetectionPack(set))
+	}
+	return &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, HasBlockingRule: known[proseBlockingRule], UnixCommands: unixCommandPattern(set), MailHeaders: mailHeaders, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommandPatterns(set)}, options, nil
 }
 
 // managedExclusionKnowledge validates that every excluded rule exists in
@@ -108,7 +116,7 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d"
 `, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia)
-	base := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + "\n")
+	base := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + "\n")
 	// A detection-pack policy compiles from a derived set whose files carry
 	// the mounted pack (see mergedDetectionSet); include those rules before
 	// the CRS request rules so their anomaly-score contributions land before
@@ -130,6 +138,20 @@ func setHasDetectionPack(set signatureSet) bool {
 	return false
 }
 
+// mountedDetectionPack builds the detection-pack view of a set whose files
+// carry the mounted pack (see mergedDetectionSet): the mail-header pattern
+// (issue #355) is extracted from the pack's files, which the merge keeps
+// under the pack mount.
+func mountedDetectionPack(set signatureSet) detectionPack {
+	mounted := detectionPack{Files: signatureFS{}}
+	for name, content := range set.Files {
+		if strings.HasPrefix(name, detectionPackMount) {
+			mounted.Files[name] = content
+		}
+	}
+	return mounted
+}
+
 // markManagedReportable records the rule ids whose matches are reported:
 // CRS detection rules that carry a msg directive, the engine setup rules
 // (2000xx) that explain body and argument denials that are not signature
@@ -142,12 +164,15 @@ func markManagedReportable(reportable map[int]bool, rule types.RuleMetadata) {
 }
 
 // compileLiteralEngines compiles the decode engine that inspects decoded
-// values and the GraphQL literal engine. The decode engine also inspects
-// GraphQL string literals; rule exclusions are per-transaction removals
-// now, so neither engine compiles an exclusion slice.
+// values and the literal engine behind the confirmations: GraphQL string
+// literals, confirmed upload names (issue #252) and OData query literals
+// (issue #297). Rule exclusions are per-transaction removals now, so
+// neither engine compiles an exclusion slice.
 func compileLiteralEngines(base coraza.WAFConfig, options managedSignatureOptions, known map[int]bool) (decodeWAF, literalWAF coraza.WAF, e error) {
 	graphqlConfirm := options.GraphQLConfirmation == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm {
+	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
+	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
+	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm {
 		return nil, nil, nil
 	}
 	literalWAF, e = compileDecodeWAF(base, "")

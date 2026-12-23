@@ -64,6 +64,7 @@ type decodeCandidate struct {
 	field string // operator-facing location, e.g. ARGS:token
 	chain []string
 	value string
+	saml  bool // a confirmed SAML message (saml_confirmation.go)
 }
 
 func compileDecodeWAF(configuration coraza.WAFConfig, exclusions string) (coraza.WAF, error) {
@@ -253,6 +254,13 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, 
 		if d.options.Mode == "block" {
 			return true, http.StatusForbidden
 		}
+	}
+	// SAML confirmation separates the signed values the decode engine must
+	// not judge; the shared engine is unaffected, so this stays a
+	// per-transaction step (issue #313).
+	if d.options.SAMLConfirmation == "on" {
+		d.result.SAMLConfirmed = confirmSAML(candidates)
+		candidates = separateSAMLValues(candidates, d.options.ArgumentLimit)
 	}
 	return d.inspectCandidates(d.runtime.DecodeWAF, candidates)
 }

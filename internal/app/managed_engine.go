@@ -42,6 +42,11 @@ type managedEngineKeyStruct struct {
 	ResponseInspection bool   `json:"response_inspection"`
 	DecodeInspection   bool   `json:"decode_inspection"`
 	LiteralsInspection bool   `json:"literals_inspection"`
+	// BrowserMediaTypes: the plain-text body-selection rules (issue #296)
+	// compile into the request engine only when text media types are
+	// accepted and no per-transaction allowed-content-types override
+	// replaces them, so the derived rules the engine carries follow it.
+	BrowserMediaTypes bool `json:"browser_media_types"`
 	// DetectionPack: a pack policy compiles from a derived set whose rules
 	// differ (issue #149); the pack digest itself joins the key at the
 	// binding (see loadManagedSignatures).
@@ -65,11 +70,14 @@ func managedEngineKey(options managedSignatureOptions) string {
 		ResponseInspection: options.ResponseMode != "off",
 		DecodeInspection:   options.DecodeInspection == "on",
 		// The literal engine exists to waive GraphQL grammar weight and
-		// inspect the string literals those documents carry, so it follows
-		// the GraphQL confirmation switch. Curated sets without CRS's
-		// inbound evaluation rule compile no literal engine either way;
-		// keying on the switch is conservative and never shares across it.
-		LiteralsInspection: options.GraphQLConfirmation == "on",
+		// inspect the string literals those documents carry, the names of
+		// confirmed uploads (issue #252) and OData query literals (issue
+		// #297), so it follows those confirmation switches. Curated sets
+		// without CRS's inbound evaluation rule compile no literal engine
+		// either way; keying on the switches is conservative and never
+		// shares across them.
+		LiteralsInspection: options.GraphQLConfirmation == "on" || options.UploadNames == "on" || options.ODataConfirmation == "on",
+		BrowserMediaTypes:  options.TextMediaTypes == "on" && len(options.AllowedContentTypes) == 0,
 		DetectionPack:      options.DetectionPack,
 	}
 	raw, e := json.Marshal(key)

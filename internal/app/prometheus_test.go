@@ -141,7 +141,7 @@ func TestPrometheusManagementAuthorization(t *testing.T) {
 	a.access <- accessEvent{}
 	output := httptest.NewRecorder()
 	a.Public(output, request)
-	if a.dropped.Load() != 1 || prometheusCounter(t, a.prom, "aegis_requests_total", map[string]string{"status": "200", "rule_id": "none"}) != 1 {
+	if a.loss.total() != 1 || a.loss.queueFull.Load() != 1 || prometheusCounter(t, a.prom, "aegis_requests_total", map[string]string{"status": "200", "rule_id": "none"}) != 1 {
 		t.Fatal("request metrics depended on logging queue")
 	}
 	if strings.Contains(output.Body.String(), "aegis_requests_total") || output.Body.String() != "application" {

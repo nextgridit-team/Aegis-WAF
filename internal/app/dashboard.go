@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -83,7 +84,12 @@ func (a *App) publishMetrics(ctx context.Context) {
 	defer cancel()
 	data, _ := json.Marshal(a.metrics.counts())
 	system, _ := json.Marshal(a.system.sample())
-	_, _ = a.db.Exec(c, "INSERT INTO replica_metrics(id,at,data,dropped_logs,system) VALUES($1,clock_timestamp(),$2,$3,$4) ON CONFLICT(id) DO UPDATE SET at=excluded.at,data=excluded.data,dropped_logs=excluded.dropped_logs,system=excluded.system", a.replicaID, data, a.dropped.Load(), system)
+	loss := a.loss.snapshot()
+	if _, e := a.db.Exec(c, "INSERT INTO replica_metrics(id,at,data,dropped_logs,system,emitted_logs,dropped_queue_full,dropped_database_logs,dropped_crash_recovery) VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET at=excluded.at,data=excluded.data,dropped_logs=excluded.dropped_logs,system=excluded.system,emitted_logs=excluded.emitted_logs,dropped_queue_full=excluded.dropped_queue_full,dropped_database_logs=excluded.dropped_database_logs,dropped_crash_recovery=excluded.dropped_crash_recovery", a.replicaID, data, loss.Total, system, a.accessSequence.Load(), loss.QueueFull, loss.DatabaseUnavailable, loss.CrashRecovery); e != nil {
+		// The heartbeat is best-effort: the next beat rewrites the row, and the
+		// in-process counters remain the source of truth until then.
+		slog.Warn("replica metrics heartbeat unavailable")
+	}
 	_, _ = a.db.Exec(c, "DELETE FROM replica_metrics WHERE at<now()-interval '1 hour'")
 }
 func countryFor(db *maxminddb.Reader, ip netip.Addr) string {
@@ -224,12 +230,14 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request, _ identity) erro
 	if e != nil {
 		return e
 	}
-	rows, e := tx.Query(ctx, "SELECT id,data,dropped_logs,system FROM replica_metrics WHERE at>now()-interval '10 seconds' ORDER BY id")
+	rows, e := tx.Query(ctx, "SELECT id,data,dropped_logs,system,emitted_logs,dropped_queue_full,dropped_database_logs,dropped_crash_recovery FROM replica_metrics WHERE at>now()-interval '10 seconds' ORDER BY id")
 	if e != nil {
 		return e
 	}
 	connections, inflight, replicas := int64(0), int64(0), 0
 	var dropped uint64
+	var emitted uint64
+	var causes accessLossSnapshot
 	type replicaSystem struct {
 		ID string `json:"id"`
 		systemMetrics
@@ -239,8 +247,9 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request, _ identity) erro
 		var raw []byte
 		var replicaDropped uint64
 		var systemRaw []byte
+		var replicaEmitted, replicaQueueFull, replicaDatabase, replicaCrash uint64
 		var system replicaSystem
-		if e = rows.Scan(&system.ID, &raw, &replicaDropped, &systemRaw); e != nil {
+		if e = rows.Scan(&system.ID, &raw, &replicaDropped, &systemRaw, &replicaEmitted, &replicaQueueFull, &replicaDatabase, &replicaCrash); e != nil {
 			rows.Close()
 			return e
 		}
@@ -258,10 +267,15 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request, _ identity) erro
 		}
 		systems = append(systems, system)
 		dropped += replicaDropped
+		emitted += replicaEmitted
+		causes.QueueFull += replicaQueueFull
+		causes.DatabaseUnavailable += replicaDatabase
+		causes.CrashRecovery += replicaCrash
 		connections += counts[site].Connections
 		inflight += counts[site].Inflight
 		replicas++
 	}
+	causes.Total = causes.QueueFull + causes.DatabaseUnavailable + causes.CrashRecovery
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
@@ -278,7 +292,7 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request, _ identity) erro
 	if e = a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]') FROM ("+geoStatusSQL+") x").Scan(&geoSources); e != nil {
 		return e
 	}
-	respond(w, 200, map[string]any{"geo_sources": json.RawMessage(geoSources), "at": now, "minutes": minutes, "site_id": site, "totals": json.RawMessage(totals), "series": json.RawMessage(series), "countries": json.RawMessage(countries), "statuses": json.RawMessage(statuses), "response_statuses": json.RawMessage(responseStatuses), "signals": json.RawMessage(signals), "recent": json.RawMessage(recent), "systems": systems, "dropped_logs": dropped, "connections": connections, "inflight": inflight, "reporting_replicas": replicas, "geo_updated_at": geoUpdated, "log_delay_seconds": 1, "connection_note": "Open gateway sockets, including keep-alive. Application sockets may be shared; do not sum application counts. Heartbeats expire after 10 seconds. Rates use completed requests over 10 seconds."})
+	respond(w, 200, map[string]any{"geo_sources": json.RawMessage(geoSources), "at": now, "minutes": minutes, "site_id": site, "totals": json.RawMessage(totals), "series": json.RawMessage(series), "countries": json.RawMessage(countries), "statuses": json.RawMessage(statuses), "response_statuses": json.RawMessage(responseStatuses), "signals": json.RawMessage(signals), "recent": json.RawMessage(recent), "systems": systems, "dropped_logs": dropped, "dropped_logs_by_cause": causes, "access_events_generated": emitted, "connections": connections, "inflight": inflight, "reporting_replicas": replicas, "geo_updated_at": geoUpdated, "log_delay_seconds": 1, "connection_note": "Open gateway sockets, including keep-alive. Application sockets may be shared; do not sum application counts. Heartbeats expire after 10 seconds. Rates use completed requests over 10 seconds. Access events carry a per-replica sequence number; gaps in it plus dropped_logs_by_cause account for every event a replica generated."})
 	return nil
 }
 func dashboardAPI(a *App, m *http.ServeMux) {

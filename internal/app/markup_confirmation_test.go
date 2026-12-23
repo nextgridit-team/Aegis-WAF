@@ -84,7 +84,6 @@ func TestInertMarkupRejects(t *testing.T) {
 		"data attribute":         `<p data-bind="html:x">a</p>`,
 		"attribute break-out":    `<b>x</b>" onfocus=alert(1) x="`,
 		"break-out in title":     `<b title=" style=a ">x</b>`,
-		"plain comment":          "<!-- note --><p>a</p>",
 		"conditional comment":    "<!--[if IE]><p>a</p><![endif]-->",
 		"empty comment":          "<!--><p>a</p>",
 		"comment bang close":     "<!-- wp:paragraph --!><p>a</p>",
@@ -261,10 +260,10 @@ func TestMarkupConfirmationRepeatedValuesStayLinear(t *testing.T) {
 }
 
 func FuzzInertMarkup(f *testing.F) {
-	for _, seed := range []string{markupLandingPage, markupBlockSave, markupImageSave, markupMailSave, `<a href="javascript:x">`, "<!--><p>"} {
+	for _, seed := range []string{markupLandingPage, markupBlockSave, markupImageSave, markupMailSave, `<a href="javascript:x">`, "<!--><p>", documentMail, documentOld} {
 		f.Add(seed)
 	}
-	danger := regexp.MustCompile(`(?i)<\s*/?\s*(?:script|iframe|object|embed|svg|math|form|input|base|meta|link|style)\b|<[^>]*[\s/"']on[a-z]+\s*=|(?:href|src)=["']\s*(?:javascript|data|vbscript):`)
+	danger := regexp.MustCompile(`(?i)<\s*/?\s*(?:script|iframe|object|embed|svg|math|form|input|base|link|style)\b|<meta[^>]*http-equiv=["'](?:refresh|set-|content-s|default)|<[^>]*[\s/"']on[a-z]+\s*=|(?:href|src)=["']\s*(?:javascript|data|vbscript):`)
 	f.Fuzz(func(t *testing.T, value string) {
 		if inertRawMarkup(value) && danger.MatchString(value) {
 			t.Fatalf("active markup accepted as inert: %q", value)

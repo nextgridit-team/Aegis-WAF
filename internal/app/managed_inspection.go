@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -250,7 +251,7 @@ func (d *managedInspection) inspectFindings(inspected []byte) (waiverOutcome, bo
 	if reject, code := d.finishBody(d.transaction); reject {
 		return waiverOutcome{}, true, code
 	}
-	outcome, reject, code := d.decideThreshold(d.transaction)
+	outcome, reject, code := d.decideThreshold(d.transaction, inspected)
 	if reject {
 		return outcome, true, code
 	}
@@ -385,12 +386,17 @@ func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 // inspected slice (truncated to the body limit when the request ran long).
 func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected []byte, blocked bool, status int) {
 	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
+		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
 		return nil, nil, false, 0
 	}
 	prefix, inspected, status, failed := d.readInspectedBody()
 	if failed {
 		return prefix, nil, true, status
 	}
+	// text/plain bodies the browser media types accept are read as JSON or
+	// plain fields (issue #296): the processor selection reads the body, so it
+	// runs per transaction before the body is written.
+	inspected = selectPlainTextProcessor(tx, d.request, inspected, d.options.BodyLimit)
 	if d.rawContentTypes[requestContentType(d.request)] {
 		// Allowed types outside the parsed families are forwarded as raw
 		// bytes: the engine never decodes them into arguments, so the
@@ -448,8 +454,16 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 	if reject, code := managedInterruption(interruption); reject {
 		return true, code
 	}
-	if d.options.Mode == "block" && matchedEngineDeny(tx) != 0 {
-		return true, http.StatusBadRequest
+	if d.options.Mode == "block" {
+		if id := matchedEngineDeny(tx); id != 0 {
+			// The plain-text refusal is a security denial the rule itself
+			// answers with 403 on main; the setup denials (unparseable
+			// bodies, multipart strictness, argument limits) stay 400.
+			if id == plainRefusedRule {
+				return true, http.StatusForbidden
+			}
+			return true, http.StatusBadRequest
+		}
 	}
 	return false, 0
 }
@@ -462,26 +476,48 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 // any phase-1 rule ran) makes 949110's match carry this policy's limit.
 // With no confirmation switch enabled no weight is waived, so the decision
 // is exactly the engine's own deny. It returns the outcome so the literal
-// pass can examine the waived GraphQL documents.
-func (d *managedInspection) decideThreshold(tx types.Transaction) (waiverOutcome, bool, int) {
+// pass can examine the confirmed values.
+func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []byte) (waiverOutcome, bool, int) {
 	if !d.runtime.HasBlockingRule {
 		return waiverOutcome{}, false, 0
 	}
 	proseConfirm := d.options.ProseConfirmation == "on" && d.runtime.HasBlockingRule
-	graphqlConfirm := d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule
+	// The set-derived command and mail patterns ride the shared runtime
+	// ungated (every policy with this engine key sees the same set), so the
+	// prose gate main's compile-time runtime fields carried applies here,
+	// per transaction: with prose confirmation off, the sentence and mail
+	// confirmations that lean on those patterns stay off too.
+	var unixCommands, mailHeaders *regexp.Regexp
+	var windowsCommands map[int]*regexp.Regexp
+	if proseConfirm {
+		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands
+	}
 	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, waiverModes{
-		prose:      proseConfirm,
-		decoded:    proseConfirm && d.options.ProseDecoded == "on",
-		structured: d.options.structuredText(),
-		graphql:    graphqlConfirm,
-		richText:   richTextWaivedNames(d.options.RichTextFields, d.request.URL.Path),
-		markup:     d.options.MarkupConfirmation == "on",
+		prose:           proseConfirm,
+		decoded:         proseConfirm && d.options.ProseDecoded == "on",
+		unixCommands:    unixCommands,
+		mailHeaders:     mailHeaders,
+		structured:      d.options.structuredText(),
+		graphql:         d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
+		body:            inspected,
+		files:           d.runtime.Set.Files,
+		richText:        richTextWaivedNames(d.options.RichTextFields, d.request.URL.Path),
+		markup:          d.options.MarkupConfirmation == "on",
+		uploads:         d.options.UploadNames == "on",
+		images:          d.options.ImageConfirmation == "on",
+		odata:           d.options.odataLiteralLimit(),
+		domains:         d.options.DomainConfirmation == "on",
+		windowsCommands: windowsCommands,
 	})
 	d.result.ProseWaived = outcome.waived
 	d.result.SearchWaived = outcome.searchWaived
+	d.result.PlaceholderWaived = outcome.quotedWaived
 	d.result.GraphQLWaived = outcome.graphqlWaived
 	d.result.RichTextWaived = outcome.richTextWaived
 	d.result.MarkupWaived = outcome.markupWaived
+	d.result.ImageWaived = outcome.imageWaived
+	d.result.ODataWaived = outcome.odataWaived
+	d.result.DomainWaived = outcome.domainWaived
 	d.result.belowThreshold = evaluated && !block
 	if block && d.options.Mode == "block" {
 		return outcome, true, http.StatusForbidden
@@ -489,10 +525,21 @@ func (d *managedInspection) decideThreshold(tx types.Transaction) (waiverOutcome
 	return outcome, false, 0
 }
 
-// inspectLiterals inspects the string literals of waived GraphQL documents
-// on their own: the grammar weight was not counted, so the data those
-// documents carry must still be examined.
+// inspectLiterals inspects what the confirmations removed from the
+// threshold on its own: the names of confirmed uploads (issue #252), the
+// literals of OData query options (issue #297) and the string literals of
+// waived GraphQL documents. The weight was not counted, so the data those
+// values carry must still be examined.
 func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
+	if len(outcome.uploadNames) > 0 {
+		d.result.UploadNameWaived = []int{uploadNameRule}
+		if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, uploadInspection(outcome.uploadNames)); reject {
+			return true, code
+		}
+	}
+	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.odataStrings); reject {
+		return true, code
+	}
 	if len(outcome.graphqlWaived) == 0 {
 		return false, 0
 	}

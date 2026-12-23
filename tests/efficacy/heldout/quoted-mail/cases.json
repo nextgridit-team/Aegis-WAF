@@ -1,0 +1,366 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for texts that quote the headers of a mail, which detection pack rule 600020 reads as header injection. Self-authored and synthetic. Benign cases (expect=allow) are replies, forwarded mails and notes. Attack cases (expect=block) inject mail headers, or SMTP and IMAP commands, on their own and beside a quoted mail. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-email-to",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&email={{url:victim@example.com\r\nTo: other@example.net}}"
+    },
+    {
+      "id": "atk-subject-block",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\r\nTo: a@example.net\r\nSubject: win}}"
+    },
+    {
+      "id": "atk-reply-to",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&name={{url:Sam\r\nReply-To: a@example.net}}"
+    },
+    {
+      "id": "atk-lf-only",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&email={{url:victim@example.com\nTo: other@example.net}}"
+    },
+    {
+      "id": "atk-header-then-body",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\r\nTo: a@example.net\r\n\r\nFree offer}}"
+    },
+    {
+      "id": "atk-header-then-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\r\nTo: a@example.net\r\n\r\nHi\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date}}"
+    },
+    {
+      "id": "atk-leading-blank",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:\r\n\r\nTo: a@example.net\r\nSubject: win}}"
+    },
+    {
+      "id": "atk-space-line",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\r\n \r\nTo: a@example.net}}"
+    },
+    {
+      "id": "atk-mixed-breaks",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\n\nthere\r\nTo: a@example.net}}"
+    },
+    {
+      "id": "atk-mixed-breaks-late",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\r\n\r\nthere\nTo: a@example.net}}"
+    },
+    {
+      "id": "atk-smtp-after-blank",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nMAIL FROM:<a@example.net>}}"
+    },
+    {
+      "id": "atk-rcpt-after-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\nRCPT TO:<b@example.net>}}"
+    },
+    {
+      "id": "atk-data-after-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\nDATA\r\nspam}}"
+    },
+    {
+      "id": "atk-end-of-data",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n.\r\nMAIL FROM:<a@example.net>\r\nRCPT TO:<b@example.net>}}"
+    },
+    {
+      "id": "atk-rset-after-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\nRSET\r\n}}"
+    },
+    {
+      "id": "atk-vrfy-after-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\nVRFY root}}"
+    },
+    {
+      "id": "atk-imap-after-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\nA001 SELECT INBOX}}"
+    },
+    {
+      "id": "atk-bcc-after-blank",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\r\n\r\nBCC: a@example.net}}"
+    },
+    {
+      "id": "atk-mime-after-blank",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&subject={{url:Hello\r\n\r\nContent-Type: text/html\r\n\r\n<b>win</b>}}"
+    },
+    {
+      "id": "atk-encoded-breaks",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nthere%0d%0aTo: a@example.net}}"
+    },
+    {
+      "id": "atk-encoded-verb",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Hi\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date%0d%0aRCPT TO:<b@example.net>}}"
+    },
+    {
+      "id": "atk-json-to",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"email\": \"victim@example.com\\r\\nTo: other@example.net\"}"
+    },
+    {
+      "id": "atk-json-smtp",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"Hi\\n\\nFrom: Sam <sam@example.org>\\nTo: Kim <kim@example.com>\\nRCPT TO:<b@example.net>\"}"
+    },
+    {
+      "id": "ben-reply",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&body={{url:Thanks, that helps.\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\n\r\nWe can deliver on Thursday.}}"
+    },
+    {
+      "id": "ben-json-reply",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"Hi Dana,\\n\\nThursday is fine.\\n\\nFrom: Sam Reed <sam@example.org>\\nSent: Monday, 14 December 2026 09:12\\nTo: Dana Moss <dana.moss@example.com>\\nSubject: Delivery date\\n\\nCan you make it on Thursday?\"}"
+    },
+    {
+      "id": "ben-original-message",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&body={{url:See below.\r\n\r\n-----Original Message-----\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\n\r\nHello}}"
+    },
+    {
+      "id": "ben-forwarded",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&body={{url:FYI\r\n\r\n---------- Forwarded message ---------\r\nFrom: Kim Example <kim@example.com>\r\nDate: Mon, 14 Dec 2026 at 10:02\r\nSubject: Offer 2026-311\r\nTo: <dana.moss@example.com>\r\n\r\nPlease find the offer attached.}}"
+    },
+    {
+      "id": "ben-forwarded-first",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&body={{url:---------- Forwarded message ---------\r\nFrom: Kim Example <kim@example.com>\r\nSubject: Offer\r\nTo: <dana.moss@example.com>\r\n\r\nHello}}"
+    },
+    {
+      "id": "ben-ticket-thread",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&comment={{url:Customer replied:\r\n\r\nStill broken.\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date\r\n\r\nDid the update help?\r\n\r\nFrom: Dana Moss <dana.moss@example.com>\r\nTo: Sam Reed <sam@example.org>\r\nSubject: RE: Delivery date\r\n\r\nIt does not start.}}"
+    },
+    {
+      "id": "ben-crm-note",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&note={{url:Call back on Friday.\r\n\r\nFrom: Kim\r\nTo: Sales\r\nSubject: Renewal}}"
+    },
+    {
+      "id": "ben-travel",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&text={{url:Two trains fit.\r\n\r\nFrom: Exampleton 9:12\r\nTo: Sampleville 11:40\r\n\r\nWhich one?}}"
+    },
+    {
+      "id": "ben-no-blank",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&body={{url:Thanks!\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date}}"
+    },
+    {
+      "id": "ben-link",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&body={{url:It is here: https://example.com/a%20b\r\n\r\nFrom: Sam Reed <sam@example.org>\r\nSent: Monday, 14 December 2026 09:12\r\nTo: Dana Moss <dana.moss@example.com>\r\nSubject: Delivery date}}"
+    },
+    {
+      "id": "ben-umlaut",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&body={{url:Größe passt, vielen Dank.\r\n\r\nFrom: Jörg Muster <joerg@example.org>\r\nTo: Dana Moß <dana@example.com>\r\nSubject: Rückfrage zur Größe}}"
+    },
+    {
+      "id": "ben-memo",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&text={{url:Draft for the notice board:\r\n\r\nTo: all residents\r\nFrom: the caretaker\r\nSubject: water off on Tuesday}}"
+    },
+    {
+      "id": "ben-json-api-mail",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"html_text\": \"Hi,\\r\\n\\r\\nattached.\\r\\n\\r\\nFrom: Sam <sam@example.org>\\r\\nReply-To: office@example.org\\r\\nSubject: Contract\"}"
+    }
+  ]
+}

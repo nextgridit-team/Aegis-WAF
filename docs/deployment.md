@@ -132,6 +132,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `DATABASE_URL` or `DATABASE_URL_FILE`         | Required PostgreSQL URL; use `sslmode=verify-full` for verified remote TLS                                          |
 | `ENCRYPTION_KEY` or `ENCRYPTION_KEY_FILE`     | Required base64 encoding of exactly 32 random bytes                                                                 |
 | `ENCRYPTION_KEY_ID`                           | `primary`; must match the stored key identifier and other replicas                                                  |
+| `ENCRYPTION_KEY_PREVIOUS`                     | Unset; read-only previous-key ring for rotation, `id:base64` pairs, at most 4 (see below)                            |
 | `BOOTSTRAP_SECRET` or `BOOTSTRAP_SECRET_FILE` | Required; at least 32 characters, used for first-run setup                                                          |
 | `HTTP_ADDR`                                   | `:8080`                                                                                                             |
 | `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
@@ -147,7 +148,19 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; when set, the forwarding dial skips the refused-destination guard entirely (see [Upstreams](upstreams.md)) |
 | `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set                                                   |
 
-Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Online encryption-key rotation is not implemented: changing the key or key identifier alone makes existing encrypted records unreadable.
+Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Changing the key or key identifier requires the rotation procedure below; changing either alone strands the rows it sealed.
+
+### Encryption key rotation
+
+Every sealed secret stores the key identifier that sealed it, so a deployment can move to a new encryption key without downtime. The primary key (`ENCRYPTION_KEY` + `ENCRYPTION_KEY_ID`) is the only key that seals new material; `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys that reads resolve first. Rotate like this:
+
+1. Generate the new key: `openssl rand -base64 32`. Pick a new identifier, for example `2026-12`.
+2. Deploy the new pair as `ENCRYPTION_KEY` / `ENCRYPTION_KEY_ID`, and move the old key into the ring: `ENCRYPTION_KEY_PREVIOUS=old-id:base64-of-old-key`. Both keys configured means every row stays readable while the background rotation worker re-seals old rows onto the new key in bounded batches.
+3. Watch progress with `GET /api/key-rotation` (management API, administrator session): `rows_remaining` counts rows still sealed by ring keys and `resealed_total` counts completed moves. Restarts, failures and database restores are safe mid-rotation — each row moves in its own transaction, so the worker resumes from whatever is stored.
+4. When `rows_remaining` is empty across all tables and `unknown_key_ids` is empty, removal is permitted: deploy again without the old entry in `ENCRYPTION_KEY_PREVIOUS`.
+5. Rollback: until the old key is removed from the ring, rotation reverses by making the old pair primary again and ringing the new key. Rows sealed during rotation stay readable because the ring resolves them.
+
+Removing a key from `ENCRYPTION_KEY_PREVIOUS` while rows still use it is refused: initialization fails with the tables and row counts named, refresh stays unavailable and `GET /api/key-rotation` reports the stranded identifiers under `unknown_key_ids`. Restore the key or delete the affected rows. A database backup taken mid-rotation restores fine while both keys remain configured — the ring resolves the old-key rows and the worker drains them again.
 
 ### Managed-signature engine memory budget
 
@@ -204,7 +217,7 @@ umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
 
-Use your normal PostgreSQL backup/restore process and test restoration into an isolated deployment with the original encryption key and matching key identifier. Restore database state and deployment secrets together. A database dump alone cannot recover private keys; an optional snapshot cache is not a substitute for database backups. Do not rerun bootstrap generation to replace lost keys.
+Use your normal PostgreSQL backup/restore process and test restoration into an isolated deployment with the original encryption key and matching key identifier. A backup taken mid-key-rotation also needs the previous key in `ENCRYPTION_KEY_PREVIOUS` until its rows re-seal (see [Encryption key rotation](#encryption-key-rotation)). Restore database state and deployment secrets together. A database dump alone cannot recover private keys; an optional snapshot cache is not a substitute for database backups. Do not rerun bootstrap generation to replace lost keys.
 
 ### Configuration bundles (export/import)
 

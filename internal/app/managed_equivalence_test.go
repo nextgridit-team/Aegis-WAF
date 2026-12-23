@@ -515,10 +515,14 @@ func mergeEquivalenceOptions(base *managedSignatureOptions, overlay managedSigna
 // equivalenceExpected holds the pinned fingerprints captured from the
 // engine-per-config path (EQUIV_PRINT=1 go test -run TestManagedEquivalenceMatrix).
 var equivalenceExpected = map[string]string{
-	"argument-limit/too-many":               "mode=block inspection=headers body_error=argument limit 5 exceeded rules=200004 prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
-	"block-sqli/attack":                     "mode=block inspection=complete body_error= rules=942100,942190,942270,942360,949110 prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
-	"block-sqli/benign":                     "mode=block inspection=complete body_error= rules= prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
-	"body-limit-reject/oversize":            "mode=block inspection=body_limit body_error= rules=920420 prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
+	"argument-limit/too-many": "mode=block inspection=headers body_error=argument limit 5 exceeded rules=200004 prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
+	"block-sqli/attack":       "mode=block inspection=complete body_error= rules=942100,942190,942270,942360,949110 prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
+	"block-sqli/benign":       "mode=block inspection=complete body_error= rules= prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
+	// Merging main's browser-media acceptance (#296) admits text/plain into
+	// inspection-by-content, so the content-type rule 920420 no longer
+	// matches the probe's text/plain oversize body: the fingerprint keeps
+	// every field but rules, which is now empty.
+	"body-limit-reject/oversize":            "mode=block inspection=body_limit body_error= rules= prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
 	"content-types-allowlist/form-passes":   "mode=block inspection=complete body_error= rules= prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",
 	"decode-inspection/base64-sqli":         "mode=block inspection=complete body_error= rules=942100,942190,942270,942360,949110 prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded=ARGS:token(base64)=942100,942190,942270,942360 response_mode= response= stream_windows=false",
 	"excluded-detectors/exempted-attack":    "mode=block inspection=complete body_error= rules= prose_waived= graphql_waived= richtext_waived= graphql_fields= decoded= response_mode= response= stream_windows=false",

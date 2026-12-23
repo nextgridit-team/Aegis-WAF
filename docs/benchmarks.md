@@ -78,6 +78,17 @@ Every compile-relevant managed-signature configuration compiles one Coraza CRS e
 
 Cost is linear at roughly 45 ms and 54 MiB of transient allocation per engine: compiling the full budget of 8 takes about 350 ms per replica refresh, while a hypothetical 32 would take about 1.5 s and 1.7 GiB of allocation churn. Steady-state memory is separate — a live deployment measured about 25 MiB per resident engine (388 MiB total at 8 engines). Compile time, not memory, is the constraint to re-measure before raising the cap.
 
+## Client risk scoring cost (2026-12-21)
+
+Observe-mode risk scoring adds one limiter contribution per request in memory mode, after the response completes; in shared mode the read-modify-write runs as the fused Lua round trip inside the rate-state timeout envelope (20–250 ms, default 100 ms). This measures the memory-mode path the fused script mirrors. Run with `go test ./internal/app -run '^$' -bench 'BenchmarkClientRisk' -benchmem` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.26, default weights, one scanner-path signal per request).
+
+| Operation | Cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Score contribution (per request) | 144 ns | 96 B | 3 |
+| Client list (`GET /api/client-risk`, 1000 records, limit 50) | 330 µs | 705 KiB | 11 |
+
+The per-request cost is the deferred block's map contribution — about 0.01% of the forwarding baseline's per-request budget and far inside the rate-state envelope that bounds the shared path. The listing scan is an administrator-route cost, not on the request path: it decays and copies each record's evidence view, so it grows linearly with the site's record count and remains under a millisecond at a thousand clients. Records TTL out after ten half-lives (default 5 hours), bounding the map size the scan walks.
+
 ## Efficacy: attack bypass and false-positive rates (2026-12-20)
 
 `python3 tests/efficacy.py --out <dir>` builds Aegis from the checkout, brings up an isolated Compose project (PostgreSQL plus a logging echo upstream, random localhost ports, everything removed on exit — including on failure), applies the bundled baseline policy to a synthetic `example.com` site and verifies an attack canary is blocked before measuring. GoTestWAF 0.5.8 (MIT) runs as its own pinned test-time container against that local stack only; it is never part of the product compose files, and the harness has no mode for testing any other target. HTTP 403/413/400 count as blocked. Raw artifacts: [efficacy-report.json](benchmarks/efficacy-20261220/efficacy-report.json), [efficacy-report.md](benchmarks/efficacy-20261220/efficacy-report.md), [GoTestWAF output](benchmarks/efficacy-20261220/gotestwaf.json).
