@@ -2,6 +2,12 @@
 
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — Production deployment path that pins and verifies the image digest (#411)
+
+- **`compose.production.yaml` deploys only a digest-pinned image.** The app service has no image default and no `pull_policy: always`: `AEGIS_IMAGE` must name an explicit `image@sha256:<digest>` reference, so a recreate or upgrade only ever happens when the operator changes the digest. `scripts/deploy-production.sh` is the setup command — it refuses to start without a digest-pinned `AEGIS_IMAGE` and otherwise runs `docker compose -f compose.production.yaml up -d` (extra arguments, e.g. `--force-recreate` on an upgrade, are forwarded). The `latest` quickstart stays and is labelled for evaluation.
+- **The deployment guide documents the whole procedure:** finding the release digest, verifying its cosign keyless signature before deploying (the check fails on a tampered or unsigned digest), recording the currently running digest before an upgrade, upgrading to a new verified digest, rolling back to the recorded one, and the schema-compatibility rules that govern rollback.
+- **`tests/production-deploy.py` verifies the properties end to end** against a disposable local registry and Compose project: the deploy script and the Compose file refuse to start without a digest-pinned `AEGIS_IMAGE`, a digest-pinned deploy recreates with the same image digest until the operator changes it, and the running container reports the pinned reference. `make production-test` runs it; the PR image workflow runs it on every build.
+
 ## Unreleased — activity Load more cannot land a superseded filter's page (#357)
 
 - **A Load-more request that is still in flight when the investigation filters change is dropped on arrival.** Its rows belong to the previous filter (appending them mixed two datasets in one table) and its cursor would have sent the next Load more into the previous filter's sequence, silently overwriting the fresh page's cursor. Both the access and audit lists take the guard.
