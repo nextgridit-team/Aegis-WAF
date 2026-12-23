@@ -12,8 +12,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/nextgridit-team/Aegis-WAF/docs/management-api"
+	managementapi "github.com/nextgridit-team/Aegis-WAF/docs/management-api"
 )
 
 type agentInvocationKey struct{}
