@@ -30,6 +30,14 @@ type Config struct {
 	AccessSpoolDir                                                           string
 	AccessSpoolMaxBytes                                                      int64
 	AccessSpoolMaxAge                                                        time.Duration
+
+	// BcryptCost overrides the administrator password-hash cost; zero means
+	// the production default (12). Tests set a cheaper cost because a
+	// race-enabled build on a small runner multiplies the hashing time
+	// (#378); no deployment sets it. Out-of-range values fall back to 12
+	// today because the field has no operator surface; if it ever gains one,
+	// config validation should reject them instead.
+	BcryptCost int
 }
 
 func secret(name string) (string, error) {

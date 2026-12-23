@@ -5,6 +5,9 @@ This records shipped behavior rather than proposed features. Container builds us
 - **Pack rules 600090–600092 (class `modern-xss`) now also read XML element text and attribute values.** A body under `text/xml`, `application/xml`, `application/soap+xml` or a `+xml` type is parsed by the XML body processor, so its text reached neither `ARGS` nor `REQUEST_BODY`, and a sink such as `alert.call(null,1)` inside a SOAP element was not scored. The rules now add the `XML:/*` (element text, CDATA included) and `XML://@*` (attribute values) targets; the patterns are unchanged.
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get this change with the next community feed release. An XML API that carries JavaScript calling these functions through `call`, `apply` or `bind` in element text or attributes can now score; exclude rules 600090–600092 for that path if so.
 
+## Unreleased — the race suite's config-backup tests no longer time out at login (#378)
+
+- **A configurable bcrypt cost for tests.** The `Config` gains `BcryptCost` (zero = the production default 12, unchanged for every deployment); the integration tests set the cheapest sound cost because a race-enabled build on a small runner measures a cost-12 hash pair at ~2.1 seconds — past the test clients' timeout while the package runs in parallel. No production timeout or hash cost changed; the unknown-username timing dummy keeps the production cost.
 ## Unreleased — The detection pack catches SMTP session verbs injected after a line break (#389)
 
 - **New pack rule 600022 (class `mail-command`).** After a CR LF or LF, it scores `QUIT` or `NOOP` alone on the line, and `HELO`, `EHLO` or LMTP `LHLO` followed by a dotted host name or an address literal (`[192.0.2.1]`, `[IPv6:…]`). Verbs are upper case, as for rule 600020. A line that continues into prose ("QUIT SMOKING NOW", "HELO is the SMTP greeting") and words such as "QUITO" do not match.
@@ -172,6 +175,12 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 ## Unreleased — config-backup import lint debt cleared (#292)
 
 - The config-import path — request decoding, the transaction wrapper and every per-family importer (addresses, certificates, signature sets, sites, rules, policies, rule feeds, alerts, settings) — was rewritten into focused files with checked errors throughout, replacing the monolithic importer that carried the tracked lint findings. Import behavior is identical; existing import tests are unchanged and new tests cover rule re-import matching, missing alert channels, rule-feed subscription and rate-state settings restore.
+
+## Unreleased — HTML with a parenthesis behind a tag is no longer refused as a shell command (#424)
+
+- **Remarks such as `<p>(from 9 am)</p>` and `<b>Note:</b> (see below)` pass by default.** CRS 932130 looks for shell process substitution such as `>(command)` and matched every angle bracket in front of a parenthesis. Prose confirmation now leaves its weight out when the parentheses hold plain words that a shell could not run.
+- **Commands still block**, with or without a tag, also beside or inside such a remark, and so do the rule's other forms: `$(...)`, `${...}`, `$[...]` and `/name[...]`. A tag in front of a single lower-case word, such as `<li>(vegan)`, can still be refused, because a shell would run a program of that name. So can a single word or number behind a word and a tag, such as `Tables<br>(12)`, because script split by tags, such as `alert<x>(1)`, has the same form.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies. The hit stays in the rule IDs, and 932130 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Complete HTML documents and HTML comments are no longer refused (#311)
 
