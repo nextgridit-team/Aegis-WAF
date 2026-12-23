@@ -204,11 +204,13 @@ def miss_payload_forms(miss):
 
 
 def upstream_request_text(request):
-    """Return a logged request's target as sent, percent-decoded and with + as
-    space, plus its body head, so a payload matches however it was encoded."""
-    path = request["path"] or ""
-    return "\n".join([path, urllib.parse.unquote(path), urllib.parse.unquote_plus(path),
-                      request["body_head"] or ""])
+    """Return a logged request's target and body head, each as sent,
+    percent-decoded and with + as space, so a payload matches however it was
+    encoded (multipart part values can arrive percent-encoded too)."""
+    texts = []
+    for raw in (request["path"] or "", request["body_head"] or ""):
+        texts += [raw, urllib.parse.unquote(raw), urllib.parse.unquote_plus(raw)]
+    return "\n".join(texts)
 
 
 def attach_upstream_requests(misses, requests):
