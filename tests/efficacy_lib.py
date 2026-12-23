@@ -30,7 +30,9 @@ SITE_HOST = "example.com"
 API_SITE_HOST = "api.example.com"
 API_PROFILE_CATEGORIES = {"REST/JSON", "API free text"}
 # Statuses Aegis uses to refuse a request (WAF denial, oversize body,
-# malformed request). GoTestWAF counts these as blocked.
+# malformed request). GoTestWAF counts these as blocked. The held-out phase
+# classifies statuses through the shared module so a 5xx is unresolved
+# instead of silently counting as a miss or an allow (#330).
 BLOCK_STATUS_CODES = "403,413,400"
 
 

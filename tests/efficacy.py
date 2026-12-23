@@ -47,10 +47,13 @@ import urllib.parse
 import urllib.request
 
 import efficacy_lib
-from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, BLOCK_STATUS_CODES, ECHO,
+from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, BLOCK_STATUS_CODES, CORPUS, ECHO,
                           GOTESTWAF_IMAGE, ROOT, SITE_HOST, aegis_commit, aegis_dirty, corpus,
                           corpus_headers, corpus_request_body, corpus_sha, eventually,
                           heldout_expand, heldout_sets, replay_request_specs, run)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import efficacy_heldout_status
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
@@ -184,25 +187,36 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             rows = [s for s in sent if s["set"] == name]
             for row in rows:
                 event = events.get(row["aegis_request_id"], {})
-                row["blocked"] = row["status"] in (400, 403, 413)
+                row["blocked"] = row["status"] in efficacy_heldout_status.BLOCK_STATUSES
+                row["unresolved"] = efficacy_heldout_status.heldout_status_class(row["status"]) == "unresolved"
                 row["matched_rule_ids"] = event.get("rule_triggered") or []
                 row["signature_ids"] = event.get("signature_ids") or []
+            counts = efficacy_heldout_status.summarize_heldout_rows(rows)
             attack = [r for r in rows if r["expect"] == "block"]
             benign = [r for r in rows if r["expect"] == "allow"]
             summary[name] = {
                 "path": held["path"], "sha256": held["sha256"],
-                "attack": {"total": len(attack), "blocked": sum(r["blocked"] for r in attack)},
-                "benign": {"total": len(benign), "blocked": sum(r["blocked"] for r in benign)},
-                "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"]],
+                "attack": {"total": counts["attack_total"], "blocked": counts["attack_blocked"]},
+                "benign": {"total": counts["benign_total"], "blocked": counts["benign_blocked"]},
+                "unresolved": counts["unresolved"], "unresolved_ids": counts["unresolved_ids"],
+                "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"] and not r["unresolved"]],
                 "false_positives": [{k: r[k] for k in ("id", "status", "matched_rule_ids", "signature_ids", "note")}
-                                    for r in benign if r["blocked"]],
+                                    for r in benign if r["blocked"] and not r["unresolved"]],
             }
-            print(f"PASS: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
-                  f"{len(attack)}, benign blocked {summary[name]['benign']['blocked']}/{len(benign)}", flush=True)
+            verdict = "UNRESOLVED" if counts["unresolved"] else "PASS"
+            print(f"{verdict}: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
+                  f"{counts['attack_total']}, benign blocked {summary[name]['benign']['blocked']}/{counts['benign_total']}", flush=True)
             fp_rule_ids = sorted({rule for r in benign if r["blocked"] for rule in r["matched_rule_ids"]})
-            print(f"RESULT: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/{len(attack)}, "
-                  f"benign blocked {summary[name]['benign']['blocked']}/{len(benign)} "
-                  f"(benign FP rule ids: {', '.join(fp_rule_ids) if fp_rule_ids else 'none'})", flush=True)
+            unresolved_clause = f", unresolved {counts['unresolved']}" if counts["unresolved"] else ""
+            print(f"RESULT: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/{counts['attack_total']}, "
+                  f"benign blocked {summary[name]['benign']['blocked']}/{counts['benign_total']} "
+                  f"(benign FP rule ids: {', '.join(fp_rule_ids) if fp_rule_ids else 'none'}){unresolved_clause}", flush=True)
+        unresolved_total = sum(s["unresolved"] for s in summary.values())
+        if unresolved_total:
+            detail = "; ".join(f"{name}: {', '.join(s['unresolved_ids'])}" for name, s in summary.items() if s["unresolved"])
+            print(f"FAIL: held-out phase — {unresolved_total} unresolved responses (neither a block status nor a "
+                  f"2xx/3xx allow): {detail}", flush=True)
+            raise SystemExit(1)
         return summary
 
     def heldout_markdown(summary):
@@ -214,6 +228,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                          f"{s['benign']['blocked']}/{s['benign']['total']} |")
         lines.append("")
         for name, s in summary.items():
+            if s["unresolved"]:
+                lines.append(f"- `{name}` unresolved responses ({s['unresolved']}, neither a block status nor a "
+                             "2xx/3xx allow): " + ", ".join(s["unresolved_ids"]))
             if s["misses"]:
                 lines.append(f"- `{name}` missed attacks: " + ", ".join(m["id"] for m in s["misses"]))
             for fp in s["false_positives"]:

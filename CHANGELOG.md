@@ -1,5 +1,8 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — held-out efficacy responses that are neither block nor allow fail the run (#330)
+
+- **A held-out response outside the block statuses (403/413/400) and the 2xx/3xx allows now counts as unresolved and fails the efficacy run.** Before, a 5xx under host load counted every attack in the affected sets as missed and every benign case as allowed while the run still passed. Unresolved cases are named per set in the RESULT line, the markdown report and a FAIL line before a non-zero exit; block and allow counts are unchanged for runs without them. The classification lives in a shared import-safe module (tests/efficacy_heldout_status.py) with a Python self-test and a Go wrapper in the `go test ./...` bar.
 ## Unreleased — The detection pack's call, apply and bind sink rules inspect XML and SOAP bodies (#390)
 
 - **Pack rules 600090–600092 (class `modern-xss`) now also read XML element text and attribute values.** A body under `text/xml`, `application/xml`, `application/soap+xml` or a `+xml` type is parsed by the XML body processor, so its text reached neither `ARGS` nor `REQUEST_BODY`, and a sink such as `alert.call(null,1)` inside a SOAP element was not scored. The rules now add the `XML:/*` (element text, CDATA included) and `XML://@*` (attribute values) targets; the patterns are unchanged.
@@ -280,6 +283,13 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Images that carry code still block.** The decoded content is searched for script markup and for PHP, ASP and JSP code, because PHP can run a data URL it is told to include. Fewer than one in a hundred compressed images resemble code by chance and are refused as before. SVG, other types, text around the URL and images inside HTML are inspected as before.
 - **Evidence.** The hits stay in the rule IDs, are listed in `image_waived_rule_ids` and add the `image_confirmed` signal.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that never expects images in fields can set `managed_signatures.image_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies. The body limit is unchanged: at the default of 64 KiB, images up to about 45 KB fit.
+
+## Unreleased — Tasks and steps such as "- Create an account" are no longer refused as SQL (#429)
+
+- **To-do lists, steps and notes pass by default.** CRS rule 942360 reads Create, Select, Update, Delete, Insert, Load, Rename or Drop behind a list marker, a number, a symbol or an empty line as the beginning of an SQL statement. Its weight on an argument is no longer counted when every such verb is followed by a word such as "a", "the", "your" or "new" and then by words that cannot be the rest of a statement.
+- **SQL statements still block.** That includes statements that use such a word as an alias (`delete a from members a`), statements beside a task, and every text above 4 KiB. All other rules count as before. Tasks without such a word, for example `- Update dependencies`, can still be refused.
+- **Evidence.** The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behavior; this also turns off the checks for lists and Boolean searches.
 
 ## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
 
