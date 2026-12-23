@@ -134,7 +134,7 @@ func (m xmlMatch) Value() string                  { return m.value }
 func TestProseVerdictsAreNotShared(t *testing.T) {
 	t.Parallel()
 	w := waiverContext{modes: waiverModes{prose: true}, proseVerdicts: map[proseVerdict]bool{{name: "ARGS", key: "image"}: true}}
-	if !w.proseClaims(nil, 942190, imageMatch{}) || w.proseClaims(nil, 932235, imageMatch{}) || w.proseClaims(nil, 942100, imageMatch{}) {
+	if !w.proseClaims(nil, 942190, imageMatch{}) || w.proseClaims(nil, 932235, imageMatch{}) || w.proseClaims(&countingState{}, 942100, imageMatch{}) {
 		t.Error("only the regular-expression rules of the SQL and XSS families are claimed")
 	}
 	if !w.proseClaims(nil, 942190, xmlMatch{value: "union of select words"}) || w.proseClaims(nil, 942190, xmlMatch{value: "1' union select 2"}) {
