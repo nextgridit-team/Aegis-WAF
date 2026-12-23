@@ -320,3 +320,14 @@ func (o managedSignatureOptions) appliesThreshold() bool {
 		o.ImageConfirmation == "on" || o.ODataConfirmation == "on" ||
 		o.DomainConfirmation == "on" || o.Declarations != "off"
 }
+
+// markup confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeMarkupOptions(o *managedSignatureOptions) error {
+	v, e := normalizeMarkupConfirmation(o.MarkupConfirmation)
+	if e != nil {
+		return e
+	}
+	o.MarkupConfirmation = v
+	return nil
+}

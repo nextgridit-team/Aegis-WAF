@@ -245,3 +245,14 @@ func normalizeSAMLConfirmation(value string) (string, error) {
 	}
 	return value, invalid("SAML confirmation must be on or off")
 }
+
+// SAML confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeSAMLOptions(o *managedSignatureOptions) error {
+	v, e := normalizeSAMLConfirmation(o.SAMLConfirmation)
+	if e != nil {
+		return e
+	}
+	o.SAMLConfirmation = v
+	return nil
+}

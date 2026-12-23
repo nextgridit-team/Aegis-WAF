@@ -100,3 +100,14 @@ func normalizeImageConfirmation(value string) (string, error) {
 	}
 	return value, invalid("image confirmation must be on or off")
 }
+
+// image data-URL confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeImageOptions(o *managedSignatureOptions) error {
+	v, e := normalizeImageConfirmation(o.ImageConfirmation)
+	if e != nil {
+		return e
+	}
+	o.ImageConfirmation = v
+	return nil
+}

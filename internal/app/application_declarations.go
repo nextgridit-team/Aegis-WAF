@@ -335,3 +335,19 @@ func (w *richTextWaivers) add(declaration fieldDeclaration) {
 	}
 	(*set)[declaration.FieldName] = true
 }
+
+// field declaration options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeDeclarationOptions(o *managedSignatureOptions) error {
+	v, e := normalizeDeclarationSwitch(o.Declarations)
+	if e != nil {
+		return e
+	}
+	o.Declarations = v
+	types, e := normalizeDeclarationContentTypes(o.DeclarationContentTypes)
+	if e != nil {
+		return e
+	}
+	o.DeclarationContentTypes = types
+	return nil
+}

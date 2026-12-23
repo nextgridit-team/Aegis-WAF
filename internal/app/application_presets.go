@@ -170,3 +170,14 @@ func (a *App) listApplicationPresets(w http.ResponseWriter, r *http.Request, _ i
 	respond(w, 200, map[string]any{"presets": presets})
 	return nil
 }
+
+// application preset options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeApplicationPresetOptions(o *managedSignatureOptions) error {
+	v, e := normalizeApplicationPresets(o.ApplicationPresets)
+	if e != nil {
+		return e
+	}
+	o.ApplicationPresets = v
+	return nil
+}

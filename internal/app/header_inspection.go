@@ -127,3 +127,15 @@ func collectHeaderFields(tx types.Transaction, added map[string]bool, result *ma
 	}
 	sort.Strings(result.HeaderFields)
 }
+
+// header inspection options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeHeaderInspectionOptions(o *managedSignatureOptions) error {
+	if o.HeaderInspection == "" {
+		o.HeaderInspection = "on"
+	}
+	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
+		return invalid("header inspection must be on or off")
+	}
+	return nil
+}

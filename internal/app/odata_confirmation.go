@@ -155,3 +155,14 @@ func normalizeODataConfirmation(value string) (string, error) {
 	}
 	return value, nil
 }
+
+// OData confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeODataOptions(o *managedSignatureOptions) error {
+	v, e := normalizeODataConfirmation(o.ODataConfirmation)
+	if e != nil {
+		return e
+	}
+	o.ODataConfirmation = v
+	return nil
+}

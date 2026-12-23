@@ -584,3 +584,15 @@ func (p *graphqlParser) value() {
 		p.fail()
 	}
 }
+
+// GraphQL structural confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeGraphQLOptions(o *managedSignatureOptions) error {
+	if o.GraphQLConfirmation == "" {
+		o.GraphQLConfirmation = "on"
+	}
+	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
+		return invalid("GraphQL confirmation must be on or off")
+	}
+	return nil
+}
