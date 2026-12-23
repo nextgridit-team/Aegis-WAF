@@ -263,95 +263,39 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 }
 
 // TestDetectionPackHeldOutCases pins the pack against the recorded held-out
-// sets: every attack must be seen by a pack rule (adding to the anomaly score
-// so the operator's mode and threshold decide), and no benign look-alike may
-// be matched by a pack rule. The cases are never edited to satisfy this test.
+// sets (owner decision 2026-12-22): every attack in a pack-owned set must be
+// blocked by the whole engine, pack plus CRS, and the test reports per attack
+// whether a pack rule matched or CRS alone covered it. An attack the engine
+// does not block fails; nothing is waived. No benign look-alike may be
+// matched by a pack rule. The cases are never edited to satisfy this test.
 func TestDetectionPackHeldOutCases(t *testing.T) {
 	a, runtime := packRuntime(t)
-	var attacks, benign int
+	var attacks, benign, packCovered, crsOnly int
 	for class, cases := range heldOutCases(t) {
 		for _, testCase := range cases {
-			method := testCaseString(testCase, "method")
-			if method == "" {
-				method = "GET"
-			}
+			verdict := inspectHeldOutCase(t, a, runtime, testCase)
 			id := testCaseString(testCase, "id")
-			path, e := expandHeldOutTemplates(testCaseString(testCase, "path"))
-			if e != nil {
-				t.Fatalf("%s %s: path: %v", class, id, e)
-			}
-			if path == "" {
-				path = "/"
-			}
-			// The Python harness expands {{encoder:…}} templates in every
-			// case string and marshals body_json (heldout_expand and
-			// corpus_request_body); the builder does the same so the walker
-			// replays the identical request.
-			bodyText, jsonBody, multipartBody := "", false, false
-			if raw, ok := testCase["body"].(string); ok {
-				if bodyText, e = expandHeldOutTemplates(raw); e != nil {
-					t.Fatalf("%s %s: body: %v", class, id, e)
-				}
-			} else if document, ok := testCase["body_json"].(map[string]any); ok {
-				expanded, expandErr := expandHeldOutJSON(document)
-				if expandErr != nil {
-					t.Fatalf("%s %s: body_json: %v", class, id, expandErr)
-				}
-				encoded, marshalErr := json.Marshal(expanded)
-				if marshalErr != nil {
-					t.Fatalf("%s %s: body_json: %v", class, id, marshalErr)
-				}
-				bodyText, jsonBody = string(encoded), true
-			} else if parts, ok := testCase["multipart"].([]any); ok {
-				// tests/efficacy.py renders multipart parts itself
-				// (corpus_request_body) after heldout_expand walks the
-				// parts; the builder does the same, so the walker
-				// replays the identical request.
-				bodyText, multipartBody = heldOutMultipartBody(t, parts), true
-			}
-			body := strings.NewReader(bodyText)
-			r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, body)
-			r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
-			r.Header.Set("Accept", "text/html")
-			if headers, ok := testCase["headers"].(map[string]any); ok {
-				if contentType, ok := headers["Content-Type"].(string); ok {
-					r.Header.Set("Content-Type", contentType)
-				} else if jsonBody {
-					r.Header.Set("Content-Type", "application/json")
-				} else if multipartBody {
-					r.Header.Set("Content-Type", heldOutMultipartContentType)
-				}
-			} else if jsonBody {
-				r.Header.Set("Content-Type", "application/json")
-			} else if multipartBody {
-				r.Header.Set("Content-Type", heldOutMultipartContentType)
-			} else if body.Len() > 0 {
-				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			}
-			result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
-			var packIDs []int
-			for _, id := range result.RuleIDs {
-				if detectionPackBand(id) {
-					packIDs = append(packIDs, id)
-				}
-			}
-			expect := testCaseString(testCase, "expect")
-			if expect == "block" {
-				attacks++
-				if len(packIDs) == 0 {
-					t.Errorf("%s %s: no pack rule matched the recorded attack", class, id)
-				}
-			} else {
+			if testCaseString(testCase, "expect") != "block" {
 				benign++
-				if len(packIDs) != 0 {
-					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, packIDs)
+				if len(verdict.packIDs) != 0 {
+					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, verdict.packIDs)
 				}
+				continue
 			}
-			if e := r.Body.Close(); e != nil {
-				t.Fatal(e)
+			attacks++
+			switch {
+			case !verdict.blocked:
+				t.Errorf("%s %s: the engine did not block the recorded attack (rules %v)", class, id, verdict.ruleIDs)
+			case len(verdict.packIDs) != 0:
+				packCovered++
+				t.Logf("%s %s: blocked, pack rules %v", class, id, verdict.packIDs)
+			default:
+				crsOnly++
+				t.Logf("%s %s: blocked, covered by CRS only (rules %v)", class, id, verdict.ruleIDs)
 			}
 		}
 	}
+	t.Logf("held-out attacks: %d; matched by a pack rule: %d; covered by CRS only: %d", attacks, packCovered, crsOnly)
 	if attacks < 30 || benign < 20 {
 		t.Fatalf("held-out corpus too small: %d attacks, %d benigns", attacks, benign)
 	}
