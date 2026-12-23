@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"time"
 )
@@ -36,6 +38,9 @@ func (f *requestFlow) rejectEnforced() bool {
 			f.rec.Header().Set("Retry-After", "1")
 		}
 		f.rt.site.rejectRequest(f.rec, f.r, f.protectionStatus, "gateway_protection_denied")
+		return true
+	}
+	if f.deceptionResponse() {
 		return true
 	}
 	if f.blocked {
@@ -99,6 +104,33 @@ func (f *requestFlow) requireBotChallenge() bool {
 	return true
 }
 
+// answerTrap serves the decoy response for a matched deception trap: the
+// request never reaches the upstream, so the probe sees only what the
+// operator configured. Enforcement decisions that already answered (blocks,
+// bot challenges) took precedence; this runs after them. It reports whether
+// the request was answered.
+func (f *requestFlow) answerTrap() bool {
+	if !f.trapHit {
+		return false
+	}
+	f.rec.Header().Set("Cache-Control", "no-store")
+	f.rec.Header().Set("X-Content-Type-Options", "nosniff")
+	if f.trapDecoy.HTML {
+		f.rec.Header().Set("Content-Type", "text/html; charset=utf-8")
+		f.rec.WriteHeader(f.trapDecoy.Status)
+		if _, e := io.WriteString(f.rec, f.trapDecoy.Body); e != nil {
+			f.app.logEarlyRequest(f.r, f.started, f.trapDecoy.Status, "waf", "decoy_write_error", f.requestID)
+		}
+		return true
+	}
+	if f.trapDecoy.Status == http.StatusOK {
+		f.rec.WriteHeader(http.StatusOK)
+		return true
+	}
+	http.NotFound(f.rec, f.r)
+	return true
+}
+
 // redirectToHTTPS answers plain-HTTP requests with the same-origin HTTPS
 // upgrade when the site asks for it. It reports whether it answered.
 func (f *requestFlow) redirectToHTTPS() bool {
@@ -114,6 +146,14 @@ func (f *requestFlow) redirectToHTTPS() bool {
 // limits, stamps the proxy identity and serves the reverse proxy, recording
 // the upstream service time on the flow.
 func (f *requestFlow) forward(r *http.Request) {
+	f.forwardVia(r, f.rt.proxy, "upstream")
+}
+
+// forwardVia serves a request through a reverse proxy — the site's upstream
+// or a deception divert target — with the full forwarding treatment:
+// connection limits, the proxy identity stamp, response source labelling and
+// upstream service-time accounting.
+func (f *requestFlow) forwardVia(r *http.Request, proxy *httputil.ReverseProxy, source string) {
 	if !f.network.BypassWAF {
 		var allowed bool
 		r, f.connectionState, allowed = f.app.beginConnectionLimits(r, f.policy, f.rt.site.ID, f.clientIP, f.rec.ResponseWriter)
@@ -131,13 +171,13 @@ func (f *requestFlow) forward(r *http.Request) {
 		}
 	}
 	r = r.WithContext(context.WithValue(r.Context(), proxyIdentityKey{}, proxyIdentity{f.clientIP, f.policy.forwardedProto(r)}))
-	f.rec.responseSource = "upstream"
+	f.rec.responseSource = source
 	// Upstream service time is measured on the forwarding path: the wall time
 	// of the proxy call itself, so WAF-added time falls out as
 	// duration - upstream. It stays zero for requests the WAF answers itself
 	// (blocks, redirects, challenges), which never reach this leg.
 	forwarded := time.Now()
-	f.rt.proxy.ServeHTTP(f.rec, r)
+	proxy.ServeHTTP(f.rec, r)
 	f.upstreamUS = time.Since(forwarded).Microseconds()
 	// Attribute the WAF's own buffered response inspection to WAF-added time,
 	// not to the upstream: WAF-added = duration - upstream must not count the

@@ -188,8 +188,10 @@ func (f *requestFlow) evaluateRequestRules() {
 	}
 	f.results = []RuleResult{}
 	f.blocked = false
+	f.deception = ""
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF {
 		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.start)
+		f.deception = deceptionActionFor(f.results)
 	}
 	f.evidence = f.app.deferEvidence(f.capturePolicy(), facts, f.results, f.start, f.rt.site.ID)
 }
@@ -228,11 +230,32 @@ func (f *requestFlow) evaluateMethodPolicy() {
 	}
 }
 
+// evaluateTrapPolicy records a deception trap hit: when the request's method
+// and path match one of the selected policy's trap routes, the flow marks
+// the request trap-answered and appends the trap_path signal the risk
+// scorer reads. The decoy itself is served after the enforcement stages by
+// answerTrap; clients with a WAF bypass never match traps, because the
+// bypass promises no interference.
+func (f *requestFlow) evaluateTrapPolicy() {
+	if f.network.BypassWAF {
+		return
+	}
+	policy := f.policy
+	if policy == nil || len(policy.traps) == 0 {
+		return
+	}
+	if decoy, hit := policy.matchTrap(f.r.Method, f.path); hit {
+		f.trapHit = true
+		f.trapDecoy = decoy
+		f.signals = append(f.signals, "trap_path")
+	}
+}
+
 // beginManagedInspection runs managed-signature request inspection and, when
 // response inspection is also on, arms the response state the proxy reads.
 // It returns the cleanup Public defers, or nil when nothing was inspected.
 func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
-	if f.botEndpoint || f.managed == nil || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked {
+	if f.botEndpoint || f.trapHit || f.managed == nil || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked {
 		return nil
 	}
 	managed := f.managed
@@ -243,7 +266,11 @@ func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
 		cleanup.state = &managedResponseState{runtime: managed, result: &f.managedResult, blocked: &f.managedBlocked, cancel: cancel, app: f.app, site: f.rt.site, clientIP: f.clientIP, reliable: f.reliableIdentity}
 		r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, cleanup.state))
 	}
-	r = r.WithContext(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile))
+	// The application's declarations are request-scoped (#301): they
+	// ride the request like the endpoint profile, so the shared engine
+	// never sees them.
+	waivers := effectiveRichTextWaivers(managed.Options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
+	r = r.WithContext(withRichTextWaivers(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile), waivers))
 	f.r = r
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body

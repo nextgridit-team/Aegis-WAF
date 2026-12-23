@@ -132,6 +132,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	f.evaluateRequestRules()
 	f.evaluateMethodPolicy()
+	f.evaluateTrapPolicy()
 	if cleanup := f.beginManagedInspection(f.r); cleanup != nil {
 		defer cleanup()
 	}
@@ -144,6 +145,9 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.requireBotChallenge() {
+		return
+	}
+	if f.answerTrap() {
 		return
 	}
 	if f.redirectToHTTPS() {
@@ -199,16 +203,22 @@ type requestFlow struct {
 	protectionBlocked bool
 	protectionStatus  int
 
-	path     string
-	results  []RuleResult
-	blocked  bool
-	evidence *deferredEvidence
+	path    string
+	results []RuleResult
+	blocked bool
+	// deception is the deception action the matched rules call for (divert,
+	// tarpit or decoy), empty when none did.
+	deception string
+	evidence  *deferredEvidence
 
 	managedResult  managedSignatureResult
 	managedBlocked bool
 	managedStatus  int
 	methodBlocked  bool
 	methodStatus   int
+
+	trapHit   bool
+	trapDecoy compiledDecoy
 
 	connectionState *connectionRequestState
 	upstreamUS      int64

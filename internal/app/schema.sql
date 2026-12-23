@@ -366,6 +366,7 @@ ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_queue_full bigint N
 ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_database_logs bigint NOT NULL DEFAULT 0;
 ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_crash_recovery bigint NOT NULL DEFAULT 0;
 INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;
+
 -- Version 39: administrator SSO via OIDC (#100, stage 1). One provider
 -- configuration row for the management plane, sealed the same way as DNS
 -- credentials. Per-flow state mirrors the application sign-in flows: one
@@ -402,4 +403,81 @@ CREATE TABLE IF NOT EXISTS admin_sso_identities(
   PRIMARY KEY (issuer, subject)
 );
 ALTER TABLE administrators ALTER COLUMN password_hash DROP NOT NULL;
+
 INSERT INTO schema_version VALUES (39) ON CONFLICT DO NOTHING;
+
+-- Version 40: API contract import and endpoint inventory (#237 stage 1).
+-- One imported OpenAPI document per application, versioned by import and
+-- audited; the endpoint inventory derived from the current document is
+-- replaced wholesale on each import. Parameters carry name, location and
+-- the document's required flag; content types list the request body's
+-- media types. Observed-traffic columns and undeclared discovery join in
+-- stage 2. Numbered 40 because the SSO work carries Version 39 on main.
+CREATE TABLE IF NOT EXISTS api_contracts(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  document jsonb NOT NULL,
+  endpoints integer NOT NULL,
+  actor text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS api_contracts_site ON api_contracts(site_id);
+CREATE TABLE IF NOT EXISTS api_endpoints(
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  contract_id bigint NOT NULL REFERENCES api_contracts ON DELETE CASCADE,
+  method text NOT NULL,
+  path text NOT NULL,
+  parameters jsonb NOT NULL,
+  content_types text[] NOT NULL DEFAULT '{}',
+  PRIMARY KEY(site_id, method, path)
+);
+INSERT INTO schema_version VALUES (40) ON CONFLICT DO NOTHING;
+
+-- Version 41: application field declarations (#301). Rich-text field
+-- declarations move from the policy to each application that uses the
+-- policy, so an application-specific field no longer widens every other
+-- application on a shared policy. An old entry's path prefix and argument
+-- names map per name and location: a plain name becomes a form declaration
+-- and a query declaration (the old waiver matched either placement), and a
+-- name the engine reports with a json. prefix becomes one json declaration
+-- holding the body path. The policy's copy is stripped after the copy, so
+-- re-running this block finds nothing to copy: it is idempotent. Policies
+-- keep only a switch for whether declarations are honoured and an optional
+-- content-type allowlist.
+-- Numbered 41 because main's API contract import (#237 stage 1) carries
+-- schema version 40.
+CREATE TABLE IF NOT EXISTS application_declarations(
+ site_id bigint PRIMARY KEY REFERENCES sites ON DELETE CASCADE,
+ declarations jsonb NOT NULL, revision bigint NOT NULL DEFAULT 1);
+INSERT INTO application_declarations(site_id,declarations)
+SELECT site_id, jsonb_agg(DISTINCT declaration) FROM (
+ SELECT pa.site_id AS site_id,
+        jsonb_build_object('path_prefix',f->>'path_prefix','location','form','field_name',name.value,'content_type','rich-text') AS declaration
+ FROM policy_assignments pa
+ JOIN policies p ON p.id=pa.policy_id,
+      jsonb_array_elements(p.spec->'managed_signatures'->'rich_text_fields') AS f,
+      jsonb_array_elements_text(f->'argument_names') AS name
+ WHERE jsonb_typeof(p.spec->'managed_signatures'->'rich_text_fields')='array' AND name.value NOT LIKE 'json.%'
+ UNION ALL
+ SELECT pa.site_id,
+        jsonb_build_object('path_prefix',f->>'path_prefix','location','query','field_name',name.value,'content_type','rich-text')
+ FROM policy_assignments pa
+ JOIN policies p ON p.id=pa.policy_id,
+      jsonb_array_elements(p.spec->'managed_signatures'->'rich_text_fields') AS f,
+      jsonb_array_elements_text(f->'argument_names') AS name
+ WHERE jsonb_typeof(p.spec->'managed_signatures'->'rich_text_fields')='array' AND name.value NOT LIKE 'json.%'
+ UNION ALL
+ SELECT pa.site_id,
+        jsonb_build_object('path_prefix',f->>'path_prefix','location','json','field_name',substr(name.value,6),'content_type','rich-text')
+ FROM policy_assignments pa
+ JOIN policies p ON p.id=pa.policy_id,
+      jsonb_array_elements(p.spec->'managed_signatures'->'rich_text_fields') AS f,
+      jsonb_array_elements_text(f->'argument_names') AS name
+ WHERE jsonb_typeof(p.spec->'managed_signatures'->'rich_text_fields')='array' AND name.value LIKE 'json.%' AND length(name.value)>5
+) mapped
+GROUP BY site_id
+ON CONFLICT (site_id) DO NOTHING;
+UPDATE policies
+SET spec = jsonb_set(spec,'{managed_signatures}',(spec->'managed_signatures')-('rich_text_fields'::text))
+WHERE spec ? 'managed_signatures' AND spec->'managed_signatures' ? 'rich_text_fields';
+INSERT INTO schema_version VALUES (41) ON CONFLICT DO NOTHING;
