@@ -259,6 +259,13 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Evidence.** The hits stay in the rule IDs, are listed in `image_waived_rule_ids` and add the `image_confirmed` signal.
 - **Upgrade note.** On by default for every policy with managed signatures, including existing ones. An application that never expects images in fields can set `managed_signatures.image_confirmation` to `off` to restore the previous behavior. In stacked policies, `off` in any of them applies. The body limit is unchanged: at the default of 64 KiB, images up to about 45 KB fit.
 
+## Unreleased — Tasks and steps such as "- Create an account" are no longer refused as SQL (#429)
+
+- **To-do lists, steps and notes pass by default.** CRS rule 942360 reads Create, Select, Update, Delete, Insert, Load, Rename or Drop behind a list marker, a number, a symbol or an empty line as the beginning of an SQL statement. Its weight on an argument is no longer counted when every such verb is followed by a word such as "a", "the", "your" or "new" and then by words that cannot be the rest of a statement.
+- **SQL statements still block.** That includes statements that use such a word as an alias (`delete a from members a`), statements beside a task, and every text above 4 KiB. All other rules count as before. Tasks without such a word, for example `- Update dependencies`, can still be refused.
+- **Evidence.** The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behavior; this also turns off the checks for lists and Boolean searches.
+
 ## Unreleased — Trimmed investigation responses: snapshot opt-in and history summaries (#114)
 
 - **The frozen policy snapshot no longer dominates request investigation responses.** `GET /api/access-logs/{id}` and the MCP `get_request_details` tool omitted nothing from the recorded policy spec, so a single investigation response could be megabytes with ~97% of it the snapshot. The response now omits `policy_snapshot` by default — the `event` field still names the policy and its revision, and the matched custom rules keep their recorded definitions, so drafting an exception needs nothing more. Pass `?include_policy_snapshot=true` (REST) or `include_policy_snapshot:true` (MCP tool input) for the full snapshot; the dashboard passes the flag where it renders the recorded definition.
