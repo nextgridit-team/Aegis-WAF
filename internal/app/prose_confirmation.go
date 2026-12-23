@@ -41,6 +41,8 @@ import (
 // markup_confirmation.go) removes HTML-tag weight on inert markup. 930120 does
 // not count on text that mentions a file (issue #371, file_mentions.go), and
 // 932280 not on the counts of regular expressions (issue #397, regex_counts.go).
+// 942100, 942151 and 933160 do not count on calculations (issue #432,
+// calculation_confirmation.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -253,6 +255,8 @@ type waiverContext struct {
 func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
+	case w.calculationArgument(state, id, data):
+		return true
 	case id == shellExpressionRule && w.modes.unixCommands != nil:
 		check = func() bool { return onlyTagParentheses(w.modes.unixCommands, argumentValues(state, data)) }
 	case id == splittingRule:
