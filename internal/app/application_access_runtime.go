@@ -114,10 +114,11 @@ func (a *App) logApplicationAuthRequest(r *http.Request, site Site, start time.T
 	if status >= 400 {
 		event.signals = []string{"application_auth"}
 	}
+	a.assignAccessSequence(&event)
 	select {
 	case a.access <- event:
 	default:
-		a.dropped.Add(1)
+		a.loss.recordQueueFull(1)
 		a.stdoutDropped.Add(1)
 	}
 }

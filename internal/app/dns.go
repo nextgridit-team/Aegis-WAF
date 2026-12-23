@@ -280,10 +280,11 @@ func (a *App) cloudflareForCertificate(ctx context.Context, id, job int64) (*clo
 	if e := a.db.QueryRow(ctx, "SELECT d.token_cipher,d.key_id FROM certificates c JOIN dns_credentials d ON d.id=c.dns_credential_id WHERE c.id=$1", id).Scan(&cipher, &keyID); e != nil {
 		return nil, e
 	}
-	if keyID != a.cfg.KeyID {
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
 		return nil, errors.New("unknown DNS credential key identifier")
 	}
-	token, e := open(a.cfg.Key, keyID+":dns-credential", cipher)
+	token, e := open(sealingKey, keyID+":dns-credential", cipher)
 	if e != nil {
 		return nil, e
 	}
@@ -334,10 +335,11 @@ func (a *App) cleanupDNSRecords(ctx context.Context, job int64, oldOnly bool) er
 		return e
 	}
 	for _, i := range items {
-		if i.key != a.cfg.KeyID {
+		sealingKey, e := a.cfg.keyFor(i.key)
+		if e != nil {
 			return errors.New("unknown DNS credential key")
 		}
-		token, e := open(a.cfg.Key, i.key+":dns-credential", i.cipher)
+		token, e := open(sealingKey, i.key+":dns-credential", i.cipher)
 		if e != nil {
 			return e
 		}

@@ -100,6 +100,8 @@ func (a *App) exportAuditBatch(ctx context.Context, logger *slog.Logger) (int, e
 type storedAccessRecord struct {
 	ID             int64                  `json:"id"`
 	RequestID      string                 `json:"request_id"`
+	Replica        string                 `json:"replica"`
+	Sequence       uint64                 `json:"sequence"`
 	Host           string                 `json:"host"`
 	SiteName       string                 `json:"site_name"`
 	At             time.Time              `json:"at"`
@@ -162,7 +164,7 @@ func (a *App) exportAccessBatch(ctx context.Context, logger *slog.Logger) (int, 
 		if requestID == "" {
 			requestID = "access:" + strconv.FormatInt(e.ID, 10)
 		}
-		event := accessEvent{requestID: requestID, host: e.Host, siteName: e.SiteName, at: e.At, site: e.SiteID, method: e.Method, status: e.Status, duration: e.Duration, peer: e.Peer, results: e.Results, country: e.Country, regionCode: e.RegionCode, regionName: e.RegionName, blocked: e.Blocked, signals: e.Signals, policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName, managed: e.Managed, network: e.Network, bot: e.Bot, responseSource: e.ResponseSource, fingerprint: e.Fingerprint}
+		event := accessEvent{requestID: requestID, replica: e.Replica, sequence: e.Sequence, host: e.Host, siteName: e.SiteName, at: e.At, site: e.SiteID, method: e.Method, status: e.Status, duration: e.Duration, peer: e.Peer, results: e.Results, country: e.Country, regionCode: e.RegionCode, regionName: e.RegionName, blocked: e.Blocked, signals: e.Signals, policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName, managed: e.Managed, network: e.Network, bot: e.Bot, responseSource: e.ResponseSource, fingerprint: e.Fingerprint}
 		// Historical exports are metadata only. Never infer past sample consent.
 		if err = emitSecurityEvent(logger, event); err != nil {
 			return 0, err

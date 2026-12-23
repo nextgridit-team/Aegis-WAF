@@ -26,7 +26,10 @@ import (
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
 // protocol, ...) always count, except 921130 on text that mentions an HTTP
 // version (issue #314, version_confirmation.go) and 932120 on text that
-// mentions PowerShell (issue #325, command_confirmation.go).
+// mentions PowerShell (issue #325, command_confirmation.go), and the command
+// rules on ordinary sentences (sentence_confirmation.go).
+// The detection pack's 600020 does not count on text that quotes the headers
+// of a mail (issue #355, mail_confirmation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -139,6 +142,12 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
+	// unixCommands is the pattern of 932235, for sentence confirmation (#334);
+	// nil without prose confirmation.
+	unixCommands *regexp.Regexp
+	// mailHeaders is the pattern of 600020, for mail confirmation (#355); nil
+	// without prose confirmation or without the detection pack.
+	mailHeaders *regexp.Regexp
 	// decoded: prose confirmation also accepts values that are prose once
 	// percent-decoded (#217); only with prose.
 	decoded bool
@@ -155,6 +164,9 @@ type waiverModes struct {
 	odata int
 	// domains: 920440 on paths that end in a domain name or e-mail address.
 	domains bool
+	// windowsCommands holds the patterns of the rules for Windows commands by
+	// rule id (#364); nil without prose confirmation.
+	windowsCommands map[int]*regexp.Regexp
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -190,7 +202,7 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// the rule it was checked for: 921130, 932120 or 0 for the SQL and XSS rules.
+// the rule it was checked for: 921130, 932120, 600020 or 0 for the SQL and XSS rules.
 type proseVerdict struct {
 	rule      int
 	name, key string
@@ -219,6 +231,7 @@ type waiverContext struct {
 	quoted     waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
+	sentences  sentenceArguments
 	image      waiverFamily
 	images     imageArguments
 	odata      odataArguments
@@ -236,6 +249,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
 	case id == powershellRule:
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
+	case id == mailHeaderRule && w.modes.mailHeaders != nil:
+		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
@@ -243,7 +258,7 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		return check()
 	}
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
-	if id == splittingRule || id == powershellRule {
+	if id == splittingRule || id == powershellRule || id == mailHeaderRule {
 		argument.rule = id
 	}
 	verdict, known := w.proseVerdicts[argument]
@@ -284,7 +299,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -336,6 +351,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		structured: structuredArguments{},
 		quoted:     waiverFamily{seen: map[int]bool{}},
 		quotedArgs: placeholderArguments{},
+		sentences:  sentenceArguments{},
 		arguments:  markupArguments{},
 		markup:     waiverFamily{seen: map[int]bool{}},
 		image:      waiverFamily{seen: map[int]bool{}},
