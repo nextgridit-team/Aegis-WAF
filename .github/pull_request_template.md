@@ -2,8 +2,6 @@
 
 Closes #
 
-Author lane: <!-- waf-buildN, or "maintainer" / your GitHub handle -->
-
 ## What changed and why
 
 ## Acceptance criteria (from the issue)
