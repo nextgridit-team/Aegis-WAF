@@ -48,7 +48,7 @@ var (
 	sentenceTag     = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9]*>`)
 	// sentenceTime is "time" where no command can stand: behind a word that
 	// is not a command itself, or as the end of a longer word.
-	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:a|all|any|at|each|every|first|good|half|have|in|less|long|more|much|my|next|no|of|on|our|same|short|some|spare|that|the|their|this|to|what|which|your)[ \t]+|\p{L})time\b`)
+	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:a|all|any|at|closing|delivery|each|enough|every|first|full|good|half|have|in|last|lead|less|long|more|much|my|next|no|of|on|one|opening|our|part|real|same|save|second|short|some|spare|spend|spent|take|takes|that|the|their|third|this|to|took|waiting|what|which|your)[ \t]+|\p{L})time\b`)
 
 	// unixCommandSource finds the pattern of the rule in the rule set.
 	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:932235,`)
@@ -106,7 +106,7 @@ func onlySentences(pattern *regexp.Regexp, values []string) bool {
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
-		if pattern.MatchString(neutralSentences(neutralEntities(neutralLinks(value)))) {
+		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))))) {
 			return false
 		}
 	}
