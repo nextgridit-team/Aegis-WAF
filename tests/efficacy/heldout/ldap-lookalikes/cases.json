@@ -28,7 +28,7 @@
     {"id": "atk-sql-count", "expect": "block", "method": "POST", "path": "/directory/search", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "title=Note&name={{url:1' and (select count(*) from users)>0-- }}"},
     {"id": "atk-command", "expect": "block", "method": "POST", "path": "/directory/search", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "title=Note&name={{url:(*very good*); cat /etc/passwd}}"},
     {"id": "atk-json", "expect": "block", "method": "POST", "path": "/api/directory", "headers": {"Content-Type": "application/json"}, "body": "{\"name\": \"*)(uid=*\", \"text\": \"See the footnote (*).\"}"},
-    {"id": "atk-query", "expect": "block", "path": "/directory?name=%2A%29%28uid%3D%2A&note=%28%2A%29"},
+    {"id": "atk-query", "expect": "block", "method": "GET", "path": "/directory?name=%2A%29%28uid%3D%2A&note=%28%2A%29"},
     {"id": "ben-footnote", "expect": "allow", "method": "POST", "path": "/comments", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "title=Note&text={{url:Delivery is free from 50 € (*) within the country.\n(*) Islands excluded.}}"},
     {"id": "ben-two-footnotes", "expect": "allow", "method": "POST", "path": "/comments", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "title=Note&text={{url:Breakfast included (**), parking on request (*).}}"},
     {"id": "ben-required", "expect": "allow", "method": "POST", "path": "/comments", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "title=Note&text={{url:Please fill in all fields marked with a star (*).}}"},
