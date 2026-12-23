@@ -1,6 +1,7 @@
 name: Browser interface suites
 on:
   pull_request:
+  merge_group:
   push:
     branches-ignore: [main]
   workflow_call:

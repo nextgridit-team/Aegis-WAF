@@ -21,3 +21,7 @@ The root README is the landing page: explain who Aegis helps, what works, what i
 A documentation-only edit needs relevant command, link and factual review. Runtime changes require the checks in the [development guide](development.md).
 
 For shipped changes, update [the dated change history](../CHANGELOG.md), relevant task guides and the bundled MCP skill/API contract. Keep the root README at the feature/quickstart level. Prefer the current measured report while preserving older reports as historical evidence.
+
+## Management API twins are generated
+
+`docs/management-api.md` and `internal/app/agent_management_contract.md` are generated from the split area files in [docs/management-api/](management-api/README.md) — never hand-edit the twins. Make the change in the area file, run `make management-api`, and commit the area file with both regenerated twins. Continuous integration runs the drift check (`make management-api-check`), so a stale or hand-edited twin fails the build; the check also replaces the old byte-comparison of the two twins.

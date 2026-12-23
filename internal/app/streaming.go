@@ -32,7 +32,7 @@ func normalizeSiteTraffic(site *Site) error {
 	return normalizeBlockPage(site)
 }
 func newSiteProxy(target *url.URL, site Site, headers HeaderSettings, a *App) *httputil.ReverseProxy {
-	proxy := newProxyWithHeaders(target, site.PreserveHost, headers)
+	proxy := newProxyWithHeaders(target, preserveHost(site.PreserveHost), headers)
 	transport := proxy.Transport.(*http.Transport)
 	if a != nil {
 		// Refused forwarding destinations are audited with their class, like
@@ -244,7 +244,9 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	} else {
 		tx = waf.NewTransaction()
 	}
-	defer tx.Close()
+	// Best-effort cleanup: the matches are collected above and the
+	// transaction is discarded, so its close error has no handler.
+	defer func() { _ = tx.Close() }()
 	defer collectManagedMatches(tx, s.runtime, s.result)
 	request := b.response.Request
 	tx.ProcessConnection(s.clientIP.String(), 0, "", 0)

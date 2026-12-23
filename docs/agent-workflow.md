@@ -10,7 +10,10 @@ account. See [CONTRIBUTING](../CONTRIBUTING.md) for community rule submissions.
 
 ```mermaid
 flowchart LR
-  A[Issue<br/>status:ready] --> B[Claim<br/>status:in-progress]
+  S[Review-pass issue<br/>status:triage] --> T{Maintainer<br/>triage}
+  T -- promote --> A[Issue<br/>status:ready]
+  T -- close or needs-owner --> Z[Closed or<br/>owner decision]
+  A --> B[Claim<br/>status:in-progress]
   B --> C[Draft PR<br/>Closes #N]
   C --> D[Work + local gate]
   D --> E[Ready for review<br/>status:in-review]
@@ -23,20 +26,24 @@ flowchart LR
 
 1. **Issue.** All work starts as a GitHub issue with a problem statement and acceptance criteria.
    Gaps found in reviews are filed as issues first. Issues ready for work carry `status:ready`.
-2. **Claim.** The person picking the work comments "Work started" with a short plan; the issue gets
+2. **Triage.** Findings from review passes start as `status:triage`. The maintainer checks the
+   evidence behind each finding, then promotes the issue to `status:ready`, closes it, or marks
+   it `needs-owner`. New features, changes to defaults, new dependencies and parity features with
+   other WAFs always need an owner decision.
+3. **Claim.** The person picking the work comments "Work started" with a short plan; the issue gets
    `status:in-progress` while it is being worked on. One issue at a time per change.
-3. **Pull request.** Branch from `main` and open a **draft** pull request early. The body says
+4. **Pull request.** Branch from `main` and open a **draft** pull request early. The body says
    `Closes #<issue>` and follows the
    [pull request template](../.github/pull_request_template.md): what changed and why, the acceptance
    checklist from the issue, verification, and risk and rollback.
-4. **Work.** Tests come with the change. Before leaving draft, run the full local gate (gofmt,
+5. **Work.** Tests come with the change. Before leaving draft, run the full local gate (gofmt,
    `go vet`, race-enabled tests, the disposable-PostgreSQL integration suite, plus the dashboard build
    or the rule-feed check when those areas change) and paste the summary into the PR. See the
    [development guide](development.md).
-5. **Review.** A reviewer who did not write the change reviews it against the issue's acceptance
+6. **Review.** A reviewer who did not write the change reviews it against the issue's acceptance
    criteria and reruns the gate, then posts a verdict comment (below). Requested changes go back to
    the author on the same branch.
-6. **Merge.** The maintainer squash-merges only when all of these hold:
+7. **Merge.** The maintainer squash-merges only when all of these hold:
    - the PR closes an issue, and is out of draft;
    - the latest verdict is APPROVE, from a reviewer other than the author, for the current head
      commit. The only later commits allowed are GitHub's own conflict-free "update branch" merges;
@@ -59,19 +66,38 @@ the full gate, updates the PR's Verification section, and moves the PR back to `
 a re-review — the re-review checks the delta. An item that fails three review rounds stops and is
 handed to the maintainer.
 
+## Continuous review
+
+Beyond issue-driven work, the project is reviewed continuously, one angle per pass: detection,
+false positives, AI operator experience, self-security, competitive positioning, onboarding and
+code health. Findings from those passes enter the pipeline above at `status:triage`, with the
+evidence attached.
+
+Continuous-review findings feed the [Scorecard](https://github.com/nextgridit-team/Aegis-WAF/issues/108),
+the pinned issue that tracks how Aegis measures against established WAFs; an issue meant to move a
+Scorecard metric carries the matching `metric:*` label. A review pass that turns up a security
+problem which would hurt current users is not filed as a public issue: it is reported privately as
+[SECURITY.md](../SECURITY.md) describes, so a fix can ship before the finding becomes public.
+
 ## Labels
 
 | Label                      | Meaning                                                                     |
 | -------------------------- | --------------------------------------------------------------------------- |
+| `status:triage`            | Filed from a review pass; the maintainer checks the evidence before it becomes ready |
 | `status:ready`             | Triaged, with acceptance criteria; free to claim                            |
 | `status:in-progress`       | Someone is working on it                                                    |
 | `status:in-review`         | The PR is out of draft and waiting for a review                             |
 | `status:changes-requested` | The latest review asked for changes                                         |
 | `status:approved`          | The latest review approved; waiting for CI or an up-to-date branch          |
-| `rework`                   | A review sent the PR back, or it conflicts with `main`                     |
+| `rework`                   | A review sent the PR back, or it conflicts with `main`                      |
 | `priority:top`             | Taken before other ready issues                                             |
 | `needs-owner`              | A decision only the maintainer can make (policy, ADR-level design, release) |
-| `owner-approved`           | Maintainer sign-off on a CODEOWNERS path; added only by the maintainer      |
+| `owner-approved`           | Maintainer sign-off on a CODEOWNERS path; added only by the maintainer       |
+| `agent-swarm`              | The issue or PR is carried out by the repository's automated agents         |
+| `source:scout`             | Found by a continuous review pass                                           |
+| `scorecard`                | Tracks the measured quality Scorecard                                       |
+| `harness`                  | Measurement harness that unlocks a Scorecard metric                         |
+| `metric:*`                 | Names the metric an issue moves (for example `metric:detection`)            |
 
 ## Working rules
 

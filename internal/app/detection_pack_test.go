@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -15,7 +18,7 @@ import (
 // bundledDetectionPack loads the pack exactly as the feed path would: the
 // embedded community release parses into detection files, mounted under the
 // pack namespace a feed's row would use.
-func bundledDetectionPack(t *testing.T) (detectionPack, int) {
+func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	t.Helper()
 	raw, e := os.ReadFile("../../rules/community/release.json")
 	if e != nil {
@@ -78,16 +81,37 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 // nonPackClasses are held-out sets recorded for detection mechanisms the pack
 // does not own; see the skip in heldOutCases for why they are not walked here.
 var nonPackClasses = map[string]bool{
+	"upload-names":     true, // #252 upload-name confirmation: attacks in multipart file names
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
+	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
+	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
+	"domain-paths":     true, // #319 domain confirmation: file names in URL paths, not pack rules
+	"command-mentions": true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
+	"file-mentions":    true, // #371 file names in text beside names and paths as values, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
+	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
+	"odata-options":    true, // #297 OData confirmation: query options beside operators, not pack rules
+	"json-lines":       true, // #304 JSON lines as text/plain: body format handling, not pack rules
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
+	"link-values":      true, // #338 links and attributes: values that 932235 reads as commands, not pack rules
+	"entity-words":     true, // #352 words behind an ampersand or entity that 932235 reads as commands, not pack rules
+	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
+	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
+	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
+	"windows-lines":    true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
+	"quoted-mail":      true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
+	"html-documents":   true, // #311 markup confirmation: complete documents and comments, not pack rules
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
+	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
+
+	"quoted-placeholders": true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
+	"http-version-text":   true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
@@ -97,6 +121,112 @@ func testCaseString(testCase map[string]any, key string) string {
 		return v
 	}
 	return ""
+}
+
+// heldOutTemplate is the {{encoder:TEXT}} shape tests/efficacy.py expands
+// for held-out cases (HELDOUT_TEMPLATE there). Like the Python regex, the
+// closing "}}" is the last of a run of braces, so a JSON payload keeps its
+// own trailing brace; expandHeldOutTemplates enforces that after the match.
+var heldOutTemplate = regexp.MustCompile(`(?s)\{\{([a-z0-9,]+):(.*?)\}\}`)
+
+// expandHeldOutTemplates expands every {{encoder:TEXT}} template in value
+// the way tests/efficacy.py's heldout_expand does, so the walker replays the
+// same request the Python harness sends. An unknown encoder name is an
+// error, never a silent pass-through: an unexpanded template would send a
+// different request than the efficacy harness and quietly mis-score the
+// case.
+func expandHeldOutTemplates(value string) (string, error) {
+	var out strings.Builder
+	for {
+		location := heldOutTemplate.FindStringSubmatchIndex(value)
+		if location == nil {
+			out.WriteString(value)
+			return out.String(), nil
+		}
+		// The non-greedy match ends at the first "}}"; a payload that ends
+		// in "}" keeps it by closing at the end of the brace run instead.
+		end := location[1]
+		for end < len(value) && value[end] == '}' {
+			end++
+		}
+		expanded, e := applyHeldOutEncoders(value[location[2]:location[3]], value[location[4]:end-2])
+		if e != nil {
+			return "", e
+		}
+		out.WriteString(value[:location[0]])
+		out.WriteString(expanded)
+		value = value[end:]
+	}
+}
+
+// applyHeldOutEncoders applies the comma-separated encoder names left to
+// right, mirroring tests/efficacy.py's HELDOUT_ENCODERS so both harnesses
+// expand a template to identical bytes.
+func applyHeldOutEncoders(spec, text string) (string, error) {
+	for _, name := range strings.Split(spec, ",") {
+		switch name {
+		case "b64":
+			text = base64.StdEncoding.EncodeToString([]byte(text))
+		case "b64raw":
+			text = base64.RawStdEncoding.EncodeToString([]byte(text))
+		case "b64url":
+			text = base64.RawURLEncoding.EncodeToString([]byte(text))
+		case "url":
+			text = percentEncodeAll(text)
+		default:
+			return "", fmt.Errorf("unknown held-out encoder %q", name)
+		}
+	}
+	return text, nil
+}
+
+// percentEncodeAll percent-encodes every byte outside the RFC 3986
+// unreserved set, matching urllib.parse.quote(text, safe="") so a {{url:…}}
+// template expands to the same bytes in both harnesses.
+func percentEncodeAll(text string) string {
+	var out strings.Builder
+	for _, b := range []byte(text) {
+		switch {
+		case b >= 'A' && b <= 'Z', b >= 'a' && b <= 'z', b >= '0' && b <= '9',
+			b == '-', b == '_', b == '.', b == '~':
+			out.WriteByte(b)
+		default:
+			fmt.Fprintf(&out, "%%%02X", b)
+		}
+	}
+	return out.String()
+}
+
+// expandHeldOutJSON expands templates inside a body_json value (strings,
+// nested objects and arrays), mirroring heldout_expand's recursion, so the
+// marshalled body carries the same payload bytes the Python harness sends.
+func expandHeldOutJSON(value any) (any, error) {
+	switch typed := value.(type) {
+	case string:
+		return expandHeldOutTemplates(typed)
+	case map[string]any:
+		expanded := make(map[string]any, len(typed))
+		for key, item := range typed {
+			value, e := expandHeldOutJSON(item)
+			if e != nil {
+				return nil, fmt.Errorf("body_json field %q: %w", key, e)
+			}
+			expanded[key] = value
+		}
+		return expanded, nil
+	case []any:
+		expanded := make([]any, len(typed))
+		for index, item := range typed {
+			value, e := expandHeldOutJSON(item)
+			if e != nil {
+				return nil, fmt.Errorf("body_json item %d: %w", index, e)
+			}
+			expanded[index] = value
+		}
+		return expanded, nil
+	default:
+		return value, nil
+	}
 }
 
 func heldOutCases(t *testing.T) map[string][]map[string]any {
@@ -136,63 +266,39 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 }
 
 // TestDetectionPackHeldOutCases pins the pack against the recorded held-out
-// sets: every attack must be seen by a pack rule (adding to the anomaly score
-// so the operator's mode and threshold decide), and no benign look-alike may
-// be matched by a pack rule. The cases are never edited to satisfy this test.
+// sets (owner decision 2026-12-22): every attack in a pack-owned set must be
+// blocked by the whole engine, pack plus CRS, and the test reports per attack
+// whether a pack rule matched or CRS alone covered it. An attack the engine
+// does not block fails; nothing is waived. No benign look-alike may be
+// matched by a pack rule. The cases are never edited to satisfy this test.
 func TestDetectionPackHeldOutCases(t *testing.T) {
 	a, runtime := packRuntime(t)
-	var attacks, benign int
+	var attacks, benign, packCovered, crsOnly int
 	for class, cases := range heldOutCases(t) {
 		for _, testCase := range cases {
-			method := testCaseString(testCase, "method")
-			if method == "" {
-				method = "GET"
-			}
-			path := testCaseString(testCase, "path")
-			if path == "" {
-				path = "/"
-			}
-			var body *strings.Reader
-			if raw, ok := testCase["body"].(string); ok {
-				body = strings.NewReader(raw)
-			} else {
-				body = strings.NewReader("")
-			}
-			r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, body)
-			r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
-			r.Header.Set("Accept", "text/html")
-			if headers, ok := testCase["headers"].(map[string]any); ok {
-				if contentType, ok := headers["Content-Type"].(string); ok {
-					r.Header.Set("Content-Type", contentType)
-				}
-			} else if body.Len() > 0 {
-				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			}
-			result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
-			var packIDs []int
-			for _, id := range result.RuleIDs {
-				if detectionPackBand(id) {
-					packIDs = append(packIDs, id)
-				}
-			}
-			expect := testCaseString(testCase, "expect")
+			verdict := inspectHeldOutCase(t, a, runtime, testCase)
 			id := testCaseString(testCase, "id")
-			if expect == "block" {
-				attacks++
-				if len(packIDs) == 0 {
-					t.Errorf("%s %s: no pack rule matched the recorded attack", class, id)
-				}
-			} else {
+			if testCaseString(testCase, "expect") != "block" {
 				benign++
-				if len(packIDs) != 0 {
-					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, packIDs)
+				if len(verdict.packIDs) != 0 {
+					t.Errorf("%s %s: benign look-alike matched pack rules %v", class, id, verdict.packIDs)
 				}
+				continue
 			}
-			if e := r.Body.Close(); e != nil {
-				t.Fatal(e)
+			attacks++
+			switch {
+			case !verdict.blocked:
+				t.Errorf("%s %s: the engine did not block the recorded attack (rules %v)", class, id, verdict.ruleIDs)
+			case len(verdict.packIDs) != 0:
+				packCovered++
+				t.Logf("%s %s: blocked, pack rules %v", class, id, verdict.packIDs)
+			default:
+				crsOnly++
+				t.Logf("%s %s: blocked, covered by CRS only (rules %v)", class, id, verdict.ruleIDs)
 			}
 		}
 	}
+	t.Logf("held-out attacks: %d; matched by a pack rule: %d; covered by CRS only: %d", attacks, packCovered, crsOnly)
 	if attacks < 30 || benign < 20 {
 		t.Fatalf("held-out corpus too small: %d attacks, %d benigns", attacks, benign)
 	}

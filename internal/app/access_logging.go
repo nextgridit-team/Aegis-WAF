@@ -8,16 +8,26 @@ import (
 	"time"
 )
 
+// assignAccessSequence stamps the event with this replica's ID and the next
+// per-replica sequence number. It must run before any queue-full check: a
+// dropped event still consumes its sequence, so a gap in the persisted log is
+// detectable by any reader and reconciles with the loss counters.
+func (a *App) assignAccessSequence(event *accessEvent) {
+	event.replica = a.replicaID
+	event.sequence = a.accessSequence.Add(1)
+}
+
 func (a *App) logEarlyRequest(r *http.Request, started time.Time, status int, source, signal, requestID string) {
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 	event := accessEvent{at: time.Now(), host: hostField(r.Host), method: r.Method, status: status, duration: time.Since(started).Milliseconds(), peer: peer, responseSource: source, blocked: signal != "", requestID: requestID}
 	if signal != "" {
 		event.signals = []string{signal}
 	}
+	a.assignAccessSequence(&event)
 	select {
 	case a.access <- event:
 	default:
-		a.dropped.Add(1)
+		a.loss.recordQueueFull(1)
 		a.stdoutDropped.Add(1)
 	}
 }
@@ -45,7 +55,7 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 						persisted := false
 						defer func() {
 							if !persisted {
-								a.dropped.Add(uint64(len(batch)))
+								a.loss.recordDatabaseUnavailable(uint64(len(batch)))
 							}
 						}()
 						work, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -70,14 +80,14 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 		}
 		stopWriter()
 		for batch := range batches {
-			a.dropped.Add(uint64(len(batch)))
+			a.loss.recordDatabaseUnavailable(uint64(len(batch)))
 		}
 	}()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	batch := make([]accessEvent, 0, 1000)
 	defer func() {
-		a.dropped.Add(uint64(len(batch)))
+		a.loss.recordDatabaseUnavailable(uint64(len(batch)))
 		a.stdoutDropped.Add(uint64(len(batch)))
 		for _, event := range batch {
 			if event.releaseEvidence != nil {
@@ -102,7 +112,7 @@ func (a *App) runAccessLogger(ctx context.Context, store func(context.Context, [
 		select {
 		case batches <- batch:
 		default:
-			a.dropped.Add(uint64(len(batch)))
+			a.loss.recordQueueFull(uint64(len(batch)))
 		}
 		batch = make([]accessEvent, 0, 1000)
 	}
