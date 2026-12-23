@@ -1,17 +1,17 @@
 name: PR integration
-# The PostgreSQL integration and race suite on every pull request, the same
-# command and services the main build runs before it publishes
-# (image.yml, build-publish). Before this, pull requests ran only the focused
-# security, browser, rule and image checks, so the full suite ran first on
-# main, after the merge. It does not run on merge-queue groups: the queue keeps
-# its faster required checks, and the merge tooling waits for this check on the
-# PR head before it queues the PR.
+# The PostgreSQL integration and race suite on every pull request and on every
+# merge-queue group, the same command and services the main build runs before
+# it publishes (image.yml, build-publish). The merge-queue run tests exactly the
+# commit that will land on main, so the suite gates every merge once, on the
+# merged result; lanes run quick, focused checks locally instead of the full
+# suite.
 on:
   pull_request:
+  merge_group:
 permissions:
   contents: read
 concurrency:
-  group: pr-integration-${{ github.event.pull_request.number }}
+  group: pr-integration-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   integration:
