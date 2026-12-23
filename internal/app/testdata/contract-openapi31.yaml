@@ -1,0 +1,71 @@
+openapi: 3.1.0
+info:
+  title: Order service
+  version: 2.0.0
+  description: >
+    A YAML OpenAPI 3.1 document shaped like a real service: a referenced
+    query parameter, path parameters shared through the path item, and a
+    request body with one media type.
+servers:
+  - url: https://orders.example.test
+paths:
+  /orders:
+    get:
+      summary: List orders
+      parameters:
+        - $ref: '#/components/parameters/SortOrder'
+      responses:
+        '200':
+          description: A page of orders
+    post:
+      summary: Create an order
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Order'
+      responses:
+        '201':
+          description: The created order
+  /orders/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Fetch one order
+      responses:
+        '200':
+          description: The order
+    patch:
+      summary: Update an order
+      responses:
+        '200':
+          description: The updated order
+  /status:
+    get:
+      summary: Service status
+      responses:
+        '200':
+          description: Current status
+components:
+  parameters:
+    SortOrder:
+      name: sort
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [created_at, updated_at]
+  schemas:
+    Order:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+        total:
+          type: number

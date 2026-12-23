@@ -508,7 +508,10 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 		}
 		if match == "matched" {
 			ids = append(ids, rule.ID)
-			if rule.Spec.Action == "block" {
+			// Deception actions answer at the gateway — the simulated
+			// client never reaches the real application — so they carry
+			// the block verdict like a plain blocking rule.
+			if rule.Spec.Action == "block" || deceptionAction(rule.Spec.Action) {
 				return "block", ids
 			}
 		}
