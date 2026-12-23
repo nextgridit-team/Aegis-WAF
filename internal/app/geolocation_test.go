@@ -1,10 +1,11 @@
 package app
 
 import (
-	"github.com/oschwald/maxminddb-golang/v2"
 	"net/netip"
 	"os"
 	"testing"
+
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
 // Optional vendor download fixture; never includes visitor data or a database in the image.

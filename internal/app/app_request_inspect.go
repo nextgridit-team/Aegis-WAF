@@ -63,6 +63,7 @@ func (f *requestFlow) runProtection() {
 // policy when it applies, and carries the network's would-block decision
 // onto the signal list.
 func (f *requestFlow) evaluateBotPolicy(r *http.Request) {
+	f.identifyCrawler(r)
 	if f.botEligible() {
 		f.applyBotDecision(r)
 	}
@@ -83,14 +84,42 @@ func (f *requestFlow) botEligible() bool {
 	if f.network.Blocked || f.network.BypassWAF || f.protectionBlocked {
 		return false
 	}
+	if f.crawlerVerified && policy.BotChallenge.VerifiedCrawlerMode == "allow" {
+		return false
+	}
 	return !f.reliableIdentity || !matchesCIDRs(policy.botExempt, f.clientIP)
 }
 
 // applyBotDecision turns the bot score into a decision: observe it, block it
 // outright, or ask for challenge clearance.
+// identifyCrawler resolves a known-crawler user-agent claim against the
+// published ranges and, within the lookup budget, forward-confirmed reverse
+// DNS (#240). The eligibility gate reads the verdict before the bot decision.
+func (f *requestFlow) identifyCrawler(r *http.Request) {
+	if f.policy == nil || f.policy.BotChallenge.VerifiedCrawlerMode == "off" {
+		return
+	}
+	claim := crawlerClaim(r.UserAgent())
+	if claim == nil {
+		return
+	}
+	f.crawlerClaimed = true
+	if verdict := f.app.verifier().verify(r.Context(), f.clientIP, claim); verdict.verified != "" {
+		f.crawlerVerified = true
+		if f.policy.BotChallenge.VerifiedCrawlerMode == "allow" {
+			f.signals = append(f.signals, "verified_crawler_"+verdict.method)
+		}
+	}
+}
+
 func (f *requestFlow) applyBotDecision(r *http.Request) {
 	policy := f.policy
 	f.botDecision = f.app.botScore(policy, f.rt.site.ID, r, f.clientIP, f.start, f.rt.site.TrafficProfile)
+	if f.crawlerClaimed && !f.crawlerVerified {
+		// The client claims a crawler identity it cannot prove.
+		f.botDecision.Score = min(f.botDecision.Score+70, 100)
+		f.botDecision.Reasons = append(f.botDecision.Reasons, "spoofed_crawler")
+	}
 	if f.botDecision.StateUnavailable {
 		f.signals = append(f.signals, "bot_rate_state_unavailable")
 	}
