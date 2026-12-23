@@ -27,8 +27,11 @@ type agentOperation struct {
 
 func agentScopeFor(pattern string) string {
 	method, path, _ := strings.Cut(pattern, " ")
-	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" {
+	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" {
 		return "evidence"
+	}
+	if pattern == "POST /api/client-risk/{id}/forgive" {
+		return "enforce"
 	}
 	if path == "/api/agent-access" || path == "/api/agent-keys" || strings.HasPrefix(path, "/api/agent-keys/") {
 		return "agent_admin"
@@ -39,7 +42,7 @@ func agentScopeFor(pattern string) string {
 	if method == "GET" {
 		return "read"
 	}
-	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
+	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || strings.HasPrefix(path, "/api/application-declarations") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
 		return "enforce"
 	}
 	if strings.HasPrefix(path, "/api/certificates") || strings.HasPrefix(path, "/api/acme/") || strings.HasPrefix(path, "/api/dns/") {
@@ -57,6 +60,7 @@ func agentOperations() []agentOperation {
 	patterns := []string{
 		"GET /api/identity-providers", "GET /api/identity-providers/{id}", "GET /api/identity-providers/presets", "POST /api/identity-providers", "PUT /api/identity-providers/{id}", "DELETE /api/identity-providers/{id}", "POST /api/identity-providers/{id}/test", "POST /api/identity-providers/{id}/groups",
 		"GET /api/application-access", "GET /api/application-access/{id}", "PUT /api/application-access/{id}", "POST /api/application-access/{id}/revoke", "GET /api/application-sessions", "DELETE /api/application-sessions/{id}",
+		"GET /api/application-declarations", "GET /api/application-declarations/{id}", "PUT /api/application-declarations/{id}",
 		"GET /api/application-presets",
 		"GET /api/alerts", "GET /api/alerts/{id}", "POST /api/alerts/{id}/acknowledge", "GET /api/alert-deliveries",
 		"GET /api/notification-channels", "POST /api/notification-channels", "PUT /api/notification-channels/{id}", "DELETE /api/notification-channels/{id}", "POST /api/notification-channels/{id}/test",
@@ -80,6 +84,8 @@ func agentOperations() []agentOperation {
 		"GET /api/access-logs",
 		"GET /api/access-logs/export",
 		"GET /api/access-logs/{id}",
+		"GET /api/client-risk",
+		"GET /api/client-risk/{id}",
 		"GET /api/endpoint-costs",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
@@ -127,6 +133,7 @@ func agentOperations() []agentOperation {
 		"POST /api/ai/provider/test",
 		"POST /api/certificates",
 		"POST /api/certificates/{id}/renew",
+		"POST /api/client-risk/{id}/forgive",
 		"POST /api/dns/credentials",
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",

@@ -1,5 +1,10 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — The detection pack catches SMTP session verbs injected after a line break (#389)
+
+- **New pack rule 600022 (class `mail-command`).** After a CR LF or LF, it scores `QUIT` or `NOOP` alone on the line, and `HELO`, `EHLO` or LMTP `LHLO` followed by a dotted host name or an address literal (`[192.0.2.1]`, `[IPv6:…]`). Verbs are upper case, as for rule 600020. A line that continues into prose ("QUIT SMOKING NOW", "HELO is the SMTP greeting") and words such as "QUITO" do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get this rule with the next community feed release. A field where users paste raw SMTP transcripts can now score. Exclude rule 600022, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 ## Unreleased — deception response actions (#246)
 
 - **Rules can answer with deception instead of a plain block.** Policy rule actions now include `divert`, `tarpit` and `decoy`, armed by the policy's optional `spec.deception_actions` settings block (`divert_upstream`, `divert_seconds`, `tarpit_seconds`, `tarpit_max_concurrent`, `tarpit_max_per_client`, `decoy_bytes`); saving a policy whose rules use one of these actions without its matching knob is rejected. Deception executes only under a block-mode policy, after the hard deny stages, and replaces the 403 a matching rule would otherwise return.
@@ -57,6 +62,19 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — Field declarations move from the policy to the application (#301)
+
+- **Rich-text field declarations are per-application state (schema 41: the API contract import carries 40 on main).** A declaration is now `{path_prefix, location, field_name, content_type}` on the application rather than `rich_text_fields` on the shared policy, so one application's editor fields no longer widen the request scoring of every other application sharing that policy. Applications with different declarations keep sharing one engine: waivers are computed per request from the site's declarations and the policy's switches, never compiled into the engine key (#236). New `application_declarations` table, `GET /api/application-declarations` and revision-guarded `GET`/`PUT /api/application-declarations/{id}` (audited as `application_declarations.saved`), a Field declarations panel and editor on the application page, and a Field declarations honour switch replacing the policy's rich-text textarea. A policy save that still carries `managed_signatures.rich_text_fields` is refused with a pointer to the new route.
+- **Migration is decision-equivalent and idempotent.** Schema version 41 copies each policy's `rich_text_fields` to its assigned applications — a plain argument name becomes both a `form` and a `query` declaration, a `json.`-prefixed name becomes one `json` declaration (dotted names nest) — then strips the key from the policy; re-running the migration copies nothing. The policy keeps `declarations` (`on`, default, or `off`; `off` in any stacked policy applies) and `declaration_content_types` (allowlist, empty for all honoured).
+- **Declarations ride configuration backup.** Export includes each site's declarations; import validates and normalizes them through the same rules as the API. Waived rules stay logged (`rich_text_waived_rule_ids`, `rich_text_waived` signal): 941100/941160/932235/932370 keep their weight waived on declared fields only, while script tags, event handlers, URL schemes and every other family still count.
+## Unreleased — client risk scoring stage 4: operator tools (#211)
+
+Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
+
+- **MCP client-risk operations.** `GET /api/client-risk` and `GET /api/client-risk/{id}` join the `evidence` scope and `POST /api/client-risk/{id}/forgive` the `enforce` scope of the MCP operation catalogue, so agents can list scored clients, explain one record's contributions, and forgive it.
+- **Forgive.** Forgiving a client risk record zeroes it in one operation: the decayed view is returned (prior score and tier) and the record is deleted, clearing any block stored on it (enforcement arrives with stage 3, #210). Forgiving is not exemption — the client starts from zero and re-accumulates. Ids are opaque base64; foreign, expired or already-forgiven ids return the same 404 with no existence oracle and nothing audited. Successful forgiveness is audited as `risk.client_forgiven` with the actor, the record id, and the prior score and tier.
+- **Policy editor.** The client risk policy section (mode with `off`/`observe`, weights, thresholds, half-life, block minutes, escalation factor) is editable in the dashboard; absence from the spec means off, and block mode arrives with stage 3.
+- **Investigation risk column and tier filter.** Access-log rows carry a Risk column (tier headline, degradation notes, em dash for clean rows) and a `min_risk_tier` filter (`log`/`challenge`/`block`/`long_block` — rows whose client risk reached at least that tier) on the dashboard, the API and the bounded export.
 ## Unreleased — API contract import and endpoint inventory (#237)
 
 - **Applications declare their API surface.** `POST /api/sites/{id}/api-contract` imports an OpenAPI 3.0/3.1 document (JSON object or YAML text) per application; each import is versioned and audited (`api_contract.imported`), and the derived endpoint inventory replaces the previous one wholesale. `GET /api/sites/{id}/api-contract` summarizes the current import; `GET /api/sites/{id}/api-contract/endpoints` lists its inventory — method, path template, parameters (name, location, required) and request content types — ordered by path then method.
@@ -75,6 +93,7 @@ Pre-rc1 hardening:
 - **New pack rules 600090–600092 (class `modern-xss`).** A script sink (`alert`, `confirm`, `prompt`, `print`, `eval`, `setTimeout`, `setInterval`, `execScript`, `Function`) invoked indirectly now scores. 600090 covers the sink, optionally in parentheses or a comma expression, followed by `.call(`, `.apply(` or `.bind(`. 600091 covers `Reflect.apply(` naming a sink. 600092 covers `call.call(` or `apply.call(` naming a sink. Whitespace and short `/* */` comments around the dot are allowed. The receiver must be the sink, so `fn.call(this)` and `(handler).apply(ctx, args)` do not match.
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that carries JavaScript invoking these functions now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
 
+
 ## Unreleased — administrators can sign in through one OIDC provider (#100)
 
 - **Single OIDC provider for administrator sign-in (schema 39).** Configured owner-side with `PUT /api/administrators/sso`: issuer (HTTPS), client id, a client secret sealed at rest, an optional CA and the role claim name (default `aegis_role`). The browser sign-in is one flow row per attempt — browser-bound, PKCE and nonce, ten minutes, single use — and the callback verifies the ID token's issuer, audience, nonce and signature before anything else. Multi-factor enforcement belongs to the provider; the management plane requests only `openid`.
@@ -83,10 +102,12 @@ Pre-rc1 hardening:
 - **Local sign-in always remains the recovery path.** SSO configuration cannot disable local password sign-in, and the host-side reset token works for any account, SSO-provisioned included. Application sign-in sessions remain a separate plane: an application session cookie can never satisfy administrator authentication (tested).
 - The dashboard login page offers single sign-on when the provider is enabled, and the endpoints stay out of the MCP operation catalog (account authority, like the rest of `/api/administrators`).
 
+
 ## Unreleased — The detection pack catches NoSQL server-side JavaScript injection (#278)
 
 - **New pack rules 600070–600072 (class `nosql-server-js`).** They score a value that carries server-evaluated JavaScript into a NoSQL context. 600070 covers a statement separator, a timer variable and a loop (a busy-wait stall). 600071 covers `this.<field>` used as a predicate at the start of a value or after a quote, `||`, `&&` or `;return` breakout. 600072 covers database and map-reduce helpers applied to the document or a collection (`db.<coll>.find(`, `db.getCollectionNames(`, `emit(this`, `tojson(this`, `Object.keys(this)`).
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that legitimately carries MongoDB shell code now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 
 ## Unreleased — UNC and administrative-share paths are detected (#162)
 
@@ -114,9 +135,21 @@ Pre-rc1 hardening:
 - **File access still blocks.** Values that are only a file name or a path, absolute paths, parent directories, URLs, backslashes and escapes count as before. So do names behind an option, a redirect, a program or statement that reads files, or an unknown word at the start of a line or behind `;`, `|` or `&`.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The hit stays in the evidence, and 930120 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation. An application that opens a file named by a whole sentence, or runs a field as a command, should keep the option off or validate that field.
 
+## Unreleased — Regular expressions with counts such as {6,20} are no longer refused (#397)
+
+- **Validation rules, redirect rules and JSON Schema pass by default.** CRS 932280 looks for shell brace expansion such as `{cat,file}` and matched the count in patterns such as `^[a-z0-9_-]{3,16}$`. Prose confirmation now leaves its weight out when every match in the argument is a count of numbers behind an element of a regular expression.
+- **Commands still block.** Braces with words, options, paths or empty pieces count as before, also beside or around such a count, and so do numbers in braces attached to a program, address or file name.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies. The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Online encryption-key rotation (#239)
 
 Sealed material — certificate private keys, ACME account keys, DNS-provider tokens, notification-channel and identity-provider secrets, bot-challenge answers, the shared rate-state password, AI-provider keys and administrator TOTP secrets — can now move to a new encryption key without downtime. `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys: the primary key stays the only sealing key, reads resolve each row's stored key identifier through the ring, and a background worker re-seals old rows onto the primary key in bounded per-row transactions with progress on `GET /api/key-rotation`. Rotation is reversible until the old key is removed, and removal is refused while any row still uses it: initialization fails naming the tables and counts, and the status route reports the stranded identifiers. Restarts and mid-rotation database restores resume from whatever is stored. [Rotation runbook](docs/deployment.md#encryption-key-rotation).
+
+## Unreleased — Footnotes, formulas and regular expressions are no longer refused as LDAP filters (#415)
+
+- **Ordinary parentheses pass by default.** The detection pack's rule 600010 matched `*)`, `)(`, `(|` and `(&` anywhere, so `Fields with a star (*) are required`, `(a+b)(a-b)`, `(&euro; 12)` and the redirect rule `^/archive/(.*)$` were refused. Prose confirmation now leaves its weight out when all parentheses balance, no filter item such as `(uid=…)` is there, and each of these signs belongs to a footnote, emphasis, a formula, an HTML entity or a regular expression.
+- **Injected filters still block**, also beside such a text. So does code that calls the result of an expression, such as `(name)(1)`, and a star attached to a name, such as `COUNT(*)`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies with the detection pack. The hit stays in the rule IDs, and 600010 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Texts that mention PowerShell are no longer refused (#325)
 
@@ -124,6 +157,7 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Commands still block.** The weight counts as before when a listed name begins a value or stands behind a separator, a bracket, a quote or a redirection, directly or through a program that starts others (`start`, `sudo`, `cmd /c`), and when the text holds escapes, shell variables or options beside the name. Titles that begin with the word, such as `PowerShell basics`, are therefore still refused; `PowerShell: basics` and `PowerShell` alone pass.
 - **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+)
 
 ## Unreleased — config-backup import lint debt cleared (#292)
 

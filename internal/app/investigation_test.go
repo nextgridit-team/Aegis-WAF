@@ -246,6 +246,7 @@ func TestAccessLogsValidation(t *testing.T) {
 		"site_id=abc", "site_id=-1",
 		"status=99", "status=600", "status=abc",
 		"rule_id=abc", "policy_id=abc",
+		"min_risk_tier=quarantine",
 		"cursor=AAAA", "cursor=not-a-cursor",
 		"mystery_filter=1",
 	} {
@@ -253,6 +254,56 @@ func TestAccessLogsValidation(t *testing.T) {
 	}
 	c.call("GET", "/api/access-logs?limit=200", nil, 200)
 	c.call("GET", "/api/access-logs", nil, 200)
+}
+
+// TestAccessLogsMinRiskTierFilter pins the risk-tier ladder: a tier matches
+// rows carrying any signal at or above it, non-risk and degradation signals
+// never match, and the filter ANDs with the other filters instead of
+// widening them.
+func TestAccessLogsMinRiskTierFilter(t *testing.T) {
+	t.Parallel()
+	a, c := investigationReplica(t)
+	site := investigationSite(t, c, "Risk tiers", "tier.example.com")
+	base := time.Now().Add(-time.Hour).UTC()
+	row := func(at time.Time, requestID, peer string, signals ...string) accessEvent {
+		return accessEvent{at: at, site: site, method: "GET", status: 200, duration: 2, peer: peer, blocked: false, responseSource: "upstream", host: "tier.example.com", requestID: requestID, signals: signals}
+	}
+	events := []accessEvent{
+		row(base, "req-log", "198.51.100.7", "risk_elevated"),
+		row(base.Add(time.Second), "req-challenge", "198.51.100.7", "risk_elevated", "risk_challenge"),
+		row(base.Add(2*time.Second), "req-block", "198.51.100.8", "risk_block"),
+		row(base.Add(3*time.Second), "req-degraded", "198.51.100.7", "risk_state_unavailable", "client_rate"),
+		row(base.Add(4*time.Second), "req-clean", "198.51.100.9"),
+	}
+	if e := a.storeAccessBatch(context.Background(), events); e != nil {
+		t.Fatal(e)
+	}
+	matching := func(t *testing.T, query string, want ...string) {
+		t.Helper()
+		rows := decodeAccessRows(t, c.call("GET", "/api/access-logs?"+query, nil, 200))
+		got := map[string]bool{}
+		for _, r := range rows {
+			id := fmt.Sprintf("%v", r["request_id"])
+			got[id] = true
+		}
+		if len(rows) != len(want) {
+			t.Fatalf("%s: got %d rows (%v), want %d (%v)", query, len(rows), got, len(want), want)
+		}
+		for _, id := range want {
+			if !got[id] {
+				t.Fatalf("%s: missing row %s (got %v)", query, id, got)
+			}
+		}
+	}
+	matching(t, "min_risk_tier=log", "req-log", "req-challenge", "req-block")
+	matching(t, "min_risk_tier=challenge", "req-challenge", "req-block")
+	matching(t, "min_risk_tier=block", "req-block")
+	matching(t, "min_risk_tier=long_block", "req-block")
+	// Non-risk signals and the degradation notes never match a tier, and the
+	// tier filter combines with the rest instead of widening them.
+	matching(t, "client_ip=198.51.100.7", "req-log", "req-challenge", "req-degraded")
+	matching(t, "min_risk_tier=log&client_ip=198.51.100.7", "req-log", "req-challenge")
+	matching(t, "min_risk_tier=log&status=404")
 }
 
 func TestAccessLogsExport(t *testing.T) {

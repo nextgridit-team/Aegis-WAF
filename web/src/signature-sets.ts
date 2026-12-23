@@ -38,10 +38,8 @@ export type ManagedSignatures = {
     client_cidrs?: string[];
     parameters?: string[];
   }[];
-  rich_text_fields?: {
-    path_prefix: string;
-    argument_names: string[];
-  }[];
+  declarations?: string;
+  declaration_content_types?: string[];
 };
 export const defaultManagedSignatures = (): ManagedSignatures => ({
   set_id: "",
