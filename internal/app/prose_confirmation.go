@@ -28,8 +28,7 @@ import (
 // version (issue #314, version_confirmation.go) and 932120 on text that
 // mentions PowerShell (issue #325, command_confirmation.go). The detection
 // pack's 600020 does not count on text that quotes the headers of a mail
-// (issue #355, mail_confirmation.go), and 930120 does not count on text that
-// mentions a file (issue #371, file_mentions.go).
+// (issue #355, mail_confirmation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -37,7 +36,8 @@ import (
 // markup), 941160 (HTML tags), 932235 and 932370 (code-block commands).
 // The script-tag, event-handler and URL-scheme XSS classes and every other
 // family always count on those fields too. Markup confirmation (issue #231,
-// markup_confirmation.go) removes HTML-tag weight on inert markup.
+// markup_confirmation.go) removes HTML-tag weight on inert markup. 930120 does
+// not count on text that mentions a file (issue #371, file_mentions.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
