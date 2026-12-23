@@ -20,7 +20,8 @@ import (
 // where a command can stand. Such words are therefore replaced by a neutral
 // one, and the rule's own pattern is run again on the result. Its weight on an
 // argument is not counted when the pattern then matches none of the values.
-// Whatever else the pattern finds in them still counts.
+// Whatever else the pattern finds in them still counts. windows_sentences.go
+// does the same for the rules for Windows commands.
 
 const (
 	// unixCommandRule is CRS's rule for Unix commands without evasion.
@@ -111,19 +112,23 @@ func onlySentences(pattern *regexp.Regexp, values []string) bool {
 }
 
 // sentenceArguments remembers, per request, whether an argument holds only
-// sentences, so repeating a parameter cannot multiply the work.
-type sentenceArguments map[string]bool
+// sentences for a rule, so repeating a parameter cannot multiply the work.
+type sentenceArguments map[proseVerdict]bool
 
-// waiveSentence removes the weight of one matched value of 932235 when its
-// argument holds only sentences, and reports whether it did.
+// waiveSentence removes the weight of one matched value of a command rule when
+// its argument holds only sentences, and reports whether it did.
 func (w *waiverContext) waiveSentence(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	if id != unixCommandRule || w.modes.unixCommands == nil {
+	pattern, check := w.modes.windowsCommands[id], onlyWindowsSentences
+	if id == unixCommandRule {
+		pattern, check = w.modes.unixCommands, onlySentences
+	}
+	if pattern == nil {
 		return false
 	}
-	argument := data.Variable().Name() + ":" + data.Key()
+	argument := proseVerdict{rule: id, name: data.Variable().Name(), key: data.Key()}
 	verdict, known := w.sentences[argument]
 	if !known {
-		verdict = onlySentences(w.modes.unixCommands, argumentValues(state, data))
+		verdict = check(pattern, argumentValues(state, data))
 		w.sentences[argument] = verdict
 	}
 	if verdict {

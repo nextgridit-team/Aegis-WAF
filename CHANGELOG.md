@@ -51,6 +51,11 @@ Pre-rc1 hardening:
 - **Precision.** Legitimate SMB shares (no `$`), custom hidden shares (`\\server\archive$`), plain Windows paths and prose that mentions a dollar amount or the UNC syntax do not match.
 - **Coverage.** Query parameters, form fields, JSON values (escaped backslashes), single path segments (through path inspection), Base64-encoded values (through decode inspection) and percent-encoded values in placements no request parser decodes (multipart parts, JSON strings), through the pack rules' `urlDecodeUni` transform. Signed feed release 16.
 
+## Unreleased — Online encryption-key rotation (#239)
+
+Sealed material — certificate private keys, ACME account keys, DNS-provider tokens, notification-channel and identity-provider secrets, bot-challenge answers, the shared rate-state password, AI-provider keys and administrator TOTP secrets — can now move to a new encryption key without downtime. `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys: the primary key stays the only sealing key, reads resolve each row's stored key identifier through the ring, and a background worker re-seals old rows onto the primary key in bounded per-row transactions with progress on `GET /api/key-rotation`. Rotation is reversible until the old key is removed, and removal is refused while any row still uses it: initialization fails naming the tables and counts, and the status route reports the stranded identifiers. Restarts and mid-rotation database restores resume from whatever is stored. [Rotation runbook](docs/deployment.md#encryption-key-rotation).
+
+
 ## Unreleased — Texts that mention PowerShell are no longer refused (#325)
 
 - **Mentions pass by default.** CRS 932120 looks for the word `powershell` and 420 PowerShell command names anywhere in an argument, so job advertisements, tickets and phrases such as "the new-item page" were refused. Prose confirmation now leaves this rule's weight out when no value can run a listed command.
@@ -94,6 +99,12 @@ Pre-rc1 hardening:
 - **Case-insensitive systems.** Unix command names are case-sensitive. If your application runs shell commands on a file system that ignores case (macOS), a capitalized command with plain words as arguments is no longer counted by this rule.
 - **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
+## Unreleased — Lines that begin with San Francisco, Microsoft or Update are no longer refused (#364)
+
+- **Ordinary words are no longer taken for Windows commands.** CRS rules 932125, 932370 and 932380 look for the names of Windows programs and PowerShell aliases after a line break and ignore case, so an address with the line `San Francisco`, a heading such as `II. Results` or a message with `Update: the meeting moved` was refused. Their weight on a request argument of at most 16 KiB is no longer counted when the rule matches only listed words that begin a line and go on as a sentence.
+- **Commands still count.** Windows ignores case, so words that are also programs, such as Print, Replace or Excel, are set aside only on lines without options, paths, file names, addresses, variables and brackets. Del, MD, CD, Reg, Control and all other names always count, and so does everything behind `;`, `&` or `|`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The rules stay in the evidence and are listed in `prose_waived_rule_ids`. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Texts that mention HTTP/1.1 or HTTP/2 are no longer refused (#314)
 

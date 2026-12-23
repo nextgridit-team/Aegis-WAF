@@ -202,10 +202,11 @@ func (a *App) loadNotificationChannel(ctx context.Context, id int64) (notificati
 	if err != nil {
 		return c, config, err
 	}
-	if keyID != a.cfg.KeyID {
+	sealingKey, err := a.cfg.keyFor(keyID)
+	if err != nil {
 		return c, config, invalid("notification encryption key unavailable")
 	}
-	raw, err := open(a.cfg.Key, keyID+":notification-channel-v1", cipher)
+	raw, err := open(sealingKey, keyID+":notification-channel-v1", cipher)
 	if err != nil {
 		return c, config, err
 	}
