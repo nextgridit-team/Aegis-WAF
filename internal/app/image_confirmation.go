@@ -111,3 +111,5 @@ func normalizeImageOptions(o *managedSignatureOptions) error {
 	o.ImageConfirmation = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeImageOptions) }

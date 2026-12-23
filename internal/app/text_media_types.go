@@ -11,3 +11,5 @@ func normalizeTextMediaOptions(o *managedSignatureOptions) error {
 	}
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeTextMediaOptions) }

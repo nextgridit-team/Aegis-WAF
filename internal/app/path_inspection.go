@@ -112,3 +112,5 @@ func normalizePathInspectionOptions(o *managedSignatureOptions) error {
 	}
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizePathInspectionOptions) }

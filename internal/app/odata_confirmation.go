@@ -166,3 +166,5 @@ func normalizeODataOptions(o *managedSignatureOptions) error {
 	o.ODataConfirmation = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeODataOptions) }

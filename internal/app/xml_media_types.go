@@ -11,3 +11,5 @@ func normalizeXMLMediaOptions(o *managedSignatureOptions) error {
 	}
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeXMLMediaOptions) }

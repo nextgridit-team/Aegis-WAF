@@ -181,3 +181,5 @@ func normalizeApplicationPresetOptions(o *managedSignatureOptions) error {
 	o.ApplicationPresets = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeApplicationPresetOptions) }

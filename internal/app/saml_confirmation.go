@@ -256,3 +256,5 @@ func normalizeSAMLOptions(o *managedSignatureOptions) error {
 	o.SAMLConfirmation = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeSAMLOptions) }

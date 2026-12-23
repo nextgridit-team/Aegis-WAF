@@ -190,3 +190,5 @@ func normalizeScopedExclusionOptions(o *managedSignatureOptions) error {
 	o.ScopedExclusions = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeScopedExclusionOptions) }

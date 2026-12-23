@@ -365,3 +365,5 @@ func normalizeXMLInspectionOptions(o *managedSignatureOptions) error {
 	}
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeXMLInspectionOptions) }

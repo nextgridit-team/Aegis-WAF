@@ -441,3 +441,5 @@ func normalizeProseOptions(o *managedSignatureOptions) error {
 	o.ProseStructured = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeProseOptions) }

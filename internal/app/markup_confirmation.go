@@ -331,3 +331,5 @@ func normalizeMarkupOptions(o *managedSignatureOptions) error {
 	o.MarkupConfirmation = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeMarkupOptions) }

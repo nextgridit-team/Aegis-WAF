@@ -351,3 +351,5 @@ func normalizeDeclarationOptions(o *managedSignatureOptions) error {
 	o.DeclarationContentTypes = types
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeDeclarationOptions) }

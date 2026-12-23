@@ -359,3 +359,5 @@ func normalizeDecodeOptions(o *managedSignatureOptions) error {
 	}
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeDecodeOptions) }

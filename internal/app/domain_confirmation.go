@@ -107,3 +107,5 @@ func normalizeDomainOptions(o *managedSignatureOptions) error {
 	o.DomainConfirmation = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeDomainOptions) }

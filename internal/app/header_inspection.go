@@ -139,3 +139,5 @@ func normalizeHeaderInspectionOptions(o *managedSignatureOptions) error {
 	}
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeHeaderInspectionOptions) }

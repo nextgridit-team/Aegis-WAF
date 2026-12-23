@@ -184,30 +184,20 @@ var bundledSetError error
 
 // optionNormalisers holds one normaliser per detection or confirmation
 // feature (#405): each entry validates and defaults its feature's option
-// fields, and lives with the feature in its own file. Adding a feature
-// touches its file and one line in this list, instead of a branch inside
-// normalizeManagedSignatures.
-var optionNormalisers = []func(*managedSignatureOptions) error{
-	normalizeProseOptions,
-	normalizeGraphQLOptions,
-	normalizeMarkupOptions,
-	normalizeUploadNameOptions,
-	normalizeImageOptions,
-	normalizeODataOptions,
-	normalizeDomainOptions,
-	normalizeDecodeOptions,
-	normalizeXMLMediaOptions,
-	normalizeTextMediaOptions,
-	normalizeHeaderInspectionOptions,
-	normalizePathInspectionOptions,
-	normalizeXMLInspectionOptions,
-	normalizeScopedExclusionOptions,
-	normalizeApplicationPresetOptions,
-	normalizeDeclarationOptions,
-	normalizeSAMLOptions,
+// fields, and lives with the feature in its own file, which registers it
+// here through init. Adding a feature touches its file and one struct
+// field line, instead of a branch inside normalizeManagedSignatures and a
+// line in a shared list.
+var optionNormalisers []func(*managedSignatureOptions) error
+
+// registerOptionNormaliser adds one feature's normaliser; called from each
+// feature file's init.
+func registerOptionNormaliser(normalize func(*managedSignatureOptions) error) {
+	optionNormalisers = append(optionNormalisers, normalize)
 }
 
-// runOptionNormalisers applies every feature normaliser in list order.
+// runOptionNormalisers applies every feature normaliser in registration
+// order.
 func runOptionNormalisers(o *managedSignatureOptions) error {
 	for _, normalize := range optionNormalisers {
 		if e := normalize(o); e != nil {

@@ -596,3 +596,5 @@ func normalizeGraphQLOptions(o *managedSignatureOptions) error {
 	}
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeGraphQLOptions) }

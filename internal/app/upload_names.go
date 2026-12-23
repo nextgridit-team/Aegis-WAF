@@ -230,3 +230,5 @@ func normalizeUploadNameOptions(o *managedSignatureOptions) error {
 	o.UploadNames = v
 	return nil
 }
+
+func init() { registerOptionNormaliser(normalizeUploadNameOptions) }
