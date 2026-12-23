@@ -466,7 +466,14 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
                     if tier not in tiers_seen:
                         tiers_seen[tier] = probes_sent
                 if "block" in tiers_seen or "long_block" in tiers_seen:
-                    break
+                    # The status-equality assert below needs every scanner
+                    # path probed at least once; corpus and detection growth
+                    # on main can climb the ladder inside the first cycle
+                    # (the block tier arrived before the two forwarded
+                    # /vendor/phpunit shapes were reached), so the break
+                    # waits for one complete pass over SCANNER_PATHS.
+                    if len(scanner_status) == len(SCANNER_PATHS):
+                        break
         assert peak_ip, "scanner client produced no record"
         assert scanner_status == control_scanner_status, (
             f"scanner-path statuses changed with the feature on: {scanner_status} vs "
