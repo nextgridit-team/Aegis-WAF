@@ -76,6 +76,20 @@ const path = require("node:path");
         risk_requests_per_second: 61,
         risk_burst: 211,
       },
+      client_risk: {
+        mode: "observe",
+        weights: {
+          managed_rule_hit: 4,
+          scanner_path: 2,
+          upstream_4xx: 1,
+          challenge_failure: 9,
+          rate_denial: 3,
+        },
+        half_life_s: 3600,
+        thresholds: { log: 12, challenge: 30, block: 60, long_block: 120 },
+        block_minutes: 20,
+        escalation_factor: 3,
+      },
       managed_signatures: {
         set_id: "crs-fixture",
         mode: "block",
@@ -301,6 +315,53 @@ const path = require("node:path");
     assert.deepEqual(saved.applications, applications);
     assert.equal(saved.refresh_rules, false);
     assert.deepEqual(saved.refresh_rule_ids, []);
+    // Client risk scoring: the saved tuning round-trips through the editor,
+    // editing a field lands in the payload, and Off omits the object —
+    // absence means off, so the spec must not carry a tombstone.
+    await open();
+    await expand("Client risk scoring");
+    assert.equal(
+      await form().locator("[name=client_risk_mode]").inputValue(),
+      "observe",
+      "saved mode must be restored",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_weight_managed_rule_hit]").inputValue(),
+      "4",
+      "saved weight must be restored",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_threshold_log]").inputValue(),
+      "12",
+      "saved threshold must be restored",
+    );
+    await form().locator("[name=client_risk_half_life_s]").fill("7200");
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.client_risk.half_life_s,
+      7200,
+      "edited half-life must land in the saved spec",
+    );
+    assert.deepEqual(
+      { ...saved.spec.client_risk, half_life_s: 3600 },
+      structuredClone(original.client_risk),
+      "edited client_risk must save with every field intact",
+    );
+    await open();
+    await expand("Client risk scoring");
+    await form().locator("[name=client_risk_mode]").selectOption("off");
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.client_risk,
+      undefined,
+      "off must omit client_risk from the spec",
+    );
     await open();
     await section("Policy basics");
     const modes = form().getByRole("radiogroup", {
@@ -722,15 +783,11 @@ const path = require("node:path");
       .fill("application/x-ndjson, application/x-protobuf");
     await form().locator("[name=signature_stream_window_kib]").fill("16");
     await expand("Signature exceptions");
-    // Rich-text fields: declaring a CMS body argument keeps the corpus
-    // editor saves below the threshold (issue #192).
+    // Field declarations moved to the application (#301); the policy keeps
+    // only the honour switch, which round-trips through the saved spec.
     await form()
-      .locator("[name=signature_rich_text_fields]")
-      .fill(
-        JSON.stringify([
-          { path_prefix: "/kb/articles", argument_names: ["body", "draft"] },
-        ]),
-      );
+      .locator("[name=signature_declarations]")
+      .selectOption("off");
     await section("Bot & flood protection");
     await expand("Connection and stream limits");
     await form()
@@ -758,9 +815,7 @@ const path = require("node:path");
     assert.deepEqual(saved.spec.community_mitigations.technologies, ["php"]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
     assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
-    assert.deepEqual(saved.spec.managed_signatures.rich_text_fields, [
-      { path_prefix: "/kb/articles", argument_names: ["body", "draft"] },
-    ]);
+    assert.equal(saved.spec.managed_signatures.declarations, "off");
     assert.deepEqual(saved.spec.connection_limits, {
       enabled: true,
       max_concurrent: 5,

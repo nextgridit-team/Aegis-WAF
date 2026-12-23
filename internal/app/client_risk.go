@@ -4,12 +4,9 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"math"
-	"sort"
 	"strconv"
-	"sync"
 	"time"
 )
 
@@ -132,15 +129,15 @@ func normalizeClientRisk(in *clientRiskSettings) (*clientRiskSettings, error) {
 	return &out, nil
 }
 
-// normalizeMode accepts the stage 2 modes only; block is a stage 3 concern.
+// normalizeMode accepts the stage 2 and stage 3 modes: observe records
+// without touching traffic, enforce acts on the tier ladder (stage 3).
 func (s *clientRiskSettings) normalizeMode() error {
 	switch s.Mode {
 	case "off":
 	case "observe":
-	case "block":
-		return invalid("client_risk block mode is not available yet; use observe")
+	case "enforce":
 	default:
-		return invalid("client_risk mode must be off or observe")
+		return invalid("client_risk mode must be off, observe or enforce")
 	}
 	return nil
 }
@@ -268,20 +265,26 @@ type riskWrite struct {
 // request's identity; writes[0] is therefore the record the design evaluates
 // (fingerprint when present, IP otherwise), and a request whose identity
 // resolved to neither (no fingerprint, unresolvable forwarded chain) carries
-// no writes at all.
+// no writes at all. Enforce set means the tier ladder is evaluated on
+// writes[0] after the contributions are added (stage 3).
 type riskOperation struct {
-	site       int64
-	ip         string
-	halfLife   time.Duration
-	thresholds [4]int
-	weights    [riskSignalCount]int
-	writes     []riskWrite
+	site             int64
+	ip               string
+	halfLife         time.Duration
+	thresholds       [4]int
+	weights          [riskSignalCount]int
+	writes           []riskWrite
+	enforce          bool
+	blockMinutes     int
+	escalationFactor int
 }
 
 type riskUpdateResult struct {
-	scores   []float64
-	scored   []bool
-	overflow bool
+	scores      []float64
+	scored      []bool
+	overflow    bool
+	enforced    bool
+	enforcement riskEnforcement
 }
 
 // riskUpdate applies one request's contributions through the configured
@@ -293,197 +296,3 @@ func riskUpdate(ctx context.Context, local *riskLimiter, op riskOperation) (risk
 	}
 	return local.contribute(time.Now(), op), nil
 }
-
-// riskRecord is one identity's reputation in the memory backend; the Redis
-// backend stores the same fields in a hash.
-type riskRecord struct {
-	score      float64
-	at         time.Time
-	first      time.Time
-	expires    time.Time
-	site       int64
-	kind       string
-	ip         string
-	halfLife   time.Duration
-	thresholds [4]int
-	counts     [riskSignalCount]int
-	points     [riskSignalCount]int
-}
-
-// riskLimiter is the memory backend in the floodLimiter shape: one
-// mutex-guarded map capped at 100,000 records, idle-evicted after the
-// record TTL, cleaned at most once a minute.
-type riskLimiter struct {
-	sync.Mutex
-	records map[string]*riskRecord
-	cleaned time.Time
-}
-
-// contribute applies an operation atomically under the limiter lock. New
-// records past the cap are admitted unscored with overflow signalled — the
-// flood layer's admit-and-signal precedent.
-func (l *riskLimiter) contribute(now time.Time, op riskOperation) riskUpdateResult {
-	var out riskUpdateResult
-	l.Lock()
-	defer l.Unlock()
-	if l.records == nil {
-		l.records = map[string]*riskRecord{}
-	}
-	l.cleanExpired(now)
-	out.scores = make([]float64, len(op.writes))
-	out.scored = make([]bool, len(op.writes))
-	for i, write := range op.writes {
-		l.applyWrite(now, op, i, write, &out)
-	}
-	return out
-}
-
-// cleanExpired drops expired records at most once a minute, mirroring the
-// flood limiter's housekeeping discipline.
-func (l *riskLimiter) cleanExpired(now time.Time) {
-	if now.Sub(l.cleaned) <= time.Minute {
-		return
-	}
-	l.cleaned = now
-	for key, rec := range l.records {
-		if now.After(rec.expires) {
-			delete(l.records, key)
-		}
-	}
-}
-
-// applyWrite folds one write's counts into its record under the limiter lock,
-// creating the record when the key is new and the cap admits it.
-func (l *riskLimiter) applyWrite(now time.Time, op riskOperation, i int, write riskWrite, out *riskUpdateResult) {
-	if write.kind == "" {
-		return
-	}
-	rec, ok := l.records[write.key]
-	if !ok && len(l.records) >= riskRecordCap {
-		out.overflow = true
-		return
-	}
-	if !ok {
-		rec = &riskRecord{first: now, site: op.site, kind: write.kind, ip: op.ip, halfLife: op.halfLife, thresholds: op.thresholds, expires: now.Add(riskRecordTTL(op.halfLife))}
-		l.records[write.key] = rec
-	}
-	rec.score = riskDecay(rec.score, rec.at, now, rec.halfLife)
-	for signal, count := range write.counts {
-		if count == 0 {
-			continue
-		}
-		rec.counts[signal] += count
-		rec.points[signal] += count * op.weights[signal]
-		rec.score += float64(count * op.weights[signal])
-	}
-	rec.at = now
-	rec.halfLife = op.halfLife
-	rec.thresholds = op.thresholds
-	rec.ip = op.ip
-	rec.expires = now.Add(riskRecordTTL(op.halfLife))
-	out.scores[i] = rec.score
-	out.scored[i] = true
-}
-
-// riskRecordView is the backend-neutral read shape: the score decayed at read
-// time plus the record's stored configuration and counters.
-type riskRecordView struct {
-	key        string
-	site       int64
-	kind       string
-	ip         string
-	score      float64
-	halfLifeS  int
-	thresholds [4]int
-	counts     [riskSignalCount]int
-	points     [riskSignalCount]int
-	first      time.Time
-	at         time.Time
-	expires    time.Time
-}
-
-// riskListQuery is one page request: the site to list, the page size and the
-// score keyset cursor. The cursor is best-effort: scores decay continuously,
-// so pages are a snapshot view (documented in the API twin).
-type riskListQuery struct {
-	site        int64
-	limit       int
-	cursorScore float64
-	hasCursor   bool
-}
-
-type riskListResult struct {
-	views []riskRecordView
-	next  string
-}
-
-// riskCursor is the opaque cursor payload: the score of the last client on
-// the previous page.
-func encodeRiskCursor(score float64) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatFloat(score, 'g', -1, 64)))
-}
-
-func decodeRiskCursor(cursor string) (float64, bool, error) {
-	if cursor == "" {
-		return 0, false, nil
-	}
-	if len(cursor) > investigationCursorMax {
-		return 0, false, invalid("cursor is too long")
-	}
-	raw, e := base64.RawURLEncoding.DecodeString(cursor)
-	if e != nil {
-		return 0, false, invalid("cursor is malformed")
-	}
-	score, e := strconv.ParseFloat(string(raw), 64)
-	if e != nil || math.IsNaN(score) || score < 0 {
-		return 0, false, invalid("cursor is malformed")
-	}
-	return score, true, nil
-}
-
-// list returns one page of a site's records ordered by decayed score, plus
-// the next cursor ("" when the page was not full).
-func (l *riskLimiter) list(q riskListQuery) riskListResult {
-	now := time.Now()
-	l.Lock()
-	defer l.Unlock()
-	page := make([]riskRecordView, 0, q.limit+1)
-	for key, rec := range l.records {
-		if rec.site != q.site {
-			continue
-		}
-		score := riskDecay(rec.score, rec.at, now, rec.halfLife)
-		if q.hasCursor && score >= q.cursorScore {
-			continue
-		}
-		page = append(page, riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: score, halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires})
-	}
-	sort.Slice(page, func(i, j int) bool {
-		if page[i].score != page[j].score {
-			return page[i].score > page[j].score
-		}
-		return page[i].key < page[j].key
-	})
-	var out riskListResult
-	if len(page) > q.limit {
-		page = page[:q.limit]
-		out.next = encodeRiskCursor(page[len(page)-1].score)
-	}
-	out.views = page
-	return out
-}
-
-// record returns one record by key, decayed at read time.
-func (l *riskLimiter) record(key string) (riskRecordView, bool) {
-	now := time.Now()
-	l.Lock()
-	defer l.Unlock()
-	rec, ok := l.records[key]
-	if !ok {
-		return riskRecordView{}, false
-	}
-	return riskRecordView{key: key, site: rec.site, kind: rec.kind, ip: rec.ip, score: riskDecay(rec.score, rec.at, now, rec.halfLife), halfLifeS: int(rec.halfLife.Seconds()), thresholds: rec.thresholds, counts: rec.counts, points: rec.points, first: rec.first, at: rec.at, expires: rec.expires}, true
-}
-
-// riskEvidence is the contribution/explain response (the design's §6 shape).
-// Score renders rounded to the integer the tier decision was made against.

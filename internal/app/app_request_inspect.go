@@ -90,6 +90,59 @@ func (f *requestFlow) botEligible() bool {
 	return !f.reliableIdentity || !matchesCIDRs(policy.botExempt, f.clientIP)
 }
 
+// evaluateClientRisk runs the client risk enforcement ladder (stage 3,
+// docs/client-risk-scoring.md) on the request path, after network access and
+// the per-request decisions (clear attacks and network rules still win) and
+// only for a request that would otherwise reach the upstream. The evaluated
+// record is the fingerprint's when the request carried one (NAT separation: a
+// shared egress cannot raise other fingerprints' tiers), the resolved IP's
+// otherwise.
+func (f *requestFlow) evaluateClientRisk() {
+	policy := f.policy
+	if policy == nil || policy.ClientRisk == nil || policy.ClientRisk.Mode != "enforce" || !f.riskEligible() {
+		return
+	}
+	enforcement, unavailable, tierSignals := f.app.enforceClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskRequestCounts(f.path, len(f.managedResult.RuleIDs), f.signals)})
+	f.signals = append(f.signals, tierSignals...)
+	switch {
+	case unavailable:
+		// Fail closed: the risk state cannot be evaluated, so the tier
+		// cannot be proven safe to forward (the bot layer's
+		// state-unavailable precedent).
+		f.protectionBlocked, f.protectionStatus = true, http.StatusServiceUnavailable
+	case enforcement.action == riskActBlock:
+		f.riskEnforced = enforcement
+		f.protectionBlocked, f.protectionStatus = true, http.StatusTooManyRequests
+		f.botDecision.Decision = "risk_block"
+	case enforcement.action == riskActChallenge:
+		f.routeRiskChallenge(policy)
+	}
+}
+
+// routeRiskChallenge routes a challenge-tier verdict through the existing
+// bot-challenge flow: the same caps, the same clearance grant. Challenges off
+// (or a machine endpoint, or an insecure response) degrade to the log tier's
+// behavior — the risk_challenge signal already joined the row.
+func (f *requestFlow) routeRiskChallenge(policy *protectionPolicy) {
+	if !policy.BotChallenge.Enabled || f.rt.site.machineEndpoint() || !f.secureResponse {
+		return
+	}
+	f.botReq = f.app.botContext(policy, f.rt.site.ID, f.policyID, f.policyRevision, f.r, f.clientIP, f.secureResponse)
+	f.botReq.result = f.botDecision
+	f.botRequired = true
+	f.botDecision.Decision = "risk_challenge"
+}
+
+// riskEligible reports whether the enforcement ladder runs for this request:
+// only a request that would otherwise reach the upstream is evaluated. The
+// challenge endpoints answer their own traffic, and a request any earlier
+// stage settled (network access, bypass, protection, bot decision,
+// per-request rules, method or managed signatures) never reaches the tier
+// evaluation — it does not contribute to the record.
+func (f *requestFlow) riskEligible() bool {
+	return !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.botBlocked && !f.botRequired && !f.blocked && !f.methodBlocked && !f.managedBlocked
+}
+
 // applyBotDecision turns the bot score into a decision: observe it, block it
 // outright, or ask for challenge clearance.
 // identifyCrawler resolves a known-crawler user-agent claim against the
@@ -188,8 +241,10 @@ func (f *requestFlow) evaluateRequestRules() {
 	}
 	f.results = []RuleResult{}
 	f.blocked = false
+	f.deception = ""
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF {
 		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.start)
+		f.deception = deceptionActionFor(f.results)
 	}
 	f.evidence = f.app.deferEvidence(f.capturePolicy(), facts, f.results, f.start, f.rt.site.ID)
 }
@@ -264,7 +319,11 @@ func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
 		cleanup.state = &managedResponseState{runtime: managed, result: &f.managedResult, blocked: &f.managedBlocked, cancel: cancel, app: f.app, site: f.rt.site, clientIP: f.clientIP, reliable: f.reliableIdentity}
 		r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, cleanup.state))
 	}
-	r = r.WithContext(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile))
+	// The application's declarations are request-scoped (#301): they
+	// ride the request like the endpoint profile, so the shared engine
+	// never sees them.
+	waivers := effectiveRichTextWaivers(managed.Options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
+	r = r.WithContext(withRichTextWaivers(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile), waivers))
 	f.r = r
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body

@@ -60,6 +60,7 @@ type sitePolicySummary struct {
 }
 type snapshot struct {
 	applicationAccess map[int64]applicationAccessSnapshot
+	siteDeclarations  map[int64][]fieldDeclaration
 	rateState         *sharedRateState
 	localGeo          *localGeoPolicy
 	managedSets       map[string]signatureSet
@@ -142,6 +143,7 @@ type App struct {
 	riskChallengeFailures         botClearanceCache
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
+	deception                     deceptionRuntime
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
@@ -436,6 +438,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
 		return nil, e
 	}
+	wireDeceptionActions(next)
 	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {
 		return nil, e
 	}
@@ -446,6 +449,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = loadApplicationAccess(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadApplicationDeclarations(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	return next, nil

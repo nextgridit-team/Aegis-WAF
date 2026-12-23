@@ -137,6 +137,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 		defer cleanup()
 	}
 	a.prom.observeInspection("request", time.Since(f.start))
+	f.evaluateClientRisk()
 	defer f.recordAccessEvent()
 	if f.rejectEnforced() {
 		return
@@ -199,14 +200,21 @@ type requestFlow struct {
 	botRequired bool
 	botReq      botRequest
 
+	// riskEnforced carries the risk ladder's block verdict (the tier's
+	// remaining duration) to the response stage that answers it.
+	riskEnforced riskEnforcement
+
 	signals           []string
 	protectionBlocked bool
 	protectionStatus  int
 
-	path     string
-	results  []RuleResult
-	blocked  bool
-	evidence *deferredEvidence
+	path    string
+	results []RuleResult
+	blocked bool
+	// deception is the deception action the matched rules call for (divert,
+	// tarpit or decoy), empty when none did.
+	deception string
+	evidence  *deferredEvidence
 
 	managedResult  managedSignatureResult
 	managedBlocked bool
