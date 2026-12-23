@@ -358,19 +358,20 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             benign = [r for r in rows if r["expect"] == "allow"]
             summary[name] = {
                 "path": held["path"], "sha256": held["sha256"],
-                "attack": {"total": len(attack), "blocked": sum(r["blocked"] for r in attack if not r["unresolved"])},
-                "benign": {"total": len(benign), "blocked": sum(r["blocked"] for r in benign if not r["unresolved"])},
+                "attack": {"total": counts["attack_total"], "blocked": counts["attack_blocked"]},
+                "benign": {"total": counts["benign_total"], "blocked": counts["benign_blocked"]},
                 "unresolved": counts["unresolved"], "unresolved_ids": counts["unresolved_ids"],
                 "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"] and not r["unresolved"]],
                 "false_positives": [{k: r[k] for k in ("id", "status", "matched_rule_ids", "signature_ids", "note")}
                                     for r in benign if r["blocked"] and not r["unresolved"]],
             }
-            print(f"PASS: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
-                  f"{len(attack)}, benign blocked {summary[name]['benign']['blocked']}/{len(benign)}", flush=True)
+            verdict = "UNRESOLVED" if counts["unresolved"] else "PASS"
+            print(f"{verdict}: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
+                  f"{counts['attack_total']}, benign blocked {summary[name]['benign']['blocked']}/{counts['benign_total']}", flush=True)
             fp_rule_ids = sorted({rule for r in benign if r["blocked"] for rule in r["matched_rule_ids"]})
             unresolved_clause = f", unresolved {counts['unresolved']}" if counts["unresolved"] else ""
-            print(f"RESULT: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/{len(attack)}, "
-                  f"benign blocked {summary[name]['benign']['blocked']}/{len(benign)} "
+            print(f"RESULT: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/{counts['attack_total']}, "
+                  f"benign blocked {summary[name]['benign']['blocked']}/{counts['benign_total']} "
                   f"(benign FP rule ids: {', '.join(fp_rule_ids) if fp_rule_ids else 'none'}){unresolved_clause}", flush=True)
         unresolved_total = sum(s["unresolved"] for s in summary.values())
         if unresolved_total:
