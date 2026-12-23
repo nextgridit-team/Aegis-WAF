@@ -57,8 +57,12 @@ type managedEngineKeyStruct struct {
 // effective option set. It must be called after effectiveManagedOptions so a
 // policy capped to Observe by its global mode does not mint a response engine
 // an identical Block policy also compiles (or vice versa: the engine itself is
-// always DetectionOnly; only the presence of response rules matters).
+// always DetectionOnly; only the presence of response rules matters). The
+// zero-value enum defaults are applied locally, so a raw (un-normalized)
+// option set hashes like its normalized spelling instead of reading every
+// unset enum as its opposite.
 func managedEngineKey(options managedSignatureOptions) string {
+	options = normalizeEngineKeyOptions(options)
 	key := managedEngineKeyStruct{
 		SetID:              options.SetID,
 		Paranoia:           options.Paranoia,
@@ -88,6 +92,37 @@ func managedEngineKey(options managedSignatureOptions) string {
 		panic(e)
 	}
 	return string(raw)
+}
+
+// normalizeEngineKeyOptions applies normalizeManagedOptions' zero-value
+// defaults to the enum fields the engine key reads, so the key is safe on raw
+// option sets: an unset ResponseMode means off while the other switches mean
+// on, and hashing the zero value directly would read each unset field as its
+// opposite — aliasing two differently-configured policies onto one engine.
+// Every production caller passes validated options, so this is a no-op there.
+func normalizeEngineKeyOptions(o managedSignatureOptions) managedSignatureOptions {
+	if o.ResponseMode == "" {
+		o.ResponseMode = "off"
+	}
+	if o.DecodeInspection == "" {
+		o.DecodeInspection = "on"
+	}
+	if o.XMLMediaTypes == "" {
+		o.XMLMediaTypes = "on"
+	}
+	if o.TextMediaTypes == "" {
+		o.TextMediaTypes = "on"
+	}
+	if o.GraphQLConfirmation == "" {
+		o.GraphQLConfirmation = "on"
+	}
+	if o.UploadNames == "" {
+		o.UploadNames = "on"
+	}
+	if o.ODataConfirmation == "" {
+		o.ODataConfirmation = "on"
+	}
+	return o
 }
 
 // Engine memory accounting. The bundled CRS engine measures ~54 MiB resident

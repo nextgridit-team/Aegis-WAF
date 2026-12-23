@@ -39,7 +39,7 @@ func TestManagedEngineKeyIgnoresTransactionTuning(t *testing.T) {
 // shares a rule set compiled with the wrong corpus.
 func TestManagedEngineKeyTracksCompileRelevantFields(t *testing.T) {
 	t.Parallel()
-	base := managedSignatureOptions{SetID: "crs", Mode: "block", BodyLimit: 1 << 20, ResponseBodyLimit: 2 << 20, ArgumentLimit: 400, ResponseMode: "block", DecodeInspection: "on", GraphQLConfirmation: "on"}
+	base := managedSignatureOptions{SetID: "crs", Mode: "block", BodyLimit: 1 << 20, ResponseBodyLimit: 2 << 20, ArgumentLimit: 400, ResponseMode: "block", DecodeInspection: "on", GraphQLConfirmation: "on", UploadNames: "off", ODataConfirmation: "off"}
 	reference := managedEngineKey(base)
 	for name, mutate := range map[string]func(*managedSignatureOptions){
 		"signature set":        func(o *managedSignatureOptions) { o.SetID = "curated" },
@@ -59,6 +59,41 @@ func TestManagedEngineKeyTracksCompileRelevantFields(t *testing.T) {
 		if managedEngineKey(variant) == reference {
 			t.Fatalf("%s must mint a distinct engine key", name)
 		}
+	}
+}
+
+// normalizeManagedOptions reads an unset enum as its default — ResponseMode ""
+// means off, every other key-consumed switch "" means on — so a raw option set
+// must hash exactly like the explicit spelling; hashing the zero value
+// directly would read each unset field as its opposite and could alias two
+// differently-configured policies onto one engine (review finding on #262).
+func TestManagedEngineKeyNormalizesZeroValueEnums(t *testing.T) {
+	t.Parallel()
+	raw := managedSignatureOptions{SetID: "crs", Mode: "block", BodyLimit: 1 << 20, ResponseBodyLimit: 1 << 20, ArgumentLimit: 400}
+	explicit := raw
+	explicit.ResponseMode = "off"
+	explicit.DecodeInspection = "on"
+	explicit.XMLMediaTypes = "on"
+	explicit.TextMediaTypes = "on"
+	explicit.GraphQLConfirmation = "on"
+	explicit.UploadNames = "on"
+	explicit.ODataConfirmation = "on"
+	if managedEngineKey(raw) != managedEngineKey(explicit) {
+		t.Fatal("raw zero-value options must hash like their explicit defaults")
+	}
+	// The unset spelling must still fork against the opposite setting: an
+	// unset decode inspection means on, so it cannot share the off engine.
+	off := raw
+	off.DecodeInspection = "off"
+	if managedEngineKey(raw) == managedEngineKey(off) {
+		t.Fatal("unset decode inspection means on and must not share the off engine")
+	}
+	// An unset response mode means off, so it must not mint the response
+	// engine an explicitly inspecting policy compiles.
+	inspecting := raw
+	inspecting.ResponseMode = "observe"
+	if managedEngineKey(raw) == managedEngineKey(inspecting) {
+		t.Fatal("unset response mode means off and must not share an inspecting engine")
 	}
 }
 
