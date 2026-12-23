@@ -204,10 +204,13 @@ type requestFlow struct {
 	protectionBlocked bool
 	protectionStatus  int
 
-	path     string
-	results  []RuleResult
-	blocked  bool
-	evidence *deferredEvidence
+	path    string
+	results []RuleResult
+	blocked bool
+	// deception is the deception action the matched rules call for (divert,
+	// tarpit or decoy), empty when none did.
+	deception string
+	evidence  *deferredEvidence
 
 	managedResult  managedSignatureResult
 	managedBlocked bool

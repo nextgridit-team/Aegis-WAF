@@ -1,6 +1,12 @@
-# Change history
-
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
+
+## Unreleased — deception response actions (#246)
+
+- **Rules can answer with deception instead of a plain block.** Policy rule actions now include `divert`, `tarpit` and `decoy`, armed by the policy's optional `spec.deception_actions` settings block (`divert_upstream`, `divert_seconds`, `tarpit_seconds`, `tarpit_max_concurrent`, `tarpit_max_per_client`, `decoy_bytes`); saving a policy whose rules use one of these actions without its matching knob is rejected. Deception executes only under a block-mode policy, after the hard deny stages, and replaces the 403 a matching rule would otherwise return.
+- **`divert` sends the client to an alternate upstream.** The matched client is proxied to the configured upstream through the gateway's forwarding machinery for the whole window (1–86400 s), sticky per client, site and policy; while the window is active their requests never reach the real application, and an unreachable divert upstream fails with 502 rather than falling back. The sticky table is capped (8192 clients) and expires.
+- **`tarpit` holds the connection with a slow 200.** The response drips 16 bytes every 500 ms until the configured duration (1–300 s); concurrent tarpits are capped per replica (default 64) and per client (default 4), and past a cap the request degrades to an immediate plain block instead of holding another connection.
+- **`decoy` serves a bounded fake page.** The generated HTTP 200 stays within the configured byte budget (1–65536) and echoes the probed path truncated and HTML-escaped.
+- **Audited and bounded everywhere.** Access logs carry the `deception_divert`, `deception_divert_active`, `deception_tarpit`, `deception_tarpit_capped` and `deception_decoy` signals, and the response source is labelled `divert`, `tarpit` or `decoy`. A deception rule whose policy later lost its settings degrades to a plain block at compile, composed stacks take the first member's whole deception block, and the simulation gate answers a matched deception rule with the `block` verdict. The sealed snapshot cache format moves to 6, carrying the per-policy deception action settings.
 
 ## Unreleased — activity Load more cannot land a superseded filter's page (#357)
 
@@ -54,6 +60,11 @@ Pre-rc1 hardening:
 ## Unreleased — request-path rate state, bot MAC and ACME write handle their errors (#204)
 
 - **Inspection error hygiene, second slice.** The remaining request-path unchecked errors state what happens to them: closing a retired shared rate-state Redis client logs a warning instead of silently dropping a close failure that can signal a leaked connection (the client is discarded either way, so nothing else changes); the ACME challenge response write surfaces a mid-write failure with a warning instead of discarding it; the bot-cookie HMAC write is checked with `hash.Hash`'s documented never-errors contract commented, so a contract change surfaces instead of silently altering every issued cookie MAC; and the endpoint-rate key probe scans only bodies that parse, with the strict decode that follows still the sole reporter of malformed JSON — the same accept/reject outcomes with the intent explicit. No functional behavior change; slice 2 of the #202 stage-4 lint burn-down (#204), after the inspection slice (#227).
+## Unreleased — API contract import and endpoint inventory (#237)
+
+- **Applications declare their API surface.** `POST /api/sites/{id}/api-contract` imports an OpenAPI 3.0/3.1 document (JSON object or YAML text) per application; each import is versioned and audited (`api_contract.imported`), and the derived endpoint inventory replaces the previous one wholesale. `GET /api/sites/{id}/api-contract` summarizes the current import; `GET /api/sites/{id}/api-contract/endpoints` lists its inventory — method, path template, parameters (name, location, required) and request content types — ordered by path then method.
+- **The parse is strict and bounded (schema 39).** No external reference fetching, no code execution, no speculative parsing; OpenAPI/Swagger-2.0 documents and malformed input are rejected with a clear 400 before anything is stored. Hard caps bound paths (2,000), endpoints (16,000), parameters per operation (64), content types (32), reference depth and total resolutions; NUL bytes are refused because jsonb cannot store them. YAML anchors and aliases are refused before the document is decoded — storing their shared values would expand a ~900-byte document to gigabytes, so reuse belongs to `$ref` — and the stored document is capped at 16 MiB as a backstop. Path-template parameters the document forgot to declare are inventoried as required path parameters; declared parameters win.
+- **Scoped administrators keep their boundary.** The routes reuse the per-application administrator scoping from #142: an out-of-scope application is denied before any handler runs, and the routes are classified in the agent operation catalog (`read` for the reads, `configuration` for the import).
 
 ## Unreleased — Optional access-log spool with loss accounting by cause (#274)
 
@@ -109,7 +120,6 @@ Pre-rc1 hardening:
 ## Unreleased — Online encryption-key rotation (#239)
 
 Sealed material — certificate private keys, ACME account keys, DNS-provider tokens, notification-channel and identity-provider secrets, bot-challenge answers, the shared rate-state password, AI-provider keys and administrator TOTP secrets — can now move to a new encryption key without downtime. `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys: the primary key stays the only sealing key, reads resolve each row's stored key identifier through the ring, and a background worker re-seals old rows onto the primary key in bounded per-row transactions with progress on `GET /api/key-rotation`. Rotation is reversible until the old key is removed, and removal is refused while any row still uses it: initialization fails naming the tables and counts, and the status route reports the stranded identifiers. Restarts and mid-rotation database restores resume from whatever is stored. [Rotation runbook](docs/deployment.md#encryption-key-rotation).
-
 
 ## Unreleased — Texts that mention PowerShell are no longer refused (#325)
 
@@ -231,6 +241,7 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **`GET /api/client-risk?site_id=N` lists a site's highest-scoring clients; `GET /api/client-risk/{id}` explains one record** — per-signal contribution counts and points, decayed score, tier, first/last seen, expiry. Foreign or expired ids return 404. Administrator-session routes; documented in the [management API](docs/management-api.md#client-risk-scoring).
 - **Cost.** Measured on the per-request benchmark: 140 ns and 96 B per contribution in memory mode ([benchmarks](docs/benchmarks.md#client-risk-scoring-cost-2026-12-21)); the shared mode rides the existing rate-state round trip. The upstream-4xx contribution is applied after the response completes and is dropped, signalled, never blocking, under backend pressure.
 - **Upgrade note.** Off by default: existing policies have no `client_risk` object and see no change. The bot-challenge solver now attributes a challenge-failure contribution when a signed challenge is solved after expiry or its answer attempts are exhausted, and caps verification capacity at 100,000 clearances (503 when exceeded); a block-mode write is rejected until stage 3.
+
 ## Unreleased — Application-scoped agent keys with tighten-only capability and hard caps (#224)
 
 - **Agent keys can be bounded to a set of applications (schema 37).** A new `application_scope` on each MCP key lists the applications (sites) it may touch. Boundaries load with the key on every request, so recording or changing a scope takes effect on the key's next call, exactly like revocation. Keys recorded before this change keep their workspace-wide authority until an operator records an explicit array; a stored scope that fails to parse yields an empty set and denies everything except catalog-gated reads, so tampering fails closed. The scope is enforced on the key's own invocation path in `wrap`, reusing the per-application route classification from administrator scoping (#142): object reads follow the route's `site_id` filter, body writes follow their payload's application, and unresolvable workspace-wide routes are refused before any handler runs.
@@ -239,6 +250,7 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Hard caps (#224).** `max_active_blocks` bounds a key's simultaneously-active blocking rules inside the activation's own transaction; `max_exclusion_seconds` bounds the expiry of scoped exclusions the key adds to a policy. Added scoped exclusions must carry an expiry, and the cap bounds how far out.
 - **Scoped exclusions expire engine-side (schema 37 data).** `signature_exceptions` carries `expires_at`; an expired exception is skipped when the engine compiles, so a forgotten exclusion stops disarming its rules. New validations: expiry must be in the future and at most 30 days out.
 - Every boundary refusal — scope, tighten-only, and cap — is audited (`agent.scope_refused`, `agent.tighten_refused`) and surfaces in the key's recent-refusals list, so an operator reviewing a key sees what it attempted and was denied.
+
 ## Unreleased — Task lists, multi-line notes and Boolean searches no longer count as SQL injection (#232)
 
 - **Ordinary lists and notes pass by default.** Prose confirmation read one line of plain words only, so a checklist with "select", "delete" and "from" on different lines was blocked. It now accepts several lines, each with an optional `- ` or `- [ ]` marker, when libinjection clears every line and the whole text, with and without the markers.
