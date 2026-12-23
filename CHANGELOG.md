@@ -2,6 +2,11 @@
 
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — The detection pack catches SMTP session verbs injected after a line break (#389)
+
+- **New pack rule 600022 (class `mail-command`).** After a CR LF or LF, it scores `QUIT` or `NOOP` alone on the line, and `HELO`, `EHLO` or LMTP `LHLO` followed by a dotted host name or an address literal (`[192.0.2.1]`, `[IPv6:…]`). Verbs are upper case, as for rule 600020. A line that continues into prose ("QUIT SMOKING NOW", "HELO is the SMTP greeting") and words such as "QUITO" do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get this rule with the next community feed release. A field where users paste raw SMTP transcripts can now score. Exclude rule 600022, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 ## Unreleased — deception trap paths, stage 1 (#244)
 
 - **Policies gain a `deception` option: bounded trap paths answered by the gateway itself.** A policy may declare up to 32 trap rules — a path pattern (prefix or exact, the same scoped-exclusion path semantics as endpoint rate overrides, at most 1024 bytes) and an optional canonical-uppercase HTTP method. A matching request is answered with a decoy — a standard 404 (default), an empty 200, or a static HTML page of 1–4096 bytes served as `text/html` with `Cache-Control: no-store` — and never forwarded upstream, so the application never sees the probe. The option is off unless the spec carries traps, applies per client scope like the rest of the policy, stacked scopes concatenate their trap lists (past 32 rejected at save), and bypass-listed clients never match traps. Unknown keys at both nesting levels are rejected by name; an explicitly empty trap list is the off state.
