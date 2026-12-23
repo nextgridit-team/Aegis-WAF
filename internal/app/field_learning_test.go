@@ -43,7 +43,7 @@ func TestFieldLearningShapeClassifier(t *testing.T) {
 func TestFieldLearningCapture(t *testing.T) {
 	t.Parallel()
 	a, runtime := packRuntime(t)
-	r := httptest.NewRequest("POST", "http://learn.test/page?q=search+term&user=sam42", strings.NewReader("notes=thanks+that+helps&count=7"))
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://learn.test/page?q=search+term&user=sam42", strings.NewReader("notes=thanks+that+helps&count=7"))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r = r.WithContext(context.WithValue(r.Context(), fieldLearningKey{}, true))
 	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))

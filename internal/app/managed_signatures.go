@@ -107,20 +107,20 @@ type managedSignatureRuntime struct {
 	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
-	StreamBytes        int64  `json:"stream_bytes,omitempty"`
+	StreamBytes int64 `json:"stream_bytes,omitempty"`
 	// LearningFields carries the bounded field snapshot the learning
 	// observer feeds from (#326, stage 1); nil when learning is off.
-	LearningFields []learningField `json:"-"`
-	StreamWindows      int    `json:"stream_windows,omitempty"`
-	SetID              string `json:"set_id,omitempty"`
-	Version            string `json:"version,omitempty"`
-	Mode               string `json:"mode,omitempty"`
-	RuleIDs            []int  `json:"rule_ids,omitempty"`
-	Matches            int    `json:"matched_count,omitempty"`
-	Inspection         string `json:"inspection,omitempty"`
-	RequestBodyError   string `json:"request_body_error,omitempty"`
-	ResponseInspection string `json:"response_inspection,omitempty"`
-	ResponseMode       string `json:"response_mode,omitempty"`
+	LearningFields     []learningField `json:"-"`
+	StreamWindows      int             `json:"stream_windows,omitempty"`
+	SetID              string          `json:"set_id,omitempty"`
+	Version            string          `json:"version,omitempty"`
+	Mode               string          `json:"mode,omitempty"`
+	RuleIDs            []int           `json:"rule_ids,omitempty"`
+	Matches            int             `json:"matched_count,omitempty"`
+	Inspection         string          `json:"inspection,omitempty"`
+	RequestBodyError   string          `json:"request_body_error,omitempty"`
+	ResponseInspection string          `json:"response_inspection,omitempty"`
+	ResponseMode       string          `json:"response_mode,omitempty"`
 	// Decoded names the request values whose Base64-decoded form matched
 	// (field, transformation chain, rule ids); never the decoded text.
 	Decoded []decodedField `json:"decoded,omitempty"`

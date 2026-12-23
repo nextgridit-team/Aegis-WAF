@@ -22,13 +22,21 @@ func (f *requestFlow) observeFieldLearning() {
 	if policy == nil || policy.FieldLearning == nil || policy.FieldLearning.Mode != "observe" {
 		return
 	}
-	if f.managedResult.LearningFields == nil || f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked || f.network.Blocked || f.botDecision.Score > 0 {
+	if f.managedResult.LearningFields == nil || f.requestTeachesNothing() {
 		return
 	}
 	f.app.learning().observe(f.rt.site.ID, f.r.Method, normalizePathClass(f.path), f.app.learningClientKey(f.rt.site.ID, f.clientIP), f.managedResult.LearningFields)
 	// The captured values are consumed: the store keeps shapes and counts
 	// only, and the transient snapshot does not outlive the fold.
 	f.managedResult.LearningFields = nil
+}
+
+// requestTeachesNothing reports whether this request must stay out of the
+// learning store: anything Aegis blocked or flagged (the poisoning-resistance
+// bar of #326) — a hostile or poisoned stream cannot shape a declaration.
+func (f *requestFlow) requestTeachesNothing() bool {
+	return f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked ||
+		f.network.Blocked || f.botDecision.Score > 0
 }
 
 // appendClientRiskSignals applies this request's contributions to client risk

@@ -65,9 +65,6 @@ func (s *fieldLearningSettings) normalize() error {
 	return nil
 }
 
-// fieldShape names the value shapes stage 1 distinguishes.
-var fieldShapeNames = []string{"numeric", "identifier", "prose", "markup", "search", "mixed"}
-
 // learningField is one captured field occurrence: where it came from, its
 // name, and one bounded value to classify. Header and path pseudo-arguments
 // are excluded — they carry inspection syntax, not application fields.
@@ -162,30 +159,36 @@ func (s *fieldLearningStore) observe(site int64, method, path string, client str
 	}
 	endpoint.at = now
 	for _, field := range fields {
-		name := field.source + ":" + truncateUTF8(field.name, fieldLearningNameBytes)
-		summary, ok := endpoint.Fields[name]
-		if !ok {
-			if len(endpoint.Fields) >= fieldLearningMaxFields {
-				continue // the field cap holds under a parameter flood
-			}
-			summary = learningFieldSummary{Shapes: map[string]int{}, clients: map[string]bool{}, MinLen: -1}
-		}
-		summary.Samples++
-		if len(summary.clients) < fieldLearningMaxClients || summary.clients[client] {
-			summary.clients[client] = true
-		}
-		summary.Clients = len(summary.clients)
-		length := utf8.RuneCountInString(field.value)
-		if summary.MinLen < 0 || length < summary.MinLen {
-			summary.MinLen = length
-		}
-		if length > summary.MaxLen {
-			summary.MaxLen = length
-		}
-		summary.Shapes[classifyFieldShape(field.value)]++
-		summary.at = now
-		endpoint.Fields[name] = summary
+		foldFieldSample(endpoint, field, client, now)
 	}
+}
+
+// foldFieldSample folds one captured field into its endpoint summary,
+// respecting the per-field client cap.
+func foldFieldSample(endpoint *learningEndpointSummary, field learningField, client string, now time.Time) {
+	name := field.source + ":" + truncateUTF8(field.name, fieldLearningNameBytes)
+	summary, ok := endpoint.Fields[name]
+	if !ok {
+		if len(endpoint.Fields) >= fieldLearningMaxFields {
+			return // the field cap holds under a parameter flood
+		}
+		summary = learningFieldSummary{Shapes: map[string]int{}, clients: map[string]bool{}, MinLen: -1}
+	}
+	summary.Samples++
+	if len(summary.clients) < fieldLearningMaxClients || summary.clients[client] {
+		summary.clients[client] = true
+	}
+	summary.Clients = len(summary.clients)
+	length := utf8.RuneCountInString(field.value)
+	if summary.MinLen < 0 || length < summary.MinLen {
+		summary.MinLen = length
+	}
+	if length > summary.MaxLen {
+		summary.MaxLen = length
+	}
+	summary.Shapes[classifyFieldShape(field.value)]++
+	summary.at = now
+	endpoint.Fields[name] = summary
 }
 
 // evictOldestSite drops the least recently touched application when the site
@@ -252,35 +255,51 @@ func copyShapeCounts(shapes map[string]int) map[string]int {
 	return out
 }
 
+// runeCensus counts the digit, letter, space and other runes of a value.
+type runeCensus struct {
+	digits, letters, spaces, marks int
+}
+
+func countRunes(value string) runeCensus {
+	var out runeCensus
+	for _, r := range value {
+		switch {
+		case unicode.IsDigit(r):
+			out.digits++
+		case unicode.IsLetter(r):
+			out.letters++
+		case unicode.IsSpace(r):
+			out.spaces++
+		default:
+			out.marks++
+		}
+	}
+	return out
+}
+
 // classifyFieldShape names the shape of one bounded value prefix.
 func classifyFieldShape(value string) string {
 	value = truncateUTF8(value, fieldLearningValueBytes)
 	if value == "" {
 		return "numeric"
 	}
-	digits, letters, spaces, marks := 0, 0, 0, 0
-	for _, r := range value {
-		switch {
-		case unicode.IsDigit(r):
-			digits++
-		case unicode.IsLetter(r):
-			letters++
-		case unicode.IsSpace(r):
-			spaces++
-		default:
-			marks++
-		}
-	}
-	switch {
-	case strings.Contains(value, "<") && strings.Contains(value, ">"):
+	census := countRunes(value)
+	if strings.Contains(value, "<") && strings.Contains(value, ">") {
 		return "markup"
-	case letters > 0 && spaces > 0 && digits+marks <= letters:
+	}
+	return classifyPlainShape(value, census)
+}
+
+// classifyPlainShape names the shape of a value without markup.
+func classifyPlainShape(value string, census runeCensus) string {
+	switch {
+	case census.letters > 0 && census.spaces > 0 && census.digits+census.marks <= census.letters:
 		return "prose"
 	case isSearchSyntax(value):
 		return "search"
-	case letters == 0 && spaces == 0:
+	case census.letters == 0 && census.spaces == 0:
 		return "numeric"
-	case digits == 0 && spaces == 0 && marks <= 1:
+	case census.digits == 0 && census.spaces == 0 && census.marks <= 1:
 		return "identifier"
 	}
 	return "mixed"
