@@ -554,3 +554,30 @@ func TestAdministratorSessions(t *testing.T) {
 		t.Fatalf("session.revoked audit rows = %d, want 2", n)
 	}
 }
+
+// TestPasswordCost pins the override semantics of #378: zero means the
+// production default, out-of-range values fall back to it, and the sound
+// range passes through (the reviewer's G11 finding — a silent wrong value
+// would otherwise be invisible).
+func TestPasswordCost(t *testing.T) {
+	cases := []struct {
+		name string
+		set  int
+		want int
+	}{
+		{"zero means the default 12", 0, 12},
+		{"below bcrypt.MinCost falls back to 12", 3, 12},
+		{"above the cap 15 falls back to 12", 16, 12},
+		{"negative falls back to 12", -1, 12},
+		{"in range passes through", 10, 10},
+		{"the cap itself passes through", 15, 15},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := &App{cfg: Config{BcryptCost: c.set}}
+			if got := a.passwordCost(); got != c.want {
+				t.Fatalf("passwordCost() with BcryptCost %d = %d, want %d", c.set, got, c.want)
+			}
+		})
+	}
+}
