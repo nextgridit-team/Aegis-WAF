@@ -249,6 +249,8 @@ type waiverContext struct {
 func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
+	case id == shellExpressionRule && w.modes.unixCommands != nil:
+		check = func() bool { return onlyTagParentheses(w.modes.unixCommands, argumentValues(state, data)) }
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
 	case id == fileNameRule:

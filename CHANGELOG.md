@@ -149,6 +149,12 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 
 - The config-import path — request decoding, the transaction wrapper and every per-family importer (addresses, certificates, signature sets, sites, rules, policies, rule feeds, alerts, settings) — was rewritten into focused files with checked errors throughout, replacing the monolithic importer that carried the tracked lint findings. Import behavior is identical; existing import tests are unchanged and new tests cover rule re-import matching, missing alert channels, rule-feed subscription and rate-state settings restore.
 
+## Unreleased — HTML with a parenthesis behind a tag is no longer refused as a shell command (#424)
+
+- **Remarks such as `<p>(from 9 am)</p>` and `<b>Note:</b> (see below)` pass by default.** CRS 932130 looks for shell process substitution such as `>(command)` and matched every angle bracket in front of a parenthesis. Prose confirmation now leaves its weight out when the parentheses hold plain words that a shell could not run.
+- **Commands still block**, with or without a tag, also beside or inside such a remark, and so do the rule's other forms: `$(...)`, `${...}`, `$[...]` and `/name[...]`. A tag in front of a single lower-case word, such as `<li>(vegan)`, can still be refused, because a shell would run a program of that name.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies. The hit stays in the rule IDs, and 932130 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Complete HTML documents and HTML comments are no longer refused (#311)
 
 - **Documents and comments pass by default.** Mail, page and report editors save whole documents (`<!DOCTYPE html><html>…</html>`) and leave comments such as `<!-- Header -->` or `<!--more-->` in the text. Several rules refused them (921130, 941100, 941130, 941180, 941250, 941260). Markup confirmation now accepts them when everything in the value is inert, and also accepts the `role` attribute.
