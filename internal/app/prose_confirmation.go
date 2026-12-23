@@ -29,7 +29,8 @@ import (
 // mentions PowerShell (issue #325, command_confirmation.go), and the command
 // rules on ordinary sentences (sentence_confirmation.go).
 // The detection pack's 600020 does not count on text that quotes the headers
-// of a mail (issue #355, mail_confirmation.go).
+// of a mail (issue #355, mail_confirmation.go), and its 600010 not on text whose
+// parentheses only look like an LDAP filter (issue #415, filter_lookalikes.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -38,7 +39,8 @@ import (
 // The script-tag, event-handler and URL-scheme XSS classes and every other
 // family always count on those fields too. Markup confirmation (issue #231,
 // markup_confirmation.go) removes HTML-tag weight on inert markup. 930120 does
-// not count on text that mentions a file (issue #371, file_mentions.go).
+// not count on text that mentions a file (issue #371, file_mentions.go), and
+// 932280 not on the counts of regular expressions (issue #397, regex_counts.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -252,10 +254,14 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
 	case id == fileNameRule:
 		check = func() bool { return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) }
+	case id == braceRule:
+		check = func() bool { return onlyRegexCounts(argumentValues(state, data)) }
 	case id == powershellRule:
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
+	case id == filterRule:
+		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
