@@ -13,7 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	aegis "github.com/nextgridit-team/Aegis-WAF"
+	"github.com/nextgridit-team/Aegis-WAF/docs/management-api"
 )
 
 type agentInvocationKey struct{}
@@ -297,7 +297,7 @@ var agentManagementContract = concatManagementContract()
 // two-digit area numbering is the numeric order; the defensive name filter
 // keeps the served contract correct if the embed pattern is ever broadened.
 func concatManagementContract() string {
-	entries, e := fs.ReadDir(aegis.ManagementAPIAreaFiles, aegis.ManagementAPIAreaDir)
+	entries, e := fs.ReadDir(managementapi.AreaFiles, ".")
 	if e != nil {
 		panic("management contract: " + e.Error())
 	}
@@ -307,7 +307,7 @@ func concatManagementContract() string {
 		if entry.IsDir() || !areaFileName(name) {
 			continue
 		}
-		data, e := aegis.ManagementAPIAreaFiles.ReadFile(aegis.ManagementAPIAreaDir + "/" + name)
+		data, e := managementapi.AreaFiles.ReadFile(name)
 		if e != nil {
 			panic("management contract: " + e.Error())
 		}
