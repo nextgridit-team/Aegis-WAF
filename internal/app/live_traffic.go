@@ -3,10 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"github.com/oschwald/maxminddb-golang/v2"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
 func (a *App) liveTraffic(w http.ResponseWriter, r *http.Request, _ identity) error {
