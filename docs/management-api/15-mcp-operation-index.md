@@ -15,6 +15,7 @@ Every route below is available through `management_operation` with the listed re
 | `DELETE /api/identity-providers/{id}` | enforce |
 | `DELETE /api/notification-channels/{id}` | configuration |
 | `DELETE /api/policies/{id}` | enforce |
+| `DELETE /api/policies/{id}/canary-credentials/{cid}` | enforce |
 | `DELETE /api/rule-feeds/{id}` | enforce |
 | `DELETE /api/rules/{id}` | enforce |
 | `DELETE /api/saved-searches/{id}` | configuration |
@@ -53,6 +54,7 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/log-settings` | read |
 | `GET /api/metrics` | read |
 | `GET /api/notification-channels` | read |
+| `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
 | `GET /api/policies` | read |
 | `GET /api/policy-capacity` | read |
@@ -94,6 +96,7 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/notification-channels` | configuration |
 | `POST /api/notification-channels/{id}/test` | configuration |
 | `POST /api/policies` | enforce |
+| `POST /api/policies/{id}/canary-credentials` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/rule-feeds` | enforce |

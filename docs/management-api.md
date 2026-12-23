@@ -288,6 +288,7 @@ Every route below is available through `management_operation` with the listed re
 | `DELETE /api/identity-providers/{id}` | enforce |
 | `DELETE /api/notification-channels/{id}` | configuration |
 | `DELETE /api/policies/{id}` | enforce |
+| `DELETE /api/policies/{id}/canary-credentials/{cid}` | enforce |
 | `DELETE /api/rule-feeds/{id}` | enforce |
 | `DELETE /api/rules/{id}` | enforce |
 | `DELETE /api/saved-searches/{id}` | configuration |
@@ -326,6 +327,7 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/log-settings` | read |
 | `GET /api/metrics` | read |
 | `GET /api/notification-channels` | read |
+| `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
 | `GET /api/policies` | read |
 | `GET /api/policy-capacity` | read |
@@ -367,6 +369,7 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/notification-channels` | configuration |
 | `POST /api/notification-channels/{id}/test` | configuration |
 | `POST /api/policies` | enforce |
+| `POST /api/policies/{id}/canary-credentials` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/rule-feeds` | enforce |
@@ -406,3 +409,16 @@ Every route below is available through `management_operation` with the listed re
 `GET /key-rotation` requires an authenticated administrator and reports sealed-material encryption-key rotation state: `primary_key_id` (the only key that seals new material), `previous_key_ids` (the read-only ring configured through `ENCRYPTION_KEY_PREVIOUS`), `active` (a drain cycle is running), `resealed_total` (cumulative rows moved onto the primary key), `rows_remaining` per table (rows still sealed by ring keys), `unknown_key_ids` per table (rows referencing key identifiers no configured key can open) and `last_error` from the worker. The route is read-only; rotation is driven by deployment configuration, not by API mutation.
 
 Entries in `unknown_key_ids` are the refused old-key removal made visible: initialization fails while they exist, and the deployment stays unready until the key returns to `ENCRYPTION_KEY_PREVIOUS` or the rows are deleted. Rows remaining on ring keys stay readable and re-seal automatically in bounded background batches; restarts and mid-rotation database restores resume from whatever is stored. See [the rotation runbook](deployment.md#encryption-key-rotation).
+## Canary credentials
+
+Canary credentials are minted decoy secrets planted per policy — a credential that appears in a trap-path response, a decoy config file or an HTML comment and exists nowhere else. Aegis stores only the SHA-256 of each minted value (`value_hash`); the plaintext appears exactly once, in the mint response. A lost value is recovered by revoking the canary and minting a new one — rotation is always mint-and-revoke, and a stored value is never rewritten in place.
+
+- `GET /api/policies/{id}/canary-credentials`: the policy's minted canaries, newest first — `{id, kind, placement, created_at, expires_at}`. The value and its hash are never returned by any route.
+- `POST /api/policies/{id}/canary-credentials`: body `{kind, placement, expires_at?}`. `kind` is `api_key` (an `ak_live_…` key), `bearer` (a token) or `basic` (a `user:password` pair — the canonical value is the pair, and a request carrying it as `Authorization: Basic <base64>` matches); `placement` (1–256 characters) names where the value is planted; `expires_at` is an optional future timestamp after which the canary stops matching (expired rows are kept as history and never match). The response `{id, kind, placement, value, expires_at}` carries the value once. A policy holds at most 20 canaries (400 `canary credential limit reached for this policy (20); revoke one before minting another`); an unknown policy returns 404. Mints audit `policy.canary_minted`.
+- `DELETE /api/policies/{id}/canary-credentials/{cid}`: revokes the canary — it stops matching at the next policy change, while the `canary_trip:<id>` signals already on access rows stay readable. The response is `{"revoked":true}`; 404 when the id does not belong to the policy. Revocation audits `policy.canary_revoked`.
+
+Matching runs on every request the policy's scope selects: the Authorization credential (bearer token, decoded basic pair and raw value), cookie values, other header values, and the bounded form/JSON body string fields Aegis already parses (a 256 KiB body prefix, at most 512 fields, JSON nesting depth 8, values of at most 512 bytes and at most 256 candidate strings per request; multipart and non-text bodies contribute nothing). Each candidate is hashed once and looked up in the selected binding's compiled hash set, so watching is one hash per candidate; policies with no canaries skip the stage entirely. The snapshot cache round-trips canaries with the binding, so the boot fast path matches exactly like a fresh load. A trip changes nothing the client can see: the request is answered and forwarded ordinarily, and the access row gains a `canary_trip:<id>` signal.
+
+Trips feed client risk as the `canary_trips` contribution — the strongest signal, because the value exists nowhere but planted decoy content — with a default weight of 100 (configurable to 0 to disable, bounds 0–100 like the other weights). Trips also drive the `canary_trip` alert-rule kind: a rule with that kind counts access rows carrying any canary trip in its window, and its alert details name the placement(s) that were harvested.
+
+All three routes are in the MCP operation catalog: the list is `read`, mint and revoke are `enforce`.

@@ -253,6 +253,7 @@ func (a *App) Management() http.Handler {
 	alertAPI(a, m)
 	rateStateAPI(a, m)
 	clientRiskAPI(a, m)
+	canaryAPI(a, m)
 	logSettingsAPI(a, m)
 	dashboardAPI(a, m)
 	signatureAPI(a, m)

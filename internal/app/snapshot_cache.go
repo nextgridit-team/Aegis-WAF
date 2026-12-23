@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/oschwald/maxminddb-golang/v2"
@@ -53,12 +54,25 @@ type cachedBinding struct {
 	// Contributors carries the stacked-scope composition (one entry per
 	// contributing policy, composition order); single-policy scopes hold one.
 	Contributors []composedPolicyRef
+	// Canaries carries the binding's minted canary credentials so the
+	// boot-fast-path snapshot matches trips exactly as a freshly loaded
+	// one does. Absent on caches written before canaries existed.
+	Canaries     []cachedCanary
 	ID, Revision int64
 	Name         string
 	Priority     int
 	CIDRs        []string
 	Protection   ProtectionSettings
 	Rules        []cachedRule
+}
+
+// cachedCanary is one minted credential in the sealed snapshot cache: the
+// hash of the canonical value plus what a trip names.
+type cachedCanary struct {
+	ID        int64      `json:"id"`
+	Placement string     `json:"placement"`
+	Hash      []byte     `json:"hash"`
+	Expires   *time.Time `json:"expires,omitempty"`
 }
 type cachedSnapshot struct {
 	RateState    *storedRateState
@@ -140,6 +154,15 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 	for site, bindings := range s.policyBindings {
 		for _, b := range bindings {
 			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, EndpointRates: b.Protection.endpoints, Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			for hash, ref := range b.canaries {
+				cached := cachedCanary{ID: ref.id, Placement: ref.placement, Hash: hash[:]}
+				if !ref.expires.IsZero() {
+					expires := ref.expires
+					cached.Expires = &expires
+				}
+				binding.Canaries = append(binding.Canaries, cached)
+			}
+			sort.Slice(binding.Canaries, func(i, j int) bool { return binding.Canaries[i].ID < binding.Canaries[j].ID })
 			if b.Protection.network != nil {
 				binding.NetworkAccess = b.Protection.network.Settings
 				binding.NetworkMode = b.Protection.network.Mode
@@ -307,6 +330,21 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				return nil, errors.New("invalid cached policy composition order")
 			}
 			binding := compiledPolicyBinding{ManagedOptions: options, Contributors: contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: p}
+			for _, cached := range b.Canaries {
+				if len(cached.Hash) != 32 {
+					return nil, errors.New("invalid cached canary hash")
+				}
+				var hash [32]byte
+				copy(hash[:], cached.Hash)
+				ref := canaryRef{id: cached.ID, placement: cached.Placement}
+				if cached.Expires != nil {
+					ref.expires = *cached.Expires
+				}
+				if binding.canaries == nil {
+					binding.canaries = map[[32]byte]canaryRef{}
+				}
+				binding.canaries[hash] = ref
+			}
 			// Stacked scopes may share a priority (ties break by policy id at
 			// compile), so ordering is non-decreasing rather than strict.
 			if b.Priority < previous {

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -71,8 +72,9 @@ type clientRiskEvidence struct {
 // counts derives the per-request contribution vector: managed-signature rule
 // hits (below-threshold included), scanner-path probes, upstream 4xx (the
 // design's status set, WAF-answered and 429 excluded), bot-challenge failure,
-// and one rate denial per denied budget (the application-wide budget is not
-// client-attributable and does not score).
+// one rate denial per denied budget (the application-wide budget is not
+// client-attributable and does not score), and one canary trip per tripped
+// credential.
 func (e clientRiskEvidence) counts() [riskSignalCount]int {
 	var counts [riskSignalCount]int
 	counts[riskSignalManagedRuleHits] = e.managedRuleHits
@@ -92,6 +94,9 @@ func (e clientRiskEvidence) counts() [riskSignalCount]int {
 		switch signal {
 		case "client_rate", "endpoint_rate", "fingerprint_rate":
 			counts[riskSignalRateDenials]++
+		}
+		if strings.HasPrefix(signal, canaryTripPrefix) {
+			counts[riskSignalCanaryTrips]++
 		}
 	}
 	return counts

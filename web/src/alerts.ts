@@ -69,6 +69,7 @@ const kinds: Record<string, string> = {
   flood_capacity_exceeded: "Flood limiter capacity exceeded",
   management_plaintext_non_loopback: "Management plaintext (non-loopback)",
   access_log_loss: "Access log loss (events dropped)",
+  canary_trip: "Harvested canary credential",
 };
 export function makeAlertsPage(c: Context) {
   let serial = 0,

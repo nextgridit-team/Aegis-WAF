@@ -127,6 +127,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.newResponseRecorder()
 	f.resolvePolicyContext(f.r)
 	f.runProtection()
+	f.checkCanaryCredentials()
 	f.evaluateBotPolicy(f.r)
 	done := a.metrics.begin(f.r, f.rt.site.ID)
 	defer done()

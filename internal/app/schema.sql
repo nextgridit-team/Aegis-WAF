@@ -366,3 +366,20 @@ ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_queue_full bigint N
 ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_database_logs bigint NOT NULL DEFAULT 0;
 ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_crash_recovery bigint NOT NULL DEFAULT 0;
 INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;
+
+-- Version 39: canary credentials (#245). Minted decoy secrets — api_key,
+-- bearer and basic-auth pairs — placed per policy. Only the SHA-256 of the
+-- canonical value is stored, so the plaintext exists exactly once, in the
+-- mint response. Rotation is mint-and-revoke: DELETE the row and mint a new
+-- one, never an in-place rewrite.
+CREATE TABLE IF NOT EXISTS canary_credentials(
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  kind text NOT NULL,
+  placement text NOT NULL,
+  value_hash bytea NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS canary_credentials_policy_idx ON canary_credentials(policy_id);
+INSERT INTO schema_version VALUES (39) ON CONFLICT DO NOTHING;

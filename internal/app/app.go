@@ -65,6 +65,7 @@ type snapshot struct {
 	managedWAFs       map[string]*managedSignatureRuntime
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
+	canaries          map[int64][]canaryRecord
 	certificates      map[int64]*tls.Certificate
 	version           int64
 	routes            map[string]*route
@@ -415,6 +416,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = a.loadProtection(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadCanaries(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
