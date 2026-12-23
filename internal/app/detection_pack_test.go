@@ -85,6 +85,7 @@ var nonPackClasses = map[string]bool{
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"tag-parentheses":  true, // #424 HTML tags in front of a parenthesis that 932130 reads as process substitution, not pack rules
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
+	"calculations":     true, // #432 arithmetic and functions with numbers beside SQL and PHP expressions, {{url:...}} templates, not pack rules
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"formulas":         true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
 	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
@@ -106,6 +107,7 @@ var nonPackClasses = map[string]bool{
 	"clause-words":     true, // #392 ordinary words behind a semicolon or ampersand that 932235 reads as commands, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
 	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
+	"math-notation":    true, // #434 formulas in LaTeX notation beside shell and PHP expressions, {{url:...}} templates, not pack rules
 	"ldap-lookalikes":  true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
 	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
 	"windows-lines":    true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules

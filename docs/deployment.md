@@ -23,6 +23,57 @@ For a source build instead of the published image:
 docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 ```
 
+## Production deployment with a pinned digest
+
+The quickstart above runs the moving `latest` image; treat it as an evaluation setup. For production, the deployed image must be a deliberate, reviewable decision: schema changes and rollback compatibility make every image change an operator action, not something a nightly push decides.
+
+Use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
+
+```sh
+git clone https://github.com/nextgridit-team/Aegis-WAF.git
+cd Aegis-WAF
+python3 scripts/bootstrap-secrets.py
+```
+
+Find the release digest to pin from the [GitHub release](https://github.com/nextgridit-team/Aegis-WAF/releases) notes or the registry:
+
+```sh
+docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:v0.1.0-rc1
+```
+
+Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest:
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/nextgridit-team/aegis-waf@sha256:<digest>
+```
+
+Then deploy (run from the repository root, like the quickstart, so Compose keeps the same project identity and database volume):
+
+```sh
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<digest> \
+  scripts/deploy-production.sh
+```
+
+### Record, upgrade and roll back
+
+Before an upgrade, record the digest that is running so you can return to it (run from the deployment directory; the default Compose file provides the service without needing `AEGIS_IMAGE`):
+
+```sh
+docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q app)"
+```
+
+Upgrade by verifying the new digest with `cosign verify` as above, then redeploying with it:
+
+```sh
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<new-digest> \
+  scripts/deploy-production.sh --force-recreate
+```
+
+Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md): back up PostgreSQL and retain the external encryption key before changing the image, and check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
+
 ## Bootstrap secrets
 
 The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.

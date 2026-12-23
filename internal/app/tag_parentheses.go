@@ -94,7 +94,7 @@ func onlyTagParentheses(commands *regexp.Regexp, values []string) bool {
 			return false
 		}
 		rest, remarks := withoutRemarks(value)
-		if shellExpression.MatchString(shellSpaces.ReplaceAllString(shellQuotes.ReplaceAllString(rest, ""), "$1")) {
+		if leavesShellExpression(rest) {
 			return false
 		}
 		if remarks != "" && commands.MatchString(neutralSentences(remarks)) {

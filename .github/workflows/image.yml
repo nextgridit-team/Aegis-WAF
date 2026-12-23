@@ -72,6 +72,8 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Verify exact runtime image
         run: python3 tests/ci-runtime.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
+      - name: Verify the digest-pinned production deployment path
+        run: python3 tests/production-deploy.py --image "$IMAGE:${{ steps.image.outputs.build_tag }}"
   build-publish:
     needs: [main-security-regressions, main-community-rules, main-browser-suites]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
