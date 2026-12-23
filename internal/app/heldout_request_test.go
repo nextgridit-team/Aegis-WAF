@@ -34,17 +34,28 @@ func heldOutBody(testCase map[string]any) (body string, jsonBody bool, e error) 
 	return string(encoded), true, nil
 }
 
+// heldOutRequestBody returns a case's body as heldOutBody does, or, for a
+// case with neither "body" nor "body_json", its "multipart" parts rendered
+// as tests/efficacy.py renders them (corpus_request_body).
+func heldOutRequestBody(t *testing.T, testCase map[string]any) (body string, jsonBody, multipartBody bool, e error) {
+	t.Helper()
+	_, hasBody := testCase["body"]
+	_, hasJSON := testCase["body_json"]
+	if parts, ok := testCase["multipart"].([]any); ok && !hasBody && !hasJSON {
+		return heldOutMultipartBody(t, parts), false, true, nil
+	}
+	body, jsonBody, e = heldOutBody(testCase)
+	return body, jsonBody, false, e
+}
+
 // heldOutRequest builds the request a recorded held-out case describes, as
 // tests/efficacy.py sends it: method, expanded path, body and Content-Type
-// (the case's own, else application/json for body_json, else a form type for
-// a plain body). A multipart case, which needs efficacy.py's multipart
-// builder, or a template that fails to expand fails the test.
+// (the case's own, else application/json for body_json, else the corpus
+// multipart type for multipart parts, else a form type for a plain body).
+// A template that fails to expand fails the test.
 func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	t.Helper()
 	id := testCaseString(testCase, "id")
-	if _, ok := testCase["multipart"]; ok {
-		t.Fatalf("%s: multipart held-out cases are not supported by the pack test", id)
-	}
 	method := testCaseString(testCase, "method")
 	if method == "" {
 		method = "GET"
@@ -56,7 +67,7 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	if path == "" {
 		path = "/"
 	}
-	body, jsonBody, e := heldOutBody(testCase)
+	body, jsonBody, multipartBody, e := heldOutRequestBody(t, testCase)
 	if e != nil {
 		t.Fatalf("%s: %v", id, e)
 	}
@@ -70,6 +81,8 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 		r.Header.Set("Content-Type", contentType)
 	case jsonBody:
 		r.Header.Set("Content-Type", "application/json")
+	case multipartBody:
+		r.Header.Set("Content-Type", heldOutMultipartContentType)
 	case !hasHeaders && body != "":
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
@@ -135,6 +148,7 @@ func TestHeldOutRequestContentType(t *testing.T) {
 		{"own header", map[string]any{"body": "a=1", "headers": map[string]any{"Content-Type": "text/plain"}}, "text/plain"},
 		{"body_json", map[string]any{"body_json": map[string]any{"q": "{{url:a b}}"}}, "application/json"},
 		{"plain body", map[string]any{"body": "a=1"}, "application/x-www-form-urlencoded"},
+		{"multipart", map[string]any{"method": "POST", "multipart": []any{map[string]any{"name": "note", "content": "hi"}}}, heldOutMultipartContentType},
 		{"no body", map[string]any{"path": "/x?q={{url:a b}}"}, ""},
 	} {
 		r := heldOutRequest(t, c.testCase)
