@@ -58,8 +58,13 @@ SITE_HOST = "example.com"
 API_SITE_HOST = "api.example.com"
 API_PROFILE_CATEGORIES = {"REST/JSON", "API free text"}
 # Statuses Aegis uses to refuse a request (WAF denial, oversize body,
-# malformed request). GoTestWAF counts these as blocked.
+# malformed request). GoTestWAF counts these as blocked. The held-out phase
+# classifies statuses through the shared module so a 5xx is unresolved
+# instead of silently counting as a miss or an allow (#330).
 BLOCK_STATUS_CODES = "403,413,400"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import efficacy_heldout_status
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
@@ -182,6 +187,54 @@ HELDOUT_ENCODERS = {
     "b64url": lambda s: base64.urlsafe_b64encode(s.encode("utf-8")).decode().rstrip("="),
     "url": lambda s: urllib.parse.quote(s, safe=""),
 }
+
+
+def gotestwaf_upstream_requests(upstream_lines):
+    """Return the GoTestWAF requests the echo upstream logged, in order: method,
+    request target, content type and body head. These passed the WAF, so they
+    are the wire form of every attack miss and true-negative test."""
+    return [{"method": line.get("method"), "path": line.get("path"),
+             "content_type": line.get("content_type"), "body_head": line.get("body_head")}
+            for line in upstream_lines if line.get("gotestwaf_test")]
+
+
+def miss_payload_forms(miss):
+    """Return the texts a miss's payload can appear as on the wire: as sent, and
+    Base64-encoded for GoTestWAF's Base64 encoders (with and without padding)."""
+    payload = miss["payload"] or ""
+    if not miss["encoder"].startswith("Base64"):
+        return [payload] if payload else []
+    encoded = base64.b64encode(payload.encode("utf-8")).decode("ascii")
+    return [encoded, encoded.rstrip("=")] if payload else []
+
+
+def upstream_request_text(request):
+    """Return a logged request's target and body head, each as sent,
+    percent-decoded and with + as space, so a payload matches however it was
+    encoded (multipart part values can arrive percent-encoded too)."""
+    texts = []
+    for raw in (request["path"] or "", request["body_head"] or ""):
+        texts += [raw, urllib.parse.unquote(raw), urllib.parse.unquote_plus(raw)]
+    return "\n".join(texts)
+
+
+def attach_upstream_requests(misses, requests):
+    """Best effort: give each attack miss the first upstream request whose target
+    or body head contains its payload in the miss's encoding. GoTestWAF's
+    X-GoTestWAF-Test value is an opaque hash, so matching is by content; misses
+    whose encoder hides the payload differently, whose payload starts past the
+    logged body head, or that travel in a header the echo does not log stay
+    unmatched. Returns the matched count."""
+    texts = [upstream_request_text(request) for request in requests]
+    matched = 0
+    for miss in misses:
+        forms = miss_payload_forms(miss)
+        for request, text in zip(requests, texts):
+            if any(form in text for form in forms):
+                miss["upstream"] = {"method": request["method"], "path": request["path"]}
+                matched += 1
+                break
+    return matched
 
 
 def heldout_expand(value):
@@ -344,25 +397,36 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             rows = [s for s in sent if s["set"] == name]
             for row in rows:
                 event = events.get(row["aegis_request_id"], {})
-                row["blocked"] = row["status"] in (400, 403, 413)
+                row["blocked"] = row["status"] in efficacy_heldout_status.BLOCK_STATUSES
+                row["unresolved"] = efficacy_heldout_status.heldout_status_class(row["status"]) == "unresolved"
                 row["matched_rule_ids"] = event.get("rule_triggered") or []
                 row["signature_ids"] = event.get("signature_ids") or []
+            counts = efficacy_heldout_status.summarize_heldout_rows(rows)
             attack = [r for r in rows if r["expect"] == "block"]
             benign = [r for r in rows if r["expect"] == "allow"]
             summary[name] = {
                 "path": held["path"], "sha256": held["sha256"],
-                "attack": {"total": len(attack), "blocked": sum(r["blocked"] for r in attack)},
-                "benign": {"total": len(benign), "blocked": sum(r["blocked"] for r in benign)},
-                "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"]],
+                "attack": {"total": counts["attack_total"], "blocked": counts["attack_blocked"]},
+                "benign": {"total": counts["benign_total"], "blocked": counts["benign_blocked"]},
+                "unresolved": counts["unresolved"], "unresolved_ids": counts["unresolved_ids"],
+                "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"] and not r["unresolved"]],
                 "false_positives": [{k: r[k] for k in ("id", "status", "matched_rule_ids", "signature_ids", "note")}
-                                    for r in benign if r["blocked"]],
+                                    for r in benign if r["blocked"] and not r["unresolved"]],
             }
-            print(f"PASS: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
-                  f"{len(attack)}, benign blocked {summary[name]['benign']['blocked']}/{len(benign)}", flush=True)
+            verdict = "UNRESOLVED" if counts["unresolved"] else "PASS"
+            print(f"{verdict}: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
+                  f"{counts['attack_total']}, benign blocked {summary[name]['benign']['blocked']}/{counts['benign_total']}", flush=True)
             fp_rule_ids = sorted({rule for r in benign if r["blocked"] for rule in r["matched_rule_ids"]})
-            print(f"RESULT: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/{len(attack)}, "
-                  f"benign blocked {summary[name]['benign']['blocked']}/{len(benign)} "
-                  f"(benign FP rule ids: {', '.join(fp_rule_ids) if fp_rule_ids else 'none'})", flush=True)
+            unresolved_clause = f", unresolved {counts['unresolved']}" if counts["unresolved"] else ""
+            print(f"RESULT: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/{counts['attack_total']}, "
+                  f"benign blocked {summary[name]['benign']['blocked']}/{counts['benign_total']} "
+                  f"(benign FP rule ids: {', '.join(fp_rule_ids) if fp_rule_ids else 'none'}){unresolved_clause}", flush=True)
+        unresolved_total = sum(s["unresolved"] for s in summary.values())
+        if unresolved_total:
+            detail = "; ".join(f"{name}: {', '.join(s['unresolved_ids'])}" for name, s in summary.items() if s["unresolved"])
+            print(f"FAIL: held-out phase — {unresolved_total} unresolved responses (neither a block status nor a "
+                  f"2xx/3xx allow): {detail}", flush=True)
+            raise SystemExit(1)
         return summary
 
     def heldout_markdown(summary):
@@ -374,6 +438,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                          f"{s['benign']['blocked']}/{s['benign']['total']} |")
         lines.append("")
         for name, s in summary.items():
+            if s["unresolved"]:
+                lines.append(f"- `{name}` unresolved responses ({s['unresolved']}, neither a block status nor a "
+                             "2xx/3xx allow): " + ", ".join(s["unresolved_ids"]))
             if s["misses"]:
                 lines.append(f"- `{name}` missed attacks: " + ", ".join(m["id"] for m in s["misses"]))
             for fp in s["false_positives"]:
@@ -580,6 +647,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                           "payload": m["payload"], "matched_rule_ids": [],
                           "note": "no signature matched — this attack passed the WAF to the upstream"}
                          for i, m in enumerate(gtw.get("true_positive_tests_payloads", {}).get("bypassed", []))]
+        upstream_requests = gotestwaf_upstream_requests(upstream_lines)
+        misses_matched = attach_upstream_requests(attack_misses, upstream_requests)
         image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
         gtw_image_info = json.loads(run("docker", "image", "inspect", GOTESTWAF_IMAGE).stdout)[0]
         report = {
@@ -610,6 +679,8 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                             "blocked_probe_replays attribute each unique blocked payload "
                             "to rule ids by replaying it in GoTestWAF's placeholder shapes"},
                 "misses": attack_misses,
+                "misses_with_upstream_request": misses_matched,
+                "upstream_requests": upstream_requests,
                 "cross_check": {
                     "aegis_waf_block_events": sum(e.get("event") == "waf_block" for e in app_events),
                     "aegis_waf_observe_events": sum(e.get("event") == "waf_observe" for e in app_events),
