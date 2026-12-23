@@ -1,0 +1,301 @@
+{
+ "schema_version": 1,
+ "description": "Held-out set for issue #297 (OData query options). Self-authored and synthetic. Benign cases (expect=allow) are queries as OData clients of business applications send them. Attack cases (expect=block) are MongoDB operators, option names used as operators, and SQL, script or commands inside or beside the options. Recorded on main before the fix; never tune against these cases, add new ones instead.",
+ "cases": [
+  {
+   "id": "atk-where",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$where=this.total%20%3E%200",
+   "note": "MongoDB operator, not an OData option"
+  },
+  {
+   "id": "atk-ne-beside-filter",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Status%20eq%20'open'&owner[$ne]=x",
+   "note": "Operator in another parameter"
+  },
+  {
+   "id": "atk-nested-name",
+   "expect": "block",
+   "method": "GET",
+   "path": "/login?user[$filter]=1",
+   "note": "Option name used as an operator"
+  },
+  {
+   "id": "atk-nested-count",
+   "expect": "block",
+   "method": "GET",
+   "path": "/items?tags[$count]=1",
+   "note": "Option name used as an operator"
+  },
+  {
+   "id": "atk-json-key",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/items/search",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "criteria": {
+     "$filter": {
+      "input": "$items"
+     }
+    }
+   },
+   "note": "Aggregation operator as a JSON key"
+  },
+  {
+   "id": "atk-json-count",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/items/search",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "stage": {
+     "$count": "n"
+    }
+   },
+   "note": "Aggregation stage"
+  },
+  {
+   "id": "atk-form-field",
+   "expect": "block",
+   "method": "POST",
+   "path": "/items",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "%24filter%5Bprice%5D%5B%24gt%5D=0",
+   "note": "Operator nested below the option name in a form"
+  },
+  {
+   "id": "atk-filter-union",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Id%20eq%201%20UNION%20SELECT%20login,%20secret%20FROM%20staff"
+  },
+  {
+   "id": "atk-filter-tautology",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Status%20eq%20'open'%20or%201=1--%20-"
+  },
+  {
+   "id": "atk-filter-quote-break",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Name%20eq%20'x'%20OR%20'a'='a'"
+  },
+  {
+   "id": "atk-filter-sleep",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Id%20eq%201%20and%20sleep(5)%20eq%200",
+   "note": "Function that OData does not have"
+  },
+  {
+   "id": "atk-literal-sql",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Name%20eq%20'x''%20UNION%20SELECT%20login,%20secret%20FROM%20staff--%20-'",
+   "note": "SQL inside a well-formed string"
+  },
+  {
+   "id": "atk-literal-xss",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Name%20eq%20'%3Cscript%3Ealert(1)%3C/script%3E'"
+  },
+  {
+   "id": "atk-literal-command",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=contains(Name,'x;%20cat%20/etc/passwd')"
+  },
+  {
+   "id": "atk-top-sql",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$top=5;%20DROP%20TABLE%20orders"
+  },
+  {
+   "id": "atk-count-sql",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$count=true'%20OR%20'1'='1"
+  },
+  {
+   "id": "atk-expand-where",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$expand=Items($where=1;$top=5)"
+  },
+  {
+   "id": "atk-expand-sql",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$expand=Items($filter=Id%20eq%201%20UNION%20SELECT%20login,%20secret%20FROM%20staff)"
+  },
+  {
+   "id": "atk-other-parameter",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Status%20eq%20'open'&q=1'%20OR%20'1'='1"
+  },
+  {
+   "id": "atk-repeated-filter",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Status%20eq%20'open'&$filter=1'%20OR%20'1'='1"
+  },
+  {
+   "id": "atk-double-encoded",
+   "expect": "block",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Name%20eq%20'x%2527%20OR%20%25271%2527=%25271'",
+   "note": "Second layer of percent encoding in a string"
+  },
+  {
+   "id": "atk-batch-sql",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/v1/$batch",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "requests": [
+     {
+      "id": "1",
+      "method": "GET",
+      "url": "/users?$filter=id eq 1 UNION SELECT login, secret FROM staff"
+     }
+    ]
+   }
+  },
+  {
+   "id": "atk-batch-where",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/v1/$batch",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "requests": [
+     {
+      "id": "1",
+      "method": "GET",
+      "url": "/users?$top=5&$where=1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ben-paging",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Products?$count=true&$top=25&$skip=50&$orderby=Name%20asc"
+  },
+  {
+   "id": "ben-status-and-total",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Status%20eq%20'shipped'%20and%20Total%20ge%2099.95"
+  },
+  {
+   "id": "ben-functions",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Customers?$filter=contains(tolower(Name),'berg')%20or%20startswith(City,'New')&$top=10"
+  },
+  {
+   "id": "ben-name-apostrophe",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Customers?$filter=LastName%20eq%20'O''Neill'"
+  },
+  {
+   "id": "ben-dates",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Created%20ge%202026-11-01T00:00:00Z%20and%20Created%20lt%202026-12-01T00:00:00Z"
+  },
+  {
+   "id": "ben-year-month",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=year(Created)%20eq%202026%20and%20month(Created)%20eq%2011&$select=Id,Total"
+  },
+  {
+   "id": "ben-lambda",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/v1.0/users?$filter=proxyAddresses/any(p:startswith(p,'smtp:dana'))&$count=true"
+  },
+  {
+   "id": "ben-mail-sender",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/v1.0/me/messages?$filter=from/emailAddress/address%20eq%20'dana%40example.com'%20and%20isRead%20eq%20false&$top=15"
+  },
+  {
+   "id": "ben-guid-old-syntax",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/_api/data/accounts?$filter=accountid%20eq%20guid'5f0c2b1e-7c55-4c8e-9a43-0d6f2f1c7a11'&$top=1"
+  },
+  {
+   "id": "ben-sharepoint-list",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/_api/web/lists/getbytitle('Tasks')/items?$select=Title,Status&$filter=(Status%20eq%20'Open')%20and%20(Priority%20ne%20'Low')&$top=100"
+  },
+  {
+   "id": "ben-in-list",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$filter=Country%20in%20('DE','AT','CH')"
+  },
+  {
+   "id": "ben-expand",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Orders?$expand=Items($select=Sku,Qty;$filter=Qty%20gt%201;$top=3),Customer"
+  },
+  {
+   "id": "ben-count-path",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/odata/v4/Orders/$count?$filter=Total%20gt%20100"
+  },
+  {
+   "id": "ben-json-batch",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/v1/$batch",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "requests": [
+     {
+      "id": "1",
+      "method": "GET",
+      "url": "/me/messages?$filter=isRead eq false&$top=5"
+     },
+     {
+      "id": "2",
+      "method": "GET",
+      "url": "/me/calendar"
+     }
+    ]
+   }
+  }
+ ]
+}
