@@ -2,6 +2,18 @@
 
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — activity Load more cannot land a superseded filter's page (#357)
+
+- **A Load-more request that is still in flight when the investigation filters change is dropped on arrival.** Its rows belong to the previous filter (appending them mixed two datasets in one table) and its cursor would have sent the next Load more into the previous filter's sequence, silently overwriting the fresh page's cursor. Both the access and audit lists take the guard.
+- **The browser suite that covers this is deterministic now.** It previously waited only for the second-page rows to disappear, which the shell repaint a filter change triggers ("Loading workspace…") also satisfies — the wait could pass before the fresh request was issued, failing the suite about one run in three. The suite now waits for the fresh page's own rows, and a new section holds a Load-more response until the overlapping filter change has rendered, then asserts the superseded response lands nowhere (no rows, no cursor, no follow-up request).
+
+## Unreleased — deception trap paths, stage 1 (#244)
+
+- **Policies gain a `deception` option: bounded trap paths answered by the gateway itself.** A policy may declare up to 32 trap rules — a path pattern (prefix or exact, the same scoped-exclusion path semantics as endpoint rate overrides, at most 1024 bytes) and an optional canonical-uppercase HTTP method. A matching request is answered with a decoy — a standard 404 (default), an empty 200, or a static HTML page of 1–4096 bytes served as `text/html` with `Cache-Control: no-store` — and never forwarded upstream, so the application never sees the probe. The option is off unless the spec carries traps, applies per client scope like the rest of the policy, stacked scopes concatenate their trap lists (past 32 rejected at save), and bypass-listed clients never match traps. Unknown keys at both nesting levels are rejected by name; an explicitly empty trap list is the off state.
+- **Every trap hit records the `trap_path` client-risk signal (default weight 8).** The signal feeds the existing risk scoring — evidence key `trap_paths` — making it the sixth signal class alongside rule hits, scanner paths, upstream 4xx, challenge failures and rate denials; the Redis/Dragonfly risk operation, its Lua script and the shared counters' wire format widen from five to six counts per slot in lockstep.
+- **The policy editor gains a structured Deception traps editor** under Shared protection, with an opt-in **Load suggested starter list** — 11 common probe paths (`/.env`, `/.git/`, `/wp-login.php`, …) shipped in `web/src/suggested-traps.json`. A repository test asserts every suggested entry is a valid trap and that no legitimate-corpus path the efficacy suite replays matches any of them, so neither file can drift into a false positive.
+- **Stage 1 of the deception epic (#243).** Robots.txt `Disallow` merging (`robots_ignored`) and HTML/form honeypot injection (`honeypot_field`) are tracked as follow-up issues in the same milestone.
+
 ## Unreleased — protocol coverage investigation (#241)
 
 - **WebSocket frames, binary gRPC and HTTP/3 are priced.** A design document (docs/protocol-coverage.md) covers, per protocol, the attacks carried, what inspection needs in this architecture, measured or estimated costs, failure modes and a recommendation with its follow-up scope: a bounded, sampled inbound WebSocket frame inspector (the prototype measures frame parsing at ~0.3 µs and a full engine transaction at ~1.1–1.8 ms per message, so unsampled per-frame inspection is priced out); a schema-less gRPC string-extraction tier now with the descriptor tier linked to the API-contract import path and reflection rejected; and HTTP/3 terminated at the gateway on the same handler with opt-in Alt-Svc, refused 0-RTT and the UDP DoS engineering as the real work. Prototype benchmarks (internal/app/protocol_coverage_benchmark_test.go) run against the real managed-inspection engine; docs/limitations.md links the investigation.
@@ -44,6 +56,11 @@ Pre-rc1 hardening:
 - **New pack rules 600080–600082 (class `shell-commands`).** Each needs a shell separator or substitution (`;` `|` `&`, newline, backtick, `$(`) right before the command. 600080 covers `getent` with an NSS database name (`hosts`, `passwd`, `shadow`, …). 600081 covers `dig`, `host`, `drill`, `nslookup` or `resolvectl query` with a dotted host name, after options. 600082 covers Windows `set /a` with an arithmetic expression. Prose such as "; host the dinner" or "plan && set a goal" does not match.
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field where users paste shell sessions (for example a support form) can now score. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
 
+## Unreleased — The detection pack catches script sinks invoked through call, apply and bind (#277)
+
+- **New pack rules 600090–600092 (class `modern-xss`).** A script sink (`alert`, `confirm`, `prompt`, `print`, `eval`, `setTimeout`, `setInterval`, `execScript`, `Function`) invoked indirectly now scores. 600090 covers the sink, optionally in parentheses or a comma expression, followed by `.call(`, `.apply(` or `.bind(`. 600091 covers `Reflect.apply(` naming a sink. 600092 covers `call.call(` or `apply.call(` naming a sink. Whitespace and short `/* */` comments around the dot are allowed. The receiver must be the sink, so `fn.call(this)` and `(handler).apply(ctx, args)` do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that carries JavaScript invoking these functions now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 ## Unreleased — administrators can sign in through one OIDC provider (#100)
 
 - **Single OIDC provider for administrator sign-in (schema 39).** Configured owner-side with `PUT /api/administrators/sso`: issuer (HTTPS), client id, a client secret sealed at rest, an optional CA and the role claim name (default `aegis_role`). The browser sign-in is one flow row per attempt — browser-bound, PKCE and nonce, ten minutes, single use — and the callback verifies the ID token's issuer, audience, nonce and signature before anything else. Multi-factor enforcement belongs to the provider; the management plane requests only `openid`.
@@ -65,11 +82,23 @@ Pre-rc1 hardening:
 - **Bounds and privacy.** Published ranges answer without DNS; reverse lookups are cached for 6 hours in a bounded IP-keyed cache (the documented retention — nothing else is stored), rate-limited to four per second per replica and time-boxed at 3 seconds; a failed or timed-out lookup is never verified. No cross-application profiling, nothing exported, and the mode is the operator control that turns the signal off.
 - Session behaviour, endpoint sequences and Aegis-observed reputation follow in the filed stages.
 
+## Unreleased — Spreadsheet formulas such as =IF(C2>1000,"check","ok") are no longer refused (#382)
+
+- **Formulas pass by default.** CRS rules 942230 and 942151 read `IF(` with a comparison and function names such as `MID(` as SQL. Prose confirmation now reads a value that begins with `=` as a spreadsheet formula. The weight of the two rules is left out when the whole value is one formula of known functions, cells, numbers, short texts and operators.
+- **SQL still blocks.** Subqueries, column names, variables, comments, escapes, unknown functions and texts with SQL words count as before, and so does everything before or behind a formula. All other rules, libinjection among them, count on formulas too.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The hit stays in the evidence, and the rules are listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Online encryption-key rotation (#239)feat: verified crawler identities for bot intelligence (#240, stage 1))
 
 - **Two detection-pack rules.** A UNC path to an administrative share (`\\host\c$\…`, `admin$`, `ipc$`, forward-slash forms, any host including IPv6) and the NT device-namespace prefixes (`\\?\`, `\\.\`, `\\??\` followed by a drive, a separator or a device word) now add critical weight to the inbound score (pack rule IDs 600060 and 600061, class `path-traversal`). Plain traversal rules look for `../` and sensitive file names; these shapes match neither.
 - **Precision.** Legitimate SMB shares (no `$`), custom hidden shares (`\\server\archive$`), plain Windows paths and prose that mentions a dollar amount or the UNC syntax do not match.
 - **Coverage.** Query parameters, form fields, JSON values (escaped backslashes), single path segments (through path inspection), Base64-encoded values (through decode inspection) and percent-encoded values in placements no request parser decodes (multipart parts, JSON strings), through the pack rules' `urlDecodeUni` transform. Signed feed release 16.
+
+## Unreleased — Texts that mention a file such as package.json are no longer refused (#371)
+
+- **File names in a text pass by default.** CRS rule 930120 looks for the names of well-known files anywhere in an argument, so `package.json is missing` or `Please edit config.yml` was refused. Prose confirmation now sets aside file names that stand as words in a text and searches the rule's own list again in the rest.
+- **File access still blocks.** Values that are only a file name or a path, absolute paths, parent directories, URLs, backslashes and escapes count as before. So do names behind an option, a redirect, a program or statement that reads files, or an unknown word at the start of a line or behind `;`, `|` or `&`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The hit stays in the evidence, and 930120 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation. An application that opens a file named by a whole sentence, or runs a field as a command, should keep the option off or validate that field.
 
 ## Unreleased — Online encryption-key rotation (#239)
 

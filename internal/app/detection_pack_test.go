@@ -85,9 +85,11 @@ var nonPackClasses = map[string]bool{
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
+	"formulas":         true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
 	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
 	"domain-paths":     true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"command-mentions": true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
+	"file-mentions":    true, // #371 file names in text beside names and paths as values, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates

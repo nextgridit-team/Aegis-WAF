@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -96,6 +97,33 @@ func (f *requestFlow) requireBotChallenge() bool {
 	// the access row with the other risk signals.
 	f.botReq.identityReliable = f.reliableIdentity
 	f.botDecision.ChallengeFailed = f.app.requireBotChallenge(f.rec, f.r, f.botReq)
+	return true
+}
+
+// answerTrap serves the decoy response for a matched deception trap: the
+// request never reaches the upstream, so the probe sees only what the
+// operator configured. Enforcement decisions that already answered (blocks,
+// bot challenges) took precedence; this runs after them. It reports whether
+// the request was answered.
+func (f *requestFlow) answerTrap() bool {
+	if !f.trapHit {
+		return false
+	}
+	f.rec.Header().Set("Cache-Control", "no-store")
+	f.rec.Header().Set("X-Content-Type-Options", "nosniff")
+	if f.trapDecoy.HTML {
+		f.rec.Header().Set("Content-Type", "text/html; charset=utf-8")
+		f.rec.WriteHeader(f.trapDecoy.Status)
+		if _, e := io.WriteString(f.rec, f.trapDecoy.Body); e != nil {
+			f.app.logEarlyRequest(f.r, f.started, f.trapDecoy.Status, "waf", "decoy_write_error", f.requestID)
+		}
+		return true
+	}
+	if f.trapDecoy.Status == http.StatusOK {
+		f.rec.WriteHeader(http.StatusOK)
+		return true
+	}
+	http.NotFound(f.rec, f.r)
 	return true
 }
 
