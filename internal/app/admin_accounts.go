@@ -177,7 +177,11 @@ func (a *App) verifySecondFactor(ctx context.Context, tx pgx.Tx, adminID int64, 
 	if len(cipher) == 0 {
 		return false, false, 0, nil
 	}
-	secret, e := open(a.cfg.Key, keyID+":"+totpAAD(adminID, false), cipher)
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
+		return false, false, 0, e
+	}
+	secret, e := open(sealingKey, keyID+":"+totpAAD(adminID, false), cipher)
 	if e != nil {
 		return false, false, 0, e
 	}
@@ -374,7 +378,11 @@ func (a *App) mfaConfirm(w http.ResponseWriter, r *http.Request, i identity) err
 	if len(pendingCipher) == 0 {
 		return apiError{400, "start enrollment before confirming"}
 	}
-	secret, e := open(a.cfg.Key, keyID+":"+totpAAD(i.ID, true), pendingCipher)
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
+		return e
+	}
+	secret, e := open(sealingKey, keyID+":"+totpAAD(i.ID, true), pendingCipher)
 	if e != nil {
 		return e
 	}
