@@ -52,11 +52,11 @@ func TestNoCalculations(t *testing.T) {
 
 func TestCalculationsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for value, rules := range map[string][]int{
 		"(12.5+7.5)*3/2": {sqlDetectorRule}, "sin(30°) = 0.5": {sqlDetectorRule, sqlFunctionRule}, calculationPlot: {phpFunctionRule, sqlFunctionRule},
 	} {
-		result, blocked := markupInspect(a, runtime, proseRequest("POST", "/calculator", "expr="+url.QueryEscape(value)))
+		result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/calculator", "expr="+url.QueryEscape(value)))
 		if blocked || !slices.Equal(result.ProseWaived, rules) || !slices.Contains(result.RuleIDs, rules[0]) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
@@ -65,12 +65,12 @@ func TestCalculationsPassWithEvidence(t *testing.T) {
 	for attack, more := range map[string]string{
 		"second value": "&expr=" + url.QueryEscape("1 or 1=1"), "other field": "&b=" + url.QueryEscape("1 or 1=1"), "same value": url.QueryEscape(" or 1=1"), "name of a field": "&" + url.QueryEscape("1' or 1=1-- ") + "=1", "command": url.QueryEscape(";cat /etc/passwd"),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/calculator", field+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/calculator", field+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := markupInspect(a, off, proseRequest("POST", "/calculator", field)); !blocked || len(result.ProseWaived) > 0 {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/calculator", field)); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }
