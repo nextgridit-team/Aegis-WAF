@@ -29,7 +29,8 @@ import (
 // mentions PowerShell (issue #325, command_confirmation.go), and the command
 // rules on ordinary sentences (sentence_confirmation.go).
 // The detection pack's 600020 does not count on text that quotes the headers
-// of a mail (issue #355, mail_confirmation.go).
+// of a mail (issue #355, mail_confirmation.go), and its 600010 not on text whose
+// parentheses only look like an LDAP filter (issue #415, filter_lookalikes.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -37,7 +38,9 @@ import (
 // markup), 941160 (HTML tags), 932235 and 932370 (code-block commands).
 // The script-tag, event-handler and URL-scheme XSS classes and every other
 // family always count on those fields too. Markup confirmation (issue #231,
-// markup_confirmation.go) removes HTML-tag weight on inert markup.
+// markup_confirmation.go) removes HTML-tag weight on inert markup. 930120 does
+// not count on text that mentions a file (issue #371, file_mentions.go), and
+// 932280 not on the counts of regular expressions (issue #397, regex_counts.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -155,8 +158,13 @@ type waiverModes struct {
 	structured bool
 	graphql    bool
 	// body is the request body as inspected, for the operator check (#276).
-	body     []byte
-	richText map[string]bool
+	body []byte
+	// files is the rule set in use, for the list of 930120 (#371).
+	files signatureFS
+	// richText carries the application's declared rich-text fields for this
+	// request, per placement (#301); empty when the policy does not honour
+	// declarations.
+	richText richTextWaivers
 	markup   bool
 	uploads  bool
 	images   bool
@@ -202,7 +210,7 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// the rule it was checked for: 921130, 932120, 600020 or 0 for the SQL and XSS rules.
+// the rule it was checked for, or 0 for the SQL and XSS rules.
 type proseVerdict struct {
 	rule      int
 	name, key string
@@ -247,18 +255,26 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	switch {
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case id == fileNameRule:
+		check = func() bool { return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) }
+	case id == braceRule:
+		check = func() bool { return onlyRegexCounts(argumentValues(state, data)) }
 	case id == powershellRule:
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
+	case id == filterRule:
+		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
 		// XML values share one key and are judged one by one.
 		return check()
+	case (id == conditionalRule || id == sqlFunctionRule) && w.formulaArgument(state, data):
+		return true
 	}
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
-	if id == splittingRule || id == powershellRule || id == mailHeaderRule {
+	if !proseConfirmable(id) {
 		argument.rule = id
 	}
 	verdict, known := w.proseVerdicts[argument]
@@ -281,7 +297,7 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.prose && w.proseClaims(state, id, data):
 		w.removed += weight
 		w.prose.add(id)
-	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
+	case !w.modes.richText.empty() && richTextWaivedRules[id] && richTextArgument(state, w.modes.richText, data):
 		w.removed += weight
 		w.richText.add(id)
 	default:

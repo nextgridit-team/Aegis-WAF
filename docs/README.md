@@ -53,6 +53,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Goal                                                           | Guide                                                                          |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Understand protection boundaries and operator responsibilities | [Security model](security.md) · [Encryption at rest](encryption-at-rest.md)    |
+| Sign administrators in locally or through one OIDC provider  | [Security model](security.md)                                                 |
 | Report a vulnerability privately                               | [Security policy](../SECURITY.md)                                              |
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |
 | Use the management API                                         | [API reference](management-api.md)                                             |
@@ -61,7 +62,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
 | Maintain accurate public documentation                         | [Documentation guidelines](maintaining-documentation.md)                       |
-| Follow how issues become reviewed, merged changes              | [Agent-assisted development workflow](agent-workflow.md)                       |
+| Follow how issues become reviewed, merged changes              | [Contributor workflow](agent-workflow.md)                                      |
 
 ## Proposals and research
 
@@ -74,3 +75,4 @@ These documents record ideas or design research; their inclusion does not mean t
 - [Dashboard redesign stage 1](dashboard-redesign.md): task-flow audit of the six operator jobs with screenshots, information architecture, design-system tokens, the WCAG 2.2 AA target and the stack decision, followed by the staged rebuild plan.
 - [Client risk scoring design](client-risk-scoring.md): signals, decay, tiers, storage, management API and staging for cross-request client reputation; stage 2 (Observe mode) is shipped, the enforcement stages are proposed.
 - [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.
+- [Protocol coverage investigation](protocol-coverage.md): what body-inspecting WebSocket frames, binary gRPC and HTTP/3 would cost, priced against the current engine.

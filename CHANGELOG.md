@@ -1,6 +1,22 @@
-# Change history
-
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
+
+## Unreleased — The detection pack catches SMTP session verbs injected after a line break (#389)
+
+- **New pack rule 600022 (class `mail-command`).** After a CR LF or LF, it scores `QUIT` or `NOOP` alone on the line, and `HELO`, `EHLO` or LMTP `LHLO` followed by a dotted host name or an address literal (`[192.0.2.1]`, `[IPv6:…]`). Verbs are upper case, as for rule 600020. A line that continues into prose ("QUIT SMOKING NOW", "HELO is the SMTP greeting") and words such as "QUITO" do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get this rule with the next community feed release. A field where users paste raw SMTP transcripts can now score. Exclude rule 600022, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
+## Unreleased — deception response actions (#246)
+
+- **Rules can answer with deception instead of a plain block.** Policy rule actions now include `divert`, `tarpit` and `decoy`, armed by the policy's optional `spec.deception_actions` settings block (`divert_upstream`, `divert_seconds`, `tarpit_seconds`, `tarpit_max_concurrent`, `tarpit_max_per_client`, `decoy_bytes`); saving a policy whose rules use one of these actions without its matching knob is rejected. Deception executes only under a block-mode policy, after the hard deny stages, and replaces the 403 a matching rule would otherwise return.
+- **`divert` sends the client to an alternate upstream.** The matched client is proxied to the configured upstream through the gateway's forwarding machinery for the whole window (1–86400 s), sticky per client, site and policy; while the window is active their requests never reach the real application, and an unreachable divert upstream fails with 502 rather than falling back. The sticky table is capped (8192 clients) and expires.
+- **`tarpit` holds the connection with a slow 200.** The response drips 16 bytes every 500 ms until the configured duration (1–300 s); concurrent tarpits are capped per replica (default 64) and per client (default 4), and past a cap the request degrades to an immediate plain block instead of holding another connection.
+- **`decoy` serves a bounded fake page.** The generated HTTP 200 stays within the configured byte budget (1–65536) and echoes the probed path truncated and HTML-escaped.
+- **Audited and bounded everywhere.** Access logs carry the `deception_divert`, `deception_divert_active`, `deception_tarpit`, `deception_tarpit_capped` and `deception_decoy` signals, and the response source is labelled `divert`, `tarpit` or `decoy`. A deception rule whose policy later lost its settings degrades to a plain block at compile, composed stacks take the first member's whole deception block, and the simulation gate answers a matched deception rule with the `block` verdict. The sealed snapshot cache format moves to 6, carrying the per-policy deception action settings.
+
+## Unreleased — activity Load more cannot land a superseded filter's page (#357)
+
+- **A Load-more request that is still in flight when the investigation filters change is dropped on arrival.** Its rows belong to the previous filter (appending them mixed two datasets in one table) and its cursor would have sent the next Load more into the previous filter's sequence, silently overwriting the fresh page's cursor. Both the access and audit lists take the guard.
+- **The browser suite that covers this is deterministic now.** It previously waited only for the second-page rows to disappear, which the shell repaint a filter change triggers ("Loading workspace…") also satisfies — the wait could pass before the fresh request was issued, failing the suite about one run in three. The suite now waits for the fresh page's own rows, and a new section holds a Load-more response until the overlapping filter change has rendered, then asserts the superseded response lands nowhere (no rows, no cursor, no follow-up request).
 
 ## Unreleased — deception trap paths, stage 1 (#244)
 
@@ -49,6 +65,42 @@ Pre-rc1 hardening:
 ## Unreleased — Risk-scoring stage 5: measured efficacy (#212)
 
 - **Client-risk efficacy scenarios.** `tests/efficacy_risk.py` scripts the two part-10 scenarios from the client-risk-scoring design against the isolated stack, with a feature-off control: the multi-request scanner (tier assignment reaches the challenge tier within a bounded probe count, the block tier under sustained probing, and the record decays below the log tier within two half-lives of stopping) and the shared-IP benign population (the legit corpus plus the held-out benign sets from one source IP with fingerprinting off, and over HTTPS with per-client TLS fingerprints and the bad actor interleaved — per-case zero false-positive rise, tier reach per identity, and the NAT separation). Tier actions are stage 3; the scenarios measure tier assignment, and the numbers are posted to the Scorecard (#108). The corpus/held-out/replay request plumbing moved to `tests/efficacy_lib.py`, shared with the single-request harness (no behavior change).
+## Unreleased — The detection pack catches lookup and arithmetic commands outside the CRS PL1 lists (#161)
+
+- **New pack rules 600080–600082 (class `shell-commands`).** Each needs a shell separator or substitution (`;` `|` `&`, newline, backtick, `$(`) right before the command. 600080 covers `getent` with an NSS database name (`hosts`, `passwd`, `shadow`, …). 600081 covers `dig`, `host`, `drill`, `nslookup` or `resolvectl query` with a dotted host name, after options. 600082 covers Windows `set /a` with an arithmetic expression. Prose such as "; host the dinner" or "plan && set a goal" does not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field where users paste shell sessions (for example a support form) can now score. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
+## Unreleased — Field declarations move from the policy to the application (#301)
+
+- **Rich-text field declarations are per-application state (schema 41: the API contract import carries 40 on main).** A declaration is now `{path_prefix, location, field_name, content_type}` on the application rather than `rich_text_fields` on the shared policy, so one application's editor fields no longer widen the request scoring of every other application sharing that policy. Applications with different declarations keep sharing one engine: waivers are computed per request from the site's declarations and the policy's switches, never compiled into the engine key (#236). New `application_declarations` table, `GET /api/application-declarations` and revision-guarded `GET`/`PUT /api/application-declarations/{id}` (audited as `application_declarations.saved`), a Field declarations panel and editor on the application page, and a Field declarations honour switch replacing the policy's rich-text textarea. A policy save that still carries `managed_signatures.rich_text_fields` is refused with a pointer to the new route.
+- **Migration is decision-equivalent and idempotent.** Schema version 41 copies each policy's `rich_text_fields` to its assigned applications — a plain argument name becomes both a `form` and a `query` declaration, a `json.`-prefixed name becomes one `json` declaration (dotted names nest) — then strips the key from the policy; re-running the migration copies nothing. The policy keeps `declarations` (`on`, default, or `off`; `off` in any stacked policy applies) and `declaration_content_types` (allowlist, empty for all honoured).
+- **Declarations ride configuration backup.** Export includes each site's declarations; import validates and normalizes them through the same rules as the API. Waived rules stay logged (`rich_text_waived_rule_ids`, `rich_text_waived` signal): 941100/941160/932235/932370 keep their weight waived on declared fields only, while script tags, event handlers, URL schemes and every other family still count.
+## Unreleased — client risk scoring stage 4: operator tools (#211)
+
+Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
+
+- **MCP client-risk operations.** `GET /api/client-risk` and `GET /api/client-risk/{id}` join the `evidence` scope and `POST /api/client-risk/{id}/forgive` the `enforce` scope of the MCP operation catalogue, so agents can list scored clients, explain one record's contributions, and forgive it.
+- **Forgive.** Forgiving a client risk record zeroes it in one operation: the decayed view is returned (prior score and tier) and the record is deleted, clearing any block stored on it (enforcement arrives with stage 3, #210). Forgiving is not exemption — the client starts from zero and re-accumulates. Ids are opaque base64; foreign, expired or already-forgiven ids return the same 404 with no existence oracle and nothing audited. Successful forgiveness is audited as `risk.client_forgiven` with the actor, the record id, and the prior score and tier.
+- **Policy editor.** The client risk policy section (mode with `off`/`observe`, weights, thresholds, half-life, block minutes, escalation factor) is editable in the dashboard; absence from the spec means off, and block mode arrives with stage 3.
+- **Investigation risk column and tier filter.** Access-log rows carry a Risk column (tier headline, degradation notes, em dash for clean rows) and a `min_risk_tier` filter (`log`/`challenge`/`block`/`long_block` — rows whose client risk reached at least that tier) on the dashboard, the API and the bounded export.
+## Unreleased — API contract import and endpoint inventory (#237)
+
+- **Applications declare their API surface.** `POST /api/sites/{id}/api-contract` imports an OpenAPI 3.0/3.1 document (JSON object or YAML text) per application; each import is versioned and audited (`api_contract.imported`), and the derived endpoint inventory replaces the previous one wholesale. `GET /api/sites/{id}/api-contract` summarizes the current import; `GET /api/sites/{id}/api-contract/endpoints` lists its inventory — method, path template, parameters (name, location, required) and request content types — ordered by path then method.
+- **The parse is strict and bounded (schema 39).** No external reference fetching, no code execution, no speculative parsing; OpenAPI/Swagger-2.0 documents and malformed input are rejected with a clear 400 before anything is stored. Hard caps bound paths (2,000), endpoints (16,000), parameters per operation (64), content types (32), reference depth and total resolutions; NUL bytes are refused because jsonb cannot store them. YAML anchors and aliases are refused before the document is decoded — storing their shared values would expand a ~900-byte document to gigabytes, so reuse belongs to `$ref` — and the stored document is capped at 16 MiB as a backstop. Path-template parameters the document forgot to declare are inventoried as required path parameters; declared parameters win.
+- **Scoped administrators keep their boundary.** The routes reuse the per-application administrator scoping from #142: an out-of-scope application is denied before any handler runs, and the routes are classified in the agent operation catalog (`read` for the reads, `configuration` for the import).
+
+## Unreleased — Optional access-log spool with loss accounting by cause (#274)
+
+- **Durable delivery before the database write.** Setting `ACCESS_SPOOL_DIR` (absolute path on a local disk) appends every flushed access-log batch to an fsynced segment file before PostgreSQL is attempted. A database outage backs up into the spool with delivery retried at most once per second; a graceful shutdown or process kill leaves undelivered batches spooled for replay after restart. The append cost (one write plus one fsync per batch of up to 1,000 events) lands on the database writer worker, never the forwarding goroutine.
+- **Idempotent replay.** Each access row carries a per-request id assigned at enqueue; records replayed after a restart skip ids already stored, so a crash between the database commit and the segment deletion stores no duplicate rows. A segment is deleted only after every record in it is stored.
+- **Bounded and counted, never silent.** The spool is capped by `ACCESS_SPOOL_MAX_BYTES` (default 64 MiB, 1 MiB–1 GiB) and `ACCESS_SPOOL_MAX_AGE` (default 24 h, 1 m–168 h). A record tail torn by power loss is detected by its length prefix and CRC at the next start, truncated, and its declared event count is reported.
+- **Loss accounting by cause.** `aegis_access_logs_dropped_by_cause{cause="spool_overflow"|"spool_expired"|"spool_corrupt"|"spool_write_failed"}`, `aegis_access_spool_bytes` and `aegis_access_spool_pending_events` gauges, and `/api/status` fields (`access_spool`, per-cause drop counts) make every lost request attributable. The spool losses also feed the per-replica sequence reconciliation: a batch the spool refused or failed to write counts as a database-unavailable loss, and events dropped while the spool was replayed (a torn tail, a record past the age cap) count as crash-recovery losses — `aegis_access_logs_dropped_by_cause{cause="crash_recovery"}` lights up exactly when the replay work loses something. Without the spool, behavior is unchanged.
+
+## Unreleased — The detection pack catches script sinks invoked through call, apply and bind (#277)
+
+- **New pack rules 600090–600092 (class `modern-xss`).** A script sink (`alert`, `confirm`, `prompt`, `print`, `eval`, `setTimeout`, `setInterval`, `execScript`, `Function`) invoked indirectly now scores. 600090 covers the sink, optionally in parentheses or a comma expression, followed by `.call(`, `.apply(` or `.bind(`. 600091 covers `Reflect.apply(` naming a sink. 600092 covers `call.call(` or `apply.call(` naming a sink. Whitespace and short `/* */` comments around the dot are allowed. The receiver must be the sink, so `fn.call(this)` and `(handler).apply(ctx, args)` do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that carries JavaScript invoking these functions now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 
 ## Unreleased — administrators can sign in through one OIDC provider (#100)
 
@@ -58,10 +110,12 @@ Pre-rc1 hardening:
 - **Local sign-in always remains the recovery path.** SSO configuration cannot disable local password sign-in, and the host-side reset token works for any account, SSO-provisioned included. Application sign-in sessions remain a separate plane: an application session cookie can never satisfy administrator authentication (tested).
 - The dashboard login page offers single sign-on when the provider is enabled, and the endpoints stay out of the MCP operation catalog (account authority, like the rest of `/api/administrators`).
 
+
 ## Unreleased — The detection pack catches NoSQL server-side JavaScript injection (#278)
 
 - **New pack rules 600070–600072 (class `nosql-server-js`).** They score a value that carries server-evaluated JavaScript into a NoSQL context. 600070 covers a statement separator, a timer variable and a loop (a busy-wait stall). 600071 covers `this.<field>` used as a predicate at the start of a value or after a quote, `||`, `&&` or `;return` breakout. 600072 covers database and map-reduce helpers applied to the document or a collection (`db.<coll>.find(`, `db.getCollectionNames(`, `emit(this`, `tojson(this`, `Object.keys(this)`).
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that legitimately carries MongoDB shell code now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 
 ## Unreleased — UNC and administrative-share paths are detected (#162)
 
@@ -71,16 +125,39 @@ Pre-rc1 hardening:
 - **Bounds and privacy.** Published ranges answer without DNS; reverse lookups are cached for 6 hours in a bounded IP-keyed cache (the documented retention — nothing else is stored), rate-limited to four per second per replica and time-boxed at 3 seconds; a failed or timed-out lookup is never verified. No cross-application profiling, nothing exported, and the mode is the operator control that turns the signal off.
 - Session behaviour, endpoint sequences and Aegis-observed reputation follow in the filed stages.
 
+## Unreleased — Spreadsheet formulas such as =IF(C2>1000,"check","ok") are no longer refused (#382)
+
+- **Formulas pass by default.** CRS rules 942230 and 942151 read `IF(` with a comparison and function names such as `MID(` as SQL. Prose confirmation now reads a value that begins with `=` as a spreadsheet formula. The weight of the two rules is left out when the whole value is one formula of known functions, cells, numbers, short texts and operators.
+- **SQL still blocks.** Subqueries, column names, variables, comments, escapes, unknown functions and texts with SQL words count as before, and so does everything before or behind a formula. All other rules, libinjection among them, count on formulas too.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The hit stays in the evidence, and the rules are listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Online encryption-key rotation (#239)feat: verified crawler identities for bot intelligence (#240, stage 1))
 
 - **Two detection-pack rules.** A UNC path to an administrative share (`\\host\c$\…`, `admin$`, `ipc$`, forward-slash forms, any host including IPv6) and the NT device-namespace prefixes (`\\?\`, `\\.\`, `\\??\` followed by a drive, a separator or a device word) now add critical weight to the inbound score (pack rule IDs 600060 and 600061, class `path-traversal`). Plain traversal rules look for `../` and sensitive file names; these shapes match neither.
 - **Precision.** Legitimate SMB shares (no `$`), custom hidden shares (`\\server\archive$`), plain Windows paths and prose that mentions a dollar amount or the UNC syntax do not match.
 - **Coverage.** Query parameters, form fields, JSON values (escaped backslashes), single path segments (through path inspection), Base64-encoded values (through decode inspection) and percent-encoded values in placements no request parser decodes (multipart parts, JSON strings), through the pack rules' `urlDecodeUni` transform. Signed feed release 16.
 
+## Unreleased — Texts that mention a file such as package.json are no longer refused (#371)
+
+- **File names in a text pass by default.** CRS rule 930120 looks for the names of well-known files anywhere in an argument, so `package.json is missing` or `Please edit config.yml` was refused. Prose confirmation now sets aside file names that stand as words in a text and searches the rule's own list again in the rest.
+- **File access still blocks.** Values that are only a file name or a path, absolute paths, parent directories, URLs, backslashes and escapes count as before. So do names behind an option, a redirect, a program or statement that reads files, or an unknown word at the start of a line or behind `;`, `|` or `&`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The hit stays in the evidence, and 930120 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation. An application that opens a file named by a whole sentence, or runs a field as a command, should keep the option off or validate that field.
+
+## Unreleased — Regular expressions with counts such as {6,20} are no longer refused (#397)
+
+- **Validation rules, redirect rules and JSON Schema pass by default.** CRS 932280 looks for shell brace expansion such as `{cat,file}` and matched the count in patterns such as `^[a-z0-9_-]{3,16}$`. Prose confirmation now leaves its weight out when every match in the argument is a count of numbers behind an element of a regular expression.
+- **Commands still block.** Braces with words, options, paths or empty pieces count as before, also beside or around such a count, and so do numbers in braces attached to a program, address or file name.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies. The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Online encryption-key rotation (#239)
 
 Sealed material — certificate private keys, ACME account keys, DNS-provider tokens, notification-channel and identity-provider secrets, bot-challenge answers, the shared rate-state password, AI-provider keys and administrator TOTP secrets — can now move to a new encryption key without downtime. `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys: the primary key stays the only sealing key, reads resolve each row's stored key identifier through the ring, and a background worker re-seals old rows onto the primary key in bounded per-row transactions with progress on `GET /api/key-rotation`. Rotation is reversible until the old key is removed, and removal is refused while any row still uses it: initialization fails naming the tables and counts, and the status route reports the stranded identifiers. Restarts and mid-rotation database restores resume from whatever is stored. [Rotation runbook](docs/deployment.md#encryption-key-rotation).
 
+## Unreleased — Footnotes, formulas and regular expressions are no longer refused as LDAP filters (#415)
+
+- **Ordinary parentheses pass by default.** The detection pack's rule 600010 matched `*)`, `)(`, `(|` and `(&` anywhere, so `Fields with a star (*) are required`, `(a+b)(a-b)`, `(&euro; 12)` and the redirect rule `^/archive/(.*)$` were refused. Prose confirmation now leaves its weight out when all parentheses balance, no filter item such as `(uid=…)` is there, and each of these signs belongs to a footnote, emphasis, a formula, an HTML entity or a regular expression.
+- **Injected filters still block**, also beside such a text. So does code that calls the result of an expression, such as `(name)(1)`, and a star attached to a name, such as `COUNT(*)`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, also for existing policies with the detection pack. The hit stays in the rule IDs, and 600010 is listed in `prose_waived_rule_ids`. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Texts that mention PowerShell are no longer refused (#325)
 
@@ -88,6 +165,7 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Commands still block.** The weight counts as before when a listed name begins a value or stands behind a separator, a bracket, a quote or a redirection, directly or through a program that starts others (`start`, `sudo`, `cmd /c`), and when the text holds escapes, shell variables or options beside the name. Titles that begin with the word, such as `PowerShell basics`, are therefore still refused; `PowerShell: basics` and `PowerShell` alone pass.
 - **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+)
 
 ## Unreleased — config-backup import lint debt cleared (#292)
 
@@ -171,6 +249,12 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Commands still block.** Options, paths, quotes, comments, separators, substitutions and line breaks before the closing tag count as before, and so do lower-case words outside of such an element. A word also still counts when another entity follows it in the same sentence.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
+## Unreleased — Sentences such as "parts & service in Exampleton" are no longer refused (#392)
+
+- **More everyday sentences pass by default.** CRS 932235 also reads lower-case words behind `;` or `&` as commands, so "Sales & service for bikes", "Cut & paste the text" and "We tried twice; make sure the door is open" were refused. Prose confirmation now sets such a word aside when a shell could do nothing with it: a word such as "the" or "sure" follows one of eleven listed commands, or a comma or another sign stands directly behind the word. "Last time", "second time" and similar phrases are recognised as well.
+- **Commands still block.** The rest of the clause must be plain words. Options, paths, file names, quotes, variables, assignments, pipes and redirections count as before, and so does any command in front of or behind the clause. Words such as find, head, tail, install and mail still count behind these signs, because their commands could still read, copy or send something.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Images sent as data URLs are no longer refused (#296)
 
 - **Signatures, avatars and screenshots pass by default.** Signature pads, image croppers and feedback tools send pictures as `data:image/png;base64,…` in a form field or JSON value. CRS read the URL itself as a shell command (932235, 932260), a request forgery (934170) and script (941130, 941170), so every such request was refused. The new `managed_signatures.image_confirmation` option (`on`, default, or `off`) does not count the attack rules on an argument whose whole value is one PNG, JPEG, GIF or WebP data URL with valid Base64 and content that starts like the declared type.
@@ -202,6 +286,7 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **`GET /api/client-risk?site_id=N` lists a site's highest-scoring clients; `GET /api/client-risk/{id}` explains one record** — per-signal contribution counts and points, decayed score, tier, first/last seen, expiry. Foreign or expired ids return 404. Administrator-session routes; documented in the [management API](docs/management-api.md#client-risk-scoring).
 - **Cost.** Measured on the per-request benchmark: 140 ns and 96 B per contribution in memory mode ([benchmarks](docs/benchmarks.md#client-risk-scoring-cost-2026-12-21)); the shared mode rides the existing rate-state round trip. The upstream-4xx contribution is applied after the response completes and is dropped, signalled, never blocking, under backend pressure.
 - **Upgrade note.** Off by default: existing policies have no `client_risk` object and see no change. The bot-challenge solver now attributes a challenge-failure contribution when a signed challenge is solved after expiry or its answer attempts are exhausted, and caps verification capacity at 100,000 clearances (503 when exceeded); a block-mode write is rejected until stage 3.
+
 ## Unreleased — Application-scoped agent keys with tighten-only capability and hard caps (#224)
 
 - **Agent keys can be bounded to a set of applications (schema 37).** A new `application_scope` on each MCP key lists the applications (sites) it may touch. Boundaries load with the key on every request, so recording or changing a scope takes effect on the key's next call, exactly like revocation. Keys recorded before this change keep their workspace-wide authority until an operator records an explicit array; a stored scope that fails to parse yields an empty set and denies everything except catalog-gated reads, so tampering fails closed. The scope is enforced on the key's own invocation path in `wrap`, reusing the per-application route classification from administrator scoping (#142): object reads follow the route's `site_id` filter, body writes follow their payload's application, and unresolvable workspace-wide routes are refused before any handler runs.
@@ -210,6 +295,7 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Hard caps (#224).** `max_active_blocks` bounds a key's simultaneously-active blocking rules inside the activation's own transaction; `max_exclusion_seconds` bounds the expiry of scoped exclusions the key adds to a policy. Added scoped exclusions must carry an expiry, and the cap bounds how far out.
 - **Scoped exclusions expire engine-side (schema 37 data).** `signature_exceptions` carries `expires_at`; an expired exception is skipped when the engine compiles, so a forgotten exclusion stops disarming its rules. New validations: expiry must be in the future and at most 30 days out.
 - Every boundary refusal — scope, tighten-only, and cap — is audited (`agent.scope_refused`, `agent.tighten_refused`) and surfaces in the key's recent-refusals list, so an operator reviewing a key sees what it attempted and was denied.
+
 ## Unreleased — Task lists, multi-line notes and Boolean searches no longer count as SQL injection (#232)
 
 - **Ordinary lists and notes pass by default.** Prose confirmation read one line of plain words only, so a checklist with "select", "delete" and "from" on different lines was blocked. It now accepts several lines, each with an optional `- ` or `- [ ]` marker, when libinjection clears every line and the whole text, with and without the markers.
