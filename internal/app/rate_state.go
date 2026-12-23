@@ -137,10 +137,11 @@ func (a *App) compileRateState(stored storedRateState) (*sharedRateState, error)
 	}
 	password := ""
 	if len(stored.Cipher) > 0 {
-		if stored.KeyID != a.cfg.KeyID {
+		sealingKey, e := a.cfg.keyFor(stored.KeyID)
+		if e != nil {
 			return nil, errors.New("unknown rate-state encryption key")
 		}
-		plain, e := open(a.cfg.Key, stored.KeyID+":rate-state-password", stored.Cipher)
+		plain, e := open(sealingKey, stored.KeyID+":rate-state-password", stored.Cipher)
 		if e != nil {
 			return nil, e
 		}

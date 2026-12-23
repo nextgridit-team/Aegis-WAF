@@ -36,6 +36,7 @@ type policySpec struct {
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
 	EndpointRates         []endpointRateRule       `json:"endpoint_rates,omitempty"`
+	Deception             *deceptionSettings       `json:"deception,omitempty"`
 	Name                  string                   `json:"name"`
 	Description           string                   `json:"description"`
 	Mode                  string                   `json:"mode"`
@@ -67,6 +68,7 @@ type policySpecInput struct {
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
 	EndpointRates         []endpointRateRuleInput  `json:"endpoint_rates,omitempty"`
+	Deception             *deceptionSettingsInput  `json:"deception,omitempty"`
 	Name                  string                   `json:"name"`
 	Description           string                   `json:"description"`
 	Mode                  string                   `json:"mode"`
@@ -154,6 +156,9 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 			return nil, e
 		}
 		compiled.endpoints, e = compileEndpointRates(s.EndpointRates)
+		if e == nil {
+			compiled.traps, compiled.decoy, e = compileDeception(s.Deception)
+		}
 	}
 	return compiled, e
 }
@@ -304,7 +309,11 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	deception, e := normalizeDeception(in.Deception)
+	if e != nil {
+		return policySpec{}, e
+	}
+	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if len(in.Groups) > 10 {
 		return s, invalid("at most 10 groups per policy")
 	}
@@ -476,6 +485,9 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		return e
 	}
 	if e := rejectUnknownEndpointRateKeys(body); e != nil {
+		return e
+	}
+	if e := rejectUnknownDeceptionKeys(body); e != nil {
 		return e
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
