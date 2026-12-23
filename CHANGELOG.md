@@ -3,6 +3,9 @@ This records shipped behavior rather than proposed features. Container builds us
 ## Unreleased — URL hosts written in Unicode enclosed alphanumerics (#422)
 
 - **Homoglyph URL hosts.** A host name written in circled Latin letters or fullwidth alphanumerics normalizes to an ordinary ASCII host under IDNA mapping, so a URL fetch with such a host works at the resolver while host-based and SSRF patterns see no recognizable host. Detection pack rule 600100 (`homoglyph-hosts.conf`) scores a homoglyph in a URL's authority (after a scheme or `www.`, before the first path separator — homoglyphs in an ASCII host's path or query do not count) or a bare dotted host of homoglyph letter labels, in query, form, JSON and XML values. Circled digits (list markers), parenthesized letters and mathematical alphanumeric symbols are not IDNA-mapped and do not match.
+## Unreleased — event handlers with entity-encoded call parentheses (#421)
+
+- **A pack rule scores event handlers calling script sinks through entity-encoded parentheses.** A payload such as `&gt; src onerror=confirm&amp;lpar;1&amp;rpar;&lt;` carries no literal tag and no literal parenthesis — the angle brackets and the call are HTML character references, encoded once or more — so the tag-matching XSS filters and the paren-matching sinks do not see it; in a URL query the raw ampersands shred the payload across parameters, which is how both remaining GoTestWAF community-xss bypasses passed. Rule 600043 (class modern-xss, paranoia level 1, scoring only) matches an `on<name>=` handler followed by one of the known script sinks and the encoded opening parenthesis — named (`&lpar;`), decimal (`&#40;`) or hexadecimal (`&#x28;`), with any number of `&amp;` layers — across the raw undecoded request URI and the parsed arguments, names and body. Ordinary markup and prose (entity-encoded tags with no handler, parenthetical prose, an on-prefixed word before an equals sign, a handler calling an application function, a sink word in prose without a handler) do not match.
 ## Unreleased — Production deployment path that pins and verifies the image digest (#411)
 
 - **`compose.production.yaml` deploys only a digest-pinned image.** The app service has no image default and no `pull_policy: always`: `AEGIS_IMAGE` must name an explicit `image@sha256:<digest>` reference, so a recreate or upgrade only ever happens when the operator changes the digest. `scripts/deploy-production.sh` is the setup command — it refuses to start without a digest-pinned `AEGIS_IMAGE` and otherwise runs `docker compose -f compose.production.yaml up -d` (extra arguments, e.g. `--force-recreate` on an upgrade, are forwarded). The `latest` quickstart stays and is labelled for evaluation.
@@ -85,6 +88,13 @@ Operations and platform:
 Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
+
+## Unreleased — Texts with ${name} placeholders are no longer refused (#305)
+
+- **Notification templates, mail merges and translations pass by default.** Administrators type values like `Hi ${name}` or `finished after ${duration} s`; CRS read `${...}` as a shell expression (932130) and a PHP variable (933135), so saving such text was refused. The new `managed_signatures.template_confirmation` option (`on`, default, or `off`) does not count those two rules on an argument whose every value holds at least one placeholder that names something — `${name}` or `${a.b}`, a plain name or a dotted path — with every `$` of the value belonging to one; a value with no placeholder at all never qualifies.
+- **Everything that can mean something still blocks.** Operators (`${x:-y}`), calls, brackets, nested placeholders, lookups such as `${jndi:…}`, names a shell or runtime fills (`${IFS}`, `${class}`, …), a bare `$HOME` word, and any hit beside a placeholder keep their weight, as does every other rule.
+- **Evidence.** The hits stay in the rule IDs, are listed in `template_waived_rule_ids` and add the `template_confirmed` signal.
+- **Separate cause.** Translation texts with ICU message syntax (`{count, plural, …}`) are still refused by 942550; that rule reads them as JSON operators and is a different cause (tracked separately).
 
 ## Unreleased — Detect LDAP extensible-match and nested-negation filter injection (#285)
 
