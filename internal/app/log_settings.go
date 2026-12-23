@@ -2,8 +2,9 @@ package app
 
 import (
 	"encoding/json"
-	"github.com/jackc/pgx/v5"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type logSettingsInput struct {
@@ -32,7 +33,9 @@ func logSettingsAPI(a *App, mux *http.ServeMux) {
 			return err
 		}
 		status["dropped_stdout_logs"] = a.stdoutDropped.Load()
-		status["dropped_database_logs"] = a.dropped.Load()
+		status["dropped_database_logs"] = a.loss.total()
+		status["dropped_database_logs_by_cause"] = a.loss.snapshot()
+		status["access_events_generated"] = a.accessSequence.Load()
 		status["unexported_access_logs"] = a.unexportedAccess.Load()
 		status["unexported_audit_events"] = a.unexportedAudit.Load()
 		respond(w, 200, status)

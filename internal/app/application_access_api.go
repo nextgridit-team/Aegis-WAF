@@ -45,10 +45,11 @@ func (a *App) identitySecret(p storedIdentityProvider) (string, error) {
 	if len(p.Cipher) == 0 {
 		return "", nil
 	}
-	if p.KeyID != a.cfg.KeyID {
+	sealingKey, e := a.cfg.keyFor(p.KeyID)
+	if e != nil {
 		return "", errors.New("identity provider key unavailable")
 	}
-	raw, e := open(a.cfg.Key, p.KeyID+":identity-provider:"+strconv.FormatInt(p.ID, 10), p.Cipher)
+	raw, e := open(sealingKey, p.KeyID+":identity-provider:"+strconv.FormatInt(p.ID, 10), p.Cipher)
 	return string(raw), e
 }
 func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor identity) error {

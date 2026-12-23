@@ -61,12 +61,34 @@ const path = require("node:path");
           scope: "site-wide",
         },
       ],
+      deception: {
+        traps: [
+          { path_pattern: "/.env" },
+          { path_pattern: "/gone", match: "exact", method: "POST" },
+        ],
+        decoy_response: "content",
+        decoy_content: "<!doctype html><html><body>gone</body></html>",
+      },
       bot_challenge: {
         enabled: false,
         score_threshold: 73,
         clearance_minutes: 47,
         risk_requests_per_second: 61,
         risk_burst: 211,
+      },
+      client_risk: {
+        mode: "observe",
+        weights: {
+          managed_rule_hit: 4,
+          scanner_path: 2,
+          upstream_4xx: 1,
+          challenge_failure: 9,
+          rate_denial: 3,
+        },
+        half_life_s: 3600,
+        thresholds: { log: 12, challenge: 30, block: 60, long_block: 120 },
+        block_minutes: 20,
+        escalation_factor: 3,
       },
       managed_signatures: {
         set_id: "crs-fixture",
@@ -277,6 +299,14 @@ const path = require("node:path");
       scope: "per-client",
       ...rate,
     }));
+    expected.deception = {
+      traps: [
+        { path_pattern: "/.env", match: "prefix" },
+        { path_pattern: "/gone", match: "exact", method: "POST" },
+      ],
+      decoy_response: "content",
+      decoy_content: "<!doctype html><html><body>gone</body></html>",
+    };
     expected.groups = original.groups.map(({ rules, ...g }) => ({
       ...g,
       rule_ids: [],
@@ -285,6 +315,53 @@ const path = require("node:path");
     assert.deepEqual(saved.applications, applications);
     assert.equal(saved.refresh_rules, false);
     assert.deepEqual(saved.refresh_rule_ids, []);
+    // Client risk scoring: the saved tuning round-trips through the editor,
+    // editing a field lands in the payload, and Off omits the object —
+    // absence means off, so the spec must not carry a tombstone.
+    await open();
+    await expand("Client risk scoring");
+    assert.equal(
+      await form().locator("[name=client_risk_mode]").inputValue(),
+      "observe",
+      "saved mode must be restored",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_weight_managed_rule_hit]").inputValue(),
+      "4",
+      "saved weight must be restored",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_threshold_log]").inputValue(),
+      "12",
+      "saved threshold must be restored",
+    );
+    await form().locator("[name=client_risk_half_life_s]").fill("7200");
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.client_risk.half_life_s,
+      7200,
+      "edited half-life must land in the saved spec",
+    );
+    assert.deepEqual(
+      { ...saved.spec.client_risk, half_life_s: 3600 },
+      structuredClone(original.client_risk),
+      "edited client_risk must save with every field intact",
+    );
+    await open();
+    await expand("Client risk scoring");
+    await form().locator("[name=client_risk_mode]").selectOption("off");
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.client_risk,
+      undefined,
+      "off must omit client_risk from the spec",
+    );
     await open();
     await section("Policy basics");
     const modes = form().getByRole("radiogroup", {
@@ -368,6 +445,39 @@ const path = require("node:path");
     assert.equal(await remove.isEnabled(), true);
     await remove.click();
     assert.equal(await form().locator(".policy-endpoint-rate-row").count(), 2);
+    // Deception traps: the structured editor drives the JSON field.
+    await form().getByRole("button", { name: "Add trap" }).click();
+    const trapRow = form().locator(".policy-deception-trap-row").last();
+    await trapRow.getByLabel("Path pattern", { exact: true }).fill("/.git/");
+    await trapRow.getByLabel("Method", { exact: true }).selectOption("POST");
+    const trapsJSON = form().locator("[name=deception]");
+    assert.equal(JSON.parse(await trapsJSON.inputValue()).traps.length, 3);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).traps.at(-1), {
+      path_pattern: "/.git/",
+      match: "prefix",
+      method: "POST",
+    });
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).decoy_content, "<!doctype html><html><body>gone</body></html>");
+    await form()
+      .getByRole("button", { name: "Load suggested starter list" })
+      .click();
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 11);
+    assert.equal(
+      JSON.parse(await trapsJSON.inputValue()).traps[0].path_pattern,
+      "/.env",
+    );
+    await form().locator("#deception-decoy-response").selectOption("not_found");
+    assert.equal(
+      "decoy_response" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
+    await form()
+      .locator(".policy-deception-trap-row")
+      .last()
+      .getByRole("button", { name: "Remove trap" })
+      .click();
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 10);
+    await page.screenshot({ path: path.join(artifacts, "deception.png") });
     await page.screenshot({ path: path.join(artifacts, "traffic.png") });
     await section("Signature protection");
     assert.match(

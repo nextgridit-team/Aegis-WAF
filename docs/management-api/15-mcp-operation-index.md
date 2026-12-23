@@ -40,6 +40,8 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/application-sessions` | read |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
+| `GET /api/client-risk` | evidence |
+| `GET /api/client-risk/{id}` | evidence |
 | `GET /api/dashboard` | read |
 | `GET /api/dashboard/regions` | read |
 | `GET /api/dns/credentials` | read |
@@ -71,6 +73,8 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/signature-sets/{id}/updates` | read |
 | `GET /api/signature-sets` | read |
 | `GET /api/sites` | read |
+| `GET /api/sites/{id}/api-contract` | read |
+| `GET /api/sites/{id}/api-contract/endpoints` | read |
 | `GET /api/status` | read |
 | `GET /api/traffic-events` | evidence |
 | `GET /api/traffic-settings` | read |
@@ -84,6 +88,7 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/application-access/{id}/revoke` | enforce |
 | `POST /api/certificates` | certificates |
 | `POST /api/certificates/{id}/renew` | certificates |
+| `POST /api/client-risk/{id}/forgive` | enforce |
 | `POST /api/dns/credentials` | certificates |
 | `POST /api/geolocation/local/detect` | configuration |
 | `POST /api/geolocation/sync` | configuration |
@@ -107,6 +112,7 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/saved-searches` | configuration |
 | `POST /api/signature-sets` | enforce |
 | `POST /api/sites` | configuration |
+| `POST /api/sites/{id}/api-contract` | configuration |
 | `POST /api/upstreams/test` | configuration |
 | `PUT /api/address-groups/{id}` | configuration |
 | `PUT /api/address-objects/{id}` | configuration |

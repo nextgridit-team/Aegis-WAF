@@ -27,8 +27,11 @@ type agentOperation struct {
 
 func agentScopeFor(pattern string) string {
 	method, path, _ := strings.Cut(pattern, " ")
-	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" {
+	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" {
 		return "evidence"
+	}
+	if pattern == "POST /api/client-risk/{id}/forgive" {
+		return "enforce"
 	}
 	if path == "/api/agent-access" || path == "/api/agent-keys" || strings.HasPrefix(path, "/api/agent-keys/") {
 		return "agent_admin"
@@ -80,6 +83,8 @@ func agentOperations() []agentOperation {
 		"GET /api/access-logs",
 		"GET /api/access-logs/export",
 		"GET /api/access-logs/{id}",
+		"GET /api/client-risk",
+		"GET /api/client-risk/{id}",
 		"GET /api/endpoint-costs",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
@@ -115,6 +120,8 @@ func agentOperations() []agentOperation {
 		"GET /api/signature-sets/{id}/rules",
 		"GET /api/signature-sets/{id}/updates",
 		"GET /api/sites",
+		"GET /api/sites/{id}/api-contract",
+		"GET /api/sites/{id}/api-contract/endpoints",
 		"GET /api/status",
 		"GET /api/traffic-events",
 		"GET /api/traffic-settings",
@@ -125,6 +132,7 @@ func agentOperations() []agentOperation {
 		"POST /api/ai/provider/test",
 		"POST /api/certificates",
 		"POST /api/certificates/{id}/renew",
+		"POST /api/client-risk/{id}/forgive",
 		"POST /api/dns/credentials",
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",
@@ -141,6 +149,7 @@ func agentOperations() []agentOperation {
 		"POST /api/saved-searches",
 		"POST /api/signature-sets",
 		"POST /api/sites",
+		"POST /api/sites/{id}/api-contract",
 		"POST /api/upstreams/test",
 		"PUT /api/address-groups/{id}",
 		"PUT /api/address-objects/{id}",
@@ -232,7 +241,7 @@ func buildAgentOperation(ctx context.Context, input agentOperationRequest) (*htt
 // to keep future edits from accidentally enabling credential minting or
 // account creation.
 func agentOperationDenied(method, path string) bool {
-	return (method == "POST" && (path == "/api/agent-keys" || path == "/api/acme/accounts")) || path == "/api/setup" || path == "/api/login" || path == "/api/logout" || path == "/api/me"
+	return (method == "POST" && (path == "/api/agent-keys" || path == "/api/acme/accounts")) || path == "/api/setup" || path == "/api/login" || path == "/api/logout" || path == "/api/me" || strings.HasPrefix(path, "/api/login/sso") || path == "/api/administrators/sso"
 }
 
 // resolveAgentOperation resolves the route pattern and required scope,

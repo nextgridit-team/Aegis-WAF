@@ -232,18 +232,23 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 	// first; the decode pass keeps CRS's own threshold rule unchanged.
 	if runtime.AegisThreshold {
 		evaluated, block, outcome := proseDecision(transaction, runtime.Options.Threshold, waiverModes{
-			prose:      runtime.ProseConfirm,
-			decoded:    runtime.ProseDecoded,
-			structured: runtime.Options.structuredText(),
-			graphql:    runtime.GraphQLConfirm,
-			body:       inspected,
-			richText:   richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
-			markup:     runtime.Options.MarkupConfirmation == "on",
-			uploads:    runtime.Options.UploadNames == "on",
-			images:     runtime.Options.ImageConfirmation == "on",
-			templates:  runtime.Options.TemplateConfirmation == "on",
-			odata:      runtime.Options.odataLiteralLimit(),
-		})
+			prose:        runtime.ProseConfirm,
+			decoded:      runtime.ProseDecoded,
+			unixCommands: runtime.UnixCommands,
+			mailHeaders:  runtime.MailHeaders,
+			structured:   runtime.Options.structuredText(),
+			graphql:      runtime.GraphQLConfirm,
+			body:         inspected,
+			files:        runtime.Set.Files,
+			richText:     richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
+			markup:       runtime.Options.MarkupConfirmation == "on",
+			uploads:      runtime.Options.UploadNames == "on",
+			images:       runtime.Options.ImageConfirmation == "on",
+			templates:    runtime.Options.TemplateConfirmation == "on",
+			odata:        runtime.Options.odataLiteralLimit(),
+			domains:      runtime.Options.DomainConfirmation == "on",
+
+			windowsCommands: runtime.WindowsCommands})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived
 		result.PlaceholderWaived = outcome.quotedWaived
@@ -253,6 +258,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 		result.ImageWaived = outcome.imageWaived
 		result.TemplateWaived = outcome.templateWaived
 		result.ODataWaived = outcome.odataWaived
+		result.DomainWaived = outcome.domainWaived
 		result.belowThreshold = evaluated && !block
 		if block && runtime.Options.Mode == "block" {
 			return result, true, http.StatusForbidden
