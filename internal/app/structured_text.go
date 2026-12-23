@@ -239,6 +239,9 @@ func (w *waiverContext) waiveStructured(state plugintypes.TransactionState, id i
 	case id == statementRule && w.structured.all(state, data, "verbs", onlyTaskVerbs):
 		w.removed += weight
 		w.prose.add(id)
+	case id == stackedRule && w.structured.all(state, data, "clauses", onlySentenceVerbs):
+		w.removed += weight
+		w.prose.add(id)
 	case searchConfirmable(id) && w.structured.all(state, data, "search", isBooleanSearch):
 		w.removed += weight
 		w.search.add(id)
