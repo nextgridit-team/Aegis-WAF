@@ -228,11 +228,32 @@ func (f *requestFlow) evaluateMethodPolicy() {
 	}
 }
 
+// evaluateTrapPolicy records a deception trap hit: when the request's method
+// and path match one of the selected policy's trap routes, the flow marks
+// the request trap-answered and appends the trap_path signal the risk
+// scorer reads. The decoy itself is served after the enforcement stages by
+// answerTrap; clients with a WAF bypass never match traps, because the
+// bypass promises no interference.
+func (f *requestFlow) evaluateTrapPolicy() {
+	if f.network.BypassWAF {
+		return
+	}
+	policy := f.policy
+	if policy == nil || len(policy.traps) == 0 {
+		return
+	}
+	if decoy, hit := policy.matchTrap(f.r.Method, f.path); hit {
+		f.trapHit = true
+		f.trapDecoy = decoy
+		f.signals = append(f.signals, "trap_path")
+	}
+}
+
 // beginManagedInspection runs managed-signature request inspection and, when
 // response inspection is also on, arms the response state the proxy reads.
 // It returns the cleanup Public defers, or nil when nothing was inspected.
 func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
-	if f.botEndpoint || f.managed == nil || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked {
+	if f.botEndpoint || f.trapHit || f.managed == nil || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked {
 		return nil
 	}
 	managed := f.managed

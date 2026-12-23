@@ -48,6 +48,8 @@ type protectionPolicy struct {
 	budgetScope      int64
 	botFingerprint   string
 	endpoints        []compiledEndpointRate
+	traps            []compiledTrap
+	decoy            compiledDecoy
 	ProtectionSettings
 	trusted                []netip.Prefix
 	floodExempt, botExempt []netip.Prefix
