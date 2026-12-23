@@ -1,5 +1,10 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — The detection pack catches download commands and tag-split event handlers in values no parser decodes (#440)
+
+- **New pack rules 600110 (class `shell-commands`) and 600120 (class `modern-xss`), each in its own file.** 600110 scores a download tool (`wget`, `curl`, `fetch`, `aria2c`, `lwp-download`, `tftp`) right after a shell separator or substitution, fetching a URL. 600120 scores an `on…` event-handler attribute whose name is split by an inserted tag, followed by a call. CRS already scores the plain forms in query and form values; the pack rules also see them when the value reaches the engine percent-encoded in a placement no parser decodes, such as a multipart form part. Prose naming the tools, documentation with a separator after the command, and markup with a closing tag after "on" do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A multipart field that carries shell sessions or raw HTML snippets of this kind can now score. Exclude rule 600110 or 600120, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 ## Unreleased — The detection pack's call, apply and bind sink rules inspect XML and SOAP bodies (#390)
 
 - **Pack rules 600090–600092 (class `modern-xss`) now also read XML element text and attribute values.** A body under `text/xml`, `application/xml`, `application/soap+xml` or a `+xml` type is parsed by the XML body processor, so its text reached neither `ARGS` nor `REQUEST_BODY`, and a sink such as `alert.call(null,1)` inside a SOAP element was not scored. The rules now add the `XML:/*` (element text, CDATA included) and `XML://@*` (attribute values) targets; the patterns are unchanged.
