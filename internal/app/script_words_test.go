@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // scriptRemark is an ordinary sentence that 941390 reads as a call.
@@ -186,8 +187,8 @@ func FuzzScriptWords(f *testing.F) {
 		if check("alert (name);\n" + value) {
 			t.Fatalf("%q hides a call in front of it", value)
 		}
-		if check(value) && strings.ContainsAny(value, "\\\xff") {
-			t.Fatalf("%q has an escape", value)
+		if check(value) && (strings.Contains(value, `\`) || !utf8.ValidString(value)) {
+			t.Fatalf("%q has an escape or is not text", value)
 		}
 	})
 }
