@@ -33,6 +33,7 @@ type policySpec struct {
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	Deception             *deceptionSettings       `json:"deception,omitempty"`
+	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -64,7 +65,8 @@ type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
-	Deception             *deceptionSettings       `json:"deception,omitempty"`
+	Deception             *deceptionSettingsInput  `json:"deception,omitempty"`
+	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -102,10 +104,11 @@ type policyView struct {
 type compiledPolicyBinding struct {
 	ManagedOptions managedSignatureOptions
 	Managed        *managedSignatureRuntime
-	// Deception carries the policy's validated deception settings and, once
-	// wireDeceptions has run, the divert proxy built from the site's
-	// forwarding machinery. Nil when the policy configures no deception.
-	Deception *compiledDeception
+	// DeceptionActions carries the policy's validated deception action
+	// settings and, once wireDeceptionActions has run, the divert proxy
+	// built from the site's forwarding machinery. Nil when the policy
+	// configures no deception actions.
+	DeceptionActions *compiledDeceptionActions
 	// Contributors lists every policy stacked in this binding's scope, in
 	// composition order; ID, Revision and Name mirror the lead (first)
 	// contributor. Single-policy scopes carry one contributor.
@@ -160,6 +163,9 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 			return nil, e
 		}
 		compiled.endpoints, e = compileEndpointRates(s.EndpointRates)
+		if e == nil {
+			compiled.traps, compiled.decoy, e = compileDeception(s.Deception)
+		}
 	}
 	return compiled, e
 }
@@ -209,7 +215,7 @@ func validatePolicySpec(s policySpec) error {
 	if s.Mode != "off" && s.Mode != "observe" && s.Mode != "block" {
 		return invalid("policy mode must be off, observe or block")
 	}
-	if e := validateDeceptionPolicy(s.Deception, storedPolicyGroups(s)); e != nil {
+	if e := validateDeceptionActionPolicy(s.DeceptionActions, storedPolicyGroups(s)); e != nil {
 		return e
 	}
 	if _, e := policyProtection(nil, s, 0); e != nil {
@@ -313,10 +319,14 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
-	if in.Deception != nil {
-		deception := *in.Deception
-		s.Deception = &deception
+	deception, e := normalizeDeception(in.Deception)
+	if e != nil {
+		return policySpec{}, e
+	}
+	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	if in.DeceptionActions != nil {
+		actions := *in.DeceptionActions
+		s.DeceptionActions = &actions
 	}
 	if len(in.Groups) > 10 {
 		return s, invalid("at most 10 groups per policy")
@@ -489,6 +499,9 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		return e
 	}
 	if e := rejectUnknownEndpointRateKeys(body); e != nil {
+		return e
+	}
+	if e := rejectUnknownDeceptionKeys(body); e != nil {
 		return e
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -720,12 +733,12 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 		return nil, e
 	}
 	binding.ManagedOptions = effectiveManagedOptions(binding.ManagedOptions, spec.Mode)
-	if settings := normalizeDeception(spec.Deception); settings != nil {
+	if settings := normalizeDeceptionActions(spec.DeceptionActions); settings != nil {
 		target, e := divertTargetFor(settings.DivertUpstream)
 		if e != nil {
 			return nil, e
 		}
-		binding.Deception = &compiledDeception{Settings: *settings, DivertTarget: target}
+		binding.DeceptionActions = &compiledDeceptionActions{Settings: *settings, DivertTarget: target}
 	}
 	binding.Protection, e = policyProtection(base, spec, binding.ID)
 	if e != nil {

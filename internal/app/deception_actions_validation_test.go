@@ -19,7 +19,7 @@ import (
 // concurrent tarpits run, and releases restore the budget.
 func TestDeceptionTarpitCapsHoldUnderSaturation(t *testing.T) {
 	var runtime deceptionRuntime
-	cfg := deceptionSettings{TarpitMaxConcurrent: 4, TarpitMaxPerClient: 2}
+	cfg := deceptionActionSettings{TarpitMaxConcurrent: 4, TarpitMaxPerClient: 2}
 	client := netip.MustParseAddr("198.51.100.7")
 	other := netip.MustParseAddr("198.51.100.8")
 	var admitted atomic.Int32
@@ -87,32 +87,32 @@ func TestDeceptionPolicyValidation(t *testing.T) {
 	}
 	cases := []struct {
 		name     string
-		settings *deceptionSettings
+		settings *deceptionActionSettings
 		group    policyGroup
 		want     string
 	}{
 		{"divert without settings", nil, rule("divert"), "require a deception settings block"},
-		{"divert without upstream", &deceptionSettings{DivertSeconds: 60}, rule("divert"), "divert_upstream"},
-		{"divert without window", &deceptionSettings{DivertUpstream: "http://honeypot.internal:8080"}, rule("divert"), "divert_seconds"},
-		{"tarpit without duration", &deceptionSettings{}, rule("tarpit"), "tarpit_seconds"},
-		{"decoy without budget", &deceptionSettings{}, rule("decoy"), "decoy_bytes"},
-		{"divert with credentials", &deceptionSettings{DivertUpstream: "http://user:pass@honeypot:8080", DivertSeconds: 60}, rule("divert"), "credentials"},
-		{"tarpit duration out of range", &deceptionSettings{TarpitSeconds: 301}, rule("tarpit"), "tarpit_seconds"},
-		{"decoy budget out of range", &deceptionSettings{DecoyBytes: 65537}, rule("decoy"), "decoy_bytes"},
+		{"divert without upstream", &deceptionActionSettings{DivertSeconds: 60}, rule("divert"), "divert_upstream"},
+		{"divert without window", &deceptionActionSettings{DivertUpstream: "http://honeypot.internal:8080"}, rule("divert"), "divert_seconds"},
+		{"tarpit without duration", &deceptionActionSettings{}, rule("tarpit"), "tarpit_seconds"},
+		{"decoy without budget", &deceptionActionSettings{}, rule("decoy"), "decoy_bytes"},
+		{"divert with credentials", &deceptionActionSettings{DivertUpstream: "http://user:pass@honeypot:8080", DivertSeconds: 60}, rule("divert"), "credentials"},
+		{"tarpit duration out of range", &deceptionActionSettings{TarpitSeconds: 301}, rule("tarpit"), "tarpit_seconds"},
+		{"decoy budget out of range", &deceptionActionSettings{DecoyBytes: 65537}, rule("decoy"), "decoy_bytes"},
 	}
 	for _, c := range cases {
-		e := validateDeceptionPolicy(c.settings, []policyGroup{c.group})
+		e := validateDeceptionActionPolicy(c.settings, []policyGroup{c.group})
 		if e == nil || !strings.Contains(e.Error(), c.want) {
 			t.Errorf("%s: got %v, want error mentioning %q", c.name, e, c.want)
 		}
 	}
-	complete := &deceptionSettings{DivertUpstream: "http://honeypot.internal:8080", DivertSeconds: 300, TarpitSeconds: 30, DecoyBytes: 4096}
+	complete := &deceptionActionSettings{DivertUpstream: "http://honeypot.internal:8080", DivertSeconds: 300, TarpitSeconds: 30, DecoyBytes: 4096}
 	for _, action := range []string{"divert", "tarpit", "decoy"} {
-		if e := validateDeceptionPolicy(complete, []policyGroup{rule(action)}); e != nil {
+		if e := validateDeceptionActionPolicy(complete, []policyGroup{rule(action)}); e != nil {
 			t.Errorf("complete settings rejected %s rule: %v", action, e)
 		}
 	}
-	if e := validateDeceptionPolicy(complete, nil); e != nil {
+	if e := validateDeceptionActionPolicy(complete, nil); e != nil {
 		t.Errorf("settings without rules rejected: %v", e)
 	}
 	// A rule action outside the vocabulary is still rejected.
@@ -161,7 +161,7 @@ func TestDeceptionDegradesToBlockWhenUnconfigured(t *testing.T) {
 			t.Fatalf("empty binding ready for %s", action)
 		}
 	}
-	binding.Deception = &compiledDeception{Settings: deceptionSettings{DivertSeconds: 60}, DivertTarget: &url.URL{Scheme: "http", Host: "honeypot.internal:8080"}}
+	binding.DeceptionActions = &compiledDeceptionActions{Settings: deceptionActionSettings{DivertSeconds: 60}, DivertTarget: &url.URL{Scheme: "http", Host: "honeypot.internal:8080"}}
 	if !binding.deceptionReadyFor("divert") {
 		t.Fatal("configured binding not ready for divert")
 	}
@@ -175,7 +175,7 @@ func TestDeceptionDegradesToBlockWhenUnconfigured(t *testing.T) {
 func TestDeceptionSnapshotCacheRoundTrip(t *testing.T) {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
-	settings := deceptionSettings{DivertUpstream: "http://honeypot.internal:8080", DivertSeconds: 300, TarpitSeconds: 30, TarpitMaxConcurrent: 8, TarpitMaxPerClient: 2, DecoyBytes: 2048}
+	settings := deceptionActionSettings{DivertUpstream: "http://honeypot.internal:8080", DivertSeconds: 300, TarpitSeconds: 30, TarpitMaxConcurrent: 8, TarpitMaxPerClient: 2, DecoyBytes: 2048}
 	target, e := divertTargetFor(settings.DivertUpstream)
 	if e != nil {
 		t.Fatal(e)
@@ -184,7 +184,7 @@ func TestDeceptionSnapshotCacheRoundTrip(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	binding := compiledPolicyBinding{ID: 9, Revision: 1, Name: "Cached deception", Priority: 10000, Protection: policy, Deception: &compiledDeception{Settings: settings, DivertTarget: target}}
+	binding := compiledPolicyBinding{ID: 9, Revision: 1, Name: "Cached deception", Priority: 10000, Protection: policy, DeceptionActions: &compiledDeceptionActions{Settings: settings, DivertTarget: target}}
 	s := &snapshot{version: 5, routes: map[string]*route{"cached.test": {site: Site{ID: 3, Name: "Cached", Hostnames: []string{"cached.test"}, Upstream: "http://real.internal:80"}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{3: {binding}}}
 	sealed, e := a.archiveSnapshot(s, time.Now())
 	if e != nil {
@@ -195,13 +195,13 @@ func TestDeceptionSnapshotCacheRoundTrip(t *testing.T) {
 		t.Fatal(e)
 	}
 	selected := selectPolicy(restored.policyBindings[3], netip.MustParseAddr("203.0.113.4"), true)
-	if selected == nil || selected.Deception == nil {
+	if selected == nil || selected.DeceptionActions == nil {
 		t.Fatal("restored cache lost the deception settings")
 	}
-	if selected.Deception.Settings != settings {
-		t.Fatalf("restored settings = %+v", selected.Deception.Settings)
+	if selected.DeceptionActions.Settings != settings {
+		t.Fatalf("restored settings = %+v", selected.DeceptionActions.Settings)
 	}
-	if selected.Deception.Proxy == nil {
+	if selected.DeceptionActions.Proxy == nil {
 		t.Fatal("restored cache did not rebuild the divert proxy")
 	}
 }
@@ -209,7 +209,7 @@ func TestDeceptionSnapshotCacheRoundTrip(t *testing.T) {
 // Settings survive a JSON round trip through the stored policy spec.
 func TestDeceptionSettingsJSONRoundTrip(t *testing.T) {
 	raw := `{"divert_upstream":"http://honeypot.internal:8080","divert_seconds":300,"tarpit_seconds":30,"tarpit_max_concurrent":8,"tarpit_max_per_client":2,"decoy_bytes":2048}`
-	var settings deceptionSettings
+	var settings deceptionActionSettings
 	if e := json.Unmarshal([]byte(raw), &settings); e != nil {
 		t.Fatal(e)
 	}
@@ -217,7 +217,7 @@ func TestDeceptionSettingsJSONRoundTrip(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	var back deceptionSettings
+	var back deceptionActionSettings
 	if e := json.Unmarshal(out, &back); e != nil {
 		t.Fatal(e)
 	}
@@ -257,7 +257,7 @@ func TestDeceptionPolicySaveRequiresPairedSettings(t *testing.T) {
 	if !strings.Contains(string(body), "deception") {
 		t.Fatalf("the rejection must name the unpaired action, got %s", body)
 	}
-	unpaired.Spec.Deception = &deceptionSettings{DivertUpstream: "http://127.0.0.1:9", DivertSeconds: 60}
+	unpaired.Spec.DeceptionActions = &deceptionActionSettings{DivertUpstream: "http://127.0.0.1:9", DivertSeconds: 60}
 	mustID(t, api.call("POST", "/api/policies", unpaired, 200))
 }
 
@@ -276,7 +276,7 @@ func TestDeceptionDivertExecutesThroughPolicyStack(t *testing.T) {
 	rule := deceptionRule(t, api, "divert", "/deception/probe")
 	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
 	divert := compositionPolicy("Diverting member", "block", []int64{rule}, site, []string{"10.0.0.0/8"}, 10)
-	divert.Spec.Deception = &deceptionSettings{DivertUpstream: honeypot.URL, DivertSeconds: 60}
+	divert.Spec.DeceptionActions = &deceptionActionSettings{DivertUpstream: honeypot.URL, DivertSeconds: 60}
 	mustID(t, api.call("POST", "/api/policies", divert, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
@@ -310,9 +310,9 @@ func TestDeceptionComposesFirstMembersWholeBlock(t *testing.T) {
 	rule := deceptionRule(t, api, "divert", "/deception/probe")
 	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
 	lead := compositionPolicy("Decoy-only lead", "block", nil, site, []string{"10.0.0.0/8"}, 10)
-	lead.Spec.Deception = &deceptionSettings{DecoyBytes: 128}
+	lead.Spec.DeceptionActions = &deceptionActionSettings{DecoyBytes: 128}
 	second := compositionPolicy("Diverting second", "block", []int64{rule}, site, []string{"10.0.0.0/8"}, 20)
-	second.Spec.Deception = &deceptionSettings{DivertUpstream: honeypot.URL, DivertSeconds: 60}
+	second.Spec.DeceptionActions = &deceptionActionSettings{DivertUpstream: honeypot.URL, DivertSeconds: 60}
 	mustID(t, api.call("POST", "/api/policies", lead, 200))
 	mustID(t, api.call("POST", "/api/policies", second, 200))
 	if e := a.refresh(context.Background()); e != nil {

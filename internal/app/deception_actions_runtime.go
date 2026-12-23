@@ -9,21 +9,21 @@ import (
 	"time"
 )
 
-// compiledDeception is the validated deception configuration a policy binding
+// compiledDeceptionActions is the validated deception configuration a policy binding
 // carries into the request path: its settings plus the divert proxy wired
 // from the snapshot's routes.
-type compiledDeception struct {
-	Settings     deceptionSettings
+type compiledDeceptionActions struct {
+	Settings     deceptionActionSettings
 	DivertTarget *url.URL
 	Proxy        *httputil.ReverseProxy
 }
 
-// normalizeDeception compiles the settings for a binding: it applies the
+// normalizeDeceptionActions compiles the settings for a binding: it applies the
 // concurrency-cap defaults and keeps a nil block nil. The per-action
 // requirements were validated at policy save; a rule whose action lost its
 // settings (a rule edited after the policy was saved) degrades at compile in
 // compileScopeBinding, never here.
-func normalizeDeception(s *deceptionSettings) *deceptionSettings {
+func normalizeDeceptionActions(s *deceptionActionSettings) *deceptionActionSettings {
 	if s == nil {
 		return nil
 	}
@@ -40,13 +40,13 @@ func normalizeDeception(s *deceptionSettings) *deceptionSettings {
 	return &out
 }
 
-// wireDeceptions builds each deception-enabled binding's divert proxy from
+// wireDeceptionActions builds each deception-enabled binding's divert proxy from
 // the snapshot's routes, so a divert reuses the site's forwarding machinery:
 // header settings, bot cookie and application credential stripping, upstream
 // TLS configuration and the failure classification of the shared transport.
 // Bindings without a divert upstream keep a nil proxy and divert rules
 // degrade to a plain block at request time.
-func wireDeceptions(s *snapshot) {
+func wireDeceptionActions(s *snapshot) {
 	sites := map[int64]*route{}
 	for _, rt := range s.routes {
 		if _, seen := sites[rt.site.ID]; !seen {
@@ -57,18 +57,18 @@ func wireDeceptions(s *snapshot) {
 		rt := sites[site]
 		for n := range s.policyBindings[site] {
 			binding := &s.policyBindings[site][n]
-			if binding.Deception == nil || binding.Deception.DivertTarget == nil {
+			if binding.DeceptionActions == nil || binding.DeceptionActions.DivertTarget == nil {
 				continue
 			}
 			if rt == nil {
-				binding.Deception.DivertTarget = nil
+				binding.DeceptionActions.DivertTarget = nil
 				continue
 			}
 			headers := HeaderSettings{}
 			if rt.site.Headers != nil {
 				headers = *rt.site.Headers
 			}
-			binding.Deception.Proxy = newSiteProxy(binding.Deception.DivertTarget, rt.site, headers, nil)
+			binding.DeceptionActions.Proxy = newSiteProxy(binding.DeceptionActions.DivertTarget, rt.site, headers, nil)
 		}
 	}
 }
@@ -92,9 +92,9 @@ const (
 	decoyPathLimit = 512
 )
 
-// cachedDeceptionSettings copies a binding's deception settings for the
+// cachedDeceptionActionSettings copies a binding's deception settings for the
 // snapshot cache; the proxy is rebuilt, never serialized.
-func cachedDeceptionSettings(d *compiledDeception) *deceptionSettings {
+func cachedDeceptionActionSettings(d *compiledDeceptionActions) *deceptionActionSettings {
 	if d == nil {
 		return nil
 	}
@@ -237,16 +237,16 @@ func divertTargetFor(upstream string) (*url.URL, error) {
 // execute a deception action: a divert needs its upstream and window, a
 // tarpit its duration, a decoy its byte budget.
 func (b *compiledPolicyBinding) deceptionReadyFor(action string) bool {
-	if b.Deception == nil {
+	if b.DeceptionActions == nil {
 		return false
 	}
 	switch action {
 	case deceptionDivert:
-		return b.Deception.DivertTarget != nil && b.Deception.Settings.DivertSeconds >= 1
+		return b.DeceptionActions.DivertTarget != nil && b.DeceptionActions.Settings.DivertSeconds >= 1
 	case deceptionTarpit:
-		return b.Deception.Settings.TarpitSeconds >= 1
+		return b.DeceptionActions.Settings.TarpitSeconds >= 1
 	case deceptionDecoy:
-		return b.Deception.Settings.DecoyBytes >= 1
+		return b.DeceptionActions.Settings.DecoyBytes >= 1
 	}
 	return false
 }

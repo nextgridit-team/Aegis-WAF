@@ -110,6 +110,8 @@ type accessEvent struct {
 	exemptions                                           []string
 }
 type App struct {
+	crawlers                      *crawlerVerifier
+	crawlersOnce                  sync.Once
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
@@ -421,7 +423,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
 		return nil, e
 	}
-	wireDeceptions(next)
+	wireDeceptionActions(next)
 	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {
 		return nil, e
 	}

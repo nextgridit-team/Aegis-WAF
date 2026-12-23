@@ -37,7 +37,8 @@ import (
 // markup), 941160 (HTML tags), 932235 and 932370 (code-block commands).
 // The script-tag, event-handler and URL-scheme XSS classes and every other
 // family always count on those fields too. Markup confirmation (issue #231,
-// markup_confirmation.go) removes HTML-tag weight on inert markup.
+// markup_confirmation.go) removes HTML-tag weight on inert markup. 930120 does
+// not count on text that mentions a file (issue #371, file_mentions.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -155,7 +156,9 @@ type waiverModes struct {
 	structured bool
 	graphql    bool
 	// body is the request body as inspected, for the operator check (#276).
-	body     []byte
+	body []byte
+	// files is the rule set in use, for the list of 930120 (#371).
+	files    signatureFS
 	richText map[string]bool
 	markup   bool
 	uploads  bool
@@ -202,7 +205,7 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// the rule it was checked for: 921130, 932120, 600020 or 0 for the SQL and XSS rules.
+// the rule it was checked for, or 0 for the SQL and XSS rules.
 type proseVerdict struct {
 	rule      int
 	name, key string
@@ -247,6 +250,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	switch {
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case id == fileNameRule:
+		check = func() bool { return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) }
 	case id == powershellRule:
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:
@@ -258,7 +263,7 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		return check()
 	}
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
-	if id == splittingRule || id == powershellRule || id == mailHeaderRule {
+	if !proseConfirmable(id) {
 		argument.rule = id
 	}
 	verdict, known := w.proseVerdicts[argument]

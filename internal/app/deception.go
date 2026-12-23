@@ -1,164 +1,354 @@
 package app
 
 import (
-	"net/url"
-	"strconv"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
 )
 
-// Deception response actions (issue #246, deception epic #243). A rule whose
-// action is divert, tarpit or decoy answers the matched request itself so the
-// client never reaches the real upstream; the actions are policy options off
-// by default, configured through the policy's deception settings block and
-// evaluated per request like every other native rule action.
+// Deception trap paths (docs/policies.md, Deception): a policy may declare a
+// bounded list of decoy routes — paths no legitimate client requests — that
+// the gateway answers itself so the upstream never sees the probe, while the
+// trap_path signal feeds client risk scoring. The option is off unless the
+// spec carries a deception object with traps, never appears in compiled
+// signature engines, and every bound here keeps a policy small and
+// explainable.
+
+// maxTrapRules caps the per-policy trap list; composed scopes share the same
+// bound after union.
+const maxTrapRules = 32
+
+// maxDecoyContent bounds a static decoy page served in content mode.
+const maxDecoyContent = 4096
+
+// maxTrapPattern bounds one path pattern.
+const maxTrapPattern = 1024
+
+// Decoy response modes. not_found is the default: a standard 404 page.
 const (
-	deceptionDivert = "divert"
-	deceptionTarpit = "tarpit"
-	deceptionDecoy  = "decoy"
+	decoyModeNotFound = "not_found"
+	decoyModeOK       = "ok"
+	decoyModeContent  = "content"
 )
 
-// deceptionSettings is the per-policy deception configuration: where a divert
-// sends clients and for how long, how long a tarpit holds a request and under
-// which concurrency caps, and the size bound of a generated decoy body. A nil
-// block (or an all-zero block with no deception rules) leaves every control
-// off; each knob below is validated when the corresponding action is used.
+// trapKeys and deceptionKeys are the JSON keys the two nesting levels accept;
+// rejectUnknownDeceptionKeys reports anything else by name.
+var (
+	trapKeys      = map[string]bool{"method": true, "path_pattern": true, "match": true}
+	deceptionKeys = map[string]bool{"traps": true, "decoy_response": true, "decoy_content": true}
+)
+
+// trapRule is one stored deception trap: the method it applies to (empty means
+// every method) and the path pattern it matches.
+type trapRule struct {
+	Method      string `json:"method,omitempty"`
+	PathPattern string `json:"path_pattern"`
+	Match       string `json:"match,omitempty"`
+}
+
+// trapRuleInput is the request twin of trapRule.
+type trapRuleInput struct {
+	Method      string `json:"method,omitempty"`
+	PathPattern string `json:"path_pattern"`
+	Match       string `json:"match,omitempty"`
+}
+
+// deceptionSettings is the stored deception option: the trap list plus the
+// decoy every matched trap is answered with.
 type deceptionSettings struct {
-	DivertUpstream      string `json:"divert_upstream,omitempty"`
-	DivertSeconds       int    `json:"divert_seconds,omitempty"`
-	TarpitSeconds       int    `json:"tarpit_seconds,omitempty"`
-	TarpitMaxConcurrent int    `json:"tarpit_max_concurrent,omitempty"`
-	TarpitMaxPerClient  int    `json:"tarpit_max_per_client,omitempty"`
-	DecoyBytes          int    `json:"decoy_bytes,omitempty"`
+	Traps         []trapRule `json:"traps,omitempty"`
+	DecoyResponse string     `json:"decoy_response,omitempty"`
+	DecoyContent  string     `json:"decoy_content,omitempty"`
 }
 
-// deceptionAction reports whether a rule action is one of the deception
-// response actions.
-func deceptionAction(action string) bool {
-	switch action {
-	case deceptionDivert, deceptionTarpit, deceptionDecoy:
-		return true
+// deceptionSettingsInput is the request twin of deceptionSettings.
+type deceptionSettingsInput struct {
+	Traps         []trapRuleInput `json:"traps,omitempty"`
+	DecoyResponse string          `json:"decoy_response,omitempty"`
+	DecoyContent  string          `json:"decoy_content,omitempty"`
+}
+
+// compiledTrap is the compiled form of one trap: the pattern in its
+// normalized spelling (see matchPath) and the match mode.
+type compiledTrap struct {
+	Method  string
+	Pattern string
+	Exact   bool
+}
+
+// compiledDecoy is the response a matched trap serves: not_found (a standard
+// 404 with the Go default body), ok (an empty 200) or content (a static
+// page served as text/html).
+type compiledDecoy struct {
+	Status int
+	Body   string
+	HTML   bool
+}
+
+// rejectUnknownDeceptionKeys reports unknown keys in a policy request body's
+// deception object and its trap entries. The decode itself uses
+// DisallowUnknownFields, but naming the offending key before decode keeps
+// the error actionable for the policy editor. Malformed JSON is left to the
+// strict decode step, which reports it.
+func rejectUnknownDeceptionKeys(body []byte) error {
+	var probe struct {
+		Spec struct {
+			Deception json.RawMessage `json:"deception"`
+		} `json:"spec"`
 	}
-	return false
-}
-
-// deceptionActionsIn reports which deception actions a policy's rule specs
-// use, so save-time validation can require the settings each action needs.
-func deceptionActionsIn(groups []policyGroup) map[string]bool {
-	used := map[string]bool{}
-	for _, group := range groups {
-		for _, rule := range group.Rules {
-			if rule.Feed == nil && deceptionAction(rule.Spec.Action) {
-				used[rule.Spec.Action] = true
+	if e := json.Unmarshal(body, &probe); e == nil && len(probe.Spec.Deception) > 0 {
+		var settings map[string]json.RawMessage
+		if e := json.Unmarshal(probe.Spec.Deception, &settings); e == nil {
+			for _, key := range sortedKeys(settings) {
+				if !deceptionKeys[key] {
+					return invalid(fmt.Sprintf("deception has unknown key %q; allowed keys are traps, decoy_response and decoy_content", key))
+				}
+			}
+			var traps []map[string]json.RawMessage
+			if e := json.Unmarshal(settings["traps"], &traps); e == nil {
+				for n, trap := range traps {
+					for _, key := range sortedKeys(trap) {
+						if !trapKeys[key] {
+							return invalid(fmt.Sprintf("deception trap %d has unknown key %q; allowed keys are method, path_pattern and match", n+1, key))
+						}
+					}
+				}
 			}
 		}
 	}
-	return used
+	return nil
 }
 
-// validateDeceptionSettings bounds every configured deception knob. The
-// per-action requirements (a divert needs an upstream, a tarpit a duration, a
-// decoy a byte budget) are enforced by validateDeceptionPolicy against the
-// policy's rules; this function only rejects out-of-range values so a broken
-// block cannot reach the request path.
-func validateDeceptionSettings(s *deceptionSettings) error {
-	if s == nil {
-		return nil
+// sortedKeys lists a raw-message object's keys in order, so unknown-key
+// errors name one deterministic offender.
+func sortedKeys(entries map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(entries))
+	for key := range entries {
+		keys = append(keys, key)
 	}
-	if e := validateDivertUpstream(s.DivertUpstream); e != nil {
-		return e
+	sort.Strings(keys)
+	return keys
+}
+
+// normalizeDeception validates the request form and materializes defaults:
+// match prefix, decoy_response not_found. An absent or fully-empty deception
+// object stays off; any other object must carry at least one trap.
+func normalizeDeception(in *deceptionSettingsInput) (*deceptionSettings, error) {
+	if in == nil {
+		return nil, nil
 	}
-	ranges := []struct {
-		name string
-		min  int
-		max  int
-	}{
-		{"divert_seconds", 0, 86400},
-		{"tarpit_seconds", 0, 300},
-		{"tarpit_max_concurrent", 0, 1024},
-		{"tarpit_max_per_client", 0, 64},
-		{"decoy_bytes", 0, 65536},
+	if len(in.Traps) == 0 && in.DecoyResponse == "" && in.DecoyContent == "" {
+		return nil, nil
 	}
-	values := map[string]int{
-		"divert_seconds":        s.DivertSeconds,
-		"tarpit_seconds":        s.TarpitSeconds,
-		"tarpit_max_concurrent": s.TarpitMaxConcurrent,
-		"tarpit_max_per_client": s.TarpitMaxPerClient,
-		"decoy_bytes":           s.DecoyBytes,
+	if len(in.Traps) == 0 {
+		return nil, invalid("deception requires at least one trap")
 	}
-	for _, r := range ranges {
-		if v := values[r.name]; v < r.min || v > r.max {
-			return invalid("deception " + r.name + " must be between 1 and " + strconv.Itoa(r.max))
+	if len(in.Traps) > maxTrapRules {
+		return nil, invalid(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules))
+	}
+	response := in.DecoyResponse
+	if response == "" {
+		response = decoyModeNotFound
+	}
+	if _, e := compileDecoyResponse(response, in.DecoyContent); e != nil {
+		return nil, e
+	}
+	traps, e := normalizeTrapList(in.Traps)
+	if e != nil {
+		return nil, e
+	}
+	return &deceptionSettings{DecoyResponse: response, DecoyContent: in.DecoyContent, Traps: traps}, nil
+}
+
+// normalizeTrapList validates every trap rule and returns the stored list.
+func normalizeTrapList(in []trapRuleInput) ([]trapRule, error) {
+	traps := make([]trapRule, 0, len(in))
+	for _, trap := range in {
+		method, pattern, match, e := normalizeTrapRule(trap.Method, trap.PathPattern, trap.Match)
+		if e != nil {
+			return nil, e
 		}
+		traps = append(traps, trapRule{Method: method, PathPattern: pattern, Match: match})
 	}
-	return nil
+	return traps, nil
 }
 
-// validateDivertUpstream rejects a divert target that is not an absolute
-// http or https URL, carries credentials, or is too long to store.
-func validateDivertUpstream(upstream string) error {
-	if upstream == "" {
-		return nil
+// normalizeTrapRule validates one trap triple and returns it with defaults
+// materialized: the method in its canonical spelling, the pattern in its
+// normalized spelling, the match mode explicit.
+func normalizeTrapRule(method, pattern, match string) (string, string, string, error) {
+	method = strings.TrimSpace(method)
+	if method != "" && !methodName.MatchString(method) {
+		return "", "", "", invalid(fmt.Sprintf("deception trap method %q is not an HTTP method", method))
 	}
-	target, e := url.Parse(upstream)
-	if e != nil || target.Hostname() == "" || (target.Scheme != "http" && target.Scheme != "https") {
-		return invalid("deception divert_upstream must be an absolute http or https URL")
+	if match == "" {
+		match = "prefix"
 	}
-	if target.User != nil || len(upstream) > 2048 {
-		return invalid("deception divert_upstream must not carry credentials and must fit 2048 bytes")
+	if match != "prefix" && match != "exact" {
+		return "", "", "", invalid("deception trap match must be prefix or exact")
 	}
-	return nil
+	normalized, e := normalizeTrapPattern(pattern)
+	return method, normalized, match, e
 }
 
-// deceptionRequirements names the knob each deception action needs before it
-// may execute; the action is the map key.
-var deceptionRequirements = map[string]func(s *deceptionSettings) bool{
-	deceptionDivert: func(s *deceptionSettings) bool {
-		return s.DivertUpstream != "" && s.DivertSeconds >= 1
-	},
-	deceptionTarpit: func(s *deceptionSettings) bool {
-		return s.TarpitSeconds >= 1
-	},
-	deceptionDecoy: func(s *deceptionSettings) bool {
-		return s.DecoyBytes >= 1
-	},
+// normalizeTrapPattern validates one trap pattern and returns it in its
+// normalized spelling (see matchPath).
+func normalizeTrapPattern(pattern string) (string, error) {
+	if pattern == "" || len(pattern) > maxTrapPattern || !strings.HasPrefix(pattern, "/") || strings.ContainsRune(pattern, 0) {
+		return "", invalid("deception trap path_pattern must start with / and be at most 1024 bytes")
+	}
+	normalized := matchPath(pattern)
+	if normalized == "/" {
+		return "", invalid("deception trap path_pattern must not match every path")
+	}
+	return normalized, nil
 }
 
-// validateDeceptionPolicy cross-checks a policy's deception settings against
-// the deception actions its rules use: every action must find its required
-// knob, so a rule can never reach the request path unable to execute.
-func validateDeceptionPolicy(s *deceptionSettings, groups []policyGroup) error {
-	if e := validateDeceptionSettings(s); e != nil {
-		return e
+// compileDecoyResponse validates and compiles the decoy mode. Decoy content
+// only travels with the content mode.
+func compileDecoyResponse(response, content string) (compiledDecoy, error) {
+	if content != "" && response != decoyModeContent {
+		return compiledDecoy{}, invalid("deception decoy_content is only used when decoy_response is content")
 	}
-	used := deceptionActionsIn(groups)
-	if len(used) == 0 {
-		return nil
+	switch response {
+	case "", decoyModeNotFound:
+		return compiledDecoy{Status: http.StatusNotFound}, nil
+	case decoyModeOK:
+		return compiledDecoy{Status: http.StatusOK}, nil
+	case decoyModeContent:
+		if content == "" || len(content) > maxDecoyContent {
+			return compiledDecoy{}, invalid(fmt.Sprintf("deception decoy_content must be 1-%d bytes when decoy_response is content", maxDecoyContent))
+		}
+		if strings.ContainsRune(content, 0) {
+			return compiledDecoy{}, invalid("deception decoy_content must not contain NUL")
+		}
+		return compiledDecoy{Status: http.StatusOK, Body: content, HTML: true}, nil
 	}
+	return compiledDecoy{}, invalid("deception decoy_response must be not_found, ok or content")
+}
+
+// compileDeception validates the stored deception settings and compiles the
+// matched runtime: the trap list and the decoy. The stored form arrives from
+// the database (already normalized) or the sealed disk snapshot cache
+// (untrusted), so every bound is re-checked here.
+func compileDeception(s *deceptionSettings) ([]compiledTrap, compiledDecoy, error) {
 	if s == nil {
-		return invalid("deception rules require a deception settings block")
+		return nil, compiledDecoy{Status: http.StatusNotFound}, nil
 	}
-	for action, ready := range deceptionRequirements {
-		if !used[action] || ready(s) {
+	decoy, e := compileDecoyResponse(s.DecoyResponse, s.DecoyContent)
+	if e != nil {
+		return nil, compiledDecoy{}, e
+	}
+	if len(s.Traps) > maxTrapRules {
+		return nil, compiledDecoy{}, invalid(fmt.Sprintf("at most %d deception traps per policy", maxTrapRules))
+	}
+	if len(s.Traps) == 0 {
+		return nil, compiledDecoy{}, invalid("deception requires at least one trap")
+	}
+	traps := make([]compiledTrap, 0, len(s.Traps))
+	for _, trap := range s.Traps {
+		method, pattern, match, e := normalizeTrapRule(trap.Method, trap.PathPattern, trap.Match)
+		if e != nil {
+			return nil, compiledDecoy{}, e
+		}
+		traps = append(traps, compiledTrap{Method: method, Pattern: pattern, Exact: match == "exact"})
+	}
+	return traps, decoy, nil
+}
+
+// matchTrap reports the first trap whose method and pattern match the
+// request, with the pattern and the request path both in their normalized
+// spelling (see matchPath). Matching follows the scoped-exclusion and
+// endpoint-rate semantics: a prefix pattern also covers longer paths, an
+// exact pattern matches the whole path only.
+func (p *protectionPolicy) matchTrap(method, path string) (compiledDecoy, bool) {
+	if p == nil {
+		return compiledDecoy{}, false
+	}
+	path = matchPath(path)
+	for _, trap := range p.traps {
+		if trap.Method != "" && trap.Method != method {
 			continue
 		}
-		return invalid(action + " rules require a configured deception " + deceptionKnob(action) + " knob")
+		if trap.Exact {
+			if path == trap.Pattern {
+				return p.decoy, true
+			}
+			continue
+		}
+		if strings.HasPrefix(path, trap.Pattern) {
+			return p.decoy, true
+		}
 	}
-	return nil
+	return compiledDecoy{}, false
 }
 
-// deceptionKnob names the settings a deception action reads, for validation
-// error messages.
-func deceptionKnob(action string) string {
-	switch action {
-	case deceptionDivert:
-		return "divert (divert_upstream and divert_seconds)"
-	case deceptionTarpit:
-		return "tarpit (tarpit_seconds)"
-	default:
-		return "decoy (decoy_bytes)"
+// validateCachedTraps re-checks the compiled traps restored from the sealed
+// disk snapshot cache: a corrupted cache must fail the restore (falling back
+// to a database rebuild) instead of answering production traffic with a
+// forged decoy response.
+func validateCachedTraps(traps []compiledTrap) ([]compiledTrap, error) {
+	if len(traps) > maxTrapRules {
+		return nil, invalid("at most 32 deception traps")
 	}
+	for _, trap := range traps {
+		if trap.Pattern == "" || len(trap.Pattern) > maxTrapPattern || !strings.HasPrefix(trap.Pattern, "/") || trap.Pattern == "/" {
+			return nil, invalid("cached deception trap is invalid")
+		}
+		if trap.Method != "" && !methodName.MatchString(trap.Method) {
+			return nil, invalid("cached deception trap method is invalid")
+		}
+	}
+	return traps, nil
 }
 
-// compiledDeception is the validated deception configuration a policy binding
-// carries: the normalized settings plus the divert proxy built from the
-// site's forwarding machinery. The proxy is wired per binding after the
-// snapshot's routes exist (both on load and on snapshot-cache restore).
+// validateCachedDecoy re-checks the compiled decoy restored from the cache:
+// the status must be one of the two decoy statuses and a body only travels
+// with the HTML content mode. The zero value — an older cache file written
+// before the deception option, or a binding without one — restores as the
+// default 404 decoy.
+func validateCachedDecoy(decoy compiledDecoy) (compiledDecoy, error) {
+	if decoy == (compiledDecoy{}) {
+		return compiledDecoy{Status: http.StatusNotFound}, nil
+	}
+	if decoy.Status != http.StatusNotFound && decoy.Status != http.StatusOK {
+		return compiledDecoy{}, invalid("cached deception decoy is invalid")
+	}
+	if len(decoy.Body) > maxDecoyContent || strings.ContainsRune(decoy.Body, 0) {
+		return compiledDecoy{}, invalid("cached deception decoy content is invalid")
+	}
+	if decoy.HTML != (decoy.Status == http.StatusOK && decoy.Body != "") || (!decoy.HTML && decoy.Body != "") {
+		return compiledDecoy{}, invalid("cached deception decoy content is invalid")
+	}
+	return decoy, nil
+}
+
+// composeDeception merges the trap lists of every stacked scope member that
+// enables traps, keeping the lead member's decoy. Stacked trap lists share
+// the per-policy cap: the union is one configured surface, not a way past
+// it.
+func composeDeception(members []scopeMember) (*deceptionSettings, error) {
+	composed := deceptionSettings{}
+	any := false
+	for _, member := range members {
+		settings := member.Spec.Deception
+		if settings == nil {
+			continue
+		}
+		if !any {
+			composed = *settings
+			any = true
+			continue
+		}
+		composed.Traps = append(composed.Traps, settings.Traps...)
+	}
+	if !any {
+		return nil, nil
+	}
+	if len(composed.Traps) > maxTrapRules {
+		return nil, invalid(fmt.Sprintf("stacked deception traps exceed the %d-trap cap; remove traps from a contributing policy", maxTrapRules))
+	}
+	return &composed, nil
+}

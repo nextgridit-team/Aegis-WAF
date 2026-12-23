@@ -10,11 +10,11 @@ import (
 
 // selectedDeception returns the acting policy binding's deception block, or
 // nil when the binding has none.
-func (f *requestFlow) selectedDeception() *compiledDeception {
+func (f *requestFlow) selectedDeception() *compiledDeceptionActions {
 	if f.selected == nil {
 		return nil
 	}
-	return f.selected.Deception
+	return f.selected.DeceptionActions
 }
 
 // deceptionResponse executes a deception action for the request: a sticky or
@@ -49,7 +49,7 @@ func (f *requestFlow) deceptionResponse() bool {
 
 // serveDeceptionAction executes the deception action the matched rules call
 // for. It reports whether the request was answered.
-func (f *requestFlow) serveDeceptionAction(d *compiledDeception, key divertKey, now time.Time) bool {
+func (f *requestFlow) serveDeceptionAction(d *compiledDeceptionActions, key divertKey, now time.Time) bool {
 	switch f.deception {
 	case deceptionDivert:
 		return f.serveDivert(d, key, now)
@@ -66,7 +66,7 @@ func (f *requestFlow) serveDeceptionAction(d *compiledDeception, key divertKey, 
 // serveDivert marks the client as diverted and proxies the request to the
 // divert upstream. It reports whether the request was answered; a divert
 // that lost its settings degrades to the plain block path instead.
-func (f *requestFlow) serveDivert(d *compiledDeception, key divertKey, now time.Time) bool {
+func (f *requestFlow) serveDivert(d *compiledDeceptionActions, key divertKey, now time.Time) bool {
 	if d.DivertTarget == nil || d.Settings.DivertSeconds < 1 {
 		return false // degrade to the plain block path
 	}
@@ -80,7 +80,7 @@ func (f *requestFlow) serveDivert(d *compiledDeception, key divertKey, now time.
 // connection open writing a small fixed chunk per drip interval until the
 // configured duration elapses or the client goes away. Concurrency is capped
 // by tarpitBegin; past the cap the request degrades to a plain block.
-func (f *requestFlow) serveTarpit(d *compiledDeception) {
+func (f *requestFlow) serveTarpit(d *compiledDeceptionActions) {
 	release := f.app.deception.tarpitBegin(f.clientIP, d.Settings.TarpitMaxConcurrent, d.Settings.TarpitMaxPerClient)
 	if release == nil {
 		f.signals = append(f.signals, "deception_tarpit_capped")
@@ -116,7 +116,7 @@ func (f *requestFlow) serveTarpit(d *compiledDeception) {
 // probed path: the scanner maps fake ground instead of learning what is real
 // from a 403. The body is a bounded deterministic template; the probed path
 // is escaped and truncated before it is echoed.
-func (f *requestFlow) serveDecoy(d *compiledDeception) {
+func (f *requestFlow) serveDecoy(d *compiledDeceptionActions) {
 	f.signals = append(f.signals, "deception_decoy")
 	f.rec.responseSource = "decoy"
 	body := decoyBody(f.r.URL.Path, d.Settings.DecoyBytes)

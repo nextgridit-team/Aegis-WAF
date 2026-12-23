@@ -88,6 +88,7 @@ var nonPackClasses = map[string]bool{
 	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
 	"domain-paths":     true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"command-mentions": true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
+	"file-mentions":    true, // #371 file names in text beside names and paths as values, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
@@ -97,6 +98,7 @@ var nonPackClasses = map[string]bool{
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"link-values":      true, // #338 links and attributes: values that 932235 reads as commands, not pack rules
+	"entity-words":     true, // #352 words behind an ampersand or entity that 932235 reads as commands, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
 	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules

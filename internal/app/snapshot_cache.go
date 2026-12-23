@@ -52,9 +52,11 @@ type cachedBinding struct {
 	NetworkMode      string
 	ManagedOptions   managedSignatureOptions
 	EndpointRates    []compiledEndpointRate
-	// Deception is the binding's validated deception settings; the divert
-	// proxy is rebuilt from the restored routes, never cached.
-	Deception *deceptionSettings
+	Traps            []compiledTrap
+	Decoy            compiledDecoy
+	// DeceptionActions is the binding's validated deception action settings;
+	// the divert proxy is rebuilt from the restored routes, never cached.
+	DeceptionActions *deceptionActionSettings
 	// Contributors carries the stacked-scope composition (one entry per
 	// contributing policy, composition order); single-policy scopes hold one.
 	Contributors []composedPolicyRef
@@ -144,7 +146,7 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 	}
 	for site, bindings := range s.policyBindings {
 		for _, b := range bindings {
-			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, EndpointRates: b.Protection.endpoints, Deception: cachedDeceptionSettings(b.Deception), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
 			if b.Protection.network != nil {
 				binding.NetworkAccess = b.Protection.network.Settings
 				binding.NetworkMode = b.Protection.network.Mode
@@ -290,6 +292,14 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			if e != nil {
 				return nil, e
 			}
+			p.traps, e = validateCachedTraps(b.Traps)
+			if e != nil {
+				return nil, e
+			}
+			p.decoy, e = validateCachedDecoy(b.Decoy)
+			if e != nil {
+				return nil, e
+			}
 			p.budgetScope = b.ID
 			p.network, e = compileNetworkAccess(b.NetworkAccess, b.NetworkMode)
 			if e != nil {
@@ -354,16 +364,16 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			if e != nil {
 				return nil, e
 			}
-			if b.Deception != nil {
-				if e := validateDeceptionSettings(b.Deception); e != nil {
+			if b.DeceptionActions != nil {
+				if e := validateDeceptionActionSettings(b.DeceptionActions); e != nil {
 					return nil, e
 				}
-				if settings := normalizeDeception(b.Deception); settings != nil {
+				if settings := normalizeDeceptionActions(b.DeceptionActions); settings != nil {
 					target, e := divertTargetFor(settings.DivertUpstream)
 					if e != nil {
 						return nil, errors.New("invalid cached deception divert upstream")
 					}
-					binding.Deception = &compiledDeception{Settings: *settings, DivertTarget: target}
+					binding.DeceptionActions = &compiledDeceptionActions{Settings: *settings, DivertTarget: target}
 				}
 			}
 			s.policyBindings[site] = append(s.policyBindings[site], binding)
@@ -394,7 +404,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		s.localGeo = cached.LocalGeo
 		s.localGeo.reader = s.geo
 	}
-	wireDeceptions(s)
+	wireDeceptionActions(s)
 	return s, nil
 }
 
