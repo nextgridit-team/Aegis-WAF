@@ -4,10 +4,14 @@ This records shipped behavior rather than proposed features. Container builds us
 
 ## Unreleased — canary credentials (#245)
 
-- **Minted decoy secrets per policy (schema 39).** A policy can carry canary credentials — `api_key`, `bearer` or `basic` shapes — minted through `POST /api/policies/{id}/canary-credentials` and planted in decoy content (a trap-path response, a decoy config file, an HTML comment) named by the free-text `placement`. Only the SHA-256 of the canonical value is stored; the plaintext appears exactly once, in the mint response. Rotation is mint-and-revoke: `DELETE /api/policies/{id}/canary-credentials/{cid}` removes the row (trip history stays readable), and a stored value is never rewritten in place. A policy holds at most 20; `expires_at` retires a canary without deleting it. Listing (`GET`) never returns the value or its hash. All three routes are in the MCP catalog (`read` for the list, `enforce` for mint and revoke).
+- **Minted decoy secrets per policy (schema 40).** A policy can carry canary credentials — `api_key`, `bearer` or `basic` shapes — minted through `POST /api/policies/{id}/canary-credentials` and planted in decoy content (a trap-path response, a decoy config file, an HTML comment) named by the free-text `placement`. Only the SHA-256 of the canonical value is stored; the plaintext appears exactly once, in the mint response. Rotation is mint-and-revoke: `DELETE /api/policies/{id}/canary-credentials/{cid}` removes the row (trip history stays readable), and a stored value is never rewritten in place. A policy holds at most 20; `expires_at` retires a canary without deleting it. Listing (`GET`) never returns the value or its hash. All three routes are in the MCP catalog (`read` for the list, `enforce` for mint and revoke).
 - **Every request is watched, bounded and invisible.** The selected policy binding carries a compiled hash set (round-tripped by the snapshot cache, so the offline boot fast path matches exactly like a fresh load), and each request's candidates — the Authorization credential (bearer token, decoded basic pair, raw value), cookie values, header values and bounded form/JSON body string fields (256 KiB prefix, 512 fields, depth 8, values ≤512 bytes, ≤256 candidates) — are hashed once and looked up. A trip changes nothing the client sees: the request is answered and forwarded ordinarily, and the access row gains a `canary_trip:<id>` signal. Policies with no canaries skip the stage entirely.
 - **A trip is the strongest client-risk signal.** `canary_trips` joins the contribution set with a default weight of 100 (0 disables, 0–100 bounds) — a harvested value exists nowhere but planted decoy content, so it outweighs every heuristic. The `canary_trip` alert-rule kind counts trips in its window and its details name the harvested placement(s).
 - **Dashboard surfaces.** The signals panel labels canary trips, and the alert-rule kind list includes them.
+
+## Unreleased — protocol coverage investigation (#241)
+
+- **WebSocket frames, binary gRPC and HTTP/3 are priced.** A design document (docs/protocol-coverage.md) covers, per protocol, the attacks carried, what inspection needs in this architecture, measured or estimated costs, failure modes and a recommendation with its follow-up scope: a bounded, sampled inbound WebSocket frame inspector (the prototype measures frame parsing at ~0.3 µs and a full engine transaction at ~1.1–1.8 ms per message, so unsampled per-frame inspection is priced out); a schema-less gRPC string-extraction tier now with the descriptor tier linked to the API-contract import path and reflection rejected; and HTTP/3 terminated at the gateway on the same handler with opt-in Alt-Svc, refused 0-RTT and the UDP DoS engineering as the real work. Prototype benchmarks (internal/app/protocol_coverage_benchmark_test.go) run against the real managed-inspection engine; docs/limitations.md links the investigation.
 
 ## Unreleased — access-evidence sequence and loss accounting, stage 1 (#273)
 
@@ -42,12 +46,28 @@ Pre-rc1 hardening:
 
 - Strip NUL from path classes before the access-log batch (#75) and from captured evidence facts before the traffic-evidence jsonb batch (#81) — closing the audit-suppression class where one poisoned value rolled back the whole stored batch; burn the MFA confirmation code, advisory-lock role changes and enforce ticket single-use (#70); intersect composed country allow lists so stacking only ever tightens (#74); committed regression test for the key-id side of the keyless-cert import check (#71).
 
+## Unreleased — administrators can sign in through one OIDC provider (#100)
+
+- **Single OIDC provider for administrator sign-in (schema 39).** Configured owner-side with `PUT /api/administrators/sso`: issuer (HTTPS), client id, a client secret sealed at rest, an optional CA and the role claim name (default `aegis_role`). The browser sign-in is one flow row per attempt — browser-bound, PKCE and nonce, ten minutes, single use — and the callback verifies the ID token's issuer, audience, nonce and signature before anything else. Multi-factor enforcement belongs to the provider; the management plane requests only `openid`.
+- **Accounts provision on first sign-in with no local password.** The name comes from `preferred_username`, then email, then the subject; a collision with an unrelated local account is suffixed, never linked. Local sign-in treats these names exactly like unknown usernames, and the self-service password and MFA-disable routes refuse them, so a provider account cannot be taken over locally.
+- **The provider is authoritative for roles, within the workspace's invariants.** The role claim — a string or a one-element list — must be exactly owner, operator or read_only; anything else is refused with 403 and audited, never defaulted. The role follows the claim at every sign-in, but a sign-in that would demote the last owner is refused with 409. Roles, application scope and every route-role check apply to SSO sessions exactly as to local ones.
+- **Local sign-in always remains the recovery path.** SSO configuration cannot disable local password sign-in, and the host-side reset token works for any account, SSO-provisioned included. Application sign-in sessions remain a separate plane: an application session cookie can never satisfy administrator authentication (tested).
+- The dashboard login page offers single sign-on when the provider is enabled, and the endpoints stay out of the MCP operation catalog (account authority, like the rest of `/api/administrators`).
+
 ## Unreleased — The detection pack catches NoSQL server-side JavaScript injection (#278)
 
 - **New pack rules 600070–600072 (class `nosql-server-js`).** They score a value that carries server-evaluated JavaScript into a NoSQL context. 600070 covers a statement separator, a timer variable and a loop (a busy-wait stall). 600071 covers `this.<field>` used as a predicate at the start of a value or after a quote, `||`, `&&` or `;return` breakout. 600072 covers database and map-reduce helpers applied to the document or a collection (`db.<coll>.find(`, `db.getCollectionNames(`, `emit(this`, `tojson(this`, `Object.keys(this)`).
 - **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A field that legitimately carries MongoDB shell code now scores. Exclude the rule IDs, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
 
 ## Unreleased — UNC and administrative-share paths are detected (#162)
+
+## Unreleased — Verified crawler identities (bot intelligence, stage 1) (#240)
+
+- **Verified crawlers.** A policy's `bot_challenge.verified_crawler_mode` (off, the default / signal / allow) governs a new verified-crawler signal: a client claiming a known crawler's user agent (Googlebot, Bingbot, PetalBot) is verified against the vendor's published IP ranges and, within a rate-limited, time-boxed budget, forward-confirmed reverse DNS. In `allow` mode a verified crawler skips the bot challenge (the flood budget still shapes traffic, and the access log carries the verifying method); a claim that fails verification adds a +70 `spoofed_crawler` risk contribution.
+- **Bounds and privacy.** Published ranges answer without DNS; reverse lookups are cached for 6 hours in a bounded IP-keyed cache (the documented retention — nothing else is stored), rate-limited to four per second per replica and time-boxed at 3 seconds; a failed or timed-out lookup is never verified. No cross-application profiling, nothing exported, and the mode is the operator control that turns the signal off.
+- Session behaviour, endpoint sequences and Aegis-observed reputation follow in the filed stages.
+
+## Unreleased — Online encryption-key rotation (#239)feat: verified crawler identities for bot intelligence (#240, stage 1))
 
 - **Two detection-pack rules.** A UNC path to an administrative share (`\\host\c$\…`, `admin$`, `ipc$`, forward-slash forms, any host including IPv6) and the NT device-namespace prefixes (`\\?\`, `\\.\`, `\\??\` followed by a drive, a separator or a device word) now add critical weight to the inbound score (pack rule IDs 600060 and 600061, class `path-traversal`). Plain traversal rules look for `../` and sensitive file names; these shapes match neither.
 - **Precision.** Legitimate SMB shares (no `$`), custom hidden shares (`\\server\archive$`), plain Windows paths and prose that mentions a dollar amount or the UNC syntax do not match.
@@ -102,6 +122,12 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 - **Evidence.** The hit stays in the rule IDs, is listed in `prose_waived_rule_ids` and adds the `prose_unconfirmed` signal.
 - **Upgrade note.** Part of `managed_signatures.prose_confirmation`, which is on by default, also for existing policies. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
+## Unreleased — Lines that begin with San Francisco, Microsoft or Update are no longer refused (#364)
+
+- **Ordinary words are no longer taken for Windows commands.** CRS rules 932125, 932370 and 932380 look for the names of Windows programs and PowerShell aliases after a line break and ignore case, so an address with the line `San Francisco`, a heading such as `II. Results` or a message with `Update: the meeting moved` was refused. Their weight on a request argument of at most 16 KiB is no longer counted when the rule matches only listed words that begin a line and go on as a sentence.
+- **Commands still count.** Windows ignores case, so words that are also programs, such as Print, Replace or Excel, are set aside only on lines without options, paths, file names, addresses, variables and brackets. Del, MD, CD, Reg, Control and all other names always count, and so does everything behind `;`, `&` or `|`.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default. The rules stay in the evidence and are listed in `prose_waived_rule_ids`. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
+
 ## Unreleased — Texts that mention HTTP/1.1 or HTTP/2 are no longer refused (#314)
 
 - **Protocol versions in text pass by default.** CRS 921130 guards against response splitting and matches `http/` and a digit anywhere, so tickets, release notes and browser network error reports that name a version were refused. Prose confirmation now leaves this rule's weight out when the text cannot split a message.
@@ -134,6 +160,12 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 
 - **Browser error reports pass by default.** Error-tracking SDKs send several JSON documents, one per line, as `text/plain`. Such a body was refused by rule 200100. When every line that is not blank is a complete JSON object or array, the lines are now inspected as one JSON array. A body with any other line, or from another site, is still refused.
 - **Upgrade note.** Part of `managed_signatures.text_media_types`, which is on by default, also for existing policies. An application that reads `text/plain` bodies now receives JSON lines; `off` refuses them again, together with CSV, TSV and other plain text.
+
+## Unreleased — Editor HTML with &amp; or &nbsp; before ordinary words is no longer refused (#352)
+
+- **"Sales & Service" and its HTML form pass by default.** CRS 932235 reads `&` and `;` as the start of a command, so text such as `<p>Sales &amp; service</p>` or `caf&eacute; mail` was refused. Prose confirmation now sets aside a capitalised ordinary word behind an ampersand or entity, and a lower-case one behind an entity when only plain words stand between it and the closing tag of a common text element. The rule's own pattern runs again on the rest.
+- **Commands still block.** Options, paths, quotes, comments, separators, substitutions and line breaks before the closing tag count as before, and so do lower-case words outside of such an element. A word also still counts when another entity follows it in the same sentence.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default, with the same evidence as #334. Setting it to `off` restores the previous behavior, together with the rest of prose confirmation.
 
 ## Unreleased — Images sent as data URLs are no longer refused (#296)
 

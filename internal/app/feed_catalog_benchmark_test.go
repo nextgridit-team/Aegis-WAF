@@ -3,9 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
-	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
 	"net/http/httptest"
 	"testing"
+
+	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
 )
 
 // Measures this actual catalogue's bounded matcher path, including fresh fact

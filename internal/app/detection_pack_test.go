@@ -97,9 +97,11 @@ var nonPackClasses = map[string]bool{
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"link-values":      true, // #338 links and attributes: values that 932235 reads as commands, not pack rules
+	"entity-words":     true, // #352 words behind an ampersand or entity that 932235 reads as commands, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
 	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
+	"windows-lines":    true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"quoted-mail":      true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON

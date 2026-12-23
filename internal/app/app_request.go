@@ -158,12 +158,16 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 // access event reads once the response completes. Its methods are the stages
 // Public runs in order.
 type requestFlow struct {
-	app       *App
-	w         http.ResponseWriter
-	r         *http.Request
-	started   time.Time // request arrival; early-request logs use it
-	start     time.Time // inspection start; the access row's duration base
-	requestID string
+	app     *App
+	w       http.ResponseWriter
+	r       *http.Request
+	started time.Time // request arrival; early-request logs use it
+	start   time.Time // inspection start; the access row's duration base
+	// crawlerClaimed/crawlerVerified carry the verified-crawler identity
+	// (#240) between the bot gate and the bot decision.
+	crawlerClaimed  bool
+	crawlerVerified bool
+	requestID       string
 
 	s   *snapshot
 	rt  *route

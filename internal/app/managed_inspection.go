@@ -245,6 +245,8 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, 
 			images:       runtime.Options.ImageConfirmation == "on",
 			odata:        runtime.Options.odataLiteralLimit(),
 			domains:      runtime.Options.DomainConfirmation == "on",
+
+			windowsCommands: runtime.WindowsCommands,
 		})
 		result.ProseWaived = outcome.waived
 		result.SearchWaived = outcome.searchWaived

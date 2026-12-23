@@ -367,7 +367,46 @@ ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_database_logs bigin
 ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_crash_recovery bigint NOT NULL DEFAULT 0;
 INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;
 
--- Version 39: canary credentials (#245). Minted decoy secrets — api_key,
+
+-- Version 39: administrator SSO via OIDC (#100, stage 1). One provider
+-- configuration row for the management plane, sealed the same way as DNS
+-- credentials. Per-flow state mirrors the application sign-in flows: one
+-- use, browser-bound, PKCE and nonce, ten minutes. IdP identities map
+-- (issuer, subject) to administrator accounts; accounts provisioned this
+-- way carry no local password, so password_hash becomes nullable — local
+-- sign-in skips them exactly like unknown usernames, and every local
+-- account keeps working as the recovery path.
+CREATE TABLE IF NOT EXISTS admin_sso(
+  id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  issuer text NOT NULL,
+  client_id text NOT NULL,
+  client_secret_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  role_claim text NOT NULL DEFAULT 'aegis_role',
+  ca_pem text,
+  enabled boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS admin_sso_flows(
+  state_hash text PRIMARY KEY,
+  browser_hash text NOT NULL,
+  nonce text NOT NULL,
+  verifier text NOT NULL,
+  issuer_parameter_required boolean NOT NULL DEFAULT false,
+  expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_sso_identities(
+  issuer text NOT NULL,
+  subject text NOT NULL,
+  admin_id bigint NOT NULL REFERENCES administrators ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (issuer, subject)
+);
+ALTER TABLE administrators ALTER COLUMN password_hash DROP NOT NULL;
+INSERT INTO schema_version VALUES (39) ON CONFLICT DO NOTHING;
+
+-- Version 40: canary credentials (#245). Minted decoy secrets — api_key,
 -- bearer and basic-auth pairs — placed per policy. Only the SHA-256 of the
 -- canonical value is stored, so the plaintext exists exactly once, in the
 -- mint response. Rotation is mint-and-revoke: DELETE the row and mint a new
@@ -382,4 +421,4 @@ CREATE TABLE IF NOT EXISTS canary_credentials(
   expires_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS canary_credentials_policy_idx ON canary_credentials(policy_id);
-INSERT INTO schema_version VALUES (39) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (40) ON CONFLICT DO NOTHING;

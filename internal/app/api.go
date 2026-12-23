@@ -282,6 +282,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/setup", a.wrap(false, a.setup))
 	m.HandleFunc("POST /api/login", a.wrap(false, a.login))
 	adminAPI(a, m)
+	adminSSORoutes(a, m)
 	m.HandleFunc("POST /api/logout", a.wrap(true, a.logout))
 	m.HandleFunc("GET /api/me", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		respond(w, 200, map[string]any{"username": i.Username, "csrf": i.CSRF, "role": i.Role, "mfa_enabled": i.MFAEnabled})
@@ -434,7 +435,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var id int64
 	var pw string
 	var mfaEnrolled bool
-	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1", b.Username).Scan(&id, &pw, &mfaEnrolled)
+	// Accounts provisioned over SSO carry no local password; they are
+	// skipped exactly like unknown usernames so a local takeover of their
+	// name is impossible.
+	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1 AND password_hash IS NOT NULL", b.Username).Scan(&id, &pw, &mfaEnrolled)
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		return e
 	}
