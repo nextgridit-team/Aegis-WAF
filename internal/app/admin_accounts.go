@@ -97,6 +97,16 @@ func totpAAD(id int64, pending bool) string {
 }
 
 // newRecoveryCode mints one sixteen-character lowercase code. Codes are
+// passwordCost is the bcrypt cost administrator passwords hash at: the
+// configured override or the production default 12 (#378; tests set a
+// cheaper cost for the race suite).
+func (a *App) passwordCost() int {
+	if a.cfg.BcryptCost >= bcrypt.MinCost && a.cfg.BcryptCost <= 15 {
+		return a.cfg.BcryptCost
+	}
+	return 12
+}
+
 // stored only as bcrypt hashes and shown exactly once, at enrollment.
 func newRecoveryCode() string {
 	b := make([]byte, 10)
@@ -421,7 +431,7 @@ func (a *App) mfaConfirm(w http.ResponseWriter, r *http.Request, i identity) err
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			hashed, e := bcrypt.GenerateFromPassword([]byte(codes[n]), 12)
+			hashed, e := bcrypt.GenerateFromPassword([]byte(codes[n]), a.passwordCost())
 			if e != nil {
 				mu.Lock()
 				if hashErr == nil {
@@ -543,7 +553,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, i identity)
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.NewPassword)) == nil {
 		return invalid("choose a new password different from the current one")
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -599,7 +609,7 @@ func (a *App) resetPassword(w http.ResponseWriter, r *http.Request, _ identity) 
 	if e != nil {
 		return e
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -761,7 +771,7 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 	if e != nil {
 		return e
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), a.passwordCost())
 	if e != nil {
 		return e
 	}
