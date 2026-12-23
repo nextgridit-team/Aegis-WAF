@@ -153,8 +153,13 @@ func compileRule(spec RuleSpec) (compiledRule, error) {
 	if len(spec.All) < 1 || len(spec.All) > 12 {
 		return fail("all must contain 1–12 conditions")
 	}
-	if spec.Action != "observe" && spec.Action != "block" {
-		return fail("action must be observe or block")
+	// Deception actions (issue #246) answer the request at the gateway: a
+	// divert sends the client to the policy's alternate upstream, a tarpit
+	// holds the request under its caps, a decoy serves a generated 200. Each
+	// needs its policy-level deception settings; save-time policy validation
+	// enforces that pairing.
+	if spec.Action != "observe" && spec.Action != "block" && !deceptionAction(spec.Action) {
+		return fail("action must be observe, block, divert, tarpit or decoy")
 	}
 	if spec.TTLSeconds < 60 || spec.TTLSeconds > 86400 {
 		return fail("ttl_seconds must be between 60 and 86400")

@@ -155,7 +155,7 @@ func mostProtectiveMode(modes ...string) string {
 // (first) member's identity and description carry the composed spec.
 func composePolicySpecs(members []scopeMember) (policySpec, error) {
 	lead := members[0].Spec
-	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members)}
+	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members), DeceptionActions: composeDeceptionActions(members)}
 	flood := floodMembers(members)
 	if len(flood) == 0 {
 		flood = members
@@ -191,6 +191,20 @@ func memberModes(members []scopeMember) []string {
 		modes = append(modes, member.Spec.Mode)
 	}
 	return modes
+}
+
+// composeDeceptionActions picks the whole deception action settings block
+// from the first member that configures one: settings stay policy-owned
+// rather than mixing fields across stacked policies. A later member's
+// deception rules keep working under that block; without any block they
+// degrade to a plain block.
+func composeDeceptionActions(members []scopeMember) *deceptionActionSettings {
+	for _, member := range members {
+		if member.Spec.DeceptionActions != nil && *member.Spec.DeceptionActions != (deceptionActionSettings{}) {
+			return member.Spec.DeceptionActions
+		}
+	}
+	return nil
 }
 func anyFloodEnabled(members []scopeMember) bool {
 	for _, member := range members {

@@ -188,8 +188,10 @@ func (f *requestFlow) evaluateRequestRules() {
 	}
 	f.results = []RuleResult{}
 	f.blocked = false
+	f.deception = ""
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF {
 		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.start)
+		f.deception = deceptionActionFor(f.results)
 	}
 	f.evidence = f.app.deferEvidence(f.capturePolicy(), facts, f.results, f.start, f.rt.site.ID)
 }
