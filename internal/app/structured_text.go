@@ -2,6 +2,7 @@ package app
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3/collection"
@@ -23,7 +24,9 @@ import (
 //     cannot be part of a valid SQL statement; see isBooleanSearch.
 //
 // Tasks and steps such as "2. Create an account (free)" are the third shape
-// (issue #429); see statement_verbs.go. Only 942360 is waived on them.
+// (issue #429); see statement_verbs.go. Only 942360 is waived on them. Words
+// such as user in front of a remark in parentheses are in function_words.go
+// (issue #452).
 
 const (
 	// searchMaxBytes and searchMaxTokens bound a Boolean search.
@@ -233,6 +236,9 @@ func (w *waiverContext) waiveStructured(state plugintypes.TransactionState, id i
 		return
 	}
 	switch {
+	case functionWordRule(id) && w.structured.all(state, data, strconv.Itoa(id), onlyFunctionWords(w.modes.files, id)):
+		w.removed += weight
+		w.prose.add(id)
 	case proseConfirmable(id) && w.structured.all(state, data, "list", isListText):
 		w.removed += weight
 		w.prose.add(id)
