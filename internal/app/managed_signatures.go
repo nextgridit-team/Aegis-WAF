@@ -18,9 +18,6 @@ import (
 	conf "github.com/corazawaf/coraza-coreruleset/coraza/v3"
 	crs "github.com/corazawaf/coraza-coreruleset/crs/v4"
 	"github.com/corazawaf/coraza/v3"
-	"github.com/corazawaf/coraza/v3/debuglog"
-	"github.com/corazawaf/coraza/v3/experimental"
-	"github.com/corazawaf/coraza/v3/types"
 	"github.com/jackc/pgx/v5"
 	"github.com/jcchavezs/mergefs"
 )
@@ -29,10 +26,25 @@ const maxSignatureBundleBytes = 8 << 20
 
 type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
+	AllowedContentTypes     []string             `json:"allowed_content_types,omitempty"`
 	StreamWindowBytes       int                  `json:"stream_window_bytes,omitempty"`
+	ProseConfirmation       string               `json:"prose_confirmation,omitempty"`
+	ProseDecoded            string               `json:"prose_confirmation_decoded,omitempty"`
+	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
+	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
+	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
+	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
+	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
+	TemplateConfirmation    string               `json:"template_confirmation,omitempty"`
+	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
+	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
+	ApplicationPresets      []string             `json:"application_presets,omitempty"`
 	ScopedExclusions        []signatureException `json:"scoped_exclusions,omitempty"`
+	Declarations            string               `json:"declarations,omitempty"`
+	DeclarationContentTypes []string             `json:"declaration_content_types,omitempty"`
 	SetID                   string               `json:"set_id"`
 	Mode                    string               `json:"mode"`
+	DetectionPack           bool                 `json:"detection_pack"`
 	Paranoia                int                  `json:"paranoia_level"`
 	Threshold               int                  `json:"inbound_threshold"`
 	BodyLimit               int                  `json:"body_limit_bytes"`
@@ -41,6 +53,15 @@ type managedSignatureOptions struct {
 	ResponseBodyLimit       int                  `json:"response_body_limit_bytes"`
 	ResponseBodyLimitAction string               `json:"response_body_limit_action"`
 	OutboundThreshold       int                  `json:"outbound_threshold"`
+	ArgumentLimit           int                  `json:"argument_limit"`
+	DecodeInspection        string               `json:"decode_inspection,omitempty"`
+	SAMLConfirmation        string               `json:"saml_confirmation,omitempty"`
+	XMLMediaTypes           string               `json:"xml_media_types,omitempty"`
+	TextMediaTypes          string               `json:"text_media_types,omitempty"`
+	HeaderInspection        string               `json:"header_inspection,omitempty"`
+	PathInspection          string               `json:"path_inspection,omitempty"`
+	XMLInspection           string               `json:"xml_inspection,omitempty"`
+	XMLInspectionStrict     string               `json:"xml_inspection_strict,omitempty"`
 	Exclusions              []int                `json:"excluded_rule_ids"`
 }
 type signatureSet struct {
@@ -53,11 +74,38 @@ type signatureSet struct {
 	Files     signatureFS        `json:"files,omitempty"`
 }
 type managedSignatureRuntime struct {
-	Options    managedSignatureOptions
-	Set        signatureSet
-	WAF        coraza.WAF
-	StreamWAF  coraza.WAF
+	// Key is the shared-engine cache key this engine is indexed under (see
+	// managedEngineKey); the engine is shared by every policy whose options
+	// carry the same key. Per-policy fields never live here: the request and
+	// response paths read them from the binding's ManagedOptions.
+	Key       string
+	Set       signatureSet
+	WAF       coraza.WAF
+	StreamWAF coraza.WAF
+	DecodeWAF coraza.WAF
+	// HasBlockingRule reports whether the set carries CRS's inbound anomaly
+	// evaluation (949110). The prose, GraphQL, markup, rich-text, upload and
+	// image confirmations only change the blocking decision when it does;
+	// those per-request switches live in the binding's options, not this
+	// shared runtime (issue #236).
+	HasBlockingRule bool // UnixCommands is the pattern of 932235, for sentence confirmation
+	// (issue #334). It is extracted from the set's rules, so the shared
+	// runtime carries it and the per-transaction modes gate its use on
+	// prose confirmation.
+	UnixCommands *regexp.Regexp
+	// MailHeaders is the pattern of 600020 (issue #355), extracted from the
+	// detection pack mounted in the set; nil without the pack. The
+	// per-transaction modes gate its use on mail confirmation.
+	MailHeaders *regexp.Regexp
+	// LiteralWAF inspects GraphQL string literals and confirmed upload
+	// names: the decode engine's detectors, compiled even when decode
+	// inspection itself is off.
+	LiteralWAF coraza.WAF
 	Reportable map[int]bool
+	// WindowsCommands holds the patterns of 932125, 932370 and 932380 (issue
+	// #364). Set-derived like UnixCommands, so the shared runtime carries
+	// them and the modes gate their use on prose confirmation.
+	WindowsCommands map[int]*regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes        int64  `json:"stream_bytes,omitempty"`
@@ -68,14 +116,100 @@ type managedSignatureResult struct {
 	RuleIDs            []int  `json:"rule_ids,omitempty"`
 	Matches            int    `json:"matched_count,omitempty"`
 	Inspection         string `json:"inspection,omitempty"`
+	RequestBodyError   string `json:"request_body_error,omitempty"`
 	ResponseInspection string `json:"response_inspection,omitempty"`
 	ResponseMode       string `json:"response_mode,omitempty"`
+	// Decoded names the request values whose Base64-decoded form matched
+	// (field, transformation chain, rule ids); never the decoded text.
+	Decoded []decodedField `json:"decoded,omitempty"`
+	// SAMLConfirmed names the arguments whose decoded value is a SAML message
+	// inspected without its XML envelope (issue #233).
+	SAMLConfirmed []string `json:"saml_confirmed_fields,omitempty"`
+	// XML names the field and kind of an XML entity declaration, external
+	// DTD or XInclude (layer "xml", issue #160); never the declaration.
+	XML *xmlFinding `json:"xml,omitempty"`
+	// ProseWaived lists SQLi/XSS regex rules whose hits matched only plain
+	// prose that libinjection did not confirm; their weight was not counted
+	// toward the inbound threshold. They stay in RuleIDs.
+	ProseWaived []int `json:"prose_waived_rule_ids,omitempty"`
+	// PlaceholderWaived lists 942550 when its weight was not counted because it
+	// matched only quoted template placeholders (issue #308); it stays in
+	// RuleIDs.
+	PlaceholderWaived []int `json:"placeholder_waived_rule_ids,omitempty"`
+	// SearchWaived lists the SQLi rules whose weight was not counted because
+	// the argument is a Boolean search that cannot be valid SQL (issue
+	// #232); they stay in RuleIDs.
+	SearchWaived []int `json:"search_waived_rule_ids,omitempty"`
+	// GraphQLFields names the arguments confirmed as valid GraphQL documents
+	// and GraphQLWaived the regex rules whose weight on them was not counted;
+	// their string literals were inspected separately (Decoded, chain
+	// graphql_string).
+	GraphQLFields []string `json:"graphql_fields,omitempty"`
+	GraphQLWaived []int    `json:"graphql_waived_rule_ids,omitempty"`
+	// RichTextWaived lists the rules whose weight on a declared rich-text
+	// field was not counted toward the inbound threshold (issue #192);
+	// they stay in RuleIDs.
+	RichTextWaived []int `json:"rich_text_waived_rule_ids,omitempty"`
+	// MarkupWaived lists the XSS rules whose weight was not counted because
+	// the argument is inert markup (issue #231); they stay in RuleIDs.
+	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
+	// UploadNameWaived lists 920120 when its weight was not counted because
+	// the uploaded file names are ordinary (issue #252); it stays in RuleIDs.
+	UploadNameWaived []int `json:"upload_name_waived_rule_ids,omitempty"`
+	// ImageWaived lists the attack rules whose weight was not counted because
+	// the argument is an image data URL (issue #296); they stay in RuleIDs.
+	ImageWaived []int `json:"image_waived_rule_ids,omitempty"`
+	// TemplateWaived lists 932130 and 933135 when their weight was not
+	// counted because the argument's values hold only ${name} placeholders
+	// (issue #305); they stay in RuleIDs.
+	TemplateWaived []int `json:"template_waived_rule_ids,omitempty"`
+	// ODataWaived lists the SQL injection rules whose weight was not counted
+	// on OData query options (issue #297); they stay in RuleIDs.
+	ODataWaived []int `json:"odata_waived_rule_ids,omitempty"`
+	// DomainWaived lists 920440 when its weight was not counted because the
+	// path ends in a domain name or e-mail address (issue #319); it stays in
+	// RuleIDs.
+	DomainWaived []int `json:"domain_waived_rule_ids,omitempty"`
+	// HeaderFields names the request headers whose values, inspected as
+	// arguments header.<name>, matched a rule; never the values.
+	HeaderFields []string `json:"header_fields,omitempty"`
+	// PathFields names the URL path segments that, inspected as arguments
+	// path.<n>, matched a rule; never the values.
+	PathFields []string `json:"path_fields,omitempty"`
+	// belowThreshold: CRS evaluated the threshold but the request stayed
+	// below it once prose weight was removed, so 949110 is not reported.
+	belowThreshold bool
 }
 
 var signatureIDPattern = regexp.MustCompile(`\bid\s*:\s*([0-9]+)`)
 var bundledSetOnce sync.Once
 var bundledSet signatureSet
 var bundledSetError error
+
+// optionNormalisers holds one normaliser per detection or confirmation
+// feature (#405): each entry validates and defaults its feature's option
+// fields, and lives with the feature in its own file, which registers it
+// here through init. Adding a feature touches its file and one struct
+// field line, instead of a branch inside normalizeManagedSignatures and a
+// line in a shared list.
+var optionNormalisers []func(*managedSignatureOptions) error
+
+// registerOptionNormaliser adds one feature's normaliser; called from each
+// feature file's init.
+func registerOptionNormaliser(normalize func(*managedSignatureOptions) error) {
+	optionNormalisers = append(optionNormalisers, normalize)
+}
+
+// runOptionNormalisers applies every feature normaliser in registration
+// order.
+func runOptionNormalisers(o *managedSignatureOptions) error {
+	for _, normalize := range optionNormalisers {
+		if e := normalize(o); e != nil {
+			return e
+		}
+	}
+	return nil
+}
 
 func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOptions, error) {
 	if len(o.AllowedMethods) > 16 {
@@ -99,6 +233,27 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	} else {
 		o.AllowedMethods = nil
 	}
+	if len(o.AllowedContentTypes) > 16 {
+		return o, invalid("at most 16 allowed request content types")
+	}
+	seenContentTypes := map[string]bool{}
+	contentTypes := []string{}
+	for _, contentType := range o.AllowedContentTypes {
+		contentType = strings.ToLower(strings.TrimSpace(contentType))
+		if !mediaTypeToken.MatchString(contentType) {
+			return o, invalid("allowed content types must be type/subtype tokens of 1–64 characters each, without parameters")
+		}
+		if !seenContentTypes[contentType] {
+			contentTypes = append(contentTypes, contentType)
+			seenContentTypes[contentType] = true
+		}
+	}
+	if len(contentTypes) > 0 {
+		sort.Strings(contentTypes)
+		o.AllowedContentTypes = contentTypes
+	} else {
+		o.AllowedContentTypes = nil
+	}
 	if o.StreamWindowBytes != 0 && (o.StreamWindowBytes < 4096 || o.StreamWindowBytes > 65536) {
 		return o, invalid("policy streaming window must be 4096–65536 bytes or 0 to retain the legacy host setting")
 	}
@@ -107,6 +262,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.Mode != "off" && o.Mode != "observe" && o.Mode != "block" {
 		return o, invalid("managed signature mode must be off, observe or block")
+	}
+	if e := runOptionNormalisers(&o); e != nil {
+		return o, e
 	}
 	if o.Paranoia == 0 {
 		o.Paranoia = 1
@@ -132,6 +290,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.OutboundThreshold == 0 {
 		o.OutboundThreshold = 4
 	}
+	if o.ArgumentLimit == 0 {
+		o.ArgumentLimit = 1000
+	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")
 	}
@@ -144,6 +305,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.Paranoia < 1 || o.Paranoia > 4 || o.Threshold < 1 || o.Threshold > 100 || o.BodyLimit < 4096 || o.BodyLimit > 1<<20 {
 		return o, invalid("provide signature paranoia 1–4, threshold 1–100 and body limit 4096–1048576 bytes")
 	}
+	if o.ArgumentLimit < 1 || o.ArgumentLimit > 10000 {
+		return o, invalid("provide body argument limit 1–10000 values")
+	}
 	if len(o.SetID) > 128 || (o.Mode != "off" && o.SetID == "") {
 		return o, invalid("load and select a managed signature set")
 	}
@@ -153,8 +317,8 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	ids := map[int]bool{}
 	out := []int{}
 	for _, id := range o.Exclusions {
-		if id < 900000 || id > 999999 {
-			return o, invalid("excluded rule IDs must be CRS rule IDs")
+		if (id < 900000 || id > 999999) && !detectionPackBand(id) {
+			return o, invalid("excluded rule IDs must be CRS or detection pack rule IDs")
 		}
 		if !ids[id] {
 			ids[id] = true
@@ -163,11 +327,6 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	sort.Ints(out)
 	o.Exclusions = out
-	var e error
-	o.ScopedExclusions, e = normalizeSignatureExceptions(o.ScopedExclusions)
-	if e != nil {
-		return o, e
-	}
 	return o, nil
 }
 func effectiveManagedOptions(o managedSignatureOptions, policyMode string) managedSignatureOptions {
@@ -286,105 +445,48 @@ func readSignatureSet(ctx context.Context, tx pgx.Tx, id string) (signatureSet, 
 	}
 	return set, nil
 }
-func compileManagedSignatures(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, error) {
-	options, e := normalizeManagedSignatures(options)
-	if e != nil {
-		return nil, e
+
+// mergePackFiles merges the pack's files over the curated set, rejecting
+// name collisions (issue #149).
+func mergePackFiles(setFiles, packFiles signatureFS) (signatureFS, error) {
+	merged := make(signatureFS, len(setFiles)+len(packFiles))
+	for name, content := range setFiles {
+		merged[name] = content
 	}
-	options = effectiveManagedOptions(options, options.Mode)
-	known := signatureIDs(set.Files)
-	for _, id := range options.Exclusions {
-		if !known[id] {
-			return nil, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+	for name, content := range packFiles {
+		if _, clash := merged[name]; clash {
+			return nil, invalid("detection pack file collides with a signature set file")
 		}
+		merged[name] = content
 	}
-	for _, exception := range options.ScopedExclusions {
-		for _, id := range exception.RuleIDs {
-			if !known[id] {
-				return nil, invalid("scoped exception rule is not in this set")
-			}
-		}
-	}
-	engineMode := "DetectionOnly"
-	if options.Mode == "block" {
-		engineMode = "On"
-	}
-	responseAccess := "Off"
-	if options.ResponseMode != "off" {
-		responseAccess = "On"
-	}
-	// Connector bounds are authoritative. One extra engine byte avoids treating
-	// an exactly-at-limit body as oversize (Coraza rejects on >=).
-	settings := fmt.Sprintf(`SecRuleEngine %s
-SecAuditEngine Off
-SecDebugLogLevel 0
-SecResponseBodyAccess %s
-SecResponseBodyMimeTypesClear
-SecResponseBodyMimeType text/plain text/html text/xml application/json application/xml application/xhtml+xml text/event-stream application/x-ndjson
-SecResponseBodyLimit %d
-SecResponseBodyLimitAction ProcessPartial
-SecRequestBodyAccess On
-SecRequestBodyLimit %d
-SecRequestBodyNoFilesLimit %d
-SecRequestBodyInMemoryLimit %d
-SecRequestBodyLimitAction ProcessPartial
-SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d,setvar:tx.outbound_anomaly_score_threshold=%d"
-`, engineMode, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.Paranoia, options.Paranoia, options.Threshold, options.OutboundThreshold)
-	configuration := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + "\n" + exceptionDirectives(options.ScopedExclusions))
-	requestConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-*.conf")
-	streamConfiguration := configuration.WithDirectivesFromFile("@owasp_crs/REQUEST-901-INITIALIZATION.conf")
-	configuration = requestConfiguration
-	if options.ResponseMode == "observe" {
-		configuration = configuration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
-	}
-	if options.ResponseMode != "off" {
-		configuration = configuration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
-	}
-	if len(options.Exclusions) > 0 {
-		ids := []string{}
-		for _, id := range options.Exclusions {
-			ids = append(ids, strconv.Itoa(id))
-		}
-		configuration = configuration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
-	}
-	reportable := map[int]bool{}
-	configuration = experimental.WAFConfigWithRuleObserver(configuration, func(rule types.RuleMetadata) {
-		if rule.ID() >= 910000 && rule.ID() < 959000 && signatureMessage.MatchString(rule.Raw()) {
-			reportable[rule.ID()] = true
-		}
-	})
-	waf, e := coraza.NewWAF(configuration)
-	if e != nil {
-		return nil, invalid("managed signature configuration could not compile")
-	}
-	var streamWAF coraza.WAF
-	if options.ResponseMode != "off" {
-		if options.ResponseMode == "observe" {
-			streamConfiguration = streamConfiguration.WithDirectives(`SecAction "id:100001,phase:3,pass,nolog,ctl:ruleEngine=DetectionOnly"`)
-		}
-		streamConfiguration = streamConfiguration.WithDirectivesFromFile("@owasp_crs/RESPONSE-*.conf")
-		if len(options.Exclusions) > 0 {
-			ids := []string{}
-			for _, id := range options.Exclusions {
-				ids = append(ids, strconv.Itoa(id))
-			}
-			streamConfiguration = streamConfiguration.WithDirectives("SecRuleRemoveById " + strings.Join(ids, " "))
-		}
-		streamWAF, e = coraza.NewWAF(streamConfiguration)
-		if e != nil {
-			return nil, invalid("streaming signature configuration could not compile")
-		}
-	}
-	return &managedSignatureRuntime{Options: options, Set: set, WAF: waf, StreamWAF: streamWAF, Reportable: reportable}, nil
+	return merged, nil
 }
-func managedRuntimeKey(o managedSignatureOptions) string {
-	raw, _ := json.Marshal(o)
-	return string(raw)
+
+// mergedDetectionSet derives the set a detection-pack policy compiles from:
+// the curated set with the feed's SecLang pack merged over it. The derived
+// id and digest carry the pack revision, so the shared-engine key (see
+// loadManagedSignatures) never reuses an engine compiled from older pack
+// files, and a policy that differs only in the pack switch never shares the
+// plain set's engine.
+func mergedDetectionSet(set signatureSet, pack detectionPack) (signatureSet, error) {
+	files, e := mergePackFiles(set.Files, pack.Files)
+	if e != nil {
+		return set, e
+	}
+	return signatureSet{
+		Curation:  set.Curation,
+		ID:        set.ID + "+pack:" + pack.Digest,
+		Name:      set.Name,
+		Version:   set.Version,
+		Digest:    set.Digest + "+" + pack.Digest,
+		RuleCount: set.RuleCount + len(signatureIDs(pack.Files)),
+		Files:     files,
+	}, nil
 }
+
 func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.managedSets = map[string]signatureSet{}
-	next.managedWAFs = map[string]*managedSignatureRuntime{}
-	old := a.active.Load()
+	var pack *detectionPack
 	for site, bindings := range next.policyBindings {
 		for n := range bindings {
 			binding := &bindings[n]
@@ -401,29 +503,81 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 				}
 				next.managedSets[set.ID] = set
 			}
-			key := managedRuntimeKey(options)
-			runtime := next.managedWAFs[key]
-			if runtime == nil && old != nil {
-				runtime = old.managedWAFs[key]
-			}
-			if runtime == nil {
-				if len(next.managedWAFs) >= a.managedEngineLimit() {
-					return fmt.Errorf("at most %d active managed signature configurations per replica", a.managedEngineLimit())
+			// Detection packs (issue #149) participate as a derived set:
+			// the feed's SecLang files merge over the curated set before
+			// validation, so exclusions may name pack rules, and the pack
+			// digest joins the engine key below — a pack revision never
+			// reuses an engine compiled from older files.
+			if options.DetectionPack {
+				if pack == nil {
+					loaded, e := loadDetectionPack(ctx, tx)
+					if e != nil {
+						return e
+					}
+					pack = &loaded
 				}
-				var e error
-				runtime, e = compileManagedSignatures(set, options)
-				if e != nil {
-					return e
+				if len(pack.Files) > 0 {
+					merged, ok := next.managedSets[set.ID+"+pack:"+pack.Digest]
+					if !ok {
+						var e error
+						merged, e = mergedDetectionSet(set, *pack)
+						if e != nil {
+							return e
+						}
+						next.managedSets[merged.ID] = merged
+					}
+					set = merged
 				}
 			}
-			next.managedWAFs[key] = runtime
-			binding.Managed = runtime
+			// Validate the options against this set exactly as the compile
+			// would: an unknown exclusion or scoped-exception rule ID fails
+			// the refresh here, the same failure point the compile-time check
+			// used to own. The engine itself compiles on first use and is
+			// shared by every policy with the same managedEngineKey, so a
+			// snapshot never compiles and never counts engines.
+			validated, e := validateManagedOptions(set, options)
+			if e != nil {
+				return e
+			}
+			binding.ManagedOptions = validated
+			binding.ManagedKey = managedEngineKey(validated)
+			if options.DetectionPack && pack != nil && len(pack.Files) > 0 {
+				binding.ManagedKey += "+" + pack.Digest
+			}
+			binding.ManagedSet = &set
 		}
 		next.policyBindings[site] = bindings
 	}
 	return nil
 }
+
+// validateManagedOptions runs the compile's option validation without
+// building an engine: normalization, set membership for every exclusion and
+// scoped-exception rule ID, and application-preset expansion.
+func validateManagedOptions(set signatureSet, options managedSignatureOptions) (managedSignatureOptions, error) {
+	options, e := normalizeManagedSignatures(options)
+	if e != nil {
+		return options, e
+	}
+	options = effectiveManagedOptions(options, options.Mode)
+	known := signatureIDs(set.Files)
+	for _, id := range options.Exclusions {
+		if !known[id] {
+			return options, invalid(fmt.Sprintf("rule %d is not in this signature set", id))
+		}
+	}
+	for _, exception := range options.ScopedExclusions {
+		for _, id := range exception.RuleIDs {
+			if !known[id] {
+				return options, invalid("scoped exception rule is not in this set")
+			}
+		}
+	}
+	options.ScopedExclusions = append(options.ScopedExclusions, presetScopedExclusions(options.ApplicationPresets, known)...)
+	return options, nil
+}
 func signatureAPI(a *App, m *http.ServeMux) {
+	m.HandleFunc("GET /api/application-presets", a.wrap(true, a.listApplicationPresets))
 	m.HandleFunc("GET /api/signature-sets/{id}/updates", a.wrap(true, a.signatureSetUpdates))
 	m.HandleFunc("GET /api/signature-sets/{id}/rules", a.wrap(true, a.signatureInventory))
 	m.HandleFunc("GET /api/signature-sets", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {

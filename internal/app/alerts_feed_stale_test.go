@@ -48,6 +48,7 @@ func TestFeedStaleAlertKindValidation(t *testing.T) {
 // notification pipeline with the feed and reason visible to the operator.
 // Healthy feeds stay quiet.
 func TestFeedStaleAlert(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	ctx := context.Background()
@@ -162,6 +163,7 @@ func alertsFor(t *testing.T, a *App, rule int64) int {
 // The reason string must be hours-accurate under a day: "0 days ago" hides
 // hour-scale staleness from the operator reading the alert.
 func TestFeedStaleReasonHoursAccurate(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	ctx := context.Background()

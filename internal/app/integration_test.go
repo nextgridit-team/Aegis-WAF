@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -33,6 +35,20 @@ type testAPI struct {
 	t          *testing.T
 	client     *http.Client
 	base, csrf string
+}
+
+// swapDefaultTransport replaces http.DefaultTransport for the rest of the test
+// and returns the previous one. The ACME client has no transport of its own, so
+// a test CA can only be reached this way. Every HTTP client in the process
+// reads the variable, so the test must not be parallel: t.Setenv panics if it
+// or a parent is.
+func swapDefaultTransport(t *testing.T, transport http.RoundTripper) http.RoundTripper {
+	t.Helper()
+	t.Setenv("AEGIS_TEST_NOT_PARALLEL", "1")
+	previous := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+	return previous
 }
 
 func (c *testAPI) call(method, path string, body any, want int) []byte {
@@ -56,18 +72,32 @@ func (c *testAPI) call(method, path string, body any, want int) []byte {
 	}
 	return data
 }
+
+// dbTestSlots bounds how many database-backed tests run concurrently: the
+// testSchemaSequence makes every test schema name unique even when two
+// parallel tests read the same wall-clock nanosecond under load.
+var testSchemaSequence atomic.Uint64
+
+// suite parallelizes across the host's cores, but every replica keeps its
+// own connection pool and the postgres behind TEST_DATABASE_URL caps
+// concurrent connections. Serial tests acquire and release immediately.
+var dbTestSlots = make(chan struct{}, 12)
+
 func testDB(t *testing.T) Config {
 	t.Helper()
 	raw := os.Getenv("TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("set TEST_DATABASE_URL to run real PostgreSQL integration tests")
 	}
+	dbTestSlots <- struct{}{}
+	t.Cleanup(func() { <-dbTestSlots })
 	ctx := context.Background()
 	admin, e := pgxpool.New(ctx, raw)
 	if e != nil {
 		t.Fatal(e)
 	}
-	schemaName := fmt.Sprintf("test_%d", time.Now().UnixNano())
+	schemaSeq := testSchemaSequence.Add(1)
+	schemaName := fmt.Sprintf("test_%d_%d", time.Now().UnixNano(), schemaSeq)
 	if _, e = admin.Exec(ctx, "CREATE SCHEMA "+schemaName); e != nil {
 		t.Fatal(e)
 	}
@@ -79,7 +109,11 @@ func testDB(t *testing.T) Config {
 	q := u.Query()
 	q.Set("search_path", schemaName)
 	u.RawQuery = q.Encode()
-	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond}
+	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond, FeedInterval: 50 * time.Millisecond,
+		// A race-enabled build on a small runner multiplies the bcrypt
+		// hashing time past the test clients' timeout (#378); the cheapest
+		// sound cost keeps the tests fast without touching production.
+		BcryptCost: bcrypt.MinCost}
 }
 func newTestReplica(t *testing.T, cfg Config) *App {
 	t.Helper()
@@ -119,6 +153,9 @@ func eventually(t *testing.T, fn func() bool) {
 	t.Fatal("condition did not converge")
 }
 func TestIntegration(t *testing.T) {
+	// Not parallel: the ACME subtest swaps the process-global
+	// http.DefaultTransport, which every parallel test's http.Client reads
+	// per call. Running exclusively keeps that write from racing them.
 	cfg := testDB(t)
 	a, b := newTestReplica(t, cfg), newTestReplica(t, cfg)
 	ctx := context.Background()
@@ -268,9 +305,7 @@ func TestIntegration(t *testing.T) {
 		c.t = t
 		ca := newTestCA(t, a, b)
 		defer ca.server.Close()
-		old := http.DefaultTransport
-		http.DefaultTransport = ca.server.Client().Transport
-		defer func() { http.DefaultTransport = old }()
+		swapDefaultTransport(t, ca.server.Client().Transport)
 		c.call("GET", "/api/acme/directory?url="+url.QueryEscape(ca.server.URL+"/directory"), nil, 200)
 		c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": false}, 400)
 		account := mustID(t, c.call("POST", "/api/acme/accounts", map[string]any{"directory": ca.server.URL + "/directory", "email": "admin@example.com", "accept_terms": true}, 201))

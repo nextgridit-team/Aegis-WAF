@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -45,12 +46,84 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
-		return invalid("invalid JSON request")
+		return invalid("invalid JSON request: " + decodeFailure(e))
 	}
 	if e := d.Decode(new(any)); e != io.EOF {
 		return invalid("provide one JSON object")
 	}
 	return nil
+}
+
+// decodeFailure names a JSON decoding problem without echoing request
+// values: the unknown field name, the field path and types for a wrong
+// type, or the byte offset of malformed JSON. Names, paths, JSON type
+// words and offsets are the only request-derived content it reports.
+func decodeFailure(e error) string {
+	var syntax *json.SyntaxError
+	if errors.As(e, &syntax) {
+		return fmt.Sprintf("malformed JSON at byte offset %d: %s", syntax.Offset, syntax.Error())
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(e, &typeErr) {
+		field := typeErr.Field
+		if field == "" {
+			field = "the request body"
+		}
+		return fmt.Sprintf("field %q has the wrong type: expected %s, got %s", field, jsonTypeName(typeErr.Type), typeErr.Value)
+	}
+	var maxBytes *http.MaxBytesError
+	if errors.As(e, &maxBytes) {
+		return "request body exceeds the size limit"
+	}
+	if errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) {
+		return "request body is empty or truncated"
+	}
+	if field, ok := unknownJSONField(e); ok {
+		return fmt.Sprintf("unknown field %q", field)
+	}
+	return "provide a single JSON object of the expected shape"
+}
+
+// unknownJSONField extracts the field name Go's decoder reports for
+// DisallowUnknownFields rejections (`json: unknown field "x"`).
+func unknownJSONField(e error) (string, bool) {
+	quoted, ok := strings.CutPrefix(e.Error(), "json: unknown field ")
+	if !ok {
+		return "", false
+	}
+	name, err := strconv.Unquote(quoted)
+	if err != nil {
+		return "", false
+	}
+	return name, true
+}
+
+// jsonTypeName describes a Go type with JSON vocabulary so decode errors
+// never leak internal package or struct names.
+func jsonTypeName(t reflect.Type) string {
+	if t == nil {
+		return "a JSON value"
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		return jsonTypeName(t.Elem())
+	case reflect.Slice, reflect.Array:
+		if t.Elem().Kind() == reflect.Uint8 {
+			return "a string"
+		}
+		return "an array"
+	case reflect.Map, reflect.Struct:
+		return "an object"
+	case reflect.String:
+		return "a string"
+	case reflect.Bool:
+		return "a boolean"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return "an integer"
+	case reflect.Float32, reflect.Float64:
+		return "a number"
+	}
+	return "a JSON value"
 }
 func hash(s string) string { b := sha256.Sum256([]byte(s)); return hex.EncodeToString(b[:]) }
 
@@ -58,6 +131,17 @@ type identity struct {
 	ID                   int64
 	Username, CSRF, Role string
 	MFAEnabled           bool
+	// ApplicationScope is the administrator's per-application authority set.
+	// nil means "all applications" — the default for every administrator
+	// unless an explicit scope is recorded. Agent-key invocations also carry
+	// nil: they are not administrator sessions and keep their own scope
+	// model in agentAccess.
+	ApplicationScope []int64
+	// TightenOnly and AgentCaps carry an agent key's boundary (#224) onto
+	// the shared handlers, which enforce ownership, TTLs, caps and policy
+	// deltas. Both stay zero for administrator sessions.
+	TightenOnly bool
+	AgentCaps   agentCaps
 }
 type endpoint func(http.ResponseWriter, *http.Request, identity) error
 
@@ -75,7 +159,21 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				respond(w, 403, map[string]string{"error": "agent operation rejected"})
 				return
 			}
-			who = identity{Username: fmt.Sprintf("agent-key:%d", invocation.Principal.ID)}
+			// Key boundaries (#224) sit beside the scope check, before any
+			// handler, exactly like the administrator application-scope
+			// check below: application scope, tighten-only and caps load
+			// with the key on every request, and refusals are audited.
+			if e := a.authorizeAgentInvocation(ctx, r, invocation.Principal); e != nil {
+				var refusal agentRefusedError
+				if errors.As(e, &refusal) {
+					a.auditAgentRefusal(ctx, invocation.Principal, refusal, r.Pattern)
+					respond(w, 403, map[string]string{"error": refusal.message})
+					return
+				}
+				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
+				return
+			}
+			who = identity{Username: fmt.Sprintf("agent-key:%d", invocation.Principal.ID), ApplicationScope: invocation.Principal.ApplicationScope, TightenOnly: invocation.Principal.TightenOnly, AgentCaps: invocation.Principal.Caps}
 		}
 		if auth && !internal {
 			var cookie *http.Cookie
@@ -84,7 +182,8 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				respond(w, 401, map[string]string{"error": "authentication required"})
 				return
 			}
-			e = a.db.QueryRow(ctx, "SELECT a.id,a.username,a.role,a.mfa_enrolled_at IS NOT NULL,s.csrf FROM sessions s JOIN administrators a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>now()", hash(cookie.Value)).Scan(&who.ID, &who.Username, &who.Role, &who.MFAEnabled, &who.CSRF)
+			var rawScope []byte
+			e = a.db.QueryRow(ctx, "SELECT a.id,a.username,a.role,a.mfa_enrolled_at IS NOT NULL,s.csrf,a.application_scope FROM sessions s JOIN administrators a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>now()", hash(cookie.Value)).Scan(&who.ID, &who.Username, &who.Role, &who.MFAEnabled, &who.CSRF, &rawScope)
 			if errors.Is(e, pgx.ErrNoRows) {
 				respond(w, 401, map[string]string{"error": "session expired"})
 				return
@@ -93,12 +192,24 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				respond(w, 503, map[string]string{"error": "session store unavailable"})
 				return
 			}
+			// A scope that fails to parse denies everything except
+			// self-service: the column only ever holds validated values, so
+			// an unparseable one means the record was tampered with.
+			who.ApplicationScope = parseApplicationScope(rawScope)
 			// Role enforcement lives here, before any handler runs, so the
 			// operation-domain matrix applies to every route registration and
 			// cannot be bypassed by an individual handler or the dashboard.
 			// Agent-key invocations keep their own scope check instead.
 			if !roleAtLeast(who.Role, adminRouteRole(r.Pattern)) {
 				respond(w, 403, map[string]string{"error": "insufficient administrator role for this operation"})
+				return
+			}
+			// Application-scope enforcement sits beside the role check in the
+			// same middleware: a scoped administrator cannot reach
+			// out-of-scope applications or workspace-wide authorities through
+			// any route registration, and unrecognized requests fail closed.
+			if !a.authorizeAdminScope(ctx, r, who) {
+				respond(w, 403, map[string]string{"error": "operation is outside this administrator's application scope"})
 				return
 			}
 			// Session inventory accounting: a best-effort last-seen refresh,
@@ -137,10 +248,12 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 func (a *App) Management() http.Handler {
 	m := http.NewServeMux()
 	applicationAccessAPI(a, m)
+	applicationDeclarationsAPI(a, m)
 	m.Handle("GET /metrics", a.metricsHandler())
 	m.HandleFunc("GET /api/metrics", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { a.serveMetrics(w, r); return nil }))
 	alertAPI(a, m)
 	rateStateAPI(a, m)
+	clientRiskAPI(a, m)
 	logSettingsAPI(a, m)
 	dashboardAPI(a, m)
 	signatureAPI(a, m)
@@ -169,6 +282,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/setup", a.wrap(false, a.setup))
 	m.HandleFunc("POST /api/login", a.wrap(false, a.login))
 	adminAPI(a, m)
+	adminSSORoutes(a, m)
 	m.HandleFunc("POST /api/logout", a.wrap(true, a.logout))
 	m.HandleFunc("GET /api/me", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		respond(w, 200, map[string]any{"username": i.Username, "csrf": i.CSRF, "role": i.Role, "mfa_enabled": i.MFAEnabled})
@@ -179,9 +293,10 @@ func (a *App) Management() http.Handler {
 		if s := a.active.Load(); s != nil {
 			v = s.version
 		}
-		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.dropped.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback()})
+		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.loss.total(), "dropped_access_logs_by_cause": a.loss.snapshot(), "access_events_generated": a.accessSequence.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "access_spool": a.spool.Snapshot(), "dropped_spool_overflow": a.spoolOverflow.Load(), "dropped_spool_expired": a.spoolExpired.Load(), "dropped_spool_corrupt": a.spoolCorrupt.Load(), "dropped_spool_write_failed": a.spoolWriteFailed.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback()})
 		return nil
 	}))
+	m.HandleFunc("GET /api/key-rotation", a.wrap(true, a.serveKeyRotation))
 	m.HandleFunc("GET /api/sites", a.wrap(true, a.listSites))
 	m.HandleFunc("GET /api/config-export", a.wrap(true, a.exportConfig))
 	m.HandleFunc("POST /api/config-import", a.wrap(true, a.importConfig))
@@ -189,6 +304,9 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
 	m.HandleFunc("PUT /api/sites/{id}", a.wrap(true, a.saveSite))
 	m.HandleFunc("DELETE /api/sites/{id}", a.wrap(true, a.deleteSite))
+	m.HandleFunc("GET /api/sites/{id}/api-contract", a.wrap(true, a.apiContractCurrent))
+	m.HandleFunc("POST /api/sites/{id}/api-contract", a.wrap(true, a.apiContractImport))
+	m.HandleFunc("GET /api/sites/{id}/api-contract/endpoints", a.wrap(true, a.apiContractEndpoints))
 	m.HandleFunc("GET /api/certificates", a.wrap(true, a.listCertificates))
 	m.HandleFunc("POST /api/certificates", a.wrap(true, a.upload))
 	m.HandleFunc("PUT /api/certificates/{id}", a.wrap(true, a.upload))
@@ -202,6 +320,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("GET /api/acme/jobs", a.wrap(true, a.listJobs))
 	m.HandleFunc("POST /api/acme/jobs/{id}/retry", a.wrap(true, a.retryJob))
 	m.HandleFunc("GET /api/audit", a.wrap(true, a.listAudit))
+	savedSearchAPI(a, m)
 	m.HandleFunc("GET /api/access-logs", a.wrap(true, a.listAccess))
 	m.HandleFunc("GET /api/access-logs/export", a.wrap(true, a.exportAccessLogs))
 	m.HandleFunc("GET /api/access-logs/{id}", a.wrap(true, a.requestDetails))
@@ -238,6 +357,13 @@ func (a *App) authLimit(r *http.Request) error {
 	return a.throttle(r.Context(), "global", 200, time.Minute)
 }
 func audit(ctx context.Context, tx pgx.Tx, actor, action, resource string) error {
+	// A receipt-backed live mutation records which simulation authorized it.
+	// The stamp is derived from the invocation the proxy validated against:
+	// rows for simulation-scoped mutations only persist when consumeSimulation
+	// succeeded inside the same transaction, so the link is never forged.
+	if invocation, ok := ctx.Value(agentInvocationKey{}).(agentInvocation); ok && invocation.SimulationID != "" && requiresRuleSimulation(invocation.Pattern) {
+		resource += " simulation=" + receiptIdentifier(invocation.SimulationID)
+	}
 	_, e := tx.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,$2,$3)", actor, action, resource)
 	return e
 }
@@ -261,7 +387,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if len(body.Username) < 3 || len(body.Username) > 64 || strings.TrimSpace(body.Username) != body.Username || len(body.Password) < 14 || len(body.Password) > 72 {
 		return invalid("username must be 3–64 characters; password must be 14–72 bytes")
 	}
-	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), 12)
+	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -293,6 +419,8 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	return nil
 }
 
+// The dummy hash equalizes unknown-username login timing; it keeps the
+// production cost because it is generated before any configuration is read.
 var dummyPassword, _ = bcrypt.GenerateFromPassword([]byte("invalid-login-timing-placeholder"), 12)
 
 func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -312,7 +440,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var id int64
 	var pw string
 	var mfaEnrolled bool
-	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1", b.Username).Scan(&id, &pw, &mfaEnrolled)
+	// Accounts provisioned over SSO carry no local password; they are
+	// skipped exactly like unknown usernames so a local takeover of their
+	// name is impossible.
+	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1 AND password_hash IS NOT NULL", b.Username).Scan(&id, &pw, &mfaEnrolled)
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		return e
 	}
@@ -391,6 +522,17 @@ func (a *App) logout(w http.ResponseWriter, r *http.Request, i identity) error {
 func (a *App) list(w http.ResponseWriter, r *http.Request, sql string) error {
 	var data []byte
 	if e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM ("+sql+") x").Scan(&data); e != nil {
+		return e
+	}
+	respond(w, 200, json.RawMessage(data))
+	return nil
+}
+
+// listArgs is list with bind parameters — used by the scoped list
+// endpoints that filter on an agent key's application scope (#224).
+func (a *App) listArgs(w http.ResponseWriter, r *http.Request, sql string, args ...any) error {
+	var data []byte
+	if e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM ("+sql+") x", args...).Scan(&data); e != nil {
 		return e
 	}
 	respond(w, 200, json.RawMessage(data))
@@ -619,7 +761,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		// against the post-save state on every site save, not only when an
 		// initial policy is attached. The site row above is already updated,
 		// so the distinct-active-config and capacity counts see this change.
-		if e := checkPolicyAssignments(r.Context(), tx, a.managedEngineLimit()); e != nil {
+		if e := checkPolicyAssignments(r.Context(), tx); e != nil {
 			return e
 		}
 		if e := validateAddressConsumers(r.Context(), tx); e != nil {

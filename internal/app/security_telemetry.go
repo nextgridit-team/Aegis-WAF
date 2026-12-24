@@ -83,12 +83,38 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 		}
 	}
 	attrs := []slog.Attr{
-		slog.String("request_id", e.requestID), slog.String("host", e.host), slog.String("site_name", e.siteName), slog.String("policy_name", e.policyName),
+		slog.String("request_id", e.requestID), slog.String("replica", e.replica), slog.Uint64("sequence", e.sequence), slog.String("host", e.host), slog.String("site_name", e.siteName), slog.String("policy_name", e.policyName),
 		slog.String("country", e.country), slog.String("region_code", e.regionCode), slog.String("region_name", e.regionName),
 		slog.Int("schema_version", 1), slog.String("event", kind), slog.String("action", action), slog.Time("timestamp", e.at.UTC()), slog.Time("request_at", e.at),
 		slog.Int64("site_id", e.site), slog.Int64("policy_id", e.policyID), slog.Int64("policy_revision", e.policyRevision), slog.String("client_ip", e.peer), slog.String("method", e.method), slog.Int("status", e.status), slog.String("response_source", responseSource), slog.Int64("duration_ms", e.duration),
 		slog.Any("rule_triggered", triggers), slog.Any("matched_payload", payload), slog.String("matched_payload_source", source), slog.Bool("payload_truncated", truncated),
 		slog.Any("rule_ids", ids), slog.Any("signature_ids", signatureIDs), slog.Any("signals", signals), slog.Any("network_access", e.network), slog.Any("bot", e.bot),
+	}
+	if len(e.managed.Decoded) > 0 {
+		// Layer "decode": field, transformation chain and rule ids of each
+		// decoded match, so an exception can be scoped to that parameter.
+		attrs = append(attrs, slog.Any("decoded", e.managed.Decoded))
+	}
+	if len(e.managed.GraphQLWaived) > 0 {
+		// Layer "graphql": which arguments were confirmed as documents and
+		// which rules' weight on them was not counted.
+		attrs = append(attrs, slog.Any("graphql", map[string]any{"fields": e.managed.GraphQLFields, "waived_rule_ids": e.managed.GraphQLWaived}))
+	}
+	if len(e.managed.HeaderFields) > 0 {
+		// Layer "header": the request headers whose values, inspected as
+		// arguments header.<name>, matched; an exception can name that
+		// parameter.
+		attrs = append(attrs, slog.Any("headers", e.managed.HeaderFields))
+	}
+	if len(e.managed.PathFields) > 0 {
+		// Layer "path": the URL path segments, inspected as arguments
+		// path.<n>, that matched; an exception can name that parameter.
+		attrs = append(attrs, slog.Any("path", e.managed.PathFields))
+	}
+	if e.managed.XML != nil {
+		// Layer "xml": the field and kind of declaration found, so an
+		// operator can see which document and why.
+		attrs = append(attrs, slog.Any("xml", e.managed.XML))
 	}
 	if e.evidence != nil {
 		attrs = append(attrs, slog.String("evidence_id", e.evidence.id))

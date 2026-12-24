@@ -17,27 +17,73 @@ Aegis uses declarative WAF matchers, not executable Nuclei templates.
 4. Add matching, legitimate nonmatching and useful near-match/case/encoding
    regression fixtures. Use harmless synthetic requests, not live exploit tests
    against third parties. Preserve attribution and license compatibility.
-5. Run the checks below, commit the individual rule, regenerated package and release descriptor,
-   then open a PR using the [community-rule template](../.github/PULL_REQUEST_TEMPLATE/community-rule.md).
+5. Run the checks below and commit the individual rule and its fixtures. Do not
+   commit the generated package or release descriptor: after merge, a community
+   feed rebuild PR regenerates them from main, so rule PRs do not conflict with
+   each other. If you do regenerate them, commit the rule, package and
+   descriptor together as before — CI then runs the full freshness check on
+   your PR. Open a PR using the
+   [community-rule template](../.github/PULL_REQUEST_TEMPLATE/community-rule.md).
    Include the command output and explain compatibility tradeoffs. CI runs
    isolated validation without production credentials or external target scans. The official release must also fit the baseline execution budget; increasing catalogue capacity alone does not increase policy capacity.
 6. Address review comments. A changed rule needs a higher revision; changes after
    approval require fresh review when the documented branch protection is active.
 
 ```sh
-python3 scripts/build-rule-feed.py
-python3 scripts/build-rule-feed.py --check
-python3 scripts/check-rule-revisions.py --base-ref origin/main
+python3 scripts/build-rule-feed.py --check --sources
+python3 scripts/check-rule-revisions.py --base-ref origin/main --pr
 go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'
 ```
 
 For a new file, start revision 1. For any edit to an existing rule's bytes,
-including formatting or metadata, increment its revision. The generator updates
-package checksum and increases the release revision. Rebase competing feed PRs and
-regenerate the package and descriptor when necessary. Existing entries keep their stable IDs.
+including formatting or metadata, increment its revision. The sources check
+validates the rules and that the artifacts would build; the revision gate
+accepts the untouched release descriptor because regeneration is deferred to
+the community feed rebuild PR after merge. Competing rule PRs no longer
+conflict: each carries only its source files and tests. Existing entries keep
+their stable IDs.
 Checks cover bounded rules, required metadata, SHA-256, revisions and positive /
 negative regression cases. They do not prove exploit coverage or low false-positive
 rates for every application.
+
+## Contribute a detection file
+
+Detection files extend coverage for attack classes where the CRS anomaly engine
+has known gaps (NoSQL query operators, LDAP filter injection, mail header and
+command injection, template/SSI injection, modern XSS variants). They are
+ModSecurity/SecLang syntax under `rules/community/detections/<class>.conf` and
+ship inside the same signed release package as the JSON rules, so the submission
+path is identical: fork, add a file, run the checks above, open a PR. Commit the
+detection file and its held-out cases only; like rule PRs, detection PRs do not
+touch the release artifacts. The builder collects `detections/*.conf`
+automatically and bumps the release descriptor to schema 4 when the community
+feed rebuild regenerates the package.
+
+Authoring constraints, enforced at parse time on every load:
+
+- IDs live in the 600000–609999 band, one stable ID per rule, kebab-case file
+  names (`[a-z0-9][a-z0-9-]*.conf`), at most 32 files of 64 KiB each per pack.
+- Every rule is `phase:2`, `pass`, `t:none,t:urlDecodeUni` (optionally followed
+  by `t:lowercase`) and `severity:'CRITICAL'` with a `msg:'...'` summary, an
+  `attack-class/<name>` tag and a `paranoia-level/1` tag. Phase 1 is rejected:
+  pack rules must score after CRS initialization (rule 901) sets the scoring
+  variables and before the blocking evaluation (rule 949) reads them. The
+  `urlDecodeUni` transform decodes percent-encoded values for matching — the
+  same transform CRS applies to these targets — so a payload sent percent-
+  encoded in a placement no parser decodes (multipart part, JSON string, text
+  body) reaches the regex decoded, like query and form values already do.
+- No disruptive actions (`deny`, `drop`, `redirect`, …). Pack rules only carry
+  `setvar:tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}` — the
+  policy's mode, paranoia level and thresholds keep deciding.
+- Regexes are Go RE2 (coraza): no lookaheads and no backreferences.
+- The file's rules apply to every policy with
+  `managed_signatures.detection_pack` enabled; operators can exclude a pack
+  rule ID like any CRS rule.
+
+Record benign look-alikes as held-out cases (`tests/efficacy/heldout/`) in the
+same PR: a detection file whose matches raise the benign block rate is a
+regression, not a tuning exercise. Never edit recorded cases to make a number
+improve; add new cases instead.
 
 ## Maintainer review and publication
 
@@ -49,8 +95,10 @@ exceeds the matcher or a broad block is not adequately explained.
 
 A maintainer approval is separate from green CI. Merge accepted rules through a
 pull request; do not auto-merge submissions solely because tests pass. Merged
-individual JSON files, generated package and release descriptor become available at the main-branch
-community URL. Rule-only merges run community validation without rebuilding the application image; running installations use feed sync. Application, nightly and manual image builds still depend on community validation. Rejected,
+individual JSON files and detection sources are picked up when the community
+feed rebuild PR regenerates the package and release descriptor, after which they
+become available at the main-branch
+community URL; main's freshness check enforces that regeneration. Rule-only merges run community validation without rebuilding the application image; running installations use feed sync. Application, nightly and manual image builds still depend on community validation. Rejected,
 open and unmerged PRs never enter that feed. Fork owners can publish a separate
 feed, but that is not the reviewed Aegis community source.
 

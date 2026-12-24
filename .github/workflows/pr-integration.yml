@@ -1,0 +1,56 @@
+name: PR integration
+# The PostgreSQL integration and race suite on every pull request and on every
+# merge-queue group, the same command and services the main build runs before
+# it publishes (image.yml, build-publish). The merge-queue run tests exactly the
+# commit that will land on main, so the suite gates every merge once, on the
+# merged result; lanes run quick, focused checks locally instead of the full
+# suite.
+on:
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+concurrency:
+  group: pr-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    name: PostgreSQL integration and race checks
+    runs-on: ubuntu-latest
+    # The suite's own timeout is 45 minutes; leave time for it to report.
+    timeout-minutes: 55
+    env:
+      TEST_REDIS_ADDRESS: 127.0.0.1:6379
+      TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: aegis_ci
+          POSTGRES_DB: aegis_ci
+          POSTGRES_PASSWORD: ci-test-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aegis_ci -d aegis_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Formatting and static checks
+        run: |
+          test -z "$(gofmt -l cmd internal skills rules/community)"
+          go test -count=1 -run TestAgentManagementContractMatchesAreaFiles ./internal/app/
+          go vet ./...
+      - name: PostgreSQL integration and race checks
+        run: go test -race -count=1 -timeout=45m ./...

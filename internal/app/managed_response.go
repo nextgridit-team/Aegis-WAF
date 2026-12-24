@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -26,6 +27,7 @@ type managedResponseState struct {
 	clientIP netip.Addr
 	reliable bool
 	runtime  *managedSignatureRuntime
+	options  managedSignatureOptions
 	result   *managedSignatureResult
 	blocked  *bool
 	tx       types.Transaction
@@ -50,17 +52,12 @@ func (s *managedResponseState) Close() {
 		}
 	})
 }
-func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntime, result *managedSignatureResult) {
+func collectManagedMatches(tx types.Transaction, options managedSignatureOptions, runtime *managedSignatureRuntime, result *managedSignatureResult) {
 	ids := map[int]bool{}
 	for _, id := range result.RuleIDs {
 		ids[id] = true
 	}
-	for _, match := range tx.MatchedRules() {
-		id := match.Rule().ID()
-		if runtime.Reportable[id] {
-			ids[id] = true
-		}
-	}
+	engineRule := managedDenyRule(tx, runtime, result, ids)
 	result.RuleIDs = result.RuleIDs[:0]
 	for id := range ids {
 		result.RuleIDs = append(result.RuleIDs, id)
@@ -69,6 +66,63 @@ func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntim
 	result.Matches = len(result.RuleIDs)
 	if len(result.RuleIDs) > 128 {
 		result.RuleIDs = result.RuleIDs[:128]
+	}
+	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
+		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
+	}
+}
+
+// managedDenyRule folds the matched rules into the reportable id set and
+// returns the engine deny rule that explains the denial, if any. The
+// threshold-waived blocking evaluation is not a detection (issue #148);
+// argument-limit rules win over parse failures so the recorded reason stays
+// actionable (issue #117).
+func managedDenyRule(tx types.Transaction, runtime *managedSignatureRuntime, result *managedSignatureResult, ids map[int]bool) int {
+	engineRule := 0
+	for _, match := range tx.MatchedRules() {
+		id := match.Rule().ID()
+		if id == proseBlockingRule && result.belowThreshold {
+			continue
+		}
+		if runtime.Reportable[id] {
+			ids[id] = true
+		}
+		// Engine deny rules explain request-side denials that are not
+		// signature matches.
+		if engineDenyRules[id] && (engineRule == 0 || id == 200004 || id == 200005) {
+			engineRule = id
+		}
+	}
+	return engineRule
+}
+
+// engineDenyRules are the @coraza.conf-recommended rules, and the
+// text/plain rule beside them, that reject a request themselves. The remaining engine rules (200000/200001/200006 body
+// processor selectors) are pass rules that match every request of their
+// content type and must not be read as denials.
+var engineDenyRules = map[int]bool{
+	200002: true, // request body failed to parse
+	200003: true, // multipart body failed strict validation
+	200004: true, // argument limit reached (GET/path)
+	200005: true, // argument limit reached (POST body)
+	200009: true, // request URI failed to parse
+
+	plainRefusedRule: true, // text/plain body is cross-site or another format
+}
+
+// engineRuleReason explains an engine setup denial without recording any
+// request values. The argument limit is the policy option, so the reason
+// names the configured value rather than the request that tripped it.
+func engineRuleReason(id, argumentLimit int) string {
+	switch id {
+	case 200004, 200005:
+		return fmt.Sprintf("argument limit %d exceeded", argumentLimit)
+	case 200003:
+		return "multipart request body failed strict validation"
+	case plainRefusedRule:
+		return "text/plain body is cross-site or not plain text"
+	default:
+		return "request body failed to parse"
 	}
 }
 
@@ -107,14 +161,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 		if recover() != nil {
 			err = s.reject("error")
 		}
-		collectManagedMatches(tx, s.runtime, s.result)
+		collectManagedMatches(tx, s.options, s.runtime, s.result)
 		tx.Close()
 		s.tx = nil
 		if !buffered {
 			s.Close()
 		}
 	}()
-	options := s.runtime.Options
+	options := s.options
 	enforce := options.ResponseMode == "block"
 	for key, values := range response.Header {
 		for _, value := range values {
@@ -180,6 +234,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 		return s.reject("error")
 	}
 	if reject, _ := managedInterruption(interruption); reject && enforce {
+		return s.reject("match")
+	}
+	// The engine is DetectionOnly: CRS's outbound blocking evaluation
+	// (959100, phase 4) matches without disrupting, and the per-transaction
+	// outbound threshold set before phase 3 made its comparison carry this
+	// policy's threshold. Apply its denial here, exactly where the compiled
+	// engine's deny interrupted.
+	if enforce && matchedOutboundThreshold(tx) {
 		return s.reject("match")
 	}
 	// Replay exactly the consumed bytes, including the sentinel byte. The body

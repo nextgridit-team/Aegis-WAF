@@ -17,6 +17,21 @@ type detailedCustomRule struct {
 	Definition       *RuleSpec `json:"definition,omitempty"`
 }
 
+// appendPackEntries adds detection-pack inventory rows so matched pack rule
+// IDs can be attributed. Failures leave the curated inventory unchanged:
+// request details degrade, they do not fail.
+func appendPackEntries(ctx context.Context, tx pgx.Tx, entries []signatureEntry) []signatureEntry {
+	pack, err := loadDetectionPack(ctx, tx)
+	if err != nil || len(pack.Files) == 0 {
+		return entries
+	}
+	packEntries, err := detectionPackInventory(pack)
+	if err != nil {
+		return entries
+	}
+	return append(entries, packEntries...)
+}
+
 func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity) error {
 	id, e := resourceID(r)
 	if e != nil {
@@ -133,6 +148,17 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 			if err != nil {
 				managedState = "unavailable"
 			} else {
+				// Feed-shipped detection pack rules (6000xx) are not part of
+				// the curated set; attribute them from the pack files.
+				packIDs := 0
+				for _, id := range event.Managed.RuleIDs {
+					if detectionPackBand(id) {
+						packIDs++
+					}
+				}
+				if packIDs > 0 {
+					entries = appendPackEntries(r.Context(), tx, entries)
+				}
 				matched := map[int]bool{}
 				for _, id := range event.Managed.RuleIDs {
 					matched[id] = true
@@ -165,6 +191,10 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 	if len(policyRaw) > 0 {
 		historical = json.RawMessage(policyRaw)
 	}
-	respond(w, 200, map[string]any{"event": json.RawMessage(raw), "application": map[string]any{"name": siteName, "current_hostnames": domains}, "policy_snapshot": historical, "custom_rules": custom, "managed_rules": managed, "managed_metadata": managedState, "evidence": captured, "evidence_state": evidenceState, "evidence_expires_at": evidenceExpires})
+	detail := map[string]any{"event": json.RawMessage(raw), "application": map[string]any{"name": siteName, "current_hostnames": domains}, "custom_rules": custom, "managed_rules": managed, "managed_metadata": managedState, "evidence": captured, "evidence_state": evidenceState, "evidence_expires_at": evidenceExpires}
+	if r.URL.Query().Get("include_policy_snapshot") == "true" {
+		detail["policy_snapshot"] = historical
+	}
+	respond(w, 200, detail)
 	return nil
 }

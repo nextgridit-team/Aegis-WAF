@@ -158,6 +158,7 @@ func captchaAnswer(t *testing.T, a *App, cookie *http.Cookie) (botClaims, string
 	return claims, string(digits)
 }
 func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, forwarded := captchaFixture(t)
 	w, event := botProbe(t, a, "GET", "/", "Mozilla/5.0 Chrome/144", "")
 	if w.Code != 200 || len(w.Result().Cookies()) != 0 || event.bot.Decision != "allow" {
@@ -223,7 +224,7 @@ func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
 	for i := range digits {
 		digits[i] += '0'
 	}
-	proof, e := a.solveBotChallenge(context.Background(), br, next, string(digits), 30)
+	proof, _, e := a.solveBotChallenge(context.Background(), br, next, string(digits), 30)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -241,6 +242,7 @@ func TestCaptchaSelectiveCrossReplicaAndBoundaries(t *testing.T) {
 }
 
 func TestCaptchaAttemptsOriginReplayAndExpiry(t *testing.T) {
+	t.Parallel()
 	a, b, _, _, _ := captchaFixture(t)
 	w, _ := botProbe(t, a, "GET", "/", "headlesschrome", "")
 	pending := cookieNamed(t, w, botPendingCookie)
@@ -271,7 +273,7 @@ func TestCaptchaAttemptsOriginReplayAndExpiry(t *testing.T) {
 		wg.Add(1)
 		go func(app *App) {
 			defer wg.Done()
-			proof, e := app.solveBotChallenge(context.Background(), botRequest{scope: claims.Scope, binding: claims.Binding}, claims, answer, 30)
+			proof, _, e := app.solveBotChallenge(context.Background(), botRequest{scope: claims.Scope, binding: claims.Binding}, claims, answer, 30)
 			if e == nil && proof.ID != "" {
 				successes.Add(1)
 			}
@@ -289,6 +291,7 @@ func TestCaptchaAttemptsOriginReplayAndExpiry(t *testing.T) {
 }
 
 func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
+	t.Parallel()
 	a, _, _, site, _ := captchaFixture(t)
 	w, _ := botProbe(t, a, "GET", "/", "headlesschrome", "")
 	pending := cookieNamed(t, w, botPendingCookie)
@@ -319,12 +322,12 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 	w, _ = botProbe(t, a, "POST", botChallengePrefix+"/verify", "headlesschrome", form, pending)
 	clearance := cookieNamed(t, w, botClearanceCookie)
 	set, _ := bundledSignatureSet()
-	managed, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block"})
+	managed, managedOptions, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block"})
 	if e != nil {
 		t.Fatal(e)
 	}
 	policy := a.active.Load().protection[site]
-	a.active.Load().policyBindings = map[int64][]compiledPolicyBinding{site: {{Protection: policy, Managed: managed}}}
+	a.active.Load().policyBindings = map[int64][]compiledPolicyBinding{site: {{Protection: policy, ManagedOptions: managedOptions, ManagedKey: managed.Key, ManagedSet: &set}}}
 	w, event := botProbe(t, a, "GET", "/?q="+url.QueryEscape("1' UNION SELECT password FROM users --"), "headlesschrome", "", clearance)
 	if w.Code != 403 || event.bot.Decision != "cleared" || len(event.managed.RuleIDs) == 0 {
 		t.Fatalf("clearance bypassed signatures: %d %+v", w.Code, event)
@@ -347,6 +350,7 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 }
 
 func TestCaptchaOwnedHeadersCannotBeOverridden(t *testing.T) {
+	t.Parallel()
 	a, _, _, site, _ := captchaFixture(t)
 	settings, _ := normalizeHeaders(HeaderSettings{ResponseSet: map[string]string{"Content-Type": "application/json", "Cache-Control": "public,max-age=99999", "Content-Security-Policy": "default-src 'none'"}, ResponseRemove: []string{"Set-Cookie"}, HSTS: &HSTSSettings{Enabled: true, MaxAgeSeconds: 86400}})
 	for _, route := range a.active.Load().routes {

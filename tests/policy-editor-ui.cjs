@@ -61,12 +61,34 @@ const path = require("node:path");
           scope: "site-wide",
         },
       ],
+      deception: {
+        traps: [
+          { path_pattern: "/.env" },
+          { path_pattern: "/gone", match: "exact", method: "POST" },
+        ],
+        decoy_response: "content",
+        decoy_content: "<!doctype html><html><body>gone</body></html>",
+      },
       bot_challenge: {
         enabled: false,
         score_threshold: 73,
         clearance_minutes: 47,
         risk_requests_per_second: 61,
         risk_burst: 211,
+      },
+      client_risk: {
+        mode: "observe",
+        weights: {
+          managed_rule_hit: 4,
+          scanner_path: 2,
+          upstream_4xx: 1,
+          challenge_failure: 9,
+          rate_denial: 3,
+        },
+        half_life_s: 3600,
+        thresholds: { log: 12, challenge: 30, block: 60, long_block: 120 },
+        block_minutes: 20,
+        escalation_factor: 3,
       },
       managed_signatures: {
         set_id: "crs-fixture",
@@ -76,10 +98,12 @@ const path = require("node:path");
         outbound_threshold: 6,
         body_limit_bytes: 65600,
         body_limit_action: "process_partial",
+        argument_limit: 1000,
         response_mode: "observe",
         response_body_limit_bytes: 50000,
         response_body_limit_action: "process_partial",
         excluded_rule_ids: [941100],
+        application_presets: ["wordpress"],
         scoped_exclusions: [
           { rule_ids: [942100], path_prefix: "//search" },
           {
@@ -183,6 +207,21 @@ const path = require("node:path");
           },
           configurations: [],
         };
+      if (p === "/api/application-presets")
+        json = [
+          {
+            id: "wordpress",
+            name: "WordPress",
+            description: "Block-editor saves and posts",
+            exclusions: [
+              {
+                rule_ids: [941180],
+                path_prefix: "/wp-json/wp/v2/",
+                parameters: ["json.content"],
+              },
+            ],
+          },
+        ];
       if (p === "/api/policies") json = policies;
       if (
         /\/api\/policies(?:\/1)?$/.test(p) &&
@@ -204,6 +243,8 @@ const path = require("node:path");
                   enabled: saved.spec.community_mitigations.enabled,
                   mode: saved.spec.community_mitigations.mode,
                   update_mode: saved.spec.community_mitigations.update_mode,
+                  technologies:
+                    saved.spec.community_mitigations.technologies || [],
                   rules: [],
                 },
               },
@@ -250,6 +291,7 @@ const path = require("node:path");
       enabled: false,
       mode: "observe",
       update_mode: "pinned",
+      technologies: [],
       rule_ids: [],
     };
     expected.endpoint_rates = original.endpoint_rates.map((rate) => ({
@@ -257,6 +299,14 @@ const path = require("node:path");
       scope: "per-client",
       ...rate,
     }));
+    expected.deception = {
+      traps: [
+        { path_pattern: "/.env", match: "prefix" },
+        { path_pattern: "/gone", match: "exact", method: "POST" },
+      ],
+      decoy_response: "content",
+      decoy_content: "<!doctype html><html><body>gone</body></html>",
+    };
     expected.groups = original.groups.map(({ rules, ...g }) => ({
       ...g,
       rule_ids: [],
@@ -265,6 +315,53 @@ const path = require("node:path");
     assert.deepEqual(saved.applications, applications);
     assert.equal(saved.refresh_rules, false);
     assert.deepEqual(saved.refresh_rule_ids, []);
+    // Client risk scoring: the saved tuning round-trips through the editor,
+    // editing a field lands in the payload, and Off omits the object —
+    // absence means off, so the spec must not carry a tombstone.
+    await open();
+    await expand("Client risk scoring");
+    assert.equal(
+      await form().locator("[name=client_risk_mode]").inputValue(),
+      "observe",
+      "saved mode must be restored",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_weight_managed_rule_hit]").inputValue(),
+      "4",
+      "saved weight must be restored",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_threshold_log]").inputValue(),
+      "12",
+      "saved threshold must be restored",
+    );
+    await form().locator("[name=client_risk_half_life_s]").fill("7200");
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.client_risk.half_life_s,
+      7200,
+      "edited half-life must land in the saved spec",
+    );
+    assert.deepEqual(
+      { ...saved.spec.client_risk, half_life_s: 3600 },
+      structuredClone(original.client_risk),
+      "edited client_risk must save with every field intact",
+    );
+    await open();
+    await expand("Client risk scoring");
+    await form().locator("[name=client_risk_mode]").selectOption("off");
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.client_risk,
+      undefined,
+      "off must omit client_risk from the spec",
+    );
     await open();
     await section("Policy basics");
     const modes = form().getByRole("radiogroup", {
@@ -348,6 +445,39 @@ const path = require("node:path");
     assert.equal(await remove.isEnabled(), true);
     await remove.click();
     assert.equal(await form().locator(".policy-endpoint-rate-row").count(), 2);
+    // Deception traps: the structured editor drives the JSON field.
+    await form().getByRole("button", { name: "Add trap" }).click();
+    const trapRow = form().locator(".policy-deception-trap-row").last();
+    await trapRow.getByLabel("Path pattern", { exact: true }).fill("/.git/");
+    await trapRow.getByLabel("Method", { exact: true }).selectOption("POST");
+    const trapsJSON = form().locator("[name=deception]");
+    assert.equal(JSON.parse(await trapsJSON.inputValue()).traps.length, 3);
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).traps.at(-1), {
+      path_pattern: "/.git/",
+      match: "prefix",
+      method: "POST",
+    });
+    assert.deepEqual(JSON.parse(await trapsJSON.inputValue()).decoy_content, "<!doctype html><html><body>gone</body></html>");
+    await form()
+      .getByRole("button", { name: "Load suggested starter list" })
+      .click();
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 11);
+    assert.equal(
+      JSON.parse(await trapsJSON.inputValue()).traps[0].path_pattern,
+      "/.env",
+    );
+    await form().locator("#deception-decoy-response").selectOption("not_found");
+    assert.equal(
+      "decoy_response" in JSON.parse(await trapsJSON.inputValue()),
+      false,
+    );
+    await form()
+      .locator(".policy-deception-trap-row")
+      .last()
+      .getByRole("button", { name: "Remove trap" })
+      .click();
+    assert.equal(await form().locator(".policy-deception-trap-row").count(), 10);
+    await page.screenshot({ path: path.join(artifacts, "deception.png") });
     await page.screenshot({ path: path.join(artifacts, "traffic.png") });
     await section("Signature protection");
     assert.match(
@@ -376,6 +506,11 @@ const path = require("node:path");
       await form().locator("[name=signature_body_kib]").inputValue(),
       "1024",
     );
+    assert.equal(
+      await form().locator("[name=signature_argument_limit]").inputValue(),
+      "1000",
+    );
+    await form().locator("[name=signature_argument_limit]").fill("2500");
     await expand("Signature exceptions");
     assert.equal(await form().locator(".policy-exception-row").count(), 2);
     await form()
@@ -395,6 +530,31 @@ const path = require("node:path");
       rule_ids: [942100],
       path_prefix: "/api",
     });
+    // The GraphQL preset fills the #119 shape in one click: the two rules that
+    // read query syntax as an attack, scoped to the query argument on a path.
+    await form()
+      .getByRole("button", { name: "Add GraphQL exception", exact: true })
+      .click();
+    const graphqlRow = form().locator(".policy-exception-row").last();
+    assert.deepEqual(JSON.parse(await raw.inputValue()).at(-1), {
+      rule_ids: [942190, 932235],
+      path_prefix: "/graphql",
+      parameters: ["query", "json.query"],
+    });
+    assert.match(
+      await form().locator("[data-exception-status]").textContent(),
+      /GraphQL exception added/,
+    );
+    await graphqlRow
+      .getByLabel("Request path prefix", { exact: true })
+      .fill("/api/graphql");
+    assert.equal(
+      JSON.parse(await raw.inputValue()).at(-1).path_prefix,
+      "/api/graphql",
+    );
+    await graphqlRow
+      .getByRole("button", { name: "Remove exception 4", exact: true })
+      .click();
     const firstRow = form().locator(".policy-exception-row").first();
     await firstRow
       .getByRole("button", { name: "Choose rules", exact: true })
@@ -498,6 +658,10 @@ const path = require("node:path");
       await form().locator("[name=requests_per_second]").inputValue(),
       "39",
     );
+    assert.equal(
+      await form().locator("[name=signature_argument_limit]").inputValue(),
+      "2500",
+    );
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 950 });
       await section("Bot & flood protection");
@@ -554,6 +718,10 @@ const path = require("node:path");
       await form().locator("[name=signature_outbound_threshold]").inputValue(),
       "4",
     );
+    assert.equal(
+      await form().locator("[name=signature_argument_limit]").inputValue(),
+      "1000",
+    );
     await page.screenshot({ path: path.join(artifacts, "create.png") });
     // Explicit community mode survives form submission and reload, even while disabled.
     assert.equal(
@@ -576,6 +744,10 @@ const path = require("node:path");
     assert.equal(await officialRule.isDisabled(), false);
     await officialRule.uncheck();
     await form().getByLabel("Follow official feed automatically", { exact: true }).check();
+    // Technology selection drives technology-scoped guards; duplicates collapse.
+    await form()
+      .locator("[name=community_technologies]")
+      .fill("php, php");
     await page.screenshot({ path: path.join(artifacts, "community-mode.png") });
     await form().locator("[name=community_enabled]").uncheck();
     // Policy-owned API starting values and connection controls round-trip explicitly.
@@ -605,7 +777,17 @@ const path = require("node:path");
       ),
       new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]),
     );
+    await form().locator("[name=signature_types_auto]").uncheck();
+    await form()
+      .locator("[name=signature_allowed_content_types]")
+      .fill("application/x-ndjson, application/x-protobuf");
     await form().locator("[name=signature_stream_window_kib]").fill("16");
+    await expand("Signature exceptions");
+    // Field declarations moved to the application (#301); the policy keeps
+    // only the honour switch, which round-trips through the saved spec.
+    await form()
+      .locator("[name=signature_declarations]")
+      .selectOption("off");
     await section("Bot & flood protection");
     await expand("Connection and stream limits");
     await form()
@@ -622,11 +804,18 @@ const path = require("node:path");
       .click();
     await form().waitFor({ state: "detached" });
     assert.equal(saved.spec.managed_signatures.stream_window_bytes, 16384);
+    assert.deepEqual(saved.spec.managed_signatures.allowed_content_types, [
+      "application/x-ndjson",
+      "application/x-protobuf",
+    ]);
     assert.equal(saved.spec.mode, "observe");
     assert.equal(saved.spec.community_mitigations.mode, "observe");
     assert.equal(saved.spec.community_mitigations.update_mode, "follow");
     assert.deepEqual(saved.spec.community_mitigations.rule_ids, [101]);
+    assert.deepEqual(saved.spec.community_mitigations.technologies, ["php"]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
+    assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
+    assert.equal(saved.spec.managed_signatures.declarations, "off");
     assert.deepEqual(saved.spec.connection_limits, {
       enabled: true,
       max_concurrent: 5,
@@ -641,9 +830,63 @@ const path = require("node:path");
       .click();
     await form().waitFor({ state: "detached" });
     assert.deepEqual(saved.spec, savedAPI);
+    // Application presets: catalogue-driven checkboxes round-trip the selection.
+    await open();
+    await section("Signature protection");
+    const presetBox = form().locator(
+      '[name=application_preset][value="wordpress"]',
+    );
+    assert.equal(await presetBox.isChecked(), false);
+    assert.match(
+      await form().locator("[data-application-presets]").innerText(),
+      /WordPress/,
+    );
+    await presetBox.check();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.deepEqual(saved.spec.managed_signatures.application_presets, [
+      "wordpress",
+    ]);
+    await open();
+    await section("Signature protection");
+    assert.equal(await presetBox.isChecked(), true);
+    await presetBox.uncheck();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      Object.hasOwn(saved.spec.managed_signatures, "application_presets"),
+      false,
+    );
+    // Detection pack: checkbox round-trips a boolean and stays absent when off.
+    await open();
+    await section("Signature protection");
+    const packBox = form().locator('[name=signature_detection_pack]');
+    assert.equal(await packBox.isChecked(), false);
+    await packBox.check();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(saved.spec.managed_signatures.detection_pack, true);
+    await open();
+    await section("Signature protection");
+    assert.equal(await packBox.isChecked(), true);
+    await packBox.uncheck();
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      Object.hasOwn(saved.spec.managed_signatures, "detection_pack"),
+      false,
+    );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults",
+      "PASS: exact edit round trip; mode keyboard; scales; validation; scoped exceptions; endpoint rate overrides; country/method selection; failed save; responsive layouts; creation defaults; detection pack",
     );
   } finally {
     await browser.close();

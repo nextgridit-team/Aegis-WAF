@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -108,8 +109,25 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 				return e
 			}
 		} else {
-			if _, e := readRule(ctx, tx, id, true); e != nil {
+			prior, e := readRule(ctx, tx, id, true)
+			if e != nil {
 				return e
+			}
+			if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+				return e
+			}
+			if i.TightenOnly {
+				// #224: a tighten-only key may only edit its own rules, and
+				// the edit may not weaken a block or exceed the block
+				// lifetime bound.
+				if prior.Spec.Action == "block" && spec.Action != "block" {
+					a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
+					return invalid("tighten-only keys cannot turn a blocking rule into a weaker action")
+				}
+				if spec.Action == "block" && spec.TTLSeconds != 0 && (spec.TTLSeconds < 60 || spec.TTLSeconds > 3600) {
+					a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+					return invalid("tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+				}
 			}
 			if e := ruleHistory(ctx, tx, id, i.Username); e != nil {
 				return e
@@ -145,6 +163,18 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		if e != nil {
 			return e
 		}
+		if i.TightenOnly {
+			// #224: tighten-only keys activate blocking rules for a
+			// bounded lifetime only, and their active-block cap holds
+			// inside the same transaction as the activation.
+			if body.Action == "block" && (body.TTLSeconds < 60 || body.TTLSeconds > 3600) {
+				a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must activate blocking rules for 60–3600 seconds")
+				return invalid("tighten-only keys must activate blocking rules for 60–3600 seconds")
+			}
+			if e := a.agentCheckActivationCaps(ctx, tx, i, id, body.Action); e != nil {
+				return e
+			}
+		}
 		record.Spec.Action = body.Action
 		record.Spec.TTLSeconds = body.TTLSeconds
 		if _, e = compileRule(record.Spec); e != nil {
@@ -179,6 +209,9 @@ func (a *App) disableRule(w http.ResponseWriter, r *http.Request, i identity) er
 		if _, e := readRule(ctx, tx, id, true); e != nil {
 			return e
 		}
+		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
+			return e
+		}
 		if e := ruleHistory(ctx, tx, id, i.Username); e != nil {
 			return e
 		}
@@ -204,13 +237,17 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
-		if _, e := readRule(ctx, tx, id, true); e != nil {
+		current, e := readRule(ctx, tx, id, true)
+		if e != nil {
+			return e
+		}
+		if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
 			return e
 		}
 		var data []byte
 		var enabled bool
 		var expires *time.Time
-		e := tx.QueryRow(ctx, "SELECT spec,enabled,expires_at FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 1", id).Scan(&data, &enabled, &expires)
+		e = tx.QueryRow(ctx, "SELECT spec,enabled,expires_at FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 1", id).Scan(&data, &enabled, &expires)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return apiError{409, "no previous rule revision exists"}
 		}
@@ -223,6 +260,12 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 		}
 		if _, e = compileRule(spec); e != nil {
 			return invalid("previous revision is not valid")
+		}
+		if i.TightenOnly && current.Spec.Action == "block" && spec.Action != "block" {
+			// #224: rolling a blocking rule back to a weaker action is a
+			// loosening change.
+			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot roll a blocking rule back to a weaker action")
+			return invalid("tighten-only keys cannot roll a blocking rule back to a weaker action")
 		}
 		if e = checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
 			return e
@@ -268,12 +311,69 @@ func (a *App) listRuleHistory(w http.ResponseWriter, r *http.Request, _ identity
 	if e != nil {
 		return e
 	}
-	var data []byte
-	e = a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,spec,enabled,expires_at,at,actor FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 20) x", id).Scan(&data)
+	limit, e := historyLimit(r)
 	if e != nil {
 		return e
 	}
-	respond(w, 200, json.RawMessage(data))
+	if r.URL.Query().Get("summary") != "true" {
+		var data []byte
+		e = a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,spec,enabled,expires_at,at,actor FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT $2) x", id, limit).Scan(&data)
+		if e != nil {
+			return e
+		}
+		respond(w, 200, json.RawMessage(data))
+		return nil
+	}
+	type ruleRevision struct {
+		ID        int64
+		Spec      []byte
+		Enabled   bool
+		ExpiresAt *time.Time
+		At        time.Time
+		Actor     string
+	}
+	rows, e := a.db.Query(r.Context(), "SELECT id,spec,enabled,expires_at,at,actor FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT $2", id, limit+1)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	var recorded []ruleRevision
+	for rows.Next() {
+		var row ruleRevision
+		if e := rows.Scan(&row.ID, &row.Spec, &row.Enabled, &row.ExpiresAt, &row.At, &row.Actor); e != nil {
+			return e
+		}
+		recorded = append(recorded, row)
+	}
+	if e := rows.Err(); e != nil {
+		return e
+	}
+	summary := make([]map[string]any, 0, len(recorded))
+	for n, row := range recorded {
+		if n == limit {
+			break
+		}
+		var changed []string
+		if n+1 < len(recorded) {
+			previous := recorded[n+1]
+			changed = []string{}
+			if previous.Enabled != row.Enabled {
+				changed = append(changed, "enabled")
+			}
+			switch {
+			case previous.ExpiresAt == nil && row.ExpiresAt == nil:
+			case previous.ExpiresAt == nil || row.ExpiresAt == nil:
+				changed = append(changed, "expires_at")
+			case !previous.ExpiresAt.Equal(*row.ExpiresAt):
+				changed = append(changed, "expires_at")
+			}
+			if !bytes.Equal(bytes.TrimSpace(previous.Spec), bytes.TrimSpace(row.Spec)) {
+				changed = append(changed, "spec")
+			}
+		}
+		summary = append(summary, map[string]any{"id": row.ID, "enabled": row.Enabled, "expires_at": row.ExpiresAt, "at": row.At, "actor": row.Actor, "changed": changed})
+	}
+	respond(w, 200, summary)
 	return nil
 }
 func (a *App) listTrafficSettings(w http.ResponseWriter, r *http.Request, _ identity) error {

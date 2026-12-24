@@ -305,3 +305,179 @@ INSERT INTO schema_version VALUES (32) ON CONFLICT DO NOTHING;
 -- Rows store the site-scoped install-key HMAC, never a raw JA4 value.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS client_fingerprint text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (33) ON CONFLICT DO NOTHING;
+
+-- Version 34: saved investigation searches. Named filter sets over the
+-- access-log listing filters, private to the owner that saved them (never
+-- shared between administrators or agent keys). The filters column stores a
+-- strict JSON object of filter key to string value, validated against the
+-- listing route's own parser at save time; pagination (limit/cursor) is not
+-- a filter and is rejected.
+CREATE TABLE IF NOT EXISTS saved_searches(
+  id bigserial PRIMARY KEY,
+  owner text NOT NULL,
+  name text NOT NULL,
+  filters jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- Case-insensitive name uniqueness per owner, matching the API's 409: a
+-- functional unique index, so even a writer that bypasses the API cannot
+-- create a case-variant twin.
+CREATE UNIQUE INDEX IF NOT EXISTS saved_searches_owner_name ON saved_searches(owner, lower(name));
+CREATE INDEX IF NOT EXISTS saved_searches_owner ON saved_searches(owner);
+INSERT INTO schema_version VALUES (34) ON CONFLICT DO NOTHING;
+
+-- Version 35: per-application administrator authority scoping (#142).
+-- "all" — the default, preserving today's behavior for every existing
+-- administrator — or an explicit array of application ids, enforced in the
+-- management middleware before any handler runs.
+ALTER TABLE administrators ADD COLUMN IF NOT EXISTS application_scope jsonb NOT NULL DEFAULT '"all"';
+INSERT INTO schema_version VALUES (35) ON CONFLICT DO NOTHING;
+-- Version 36: detection packs (issue #149). SecLang detection files shipped as
+-- a feed artifact type; one row per feed, replaced wholesale per release. The
+-- revision guard mirrors rule_catalog: a release that changes pack contents
+-- must carry a higher manifest revision.
+CREATE TABLE IF NOT EXISTS detection_packs(feed_id integer PRIMARY KEY REFERENCES rule_feeds ON DELETE CASCADE,revision integer NOT NULL,digest text NOT NULL,files jsonb NOT NULL,updated_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO schema_version VALUES(36) ON CONFLICT DO NOTHING;
+
+-- Version 37: agent-key boundaries (#224). Every existing key keeps
+-- workspace-wide authority: application_scope stays NULL until an operator
+-- records an explicit array of application ids. tighten_only restricts a key
+-- to changes that only tighten protection, and caps bound the active blocks
+-- and exclusion lifetimes a key may create. All three load per request, so
+-- recording a boundary takes effect on the key's next request, as revocation
+-- already does.
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS application_scope jsonb;
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS tighten_only boolean NOT NULL DEFAULT false;
+ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS caps jsonb;
+INSERT INTO schema_version VALUES (37) ON CONFLICT DO NOTHING;
+
+-- Version 38: access-evidence sequence and loss accounting (#273). Every
+-- access event is stamped with its replica id and a per-replica, monotonically
+-- increasing sequence number before it enters the logging queue, so a dropped
+-- event leaves a gap any reader can detect. replica_metrics heartbeats gain
+-- the per-cause drop counters and the emitted counter, which together with the
+-- persisted sequence reconcile delivered + lost = generated per replica.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS replica text NOT NULL DEFAULT '';
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS sequence bigint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS access_logs_replica_sequence ON access_logs(replica,sequence);
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS emitted_logs bigint NOT NULL DEFAULT 0;
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_queue_full bigint NOT NULL DEFAULT 0;
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_database_logs bigint NOT NULL DEFAULT 0;
+ALTER TABLE replica_metrics ADD COLUMN IF NOT EXISTS dropped_crash_recovery bigint NOT NULL DEFAULT 0;
+INSERT INTO schema_version VALUES (38) ON CONFLICT DO NOTHING;
+
+-- Version 39: administrator SSO via OIDC (#100, stage 1). One provider
+-- configuration row for the management plane, sealed the same way as DNS
+-- credentials. Per-flow state mirrors the application sign-in flows: one
+-- use, browser-bound, PKCE and nonce, ten minutes. IdP identities map
+-- (issuer, subject) to administrator accounts; accounts provisioned this
+-- way carry no local password, so password_hash becomes nullable — local
+-- sign-in skips them exactly like unknown usernames, and every local
+-- account keeps working as the recovery path.
+CREATE TABLE IF NOT EXISTS admin_sso(
+  id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  issuer text NOT NULL,
+  client_id text NOT NULL,
+  client_secret_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  role_claim text NOT NULL DEFAULT 'aegis_role',
+  ca_pem text,
+  enabled boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS admin_sso_flows(
+  state_hash text PRIMARY KEY,
+  browser_hash text NOT NULL,
+  nonce text NOT NULL,
+  verifier text NOT NULL,
+  issuer_parameter_required boolean NOT NULL DEFAULT false,
+  expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS admin_sso_identities(
+  issuer text NOT NULL,
+  subject text NOT NULL,
+  admin_id bigint NOT NULL REFERENCES administrators ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (issuer, subject)
+);
+ALTER TABLE administrators ALTER COLUMN password_hash DROP NOT NULL;
+
+INSERT INTO schema_version VALUES (39) ON CONFLICT DO NOTHING;
+
+-- Version 40: API contract import and endpoint inventory (#237 stage 1).
+-- One imported OpenAPI document per application, versioned by import and
+-- audited; the endpoint inventory derived from the current document is
+-- replaced wholesale on each import. Parameters carry name, location and
+-- the document's required flag; content types list the request body's
+-- media types. Observed-traffic columns and undeclared discovery join in
+-- stage 2. Numbered 40 because the SSO work carries Version 39 on main.
+CREATE TABLE IF NOT EXISTS api_contracts(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  document jsonb NOT NULL,
+  endpoints integer NOT NULL,
+  actor text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS api_contracts_site ON api_contracts(site_id);
+CREATE TABLE IF NOT EXISTS api_endpoints(
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  contract_id bigint NOT NULL REFERENCES api_contracts ON DELETE CASCADE,
+  method text NOT NULL,
+  path text NOT NULL,
+  parameters jsonb NOT NULL,
+  content_types text[] NOT NULL DEFAULT '{}',
+  PRIMARY KEY(site_id, method, path)
+);
+INSERT INTO schema_version VALUES (40) ON CONFLICT DO NOTHING;
+
+-- Version 41: application field declarations (#301). Rich-text field
+-- declarations move from the policy to each application that uses the
+-- policy, so an application-specific field no longer widens every other
+-- application on a shared policy. An old entry's path prefix and argument
+-- names map per name and location: a plain name becomes a form declaration
+-- and a query declaration (the old waiver matched either placement), and a
+-- name the engine reports with a json. prefix becomes one json declaration
+-- holding the body path. The policy's copy is stripped after the copy, so
+-- re-running this block finds nothing to copy: it is idempotent. Policies
+-- keep only a switch for whether declarations are honoured and an optional
+-- content-type allowlist.
+-- Numbered 41 because main's API contract import (#237 stage 1) carries
+-- schema version 40.
+CREATE TABLE IF NOT EXISTS application_declarations(
+ site_id bigint PRIMARY KEY REFERENCES sites ON DELETE CASCADE,
+ declarations jsonb NOT NULL, revision bigint NOT NULL DEFAULT 1);
+INSERT INTO application_declarations(site_id,declarations)
+SELECT site_id, jsonb_agg(DISTINCT declaration) FROM (
+ SELECT pa.site_id AS site_id,
+        jsonb_build_object('path_prefix',f->>'path_prefix','location','form','field_name',name.value,'content_type','rich-text') AS declaration
+ FROM policy_assignments pa
+ JOIN policies p ON p.id=pa.policy_id,
+      jsonb_array_elements(p.spec->'managed_signatures'->'rich_text_fields') AS f,
+      jsonb_array_elements_text(f->'argument_names') AS name
+ WHERE jsonb_typeof(p.spec->'managed_signatures'->'rich_text_fields')='array' AND name.value NOT LIKE 'json.%'
+ UNION ALL
+ SELECT pa.site_id,
+        jsonb_build_object('path_prefix',f->>'path_prefix','location','query','field_name',name.value,'content_type','rich-text')
+ FROM policy_assignments pa
+ JOIN policies p ON p.id=pa.policy_id,
+      jsonb_array_elements(p.spec->'managed_signatures'->'rich_text_fields') AS f,
+      jsonb_array_elements_text(f->'argument_names') AS name
+ WHERE jsonb_typeof(p.spec->'managed_signatures'->'rich_text_fields')='array' AND name.value NOT LIKE 'json.%'
+ UNION ALL
+ SELECT pa.site_id,
+        jsonb_build_object('path_prefix',f->>'path_prefix','location','json','field_name',substr(name.value,6),'content_type','rich-text')
+ FROM policy_assignments pa
+ JOIN policies p ON p.id=pa.policy_id,
+      jsonb_array_elements(p.spec->'managed_signatures'->'rich_text_fields') AS f,
+      jsonb_array_elements_text(f->'argument_names') AS name
+ WHERE jsonb_typeof(p.spec->'managed_signatures'->'rich_text_fields')='array' AND name.value LIKE 'json.%' AND length(name.value)>5
+) mapped
+GROUP BY site_id
+ON CONFLICT (site_id) DO NOTHING;
+UPDATE policies
+SET spec = jsonb_set(spec,'{managed_signatures}',(spec->'managed_signatures')-('rich_text_fields'::text))
+WHERE spec ? 'managed_signatures' AND spec->'managed_signatures' ? 'rich_text_fields';
+INSERT INTO schema_version VALUES (41) ON CONFLICT DO NOTHING;

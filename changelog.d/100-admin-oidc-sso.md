@@ -1,0 +1,10 @@
+---
+category: Added
+title: administrators can sign in through one OIDC provider
+---
+
+- **Single OIDC provider for administrator sign-in (schema 39).** Configured owner-side with `PUT /api/administrators/sso`: issuer (HTTPS), client id, a client secret sealed at rest, an optional CA and the role claim name (default `aegis_role`). The browser sign-in is one flow row per attempt — browser-bound, PKCE and nonce, ten minutes, single use — and the callback verifies the ID token's issuer, audience, nonce and signature before anything else. Multi-factor enforcement belongs to the provider; the management plane requests only `openid`.
+- **Accounts provision on first sign-in with no local password.** The name comes from `preferred_username`, then email, then the subject; a collision with an unrelated local account is suffixed, never linked. Local sign-in treats these names exactly like unknown usernames, and the self-service password and MFA-disable routes refuse them, so a provider account cannot be taken over locally.
+- **The provider is authoritative for roles, within the workspace's invariants.** The role claim — a string or a one-element list — must be exactly owner, operator or read_only; anything else is refused with 403 and audited, never defaulted. The role follows the claim at every sign-in, but a sign-in that would demote the last owner is refused with 409. Roles, application scope and every route-role check apply to SSO sessions exactly as to local ones.
+- **Local sign-in always remains the recovery path.** SSO configuration cannot disable local password sign-in, and the host-side reset token works for any account, SSO-provisioned included. Application sign-in sessions remain a separate plane: an application session cookie can never satisfy administrator authentication (tested).
+- The dashboard login page offers single sign-on when the provider is enabled, and the endpoints stay out of the MCP operation catalog (account authority, like the rest of `/api/administrators`).

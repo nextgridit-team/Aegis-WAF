@@ -26,6 +26,7 @@ func (tr agentTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	return tr.base.RoundTrip(r)
 }
 func TestAgentIntegration(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	srv := httptest.NewTLSServer(a.Management())
@@ -122,6 +123,38 @@ func TestAgentIntegration(t *testing.T) {
 	result, e = session.CallTool(ctx, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/policies"}})
 	if e != nil || result.IsError {
 		t.Fatalf("generic read %v %+v", e, result)
+	}
+	// The contract tool returns the full text unfiltered and one documented
+	// entry when an operation pattern is supplied.
+	textContent := func(r *mcp.CallToolResult) string {
+		t.Helper()
+		content, ok := r.Content[0].(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("tool returned %T instead of text content", r.Content[0])
+		}
+		return content.Text
+	}
+	result, e = session.CallTool(ctx, &mcp.CallToolParams{Name: "get_management_contract", Arguments: map[string]any{}})
+	if e != nil || result.IsError {
+		t.Fatalf("contract read %v %+v", e, result)
+	}
+	full := textContent(result)
+	if !strings.Contains(full, "POST /api/policies/{id}/rollback") {
+		t.Fatal("contract is missing the policy rollback route")
+	}
+	result, e = session.CallTool(ctx, &mcp.CallToolParams{Name: "get_management_contract", Arguments: map[string]any{"operation": "POST /api/policies/{id}/rollback"}})
+	if e != nil || result.IsError {
+		t.Fatalf("filtered contract %v %+v", e, result)
+	}
+	entry := textContent(result)
+	if !strings.Contains(entry, "required MCP scope: enforce") || !strings.Contains(entry, "target_revision") {
+		t.Fatalf("filtered contract is not the rollback entry: %.200s", entry)
+	}
+	if strings.Contains(entry, "## Global log retention") || len(entry) >= len(full) {
+		t.Fatal("filtered contract did not shrink to the documented entry")
+	}
+	if unknown, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_management_contract", Arguments: map[string]any{"operation": "POST /api/not-a-route"}}); e != nil || !unknown.IsError {
+		t.Fatalf("unknown operation accepted %v %+v", e, unknown)
 	}
 	keyInput["scopes"] = []string{"read", "evidence", "draft", "enforce", "configuration", "certificates", "agent_admin"}
 	var fullKey struct {

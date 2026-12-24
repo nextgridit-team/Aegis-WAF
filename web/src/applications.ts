@@ -1,4 +1,14 @@
-import { badge, button, date, dateTime, esc, heading, icon, table } from "./ui";
+import {
+  actions,
+  badge,
+  button,
+  date,
+  dateTime,
+  esc,
+  heading,
+  icon,
+  table,
+} from "./ui";
 import type { State, Site, Certificate } from "./types";
 import type { Policy, PolicySummary } from "./policy-page";
 import type { Report } from "./dashboard";
@@ -6,12 +16,24 @@ import { defaultProtection } from "./dashboard";
 import { APIError } from "./api-error";
 
 type Context = {
-  api: <T>(path: string) => Promise<T>;
+  api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   state: () => State;
+  esc: (v: unknown) => string;
+  openEditor: (title: string, html: string) => void;
+  closeEditor: () => void;
+  formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
+  notice: (m: string, e?: boolean) => void;
+  refresh: () => Promise<void>;
 };
 type Tone = "neutral" | "info" | "success" | "warning" | "danger";
 type Status = { label: string; tone: Tone; note: string };
 type Issue = { title: string; note: string; action: string };
+type FieldDeclaration = {
+  path_prefix: string;
+  location: string;
+  field_name: string;
+  content_type: string;
+};
 const link = (href: string, label: string) =>
   `<a class="application-link" href="${href}">${label}${icon("arrow")}</a>`;
 const mode = (value?: string) =>
@@ -229,6 +251,19 @@ export function makeApplications(c: Context) {
         view.innerHTML = `${link("#applications", "All applications")}<section class="empty-state"><h1>Application unavailable</h1><p>It may have been removed. Return to the application list to continue.</p></section>`;
         return;
       }
+      let declarations: FieldDeclaration[] = [],
+        declarationsUnavailable = false;
+      try {
+        const current = await c.api<{
+          revision: number;
+          declarations: FieldDeclaration[] | null;
+        }>(`/application-declarations/${id}`);
+        declarations = current.declarations || [];
+      } catch (error) {
+        if (error instanceof APIError && error.status === 401) throw error;
+        declarationsUnavailable = true;
+      }
+      if (!view.isConnected) return;
       const tls = certificateStatus(site, certFor(site)),
         attention = issues(site),
         assigned = bindings(site);
@@ -248,11 +283,27 @@ export function makeApplications(c: Context) {
         ) +
         `<div class="application-status-strip">${badge(site.enabled ? "Routing enabled" : "Routing paused", site.enabled ? "info" : "neutral")}${badge(tls.label, tls.tone)}<span>${site.traffic_profile === "api" ? "API" : site.traffic_profile === "streaming" ? "SSE / streaming API" : "Website"}</span></div>
         <div id="application-activity-summary" class="application-activity-summary" role="status">Loading recorded traffic…</div>
-        <nav class="application-sections" aria-label="Application sections"><button type="button" class="text-button" data-application-section="application-routing">Connection</button><button type="button" class="text-button" data-application-section="application-protection">Protection</button><button type="button" class="text-button" data-application-section="application-traffic">Recent traffic</button></nav>
+        <nav class="application-sections" aria-label="Application sections"><button type="button" class="text-button" data-application-section="application-routing">Connection</button><button type="button" class="text-button" data-application-section="application-declarations">Field declarations</button><button type="button" class="text-button" data-application-section="application-protection">Protection</button><button type="button" class="text-button" data-application-section="application-traffic">Recent traffic</button></nav>
         ${!site.enabled ? '<div class="notice">Routing is paused. The protection settings below are saved but this application is not accepting routed traffic.</div>' : ""}
         ${attention.length ? `<section class="application-attention" aria-label="Needs attention"><h2>Needs attention <span class="count">${attention.length}</span></h2>${attention.map((i) => `<div class="application-issue"><div><h3>${esc(i.title)}</h3><p>${esc(i.note)}</p></div>${i.action}</div>`).join("")}</section>` : ""}
         <div class="application-detail-grid"><section class="application-panel" id="application-routing" tabindex="-1"><div class="section-heading"><h2>Routing &amp; TLS</h2>${button("edit-site", "Edit routing", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Public domains</dt><dd>${site.hostnames.map(esc).join("<br>")}</dd></div><div><dt>Upstream</dt><dd class="domain">${esc(site.upstream)}</dd></div><div><dt>Certificate</dt><dd>${esc(certFor(site)?.name || "None assigned")}<small>${esc(tls.note)}</small></dd></div><div><dt>Application access</dt><dd>${site.access_required ? "Sign-in required" : "Public"}<small>${link(`#application-access?site_id=${site.id}`, "Configure access")}</small></dd></div><div><dt>HTTP behavior</dt><dd>${site.redirect_https ? "Redirect to HTTPS" : "HTTP allowed"}</dd></div></dl><p class="muted">Routing enabled describes saved configuration. Use Test upstream in Edit routing to check connectivity; it does not verify public DNS.</p></section>
         <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; exemptions</h2>${button("edit-site", "Review settings", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bot / flood exemptions</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Exempt clients can bypass individual components. CIDR policy selection requires a reliable client identity.</p></section></div>
+        <section class="application-panel" id="application-declarations" tabindex="-1"><div class="section-heading"><h2>Field declarations</h2>${button("edit-declarations", "Edit declarations", "secondary compact", site.id)}</div>${
+          declarationsUnavailable
+            ? '<div class="simple-empty">Declarations could not be loaded. Refresh to try again.</div>'
+            : declarations.length
+              ? table(
+                  ["Path prefix", "Location", "Field", "Content type"],
+                  declarations.map((d) => [
+                    `<code>${esc(d.path_prefix)}</code>`,
+                    esc(d.location),
+                    `<code>${esc(d.field_name)}</code>`,
+                    esc(d.content_type),
+                  ]),
+                  `Field declarations for ${site.name}`,
+                )
+              : '<p class="muted">No fields declared. Applications that accept rich text from editors declare those fields here.</p>'
+        }<p class="muted">Declared fields carry rich text from markdown or HTML editors. On those fields only, the weight of 941100, 941160, 932235 and 932370 is not counted toward the threshold; the waived hits stay logged. Script tags, event handlers and javascript: URIs still block. The assigned policy decides whether declarations are honoured.</p></section>
         <section class="application-panel" id="application-protection" tabindex="-1"><div class="section-heading"><div><h2>Protection by client scope</h2><p class="muted">Effective component modes from saved policies. Smaller priorities match first; assignments sharing a scope stack and compose; Observe caps blocking.</p></div>${link("#policies", "Manage assignments")}</div>
         ${
           policies === null
@@ -421,5 +472,37 @@ export function makeApplications(c: Context) {
     select.addEventListener("change", draw);
     draw();
   }
-  return { mount };
+  async function declarationsForm(site: Site) {
+    let current: { revision: number; declarations: FieldDeclaration[] | null };
+    try {
+      current = await c.api<{
+        revision: number;
+        declarations: FieldDeclaration[] | null;
+      }>(`/application-declarations/${site.id}`);
+    } catch (error) {
+      if (error instanceof APIError && error.status === 401) throw error;
+      c.notice("Field declarations could not be loaded.", true);
+      return;
+    }
+    c.openEditor(
+      `Field declarations · ${site.name}`,
+      `<p class="form-intro">Declare the fields this application's editors submit as rich text, scoped by URL path.</p><form id="declarations-form"><label class="field">Declarations (JSON)<textarea name="declarations" aria-label="Declarations (JSON)" rows="8">${esc(JSON.stringify(current.declarations || [], null, 2))}</textarea></label><small>Example: [{"path_prefix":"/kb/articles","location":"form","field_name":"body","content_type":"rich-text"}]. location is form, query or json; a json field nests by name ("post.content" matches {"post":{"content":…}}). On declared fields only, the weight of 941100, 941160, 932235 and 932370 is not counted toward the threshold; the waived hits stay logged. Script tags, event handlers and javascript: URIs still block. Maximum 64 entries. The assigned policy decides whether declarations are honoured.</small>${actions("Save declarations")}</form>`,
+    );
+    c.formHandler("declarations-form", async (f) => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(String(f.get("declarations") || "[]"));
+      } catch {
+        throw new Error("Declarations must be valid JSON.");
+      }
+      await c.api(`/application-declarations/${site.id}`, "PUT", {
+        declarations: parsed,
+        revision: current.revision,
+      });
+      c.closeEditor();
+      await c.refresh();
+      c.notice("Field declarations saved.");
+    });
+  }
+  return { mount, declarationsForm };
 }

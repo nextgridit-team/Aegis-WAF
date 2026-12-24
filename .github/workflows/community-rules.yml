@@ -1,6 +1,7 @@
 name: Community rule review checks
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
     paths:
@@ -29,10 +30,29 @@ jobs:
           cache: true
       - name: Verify release package and independent rule revisions
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           python3 tests/rule-revisions.py
-          python3 scripts/build-rule-feed.py --check
-          python3 scripts/check-rule-revisions.py --base-ref "$BASE_REF"
+          # Source-only PRs (rule sources and tests, no artifacts) validate the
+          # sources and defer regeneration to the community feed rebuild PR;
+          # pushes to main, releases and artifact-touching PRs run the full
+          # freshness check so a stale artifact can never ship.
+          event="${{ github.event_name }}"
+          mode=full
+          if [ "$event" = pull_request ] || [ "$event" = merge_group ]; then
+            base="$(git rev-parse --verify --end-of-options "${BASE_REF}^{commit}")" || exit 1
+            if git diff --name-only "$base" HEAD -- rules/community/release.json rules/community/community-rules.zip | grep -q .; then
+              mode=full
+            else
+              mode=sources
+            fi
+          fi
+          if [ "$mode" = full ]; then
+            python3 scripts/build-rule-feed.py --check
+            python3 scripts/check-rule-revisions.py --base-ref "$BASE_REF"
+          else
+            python3 scripts/build-rule-feed.py --check --sources
+            python3 scripts/check-rule-revisions.py --base-ref "$BASE_REF" --pr
+          fi
       - name: Validate metadata, bounded matchers and positive/negative regression cases
         run: go test -count=1 ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'

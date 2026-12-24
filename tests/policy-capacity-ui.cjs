@@ -76,10 +76,16 @@ const path = require("node:path");
         applications: [{ site_id: 1, source_cidrs: [], priority: 10000 }],
       },
     ];
+    // One curated CRS engine is ~8 MiB base plus ~80 KiB per rule; the
+    // fixture carries three distinct configurations, two of them resident
+    // (the third was evicted and never recompiled on this replica).
+    const engineBytes = 8388608 + 627 * 81920;
     let saved,
       checkCalls = [],
       checkResult = {
-        limit: 8,
+        memory_budget: 4294967296,
+        estimated_bytes: 3 * engineBytes,
+        candidate_bytes: engineBytes,
         distinct: 3,
         distinct_after: 3,
         would_create_new: false,
@@ -115,9 +121,12 @@ const path = require("node:path");
       if (p === "/api/rules") json = [];
       if (p === "/api/policy-capacity")
         json = {
-          limit: 8,
+          memory_budget: 4294967296,
+          estimated_bytes: 3 * engineBytes,
           distinct: 3,
-          remaining: 5,
+          engines: 2,
+          evictions: 1,
+          recompiles: 0,
           community_rules: {
             limit: 2000,
             stored: 102,
@@ -151,6 +160,8 @@ const path = require("node:path");
                 enabled: saved.spec.community_mitigations.enabled,
                 mode: saved.spec.community_mitigations.mode,
                 update_mode: saved.spec.community_mitigations.update_mode,
+                technologies:
+                  saved.spec.community_mitigations.technologies || [],
                 rules: [],
               },
             },
@@ -175,10 +186,13 @@ const path = require("node:path");
     };
     await page.goto(`http://127.0.0.1:${server.address().port}/#policies`);
     await open();
-    // The editor surfaces current engine usage next to signature settings.
+    // The editor surfaces the engine memory budget, resident engines and
+    // eviction activity next to signature settings.
     const chip = form().locator("[data-policy-capacity]");
     await chip.waitFor();
-    assert.match(await chip.innerText(), /3 of 8/);
+    assert.match(await chip.innerText(), /3 distinct configurations/);
+    assert.match(await chip.innerText(), /171 MiB estimated of 4096 MiB budget/);
+    assert.match(await chip.innerText(), /2 resident, 1 eviction, 0 recompiles/);
     assert.match(await chip.innerText(), /share one engine/);
     // The community-rule budget is reported alongside the engine budget.
     const communityChip = form().locator("[data-community-capacity]");
@@ -194,8 +208,9 @@ const path = require("node:path");
     assert.equal(checkCalls.length, 1);
     assert.equal(checkCalls[0].policy_id, 1);
     assert.ok(saved.spec.managed_signatures.inbound_threshold === 5);
-    // A new-shape posture triggers the pre-save warning naming usage and the
-    // nearest reusable configuration; accepting it saves.
+    // A new-shape posture triggers the pre-save warning naming the new
+    // configuration, its per-replica size and the nearest reusable
+    // configuration; accepting it saves.
     checkResult = {
       ...checkResult,
       distinct: 7,
@@ -222,15 +237,19 @@ const path = require("node:path");
     assert.equal(checkCalls[1].mode, "observe");
     assert.equal(checkCalls[1].options.inbound_threshold > 5, true);
     assert.equal(dialogs.length, 1);
-    assert.match(dialogs[0], /configuration 8 of 8/);
+    assert.match(dialogs[0], /configuration 8/);
+    assert.doesNotMatch(dialogs[0], /of 8/);
+    assert.match(dialogs[0], /57 MiB per replica/);
     assert.match(dialogs[0], /Jellyfin posture/);
     assert.match(dialogs[0], /stream_window_bytes/);
     assert.ok(saved.spec.managed_signatures.inbound_threshold > 5);
-    // A blocked preflight stops the save with a visible error instead.
+    // An over-budget preflight is guidance, not a gate: the save confirms
+    // the memory-budget consequence and still saves when accepted.
     checkResult = {
       ...checkResult,
       distinct: 8,
       distinct_after: 9,
+      estimated_bytes: 6 * engineBytes,
       blocked: true,
     };
     await open();
@@ -239,15 +258,14 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "Save policy", exact: true })
       .click();
-    await page
-      .getByText(/over the per-replica engine limit/)
-      .waitFor();
+    await form().waitFor({ state: "detached" });
     assert.equal(checkCalls.length, 3);
-    assert.match(
-      await form().locator("[data-policy-capacity]").innerText(),
-      /3 of 8/,
-    );
-    assert.equal(await form().count(), 1);
+    assert.equal(dialogs.length, 2);
+    assert.match(dialogs[1], /configuration 9/);
+    assert.match(dialogs[1], /342 MiB against this replica's 4096 MiB engine budget/);
+    assert.match(dialogs[1], /evict and recompile/);
+    assert.match(dialogs[1], /Raise MANAGED_ENGINE_MEMORY/);
+    assert.ok(saved.spec.managed_signatures.inbound_threshold > 5);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       assert.ok(
@@ -261,14 +279,14 @@ const path = require("node:path");
       await page.screenshot({
         path: path.join(
           process.env.BROWSER_ARTIFACT_DIR,
-          "policy-capacity-blocked.png",
+          "policy-capacity-budget.png",
         ),
         fullPage: true,
       });
     }
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: capacity chip (N of 8), reuse skips preflight, new shape warns with nearest posture and field diff, blocked save surfaces an inline error, responsive layouts.",
+      "PASS: capacity chip (memory budget, resident engines, evictions), reuse skips preflight, new shape warns with nearest posture and per-replica size, over-budget save confirms but proceeds, responsive layouts.",
     );
   } finally {
     if (browser) await browser.close();

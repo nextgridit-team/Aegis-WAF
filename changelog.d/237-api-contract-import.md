@@ -1,0 +1,8 @@
+---
+category: Added
+title: API contract import and endpoint inventory
+---
+
+- **Applications declare their API surface.** `POST /api/sites/{id}/api-contract` imports an OpenAPI 3.0/3.1 document (JSON object or YAML text) per application; each import is versioned and audited (`api_contract.imported`), and the derived endpoint inventory replaces the previous one wholesale. `GET /api/sites/{id}/api-contract` summarizes the current import; `GET /api/sites/{id}/api-contract/endpoints` lists its inventory — method, path template, parameters (name, location, required) and request content types — ordered by path then method.
+- **The parse is strict and bounded (schema 39).** No external reference fetching, no code execution, no speculative parsing; OpenAPI/Swagger-2.0 documents and malformed input are rejected with a clear 400 before anything is stored. Hard caps bound paths (2,000), endpoints (16,000), parameters per operation (64), content types (32), reference depth and total resolutions; NUL bytes are refused because jsonb cannot store them. YAML anchors and aliases are refused before the document is decoded — storing their shared values would expand a ~900-byte document to gigabytes, so reuse belongs to `$ref` — and the stored document is capped at 16 MiB as a backstop. Path-template parameters the document forgot to declare are inventoried as required path parameters; declared parameters win.
+- **Scoped administrators keep their boundary.** The routes reuse the per-application administrator scoping from #142: an out-of-scope application is denied before any handler runs, and the routes are classified in the agent operation catalog (`read` for the reads, `configuration` for the import).

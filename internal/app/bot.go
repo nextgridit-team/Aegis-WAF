@@ -15,9 +15,39 @@ type botChallengeSettings struct {
 	ClearanceMinutes  int  `json:"clearance_minutes"`
 	RequestsPerSecond int  `json:"risk_requests_per_second"`
 	Burst             int  `json:"risk_burst"`
+	// VerifiedCrawlerMode governs the verified-crawler signal (issue #240):
+	// "off" disables both the pass-through and the spoofing signal, "allow"
+	// lets a verified crawler through without the challenge (the risk rate
+	// still shapes it), "signal" adds the spoofed-crawler risk without a
+	// pass-through. This is the operator control that turns the signal off.
+	VerifiedCrawlerMode string `json:"verified_crawler_mode"`
 }
 
 func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error) {
+	s = defaultBotChallenge(s)
+	if e := validateBotChallengeBounds(s); e != nil {
+		return s, e
+	}
+	switch s.VerifiedCrawlerMode {
+	case "":
+		s.VerifiedCrawlerMode = "off"
+	case "off", "allow", "signal":
+	default:
+		return s, invalid("verified_crawler_mode must be off, allow or signal")
+	}
+	return s, nil
+}
+
+// validateBotChallengeBounds checks the numeric fields after defaults.
+func validateBotChallengeBounds(s botChallengeSettings) error {
+	if s.Threshold < 1 || s.Threshold > 100 || s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 || s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
+		return invalid("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate")
+	}
+	return nil
+}
+
+// defaultBotChallenge fills the unset numeric fields with their defaults.
+func defaultBotChallenge(s botChallengeSettings) botChallengeSettings {
 	if s.Threshold == 0 {
 		s.Threshold = 60
 	}
@@ -30,10 +60,21 @@ func normalizeBotChallenge(s botChallengeSettings) (botChallengeSettings, error)
 	if s.Burst == 0 {
 		s.Burst = 50
 	}
-	if s.Threshold < 1 || s.Threshold > 100 || s.ClearanceMinutes < 1 || s.ClearanceMinutes > 120 || s.RequestsPerSecond < 1 || s.RequestsPerSecond > 100000 || s.Burst < s.RequestsPerSecond || s.Burst > 1000000 {
-		return s, invalid("provide bot score threshold 1–100, clearance 1–120 minutes, and positive risk rate/burst with burst at least the rate")
+	return s
+}
+
+// sensitivePathProbe reports whether the request path, in its normalized
+// spelling, is one of the bot sensitive-path probes. Bot suspicion scores it
+// at 35 and client risk scoring counts it as a scanner-path contribution, so
+// both read one list.
+func sensitivePathProbe(raw string) bool {
+	path := strings.ToLower(matchPath(raw))
+	for _, v := range []string{"/.git/", "/.env", "/wp-config.php", "/vendor/phpunit/"} {
+		if strings.HasPrefix(path, v) {
+			return true
+		}
 	}
-	return s, nil
+	return false
 }
 
 type botResult struct {
@@ -43,12 +84,16 @@ type botResult struct {
 	Threshold            int      `json:"threshold"`
 	Reasons              []string `json:"reasons,omitempty"`
 	Decision             string   `json:"decision,omitempty"`
+	ChallengeFailed      bool     `json:"challenge_failed,omitempty"`
 }
 type botRequest struct {
 	site                   int64
 	scope, binding, bucket string
 	secure                 bool
-	result                 botResult
+	// identityReliable mirrors the closure's reliableIdentity so the
+	// challenge paths need no control-flag parameter.
+	identityReliable bool
+	result           botResult
 }
 
 func (a *App) botContext(p *protectionPolicy, site int64, policyID, revision int64, r *http.Request, ip netip.Addr, secure bool) botRequest {
@@ -76,12 +121,11 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 	if (len(profile) == 0 || !(Site{TrafficProfile: profile[0]}).machineEndpoint()) && strings.Contains(ua, "mozilla/") && r.Header.Get("Accept") == "" && r.Header.Get("Accept-Language") == "" {
 		add(25, "browser_header_mismatch")
 	}
-	path := strings.ToLower(r.URL.Path)
-	for _, v := range []string{"/.git/", "/.env", "/wp-config.php", "/vendor/phpunit/"} {
-		if strings.HasPrefix(path, v) {
-			add(35, "sensitive_path_probe")
-			break
-		}
+	// The probe list is scored against the normalized spelling (see matchPath):
+	// /x/../.env resolves to /.env, so dot segments cannot step around it.
+	// Access logging keeps the raw path the client sent.
+	if sensitivePathProbe(r.URL.Path) {
+		add(35, "sensitive_path_probe")
 	}
 	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + ip.String()}
 	var decisions [1]bool

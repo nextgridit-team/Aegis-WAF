@@ -13,6 +13,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Curated signature set](#curated-set)
 - [Signature exceptions](#exceptions)
 - [Body inspection limits](#body-inspection)
+- [Allowed request content types](#allowed-content-types)
 - [Response inspection](#response-inspection)
 - [HTTP flood protection](#flood)
 - [Requests per second](#request-rate)
@@ -62,6 +63,8 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Recovery codes](#recovery-codes)
 - [Administrator roles](#admin-roles)
 - [Administrator sessions](#admin-sessions)
+- [Application presets](#application-presets)
+- [Saved searches](#saved-searches)
 
 <a id="policy"></a>
 
@@ -149,7 +152,17 @@ Scoped conditions combine: a path and client network must both match when both a
 
 The body is the content sent with a request, such as a form or file upload. The limit sets how much Aegis inspects, not necessarily how much your application can receive.
 
-Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized requests with 413 when enforcing; prefix inspection forwards the entire body but leaves the remainder uninspected. Observe forwards oversized requests with incomplete-inspection metadata. Invalid structured input or other checks can still reject a request.
+Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized requests with 413 when enforcing; prefix inspection forwards the entire body but leaves the remainder uninspected. Observe forwards oversized requests with incomplete-inspection metadata. Invalid structured input or other checks can still reject a request. Structured bodies also count arguments (JSON values, form parameters) against the argument limit, 1000 by default and 1-10000; a request past it is rejected with the engine rule and reason recorded on the access row.
+
+[Configuration guide](body-inspection.md)
+
+<a id="allowed-content-types"></a>
+
+## Allowed request content types
+
+APIs receive more than JSON. Allow the media types your services actually use without dropping the content-type policy check.
+
+The allowlist extends the built-in form, JSON and XML families; it never removes them. An explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Allowed types outside the parsed families — binary uploads, protobuf, msgpack, gRPC-web — are forwarded as raw bytes and never scanned as text arguments, so byte-level checks do not fire on them. CSP reports and text/plain beacons are accepted without a list. Unknown types stay rejected by CRS 920420.
 
 [Configuration guide](body-inspection.md)
 
@@ -642,3 +655,23 @@ See every signed-in browser for your account, with address, user agent, created 
 Sessions live in PostgreSQL, so revoking one takes effect on the next request from any replica. Revoking all sessions happens automatically when a password or MFA changes and after password recovery. Each session lasts twelve hours and is bound to a hashed cookie token with CSRF double-check.
 
 [Configuration guide](security.md)
+
+<a id="application-presets"></a>
+
+## Application presets
+
+Opt-in rule exclusions for known applications, starting with WordPress block-editor saves.
+
+Presets scope each exclusion to the application's editor paths and content arguments, so the covered rules keep firing everywhere else. Selections expand to scoped exclusions at compile time, compose with your own exceptions, and only exclude rule ids present in the selected signature set. The catalogue ships as data with the rule feed; GET /api/application-presets lists the available presets.
+
+[Configuration guide](security-tuning.md)
+
+<a id="saved-searches"></a>
+
+## Saved searches
+
+Save the request filters you use often under a name, then apply them again with one click instead of re-entering each filter.
+
+A saved search stores the current request filters from the activity view exactly as they appear in the address bar, including the time range, application, decision, client network and request identifiers. Applying one re-enters those filters, which is identical to typing them yourself: the results stay live, load more pages the same way, and reloading the page keeps the filters. Saved searches are private to your administrator account and hold at most fifty names each. Read-only administrators can apply saved searches but cannot create, rename or delete them.
+
+[Configuration guide](request-investigation.md)

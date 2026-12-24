@@ -39,6 +39,7 @@ func TestManagementPlaintextAlertKindValidation(t *testing.T) {
 // banner: an operator centralizing alerts sees one line per boot. The kind
 // turns the config-derived condition into a durable, deliverable alert.
 func TestManagementPlaintextAlert(t *testing.T) {
+	t.Parallel()
 	cfg := testDB(t)
 	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
 	a := newTestReplica(t, cfg)

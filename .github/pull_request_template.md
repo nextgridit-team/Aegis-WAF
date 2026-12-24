@@ -1,0 +1,24 @@
+<!-- Community rule submissions: use ?template=community-rule.md instead. See docs/agent-workflow.md. -->
+
+Closes #
+
+## What changed and why
+
+<!-- Code changes add a changelog fragment changelog.d/<issue>-<slug>.md instead of editing CHANGELOG.md; docs-only and test-only changes excepted. -->
+
+## Acceptance criteria (from the issue)
+
+- [ ]
+
+## Verification
+
+<!-- Paste the gate summary: gofmt, go vet, go test -race, integration (tests/go-integration.py),
+     plus dashboard build / rule-feed check when web/ or rules/ changed. Say what was not run. -->
+
+```text
+
+```
+
+## Risk and rollback
+
+<!-- Migrations, config/env changes, behaviour changes visible to operators, how to revert. -->

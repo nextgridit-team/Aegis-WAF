@@ -1,6 +1,7 @@
 name: Security regression and fuzz checks
 on:
   pull_request:
+  merge_group:
   push:
     branches-ignore: [main]
   workflow_call:

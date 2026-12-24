@@ -31,11 +31,15 @@ type ProtectionSettings struct {
 	// fingerprinting (phase 1: identity only, no reputation). It is a
 	// site-level privacy decision: policies inherit it and cannot enable or
 	// disable it.
-	ClientFingerprinting bool     `json:"client_fingerprinting"`
-	TrustedProxies       []string `json:"trusted_proxies"`
-	ClientIPHeader       string   `json:"client_ip_header"`
-	FloodExemptCIDRs     []string `json:"flood_exempt_cidrs"`
-	BotExemptCIDRs       []string `json:"bot_exempt_cidrs"`
+	ClientFingerprinting bool `json:"client_fingerprinting"`
+	// ClientRisk is the stage 2 client risk score (docs/client-risk-scoring.md):
+	// observe-only, contributing signals from what per-request decisions already
+	// record. Absence means off.
+	ClientRisk       *clientRiskSettings `json:"client_risk,omitempty"`
+	TrustedProxies   []string            `json:"trusted_proxies"`
+	ClientIPHeader   string              `json:"client_ip_header"`
+	FloodExemptCIDRs []string            `json:"flood_exempt_cidrs"`
+	BotExemptCIDRs   []string            `json:"bot_exempt_cidrs"`
 }
 type protectionPolicy struct {
 	connectionLimits *connectionLimitSettings
@@ -44,6 +48,8 @@ type protectionPolicy struct {
 	budgetScope      int64
 	botFingerprint   string
 	endpoints        []compiledEndpointRate
+	traps            []compiledTrap
+	decoy            compiledDecoy
 	ProtectionSettings
 	trusted                []netip.Prefix
 	floodExempt, botExempt []netip.Prefix
@@ -72,6 +78,9 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 	var err error
 	s.BotChallenge, err = normalizeBotChallenge(s.BotChallenge)
 	if err != nil {
+		return nil, err
+	}
+	if s.ClientRisk, err = normalizeClientRisk(s.ClientRisk); err != nil {
 		return nil, err
 	}
 	p := &protectionPolicy{ProtectionSettings: s}

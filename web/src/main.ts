@@ -645,6 +645,11 @@ root.addEventListener("click", async (e) => {
       case "new-site":
         await siteForm();
         break;
+      case "edit-declarations": {
+        const site = state.sites.find((s) => s.id === id);
+        if (site) await applicationsUI.declarationsForm(site);
+        break;
+      }
       case "edit-site":
         await siteForm(state.sites.find((s) => s.id === id));
         break;
@@ -752,7 +757,16 @@ const policyPage = makePoliciesPage({
   refresh,
   notice,
 });
-const applicationsUI = makeApplications({ api, state: () => state });
+const applicationsUI = makeApplications({
+  api,
+  state: () => state,
+  esc,
+  openEditor,
+  closeEditor,
+  formHandler,
+  notice,
+  refresh,
+});
 const requestDetails = makeRequestDetails({
   api,
   esc,
@@ -769,7 +783,11 @@ const alertsPage = makeAlertsPage({
   openEditor,
   closeEditor,
 });
-const activityPage = makeActivityPage({ api, handleError });
+const activityPage = makeActivityPage({
+  api,
+  handleError,
+  canManage: () => role !== "read_only",
+});
 const applicationAccessPage = makeApplicationAccess({
   api,
   formHandler,
@@ -841,6 +859,9 @@ async function start() {
     '<main class="auth-loading">Connecting to your gateway…</main>';
   try {
     const setup = await api<{ setup_required: boolean }>("/setup");
+    const sso = setup.setup_required
+      ? { enabled: false }
+      : await api<{ enabled: boolean }>("/login/sso");
     if (!setup.setup_required) {
       try {
         const me = await api<{
@@ -860,7 +881,7 @@ async function start() {
     document.title = setup.setup_required
       ? "Set up your gateway · Aegis WAF"
       : "Sign in · Aegis WAF";
-    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#certificates" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Certificate management & reverse proxy</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and proxy hosts."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Bootstrap secret", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your bootstrap secret comes from deployment setup.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
+    root.innerHTML = `<div class="auth-shell"><aside class="auth-story"><a href="#certificates" class="brand">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div><div class="eyebrow">YOUR APPLICATIONS. YOUR EDGE.</div><h2>A secure home for<br>every application.</h2><p>Manage your certificates.<br>Connect your domains.<br>Keep your infrastructure yours.</p></div><small>Self-hosted · Certificate management & reverse proxy</small></aside><main class="auth-main" id="content"><div class="auth-theme">${themeControl()}</div><div class="auth-card"><span class="auth-symbol">${icon("shield")}</span><h1>${setup.setup_required ? "Set up your gateway" : "Welcome back"}</h1><p class="muted">${setup.setup_required ? "Create the administrator account for your Aegis workspace." : "Sign in to manage certificates and proxy hosts."}</p><div id="message" aria-live="polite"></div><form id="auth-form">${setup.setup_required ? field("secret", "Bootstrap secret", "", "text", 'required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"') : ""}${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="username"')}${field("password", "Password", "", "password", `required ${setup.setup_required ? 'minlength="14" maxlength="72" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}${setup.setup_required ? "<small>Use a unique password of 14–72 bytes. Your bootstrap secret comes from deployment setup.</small>" : ""}<button class="primary auth-submit" type="submit" data-label="${setup.setup_required ? "Create administrator" : "Sign in"}">${setup.setup_required ? "Create administrator" : "Sign in"}${icon("arrow")}</button></form>${!setup.setup_required && sso.enabled ? `<button type="button" class="secondary auth-submit" id="sso-signin">Sign in with single sign-on</button>` : ""}${setup.setup_required ? "" : `<button type="button" class="text-button" id="recover-access">Recover access with a reset token</button>`}<div class="auth-footnote">${icon("key")}Your workspace. Your infrastructure.</div></div></main></div>`;
     formHandler("auth-form", async (f) => {
       if (setup.setup_required) {
         f.set("secret", String(f.get("secret") || "").trim());
@@ -888,6 +909,11 @@ async function start() {
     document
       .getElementById("recover-access")
       ?.addEventListener("click", renderRecover);
+    document
+      .getElementById("sso-signin")
+      ?.addEventListener("click", () => {
+        window.location.assign("/api/login/sso/redirect");
+      });
   } catch (error) {
     root.innerHTML = `<main id="content" class="auth-loading"><h1>Gateway unavailable</h1><div id="message"></div><p>Check the database connection, then try again.</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
     notice(error instanceof Error ? error.message : "Connection failed.", true);

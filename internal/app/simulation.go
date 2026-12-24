@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,6 +89,9 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-access/{id}" {
 		return true
 	}
+	if pattern == "PUT /api/application-declarations/{id}" {
+		return true
+	}
 	if strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/sites") || strings.HasPrefix(path, "/api/protection-settings") || pattern == "PUT /api/rate-state" {
 		return true
 	}
@@ -117,6 +122,38 @@ func simulationCandidateHash(method, path string, payload json.RawMessage) (stri
 		return "", e
 	}
 	return hash(method + "\n" + u.EscapedPath() + "?" + u.Query().Encode() + "\n" + string(canonical)), nil
+}
+
+// receiptIdentifier exposes only the first 12 hex characters of the receipt
+// hash, so audit rows can join a live mutation back to the simulation that
+// authorized it without ever carrying the bearer token or its full hash.
+func receiptIdentifier(simulationID string) string { return hash(simulationID)[:12] }
+
+// simulationAuditResource composes the agent.simulation_run audit record:
+// the route template (or a bounded operation label when the route never
+// resolved), the receipt identifier — "none" when no receipt was issued — and
+// the aggregate results. It never contains request payloads, traffic facts or
+// the usable receipt token.
+func simulationAuditResource(label, receiptID string, s simulationSummary, errCode string) string {
+	if label == "" {
+		label = "unresolved"
+	}
+	if receiptID == "" {
+		receiptID = "none"
+	}
+	passed, failed := 0, 0
+	for _, t := range s.Harness {
+		if t.Passed {
+			passed++
+		} else {
+			failed++
+		}
+	}
+	resource := fmt.Sprintf("%s receipt=%s eligible_for_enforcement=%t newly_blocked=%d newly_unblocked=%d unknown=%d tests_passed=%d tests_failed=%d", label, receiptID, s.Eligible, s.NewlyBlocked, s.NewlyUnblocked, s.Unknown, passed, failed)
+	if errCode != "" {
+		resource += " error=" + errCode
+	}
+	return resource
 }
 func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agentInvocation) error {
 	if invocation.SimulationID == "" || len(invocation.SimulationID) > 128 || invocation.CandidateHash == "" {
@@ -156,14 +193,45 @@ func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, m
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
 	})
 }
-func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipal, mux *http.ServeMux, input simulationInput) (simulationSummary, error) {
-	result := simulationSummary{Harness: []simulationHarnessResult{}, Warnings: []string{"Recorded allowed requests are not verified legitimate traffic. Uncaptured/redacted facts remain unknown.", "Rate state, live connection counts, streaming duration/idle limits, browser clearance, upstream behavior and uncaptured CRS payloads cannot be reconstructed from access metadata."}}
+func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipal, mux *http.ServeMux, input simulationInput) (result simulationSummary, err error) {
+	result = simulationSummary{Harness: []simulationHarnessResult{}, Warnings: []string{"Recorded allowed requests are not verified legitimate traffic. Uncaptured/redacted facts remain unknown.", "Rate state, live connection counts, streaming duration/idle limits, browser clearance, upstream behavior and uncaptured CRS payloads cannot be reconstructed from access metadata."}}
 	if input.LookbackMinutes == 0 {
 		input.LookbackMinutes = 60
 	}
 	if input.MaxEvents == 0 {
 		input.MaxEvents = 200
 	}
+	// Every run — eligible, assertion-failed or errored — leaves an
+	// agent.simulation_run audit row owned by the agent key, recording the
+	// route template, a receipt hash prefix (never the usable token) and the
+	// aggregate results. A row that cannot be written refuses the run's
+	// outcome: no receipt is ever issued without its audit trail.
+	issued := false
+	pattern := ""
+	defer func() {
+		if !issued {
+			code := ""
+			if err != nil {
+				code = "internal"
+				var api apiError
+				if errors.As(err, &api) {
+					code = strconv.Itoa(api.status)
+				}
+			}
+			label := pattern
+			if label == "" {
+				switch input.Method {
+				case "POST", "PUT", "DELETE":
+					label = input.Method
+				default:
+					label = "unresolved"
+				}
+			}
+			if _, e := a.db.Exec(parent, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.simulation_run',$2)", fmt.Sprintf("agent-key:%d", principal.ID), simulationAuditResource(label, "", result, code)); e != nil {
+				err = apiError{503, "audit store unavailable"}
+			}
+		}
+	}()
 	if input.LookbackMinutes < 1 || input.LookbackMinutes > 1440 || input.MaxEvents < 1 || input.MaxEvents > 500 || len(input.TestPayloads) > 20 || len(input.Input) > 1<<20 {
 		return result, invalid("use lookback 1–1440 minutes, at most 500 log rows, 20 tests and 1 MiB input")
 	}
@@ -184,7 +252,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, invalid("invalid candidate request")
 	}
 	request.Header.Set("Content-Type", "application/json")
-	_, pattern := mux.Handler(request)
+	_, pattern = mux.Handler(request)
 	allowed := false
 	scope := ""
 	for _, operation := range agentOperations() {
@@ -385,9 +453,15 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if tag.RowsAffected() != 1 {
 		return result, apiError{409, "configuration changed or simulation quota reached; simulate again later"}
 	}
+	// The receipt and its audit row commit atomically: a failed audit write
+	// refuses the receipt.
+	if _, e = receiptTx.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,'agent.simulation_run',$2)", fmt.Sprintf("agent-key:%d", principal.ID), simulationAuditResource(pattern, receiptIdentifier(result.ID), result, "")); e != nil {
+		return result, e
+	}
 	if e = receiptTx.Commit(ctx); e != nil {
 		return result, e
 	}
+	issued = true
 	return result, nil
 }
 func simulationMetadata(snapshot *snapshot, site int64, peer, country string, get func(string, string) Fact) (string, []int64) {
@@ -437,12 +511,15 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 		}
 		if match == "matched" {
 			ids = append(ids, rule.ID)
-			if rule.Spec.Action == "block" {
+			// Deception actions answer at the gateway — the simulated
+			// client never reaches the real application — so they carry
+			// the block verdict like a plain blocking rule.
+			if rule.Spec.Action == "block" || deceptionAction(rule.Spec.Action) {
 				return "block", ids
 			}
 		}
 	}
-	if selected != nil && selected.Managed != nil {
+	if selected != nil && selected.ManagedKey != "" {
 		unknown = true
 	}
 	if policy != nil && (policy.Mode == "block" || policy.BotMode == "block") {
@@ -505,11 +582,25 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 	policy := snapshot.protection[site]
 	rules := snapshot.rules[site]
 	var managed *managedSignatureRuntime
+	var managedOptions managedSignatureOptions
 	selected := selectPolicy(snapshot.policyBindings[site], ip, true)
 	if selected != nil {
 		policy = selected.Protection
 		rules = selected.Rules
-		managed = selected.Managed
+		if selected.ManagedKey != "" {
+			managedOptions = selected.ManagedOptions
+			// Plain assignment: := would shadow the outer managed and the
+			// simulation below would silently skip managed inspection.
+			managed, e = app.acquireManagedEngine(selected.ManagedSet, selected.ManagedKey, selected.ManagedOptions)
+			if e != nil {
+				return "", nil, e
+			}
+			if managed == nil {
+				// The engine is compiling; the simulation answers from what
+				// it can evaluate rather than skipping inspection silently.
+				return "unknown", nil, nil
+			}
+		}
 	}
 	if policy != nil {
 		network := policy.network.evaluate(ip, true, func() string { return countryFor(snapshot.geo, ip) })
@@ -544,17 +635,22 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 	if managed != nil {
 		result := managedSignatureResult{}
 		managedBlocked := false
-		state := &managedResponseState{runtime: managed, result: &result, blocked: &managedBlocked, cancel: func() {}, app: app, site: route.site, clientIP: ip, reliable: true}
-		if managed.Options.ResponseMode != "off" && payload.Response != nil {
+		state := &managedResponseState{runtime: managed, options: managedOptions, result: &result, blocked: &managedBlocked, cancel: func() {}, app: app, site: route.site, clientIP: ip, reliable: true}
+		// Simulated requests are inspected with the application's own
+		// declarations (#301): the value rides the request like the live
+		// path attaches it, before the response state and endpoint profile
+		// stack on top of it.
+		request = request.WithContext(withRichTextWaivers(ctx, effectiveRichTextWaivers(managedOptions, snapshot.siteDeclarations[site], payload.Path)))
+		if managedOptions.ResponseMode != "off" && payload.Response != nil {
 			request = request.WithContext(context.WithValue(request.Context(), managedResponseKey{}, state))
 			defer state.Close()
 		}
 		request = request.WithContext(withEndpointProfile(request.Context(), route.site.TrafficProfile))
-		result, blocked, _ = app.inspectManaged(managed, request, ip, true)
+		result, blocked, _ = app.inspectManaged(managed, managedOptions, request, ip, true)
 		if blocked {
 			return "block", ids, nil
 		}
-		if payload.Response != nil && managed.Options.ResponseMode != "off" {
+		if payload.Response != nil && managedOptions.ResponseMode != "off" {
 			response := payload.Response
 			if len(response.Body) > maxInspectionBytes || len(response.Headers) > 32 {
 				return "", nil, invalid("bound synthetic response body to 64 KiB and headers to 32")

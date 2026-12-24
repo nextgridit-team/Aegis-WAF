@@ -82,6 +82,7 @@ type requestFacts struct {
 
 var namedKey = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 var methodName = regexp.MustCompile(`^[A-Z]{1,24}$`)
+var mediaTypeToken = regexp.MustCompile(`^[a-z0-9!#$&^_.+-]{1,64}/[a-z0-9!#$&^_.+-]{1,64}$`)
 
 // Operator-saved text that reaches the evidence JSON must be NUL-free:
 // json.Marshal escapes NUL as \u0000 and PostgreSQL jsonb rejects that escape
@@ -152,8 +153,13 @@ func compileRule(spec RuleSpec) (compiledRule, error) {
 	if len(spec.All) < 1 || len(spec.All) > 12 {
 		return fail("all must contain 1–12 conditions")
 	}
-	if spec.Action != "observe" && spec.Action != "block" {
-		return fail("action must be observe or block")
+	// Deception actions (issue #246) answer the request at the gateway: a
+	// divert sends the client to the policy's alternate upstream, a tarpit
+	// holds the request under its caps, a decoy serves a generated 200. Each
+	// needs its policy-level deception settings; save-time policy validation
+	// enforces that pairing.
+	if spec.Action != "observe" && spec.Action != "block" && !deceptionAction(spec.Action) {
+		return fail("action must be observe, block, divert, tarpit or decoy")
 	}
 	if spec.TTLSeconds < 60 || spec.TTLSeconds > 86400 {
 		return fail("ttl_seconds must be between 60 and 86400")
@@ -202,6 +208,19 @@ func compileRule(spec RuleSpec) (compiledRule, error) {
 		}
 		switch condition.Op {
 		case "equals", "in", "contains", "prefix":
+			if condition.Field == "path" && condition.Op == "prefix" {
+				// A prefix value is compared against the normalized request
+				// path (see matchPath), so it is compiled to the same spelling:
+				// a value written with dot or duplicate-slash segments would
+				// otherwise silently match nothing. Every compiled rule
+				// passes through here, sealed-cache restores included, so
+				// stored values are covered everywhere. Other operators keep
+				// the value as written — traversal rules must see the
+				// literal spelling.
+				for n, v := range c.values {
+					c.values[n] = matchPath(v)
+				}
+			}
 		case "regex":
 			var e error
 			c.regex, e = regexp.Compile(c.values[0])

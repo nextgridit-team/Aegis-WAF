@@ -12,6 +12,7 @@ import (
 // on main the PUT is rejected, which is the behavioral red.
 
 func TestProtectionClientFingerprintingSetting(t *testing.T) {
+	t.Parallel()
 	a, c := investigationReplica(t)
 	site := investigationSite(t, c, "Fingerprint setting", "fp-set.example.com")
 	body := map[string]any{"mode": "off", "requests_per_second": 20, "burst": 60, "site_requests_per_second": 1000, "site_burst": 2000, "bot_mode": "off", "client_fingerprinting": true}

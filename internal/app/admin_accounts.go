@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -85,6 +86,7 @@ func adminAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/administrators", a.wrap(true, a.listAdministrators))
 	m.HandleFunc("POST /api/administrators", a.wrap(true, a.createAdministrator))
 	m.HandleFunc("PUT /api/administrators/{id}/role", a.wrap(true, a.changeAdministratorRole))
+	m.HandleFunc("PUT /api/administrators/{id}/scope", a.wrap(true, a.changeAdministratorScope))
 }
 
 func totpAAD(id int64, pending bool) string {
@@ -95,6 +97,16 @@ func totpAAD(id int64, pending bool) string {
 }
 
 // newRecoveryCode mints one sixteen-character lowercase code. Codes are
+// passwordCost is the bcrypt cost administrator passwords hash at: the
+// configured override or the production default 12 (#378; tests set a
+// cheaper cost for the race suite).
+func (a *App) passwordCost() int {
+	if a.cfg.BcryptCost >= bcrypt.MinCost && a.cfg.BcryptCost <= 15 {
+		return a.cfg.BcryptCost
+	}
+	return 12
+}
+
 // stored only as bcrypt hashes and shown exactly once, at enrollment.
 func newRecoveryCode() string {
 	b := make([]byte, 10)
@@ -175,7 +187,11 @@ func (a *App) verifySecondFactor(ctx context.Context, tx pgx.Tx, adminID int64, 
 	if len(cipher) == 0 {
 		return false, false, 0, nil
 	}
-	secret, e := open(a.cfg.Key, keyID+":"+totpAAD(adminID, false), cipher)
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
+		return false, false, 0, e
+	}
+	secret, e := open(sealingKey, keyID+":"+totpAAD(adminID, false), cipher)
 	if e != nil {
 		return false, false, 0, e
 	}
@@ -372,7 +388,11 @@ func (a *App) mfaConfirm(w http.ResponseWriter, r *http.Request, i identity) err
 	if len(pendingCipher) == 0 {
 		return apiError{400, "start enrollment before confirming"}
 	}
-	secret, e := open(a.cfg.Key, keyID+":"+totpAAD(i.ID, true), pendingCipher)
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
+		return e
+	}
+	secret, e := open(sealingKey, keyID+":"+totpAAD(i.ID, true), pendingCipher)
 	if e != nil {
 		return e
 	}
@@ -411,7 +431,7 @@ func (a *App) mfaConfirm(w http.ResponseWriter, r *http.Request, i identity) err
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			hashed, e := bcrypt.GenerateFromPassword([]byte(codes[n]), 12)
+			hashed, e := bcrypt.GenerateFromPassword([]byte(codes[n]), a.passwordCost())
 			if e != nil {
 				mu.Lock()
 				if hashErr == nil {
@@ -459,8 +479,12 @@ func (a *App) mfaDisable(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	defer tx.Rollback(r.Context())
 	var pw string
-	if e = tx.QueryRow(r.Context(), "SELECT password_hash FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&pw); e != nil {
+	var ssoOnly bool
+	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
 		return e
+	}
+	if ssoOnly {
+		return invalid("this administrator account has no local password; it signs in through single sign-on")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.Password)) != nil {
 		return apiError{400, "current password rejected"}
@@ -516,8 +540,12 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, i identity)
 	}
 	defer tx.Rollback(r.Context())
 	var pw string
-	if e = tx.QueryRow(r.Context(), "SELECT password_hash FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&pw); e != nil {
+	var ssoOnly bool
+	if e = tx.QueryRow(r.Context(), "SELECT password_hash IS NULL,coalesce(password_hash,'') FROM administrators WHERE id=$1 FOR UPDATE", i.ID).Scan(&ssoOnly, &pw); e != nil {
 		return e
+	}
+	if ssoOnly {
+		return invalid("this administrator account has no local password; it signs in through single sign-on")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.CurrentPassword)) != nil {
 		return apiError{400, "current password rejected"}
@@ -525,7 +553,7 @@ func (a *App) changePassword(w http.ResponseWriter, r *http.Request, i identity)
 	if bcrypt.CompareHashAndPassword([]byte(pw), []byte(b.NewPassword)) == nil {
 		return invalid("choose a new password different from the current one")
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -581,7 +609,7 @@ func (a *App) resetPassword(w http.ResponseWriter, r *http.Request, _ identity) 
 	if e != nil {
 		return e
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), 12)
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.NewPassword), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -713,7 +741,7 @@ func (a *App) revokeAllSessions(w http.ResponseWriter, r *http.Request, i identi
 
 func (a *App) listAdministrators(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var data []byte
-	e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,username,role,mfa_enrolled_at IS NOT NULL AS mfa_enabled FROM administrators ORDER BY id) x").Scan(&data)
+	e := a.db.QueryRow(r.Context(), "SELECT coalesce(jsonb_agg(x),'[]'::jsonb) FROM (SELECT id,username,role,mfa_enrolled_at IS NOT NULL AS mfa_enabled,application_scope FROM administrators ORDER BY id) x").Scan(&data)
 	if e != nil {
 		return e
 	}
@@ -724,6 +752,7 @@ func (a *App) listAdministrators(w http.ResponseWriter, r *http.Request, _ ident
 func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i identity) error {
 	var b struct {
 		Username, Password, Role string
+		ApplicationScope         json.RawMessage `json:"application_scope"`
 	}
 	if e := decode(w, r, &b); e != nil {
 		return e
@@ -734,7 +763,15 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 	if !validAdministratorRole(b.Role) {
 		return invalid("role must be owner, operator or read_only")
 	}
-	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), 12)
+	scope, e := a.validateApplicationScope(r.Context(), b.ApplicationScope)
+	if e != nil {
+		return e
+	}
+	stored, e := storedScope(scope)
+	if e != nil {
+		return e
+	}
+	hashed, e := bcrypt.GenerateFromPassword([]byte(b.Password), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -751,17 +788,81 @@ func (a *App) createAdministrator(w http.ResponseWriter, r *http.Request, i iden
 		return apiError{409, "username already exists"}
 	}
 	var id int64
-	if e = tx.QueryRow(r.Context(), "INSERT INTO administrators(username,password_hash,role) VALUES($1,$2,$3) RETURNING id", b.Username, string(hashed), b.Role).Scan(&id); e != nil {
+	if e = tx.QueryRow(r.Context(), "INSERT INTO administrators(username,password_hash,role,application_scope) VALUES($1,$2,$3,$4::jsonb) RETURNING id", b.Username, string(hashed), b.Role, stored).Scan(&id); e != nil {
 		return e
 	}
-	if e = audit(r.Context(), tx, i.Username, "administrator.created", strconv.FormatInt(id, 10)); e != nil {
+	if e = audit(r.Context(), tx, i.Username, "administrator.created", fmt.Sprintf("%d:role=%s,scope=%s", id, b.Role, stored)); e != nil {
 		return e
 	}
 	if e = tx.Commit(r.Context()); e != nil {
 		return e
 	}
-	respond(w, 201, map[string]int64{"id": id})
+	respond(w, 201, map[string]any{"id": id, "application_scope": json.RawMessage(stored)})
 	return nil
+}
+
+// changeAdministratorScope replaces an administrator's explicit application
+// set. The stored scope is read live with every session, so the change binds
+// existing sessions immediately; self-service stays available regardless.
+func (a *App) changeAdministratorScope(w http.ResponseWriter, r *http.Request, i identity) error {
+	id, e := resourceID(r)
+	if e != nil {
+		return e
+	}
+	var b struct {
+		ApplicationScope json.RawMessage `json:"application_scope"`
+	}
+	if e := decode(w, r, &b); e != nil {
+		return e
+	}
+	scope, e := a.validateApplicationScope(r.Context(), b.ApplicationScope)
+	if e != nil {
+		return e
+	}
+	if id == i.ID {
+		return invalid("an administrator cannot change their own application scope")
+	}
+	stored, e := storedScope(scope)
+	if e != nil {
+		return e
+	}
+	if e := a.applyAdministratorScope(r.Context(), id, stored, i); e != nil {
+		return e
+	}
+	respond(w, 200, map[string]any{"id": id, "application_scope": json.RawMessage(stored)})
+	return nil
+}
+
+// applyAdministratorScope records a validated scope and its audit row in
+// one transaction, locking the administrator row for the change.
+func (a *App) applyAdministratorScope(ctx context.Context, id int64, stored string, actor identity) error {
+	tx, e := a.db.Begin(ctx)
+	if e != nil {
+		return e
+	}
+	defer rollbackAdminScope(ctx, tx, id)
+	var current []byte
+	if e = tx.QueryRow(ctx, "SELECT application_scope FROM administrators WHERE id=$1 FOR UPDATE", id).Scan(&current); e != nil {
+		if errors.Is(e, pgx.ErrNoRows) {
+			return apiError{404, "administrator not found"}
+		}
+		return e
+	}
+	if _, e = tx.Exec(ctx, "UPDATE administrators SET application_scope=$2::jsonb WHERE id=$1", id, stored); e != nil {
+		return e
+	}
+	if e = audit(ctx, tx, actor.Username, "administrator.scope_changed", fmt.Sprintf("%d:%s->%s", id, string(current), stored)); e != nil {
+		return e
+	}
+	return tx.Commit(ctx)
+}
+
+// rollbackAdminScope records an unexpected scope-change rollback failure;
+// ErrTxClosed after a successful commit is the expected cleanup result.
+func rollbackAdminScope(ctx context.Context, tx pgx.Tx, adminID int64) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("administrator scope change rollback failed", "admin_id", adminID, "error", e)
+	}
 }
 
 func (a *App) changeAdministratorRole(w http.ResponseWriter, r *http.Request, i identity) error {

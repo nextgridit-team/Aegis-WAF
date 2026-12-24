@@ -1,6 +1,7 @@
 name: Browser interface suites
 on:
   pull_request:
+  merge_group:
   push:
     branches-ignore: [main]
   workflow_call:
@@ -30,7 +31,7 @@ jobs:
       - name: Fixture suites over the built dashboard bundle
         run: |
           set -eu
-          for suite in onboarding renewal feeds policies capacity help upstreams logging alerts applications exceptions dashboard-banner endpoint-costs local-flow application-access investigation; do
+          for suite in onboarding renewal feeds policies capacity help upstreams logging alerts applications exceptions dashboard-banner endpoint-costs local-flow application-access investigation saved-searches; do
             echo "::group::tests suite $suite"
             npm --prefix tests run "test:$suite"
             echo "::endgroup::"

@@ -7,12 +7,15 @@ import (
 	"net/netip"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
+	"time"
 
-	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
+	"github.com/corazawaf/coraza/v3/types/variables"
 )
+
+// maxExclusionLifetime bounds how far out any scoped exception may expire.
+const maxExclusionLifetime = 30 * 24 * time.Hour
 
 // Exceptions are typed and scoped; no caller-provided SecLang is accepted.
 // Path and source predicates are ANDed. Parameter targets only exempt that
@@ -22,6 +25,11 @@ type signatureException struct {
 	PathPrefix  string   `json:"path_prefix,omitempty"`
 	ClientCIDRs []string `json:"client_cidrs,omitempty"`
 	Parameters  []string `json:"parameters,omitempty"`
+	// ExpiresAt bounds the exception's lifetime; the engine stops honoring
+	// it once the time passes. Tighten-only and capped agent keys must set
+	// it on every exclusion they add (#224); administrators may leave it
+	// unset for a standing exclusion.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 var exceptionParameter = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
@@ -29,7 +37,7 @@ var exceptionParameter = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 // scopedExclusionKeys is the complete allowlist of JSON keys a scoped
 // exception accepts. Unknown keys are rejected by name so a misspelled scope
 // cannot silently widen an exclusion.
-var scopedExclusionKeys = map[string]bool{"rule_ids": true, "path_prefix": true, "parameters": true, "client_cidrs": true}
+var scopedExclusionKeys = map[string]bool{"rule_ids": true, "path_prefix": true, "parameters": true, "client_cidrs": true, "expires_at": true}
 
 // rejectUnknownScopedExclusionKeys scans a raw policy-save request body for
 // scoped exclusion objects carrying keys outside the allowlist. It runs before
@@ -80,8 +88,11 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 			return nil, invalid("scope an exception to a path, client range or parameter")
 		}
 		for _, id := range v.RuleIDs {
+			if detectionPackBand(id) {
+				continue
+			}
 			if id < 910000 || (id >= 949000 && id < 950000) || id >= 959000 {
-				return nil, invalid("scoped exceptions apply to request detection IDs 910000–948999 or response detection IDs 950000–958999")
+				return nil, invalid("scoped exceptions apply to pack detection IDs 600000–609999, request detection IDs 910000–948999 or response detection IDs 950000–958999")
 			}
 			if id >= 950000 && len(v.Parameters) > 0 {
 				return nil, invalid("response exceptions use path/client scopes, not request parameters")
@@ -92,6 +103,14 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 				return nil, invalid("parameter names must contain 1–64 letters, digits, dots, underscores or hyphens")
 			}
 		}
+		if v.ExpiresAt != nil {
+			if v.ExpiresAt.Before(time.Now()) {
+				return nil, invalid("scoped exception expiry must be in the future")
+			}
+			if v.ExpiresAt.After(time.Now().Add(maxExclusionLifetime)) {
+				return nil, invalid("scoped exception expiry must be at most 30 days out")
+			}
+		}
 		cidrs, _, e := normalizeNetworkCIDRs(v.ClientCIDRs)
 		if e != nil {
 			return nil, e
@@ -100,35 +119,27 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 	}
 	return values, nil
 }
-func exceptionDirectives(values []signatureException) string {
-	var out strings.Builder
-	for n, v := range values {
-		actions := []string{fmt.Sprintf("id:%d", 110000+n), "phase:1", "pass", "nolog", "t:none"}
-		for _, id := range v.RuleIDs {
-			if len(v.Parameters) == 0 {
-				actions = append(actions, "ctl:ruleRemoveById="+strconv.Itoa(id))
-			} else {
-				for _, p := range v.Parameters {
-					actions = append(actions, fmt.Sprintf("ctl:ruleRemoveTargetById=%d;ARGS:%s", id, p))
-				}
-			}
-		}
-		fmt.Fprintf(&out, "SecRule TX:AEGIS_EXCEPTION_%d \"@eq 1\" \"%s\"\n", n, strings.Join(actions, ","))
-	}
-	return out.String()
-}
+
+// exceptionDirectives previously compiled the scoped exceptions into
+// per-config reactive removal rules; with shared engines (issue #236) the
+// removals are applied per transaction by applySignatureExceptions instead.
 func applySignatureExceptions(tx types.Transaction, values []signatureException, r *http.Request, ip netip.Addr, reliable bool) error {
 	if len(values) == 0 {
 		return nil
 	}
-	accessor, ok := tx.(interface {
-		Variables() plugintypes.TransactionVariables
-	})
+	state, ok := tx.(txManagedTuning)
 	if !ok {
-		return fmt.Errorf("transaction variables unavailable")
+		return fmt.Errorf("transaction tuning unavailable")
 	}
+	now := time.Now()
 	path := matchPath(r.URL.Path)
-	for n, v := range values {
+	for _, v := range values {
+		// An expired exception stops being honored: the SecRule that would
+		// raise its TX variable never fires, so its ctl:ruleRemoveById
+		// directives stay inert and the rules keep inspecting.
+		if v.ExpiresAt != nil && !now.Before(*v.ExpiresAt) {
+			continue
+		}
 		if v.PathPrefix != "" && !strings.HasPrefix(path, matchPath(v.PathPrefix)) {
 			continue
 		}
@@ -148,7 +159,34 @@ func applySignatureExceptions(tx types.Transaction, values []signatureException,
 				continue
 			}
 		}
-		accessor.Variables().TX().Set(fmt.Sprintf("aegis_exception_%d", n), []string{"1"})
+		// The scope matched: remove the claimed rules from this transaction
+		// directly. The per-config compile used to mint reactive phase-1
+		// ctl:ruleRemoveById rules keyed on these predicates (which made
+		// every scoped-exclusion shape its own engine); the removals are
+		// identical because they apply before any phase-1 detection rule
+		// runs.
+		for _, id := range v.RuleIDs {
+			if len(v.Parameters) == 0 {
+				state.RemoveRuleByID(id)
+				continue
+			}
+			for _, parameter := range v.Parameters {
+				state.RemoveRuleTargetByID(id, variables.Args, parameter, nil)
+			}
+		}
 	}
 	return nil
 }
+
+// scoped exclusion options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeScopedExclusionOptions(o *managedSignatureOptions) error {
+	v, e := normalizeSignatureExceptions(o.ScopedExclusions)
+	if e != nil {
+		return e
+	}
+	o.ScopedExclusions = v
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeScopedExclusionOptions) }

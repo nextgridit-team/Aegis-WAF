@@ -6,13 +6,22 @@ import type { Access, Audit, Site } from "./types";
 /* Activity: investigation history over access logs and the administrative
    audit trail. Filters live in the URL hash (#activity?site_id=2&blocked=true)
    so an investigation view survives reload and sharing; "Load more" follows
-   the stable (at,id) cursor so new traffic never shifts the window. */
+   the stable (at,id) cursor so new traffic never shifts the window. Saved
+   searches persist the current request filters under a name, private to the
+   signed-in administrator; applying one re-enters the filters into the URL
+   hash, so the view is identical to typing them by hand. */
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   handleError: (error: unknown) => Promise<void>;
+  canManage: () => boolean;
 };
 type AccessPage = { rows: Access[]; next_cursor: string };
 type AuditPage = { rows: Audit[]; next_cursor: string };
+type SavedSearch = {
+  id: number;
+  name: string;
+  filters: Record<string, string>;
+};
 
 const accessFilters = [
   { key: "site_id", label: "Application", kind: "site" },
@@ -24,6 +33,7 @@ const accessFilters = [
   { key: "rule_id", label: "Rule ID", kind: "text" },
   { key: "policy_id", label: "Policy ID", kind: "text" },
   { key: "path_class", label: "Path class", kind: "text" },
+  { key: "min_risk_tier", label: "Risk tier", kind: "tier" },
   { key: "from", label: "From", kind: "datetime" },
   { key: "to", label: "To", kind: "datetime" },
 ] as const;
@@ -33,6 +43,23 @@ const auditFilters = [
   { key: "from", label: "From", kind: "datetime" },
   { key: "to", label: "To", kind: "datetime" },
 ] as const;
+
+// riskSignals renders the client-risk signals one access row carries: tier
+// signals first (the column's headline), then the operational degradation
+// notes. Non-risk signals stay in their own columns and exports.
+const riskSignalLabels: Record<string, string> = {
+  risk_elevated: "Elevated",
+  risk_challenge: "Challenge tier",
+  risk_block: "Block tier",
+  risk_state_unavailable: "State unavailable",
+  risk_capacity_exceeded: "Capacity exceeded",
+};
+function riskColumn(row: Access): string {
+  const labels = (row.signals || [])
+    .filter((signal) => signal.startsWith("risk_"))
+    .map((signal) => riskSignalLabels[signal] || signal);
+  return labels.length ? esc(labels.join(", ")) : "—";
+}
 
 // datetime-local values are local wall time; the API takes RFC3339 UTC.
 function toRFC3339(value: string): string {
@@ -49,6 +76,8 @@ function toLocalInput(value: string): string {
 export function makeActivityPage(c: Context) {
   let accessRows: Access[] = [],
     auditRows: Audit[] = [],
+    savedSearches: SavedSearch[] = [],
+    renamingId = 0,
     accessCursor = "",
     auditCursor = "",
     serial = 0,
@@ -82,6 +111,8 @@ export function makeActivityPage(c: Context) {
       return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">All applications</option>${sites.map((site) => `<option value="${site.id}" ${String(site.id) === value ? "selected" : ""}>${esc(site.name)}</option>`).join("")}</select></label>`;
     if (filter.kind === "decision")
       return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">Allowed and blocked</option><option value="true" ${value === "true" ? "selected" : ""}>Blocked</option><option value="false" ${value === "false" ? "selected" : ""}>Allowed</option></select></label>`;
+    if (filter.kind === "tier")
+      return `<label class="field">${filter.label}<select name="${filter.key}" aria-label="${filter.label}"><option value="">Any risk tier</option>${["log", "challenge", "block", "long_block"].map((tier) => `<option value="${tier}" ${value === tier ? "selected" : ""}>${tier === "log" ? "Elevated (log) or higher" : tier === "challenge" ? "Challenge or higher" : tier === "block" ? "Block or higher" : "Long block"}</option>`).join("")}</select></label>`;
     if (filter.kind === "datetime")
       return `<label class="field">${filter.label}<input name="${filter.key}" type="datetime-local" value="${esc(toLocalInput(value))}"></label>`;
     return `<label class="field">${filter.label}<input name="${filter.key}" type="text" value="${esc(value)}" placeholder="${filter.key === "client_ip" ? "198.51.100.0/24" : ""}"></label>`;
@@ -105,17 +136,25 @@ export function makeActivityPage(c: Context) {
     else location.hash = next;
   }
   async function loadMore(page: "access" | "audit") {
+    // Applying a filter re-enters the view from scratch (render() bumps
+    // serial). If that happens while a Load-more request is in flight, the
+    // response belongs to the superseded filter: appending its rows would
+    // mix two datasets in one table, and storing its cursor would send the
+    // next Load more into the previous filter's sequence. Drop it instead.
+    const stamp = serial;
     try {
       if (page === "access") {
         const next = await c.api<AccessPage>(
           `/access-logs?${buildQuery(accessFilters, { cursor: accessCursor })}`,
         );
+        if (stamp !== serial) return;
         accessRows = accessRows.concat(next.rows);
         accessCursor = next.next_cursor;
       } else {
         const next = await c.api<AuditPage>(
           `/audit?${buildQuery(auditFilters, { cursor: auditCursor })}`,
         );
+        if (stamp !== serial) return;
         auditRows = auditRows.concat(next.rows);
         auditCursor = next.next_cursor;
       }
@@ -148,7 +187,7 @@ export function makeActivityPage(c: Context) {
     return `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">${accessRows.length} requests${accessCursor ? " · more available" : ""}</span></div>${
       accessRows.length
         ? table(
-            ["Time", "Site / sender", "Request", "Rule outcomes", "Duration", ""],
+            ["Time", "Site / sender", "Request", "Rule outcomes", "Risk", "Duration", ""],
             accessRows.map((row) => [
               esc(dateTime(row.at)),
               `${row.site_id}<div>${clientAddress(row.peer, row.client_objects)}</div>${row.policy_name ? `<small>${esc(row.policy_name)} · v${row.policy_revision}</small>` : ""}${managedSignatureSummary(row.managed_signatures, esc)}`,
@@ -168,6 +207,7 @@ export function makeActivityPage(c: Context) {
                   ),
                 ),
               ].join("<br>") || "—",
+              riskColumn(row),
               `${row.duration_ms} ms`,
               button(
                 "request-details",
@@ -185,16 +225,115 @@ export function makeActivityPage(c: Context) {
     return `<div class="load-more"><button type="button" class="secondary" data-activity-action="${name}">Load more</button></div>`;
   }
 
-  function paint() {
-    if (!currentView || !currentView.isConnected) return;
-    currentView.innerHTML =
+  // Saved searches re-enter the stored filters into the URL hash: the same
+  // mechanism as the filter form, so applying is indistinguishable from
+  // typing the filters by hand and survives reload.
+  function savedSearchQuery(search: SavedSearch): string {
+    const values = new URLSearchParams();
+    for (const filter of accessFilters) {
+      const value = (search.filters[filter.key] || "").trim();
+      if (value) values.set(filter.key, value);
+    }
+    return values.toString();
+  }
+  function filterSummary(filters: Record<string, string>): string {
+    const parts: string[] = [];
+    for (const filter of accessFilters) {
+      const value = filters[filter.key];
+      if (!value) continue;
+      if (filter.kind === "site") {
+        const site = sites.find((s) => String(s.id) === value);
+        parts.push(`${filter.label}: ${site ? site.name : value}`);
+      } else if (filter.key === "blocked") {
+        parts.push(value === "true" ? "Blocked only" : "Allowed only");
+      } else if (filter.kind === "datetime") {
+        parts.push(`${filter.label}: ${toLocalInput(value)}`);
+      } else {
+        parts.push(`${filter.label}: ${value}`);
+      }
+    }
+    return parts.join(" · ");
+  }
+  function savedSearchesMarkup(): string {
+    const rows = savedSearches.map((search) => {
+      if (renamingId === search.id)
+        return [
+          `<form id="saved-search-rename" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" value="${esc(search.name)}" aria-label="Saved search name" required></label><div class="filter-actions"><button type="submit" class="secondary">Save name</button><button type="button" class="secondary" data-activity-action="saved-search-rename-cancel">Cancel</button></div></form>`,
+          "",
+          "",
+        ];
+      return [
+        esc(search.name),
+        esc(filterSummary(search.filters)) || "All requests",
+        `<button type="button" class="secondary compact" data-activity-action="saved-search-apply" data-id="${search.id}">Apply</button>${c.canManage() ? `<button type="button" class="secondary compact" data-activity-action="saved-search-rename" data-id="${search.id}">Rename</button><button type="button" class="secondary compact" data-activity-action="saved-search-delete" data-id="${search.id}">Delete</button>` : ""}`,
+      ];
+    });
+    return `<section class="section"><div class="section-heading"><h2>Saved searches</h2><span class="muted">Private to your account · applies the request filters</span></div>${c.canManage() ? `<form id="saved-search-form" class="filter-grid"><label class="field">Name<input name="name" maxlength="120" placeholder="Blocked requests on checkout" required></label><div class="filter-actions"><button type="submit" class="secondary">Save current request filters</button></div></form>` : ""}${savedSearches.length ? table(["Name", "Filters", ""], rows, "Saved searches") : '<div class="simple-empty">No saved searches yet. Set request filters and save them under a name.</div>'}</section>`;
+  }
+  async function loadSavedSearches() {
+    savedSearches = await c.api<SavedSearch[]>("/saved-searches");
+    renamingId = 0;
+  }
+  async function saveCurrentSearch(form: HTMLFormElement) {
+    try {
+      const data = new FormData(form);
+      const name = String(data.get("name") || "").trim();
+      if (!name) return;
+      const filters: Record<string, string> = {};
+      for (const filter of accessFilters) {
+        const value = filterValue(filter.key);
+        if (value) filters[filter.key] = value;
+      }
+      await c.api("/saved-searches", "POST", { name, filters });
+      await loadSavedSearches();
+      paint();
+    } catch (error) {
+      await c.handleError(error);
+    }
+  }
+  async function renameSavedSearch(form: HTMLFormElement) {
+    try {
+      const data = new FormData(form);
+      const name = String(data.get("name") || "").trim();
+      if (!name || !renamingId) return;
+      await c.api(`/saved-searches/${renamingId}`, "PUT", { name });
+      await loadSavedSearches();
+      paint();
+    } catch (error) {
+      await c.handleError(error);
+    }
+  }
+  async function deleteSavedSearch(id: number) {
+    try {
+      await c.api(`/saved-searches/${id}`, "DELETE");
+      await loadSavedSearches();
+      paint();
+    } catch (error) {
+      await c.handleError(error);
+    }
+  }
+
+  // viewMarkup composes the full activity view: filter forms, both tables and
+  // the saved-search panel. paint() re-renders this same composition so a
+  // mid-view refresh (load more, saved-search changes) never drops the filter
+  // forms from the page.
+  function viewMarkup(): string {
+    return (
       heading(
         "Activity",
         "Administrative changes and requests to your applications, filtered by the investigation view.",
         button("refresh", `${icon("refresh")}Refresh`, "secondary"),
       ) +
+      `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters)}</section>` +
       auditMarkup() +
-      accessMarkup();
+      `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">Filters</span></div>${filterForm("access-filters", accessFilters)}</section>` +
+      accessMarkup() +
+      savedSearchesMarkup()
+    );
+  }
+  function paint() {
+    if (!currentView || !currentView.isConnected) return;
+    currentView.innerHTML = viewMarkup();
     wire();
   }
   function wire() {
@@ -218,12 +357,50 @@ export function makeActivityPage(c: Context) {
         );
         if (!target) return;
         const action = target.dataset.activityAction;
+        const id = Number(target.dataset.id);
         if (action === "clear") {
           if (location.hash === "#activity") void render();
           else location.hash = "activity";
         }
         if (action === "access-load-more" || action === "audit-load-more")
           void loadMore(action === "access-load-more" ? "access" : "audit");
+        if (action === "saved-search-apply") {
+          const search = savedSearches.find((s) => s.id === id);
+          if (!search) return;
+          const query = savedSearchQuery(search);
+          const next = "activity" + (query ? `?${query}` : "");
+          if (location.hash === "#" + next) void render();
+          else location.hash = next;
+        }
+        if (action === "saved-search-rename") {
+          renamingId = id;
+          paint();
+        }
+        if (action === "saved-search-rename-cancel") {
+          renamingId = 0;
+          paint();
+        }
+        if (
+          action === "saved-search-delete" &&
+          confirm("Delete this saved search?")
+        )
+          void deleteSavedSearch(id);
+      };
+    const saveForm = document.querySelector<HTMLFormElement>(
+      "#saved-search-form",
+    );
+    if (saveForm)
+      saveForm.onsubmit = (event) => {
+        event.preventDefault();
+        void saveCurrentSearch(saveForm);
+      };
+    const renameForm = document.querySelector<HTMLFormElement>(
+      "#saved-search-rename",
+    );
+    if (renameForm)
+      renameForm.onsubmit = (event) => {
+        event.preventDefault();
+        void renameSavedSearch(renameForm);
       };
   }
 
@@ -240,25 +417,19 @@ export function makeActivityPage(c: Context) {
         button("refresh", `${icon("refresh")}Refresh`, "secondary"),
       ) + '<div class="loading">Loading activity…</div>';
     try {
-      const [audit, access] = await Promise.all([
+      const [audit, access, searches] = await Promise.all([
         c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),
         c.api<AccessPage>(`/access-logs?${buildQuery(accessFilters)}`),
+        c.api<SavedSearch[]>("/saved-searches"),
       ]);
       if (stamp !== serial || !target.isConnected) return;
       auditRows = audit.rows;
       auditCursor = audit.next_cursor;
       accessRows = access.rows;
       accessCursor = access.next_cursor;
-      target.innerHTML =
-        heading(
-          "Activity",
-          "Administrative changes and requests to your applications, filtered by the investigation view.",
-          button("refresh", `${icon("refresh")}Refresh`, "secondary"),
-        ) +
-        `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters)}</section>` +
-        auditMarkup() +
-        `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">Filters</span></div>${filterForm("access-filters", accessFilters)}</section>` +
-        accessMarkup();
+      savedSearches = searches;
+      renamingId = 0;
+      target.innerHTML = viewMarkup();
       wire();
     } catch (error) {
       await c.handleError(error);

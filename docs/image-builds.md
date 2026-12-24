@@ -55,8 +55,12 @@ cosign verify \
 Release assets carry the rule package, the signed descriptor and their cosign
 bundles; the [rule feed distribution guide](rule-feed-distribution.md) has the
 verification commands and the feed-client trust model. Each release also pushes
-a `release/vX.Y.Z` branch containing the signed community release descriptor;
-merge it into main so installed replicas can verify the official feed release.
+a `release/vX.Y.Z` branch containing the signed community release descriptor
+and the assembled changelog — `scripts/changelog.py assemble` folds every
+`changelog.d/` fragment into a dated `CHANGELOG.md` section and removes the
+consumed fragments, all on that branch, so merging it lands the release on
+main. A tag with no fragments fails assembly: a release must carry at least
+one changelog entry.
 
 Publishing uses the repository's GITHUB_TOKEN with packages:write; no registry
 password needs to be stored as a repository secret. GitHub creates new GHCR

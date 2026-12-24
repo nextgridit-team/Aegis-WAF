@@ -2,21 +2,34 @@ package app
 
 import (
 	"context"
+	"sort"
+	"strings"
+
 	"github.com/jackc/pgx/v5"
 	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
 )
 
 type policyCommunity struct {
-	Enabled    bool         `json:"enabled"`
-	Mode       string       `json:"mode"`
-	UpdateMode string       `json:"update_mode"`
-	Rules      []policyRule `json:"rules"`
+	Enabled      bool         `json:"enabled"`
+	Mode         string       `json:"mode"`
+	UpdateMode   string       `json:"update_mode"`
+	Technologies []string     `json:"technologies,omitempty"`
+	Rules        []policyRule `json:"rules"`
+	// Deselected records the official rules a follow-mode operator keeps out
+	// of the policy; the next sync re-applies them as deselected.
+	Deselected []int64 `json:"deselected,omitempty"`
 }
 type policyCommunityInput struct {
-	Enabled    bool    `json:"enabled"`
-	Mode       string  `json:"mode"`
-	UpdateMode string  `json:"update_mode,omitempty"`
-	RuleIDs    []int64 `json:"rule_ids"`
+	Enabled      bool     `json:"enabled"`
+	Mode         string   `json:"mode"`
+	UpdateMode   string   `json:"update_mode,omitempty"`
+	RuleIDs      []int64  `json:"rule_ids"`
+	Technologies []string `json:"technologies,omitempty"`
+	// Rules accepts the read view's expanded `rules` array verbatim so a
+	// GET spec round-trips: rule_ids are derived from its rule_id entries
+	// when rule_ids itself is not supplied. Entry contents beyond rule_id
+	// are read-only echo; snapshots are re-resolved from the catalogue.
+	Rules []policyRule `json:"rules,omitempty"`
 }
 
 func normalizeCommunityMode(mode string) (string, error) {
@@ -29,6 +42,29 @@ func normalizeCommunityMode(mode string) (string, error) {
 	return mode, nil
 }
 
+// Technologies name the protected application's stack. Guards scoped to a
+// technology enforce only on policies that select it; omitted on update, the
+// stored selection is preserved.
+func normalizeCommunityTechnologies(values []string) ([]string, error) {
+	if len(values) > 16 {
+		return nil, invalid("at most 16 technologies per policy")
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if len(value) < 1 || len(value) > 64 {
+			return nil, invalid("technology labels must be 1-64 bytes")
+		}
+		if seen[value] {
+			return nil, invalid("select each technology only once")
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out, nil
+}
+
 // Catalogue actions describe safe import defaults. Their policy-owned mode is
 // explicit; native rules retain their saved action. Policy mode caps both.
 func effectivePolicyRuleAction(s policySpec, rule policyRule) string {
@@ -38,11 +74,33 @@ func effectivePolicyRuleAction(s policySpec, rule policyRule) string {
 		if s.Community != nil && s.Community.Mode == "observe" {
 			action = "observe"
 		}
+		if !communityTechnologySelected(s.Community, rule.Feed) {
+			action = "observe"
+		}
 	}
 	if s.Mode == "observe" {
 		return "observe"
 	}
 	return action
+}
+
+// A technology-scoped guard enforces only when the policy selects a matching
+// technology; catalogue rules without a scoped technology enforce as before.
+func communityTechnologySelected(c *policyCommunity, feed *policyFeedRule) bool {
+	if feed == nil || !feed.TechnologyScoped || len(feed.Technology) == 0 {
+		return true
+	}
+	if c == nil {
+		return false
+	}
+	for _, technology := range c.Technologies {
+		for _, scoped := range feed.Technology {
+			if technology == scoped {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Stored groups retain snapshots even when disabled. Effective groups gate all
@@ -92,8 +150,15 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 	if input == nil {
 		return nil, nil
 	}
+	if len(input.RuleIDs) == 0 {
+		input.RuleIDs = viewRuleIDs(input.Rules)
+	}
 	if len(input.RuleIDs) > 100 {
 		return nil, invalid("at most 100 community mitigations per policy")
+	}
+	technologies, e := normalizeCommunityTechnologies(input.Technologies)
+	if e != nil {
+		return nil, e
 	}
 	mode, e := normalizeCommunityMode(input.Mode)
 	if e != nil {
@@ -103,7 +168,7 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 	if e != nil {
 		return nil, e
 	}
-	out := &policyCommunity{Enabled: input.Enabled, Mode: mode, UpdateMode: updateMode, Rules: []policyRule{}}
+	out := &policyCommunity{Enabled: input.Enabled, Mode: mode, UpdateMode: updateMode, Technologies: technologies, Rules: []policyRule{}}
 	seen := map[int64]bool{}
 	for _, id := range input.RuleIDs {
 		if id < 1 || seen[id] {
@@ -129,7 +194,22 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 			return nil, e
 		}
 		if feedID != 0 {
-			out.Rules = followedCommunityRules(out.Rules, feedID, rules)
+			// A follow-mode operator may keep official rules out of the
+			// policy; the deselection persists across syncs instead of being
+			// silently resurrected.
+			deselected := map[int64]bool{}
+			for _, rule := range rules {
+				deselected[rule.RuleID] = true
+			}
+			for _, id := range input.RuleIDs {
+				delete(deselected, id)
+			}
+			out.Deselected = []int64{}
+			for id := range deselected {
+				out.Deselected = append(out.Deselected, id)
+			}
+			sort.Slice(out.Deselected, func(i, j int) bool { return out.Deselected[i] < out.Deselected[j] })
+			out.Rules = followedCommunityRules(out.Rules, feedID, rules, deselected)
 		}
 	}
 	if input.Enabled && len(out.Rules) == 0 {
@@ -187,7 +267,7 @@ func seedCommunityCatalogue(ctx context.Context, tx pgx.Tx) error {
 	if e != nil {
 		return e
 	}
-	candidates, e := parseCataloguePackage(ctx, manifest, raw)
+	candidates, detections, e := parseCataloguePackage(ctx, manifest, raw)
 	if e != nil {
 		return e
 	}
@@ -197,5 +277,5 @@ func seedCommunityCatalogue(ctx context.Context, tx pgx.Tx) error {
 	// The bundled baseline ships inside the image and is build-bounded; it is
 	// the initial state, not network-driven growth, so it seeds without the
 	// growth caps. Every later network sync enforces them.
-	return commitCatalogue(ctx, tx, *id, manifest, candidates, nil)
+	return commitCatalogue(ctx, tx, catalogueCommit{ID: *id, Manifest: manifest, Items: candidates, Detections: detections})
 }

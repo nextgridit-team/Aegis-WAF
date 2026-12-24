@@ -32,7 +32,7 @@ func normalizeSiteTraffic(site *Site) error {
 	return normalizeBlockPage(site)
 }
 func newSiteProxy(target *url.URL, site Site, headers HeaderSettings, a *App) *httputil.ReverseProxy {
-	proxy := newProxyWithHeaders(target, site.PreserveHost, headers)
+	proxy := newProxyWithHeaders(target, preserveHost(site.PreserveHost), headers)
 	transport := proxy.Transport.(*http.Transport)
 	if a != nil {
 		// Refused forwarding destinations are audited with their class, like
@@ -136,26 +136,26 @@ func (s *managedResponseState) stream(response *http.Response, mediaType string)
 	}
 	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
 		s.result.ResponseInspection = "unsupported_encoding"
-		if s.runtime.Options.ResponseMode == "block" {
+		if s.options.ResponseMode == "block" {
 			return s.reject("unsupported_encoding")
 		}
 		return nil
 	}
 	if s.app == nil || s.runtime.StreamWAF == nil {
 		s.result.ResponseInspection = "stream_unavailable"
-		if s.runtime.Options.ResponseMode == "block" {
+		if s.options.ResponseMode == "block" {
 			return s.reject("stream_unavailable")
 		}
 		return nil
 	}
-	window := s.runtime.Options.StreamWindowBytes
+	window := s.options.StreamWindowBytes
 	if window == 0 {
 		window = s.site.StreamWindowBytes
 	}
 	if window == 0 {
 		window = 8192
 	}
-	window = min(window, s.runtime.Options.ResponseBodyLimit)
+	window = min(window, s.options.ResponseBodyLimit)
 	s.result.ResponseInspection = "stream_windows"
 	response.Body = &streamSignatureBody{original: response.Body, state: s, response: response, window: make([]byte, 0, window), limit: window}
 	// The request transaction is closed by inspect's defer. The stream retains
@@ -216,7 +216,7 @@ func (b *streamSignatureBody) Close() error {
 }
 func (b *streamSignatureBody) failure(reason string) error {
 	b.state.result.ResponseInspection = reason
-	if b.state.runtime.Options.ResponseMode == "block" {
+	if b.state.options.ResponseMode == "block" {
 		*b.state.blocked = true
 		return managedResponseError{}
 	}
@@ -244,13 +244,21 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	} else {
 		tx = waf.NewTransaction()
 	}
-	defer tx.Close()
-	defer collectManagedMatches(tx, s.runtime, s.result)
+	// Best-effort cleanup: the matches are collected above and the
+	// transaction is discarded, so its close error has no handler.
+	defer func() { _ = tx.Close() }()
+	defer collectManagedMatches(tx, s.options, s.runtime, s.result)
 	request := b.response.Request
 	tx.ProcessConnection(s.clientIP.String(), 0, "", 0)
 	tx.ProcessURI(request.URL.RequestURI(), request.Method, request.Proto)
 	tx.SetServerName(requestHost(request.Host))
-	if e := applySignatureExceptions(tx, s.runtime.Options.ScopedExclusions, request, s.clientIP, s.reliable); e != nil {
+	// Per-window tuning: the shared stream engine is DetectionOnly, so the
+	// thresholds and rule removals this policy used to compile into its own
+	// engine are applied to the window's transaction before any rule runs.
+	if e := applyManagedTuning(tx, s.options); e != nil {
+		return b.failure("stream_error")
+	}
+	if e := applySignatureExceptions(tx, s.options.ScopedExclusions, request, s.clientIP, s.reliable); e != nil {
 		return b.failure("stream_error")
 	}
 	// This engine contains CRS initialization and response rules only. Windows
@@ -279,27 +287,28 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	if !tx.IsResponseBodyAccessible() || !tx.IsResponseBodyProcessable() {
 		return b.failure("stream_unavailable")
 	}
-	blocked, _ := managedInterruption(interruption)
-	if !blocked {
-		interruption, _, err = tx.WriteResponseBody(b.window)
-		if err != nil {
-			return b.failure("stream_error")
-		}
-		blocked, _ = managedInterruption(interruption)
+	if reject, _ := managedInterruption(interruption); reject {
+		return b.failure("stream_error")
 	}
-	if !blocked {
-		interruption, err = tx.ProcessResponseBody()
-		if err != nil {
-			return b.failure("stream_error")
-		}
-		blocked, _ = managedInterruption(interruption)
+	_, _, err = tx.WriteResponseBody(b.window)
+	if err != nil {
+		return b.failure("stream_error")
 	}
+	_, err = tx.ProcessResponseBody()
+	if err != nil {
+		return b.failure("stream_error")
+	}
+	// The shared stream engine is DetectionOnly: CRS's outbound blocking
+	// evaluation (959100, phase 4) matched against the per-transaction
+	// threshold above, so the window is blocked exactly when the compiled
+	// engine's own deny interrupted.
+	blocked := matchedOutboundThreshold(tx)
 	s.result.StreamWindows++
-	if blocked && s.runtime.Options.ResponseMode == "block" {
+	if blocked && s.options.ResponseMode == "block" {
 		return b.failure("stream_match")
 	}
 	// Observe engines do not interrupt; record actual response detection matches.
-	if s.runtime.Options.ResponseMode == "observe" {
+	if s.options.ResponseMode == "observe" {
 		for _, match := range tx.MatchedRules() {
 			if match.Rule().ID() >= 950000 && match.Rule().ID() < 959000 && s.runtime.Reportable[match.Rule().ID()] {
 				if s.result.ResponseInspection == "stream_windows" {

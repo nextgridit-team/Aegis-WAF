@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"mime"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Used only by management/evidence queries, never routing or inspection.
@@ -154,6 +155,24 @@ func truncateUTF8(s string, n int) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// hostField renders the host stored on an access row. requestHost's
+// strings.ToLower happens to rewrite invalid UTF-8 to U+FFFD, but that repair
+// is a side effect of case folding and NUL is valid UTF-8, so NUL survives it
+// unannounced. Either byte sequence fails the access_logs CopyFrom inside
+// storeAccessBatch (SQLSTATE 22021, invalid byte sequence for encoding
+// "UTF8") and takes the batch's sibling rows down with it. Every wire path
+// rejects such a Host today, so this is defence in depth: repair the bytes
+// explicitly here (#82) rather than relying on a second-order property of
+// ToLower. The result is capped at 253 bytes — the shared host-field budget
+// every access path stores through, including application_access_runtime.
+// Rows written before the cap can exceed it (the column is text, so there is
+// no failure class): they are left as-is, reads impose no length, and no new
+// write reproduces them.
+func hostField(raw string) string {
+	h := strings.ReplaceAll(requestHost(raw), "\x00", "")
+	return truncateUTF8(strings.ToValidUTF8(h, "\ufffd"), 253)
 }
 func capturedFact(field string, f Fact) Fact {
 	if f.State != "present" {
@@ -339,9 +358,9 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 		botJSON, _ := json.Marshal(event.bot)
 		managedJSON, _ := json.Marshal(event.managed)
 		networkJSON, _ := json.Marshal(event.network)
-		items[i] = []any{event.at, event.site, event.method, event.status, event.duration, event.peer, resultJSON, id, event.country, event.blocked, signalJSON, exemptJSON, event.policyID, event.policyRevision, event.policyName, managedJSON, networkJSON, event.regionCode, event.regionName, event.responseSource, event.observedCountry, event.locationSource, event.locationReferenceIP, botJSON, event.requestID, event.host, event.siteName, event.stdoutEmitted, event.pathClass, event.upstreamUS, event.fingerprint}
+		items[i] = []any{event.at, event.site, event.method, event.status, event.duration, event.peer, resultJSON, id, event.country, event.blocked, signalJSON, exemptJSON, event.policyID, event.policyRevision, event.policyName, managedJSON, networkJSON, event.regionCode, event.regionName, event.responseSource, event.observedCountry, event.locationSource, event.locationReferenceIP, botJSON, event.requestID, event.host, event.siteName, event.stdoutEmitted, event.pathClass, event.upstreamUS, event.fingerprint, event.replica, event.sequence}
 	}
-	if _, e = tx.CopyFrom(ctx, pgx.Identifier{"access_logs"}, []string{"at", "site_id", "method", "status", "duration_ms", "peer", "rule_results", "event_id", "country", "blocked", "signals", "protection_exemptions", "policy_id", "policy_revision", "policy_name", "managed_signatures", "network_access", "region_code", "region_name", "response_source", "observed_country", "location_source", "location_reference_ip", "bot", "request_id", "host", "site_name", "stdout_emitted", "path_class", "upstream_us", "client_fingerprint"}, pgx.CopyFromRows(items)); e != nil {
+	if _, e = tx.CopyFrom(ctx, pgx.Identifier{"access_logs"}, []string{"at", "site_id", "method", "status", "duration_ms", "peer", "rule_results", "event_id", "country", "blocked", "signals", "protection_exemptions", "policy_id", "policy_revision", "policy_name", "managed_signatures", "network_access", "region_code", "region_name", "response_source", "observed_country", "location_source", "location_reference_ip", "bot", "request_id", "host", "site_name", "stdout_emitted", "path_class", "upstream_us", "client_fingerprint", "replica", "sequence"}, pgx.CopyFromRows(items)); e != nil {
 		return e
 	}
 	if len(evidenceRows) > 0 {

@@ -23,6 +23,57 @@ For a source build instead of the published image:
 docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 ```
 
+## Production deployment with a pinned digest
+
+The quickstart above runs the moving `latest` image; treat it as an evaluation setup. For production, the deployed image must be a deliberate, reviewable decision: schema changes and rollback compatibility make every image change an operator action, not something a nightly push decides.
+
+Use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
+
+```sh
+git clone https://github.com/nextgridit-team/Aegis-WAF.git
+cd Aegis-WAF
+python3 scripts/bootstrap-secrets.py
+```
+
+Find the release digest to pin from the [GitHub release](https://github.com/nextgridit-team/Aegis-WAF/releases) notes or the registry:
+
+```sh
+docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:v0.1.0-rc1
+```
+
+Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest:
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/nextgridit-team/aegis-waf@sha256:<digest>
+```
+
+Then deploy (run from the repository root, like the quickstart, so Compose keeps the same project identity and database volume):
+
+```sh
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<digest> \
+  scripts/deploy-production.sh
+```
+
+### Record, upgrade and roll back
+
+Before an upgrade, record the digest that is running so you can return to it (run from the deployment directory; the default Compose file provides the service without needing `AEGIS_IMAGE`):
+
+```sh
+docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q app)"
+```
+
+Upgrade by verifying the new digest with `cosign verify` as above, then redeploying with it:
+
+```sh
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<new-digest> \
+  scripts/deploy-production.sh --force-recreate
+```
+
+Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md): back up PostgreSQL and retain the external encryption key before changing the image, and check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
+
 ## Bootstrap secrets
 
 The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
@@ -89,6 +140,19 @@ docker compose -f compose.yaml -f compose.management-tls.yaml up -d --wait app
 
 Open `https://waf.example.com:9090` using the hostname covered by the stored certificate. A certificate for a domain does not validate an IP-address URL. Certificate replacements refresh without restarting the application. Continue using the overlay and `.env` when updating. In Dockge, apply the equivalent environment/binding changes to its deployment configuration and use its pull/recreate controls.
 
+## MCP agents and the Docker bridge network
+
+Agent (MCP) access enforces its own transport rule: `/mcp` requires HTTPS unless the connection's socket peer is a loopback address. The rule is the security boundary for agent credentials — an MCP key is a bearer credential, and plaintext transport would put it on the wire where anything on the path can read it — so it is never relaxed, including for Docker deployments.
+
+On the default Compose deployment that rule has a consequence which surprises host-side agents. The management listener is published on `127.0.0.1:9090`, but a client on the Docker host connects through that published port, and inside the app container the peer is the Docker bridge network's gateway address (for example `172.31.0.1`), never `127.0.0.1`. A plaintext `http://127.0.0.1:9090/mcp` therefore returns `403 {"error":"HTTPS is required for agent access"}` on an otherwise default install. That is the transport rule working as designed, not a broken key; the dashboard on the same URL has no such rule. The same applies to any agent that reaches the listener across a Docker network. There are two supported paths:
+
+1. **Give the agent a genuine loopback peer.** Run the agent so its connection to the management listener is loopback from the listener's point of view: attach the agent container to the app container's network namespace (`docker run --network container:<app container from docker compose ps> ...`, with the MCP client pointed at `http://127.0.0.1:9090/mcp`), or run the deployment's app service on the host network with the management listener bound to a loopback address (`network_mode: host` with `MANAGEMENT_ADDR=127.0.0.1:9090`) so a host-side agent's loopback connection reaches the listener directly. The agent key's source object then names the loopback address.
+2. **Enable native management TLS.** The supported route for a host-side agent without changing the deployment's networking: complete setup, store a certificate covering the management name, enable `MANAGEMENT_TLS` with the overlay above, and point the MCP client at `https://<management-host>:9090/mcp`. With native TLS the transport rule passes from any source, including host-side clients through the published port. Terminating TLS in front of a bridge-published listener does not satisfy the rule — an HTTPS proxy forwarding plaintext HTTP to the container still arrives as a plaintext connection from a non-loopback peer and is refused, exactly as a fronting proxy does not clear the plaintext-listener warning above. Terminate TLS on the listener itself.
+
+Whichever path you use, the agent key's source object must name the address Aegis actually sees ([agent setup](agent-access.md#setup)). On the default Compose deployment with a published management port that is the bridge network's gateway address — find it with `docker network inspect <compose project>_default` (the `Gateway` under `IPAM.Config`; `docker network ls` lists the names); an agent sharing the app container's network namespace appears as the loopback address instead. That gateway address is not guaranteed stable across network recreation — `docker compose down` removes `<project>_default` and a later `up` may draw a different subnet — so re-check it, and update the address object if it changed, after recreating the deployment.
+
+The bundled operator trial harness and the agent-boundary rehearsal use the same pattern as the reference: their agent-facing replica serves management over TLS (`MANAGEMENT_TLS=true`) and the agent connects over HTTPS. See the [operator trial harness](agent-access.md#operator-trial-harness) and [agent boundary verification](operator-verification.md#6-agent-boundary-and-the-simulated-receipt).
+
 ## Certificate and upstream connectivity
 
 Aegis uses established Go ACME/DNS libraries inside the application; no Certbot sidecar or shared certificate filesystem is needed. Private keys, account material, jobs and challenge state live in PostgreSQL; secret values are encrypted before storage.
@@ -119,12 +183,13 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `DATABASE_URL` or `DATABASE_URL_FILE`         | Required PostgreSQL URL; use `sslmode=verify-full` for verified remote TLS                                          |
 | `ENCRYPTION_KEY` or `ENCRYPTION_KEY_FILE`     | Required base64 encoding of exactly 32 random bytes                                                                 |
 | `ENCRYPTION_KEY_ID`                           | `primary`; must match the stored key identifier and other replicas                                                  |
+| `ENCRYPTION_KEY_PREVIOUS`                     | Unset; read-only previous-key ring for rotation, `id:base64` pairs, at most 4 (see below)                            |
 | `BOOTSTRAP_SECRET` or `BOOTSTRAP_SECRET_FILE` | Required; at least 32 characters, used for first-run setup                                                          |
 | `HTTP_ADDR`                                   | `:8080`                                                                                                             |
 | `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
 | `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
 | `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate                                             |
-| `MANAGED_ENGINE_LIMIT`                        | `8`; distinct managed-signature engines per replica, 1–64 (see below)                                               |
+| `MANAGED_ENGINE_MEMORY`                       | `4294967296`; memory budget for compiled managed-signature engines, 67108864–68719476736 bytes (see below)          |
 | `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
 | `COMMUNITY_RULE_BUDGET`                       | `2000`; total stored catalogue rules workspace-wide, 1–20000 (see below)                                            |
 | `TMPDIR`                                      | `/tmp` in the image                                                                                                 |
@@ -134,11 +199,23 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; when set, the forwarding dial skips the refused-destination guard entirely (see [Upstreams](upstreams.md)) |
 | `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set                                                   |
 
-Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Online encryption-key rotation is not implemented: changing the key or key identifier alone makes existing encrypted records unreadable.
+Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Changing the key or key identifier requires the rotation procedure below; changing either alone strands the rows it sealed.
 
-### Managed-signature engine budget
+### Encryption key rotation
 
-`MANAGED_ENGINE_LIMIT` (1–64, default 8) caps how many distinct managed-signature configurations each replica compiles into Coraza CRS engines. Policies with identical signature settings share one engine; each distinct combination costs roughly 54 MiB of resident memory and about 45 ms of compile time at every configuration refresh (see the [compile benchmark](benchmarks.md) — cost scales linearly), so raising the limit raises resident memory roughly linearly and adds refresh work. The dashboard's managed-signature chip and `GET /api/policy-capacity` always report the live value, and the save-time 409 names it. Take the per-engine cost from the benchmark into account against the host's memory: a replica at the default 8 engines already holds roughly 380–430 MiB, and a host that has OOM'd should not raise the limit without headroom. Restoring an encrypted snapshot whose cached engine count exceeds the currently configured limit fails closed: the replica discards the cache and performs full database startup (unchanged behavior, now limit-dependent).
+Every sealed secret stores the key identifier that sealed it, so a deployment can move to a new encryption key without downtime. The primary key (`ENCRYPTION_KEY` + `ENCRYPTION_KEY_ID`) is the only key that seals new material; `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys that reads resolve first. Rotate like this:
+
+1. Generate the new key: `openssl rand -base64 32`. Pick a new identifier, for example `2026-12`.
+2. Deploy the new pair as `ENCRYPTION_KEY` / `ENCRYPTION_KEY_ID`, and move the old key into the ring: `ENCRYPTION_KEY_PREVIOUS=old-id:base64-of-old-key`. Both keys configured means every row stays readable while the background rotation worker re-seals old rows onto the new key in bounded batches.
+3. Watch progress with `GET /api/key-rotation` (management API, administrator session): `rows_remaining` counts rows still sealed by ring keys and `resealed_total` counts completed moves. Restarts, failures and database restores are safe mid-rotation — each row moves in its own transaction, so the worker resumes from whatever is stored.
+4. When `rows_remaining` is empty across all tables and `unknown_key_ids` is empty, removal is permitted: deploy again without the old entry in `ENCRYPTION_KEY_PREVIOUS`.
+5. Rollback: until the old key is removed from the ring, rotation reverses by making the old pair primary again and ringing the new key. Rows sealed during rotation stay readable because the ring resolves them.
+
+Removing a key from `ENCRYPTION_KEY_PREVIOUS` while rows still use it is refused: initialization fails with the tables and row counts named, refresh stays unavailable and `GET /api/key-rotation` reports the stranded identifiers under `unknown_key_ids`. Restore the key or delete the affected rows. A database backup taken mid-rotation restores fine while both keys remain configured — the ring resolves the old-key rows and the worker drains them again.
+
+### Managed-signature engine memory budget
+
+`MANAGED_ENGINE_MEMORY` (bytes, default 4294967296 = 4 GiB, range 64 MiB–64 GiB) is the memory budget for the managed-signature engines each replica keeps resident. Policies whose options differ only in mode, thresholds, exclusions (including scoped), allowed methods, allowed content types or streaming window share one engine — those are applied per transaction — so a policy count is never the limit; only compile-relevant differences (signature set, paranoia level, engine body limits, media types, engine-level switches) compile a separate engine. Each engine costs roughly 54 MiB of resident memory and about 45 ms to compile on first use (see the [compile benchmark](benchmarks.md) — cost scales linearly). Engines compile on demand and evict least-recently-used inside the budget; a request for an evicted engine recompiles it, and while an engine compiles, Observe allows the request and Block answers 503 — inspection is never skipped. The dashboard's managed-signature chip and `GET /api/policy-capacity` report the budget, estimated resident bytes, engine count, evictions and recompiles, and say what to add under pressure (more memory or another replica) instead of refusing a save. The default 4 GiB holds roughly sixty bundled CRS engines; size it against the host's memory, and a host that has OOM'd should not raise the budget without headroom. Encrypted snapshot caches store signature sets and validated options, not engines; the count-based restore check is gone and engines compile on first use after a restore.
 
 ### Community rule budget
 
@@ -191,7 +268,7 @@ umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
 
-Use your normal PostgreSQL backup/restore process and test restoration into an isolated deployment with the original encryption key and matching key identifier. Restore database state and deployment secrets together. A database dump alone cannot recover private keys; an optional snapshot cache is not a substitute for database backups. Do not rerun bootstrap generation to replace lost keys.
+Use your normal PostgreSQL backup/restore process and test restoration into an isolated deployment with the original encryption key and matching key identifier. A backup taken mid-key-rotation also needs the previous key in `ENCRYPTION_KEY_PREVIOUS` until its rows re-seal (see [Encryption key rotation](#encryption-key-rotation)). Restore database state and deployment secrets together. A database dump alone cannot recover private keys; an optional snapshot cache is not a substitute for database backups. Do not rerun bootstrap generation to replace lost keys.
 
 ### Configuration bundles (export/import)
 

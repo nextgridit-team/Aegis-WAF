@@ -65,8 +65,12 @@ func (c *botClearanceCache) remember(key string, expires int64) {
 }
 func (a *App) botMAC(purpose, value string) string {
 	h := hmac.New(sha256.New, a.cfg.Key)
-	io.WriteString(h, "aegis-bot-v1:"+purpose+":")
-	io.WriteString(h, value)
+	// hash.Hash documents that Write never returns an error; the check
+	// exists so a contract change surfaces instead of silently altering
+	// every issued cookie MAC.
+	if _, e := io.WriteString(h, "aegis-bot-v1:"+purpose+":"+value); e != nil {
+		slog.Warn("bot-cookie HMAC write failed", "error", e)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (a *App) encodeBotCookie(c botClaims) (string, error) {
@@ -167,14 +171,19 @@ func (a *App) issueBotChallenge(ctx context.Context, b botRequest, returnTo stri
 	}
 	return claims, tx.Commit(ctx)
 }
-func (a *App) pendingBotChallenge(ctx context.Context, r *http.Request, b botRequest) (botClaims, bool, error) {
+
+// pendingBotChallenge reports the cookie's claims, whether a validly signed
+// pending cookie was presented, and whether its challenge row is still live.
+// A valid cookie with no live row means the challenge expired unused or
+// exhausted its attempts.
+func (a *App) pendingBotChallenge(ctx context.Context, r *http.Request, b botRequest) (botClaims, bool, bool, error) {
 	claims, ok := a.readBotCookie(r, botPendingCookie, "challenge", b)
 	if !ok {
-		return claims, false, nil
+		return claims, false, false, nil
 	}
 	var exists bool
 	e := a.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM bot_challenges WHERE id=$1 AND scope=$2 AND binding=$3 AND NOT used AND attempts<5 AND expires_at>now())", claims.ID, b.scope, b.binding).Scan(&exists)
-	return claims, exists, e
+	return claims, true, exists, e
 }
 func (a *App) renderBotChallenge(w http.ResponseWriter, r *http.Request, b botRequest, claims botClaims, message string, status int) {
 	nonce := token()
@@ -187,32 +196,42 @@ func (a *App) renderBotChallenge(w http.ResponseWriter, r *http.Request, b botRe
 	w.WriteHeader(status)
 	_ = botChallengePage.Execute(w, map[string]string{"Nonce": nonce, "CSRF": a.botMAC("csrf", claims.ID+":"+b.binding), "Message": message, "Prefix": botChallengePrefix})
 }
-func (a *App) requireBotChallenge(w http.ResponseWriter, r *http.Request, b botRequest, reliable bool) {
-	if !b.secure || !reliable {
+
+// requireBotChallenge issues or reuses the pending challenge. It reports
+// whether a bot-challenge failure surfaced on this request — a validly
+// signed pending cookie whose challenge row was gone — so the caller can
+// attribute the risk contribution.
+func (a *App) requireBotChallenge(w http.ResponseWriter, r *http.Request, b botRequest) bool {
+	challengeFailed := false
+	if !b.secure || !b.identityReliable {
 		http.Error(w, "verification requires HTTPS and reliable client identity", 503)
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	claims, exists, e := a.pendingBotChallenge(ctx, r, b)
+	claims, cookieValid, exists, e := a.pendingBotChallenge(ctx, r, b)
 	if e == nil && !exists {
+		if cookieValid {
+			challengeFailed = a.riskMarkChallengeFailure(claims.ID)
+		}
 		claims, e = a.issueBotChallenge(ctx, b, botReturnPath(r))
 	}
 	if e != nil {
 		botChallengeFailure(w, e)
-		return
+		return challengeFailed
 	}
 	if e = a.setBotCookie(w, botPendingCookie, claims, 300); e != nil {
 		botChallengeFailure(w, e)
-		return
+		return challengeFailed
 	}
 	if r.Method == "GET" && strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
 		a.renderBotChallenge(w, r, b, claims, "Complete this verification to continue.", 403)
-		return
+		return challengeFailed
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Aegis-Challenge", "required")
 	respond(w, 403, map[string]any{"error": "bot_verification_required", "challenge_url": botChallengePrefix, "retry_original_request": true, "message": "Complete verification in a browser, then retry. This request was not forwarded."})
+	return challengeFailed
 }
 func botChallengeFailure(w http.ResponseWriter, e error) {
 	var api apiError
@@ -240,12 +259,15 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	claims, ok, e := a.pendingBotChallenge(ctx, r, b)
+	claims, cookieValid, pending, e := a.pendingBotChallenge(ctx, r, b)
 	if e != nil {
 		botChallengeFailure(w, e)
 		return result
 	}
-	if !ok {
+	if !pending {
+		if cookieValid {
+			result.ChallengeFailed = a.riskMarkChallengeFailure(claims.ID)
+		}
 		http.Error(w, "verification expired or unavailable; return to the application to try again", 400)
 		return result
 	}
@@ -313,7 +335,8 @@ func (a *App) serveBotEndpoint(w http.ResponseWriter, r *http.Request, b botRequ
 			http.Error(w, "enter the six digits shown or spoken", 400)
 			return result
 		}
-		clearance, e := a.solveBotChallenge(ctx, b, claims, answer, p.BotChallenge.ClearanceMinutes)
+		clearance, challengeFailed, e := a.solveBotChallenge(ctx, b, claims, answer, p.BotChallenge.ClearanceMinutes)
+		result.ChallengeFailed = challengeFailed
 		if e != nil {
 			botChallengeFailure(w, e)
 			return result
@@ -353,11 +376,12 @@ func (a *App) botMedia(w http.ResponseWriter, r *http.Request, ctx context.Conte
 		botChallengeFailure(w, e)
 		return
 	}
-	if keyID != a.cfg.KeyID {
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
 		botChallengeFailure(w, errors.New("key unavailable"))
 		return
 	}
-	digits, e := open(a.cfg.Key, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
+	digits, e := open(sealingKey, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
 	if e != nil || len(digits) != 6 {
 		botChallengeFailure(w, errors.New("answer unavailable"))
 		return
@@ -370,61 +394,104 @@ func (a *App) botMedia(w http.ResponseWriter, r *http.Request, ctx context.Conte
 		_, _ = captcha.NewImage(claims.ID, digits, 240, 80).WriteTo(w)
 	}
 }
-func (a *App) solveBotChallenge(ctx context.Context, b botRequest, claims botClaims, answer string, minutes int) (botClaims, error) {
+
+// solveBotChallenge verifies one answer attempt. The second return value
+// reports a risk-attributed challenge failure: the challenge was already
+// dead (expired or exhausted), or this wrong answer exhausted its five
+// attempts.
+func (a *App) solveBotChallenge(ctx context.Context, b botRequest, claims botClaims, answer string, minutes int) (botClaims, bool, error) {
 	var empty botClaims
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
-		return empty, e
+		return empty, false, e
 	}
 	defer tx.Rollback(ctx)
+	expected, e := a.pendingBotAnswer(ctx, tx, b, claims)
+	if e != nil {
+		return empty, false, e
+	}
+	if subtle.ConstantTimeCompare(expected, []byte(answer)) != 1 {
+		exhausted, e := a.recordBotAnswerMiss(ctx, tx, claims.ID)
+		if e != nil {
+			return empty, false, e
+		}
+		if e = tx.Commit(ctx); e != nil {
+			return empty, false, e
+		}
+		if exhausted {
+			return empty, a.riskMarkChallengeFailure(claims.ID), nil
+		}
+		return empty, false, nil
+	}
+	clearance, e := a.issueBotClearance(ctx, tx, b, claims, minutes)
+	if e != nil {
+		return empty, false, e
+	}
+	if e = tx.Commit(ctx); e != nil {
+		return empty, false, e
+	}
+	a.botClearances.remember(hash(clearance.ID), clearance.Expires)
+	return clearance, false, nil
+}
+
+// pendingBotAnswer loads the pending challenge row under the transaction
+// lock and returns its expected answer as ASCII digits. A missing row means
+// the challenge expired or its attempts were exhausted: the client held a
+// validly signed pending cookie, so the failure is attributed to risk.
+func (a *App) pendingBotAnswer(ctx context.Context, tx pgx.Tx, b botRequest, claims botClaims) ([]byte, error) {
 	var encrypted []byte
 	var keyID string
-	e = tx.QueryRow(ctx, "SELECT answer_cipher,key_id FROM bot_challenges WHERE id=$1 AND scope=$2 AND binding=$3 AND NOT used AND attempts<5 AND expires_at>now() FOR UPDATE", claims.ID, b.scope, b.binding).Scan(&encrypted, &keyID)
+	e := tx.QueryRow(ctx, "SELECT answer_cipher,key_id FROM bot_challenges WHERE id=$1 AND scope=$2 AND binding=$3 AND NOT used AND attempts<5 AND expires_at>now() FOR UPDATE", claims.ID, b.scope, b.binding).Scan(&encrypted, &keyID)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return empty, apiError{400, "verification expired or exhausted; return to the application"}
+		a.riskMarkChallengeFailure(claims.ID)
+		return nil, apiError{400, "verification expired or exhausted; return to the application"}
 	}
 	if e != nil {
-		return empty, e
+		return nil, e
 	}
-	if keyID != a.cfg.KeyID {
-		return empty, errors.New("key unavailable")
+	sealingKey, e := a.cfg.keyFor(keyID)
+	if e != nil {
+		return nil, errors.New("key unavailable")
 	}
-	digits, e := open(a.cfg.Key, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
+	digits, e := open(sealingKey, keyID+":bot-answer:"+claims.ID+":"+b.scope, encrypted)
 	if e != nil || len(digits) != 6 {
-		return empty, errors.New("answer unavailable")
+		return nil, errors.New("answer unavailable")
 	}
 	expected := make([]byte, 6)
 	for i, d := range digits {
 		expected[i] = '0' + d
 	}
-	if subtle.ConstantTimeCompare(expected, []byte(answer)) != 1 {
-		_, e = tx.Exec(ctx, "UPDATE bot_challenges SET attempts=attempts+1,used=(attempts+1>=5) WHERE id=$1", claims.ID)
-		if e != nil {
-			return empty, e
-		}
-		return empty, tx.Commit(ctx)
-	}
-	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700017)"); e != nil {
-		return empty, e
+	return expected, nil
+}
+
+// recordBotAnswerMiss burns one attempt on a wrong answer and reports whether
+// that attempt exhausted the challenge.
+func (a *App) recordBotAnswerMiss(ctx context.Context, tx pgx.Tx, id string) (bool, error) {
+	var exhausted bool
+	e := tx.QueryRow(ctx, "UPDATE bot_challenges SET attempts=attempts+1,used=(attempts+1>=5) WHERE id=$1 RETURNING attempts>=5", id).Scan(&exhausted)
+	return exhausted, e
+}
+
+// issueBotClearance marks the challenge used and inserts the clearance under
+// the global capacity cap.
+func (a *App) issueBotClearance(ctx context.Context, tx pgx.Tx, b botRequest, claims botClaims, minutes int) (botClaims, error) {
+	if _, e := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700017)"); e != nil {
+		return botClaims{}, e
 	}
 	var count int
-	if e = tx.QueryRow(ctx, "SELECT count(*) FROM bot_clearances").Scan(&count); e != nil {
-		return empty, e
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM bot_clearances").Scan(&count); e != nil {
+		return botClaims{}, e
 	}
 	if count >= 100000 {
-		return empty, apiError{503, "verification capacity unavailable"}
+		return botClaims{}, apiError{503, "verification capacity unavailable"}
 	}
 	clearance := botClaims{Kind: "clearance", ID: token(), Scope: b.scope, Binding: b.binding, Expires: time.Now().Add(time.Duration(minutes) * time.Minute).Unix()}
-	if _, e = tx.Exec(ctx, "UPDATE bot_challenges SET used=true WHERE id=$1", claims.ID); e != nil {
-		return empty, e
+	if _, e := tx.Exec(ctx, "UPDATE bot_challenges SET used=true WHERE id=$1", claims.ID); e != nil {
+		return botClaims{}, e
 	}
-	if _, e = tx.Exec(ctx, "INSERT INTO bot_clearances(token_hash,scope,binding,expires_at) VALUES($1,$2,$3,$4)", hash(clearance.ID), b.scope, b.binding, time.Unix(clearance.Expires, 0)); e != nil {
-		return empty, e
+	if _, e := tx.Exec(ctx, "INSERT INTO bot_clearances(token_hash,scope,binding,expires_at) VALUES($1,$2,$3,$4)", hash(clearance.ID), b.scope, b.binding, time.Unix(clearance.Expires, 0)); e != nil {
+		return botClaims{}, e
 	}
-	if e = tx.Commit(ctx); e != nil {
-		return empty, e
-	}
-	a.botClearances.remember(hash(clearance.ID), clearance.Expires)
 	return clearance, nil
 }
 func (a *App) BotChallengeWorker(ctx context.Context) {

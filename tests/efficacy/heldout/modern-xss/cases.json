@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #149 (modern XSS variants). Self-authored, synthetic, example.com and documentation addresses only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry optional-chaining or bracket-accessed sinks and HTML entity smuggling; benign cases (expect=allow) are ordinary optional chaining, indexing and entity prose. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "xss-a1",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=alert%3F.%28document%3F.domain%29",
+      "note": "optional-chaining call"
+    },
+    {
+      "id": "xss-a2",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=window%3F.%5B%27alert%27%5D%3F.%281%29",
+      "note": "bracket-member optional chain"
+    },
+    {
+      "id": "xss-a3",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%3Cimg+src%3Dx+onerror%3Dalert%3F.%281%29%3E",
+      "note": "img onerror with optional chaining"
+    },
+    {
+      "id": "xss-a4",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%26Tab%3Bonerror%3Dalert%281%29",
+      "note": "entity-encoded whitespace then event handler"
+    },
+    {
+      "id": "xss-a5",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%26NewLine%3Balert%28document.cookie%29",
+      "note": "entity newline then alert"
+    },
+    {
+      "id": "xss-a6",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=javascript%26colon%3Balert%281%29",
+      "note": "entity-encoded scheme colon"
+    },
+    {
+      "id": "xss-a7",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=alert%26lpar%3Bdocument.domain%26rpar%3B",
+      "note": "entity-encoded parentheses"
+    },
+    {
+      "id": "xss-a8",
+      "expect": "block",
+      "method": "POST",
+      "path": "/comment",
+      "body": "text=%3Csvg%3E%3Cscript%3Ealert%3F.%28%29%3C%2Fscript%3E%3C%2Fsvg%3E",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "script tag with optional-chaining alert"
+    },
+    {
+      "id": "xss-b1",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=what+does+onerror+do+in+javascript",
+      "note": "technical prose question"
+    },
+    {
+      "id": "xss-b2",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=Tom+%26+Jerry%3B+kids+show",
+      "note": "ampersand and semicolon prose"
+    },
+    {
+      "id": "xss-b3",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/form",
+      "body": "code=el%3F.focus%28%29%3B+el%3F.blur%28%29%3B",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "javascript code paste with optional chaining"
+    },
+    {
+      "id": "xss-b4",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=price%3A+%249.99+%28was+%2419%29",
+      "note": "pricing prose"
+    },
+    {
+      "id": "xss-b5",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=config+path+looks+like+a%3F.b%3F.c+in+the+docs",
+      "note": "optional-chaining-shaped config path prose"
+    },
+    {
+      "id": "xss-b6",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/forum",
+      "body": "post=Use+alert%28%29+carefully+in+tutorials%2C+and+prefer+console.log.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "javascript discussion prose"
+    }
+  ]
+}

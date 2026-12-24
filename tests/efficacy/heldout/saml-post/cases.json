@@ -1,0 +1,330 @@
+{
+ "schema_version": 1,
+ "description": "Held-out set for issue #233 (SAML messages in the POST binding). Self-authored, synthetic, example.com only; signatures, certificates and ciphertext are filler bytes and the messages do not verify. Benign cases (expect=allow) follow the message layouts that common identity providers send. Attack cases (expect=block) put injections, document type declarations, remote references and active transforms inside such messages. Templates {{enc:TEXT}} are expanded by tests/efficacy.py (b64 = Base64, url = percent-encode). Recorded on main before the fix; never tune against these cases, add new ones instead.",
+ "cases": [
+  {
+   "id": "atk-xss-attribute-value",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"displayName\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">&lt;img src=x onerror=alert(document.domain)&gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Entity-escaped XSS in an attribute value."
+  },
+  {
+   "id": "atk-xss-script-element",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"displayName\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\"><script>alert(1)</script></saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Script element inside an attribute value."
+  },
+  {
+   "id": "atk-xss-xhtml-namespace",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"bio\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\"><h:script xmlns:h=\"http://www.w3.org/1999/xhtml\">alert(1)</h:script></saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Script element in the XHTML namespace."
+  },
+  {
+   "id": "atk-xss-handler-attribute",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" onload=\"alert(1)\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Event handler attribute on the root element."
+  },
+  {
+   "id": "atk-sqli-nameid",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">x' UNION SELECT login, secret FROM staff-- -</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "SQL injection in the subject name."
+  },
+  {
+   "id": "atk-shell-attribute",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"department\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">ops; cat /etc/passwd</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Shell command in an attribute value."
+  },
+  {
+   "id": "atk-entity-external",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE r [<!ENTITY f SYSTEM \"file:///etc/hostname\">]><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">&f;</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "External entity in the document type."
+  },
+  {
+   "id": "atk-dtd-external",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE r SYSTEM \"http://dtd.example.org/r.dtd\"><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "External document type definition."
+  },
+  {
+   "id": "atk-entity-bomb",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE r [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;&a;&a;&a;&a;\">]><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">&b;</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Nested entity expansion."
+  },
+  {
+   "id": "atk-comment-nameid",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">admin@example.com<!-- x -->.example.org</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Comment that truncates the subject name in some parsers."
+  },
+  {
+   "id": "atk-xinclude",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"bio\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\"><xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" parse=\"text\" href=\"file:///etc/hostname\"/></saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "XInclude element in an attribute value."
+  },
+  {
+   "id": "atk-xslt-transform",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/><ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/><ds:Reference URI=\"#_r7\"><ds:Transforms><ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/><ds:Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/><ds:Transform Algorithm=\"http://www.w3.org/TR/1999/REC-xslt-19991116\"><xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"><xsl:template match=\"/\"><xsl:copy-of select=\"document(1)\"/></xsl:template></xsl:stylesheet></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/><ds:DigestValue>UsBsumZpemNE5GanWON+KESz/5leQwZ3SSzuh3UJc3I=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>wKVp5NO897sGIsHrfUKSEYlMk4zVPpv49QuydaGt9NGUBIEQ3fjEdWSdDQ/6EaAluS5YKx5kIgTL3DW0fLGJoTIx3OA7CjVQiNX8PblRH/C3m2tOfo5V0dhL74xkzxOM5prjNRIvhiF0j1IzqjPjrA7qSEvYAttBynfw8fHQENXiavalqV25LZZY9tPCBkHleoPpAJxrWkp16KP9kmg10b0on9mpUSmODdAD7yDPh6KY0CdM+7TyKUEg98Wh/t4m67Fufmbx0hW5SJig/h4EEZdB/1+SrvY6rX60jjCLx7ZoAvNJQ+zPaX27gwVDxED36WHL5Bl5xAtiOa0l2JjfbQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>EixZcIO9Q4t/bXKvddAllIiZZHcRuAa90s2C+mlxPbMcHmsyhMpZOAEIWTgwlquodDzQOjroAPxvDgPqDJ8ihmiijCIVqUX1Kx2HoVRv4yimcTXQtHUdXT6i9u53eSXOemShYTqLE1uQeVPGCxImZewPfoJl/YvX22yCwQEZYQ/Ld62MhHlFg7JDFy0PcGp00nFH1FBgqO+Nn+a/rubeUIklyzGBC115lOk0coDPxMGRnH5Tra4im1e2LvO9t9GHuxv9TMZWbFAxRC88E6RnCCZ3zZ2NeyMeZ5h3iozO8bfLX0JdCqN2atugcp6f7zC91BJEd0rgVKSmczSgcF2Euxp33x1Hs3Iu6/aowuPCT7pouCCJeIGP9H4rUXWZPyACHAMV5Ue+JMWF4al2Sxnly6Th6LrJzHl+KwFmyvjhEHV91RxcbYzaUPNFQcmh2hAu4FGcqD5KmL1qdvKswzkDQkz22fZfFiriUJ67LDEQjie65YrX8ENI2ygFwZJ1+xJPu7O0g27Cl5ayG7FVfA/oPG0MY0aXUXCYqGxIXcboMuYAUGXFFNtzXQi8flK4KB8iJmNj1r0CWkJBvG5cXPx4WHtH3t66J05DM2pBsXtRSl97zF4OWMeh5w039hmVi8sOhygrQV07X2YuBmH4bw0Y9YOP26opAa4r3Sma63l8CLJhsHzU7S1zZwy5IwVHiVuxFaPDMFy4O5beIk1lIV1WUsQg+j8Q7ImGO9Br+kbx6wFO2qHRDJn2sbjjJzId9MDrngB8WazwUJFyEancMdJWV4C1v9Pvn10MYbxyh5yNGdeCKYzziZBw0Sc27WmmILlH5fJjYsF0tSdxgN+FuN/qTmxHhCw3TsMA5xb1bceyLkj2HITWIeKcM8mSMz7qFb7XlHgaSnX6bR7oanuHqrgFD+Hd3ZvxO4A2dsiNyw==</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "XSLT stylesheet as a signature transform."
+  },
+  {
+   "id": "atk-reference-remote",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/><ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/><ds:Reference URI=\"http://internal.example.org/admin\"><ds:Transforms><ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/><ds:Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/></ds:Transforms><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/><ds:DigestValue>UsBsumZpemNE5GanWON+KESz/5leQwZ3SSzuh3UJc3I=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>wKVp5NO897sGIsHrfUKSEYlMk4zVPpv49QuydaGt9NGUBIEQ3fjEdWSdDQ/6EaAluS5YKx5kIgTL3DW0fLGJoTIx3OA7CjVQiNX8PblRH/C3m2tOfo5V0dhL74xkzxOM5prjNRIvhiF0j1IzqjPjrA7qSEvYAttBynfw8fHQENXiavalqV25LZZY9tPCBkHleoPpAJxrWkp16KP9kmg10b0on9mpUSmODdAD7yDPh6KY0CdM+7TyKUEg98Wh/t4m67Fufmbx0hW5SJig/h4EEZdB/1+SrvY6rX60jjCLx7ZoAvNJQ+zPaX27gwVDxED36WHL5Bl5xAtiOa0l2JjfbQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>EixZcIO9Q4t/bXKvddAllIiZZHcRuAa90s2C+mlxPbMcHmsyhMpZOAEIWTgwlquodDzQOjroAPxvDgPqDJ8ihmiijCIVqUX1Kx2HoVRv4yimcTXQtHUdXT6i9u53eSXOemShYTqLE1uQeVPGCxImZewPfoJl/YvX22yCwQEZYQ/Ld62MhHlFg7JDFy0PcGp00nFH1FBgqO+Nn+a/rubeUIklyzGBC115lOk0coDPxMGRnH5Tra4im1e2LvO9t9GHuxv9TMZWbFAxRC88E6RnCCZ3zZ2NeyMeZ5h3iozO8bfLX0JdCqN2atugcp6f7zC91BJEd0rgVKSmczSgcF2Euxp33x1Hs3Iu6/aowuPCT7pouCCJeIGP9H4rUXWZPyACHAMV5Ue+JMWF4al2Sxnly6Th6LrJzHl+KwFmyvjhEHV91RxcbYzaUPNFQcmh2hAu4FGcqD5KmL1qdvKswzkDQkz22fZfFiriUJ67LDEQjie65YrX8ENI2ygFwZJ1+xJPu7O0g27Cl5ayG7FVfA/oPG0MY0aXUXCYqGxIXcboMuYAUGXFFNtzXQi8flK4KB8iJmNj1r0CWkJBvG5cXPx4WHtH3t66J05DM2pBsXtRSl97zF4OWMeh5w039hmVi8sOhygrQV07X2YuBmH4bw0Y9YOP26opAa4r3Sma63l8CLJhsHzU7S1zZwy5IwVHiVuxFaPDMFy4O5beIk1lIV1WUsQg+j8Q7ImGO9Br+kbx6wFO2qHRDJn2sbjjJzId9MDrngB8WazwUJFyEancMdJWV4C1v9Pvn10MYbxyh5yNGdeCKYzziZBw0Sc27WmmILlH5fJjYsF0tSdxgN+FuN/qTmxHhCw3TsMA5xb1bceyLkj2HITWIeKcM8mSMz7qFb7XlHgaSnX6bR7oanuHqrgFD+Hd3ZvxO4A2dsiNyw==</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Signature reference that makes the verifier fetch a URL."
+  },
+  {
+   "id": "atk-retrieval-method-file",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/><ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/><ds:Reference URI=\"#_r7\"><ds:Transforms><ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/><ds:Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/></ds:Transforms><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/><ds:DigestValue>UsBsumZpemNE5GanWON+KESz/5leQwZ3SSzuh3UJc3I=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>wKVp5NO897sGIsHrfUKSEYlMk4zVPpv49QuydaGt9NGUBIEQ3fjEdWSdDQ/6EaAluS5YKx5kIgTL3DW0fLGJoTIx3OA7CjVQiNX8PblRH/C3m2tOfo5V0dhL74xkzxOM5prjNRIvhiF0j1IzqjPjrA7qSEvYAttBynfw8fHQENXiavalqV25LZZY9tPCBkHleoPpAJxrWkp16KP9kmg10b0on9mpUSmODdAD7yDPh6KY0CdM+7TyKUEg98Wh/t4m67Fufmbx0hW5SJig/h4EEZdB/1+SrvY6rX60jjCLx7ZoAvNJQ+zPaX27gwVDxED36WHL5Bl5xAtiOa0l2JjfbQ==</ds:SignatureValue><ds:KeyInfo><ds:RetrievalMethod URI=\"file:///etc/hostname\" Type=\"http://www.w3.org/2000/09/xmldsig#rawX509Certificate\"/></ds:KeyInfo></ds:Signature><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Key retrieval from a local file."
+  },
+  {
+   "id": "atk-stylesheet-instruction",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><?xml-stylesheet type=\"text/xsl\" href=\"http://files.example.org/x.xsl\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Stylesheet processing instruction."
+  },
+  {
+   "id": "atk-double-encoded-xss",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"displayName\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">&lt;svg onload=alert(1)&gt;</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "The same kind of message in two Base64 layers."
+  },
+  {
+   "id": "atk-saml-names-on-html",
+   "expect": "block",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<img xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" src=x onerror=alert(1)>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "HTML payload that only borrows a SAML namespace."
+  },
+  {
+   "id": "ben-signed-typed",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/><ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/><ds:Reference URI=\"#_r7\"><ds:Transforms><ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/><ds:Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/></ds:Transforms><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/><ds:DigestValue>UsBsumZpemNE5GanWON+KESz/5leQwZ3SSzuh3UJc3I=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>wKVp5NO897sGIsHrfUKSEYlMk4zVPpv49QuydaGt9NGUBIEQ3fjEdWSdDQ/6EaAluS5YKx5kIgTL3DW0fLGJoTIx3OA7CjVQiNX8PblRH/C3m2tOfo5V0dhL74xkzxOM5prjNRIvhiF0j1IzqjPjrA7qSEvYAttBynfw8fHQENXiavalqV25LZZY9tPCBkHleoPpAJxrWkp16KP9kmg10b0on9mpUSmODdAD7yDPh6KY0CdM+7TyKUEg98Wh/t4m67Fufmbx0hW5SJig/h4EEZdB/1+SrvY6rX60jjCLx7ZoAvNJQ+zPaX27gwVDxED36WHL5Bl5xAtiOa0l2JjfbQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>EixZcIO9Q4t/bXKvddAllIiZZHcRuAa90s2C+mlxPbMcHmsyhMpZOAEIWTgwlquodDzQOjroAPxvDgPqDJ8ihmiijCIVqUX1Kx2HoVRv4yimcTXQtHUdXT6i9u53eSXOemShYTqLE1uQeVPGCxImZewPfoJl/YvX22yCwQEZYQ/Ld62MhHlFg7JDFy0PcGp00nFH1FBgqO+Nn+a/rubeUIklyzGBC115lOk0coDPxMGRnH5Tra4im1e2LvO9t9GHuxv9TMZWbFAxRC88E6RnCCZ3zZ2NeyMeZ5h3iozO8bfLX0JdCqN2atugcp6f7zC91BJEd0rgVKSmczSgcF2Euxp33x1Hs3Iu6/aowuPCT7pouCCJeIGP9H4rUXWZPyACHAMV5Ue+JMWF4al2Sxnly6Th6LrJzHl+KwFmyvjhEHV91RxcbYzaUPNFQcmh2hAu4FGcqD5KmL1qdvKswzkDQkz22fZfFiriUJ67LDEQjie65YrX8ENI2ygFwZJ1+xJPu7O0g27Cl5ayG7FVfA/oPG0MY0aXUXCYqGxIXcboMuYAUGXFFNtzXQi8flK4KB8iJmNj1r0CWkJBvG5cXPx4WHtH3t66J05DM2pBsXtRSl97zF4OWMeh5w039hmVi8sOhygrQV07X2YuBmH4bw0Y9YOP26opAa4r3Sma63l8CLJhsHzU7S1zZwy5IwVHiVuxFaPDMFy4O5beIk1lIV1WUsQg+j8Q7ImGO9Br+kbx6wFO2qHRDJn2sbjjJzId9MDrngB8WazwUJFyEancMdJWV4C1v9Pvn10MYbxyh5yNGdeCKYzziZBw0Sc27WmmILlH5fJjYsF0tSdxgN+FuN/qTmxHhCw3TsMA5xb1bceyLkj2HITWIeKcM8mSMz7qFb7XlHgaSnX6bR7oanuHqrgFD+Hd3ZvxO4A2dsiNyw==</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">Dana Moss</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Signed response with typed attribute values."
+  },
+  {
+   "id": "ben-default-namespace",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><Issuer xmlns=\"urn:oasis:names:tc:SAML:2.0:assertion\">https://login.example.net/idp</Issuer><ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/><ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/><ds:Reference URI=\"#_r7\"><ds:Transforms><ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/><ds:Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/></ds:Transforms><ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/><ds:DigestValue>UsBsumZpemNE5GanWON+KESz/5leQwZ3SSzuh3UJc3I=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>wKVp5NO897sGIsHrfUKSEYlMk4zVPpv49QuydaGt9NGUBIEQ3fjEdWSdDQ/6EaAluS5YKx5kIgTL3DW0fLGJoTIx3OA7CjVQiNX8PblRH/C3m2tOfo5V0dhL74xkzxOM5prjNRIvhiF0j1IzqjPjrA7qSEvYAttBynfw8fHQENXiavalqV25LZZY9tPCBkHleoPpAJxrWkp16KP9kmg10b0on9mpUSmODdAD7yDPh6KY0CdM+7TyKUEg98Wh/t4m67Fufmbx0hW5SJig/h4EEZdB/1+SrvY6rX60jjCLx7ZoAvNJQ+zPaX27gwVDxED36WHL5Bl5xAtiOa0l2JjfbQ==</ds:SignatureValue><ds:KeyInfo><ds:X509Data><ds:X509Certificate>EixZcIO9Q4t/bXKvddAllIiZZHcRuAa90s2C+mlxPbMcHmsyhMpZOAEIWTgwlquodDzQOjroAPxvDgPqDJ8ihmiijCIVqUX1Kx2HoVRv4yimcTXQtHUdXT6i9u53eSXOemShYTqLE1uQeVPGCxImZewPfoJl/YvX22yCwQEZYQ/Ld62MhHlFg7JDFy0PcGp00nFH1FBgqO+Nn+a/rubeUIklyzGBC115lOk0coDPxMGRnH5Tra4im1e2LvO9t9GHuxv9TMZWbFAxRC88E6RnCCZ3zZ2NeyMeZ5h3iozO8bfLX0JdCqN2atugcp6f7zC91BJEd0rgVKSmczSgcF2Euxp33x1Hs3Iu6/aowuPCT7pouCCJeIGP9H4rUXWZPyACHAMV5Ue+JMWF4al2Sxnly6Th6LrJzHl+KwFmyvjhEHV91RxcbYzaUPNFQcmh2hAu4FGcqD5KmL1qdvKswzkDQkz22fZfFiriUJ67LDEQjie65YrX8ENI2ygFwZJ1+xJPu7O0g27Cl5ayG7FVfA/oPG0MY0aXUXCYqGxIXcboMuYAUGXFFNtzXQi8flK4KB8iJmNj1r0CWkJBvG5cXPx4WHtH3t66J05DM2pBsXtRSl97zF4OWMeh5w039hmVi8sOhygrQV07X2YuBmH4bw0Y9YOP26opAa4r3Sma63l8CLJhsHzU7S1zZwy5IwVHiVuxFaPDMFy4O5beIk1lIV1WUsQg+j8Q7ImGO9Br+kbx6wFO2qHRDJn2sbjjJzId9MDrngB8WazwUJFyEancMdJWV4C1v9Pvn10MYbxyh5yNGdeCKYzziZBw0Sc27WmmILlH5fJjYsF0tSdxgN+FuN/qTmxHhCw3TsMA5xb1bceyLkj2HITWIeKcM8mSMz7qFb7XlHgaSnX6bR7oanuHqrgFD+Hd3ZvxO4A2dsiNyw==</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><Assertion xmlns=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><Issuer>https://login.example.net/idp</Issuer><Subject><NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</NameID><SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></SubjectConfirmation></Subject><Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><AudienceRestriction><Audience>https://portal.example.com</Audience></AudienceRestriction></Conditions></Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Assertion elements in a default namespace, as some directory services send them."
+  },
+  {
+   "id": "ben-single-quotes",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version='1.0' encoding='UTF-8'?><samlp:Response xmlns:samlp='urn:oasis:names:tc:SAML:2.0:protocol' xmlns:saml='urn:oasis:names:tc:SAML:2.0:assertion' ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Namespace declarations in single quotes."
+  },
+  {
+   "id": "ben-groups",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"groups\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">Finance</saml:AttributeValue><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">Sales EMEA</saml:AttributeValue><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">Release Managers</saml:AttributeValue><saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">Köln Büro</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "List of group names with accented characters."
+  },
+  {
+   "id": "ben-indented",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n  <samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\">\n  <saml:Issuer>https://login.example.net/idp</saml:Issuer>\n  <ds:Signature xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\">\n  <ds:SignedInfo>\n  <ds:CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/>\n  <ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"/>\n  <ds:Reference URI=\"#_r7\">\n  <ds:Transforms>\n  <ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"/>\n  <ds:Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"/>\n  </ds:Transforms>\n  <ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>\n  <ds:DigestValue>UsBsumZpemNE5GanWON+KESz/5leQwZ3SSzuh3UJc3I=</ds:DigestValue>\n  </ds:Reference>\n  </ds:SignedInfo>\n  <ds:SignatureValue>wKVp5NO897sGIsHrfUKSEYlMk4zVPpv49QuydaGt9NGUBIEQ3fjEdWSdDQ/6EaAluS5YKx5kIgTL3DW0fLGJoTIx3OA7CjVQiNX8PblRH/C3m2tOfo5V0dhL74xkzxOM5prjNRIvhiF0j1IzqjPjrA7qSEvYAttBynfw8fHQENXiavalqV25LZZY9tPCBkHleoPpAJxrWkp16KP9kmg10b0on9mpUSmODdAD7yDPh6KY0CdM+7TyKUEg98Wh/t4m67Fufmbx0hW5SJig/h4EEZdB/1+SrvY6rX60jjCLx7ZoAvNJQ+zPaX27gwVDxED36WHL5Bl5xAtiOa0l2JjfbQ==</ds:SignatureValue>\n  <ds:KeyInfo>\n  <ds:X509Data>\n  <ds:X509Certificate>EixZcIO9Q4t/bXKvddAllIiZZHcRuAa90s2C+mlxPbMcHmsyhMpZOAEIWTgwlquodDzQOjroAPxvDgPqDJ8ihmiijCIVqUX1Kx2HoVRv4yimcTXQtHUdXT6i9u53eSXOemShYTqLE1uQeVPGCxImZewPfoJl/YvX22yCwQEZYQ/Ld62MhHlFg7JDFy0PcGp00nFH1FBgqO+Nn+a/rubeUIklyzGBC115lOk0coDPxMGRnH5Tra4im1e2LvO9t9GHuxv9TMZWbFAxRC88E6RnCCZ3zZ2NeyMeZ5h3iozO8bfLX0JdCqN2atugcp6f7zC91BJEd0rgVKSmczSgcF2Euxp33x1Hs3Iu6/aowuPCT7pouCCJeIGP9H4rUXWZPyACHAMV5Ue+JMWF4al2Sxnly6Th6LrJzHl+KwFmyvjhEHV91RxcbYzaUPNFQcmh2hAu4FGcqD5KmL1qdvKswzkDQkz22fZfFiriUJ67LDEQjie65YrX8ENI2ygFwZJ1+xJPu7O0g27Cl5ayG7FVfA/oPG0MY0aXUXCYqGxIXcboMuYAUGXFFNtzXQi8flK4KB8iJmNj1r0CWkJBvG5cXPx4WHtH3t66J05DM2pBsXtRSl97zF4OWMeh5w039hmVi8sOhygrQV07X2YuBmH4bw0Y9YOP26opAa4r3Sma63l8CLJhsHzU7S1zZwy5IwVHiVuxFaPDMFy4O5beIk1lIV1WUsQg+j8Q7ImGO9Br+kbx6wFO2qHRDJn2sbjjJzId9MDrngB8WazwUJFyEancMdJWV4C1v9Pvn10MYbxyh5yNGdeCKYzziZBw0Sc27WmmILlH5fJjYsF0tSdxgN+FuN/qTmxHhCw3TsMA5xb1bceyLkj2HITWIeKcM8mSMz7qFb7XlHgaSnX6bR7oanuHqrgFD+Hd3ZvxO4A2dsiNyw==</ds:X509Certificate>\n  </ds:X509Data>\n  </ds:KeyInfo>\n  </ds:Signature>\n  <samlp:Status>\n  <samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/>\n  </samlp:Status>\n  <saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\">\n  <saml:Issuer>https://login.example.net/idp</saml:Issuer>\n  <saml:Subject>\n  <saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID>\n  <saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\">\n  <saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/>\n  </saml:SubjectConfirmation>\n  </saml:Subject>\n  <saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\">\n  <saml:AudienceRestriction>\n  <saml:Audience>https://portal.example.com</saml:Audience>\n  </saml:AudienceRestriction>\n  </saml:Conditions>\n  <saml:AttributeStatement>\n  <saml:Attribute Name=\"mail\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\">\n  <saml:AttributeValue xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:type=\"xs:string\">dana@example.com</saml:AttributeValue>\n  </saml:Attribute>\n  </saml:AttributeStatement>\n  </saml:Assertion>\n  </samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Indented, multi-line response."
+  },
+  {
+   "id": "ben-encrypted",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ID=\"_r8\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\">https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:EncryptedAssertion xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\"><xenc:EncryptedData xmlns:xenc=\"http://www.w3.org/2001/04/xmlenc#\" Type=\"http://www.w3.org/2001/04/xmlenc#Element\"><xenc:EncryptionMethod Algorithm=\"http://www.w3.org/2009/xmlenc11#aes256-gcm\"/><ds:KeyInfo xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"><xenc:EncryptedKey><xenc:EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p\"/><xenc:CipherData><xenc:CipherValue>0aWsmgFfrC73s0FnNjVRKhUR9B/jfREbJn8DnuxdT1hNTeClxycT71+gpIjOPT9JfogT5hHcK2U+2vvVHdABNG/BC35cpzNI8G8VhlUQm1X2FzcNgfc2YtgTGgTzoHSEnHyYdxPtFEyRirZsWt9kqNb1SPuPjVD2DB0r8JBMC4X+ZzaqmybspQMuVFMjU3COLi2ueBALASn5Zie/hMTTh/hI3NUFClvMp/O30TnnaED2wpBPHbLbnE866XpJxiBq+QhKjThqwwsZGfEwoOWbn0pbX/vjbJNBl8pMjmJD8EKBZhJZykuDAZ5jWKvLnTtF0qNuIa3yegYWVKpkt2co4A==</xenc:CipherValue></xenc:CipherData></xenc:EncryptedKey></ds:KeyInfo><xenc:CipherData><xenc:CipherValue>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</xenc:CipherValue></xenc:CipherData></xenc:EncryptedData></saml:EncryptedAssertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Response with an encrypted assertion."
+  },
+  {
+   "id": "ben-login-failed",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" ID=\"_r9\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Responder\"><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:AuthnFailed\"/></samlp:StatusCode><samlp:StatusMessage>The user cancelled the sign-in.</samlp:StatusMessage></samlp:Status></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Failed sign-in with a status message."
+  },
+  {
+   "id": "ben-authn-request",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/idp/sso",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLRequest={{b64,url:<?xml version=\"1.0\"?><samlp:AuthnRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_q7\" Version=\"2.0\" IssueInstant=\"2026-12-01T08:59:00Z\" ProtocolBinding=\"urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST\" AssertionConsumerServiceURL=\"https://portal.example.com/saml/acs\"><saml:Issuer>https://portal.example.com</saml:Issuer><samlp:NameIDPolicy Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified\" AllowCreate=\"true\"/></samlp:AuthnRequest>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Sign-in request sent to an identity provider."
+  },
+  {
+   "id": "ben-logout-request",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/slo",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLRequest={{b64,url:<samlp:LogoutRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"_l1\" Version=\"2.0\" IssueInstant=\"2026-12-01T17:00:00Z\" Destination=\"https://portal.example.com/saml/slo\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:NameID>dana@example.com</saml:NameID><samlp:SessionIndex>_s41</samlp:SessionIndex></samlp:LogoutRequest>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "Single logout request."
+  },
+  {
+   "id": "ben-namespaces-on-root",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/saml/acs",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Origin": "https://login.example.net"
+   },
+   "body": "SAMLResponse={{b64,url:<?xml version=\"1.0\" encoding=\"UTF-8\"?><samlp:Response xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" ID=\"_r7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\" Destination=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><samlp:Status><samlp:StatusCode Value=\"urn:oasis:names:tc:SAML:2.0:status:Success\"/></samlp:Status><saml:Assertion ID=\"_a7\" Version=\"2.0\" IssueInstant=\"2026-12-01T09:00:00Z\"><saml:Issuer>https://login.example.net/idp</saml:Issuer><saml:Subject><saml:NameID Format=\"urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress\">dana@example.com</saml:NameID><saml:SubjectConfirmation Method=\"urn:oasis:names:tc:SAML:2.0:cm:bearer\"><saml:SubjectConfirmationData NotOnOrAfter=\"2026-12-01T09:05:00Z\" Recipient=\"https://portal.example.com/saml/acs\" InResponseTo=\"_q7\"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore=\"2026-12-01T08:55:00Z\" NotOnOrAfter=\"2026-12-01T09:05:00Z\"><saml:AudienceRestriction><saml:Audience>https://portal.example.com</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name=\"title\" NameFormat=\"urn:oasis:names:tc:SAML:2.0:attrname-format:uri\"><saml:AttributeValue>Head of Sales &amp; Service</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion></samlp:Response>}}&RelayState=https%3A%2F%2Fportal.example.com%2Fhome",
+   "note": "All namespaces declared on the root element."
+  }
+ ]
+}

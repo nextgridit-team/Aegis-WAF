@@ -137,10 +137,11 @@ func (a *App) compileRateState(stored storedRateState) (*sharedRateState, error)
 	}
 	password := ""
 	if len(stored.Cipher) > 0 {
-		if stored.KeyID != a.cfg.KeyID {
+		sealingKey, e := a.cfg.keyFor(stored.KeyID)
+		if e != nil {
 			return nil, errors.New("unknown rate-state encryption key")
 		}
-		plain, e := open(a.cfg.Key, stored.KeyID+":rate-state-password", stored.Cipher)
+		plain, e := open(sealingKey, stored.KeyID+":rate-state-password", stored.Cipher)
 		if e != nil {
 			return nil, e
 		}
@@ -192,7 +193,12 @@ func (s *sharedRateState) acquire() (*redis.Client, func()) {
 		defer s.mu.Unlock()
 		s.users--
 		if s.retired && s.users == 0 && s.client != nil {
-			s.client.Close()
+			// A close failure cannot be retried usefully — the client is
+			// discarded either way — but it can signal a leaked
+			// connection, so it is surfaced instead of dropped.
+			if e := s.client.Close(); e != nil {
+				slog.Warn("closing a retired shared rate-state client failed", "error", e)
+			}
 			s.client = nil
 		}
 	}
@@ -205,7 +211,10 @@ func (s *sharedRateState) retire() {
 	defer s.mu.Unlock()
 	s.retired = true
 	if s.users == 0 && s.client != nil {
-		s.client.Close()
+		// Same as the release path: nothing actionable, but worth seeing.
+		if e := s.client.Close(); e != nil {
+			slog.Warn("closing a retired shared rate-state client failed", "error", e)
+		}
 		s.client = nil
 	}
 }

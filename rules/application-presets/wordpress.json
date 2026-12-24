@@ -1,0 +1,17 @@
+{
+  "id": "wordpress",
+  "name": "WordPress",
+  "description": "Block-editor saves via the WordPress REST API and post.php carry block delimiter comments (<!-- wp:paragraph -->) that CRS rule 941180 matches. This preset exempts rule 941180 on the content, excerpt and title arguments of those editor requests only; the rule still applies everywhere else.",
+  "exclusions": [
+    {
+      "rule_ids": [941180],
+      "path_prefix": "/wp-json/wp/v2/",
+      "parameters": ["json.content", "json.excerpt", "json.title"]
+    },
+    {
+      "rule_ids": [941180],
+      "path_prefix": "/wp-admin/post.php",
+      "parameters": ["content", "excerpt", "post_title"]
+    }
+  ]
+}

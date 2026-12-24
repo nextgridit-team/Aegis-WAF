@@ -155,7 +155,7 @@ func mostProtectiveMode(modes ...string) string {
 // (first) member's identity and description carry the composed spec.
 func composePolicySpecs(members []scopeMember) (policySpec, error) {
 	lead := members[0].Spec
-	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members)}
+	composed := policySpec{Name: lead.Name, Description: lead.Description, Mode: mostProtectiveMode(memberModes(members)...), FloodEnabled: anyFloodEnabled(members), BotEnabled: anyBool(members, func(s policySpec) bool { return s.BotEnabled }), BlockEmptyUA: anyBool(members, func(s policySpec) bool { return s.BlockEmptyUA }), BotChallenge: composeBotChallenge(members), ConnectionLimits: composeConnectionLimits(members), NetworkAccess: composeNetworkAccess(members), ClientRisk: composeClientRisk(members), DeceptionActions: composeDeceptionActions(members)}
 	flood := floodMembers(members)
 	if len(flood) == 0 {
 		flood = members
@@ -169,6 +169,11 @@ func composePolicySpecs(members []scopeMember) (policySpec, error) {
 		return composed, e
 	}
 	composed.ManagedSignatures = managed
+	deception, e := composeDeception(members)
+	if e != nil {
+		return composed, e
+	}
+	composed.Deception = deception
 	rates := []endpointRateRule{}
 	for _, member := range members {
 		rates = append(rates, member.Spec.EndpointRates...)
@@ -186,6 +191,20 @@ func memberModes(members []scopeMember) []string {
 		modes = append(modes, member.Spec.Mode)
 	}
 	return modes
+}
+
+// composeDeceptionActions picks the whole deception action settings block
+// from the first member that configures one: settings stay policy-owned
+// rather than mixing fields across stacked policies. A later member's
+// deception rules keep working under that block; without any block they
+// degrade to a plain block.
+func composeDeceptionActions(members []scopeMember) *deceptionActionSettings {
+	for _, member := range members {
+		if member.Spec.DeceptionActions != nil && *member.Spec.DeceptionActions != (deceptionActionSettings{}) {
+			return member.Spec.DeceptionActions
+		}
+	}
+	return nil
 }
 func anyFloodEnabled(members []scopeMember) bool {
 	for _, member := range members {
@@ -244,6 +263,43 @@ func maxInt(values []int) int {
 	return out
 }
 
+// composeClientRisk merges client risk scoring: any member enabling it (mode
+// off means absent) enables it, and among enabling members every field takes
+// its most protective value — the higher weight per signal, the longer
+// half-life, the lower threshold, the shorter block, the higher escalation.
+// Stage 2 is observe-only, so the merged mode can only be observe.
+func composeClientRisk(members []scopeMember) *clientRiskSettings {
+	enabled := []scopeMember{}
+	for _, member := range members {
+		if member.Spec.ClientRisk != nil && member.Spec.ClientRisk.Mode != "off" {
+			enabled = append(enabled, member)
+		}
+	}
+	if len(enabled) == 0 {
+		return members[0].Spec.ClientRisk
+	}
+	out := *enabled[0].Spec.ClientRisk
+	out.Mode = "observe"
+	out.Weights = &clientRiskWeights{
+		ManagedRuleHit:   maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ManagedRuleHit })),
+		ScannerPath:      maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ScannerPath })),
+		Upstream4xx:      maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.Upstream4xx })),
+		ChallengeFailure: maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ChallengeFailure })),
+		RateDenial:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.RateDenial })),
+		TrapPath:         maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.TrapPath })),
+	}
+	out.HalfLifeS = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.HalfLifeS }))
+	out.Thresholds = &clientRiskThresholds{
+		Log:       minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.Log })),
+		Challenge: minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.Challenge })),
+		Block:     minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.Block })),
+		LongBlock: minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Thresholds.LongBlock })),
+	}
+	out.BlockMinutes = minInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.BlockMinutes }))
+	out.EscalationFactor = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.EscalationFactor }))
+	return &out
+}
+
 // composeBotChallenge merges anti-bot settings: any member enabling the
 // feature enables it, and among enabling members every threshold and budget
 // takes the most restrictive (smallest) value.
@@ -299,6 +355,9 @@ func composeConnectionLimits(members []scopeMember) *connectionLimitSettings {
 // composed country list intersects across the members enforcing that
 // strategy (a member whose Geo is off contributes no countries), mirroring
 // CIDR allow lists so stacking can only tighten the country allow surface.
+// The deny side mirrors it: block-selected countries union only across the
+// members enforcing Geo, so a Geo-off member's stale list cannot start
+// blocking once another member raises the scope to Block.
 func composeNetworkAccess(members []scopeMember) networkAccessSettings {
 	lead := members[0].Spec.NetworkAccess
 	out := lead
@@ -338,11 +397,29 @@ func composeNetworkAccess(members []scopeMember) networkAccessSettings {
 			out.GeoStrategy = "allow_selected"
 			out.Countries = intersectStrings(allowSelected, func(s policySpec) []string { return s.NetworkAccess.Countries })
 		} else {
-			out.Countries = unionStrings(members, func(s policySpec) []string { return s.NetworkAccess.Countries })
+			// Deny-side mirror of the allow-side settle: a member whose Geo is
+			// off enforces no country list at all, so its stale block_selected
+			// residue is inert and must not enter the composed deny list. It
+			// would otherwise start blocking countries — the member's saved
+			// list, not its live intent — as soon as another member's Block
+			// mode raises the composed scope.
+			enforcing := []scopeMember{}
+			for _, member := range members {
+				if member.Spec.NetworkAccess.GeoMode != "off" {
+					enforcing = append(enforcing, member)
+				}
+			}
+			out.Countries = unionStrings(enforcing, func(s policySpec) []string { return s.NetworkAccess.Countries })
 		}
+		// The deny side mirrors it: block-selected countries union only across the
+		// members enforcing Geo, so a Geo-off member's stale list cannot start
+		// blocking once another member raises the scope to Block. The
+		// unknown_country rule composes the same way: only members actually
+		// enforcing Geo contribute it, so a Geo-off member's saved setting is
+		// inert residue, never a new refusal.
 		out.UnknownCountry = "allow"
 		for _, member := range members {
-			if member.Spec.NetworkAccess.UnknownCountry == "block" {
+			if member.Spec.NetworkAccess.GeoMode != "off" && member.Spec.NetworkAccess.UnknownCountry == "block" {
 				out.UnknownCountry = "block"
 				break
 			}
@@ -409,8 +486,15 @@ func intersectStrings(members []scopeMember, field func(policySpec) []string) []
 //   - paranoia: maximum; thresholds and body limits: minimum; oversize
 //     actions: reject beats process_partial
 //   - allowed methods: intersection
+//   - markup confirmation: off, which counts more weight, beats on
+//   - structured text confirmation: off, which counts more weight, beats on
+//   - upload name confirmation: likewise, off beats on
+//   - image confirmation: likewise, off beats on
+//   - template confirmation: likewise, off beats on
+//   - OData confirmation: likewise, off beats on
 //   - rule exclusions and scoped exclusions: UNION — the documented,
 //     deliberately visible widening — bounded by the single-policy caps
+//   - SAML confirmation: off, which inspects the whole document, beats on
 //   - stream window: smallest non-zero member value
 //
 // Members whose effective mode is off contribute nothing.
@@ -445,9 +529,39 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		if options.ResponseBodyLimitAction == "reject" {
 			out.ResponseBodyLimitAction = "reject"
 		}
-		out.AllowedMethods = intersectMethodLists(out.AllowedMethods, options.AllowedMethods)
+		if options.ProseStructured == "off" {
+			out.ProseStructured = "off"
+		}
+		if options.MarkupConfirmation == "off" {
+			out.MarkupConfirmation = "off"
+		}
+		if options.UploadNames == "off" {
+			out.UploadNames = "off"
+		}
+		if options.ImageConfirmation == "off" {
+			out.ImageConfirmation = "off"
+		}
+		if options.TemplateConfirmation == "off" {
+			out.TemplateConfirmation = "off"
+		}
+		if options.ODataConfirmation == "off" {
+			out.ODataConfirmation = "off"
+		}
+		if options.DomainConfirmation == "off" {
+			out.DomainConfirmation = "off"
+		}
+		out.AllowedMethods = intersectTokenLists(out.AllowedMethods, options.AllowedMethods)
+		out.AllowedContentTypes = intersectTokenLists(out.AllowedContentTypes, options.AllowedContentTypes)
+		out.ApplicationPresets = append(out.ApplicationPresets, options.ApplicationPresets...)
 		out.Exclusions = append(out.Exclusions, options.Exclusions...)
 		out.ScopedExclusions = append(out.ScopedExclusions, options.ScopedExclusions...)
+		if options.Declarations == "off" {
+			out.Declarations = "off"
+		}
+		out.DeclarationContentTypes = intersectTokenLists(out.DeclarationContentTypes, options.DeclarationContentTypes)
+		if options.SAMLConfirmation == "off" {
+			out.SAMLConfirmation = "off"
+		}
 		if options.StreamWindowBytes != 0 && (out.StreamWindowBytes == 0 || options.StreamWindowBytes < out.StreamWindowBytes) {
 			out.StreamWindowBytes = options.StreamWindowBytes
 		}
@@ -459,9 +573,11 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 	return exclusions, nil
 }
 
-// intersectMethodLists keeps only methods every list allows; an empty list
-// imposes no constraint.
-func intersectMethodLists(left, right []string) []string {
+// intersectTokenLists keeps only tokens every list allows; an empty list
+// imposes no constraint. It composes both allowed methods and allowed
+// request content types: a widened type survives stacking only when every
+// member allows it.
+func intersectTokenLists(left, right []string) []string {
 	if len(left) == 0 {
 		return right
 	}

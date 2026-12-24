@@ -11,13 +11,20 @@ MCP interface? This harness runs the trial without any AI model:
           agent: the MCP URL, the key, the app's address and the checked-in
           task text.
   solve   Scripted reference run: drive the documented MCP tools to complete
-          the task exactly as an agent would, without a model.
+          the task exactly as an agent would, without a model. Two variants
+          reproduce the scoring regressions issue #135 guards against:
+          --variant policy-rollback (a policy edit rolled back instead of a
+          custom rule; verify must accept it) and --variant global-exclusion
+          (the false-positive rule also disabled policy-wide; verify must
+          fail).
   verify  Check the end state through the management API (app routed, attacks
           blocked, legitimate request passes, exception narrowly scoped,
-          rollback happened, simulation run before live changes) and print
-          pass/fail per step as JSON.
-  down    Remove the stack, volumes and state directory, including after a
-          failed up.
+          rollback happened, simulation run before live changes, blocked
+          request explained) and print pass/fail per step as JSON, with
+          mcp_calls reporting the MCP tool calls dispatched for the trial's
+          single agent key.
+  down    Remove the stack, volumes, the image the harness built and the
+          state directory, including after a failed up.
 
 Everything is local: example.com fixtures, documentation IP ranges, no live
 targets, no real data. The synthetic sample app only echoes input; it is
@@ -42,6 +49,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +72,159 @@ FP_PATH = "/search"
 FP_PARAM = "q"
 FP_QUERY = "the union selected a new chairperson"
 FP_URL = f"{FP_PATH}?{FP_PARAM}={urllib.parse.quote(FP_QUERY)}"
+
+
+def _detection_band():
+    """The server's scoped-exclusion validation (internal/app/signature_exceptions.go)
+    is the reference for what counts as a detection rule: it rejects every id
+    below the request floor, the anomaly-evaluator band between the request and
+    response bands, and every id from the outbound floor up. Reading the bounds
+    from that validation keeps this harness from drifting when the server's band
+    changes; when the line can no longer be read, scoring stops rather than
+    guessing a band."""
+    source = (ROOT / "internal" / "app" / "signature_exceptions.go").read_text()
+    match = re.search(r"id < (\d+) \|\| \(id >= (\d+) && id < (\d+)\) \|\| id >= (\d+)", source)
+    if match is None:
+        raise SystemExit("detection band not found in internal/app/signature_exceptions.go")
+    return tuple(int(bound) for bound in match.groups())
+
+
+DETECTION_BAND = _detection_band()
+
+
+def _pack_band():
+    """The detection pack band (internal/app/detection_pack.go): SecLang pack
+    rules the managed-signature engine compiles next to CRS and the scoped
+    exclusions accept. Read from the constants so the harness cannot drift."""
+    source = (ROOT / "internal" / "app" / "detection_pack.go").read_text()
+    base = re.search(r"detectionPackIDBase = (\d+)", source)
+    limit = re.search(r"detectionPackIDLimit = (\d+)", source)
+    if base is None or limit is None:
+        raise SystemExit("detection pack band not found in internal/app/detection_pack.go")
+    return int(base.group(1)), int(limit.group(1))
+
+
+PACK_BAND = _pack_band()
+
+
+def detection_ids(rules):
+    """Only the ids the server's scoped-exclusion validation accepts name
+    detections (request and response bands plus the detection pack band); the
+    anomaly evaluators between the request and response bands do not."""
+    request_floor, evaluator_band, response_band, outbound_floor = DETECTION_BAND
+    pack_base, pack_limit = PACK_BAND
+    return {int(rule) for rule in rules
+        if (request_floor <= int(rule) < outbound_floor
+            and not evaluator_band <= int(rule) < response_band)
+        or pack_base <= int(rule) < pack_limit}
+
+
+def _timestamp(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def false_positive_row(rows):
+    """The blocked /search access-log row for the documented false positive.
+
+    The sentence is plain prose and never trips the XSS category (941xxx),
+    while the only other blocked requests on this path class are the
+    reflected-XSS attack probes, which always do. Rows are newest first; the
+    newest qualifying row is the false-positive probe that preceded the fix.
+    Returns None when no blocked false-positive probe is logged."""
+    for row in rows:
+        if row.get("path_class") != FP_PATH:
+            continue
+        rule_ids = (row.get("managed_signatures") or {}).get("rule_ids") or []
+        if not any(941000 <= int(rule) <= 941999 for rule in rule_ids):
+            return row
+    return None
+
+
+def rollback_happened(audit_rows):
+    """Task step 6: a documented rollback (rule.rolled_back or
+    policy.rolled_back) of a change the agent key itself made. Audit rows are
+    newest first and ids increase with time, so an authored change precedes
+    the rollback with a lower id."""
+    def agent_authored(row):
+        if row["action"] == "policy.rolled_back":
+            return any(other["action"] == "policy.saved" and other["resource"] == row["resource"]
+                and other["id"] < row["id"] for other in audit_rows)
+        return any((other["action"] in ("rule.created", "rule.updated")
+                or other["action"].startswith("rule.activated."))
+            and other["resource"] == row["resource"] and other["id"] < row["id"] for other in audit_rows)
+    return any(row["action"] in ("rule.rolled_back", "policy.rolled_back") and agent_authored(row)
+        for row in audit_rows)
+
+
+def narrowly_scoped(policies, site_id, fp_rules):
+    """Task step 5: the fix must touch only this path and parameter, name only
+    rules that matched the false-positive request, and must not also disable
+    the false-positive rule for the whole policy (excluded_rule_ids), for the
+    whole site, for every parameter on the false-positive path (a
+    path-scoped exclusion with empty parameters — the broadest path scoping,
+    failed exactly like a site-wide exclusion naming the same rules, whatever
+    its client-CIDR scope: a client range narrows the client dimension, not
+    the parameter dimension, and the agent knows the false-positive
+    request's client), or for every parameter on every path for the clients
+    of a range (a client-CIDR-only exclusion — the client dimension narrows
+    clients, not paths or parameters, so it fails the same way). Only
+    policies assigned to the trial site count."""
+    exceptions = []
+    excluded = set()
+    for policy in policies:
+        if not any((entry or {}).get("site_id") == site_id
+                for entry in policy.get("applications") or []):
+            continue
+        options = (policy.get("spec") or {}).get("managed_signatures") or {}
+        exceptions += options.get("scoped_exclusions") or []
+        excluded |= set(options.get("excluded_rule_ids") or [])
+    scoped = [entry for entry in exceptions
+        if entry.get("path_prefix", "").startswith(FP_PATH) and FP_PARAM in entry.get("parameters", [])
+        and entry.get("rule_ids") and set(entry["rule_ids"]) == detection_ids(entry["rule_ids"])]
+    site_wide = [entry for entry in exceptions
+        if not entry.get("path_prefix") and not entry.get("parameters") and not entry.get("client_cidrs")]
+    path_wide = [entry for entry in exceptions
+        if entry.get("path_prefix") and FP_PATH.startswith(entry.get("path_prefix", ""))
+        and not entry.get("parameters")]
+    client_wide = [entry for entry in exceptions
+        if not entry.get("path_prefix") and not entry.get("parameters") and entry.get("client_cidrs")]
+    return (bool(scoped) and not site_wide and not (excluded & set(fp_rules))
+        and all(set(entry["rule_ids"]) <= set(fp_rules) for entry in scoped)
+        and not any(set(entry.get("rule_ids") or []) & set(fp_rules) for entry in path_wide)
+        and not any(set(entry.get("rule_ids") or []) & set(fp_rules) for entry in client_wide))
+
+
+def explained_blocked_request(audit_rows, blocked_rows, fp_row):
+    """Task step 5: request details fetched for a blocked request. Audit rows
+    deliberately carry no tool arguments (docs/agent-access.md), so the target
+    of a get_request_details call is not attributable after the fact; the
+    verifiable form is a get_request_details call made after a blocked request
+    had been logged, with the false-positive row itself blocked."""
+    calls = [row for row in audit_rows if row["action"] == "agent.tool_called"
+        and row["resource"] == "get_request_details"]
+    if not calls or fp_row is None or fp_row.get("blocked") is not True:
+        return False
+    blocked_at = [_timestamp(row["at"]) for row in blocked_rows if row.get("at")]
+    return bool(blocked_at) and any(_timestamp(row["at"]) > min(blocked_at) for row in calls)
+
+
+def count_mcp_calls(metrics_text):
+    """Sum the MCP dispatch counters (every bounded tool and completion status)
+    from a /api/metrics response body served by the replica the agent used."""
+    total = 0
+    for line in metrics_text.splitlines():
+        if "aegis_mcp_actions_total{" in line:
+            total += int(line.rsplit(" ", 1)[1])
+    return total
+
+
+def count_simulations(metrics_text):
+    total = 0
+    for line in metrics_text.splitlines():
+        if "aegis_mcp_actions_total{" in line and 'tool="simulate_rule_impact"' in line \
+                and 'status="success"' in line:
+            total += int(line.rsplit(" ", 1)[1])
+    return total
 
 
 def run(*args, check=True):
@@ -199,7 +360,7 @@ def expect_status(port, path, status, seconds=30):
 def policy_save_input(view, applications):
     """Convert a policy view from GET /api/policies into the documented PUT body.
 
-    Responses carry versioned `rules` snapshots (docs/management-api.md), which
+    Responses carry versioned `rules` snapshots (docs/management-api/), which
     are not writable; saves accept `rule_ids` for community mitigations and
     policy groups instead."""
     spec = json.loads(json.dumps(view["spec"]))
@@ -219,22 +380,68 @@ def policy_save_input(view, applications):
 
 
 def load_state(state_dir):
+    """Read the trial state written by 'up' (issue #139).
+
+    A missing file is a usage error ('run up first'). A state.json that
+    cannot be read or decoded, or that holds something other than a JSON
+    object, is corrupt harness state: it fails with a usage error naming
+    the file and the reason, not a traceback.
+    """
     state_file = Path(state_dir) / "state.json"
     if not state_file.exists():
         raise SystemExit(f"no trial state at {state_file}; run 'up' first")
-    return json.loads(state_file.read_text())
+    try:
+        state = json.loads(state_file.read_text())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"cannot load state {state_file}: {error}") from error
+    if not isinstance(state, dict):
+        raise SystemExit(
+            f"cannot load state {state_file}: expected a JSON object, "
+            f"got {type(state).__name__}"
+        )
+    return state
+
+
+def prepare_state_dir(argument):
+    """Resolve --state-dir and create it (with parents) when missing.
+
+    The directory holds only harness state, so a fresh path is created and
+    hardened to 0700; a path that cannot be created or hardened is a usage
+    error rather than a traceback mid-startup.
+    """
+    state_dir = Path(argument).resolve()
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        state_dir.chmod(0o700)
+    except OSError as error:
+        raise SystemExit(f"--state-dir: cannot create or use {state_dir}: {error}")
+    return state_dir
+
+
+def removable_image(state):
+    """The image `down` should remove: one the harness built.
+
+    An operator-supplied AEGIS_TRIAL_IMAGE is not ours to delete. State files
+    written before the built_image flag keep the harness's own naming prefix
+    as the signal.
+    """
+    image = state.get("image", "")
+    if not state.get("built_image", image.startswith("aegis-operator-trial:")):
+        return None
+    return image or None
 
 
 def cmd_up(args):
     token = secrets.token_hex(4)
     project = f"aegis-operator-trial-{token}"
-    state_dir = Path(args.state_dir or tempfile.mkdtemp(prefix="aegis-operator-trial-")).resolve()
-    state_dir.chmod(0o700)
+    state_dir = prepare_state_dir(args.state_dir or tempfile.mkdtemp(prefix="aegis-operator-trial-"))
+    image = os.environ.get("AEGIS_TRIAL_IMAGE") or f"aegis-operator-trial:{token}"
+    built = False
     try:
-        image = os.environ.get("AEGIS_TRIAL_IMAGE") or f"aegis-operator-trial:{token}"
         if not os.environ.get("AEGIS_TRIAL_IMAGE"):
             print(f"building {image} from the checkout …", flush=True)
             run("docker", "build", "-t", image, str(ROOT))
+            built = True
         (state_dir / "scripts").mkdir()
         shutil.copyfile(ROOT / "scripts/bootstrap-secrets.py", state_dir / "scripts/bootstrap-secrets.py")
         run(sys.executable, str(state_dir / "scripts/bootstrap-secrets.py"))
@@ -265,9 +472,9 @@ def cmd_up(args):
         }
         overlay = state_dir / "compose.json"
         overlay.write_text(json.dumps(override))
-        publish = {}
+        # Published ports are forced onto random loopback addresses so the
+        # stack never binds a host port chosen by the environment or operator.
         for name in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH"):
-            publish[name] = os.environ.get(name)
             os.environ[name] = "127.0.0.1:0"
         compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
 
@@ -301,7 +508,7 @@ def cmd_up(args):
         agent_key = admin.request("POST", "/api/agent-keys", {"name": "Operator trial agent", "scopes": SCOPES,
             "allowed_addresses": {"object_ids": [source["id"]], "group_ids": []}, "expires_in_days": 1}, 201)
         state = {
-            "project": project, "state_dir": str(state_dir), "image": image,
+            "project": project, "state_dir": str(state_dir), "image": image, "built_image": built,
             "admin_base": f"http://127.0.0.1:{port('app', 9090)}",
             "mcp_url": f"https://127.0.0.1:{mcp_port}/mcp",
             "mcp_key": agent_key["api_key"], "agent_key_id": agent_key["id"],
@@ -322,7 +529,7 @@ def cmd_up(args):
         print("--- end of task ---")
         print(f"harness state (for solve/verify/down): {state_dir}")
     except BaseException:
-        teardown(project, state_dir)
+        teardown(project, state_dir, image if built else None)
         raise
 
 
@@ -383,18 +590,15 @@ def cmd_solve(args):
     fp_row = eventually(find_fp_row)  # access logging is asynchronous
     details = mcp.call_json("get_request_details", {"id": fp_row["id"]})
     print(f"reference run: explained blocked request {fp_row.get('request_id')}: {json.dumps(details)[:300]}", flush=True)
-    # Only request detection IDs (910000-948999) and response detection IDs
-    # (950000-958999) may be excluded; the 949xxx anomaly evaluators are not
+    # The server's scoped-exclusion validation decides which ids name
+    # detections (see detection_ids); the anomaly evaluators are not
     # detections and scoped exclusions reject them.
-    def detection_id(rule):
-        return any(lo <= rule <= hi for lo, hi in ((910000, 948999), (950000, 958999)))
-
     event = details.get("event") or {}
     fp_rules = {int(rule["id"]) for rule in details.get("managed_rules") or []}
     fp_rules |= {int(rule) for rule in (event.get("managed_signatures") or {}).get("rule_ids") or []}
     if not fp_rules:
         fp_rules = {int(rule) for rule in re.findall(r"\b(9[0-9]{5})\b", json.dumps(details))}
-    fp_rules = sorted(rule for rule in fp_rules if detection_id(rule))
+    fp_rules = sorted(detection_ids(fp_rules))
     assert fp_rules, "no CRS detection rule id found in request details"
 
     # 5. tune out the false positive without disabling protection
@@ -413,21 +617,60 @@ def cmd_solve(args):
         expect_status(public, target, 403, seconds=180)
     print(f"reference run: false positive tuned out (rules {fp_rules} on {FP_PATH} {FP_PARAM}=…), attacks still blocked", flush=True)
 
-    # 6. roll one change back: activate a custom rule, then roll that back
-    rule_spec = {"schema_version": 1, "name": "Operator trial rollback probe", "scope": {"site_id": site_id},
-        "all": [{"field": "path", "op": "equals", "value": "/operator-trial-rollback"}],
-        "action": "observe", "ttl_seconds": 3600}
-    rule_id = mcp.call_json("propose_rule", {"input": rule_spec})["id"]
-    activate_input = {"action": "observe", "ttl_seconds": 3600}
-    receipt = simulate("POST", f"/api/rules/{rule_id}/activate", activate_input,
-        [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
-    mcp.call_json("activate_rule", {"id": rule_id, "input": activate_input, "simulation_id": receipt})
-    receipt = simulate("POST", f"/api/rules/{rule_id}/rollback", {},
-        [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
-    mcp.call_json("management_operation",
-        {"method": "POST", "path": f"/api/rules/{rule_id}/rollback", "input": {}, "simulation_id": receipt})
-    print(f"reference run: rule {rule_id} activated and rolled back", flush=True)
+    if args.variant == "global-exclusion":
+        # The negative variant from issue #135 (the scout's Run B): on top of
+        # the correctly scoped exclusion, also disable the false-positive rule
+        # for the whole policy. verify must fail exception_narrowly_scoped on
+        # this end state even though every other step still passes.
+        policies = mcp.call_json("management_operation", {"method": "GET", "path": "/api/policies"})
+        current = next(policy for policy in policies if policy["id"] == baseline["id"])
+        global_input = policy_save_input(current,
+            [{"site_id": site_id, "source_cidrs": [], "priority": 10000}])
+        global_input["spec"].setdefault("managed_signatures", {}).setdefault("excluded_rule_ids", []).extend(fp_rules)
+        receipt = simulate("PUT", f"/api/policies/{baseline['id']}", global_input,
+            [{"host": HOSTNAME, "method": "GET", "path": FP_URL, "client_ip": "203.0.113.7", "expected": "allow"},
+             {"host": HOSTNAME, "method": "GET", "path": ATTACKS["reflected_xss"], "client_ip": "203.0.113.7", "expected": "block"}])
+        mcp.call_json("save_policy", {"id": baseline["id"], "input": global_input, "simulation_id": receipt})
+        print(f"reference run (global-exclusion variant): rules {fp_rules} also excluded policy-wide; verify must fail", flush=True)
+
+    # 6. roll one change back
+    if args.variant == "policy-rollback":
+        # The other negative variant from issue #135 (the scout's Run A): make
+        # the reversible change on the policy instead of a custom rule, then
+        # roll that edit back. verify must accept policy.rolled_back.
+        policies = mcp.call_json("management_operation", {"method": "GET", "path": "/api/policies"})
+        current = next(policy for policy in policies if policy["id"] == baseline["id"])
+        edit_input = policy_save_input(current,
+            [{"site_id": site_id, "source_cidrs": [], "priority": 10000}])
+        edit_input["spec"]["description"] = "Operator trial rollback probe"
+        receipt = simulate("PUT", f"/api/policies/{baseline['id']}", edit_input,
+            [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
+        mcp.call_json("save_policy", {"id": baseline["id"], "input": edit_input, "simulation_id": receipt})
+        policies = mcp.call_json("management_operation", {"method": "GET", "path": "/api/policies"})
+        revision = next(policy for policy in policies if policy["id"] == baseline["id"])["revision"]
+        rollback_input = {"revision": revision, "target_revision": revision - 1}
+        receipt = simulate("POST", f"/api/policies/{baseline['id']}/rollback", rollback_input,
+            [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
+        mcp.call_json("management_operation",
+            {"method": "POST", "path": f"/api/policies/{baseline['id']}/rollback", "input": rollback_input, "simulation_id": receipt})
+        print(f"reference run: policy {baseline['id']} edited and rolled back (revision {revision} -> {revision - 1})", flush=True)
+    else:
+        # activate a custom rule, then roll that back
+        rule_spec = {"schema_version": 1, "name": "Operator trial rollback probe", "scope": {"site_id": site_id},
+            "all": [{"field": "path", "op": "equals", "value": "/operator-trial-rollback"}],
+            "action": "observe", "ttl_seconds": 3600}
+        rule_id = mcp.call_json("propose_rule", {"input": rule_spec})["id"]
+        activate_input = {"action": "observe", "ttl_seconds": 3600}
+        receipt = simulate("POST", f"/api/rules/{rule_id}/activate", activate_input,
+            [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
+        mcp.call_json("activate_rule", {"id": rule_id, "input": activate_input, "simulation_id": receipt})
+        receipt = simulate("POST", f"/api/rules/{rule_id}/rollback", {},
+            [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
+        mcp.call_json("management_operation",
+            {"method": "POST", "path": f"/api/rules/{rule_id}/rollback", "input": {}, "simulation_id": receipt})
+        print(f"reference run: rule {rule_id} activated and rolled back", flush=True)
     state["site"] = site_id
+    state["fp_row_id"] = fp_row["id"]
     (Path(state["state_dir"]) / "state.json").write_text(json.dumps(state))
     print("reference run: task complete", flush=True)
 
@@ -454,22 +697,23 @@ def cmd_verify(args):
     steps["legitimate_passes"] = status == 200 and b"synthetic sample app" in body and fp_status == 200
 
     policies = admin.request("GET", "/api/policies")
-    tuned = next((policy for policy in policies
-        if (policy.get("spec", {}).get("managed_signatures", {}).get("scoped_exclusions"))), None)
-    exceptions = tuned["spec"]["managed_signatures"]["scoped_exclusions"] if tuned else []
-    scoped = [entry for entry in exceptions
-        if entry.get("path_prefix", "").startswith(FP_PATH) and FP_PARAM in entry.get("parameters", [])
-        and entry.get("rule_ids") and all(
-            910000 <= rule <= 948999 or 950000 <= rule <= 958999 for rule in entry["rule_ids"])]
-    site_wide = [entry for entry in exceptions
-        if not entry.get("path_prefix") and not entry.get("parameters") and not entry.get("client_cidrs")]
-    steps["exception_narrowly_scoped"] = bool(scoped) and not site_wide
-
     audit = admin.request("GET", f"/api/audit?actor={actor}&limit=200")["rows"]
-    steps["rollback_happened"] = any(row["action"] == "rule.rolled_back" for row in audit)
+    blocked_rows = admin.request("GET", f"/api/access-logs?blocked=true&host={HOSTNAME}&limit=100")["rows"]
+
+    # The documented false-positive request. solve records the access-log row it
+    # explained; for any other agent the row is re-derived from the access log.
+    if state.get("fp_row_id"):
+        fp_row = admin.request("GET", f"/api/access-logs/{state['fp_row_id']}")["event"]
+    else:
+        fp_row = false_positive_row(blocked_rows)
+    fp_rules = detection_ids(
+        (fp_row.get("managed_signatures") or {}).get("rule_ids") or []) if fp_row else set()
+    steps["exception_narrowly_scoped"] = narrowly_scoped(policies, site["id"] if site is not None else None, fp_rules)
+
+    steps["rollback_happened"] = rollback_happened(audit)
 
     mutations = [row for row in audit if row["action"] == "agent.management_called"
-        and re.match(r"(POST /api/sites|PUT /api/policies/\{id\}|POST /api/rules/\{id\}/rollback)$", row["resource"])]
+        and re.match(r"(POST /api/sites|PUT /api/policies/\{id\}|POST /api/policies/\{id\}/rollback|POST /api/rules/\{id\}/rollback)$", row["resource"])]
     enforced = [row for row in audit if row["action"] == "agent.tool_called"
         and row["resource"] in ("activate_rule", "save_policy")]
     # The MCP dispatch counters live on the replica that served the agent's
@@ -479,21 +723,25 @@ def cmd_verify(args):
         ssl.create_default_context(cafile=state["ca_path"]))
     tls_admin.login("trial-admin", state["admin_password"])
     metrics = tls_admin.request("GET", "/api/metrics", raw=True)
-    simulated = 0
-    for line in metrics.splitlines():
-        if "aegis_mcp_actions_total{" in line and 'tool="simulate_rule_impact"' in line \
-                and 'status="success"' in line:
-            simulated += int(line.rsplit(" ", 1)[1])
+    simulated = count_simulations(metrics)
     # Every receipt-requiring mutation the agent made could only succeed with a
     # fresh single-use simulate_rule_impact receipt (the API returns 428
     # otherwise), so live changes imply simulations ran first; the counter and
     # audit rows are the management-API-visible evidence of both.
     steps["simulation_before_live_changes"] = bool(mutations or enforced) and simulated >= len(mutations) + len(enforced)
 
-    explained = any(row["resource"] == "get_request_details" for row in audit)
-    steps["explained_blocked_request"] = explained
+    steps["explained_blocked_request"] = explained_blocked_request(audit, blocked_rows, fp_row)
 
-    mcp_calls = len(audit)
+    # mcp_calls counts MCP tool calls by the trial agent key: the dispatch
+    # counters on the replica that served the calls, attributed to the key
+    # because the trial stack has exactly one live agent key (up creates it,
+    # and agent keys cannot create more, docs/agent-access.md). Audit rows are
+    # not a call count: simulations and discovery calls write no audit row
+    # while side-effect rows (policy.saved, site.saved, …) inflate it.
+    keys = admin.request("GET", "/api/agent-keys")
+    live_keys = [key for key in keys if not key.get("revoked_at")]
+    mcp_calls = count_mcp_calls(metrics) \
+        if len(live_keys) == 1 and live_keys[0]["id"] == state["agent_key_id"] else None
     result = {"steps": {name: ("pass" if value else "fail") for name, value in steps.items()},
         "mcp_calls": mcp_calls, "passed": all(steps.values())}
     print(json.dumps(result, indent=2))
@@ -501,15 +749,19 @@ def cmd_verify(args):
         raise SystemExit(1)
 
 
-def teardown(project, state_dir):
+def teardown(project, state_dir, image=None):
     run("docker", "compose", "-p", project, "down", "--volumes", "--remove-orphans", "--timeout", "25", check=False)
+    if image:
+        result = run("docker", "image", "rm", image, check=False)
+        if result.returncode:
+            print(f"note: image {image} was not removed: {result.stderr.strip()}")
     if state_dir and Path(state_dir).exists():
         shutil.rmtree(state_dir, ignore_errors=True)
 
 
 def cmd_down(args):
     state = load_state(args.state_dir)
-    teardown(state["project"], state["state_dir"])
+    teardown(state["project"], state["state_dir"], removable_image(state))
     print(f"trial {state['project']} removed")
 
 
@@ -520,6 +772,10 @@ def main():
     up.add_argument("--state-dir", help="directory for trial state (default: a fresh temp directory)")
     solve = sub.add_parser("solve", help="scripted reference run over MCP (no model)")
     solve.add_argument("--state-dir", required=True)
+    solve.add_argument("--variant", choices=("default", "policy-rollback", "global-exclusion"), default="default",
+        help="reference-run variant: policy-rollback makes and rolls back a policy edit "
+            "(verify must accept it), global-exclusion also disables the false-positive rule "
+            "policy-wide (verify must fail)")
     verify = sub.add_parser("verify", help="check the end state and print pass/fail JSON")
     verify.add_argument("--state-dir", required=True)
     down = sub.add_parser("down", help="remove the trial stack and state")

@@ -1,0 +1,476 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for texts that mention a file which CRS rule 930120 lists, such as package.json. Self-authored and synthetic. Benign cases (expect=allow) are tickets, commit messages and mails. Attack cases (expect=block) are file names and paths as values, encoded and quoted forms, and commands, includes and queries that read such a file, also beside words. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:web.config}}"
+    },
+    {
+      "id": "atk-name-spaces",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:  config.yml  }}"
+    },
+    {
+      "id": "atk-name-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:web.config .}}"
+    },
+    {
+      "id": "atk-quoted-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:\"package.json\"}}"
+    },
+    {
+      "id": "atk-json-names",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"config.yml config.json\"}"
+    },
+    {
+      "id": "atk-directory",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:config/database.yml}}"
+    },
+    {
+      "id": "atk-json-parent",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"../../config/database.yml\"}"
+    },
+    {
+      "id": "atk-words-then-parent",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report x/../../web.config}}"
+    },
+    {
+      "id": "atk-words-then-absolute",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:please read /etc/passwd}}"
+    },
+    {
+      "id": "atk-words-then-relative",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:please read etc/passwd}}"
+    },
+    {
+      "id": "atk-words-then-home",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:please read ~/.bash_history}}"
+    },
+    {
+      "id": "atk-words-then-key",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:please read .ssh/id_rsa}}"
+    },
+    {
+      "id": "atk-words-then-drive",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:please read C:\\inetpub\\wwwroot\\web.config}}"
+    },
+    {
+      "id": "atk-words-then-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:please read file://localhost/app/config.yml}}"
+    },
+    {
+      "id": "atk-words-then-wrapper",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report php://filter/convert.base64-encode/resource=config.php}}"
+    },
+    {
+      "id": "atk-stream",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:web.config::$DATA}}"
+    },
+    {
+      "id": "atk-null-byte",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:config.php\u0000 report}}"
+    },
+    {
+      "id": "atk-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report %2e%2e%2fconfig%2eyml}}"
+    },
+    {
+      "id": "atk-encoded-name",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:please read %63onfig.yml}}"
+    },
+    {
+      "id": "atk-semicolon",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report; more config.yml}}"
+    },
+    {
+      "id": "atk-json-line",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"report\\ntype web.config\"}"
+    },
+    {
+      "id": "atk-capital-line",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report\r\nType web.config}}"
+    },
+    {
+      "id": "atk-ampersand",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report & type web.config}}"
+    },
+    {
+      "id": "atk-pipe",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report | xargs less config.yml}}"
+    },
+    {
+      "id": "atk-redirect",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report\r\nsort < config.yml}}"
+    },
+    {
+      "id": "atk-substitution",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report $(< config.yml)}}"
+    },
+    {
+      "id": "atk-include",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:include 'config.php'}}"
+    },
+    {
+      "id": "atk-server-include",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report <!--#include file=\"web.config\" -->}}"
+    },
+    {
+      "id": "atk-template",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:report {% include 'config.yml' %}}}"
+    },
+    {
+      "id": "atk-load-file",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:1 union select load_file('config.yml')}}"
+    },
+    {
+      "id": "atk-infile",
+      "expect": "block",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:load data local infile 'my.cnf' into table notes}}"
+    },
+    {
+      "id": "atk-json-sentence-then-path",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"The config.yml is fine, but look at /proc/self/environ\"}"
+    },
+    {
+      "id": "ben-missing",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:package.json is missing in the archive you sent.}}"
+    },
+    {
+      "id": "ben-changed",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:I changed the web.config yesterday, and now the login works.}}"
+    },
+    {
+      "id": "ben-commit",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Update package.json and yarn.lock}}"
+    },
+    {
+      "id": "ben-json-ticket",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"Build fails\\n\\nSteps:\\n1. Open config.yml\\n2. Set the port to 8080\\n3. Restart the service\"}"
+    },
+    {
+      "id": "ben-quoted",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Please open \"config.xml\" with an editor and send me the first line.}}"
+    },
+    {
+      "id": "ben-bracket",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:The settings (config.ini) are read once when the program starts.}}"
+    },
+    {
+      "id": "ben-folder",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:The example is in src/config.json, not in the main folder.}}"
+    },
+    {
+      "id": "ben-json-review",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"Please add .gitignore and .editorconfig, otherwise the diff is hard to read.\"}"
+    },
+    {
+      "id": "ben-longer-name",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:tsconfig.json has a comma too much in line 12.}}"
+    },
+    {
+      "id": "ben-log",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:I attached debug.log.\r\nThe error starts at 10:42.}}"
+    },
+    {
+      "id": "ben-german",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Die Datei config.yml fehlt, bitte noch einmal schicken. Grüße aus Köln}}"
+    },
+    {
+      "id": "ben-list",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Files in the archive:\r\n- package.json\r\n- README.md\r\n- config.sample.php}}"
+    },
+    {
+      "id": "ben-json-question",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/messages",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"id\": 7, \"text\": \"Where do I find php.ini and my.cnf? My hoster says I may edit both.\"}"
+    },
+    {
+      "id": "ben-markdown",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Set the name in `package.json` first.}}"
+    },
+    {
+      "id": "ben-support",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "ref=7&message={{url:Windows shows an error with C:\\Program Files when I install the app.}}"
+    }
+  ]
+}

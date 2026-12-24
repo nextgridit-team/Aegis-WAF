@@ -83,6 +83,7 @@ func TestNotificationProvidersAndSignatures(t *testing.T) {
 	}
 }
 func TestAlertingIntegration(t *testing.T) {
+	t.Parallel()
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var initialVersion int64
@@ -207,6 +208,7 @@ func TestAlertingIntegration(t *testing.T) {
 }
 
 func TestAlertCertificateAndFailureTriggers(t *testing.T) {
+	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var cert int64

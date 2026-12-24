@@ -33,6 +33,8 @@ MCP live-protection mutations require `simulate_rule_impact` and a fresh `simula
 
 Use an actual existing site ID. `path_prefix` and `evidence_ids` are optional; evidence references must identify unexpired samples from that site at save time. The authenticated `GET /api/rules/schema` endpoint serves the JSON Schema. Unknown JSON properties are rejected. Runtime validation additionally checks site existence, protected fields, RE2 syntax, CIDRs and byte limits. Invalid edits preserve the previous working version.
 
+The rule action is `observe` or `block`; rules saved inside a policy group may additionally use the deception actions `divert`, `tarpit` and `decoy`, which require that policy's `spec.deception_actions` settings block (see the management API policy documentation) and answer the client at the gateway instead of returning the plain 403.
+
 | Field       | Key                                           | Operators / meaning                                                                   |
 | ----------- | --------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `method`    | None                                          | `equals`, `in`; uppercase letters, e.g. `GET`                                         |
@@ -42,7 +44,7 @@ Use an actual existing site ID. `path_prefix` and `evidence_ids` are optional; e
 | `query`     | Query key                                     | Same string operators; query decoding once, including `+` as space                    |
 | `json_body` | JSON pointer, e.g. `/file` or `/items/0/name` | Same string operators; scalar string, number or boolean                               |
 
-String values compare case-sensitively. `in` takes an array of 1–32 strings; other operators take one string. Repeated query/header values use any-value matching. Conditions combine with AND; there is no arbitrary code, scripting, shell, SQL, recursive expression language, or external call. Regex uses Go's linear-time RE2 engine without lookaround/backreferences. The optional path prefix is a literal string prefix of the normalized path, not a path-segment boundary. Prefix comparisons — rule scopes, group prefixes and `prefix` conditions on `path` — remove dot segments and merge duplicate slashes first, so `/./admin` and `//admin` match a prefix of `/admin`. That is not case folding: `equals`, `contains` and `regex` on `path`, and every condition on another field, still see the raw path, so a guard written to match `../` keeps matching it. The HTTP layer decodes percent-encoding once; the engine never decodes it again. Upstream frameworks can interpret paths, headers and query strings differently; these rules are deliberately not a complete injection detector.
+String values compare case-sensitively. `in` takes an array of 1–32 strings; other operators take one string. Repeated query/header values use any-value matching. Conditions combine with AND; there is no arbitrary code, scripting, shell, SQL, recursive expression language, or external call. Regex uses Go's linear-time RE2 engine without lookaround/backreferences. The optional path prefix is a literal string prefix of the normalized path, not a path-segment boundary. Prefix comparisons — rule scopes, group prefixes and `prefix` conditions on `path` — remove dot segments and merge duplicate slashes first, so `/./admin` and `//admin` match a prefix of `/admin`. A `prefix` condition value is compiled to that same spelling when the rule is saved and when the sealed cache is restored (a value written `/x/../login` matches `/login`); the stored spec itself is not rewritten. That is not case folding: `equals`, `contains` and `regex` on `path`, and every condition on another field, still see the raw path, so a guard written to match `../` keeps matching it. The HTTP layer decodes percent-encoding once; the engine never decodes it again. Upstream frameworks can interpret paths, headers and query strings differently; these rules are deliberately not a complete injection detector.
 
 `client_ip` uses the resolved client identity: transport peer by default, or the selected client-IP header from an explicitly trusted proxy. See [identity and CIDR controls](headers-and-cidrs.md). Bot/flood CIDR exemptions do not bypass declarative rules.
 
@@ -72,7 +74,7 @@ On a database outage, existing replicas retain their cached rules and proxy conf
 
 ## Management API
 
-All routes below require the existing administrator session. Mutations require JSON and the same-origin/CSRF headers documented in the [management API guide](management-api.md).
+All routes below require the existing administrator session. Mutations require JSON and the same-origin/CSRF headers documented in the [management API guide](management-api/README.md).
 
 | Endpoint                              | Behavior                                                           |
 | ------------------------------------- | ------------------------------------------------------------------ |
