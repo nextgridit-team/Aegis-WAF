@@ -1,0 +1,10 @@
+---
+category: Added
+title: deception response actions
+---
+
+- **Rules can answer with deception instead of a plain block.** Policy rule actions now include `divert`, `tarpit` and `decoy`, armed by the policy's optional `spec.deception_actions` settings block (`divert_upstream`, `divert_seconds`, `tarpit_seconds`, `tarpit_max_concurrent`, `tarpit_max_per_client`, `decoy_bytes`); saving a policy whose rules use one of these actions without its matching knob is rejected. Deception executes only under a block-mode policy, after the hard deny stages, and replaces the 403 a matching rule would otherwise return.
+- **`divert` sends the client to an alternate upstream.** The matched client is proxied to the configured upstream through the gateway's forwarding machinery for the whole window (1–86400 s), sticky per client, site and policy; while the window is active their requests never reach the real application, and an unreachable divert upstream fails with 502 rather than falling back. The sticky table is capped (8192 clients) and expires.
+- **`tarpit` holds the connection with a slow 200.** The response drips 16 bytes every 500 ms until the configured duration (1–300 s); concurrent tarpits are capped per replica (default 64) and per client (default 4), and past a cap the request degrades to an immediate plain block instead of holding another connection.
+- **`decoy` serves a bounded fake page.** The generated HTTP 200 stays within the configured byte budget (1–65536) and echoes the probed path truncated and HTML-escaped.
+- **Audited and bounded everywhere.** Access logs carry the `deception_divert`, `deception_divert_active`, `deception_tarpit`, `deception_tarpit_capped` and `deception_decoy` signals, and the response source is labelled `divert`, `tarpit` or `decoy`. A deception rule whose policy later lost its settings degrades to a plain block at compile, composed stacks take the first member's whole deception block, and the simulation gate answers a matched deception rule with the `block` verdict. The sealed snapshot cache format moves to 6, carrying the per-policy deception action settings.

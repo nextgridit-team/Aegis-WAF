@@ -27,6 +27,7 @@ type managedResponseState struct {
 	clientIP netip.Addr
 	reliable bool
 	runtime  *managedSignatureRuntime
+	options  managedSignatureOptions
 	result   *managedSignatureResult
 	blocked  *bool
 	tx       types.Transaction
@@ -51,29 +52,12 @@ func (s *managedResponseState) Close() {
 		}
 	})
 }
-func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntime, result *managedSignatureResult) {
+func collectManagedMatches(tx types.Transaction, options managedSignatureOptions, runtime *managedSignatureRuntime, result *managedSignatureResult) {
 	ids := map[int]bool{}
 	for _, id := range result.RuleIDs {
 		ids[id] = true
 	}
-	engineRule := 0
-	for _, match := range tx.MatchedRules() {
-		id := match.Rule().ID()
-		if id == proseBlockingRule && result.belowThreshold {
-			// The threshold was not reached once unconfirmed prose weight
-			// was removed (issue #148); the evaluation is not a detection.
-			continue
-		}
-		if runtime.Reportable[id] {
-			ids[id] = true
-		}
-		// Engine deny rules explain request-side denials that are not
-		// signature matches. Argument-limit rules win over parse failures
-		// so the recorded reason stays actionable (issue #117).
-		if engineDenyRules[id] && (engineRule == 0 || id == 200004 || id == 200005) {
-			engineRule = id
-		}
-	}
+	engineRule := managedDenyRule(tx, runtime, result, ids)
 	result.RuleIDs = result.RuleIDs[:0]
 	for id := range ids {
 		result.RuleIDs = append(result.RuleIDs, id)
@@ -84,8 +68,32 @@ func collectManagedMatches(tx types.Transaction, runtime *managedSignatureRuntim
 		result.RuleIDs = result.RuleIDs[:128]
 	}
 	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
-		result.RequestBodyError = engineRuleReason(engineRule, runtime.Options.ArgumentLimit)
+		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
 	}
+}
+
+// managedDenyRule folds the matched rules into the reportable id set and
+// returns the engine deny rule that explains the denial, if any. The
+// threshold-waived blocking evaluation is not a detection (issue #148);
+// argument-limit rules win over parse failures so the recorded reason stays
+// actionable (issue #117).
+func managedDenyRule(tx types.Transaction, runtime *managedSignatureRuntime, result *managedSignatureResult, ids map[int]bool) int {
+	engineRule := 0
+	for _, match := range tx.MatchedRules() {
+		id := match.Rule().ID()
+		if id == proseBlockingRule && result.belowThreshold {
+			continue
+		}
+		if runtime.Reportable[id] {
+			ids[id] = true
+		}
+		// Engine deny rules explain request-side denials that are not
+		// signature matches.
+		if engineDenyRules[id] && (engineRule == 0 || id == 200004 || id == 200005) {
+			engineRule = id
+		}
+	}
+	return engineRule
 }
 
 // engineDenyRules are the @coraza.conf-recommended rules, and the
@@ -153,14 +161,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 		if recover() != nil {
 			err = s.reject("error")
 		}
-		collectManagedMatches(tx, s.runtime, s.result)
+		collectManagedMatches(tx, s.options, s.runtime, s.result)
 		tx.Close()
 		s.tx = nil
 		if !buffered {
 			s.Close()
 		}
 	}()
-	options := s.runtime.Options
+	options := s.options
 	enforce := options.ResponseMode == "block"
 	for key, values := range response.Header {
 		for _, value := range values {
@@ -226,6 +234,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 		return s.reject("error")
 	}
 	if reject, _ := managedInterruption(interruption); reject && enforce {
+		return s.reject("match")
+	}
+	// The engine is DetectionOnly: CRS's outbound blocking evaluation
+	// (959100, phase 4) matches without disrupting, and the per-transaction
+	// outbound threshold set before phase 3 made its comparison carry this
+	// policy's threshold. Apply its denial here, exactly where the compiled
+	// engine's deny interrupted.
+	if enforce && matchedOutboundThreshold(tx) {
 		return s.reject("match")
 	}
 	// Replay exactly the consumed bytes, including the sentinel byte. The body

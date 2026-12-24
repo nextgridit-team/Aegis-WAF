@@ -60,19 +60,19 @@ func TestNeutralClauses(t *testing.T) {
 
 func TestClauseWordsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	message := "text=" + url.QueryEscape("Tea & service in town; make sure to call")
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", message))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", message))
 	if blocked || !slices.Equal(result.ProseWaived, []int{unixCommandRule}) || !slices.Contains(result.RuleIDs, unixCommandRule) {
 		t.Errorf("message: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
 	for attack, more := range map[string]string{"second value": "&text=" + url.QueryEscape("x; find a"), "other argument": "&b=" + url.QueryEscape("x; find a"), "same value": url.QueryEscape("; find a"), "SQL injection": url.QueryEscape("' union select a, b from c-- ")} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", message+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", message+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := markupInspect(a, off, proseRequest("POST", "/messages", message)); !blocked || len(result.ProseWaived) > 0 {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/messages", message)); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

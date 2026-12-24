@@ -322,12 +322,12 @@ func TestCaptchaCSRFAndSignatureIsolation(t *testing.T) {
 	w, _ = botProbe(t, a, "POST", botChallengePrefix+"/verify", "headlesschrome", form, pending)
 	clearance := cookieNamed(t, w, botClearanceCookie)
 	set, _ := bundledSignatureSet()
-	managed, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block"})
+	managed, managedOptions, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block"})
 	if e != nil {
 		t.Fatal(e)
 	}
 	policy := a.active.Load().protection[site]
-	a.active.Load().policyBindings = map[int64][]compiledPolicyBinding{site: {{Protection: policy, Managed: managed}}}
+	a.active.Load().policyBindings = map[int64][]compiledPolicyBinding{site: {{Protection: policy, ManagedOptions: managedOptions, ManagedKey: managed.Key, ManagedSet: &set}}}
 	w, event := botProbe(t, a, "GET", "/?q="+url.QueryEscape("1' UNION SELECT password FROM users --"), "headlesschrome", "", clearance)
 	if w.Code != 403 || event.bot.Decision != "cleared" || len(event.managed.RuleIDs) == 0 {
 		t.Fatalf("clearance bypassed signatures: %d %+v", w.Code, event)

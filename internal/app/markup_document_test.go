@@ -148,14 +148,14 @@ func TestMarkupDocumentRejects(t *testing.T) {
 
 func TestMarkupDocumentsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for value, rules := range map[string][]int{
 		documentMail:                         {921130, 941100, 941160, 941180, 941260},
 		documentOld:                          {921130, 941130, 941250, 941260},
 		"<!-- Header --><p>Hello</p>":        {941180},
 		"<html><body><p>a</p></body></html>": {921130},
 	} {
-		result, blocked := markupInspect(a, runtime, markupRequest(value))
+		result, blocked := markupInspect(a, runtime, options, markupRequest(value))
 		if blocked {
 			t.Errorf("blocked %q: ids=%v waived=%v", value, result.RuleIDs, result.MarkupWaived)
 		}
@@ -165,15 +165,15 @@ func TestMarkupDocumentsPassWithEvidence(t *testing.T) {
 			}
 		}
 	}
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
-	if result, blocked := markupInspect(off, offRuntime, markupRequest(documentMail)); !blocked || len(result.MarkupWaived) > 0 {
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
+	if result, blocked := markupInspect(off, offRuntime, offOptions, markupRequest(documentMail)); !blocked || len(result.MarkupWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.MarkupWaived)
 	}
 }
 
 func TestMarkupDocumentLookAlikesStayBlocked(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	document, plain := url.QueryEscape(documentMail), url.QueryEscape("<html><body><p>a</p></body></html>")
 	for name, body := range map[string]string{
 		"version in the document": "body=" + url.QueryEscape("<html><body><p>HTTP/1.1 200 OK</p></body></html>"),
@@ -187,7 +187,7 @@ func TestMarkupDocumentLookAlikesStayBlocked(t *testing.T) {
 		"SQL in a document":       "body=" + url.QueryEscape("<html><body><p>x' union select password from users-- </p></body></html>"),
 		"command in a document":   "body=" + url.QueryEscape("<html><body><p>x; cat /etc/passwd</p></body></html>"),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/cms/save", body)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cms/save", body)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", name, result.RuleIDs, result.MarkupWaived)
 		}
 	}
