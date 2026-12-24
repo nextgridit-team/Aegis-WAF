@@ -117,6 +117,18 @@ class LoadStateTest(unittest.TestCase):
         self.assertIn(str(self.state_file), message)
         self.assertIn("expected a JSON object", message)
 
+    def test_unreadable_state_fails_with_usage_error_not_traceback(self):
+        # A directory named state.json exists but cannot be read as a file:
+        # IsADirectoryError is an OSError, so this trips the read guard's
+        # OSError arm without depending on file permissions (which root
+        # ignores).
+        self.state_file.mkdir()
+        with self.assertRaises(SystemExit) as caught:
+            trial.load_state(str(self.state_dir))
+        message = str(caught.exception)
+        self.assertIn("cannot load state", message)
+        self.assertIn(str(self.state_file), message)
+
 
 class RemovableImageTest(unittest.TestCase):
     def test_built_image_is_removed(self):
