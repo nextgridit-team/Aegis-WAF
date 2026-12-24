@@ -69,6 +69,9 @@ func rollbackContract(ctx context.Context, tx pgx.Tx) {
 // the versioned document row, the wholesale inventory replacement and the
 // audit event, returning the new contract id.
 func contractStore(ctx context.Context, tx pgx.Tx, site int64, parsed contractParsed, actor string) (int64, error) {
+	if _, e := tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
+		return 0, e
+	}
 	if e := contractRequireSite(ctx, tx, site); e != nil {
 		return 0, e
 	}
@@ -83,6 +86,9 @@ func contractStore(ctx context.Context, tx pgx.Tx, site int64, parsed contractPa
 	}
 	if e := audit(ctx, tx, actor, "api_contract.imported",
 		fmt.Sprintf("site:%d endpoints:%d contract:%d", site, len(parsed.endpoints), contractID)); e != nil {
+		return 0, e
+	}
+	if _, e := tx.Exec(ctx, "UPDATE config_version SET version=version+1 WHERE id"); e != nil {
 		return 0, e
 	}
 	return contractID, nil

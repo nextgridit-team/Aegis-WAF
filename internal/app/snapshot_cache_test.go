@@ -35,7 +35,11 @@ func TestSealedSnapshotCache(t *testing.T) {
 	site := Site{ID: 1, Hostnames: []string{"cached.test"}, Upstream: "http://127.0.0.1:9", CertificateID: ptrInt64(1), Headers: &HeaderSettings{ResponseSet: map[string]string{"X-Cache": "restored"}}}
 	site.UpstreamTLS = upstreamTLSSettings{TrustedCertsPEM: chain}
 	site.AccessRequired = true
-	s := &snapshot{version: 2, certificates: map[int64]*tls.Certificate{1: &pair}, routes: map[string]*route{"cached.test": {site: site}}, rules: map[int64][]compiledRule{1: {rule}}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{1: p}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 3, Revision: 2, Name: "External", Priority: 10000, Protection: p}}}}
+	contract, e := compileAPIContract([]byte(`{"openapi":"3.0.3","paths":{"/x":{"get":{"responses":{}}}}}`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := &snapshot{version: 2, certificates: map[int64]*tls.Certificate{1: &pair}, routes: map[string]*route{"cached.test": {site: site}}, rules: map[int64][]compiledRule{1: {rule}}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{1: p}, contracts: map[int64]*apiContractValidator{1: contract}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 3, Revision: 2, Name: "External", Priority: 10000, Protection: p}}}}
 	sealed, e := a.archiveSnapshot(s, now)
 	if e != nil {
 		t.Fatal(e)
@@ -55,6 +59,9 @@ func TestSealedSnapshotCache(t *testing.T) {
 	}
 	if restored.routes["cached.test"].cert == nil || restored.policyBindings[1][0].ID != 3 || restored.routes["cached.test"].site.Headers.ResponseSet["X-Cache"] != "restored" {
 		t.Fatal("snapshot configuration lost")
+	}
+	if restored.contracts[1] == nil {
+		t.Fatal("cached API contract lost")
 	}
 	if selected := selectPolicy(restored.policyBindings[1], netip.MustParseAddr("203.0.113.1"), true); selected == nil || selected.Protection.budgetScope != 3 {
 		t.Fatal("restored policy scope lost")
@@ -111,6 +118,27 @@ func TestSealedSnapshotCache(t *testing.T) {
 			copy := append([]byte{}, sealed...)
 			copy[len(copy)-1] ^= 1
 			_, e := a.decodeSnapshot(copy, now)
+			return e
+		},
+		"corrupt contract": func() error {
+			raw, e := open(a.cfg.Key, a.cacheAAD(), sealed)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var cached cachedSnapshot
+			if e = json.Unmarshal(raw, &cached); e != nil {
+				t.Fatal(e)
+			}
+			cached.Contracts[1] = json.RawMessage(`[]`)
+			raw, e = json.Marshal(cached)
+			if e != nil {
+				t.Fatal(e)
+			}
+			old, e := seal(a.cfg.Key, a.cacheAAD(), raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, e = a.decodeSnapshot(old, now)
 			return e
 		},
 	} {
