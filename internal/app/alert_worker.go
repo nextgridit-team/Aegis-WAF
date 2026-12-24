@@ -112,6 +112,12 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 		// any reader can see in the sequence gaps. A quiet log can mean "no
 		// attacks" or "records were lost"; this trigger separates the two.
 		count, details, err = accessLossMatches(ctx, tx, start, now)
+	case "canary_trip":
+		// A harvested canary credential: the value exists nowhere but the
+		// decoy content it was minted for, so a match means someone used a
+		// credential they were never issued. The details name the
+		// placements that were tripped in the window.
+		count, details, err = canaryTripMatches(ctx, tx, start, now, rule.SiteID)
 	case "feed_stale":
 		// Failed feed syncs retry silently every 12 hours; staleness is
 		// day-scale, not traffic-window scale. A feed counts when it carries a
