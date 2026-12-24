@@ -177,3 +177,16 @@ func applySignatureExceptions(tx types.Transaction, values []signatureException,
 	}
 	return nil
 }
+
+// scoped exclusion options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeScopedExclusionOptions(o *managedSignatureOptions) error {
+	v, e := normalizeSignatureExceptions(o.ScopedExclusions)
+	if e != nil {
+		return e
+	}
+	o.ScopedExclusions = v
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeScopedExclusionOptions) }

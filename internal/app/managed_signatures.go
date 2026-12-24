@@ -189,6 +189,31 @@ var bundledSetOnce sync.Once
 var bundledSet signatureSet
 var bundledSetError error
 
+// optionNormalisers holds one normaliser per detection or confirmation
+// feature (#405): each entry validates and defaults its feature's option
+// fields, and lives with the feature in its own file, which registers it
+// here through init. Adding a feature touches its file and one struct
+// field line, instead of a branch inside normalizeManagedSignatures and a
+// line in a shared list.
+var optionNormalisers []func(*managedSignatureOptions) error
+
+// registerOptionNormaliser adds one feature's normaliser; called from each
+// feature file's init.
+func registerOptionNormaliser(normalize func(*managedSignatureOptions) error) {
+	optionNormalisers = append(optionNormalisers, normalize)
+}
+
+// runOptionNormalisers applies every feature normaliser in registration
+// order.
+func runOptionNormalisers(o *managedSignatureOptions) error {
+	for _, normalize := range optionNormalisers {
+		if e := normalize(o); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOptions, error) {
 	if len(o.AllowedMethods) > 16 {
 		return o, invalid("at most 16 allowed HTTP methods")
@@ -241,44 +266,7 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	if o.Mode != "off" && o.Mode != "observe" && o.Mode != "block" {
 		return o, invalid("managed signature mode must be off, observe or block")
 	}
-	if o.ProseConfirmation == "" {
-		o.ProseConfirmation = "on"
-	}
-	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
-		return o, invalid("prose confirmation must be on or off")
-	}
-	if o.ProseDecoded == "" {
-		o.ProseDecoded = "on"
-	}
-	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
-		return o, invalid("prose confirmation of decoded values must be on or off")
-	}
-	var e error
-	if o.ProseStructured, e = normalizeStructuredText(o.ProseStructured); e != nil {
-		return o, e
-	}
-	if o.GraphQLConfirmation == "" {
-		o.GraphQLConfirmation = "on"
-	}
-	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
-		return o, invalid("GraphQL confirmation must be on or off")
-	}
-	if o.MarkupConfirmation, e = normalizeMarkupConfirmation(o.MarkupConfirmation); e != nil {
-		return o, e
-	}
-	if o.UploadNames, e = normalizeUploadNames(o.UploadNames); e != nil {
-		return o, e
-	}
-	if o.ImageConfirmation, e = normalizeImageConfirmation(o.ImageConfirmation); e != nil {
-		return o, e
-	}
-	if o.TemplateConfirmation, e = normalizeTemplateConfirmation(o.TemplateConfirmation); e != nil {
-		return o, e
-	}
-	if o.ODataConfirmation, e = normalizeODataConfirmation(o.ODataConfirmation); e != nil {
-		return o, e
-	}
-	if o.DomainConfirmation, e = normalizeDomainConfirmation(o.DomainConfirmation); e != nil {
+	if e := runOptionNormalisers(&o); e != nil {
 		return o, e
 	}
 	if o.Paranoia == 0 {
@@ -307,48 +295,6 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	if o.ArgumentLimit == 0 {
 		o.ArgumentLimit = 1000
-	}
-	if o.DecodeInspection == "" {
-		o.DecodeInspection = "on"
-	}
-	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
-		return o, invalid("decode inspection must be on or off")
-	}
-	if o.XMLMediaTypes == "" {
-		o.XMLMediaTypes = "on"
-	}
-	if o.XMLMediaTypes != "on" && o.XMLMediaTypes != "off" {
-		return o, invalid("xml media types must be on or off")
-	}
-	if o.TextMediaTypes == "" {
-		o.TextMediaTypes = "on"
-	}
-	if o.TextMediaTypes != "on" && o.TextMediaTypes != "off" {
-		return o, invalid("text media types must be on or off")
-	}
-	if o.HeaderInspection == "" {
-		o.HeaderInspection = "on"
-	}
-	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
-		return o, invalid("header inspection must be on or off")
-	}
-	if o.PathInspection == "" {
-		o.PathInspection = "on"
-	}
-	if o.PathInspection != "on" && o.PathInspection != "off" {
-		return o, invalid("path inspection must be on or off")
-	}
-	if o.XMLInspection == "" {
-		o.XMLInspection = "on"
-	}
-	if o.XMLInspection != "on" && o.XMLInspection != "off" {
-		return o, invalid("XML inspection must be on or off")
-	}
-	if o.XMLInspectionStrict == "" {
-		o.XMLInspectionStrict = "off"
-	}
-	if o.XMLInspectionStrict != "on" && o.XMLInspectionStrict != "off" {
-		return o, invalid("XML inspection strict must be on or off")
 	}
 	if (o.BodyLimitAction != "reject" && o.BodyLimitAction != "process_partial") || (o.ResponseBodyLimitAction != "reject" && o.ResponseBodyLimitAction != "process_partial") {
 		return o, invalid("body limit action must be reject or process_partial")
@@ -384,26 +330,6 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 	}
 	sort.Ints(out)
 	o.Exclusions = out
-	o.ScopedExclusions, e = normalizeSignatureExceptions(o.ScopedExclusions)
-	if e != nil {
-		return o, e
-	}
-	o.ApplicationPresets, e = normalizeApplicationPresets(o.ApplicationPresets)
-	if e != nil {
-		return o, e
-	}
-	o.Declarations, e = normalizeDeclarationSwitch(o.Declarations)
-	if e != nil {
-		return o, e
-	}
-	o.DeclarationContentTypes, e = normalizeDeclarationContentTypes(o.DeclarationContentTypes)
-	if e != nil {
-		return o, e
-	}
-	o.SAMLConfirmation, e = normalizeSAMLConfirmation(o.SAMLConfirmation)
-	if e != nil {
-		return o, e
-	}
 	return o, nil
 }
 func effectiveManagedOptions(o managedSignatureOptions, policyMode string) managedSignatureOptions {
