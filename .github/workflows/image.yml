@@ -72,6 +72,8 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Verify exact runtime image
         run: python3 tests/ci-runtime.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
+      - name: Request smuggling and parser-differential harness
+        run: python3 tests/request-smuggling.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
       - name: Verify the digest-pinned production deployment path
         run: python3 tests/production-deploy.py --image "$IMAGE:${{ steps.image.outputs.build_tag }}"
   build-publish:
@@ -154,6 +156,8 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Verify exact runtime image before publishing
         run: python3 tests/ci-runtime.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
+      - name: Request smuggling and parser-differential harness
+        run: python3 tests/request-smuggling.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
