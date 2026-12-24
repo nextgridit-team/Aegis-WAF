@@ -51,6 +51,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import efficacy_heldout_status
 from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, ECHO, ROOT, SITE_HOST,
                           aegis_commit, aegis_dirty, corpus, corpus_headers, corpus_request_body,
                           eventually, heldout_expand, heldout_sets, run)
@@ -378,17 +379,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-risk-") as temp:
             for row in sent:
                 event = events.get(row["aegis_request_id"], {})
                 status = row["status"]
-                # #330's discipline: a response that is neither a block status
-                # (403/413/400) nor a 2xx/3xx allow is unresolved — a 5xx from
-                # a broken stack must fail the run, not compare equal between
-                # the control and feature-on replays as a silent allow. The
-                # single-request harness classifies through the shared
-                # efficacy_heldout_status module (#395); until that merges,
-                # this harness carries the same classification inline.
-                if not (200 <= status < 400 or status in (400, 403, 413)):
+                # #330's discipline: classify through the shared module — a
+                # response that is neither a block status nor a 2xx/3xx allow
+                # is unresolved, so a 5xx from a broken stack fails the run
+                # instead of comparing equal between the control and
+                # feature-on replays as a silent allow.
+                kind = efficacy_heldout_status.heldout_status_class(status)
+                if kind == "unresolved":
                     unresolved.append(f"{row['id']}: HTTP {status}")
                 decisions[row["id"]] = {"status": status,
-                                        "blocked": status in (400, 403, 413),
+                                        "blocked": kind == "blocked",
                                         "rule_ids": base_rule_ids(event.get("rule_triggered") or [])}
             assert not unresolved, (f"{len(unresolved)} replayed requests answered an "
                                     f"unexpected status: {unresolved[:5]}")
