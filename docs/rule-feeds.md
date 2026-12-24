@@ -86,4 +86,4 @@ Public HTTPS on port 443 only. Credentials, query parameters, fragments and redi
 - `POST /api/rule-feeds/{id}/import`: legacy sources only
 - Policy writes accept `spec.community_mitigations: {"enabled": true, "update_mode": "follow", "rule_ids": [catalogue_rule_id], "technologies": ["php"]}`. `refresh_rule_ids` targets snapshot updates; send the current policy revision and complete specification/assignments.
 
-Administrator authentication and write CSRF checks apply. Source creation, successful sync, import and removal are audited without recording rule contents or credentials. MCP exposes the catalogue through the existing scoped management interface; it cannot bypass the required policy simulation gate. See [management API](management-api.md) and [agent access](agent-access.md).
+Administrator authentication and write CSRF checks apply. Source creation, successful sync, import and removal are audited without recording rule contents or credentials. MCP exposes the catalogue through the existing scoped management interface; it cannot bypass the required policy simulation gate. See [management API](management-api/README.md) and [agent access](agent-access.md).

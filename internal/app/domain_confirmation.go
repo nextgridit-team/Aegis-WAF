@@ -96,3 +96,16 @@ func normalizeDomainConfirmation(value string) (string, error) {
 	}
 	return value, nil
 }
+
+// domain confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeDomainOptions(o *managedSignatureOptions) error {
+	v, e := normalizeDomainConfirmation(o.DomainConfirmation)
+	if e != nil {
+		return e
+	}
+	o.DomainConfirmation = v
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeDomainOptions) }

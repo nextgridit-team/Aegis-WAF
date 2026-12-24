@@ -57,7 +57,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Sign administrators in locally or through one OIDC provider  | [Security model](security.md)                                                 |
 | Report a vulnerability privately                               | [Security policy](../SECURITY.md)                                              |
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |
-| Use the management API                                         | [API reference](management-api.md)                                             |
+| Use the management API                                         | [API reference](management-api/README.md)                                      |
 | Build, test and inspect verification results                   | [Development](development.md) · [Verification](verification.md)                |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
