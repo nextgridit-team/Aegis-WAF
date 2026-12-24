@@ -151,7 +151,7 @@ func TestScriptWordsAreWaivedWithEvidence(t *testing.T) {
 // TestScriptWordsLendNoVerdict sends a sentence beside an attack: in the same
 // value, under the same name, in another field and as the name of a field.
 func TestScriptWordsLendNoVerdict(t *testing.T) {
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	remark := url.QueryEscape(scriptRemark)
 	for name, body := range map[string]string{
 		"same value":  "note=" + remark + url.QueryEscape(" '; alert (name); '"),
@@ -161,7 +161,7 @@ func TestScriptWordsLendNoVerdict(t *testing.T) {
 		"field name":  remark + "=1",
 	} {
 		r := proseRequest("POST", "/notes", body)
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 		if e := r.Body.Close(); e != nil {
 			t.Error(e)
 		}
