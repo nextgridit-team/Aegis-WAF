@@ -421,9 +421,16 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		if t.name == "get_request_details" {
 			props["include_policy_snapshot"] = map[string]any{"type": "boolean", "description": "Return the full recorded policy snapshot; the default response omits it"}
 		}
+		// #267: body tools publish their real input shapes through
+		// agentToolInput; a tool whose input is optional reads a missing
+		// one as "no filters".
+		var spec agentInputSpec
 		if t.body {
-			props["input"] = map[string]any{"type": "object"}
-			required = append(required, "input")
+			spec = agentToolInput(t.name)
+			props["input"] = spec.schema
+			if !spec.optional {
+				required = append(required, "input")
+			}
 		}
 		server.AddTool(&mcp.Tool{Name: t.name, Description: t.description, InputSchema: map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: t.scope == "read" || t.scope == "evidence"}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
@@ -439,12 +446,12 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			decoder := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
 			decoder.DisallowUnknownFields()
 			if e := decoder.Decode(&args); e != nil {
-				return agentError("invalid tool arguments"), nil
+				return agentError("invalid tool arguments: " + decodeFailure(e)), nil
 			}
 			if t.needsID && args.ID < 1 {
 				return agentError("provide a positive id"), nil
 			}
-			if t.body && (len(args.Input) == 0 || args.Input[0] != '{') {
+			if t.body && !agentInputAccepted(args.Input, spec) {
 				return agentError("provide an input object"), nil
 			}
 			payload := args.Input
