@@ -114,6 +114,10 @@ type compiledPolicyBinding struct {
 	// built from the site's forwarding machinery. Nil when the policy
 	// configures no deception actions.
 	DeceptionActions *compiledDeceptionActions
+	// canaries is the binding's canary hash set: SHA-256 of each minted
+	// canonical value to the credential it names. Nil when the scope's
+	// policies carry none, which skips the stage entirely.
+	canaries map[[32]byte]canaryRef
 	// Contributors lists every policy stacked in this binding's scope, in
 	// composition order; ID, Revision and Name mirror the lead (first)
 	// contributor. Single-policy scopes carry one contributor.
@@ -693,6 +697,7 @@ func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot)
 			if e != nil {
 				return e
 			}
+			attachScopeCanaries(binding, scope, next.canaryCredentials)
 			bindings = append(bindings, *binding)
 		}
 		if assignments > 10 || (defaults == 0 && assignments > 0) {
