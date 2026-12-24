@@ -74,3 +74,11 @@ Two environment bounds cap what rule feeds can grow a deployment by; both defaul
 Schema 32 removes the per-site assignment uniqueness constraint: policies assigned to the same client scope now stack and compose at compile time, so a second default assignment joins the scope instead of displacing the first. Existing single-assignment deployments are unaffected — the scope composes identically with one member. Stacked scopes recompose on the next save or refresh; no data migration runs. Sealed recovery caches move to format 5 (per-binding contributors with restore re-validation): the first startup after upgrade requires PostgreSQL to rebuild the cache, and format-4 cache files are rejected. Do not downgrade past this point with adopted stacks; use a configuration/database backup for rollback.
 
 Schema 33 adds `access_logs.client_fingerprint` for the opt-in client TLS fingerprinting identity. The column defaults empty and requires no operator action; applications record a value only after Client TLS fingerprinting is enabled per application.
+
+## Policy canaries and canary credentials (schema 42–43)
+
+Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-credential table; both are additive and require no operator action. Sealed recovery caches move to format 9 (format 8 added policy canaries, format 9 the per-binding canary credentials): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries and minted credentials survive the upgrade.
+
+## API contract validation (schema 44)
+
+Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode API contract validation; the column defaults to an empty list and requires no operator action. Sealed recovery caches move to format 10 (compiled per-application contracts): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
