@@ -177,6 +177,8 @@ type waiverModes struct {
 	markup   bool
 	uploads  bool
 	images   bool
+	// templates: the ${name} text waiver (#305).
+	templates bool
 	// odata bounds the literals of OData confirmation; 0 is off.
 	odata int
 	// domains: 920440 on paths that end in a domain name or e-mail address.
@@ -198,6 +200,7 @@ type waiverOutcome struct {
 	uploadNames    []string
 	imageWaived    []int
 	quotedWaived   []int // part of prose confirmation (#308)
+	templateWaived []int
 	odataWaived    []int
 	domainWaived   []int
 	odataStrings   []decodeCandidate
@@ -251,6 +254,9 @@ type waiverContext struct {
 	sentences  sentenceArguments
 	image      waiverFamily
 	images     imageArguments
+	// template: the ${name} text waiver's rule ids (#305).
+	template   waiverFamily
+	templates  templateArguments
 	odata      odataArguments
 	odataRules waiverFamily
 	domain     waiverFamily
@@ -336,7 +342,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -396,6 +402,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		odata:      odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
 		odataRules: waiverFamily{seen: map[int]bool{}},
 		domain:     waiverFamily{seen: map[int]bool{}},
+		template:   waiverFamily{seen: map[int]bool{}},
+		templates:  templateArguments{},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
@@ -408,6 +416,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	sort.Ints(ctx.markup.ids)
 	sort.Ints(ctx.image.ids)
 	sort.Ints(ctx.odataRules.ids)
+	sort.Ints(ctx.template.ids)
 	return true, score-ctx.removed >= threshold, waiverOutcome{
 		waived:         ctx.prose.ids,
 		searchWaived:   ctx.search.ids,
@@ -416,6 +425,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		markupWaived:   ctx.markup.ids,
 		uploadNames:    ctx.uploads.confirmed,
 		quotedWaived:   ctx.quoted.ids,
+		templateWaived: ctx.template.ids,
 		imageWaived:    ctx.image.ids,
 		odataWaived:    ctx.odataRules.ids,
 		domainWaived:   ctx.domain.ids,

@@ -35,6 +35,7 @@ type managedSignatureOptions struct {
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
 	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
 	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
+	TemplateConfirmation    string               `json:"template_confirmation,omitempty"`
 	ODataConfirmation       string               `json:"odata_confirmation,omitempty"`
 	DomainConfirmation      string               `json:"domain_confirmation,omitempty"`
 	ApplicationPresets      []string             `json:"application_presets,omitempty"`
@@ -158,6 +159,10 @@ type managedSignatureResult struct {
 	// ImageWaived lists the attack rules whose weight was not counted because
 	// the argument is an image data URL (issue #296); they stay in RuleIDs.
 	ImageWaived []int `json:"image_waived_rule_ids,omitempty"`
+	// TemplateWaived lists 932130 and 933135 when their weight was not
+	// counted because the argument's values hold only ${name} placeholders
+	// (issue #305); they stay in RuleIDs.
+	TemplateWaived []int `json:"template_waived_rule_ids,omitempty"`
 	// ODataWaived lists the SQL injection rules whose weight was not counted
 	// on OData query options (issue #297); they stay in RuleIDs.
 	ODataWaived []int `json:"odata_waived_rule_ids,omitempty"`
@@ -262,6 +267,9 @@ func normalizeManagedSignatures(o managedSignatureOptions) (managedSignatureOpti
 		return o, e
 	}
 	if o.ImageConfirmation, e = normalizeImageConfirmation(o.ImageConfirmation); e != nil {
+		return o, e
+	}
+	if o.TemplateConfirmation, e = normalizeTemplateConfirmation(o.TemplateConfirmation); e != nil {
 		return o, e
 	}
 	if o.ODataConfirmation, e = normalizeODataConfirmation(o.ODataConfirmation); e != nil {

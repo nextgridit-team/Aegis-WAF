@@ -505,6 +505,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		markup:          d.options.MarkupConfirmation == "on",
 		uploads:         d.options.UploadNames == "on",
 		images:          d.options.ImageConfirmation == "on",
+		templates:       d.options.TemplateConfirmation == "on",
 		odata:           d.options.odataLiteralLimit(),
 		domains:         d.options.DomainConfirmation == "on",
 		windowsCommands: windowsCommands,
@@ -518,6 +519,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	d.result.ImageWaived = outcome.imageWaived
 	d.result.ODataWaived = outcome.odataWaived
 	d.result.DomainWaived = outcome.domainWaived
+	d.result.TemplateWaived = outcome.templateWaived
 	d.result.belowThreshold = evaluated && !block
 	if block && d.options.Mode == "block" {
 		return outcome, true, http.StatusForbidden
