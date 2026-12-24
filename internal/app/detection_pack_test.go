@@ -58,7 +58,27 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	return pack, len(detections)
 }
 
-func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
+// compilePackRuntime compiles from the derived set a detection-pack policy
+// refresh would build (see mergedDetectionSet), with the shared-engine
+// compile's three-value return: the tests must carry the validated options
+// on their requests the way a binding carries them, or the per-transaction
+// tuning reads unset fields. The pack joins the set only when the options
+// select it, exactly as the snapshot refresh derives the set.
+func compilePackRuntime(t *testing.T, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
+	t.Helper()
+	merged := set
+	if options.DetectionPack {
+		var e error
+		merged, e = mergedDetectionSet(set, pack)
+		if e != nil {
+			return nil, options, e
+		}
+	}
+	runtime, validated, e := compileManagedSignatures(merged, options)
+	return runtime, validated, e
+}
+
+func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -68,14 +88,15 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 	if count == 0 {
 		t.Fatal("shipped release carries no detection files")
 	}
-	runtime, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}, pack)
+	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
+	runtime, options, e := compilePackRuntime(t, set, options, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
 		t.Cleanup(func() { closer.Close() })
 	}
-	return &App{managedSlots: make(chan struct{}, 64)}, runtime
+	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
 }
 
 // nonPackClasses are held-out sets recorded for detection mechanisms the pack
@@ -284,11 +305,11 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 // does not block fails; nothing is waived. No benign look-alike may be
 // matched by a pack rule. The cases are never edited to satisfy this test.
 func TestDetectionPackHeldOutCases(t *testing.T) {
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	var attacks, benign, packCovered, crsOnly int
 	for class, cases := range heldOutCases(t) {
 		for _, testCase := range cases {
-			verdict := inspectHeldOutCase(t, a, runtime, testCase)
+			verdict := inspectHeldOutCase(t, a, runtime, options, testCase)
 			id := testCaseString(testCase, "id")
 			if testCaseString(testCase, "expect") != "block" {
 				benign++
@@ -332,8 +353,8 @@ func mailAttack() *http.Request {
 // pack hit raises the inbound anomaly score to the threshold and the CRS
 // blocking evaluation (not the pack) decides, in the operator's mode.
 func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
-	a, runtime := packRuntime(t)
-	if _, blocked, _ := a.inspectManaged(runtime, mailAttack(), netip.MustParseAddr("198.51.100.1"), true); !blocked {
+	a, runtime, options := packRuntime(t)
+	if _, blocked, _ := a.inspectManaged(runtime, options, mailAttack(), netip.MustParseAddr("198.51.100.1"), true); !blocked {
 		t.Fatal("pack contribution did not reach the blocking evaluation")
 	}
 	// The same runtime in observe mode must report without blocking.
@@ -342,14 +363,15 @@ func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
 		t.Fatal(e)
 	}
 	pack, _ := bundledDetectionPack(t)
-	observe, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}, pack)
+	observeOptions := managedSignatureOptions{SetID: set.ID, Mode: "observe", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
+	observe, observeOptions, e := compilePackRuntime(t, set, observeOptions, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if closer, ok := observe.WAF.(interface{ Close() error }); ok {
 		defer closer.Close()
 	}
-	result, blocked, _ := a.inspectManaged(observe, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
+	result, blocked, _ := a.inspectManaged(observe, observeOptions, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
 	seen := false
 	for _, id := range result.RuleIDs {
 		seen = seen || detectionPackBand(id)
@@ -363,8 +385,8 @@ func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
 // rule exactly like a CRS rule, and that unknown ids (pack disabled, or not
 // in the compiled pack) stay rejected.
 func TestDetectionPackScopedExclusions(t *testing.T) {
-	a, runtime := packRuntime(t)
-	result, blocked, _ := a.inspectManaged(runtime, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
+	a, runtime, options := packRuntime(t)
+	result, blocked, _ := a.inspectManaged(runtime, options, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
 	if !blocked {
 		t.Fatalf("mail attack unexpectedly unblocked: %v", result.RuleIDs)
 	}
@@ -382,14 +404,15 @@ func TestDetectionPackScopedExclusions(t *testing.T) {
 		t.Fatal(e)
 	}
 	pack, _ := bundledDetectionPack(t)
-	excluded, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: fired}, pack)
+	excludedOptions := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: fired}
+	excluded, excludedOptions, e := compilePackRuntime(t, set, excludedOptions, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if closer, ok := excluded.WAF.(interface{ Close() error }); ok {
 		defer closer.Close()
 	}
-	result, blocked, _ = a.inspectManaged(excluded, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
+	result, blocked, _ = a.inspectManaged(excluded, excludedOptions, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
 	for _, id := range result.RuleIDs {
 		if detectionPackBand(id) {
 			t.Fatalf("excluded pack rule still fired: %v", result.RuleIDs)
@@ -399,11 +422,11 @@ func TestDetectionPackScopedExclusions(t *testing.T) {
 		t.Fatalf("attack blocked after excluding the pack rules that fired: %v", result.RuleIDs)
 	}
 	// Without the pack enabled the id is unknown and must be rejected.
-	if _, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600000}}); e == nil {
+	if _, _, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600000}}); e == nil {
 		t.Fatal("pack id accepted as a known exclusion without the pack compiled")
 	}
 	// Inside the pack band but not shipped in this pack.
-	if _, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600999}}, pack); e == nil {
+	if _, _, e := compilePackRuntime(t, set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600999}}, pack); e == nil {
 		t.Fatal("unshipped pack id accepted as a known exclusion")
 	}
 }
@@ -420,11 +443,11 @@ func TestDetectionPackRuntimeKeyAndReportable(t *testing.T) {
 		t.Fatal(e)
 	}
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
-	if key := managedRuntimeKey(options); !strings.Contains(key, "detection_pack") {
+	if key := managedEngineKey(options); !strings.Contains(key, "detection_pack") {
 		t.Fatalf("pack identity missing from runtime key: %q", key)
 	}
 	pack, _ := bundledDetectionPack(t)
-	runtime, e := compileManagedSignaturesWithPack(set, options, pack)
+	runtime, _, e := compilePackRuntime(t, set, options, pack)
 	if e != nil {
 		t.Fatal(e)
 	}

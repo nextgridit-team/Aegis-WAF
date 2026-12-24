@@ -89,15 +89,15 @@ const xmlEntityBody = `<?xml version="1.0"?><!DOCTYPE m [<!ENTITY e SYSTEM "http
 
 func TestXMLInspectionBlocksDeclarations(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
-	off, offRuntime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.XMLInspection = "off" })
-	if result, blocked, _ := off.inspectManaged(offRuntime, decodeRequest("POST", "/api", "application/xml", xmlEntityBody, nil), ip); blocked || result.XML != nil {
+	off, offRuntime, offOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.XMLInspection = "off" })
+	if result, blocked, _ := off.inspectManaged(offRuntime, offOptions, decodeRequest("POST", "/api", "application/xml", xmlEntityBody, nil), ip); blocked || result.XML != nil {
 		t.Fatalf("precondition: CRS alone passes the entity and off skips the layer: %v %+v", blocked, result)
 	}
-	a, runtime := decodeRuntime(t, "block", nil)
-	if runtime.Options.XMLInspection != "on" {
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if options.XMLInspection != "on" {
 		t.Fatal("XML inspection must default to on")
 	}
-	observer, observeRuntime := decodeRuntime(t, "observe", nil)
+	observer, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
 	for _, test := range []struct {
 		name, contentType, body, field, kind string
 	}{
@@ -117,7 +117,7 @@ func TestXMLInspectionBlocksDeclarations(t *testing.T) {
 			// Block: refused, by this layer or by CRS first (CRS's
 			// libinjection XSS check already flags DOCTYPE markup in
 			// fields and raw text bodies; real XML bodies pass it).
-			result, blocked, status := a.inspectManaged(runtime, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
+			result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
 			if !blocked || status != http.StatusForbidden {
 				t.Fatalf("declaration passed: %v %d %+v", blocked, status, result)
 			}
@@ -125,13 +125,13 @@ func TestXMLInspectionBlocksDeclarations(t *testing.T) {
 				t.Fatalf("XML body must be refused by this layer alone: %+v", result)
 			}
 			// Observe runs every layer: the evidence names field and kind.
-			result, _, _ = observer.inspectManaged(observeRuntime, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
+			result, _, _ = observer.inspectManaged(observeRuntime, observeOptions, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
 			if result.XML == nil || result.XML.Field != test.field || result.XML.Kind != test.kind {
 				t.Fatalf("evidence = %+v, want %s %s", result.XML, test.field, test.kind)
 			}
 		})
 	}
-	result, blocked, _ := observer.inspectManaged(observeRuntime, decodeRequest("POST", "/api", "application/xml", xmlEntityBody, nil), ip)
+	result, blocked, _ := observer.inspectManaged(observeRuntime, observeOptions, decodeRequest("POST", "/api", "application/xml", xmlEntityBody, nil), ip)
 	if blocked || result.XML == nil || result.XML.Kind != "entity_declaration" {
 		t.Fatalf("observe must record without blocking: %v %+v", blocked, result)
 	}
@@ -141,7 +141,7 @@ func TestXMLInspectionBlocksDeclarations(t *testing.T) {
 }
 
 func TestXMLInspectionAllowsOrdinaryXML(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
 	for name, test := range map[string]struct{ contentType, body, kind string }{
 		"soap":       {"text/xml", `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><q:find xmlns:q="urn:example:q"><q:id>9</q:id></q:find></s:Body></s:Envelope>`, ""},
@@ -154,7 +154,7 @@ func TestXMLInspectionAllowsOrdinaryXML(t *testing.T) {
 		"json prose":                          {"application/json", `{"note":"the export begins with a DOCTYPE and an ENTITY list"}`, ""},
 		"form markup":                         {"application/x-www-form-urlencoded", "doc=" + url.QueryEscape("<order><id>4</id></order>"), ""},
 	} {
-		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
 		if blocked {
 			t.Errorf("%s: ordinary XML blocked: %+v", name, result)
 		}
@@ -202,27 +202,27 @@ func TestXMLInspectionStrictOption(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	probe := `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN" "file:///etc/passwd"><plist version="1.0"><dict/></plist>`
 	// Default off: the current behavior — recorded, not blocked.
-	a, runtime := decodeRuntime(t, "block", nil)
-	if runtime.Options.XMLInspectionStrict != "off" {
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if options.XMLInspectionStrict != "off" {
 		t.Fatal("xml_inspection_strict must default to off")
 	}
-	if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/api", "application/xml", probe, nil), ip); blocked || result.XML == nil || result.XML.Kind != "public_dtd" {
+	if result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/api", "application/xml", probe, nil), ip); blocked || result.XML == nil || result.XML.Kind != "public_dtd" {
 		t.Fatalf("default must keep the recorded-not-blocked behavior: %v %+v", blocked, result)
 	}
 	// Strict on: refused by this layer alone, evidence preserved.
-	s, sRuntime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.XMLInspectionStrict = "on" })
-	result, blocked, status := s.inspectManaged(sRuntime, decodeRequest("POST", "/api", "application/xml", probe, nil), ip)
+	s, sRuntime, sOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.XMLInspectionStrict = "on" })
+	result, blocked, status := s.inspectManaged(sRuntime, sOptions, decodeRequest("POST", "/api", "application/xml", probe, nil), ip)
 	if !blocked || status != http.StatusForbidden || result.XML == nil || result.XML.Kind != "external_dtd" || len(result.RuleIDs) != 0 {
 		t.Fatalf("strict must refuse the system literal by this layer alone: %v %d %+v", blocked, status, result)
 	}
-	observer, observeRuntime := decodeRuntime(t, "observe", func(o *managedSignatureOptions) { o.XMLInspectionStrict = "on" })
-	if result, blocked, _ := observer.inspectManaged(observeRuntime, decodeRequest("POST", "/api", "application/xml", probe, nil), ip); blocked || result.XML == nil || result.XML.Kind != "external_dtd" {
+	observer, observeRuntime, observeOptions := decodeRuntime(t, "observe", func(o *managedSignatureOptions) { o.XMLInspectionStrict = "on" })
+	if result, blocked, _ := observer.inspectManaged(observeRuntime, observeOptions, decodeRequest("POST", "/api", "application/xml", probe, nil), ip); blocked || result.XML == nil || result.XML.Kind != "external_dtd" {
 		t.Fatalf("observe must record the strict refusal: %v %+v", blocked, result)
 	}
 	// The xml_public_dtd log entry is preserved in strict mode for PUBLIC
 	// DOCTYPEs without a system literal (plist/XHTML compatibility).
 	benign := `<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Example//DTD PLIST 1.0//EN"><plist version="1.0"><dict/></plist>`
-	if result, blocked, _ := s.inspectManaged(sRuntime, decodeRequest("POST", "/api", "application/xml", benign, nil), ip); blocked || result.XML == nil || result.XML.Kind != "public_dtd" {
+	if result, blocked, _ := s.inspectManaged(sRuntime, sOptions, decodeRequest("POST", "/api", "application/xml", benign, nil), ip); blocked || result.XML == nil || result.XML.Kind != "public_dtd" {
 		t.Fatalf("strict must keep PUBLIC DOCTYPEs without a system literal allowed and logged: %v %+v", blocked, result)
 	}
 	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", XMLInspectionStrict: "maybe"}); e == nil {
@@ -231,21 +231,21 @@ func TestXMLInspectionStrictOption(t *testing.T) {
 }
 
 func TestXMLInspectionBoundsFailClosed(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
 	long := `<!DOCTYPE m [` + `<!ATTLIST m a CDATA "` + strings.Repeat("p", xmlMaxDirectiveBytes) + `">` + `]><m/>`
 	many := make([]string, xmlMaxValues+1)
 	for i := range many {
 		many[i] = fmt.Sprintf("f%03d=%s", i, url.QueryEscape("<a><![CDATA[n]]></a>"))
 	}
-	result, blocked, status := a.inspectManaged(runtime, decodeRequest("POST", "/api", "application/xml", long, nil), ip)
+	result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/api", "application/xml", long, nil), ip)
 	if !blocked || status != http.StatusForbidden || result.Inspection != "xml_limit" {
 		t.Errorf("directive bound must fail closed: %v %d %+v", blocked, status, result)
 	}
 	// CRS already refuses CDATA in fields (941180) in Block, so the value
 	// bound is checked where every layer runs: Observe records the limit.
-	observer, observeRuntime := decodeRuntime(t, "observe", nil)
-	result, _, _ = observer.inspectManaged(observeRuntime, decodeRequest("POST", "/api", "application/x-www-form-urlencoded", strings.Join(many, "&"), nil), ip)
+	observer, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
+	result, _, _ = observer.inspectManaged(observeRuntime, observeOptions, decodeRequest("POST", "/api", "application/x-www-form-urlencoded", strings.Join(many, "&"), nil), ip)
 	if result.Inspection != "xml_limit" {
 		t.Errorf("value bound must be recorded: %+v", result)
 	}
@@ -269,13 +269,13 @@ func BenchmarkXMLInspection(b *testing.B) {
 	body := xmlBenchmarkBody + strings.Repeat(`<q:order><q:id>4411</q:id><q:note>leave at the side door</q:note></q:order>`, 50) + `</q:orders></s:Body></s:Envelope>`
 	for _, mode := range []string{"on", "off"} {
 		b.Run("xml="+mode, func(b *testing.B) {
-			a, runtime := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.XMLInspection = mode })
-			if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("POST", "/api", "text/xml", body, nil), netip.MustParseAddr("203.0.113.4")); blocked || result.XML != nil {
+			a, runtime, options := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.XMLInspection = mode })
+			if result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/api", "text/xml", body, nil), netip.MustParseAddr("203.0.113.4")); blocked || result.XML != nil {
 				b.Fatalf("benchmark body must be allowed with no finding: %+v", result)
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				a.inspectManaged(runtime, decodeRequest("POST", "/api", "text/xml", body, nil), netip.MustParseAddr("203.0.113.4"))
+				a.inspectManaged(runtime, options, decodeRequest("POST", "/api", "text/xml", body, nil), netip.MustParseAddr("203.0.113.4"))
 			}
 		})
 	}

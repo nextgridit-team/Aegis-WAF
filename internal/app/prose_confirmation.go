@@ -50,6 +50,11 @@ import (
 // Aegis applies the threshold after removing unconfirmed prose weight.
 const proseBlockingRule = 949110
 
+// outboundBlockingRule is CRS's outbound anomaly evaluation; like the inbound
+// evaluation it cannot disrupt on the shared DetectionOnly engines, and the
+// response paths apply the outbound threshold themselves.
+const outboundBlockingRule = 959100
+
 // proseMaxBytes bounds the values considered prose; longer values always count.
 const proseMaxBytes = 4096
 
@@ -428,3 +433,28 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		documents:      ctx.documents,
 	}
 }
+
+// prose confirmation options: the switch, decoded values and structured text (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeProseOptions(o *managedSignatureOptions) error {
+	if o.ProseConfirmation == "" {
+		o.ProseConfirmation = "on"
+	}
+	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
+		return invalid("prose confirmation must be on or off")
+	}
+	if o.ProseDecoded == "" {
+		o.ProseDecoded = "on"
+	}
+	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
+		return invalid("prose confirmation of decoded values must be on or off")
+	}
+	v, e := normalizeStructuredText(o.ProseStructured)
+	if e != nil {
+		return e
+	}
+	o.ProseStructured = v
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeProseOptions) }

@@ -13,27 +13,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// managedConfigurationLimit is the default compiled-engine budget per replica
-// when MANAGED_ENGINE_LIMIT is unset: every distinct managed-signature
-// configuration (the full serialized options) is keyed by managedRuntimeKey
-// and compiles one Coraza CRS engine per replica at snapshot load. The
-// enforced value comes from Config.ManagedEngineLimit (see managedEngineLimit).
-const managedConfigurationLimit = 8
-
-// managedEngineMaxLimit caps MANAGED_ENGINE_LIMIT: each engine costs roughly
-// 54 MiB resident and ~45 ms compile at config refresh (see docs/benchmarks.md),
-// so the knob is bounded rather than unbounded.
-const managedEngineMaxLimit = 64
-
-// managedEngineLimit resolves the enforced budget: the configured value when
-// it is in range, otherwise the default. Configs built directly (tests, bare
-// App literals) carry the zero value and get the default, keeping unset
-// behavior byte-identical to the previous constant.
-func (a *App) managedEngineLimit() int {
-	if a.cfg.ManagedEngineLimit >= 1 && a.cfg.ManagedEngineLimit <= managedEngineMaxLimit {
-		return a.cfg.ManagedEngineLimit
+// managedEngineMemoryBudget resolves the replica's engine memory budget in
+// bytes: the configured MANAGED_ENGINE_MEMORY when it is in range, otherwise
+// the default. Configs built directly (tests, bare App literals) carry the
+// zero value and get the default. The budget orders LRU eviction and feeds
+// the capacity guidance; it is not a save-time rejection (issue #236).
+func (a *App) managedEngineMemoryBudget() int64 {
+	if a.cfg.ManagedEngineMemory >= minManagedEngineMemory && a.cfg.ManagedEngineMemory <= maxManagedEngineMemory {
+		return a.cfg.ManagedEngineMemory
 	}
-	return managedConfigurationLimit
+	return defaultManagedEngineMemory
 }
 
 type managedConfigurationPolicy struct {
@@ -47,15 +36,22 @@ type managedConfiguration struct {
 	Policies []managedConfigurationPolicy `json:"policies"`
 }
 type managedCapacity struct {
-	Limit          int                    `json:"limit"`
-	Distinct       int                    `json:"distinct"`
-	Remaining      int                    `json:"remaining"`
+	MemoryBudget int64 `json:"memory_budget"`
+	// EstimatedBytes approximates the resident cost of every distinct engine
+	// the current policy set can compile (engineEstimate per key). Guidance,
+	// not a bill: the budget orders eviction.
+	EstimatedBytes int64 `json:"estimated_bytes"`
+	Distinct       int   `json:"distinct"`
+	// Engines, Evictions and Recompiles are the replica's live engine-pool
+	// counters: resident engines now, cumulative LRU evictions and evicted
+	// keys that had to compile again.
+	Engines    int64 `json:"engines"`
+	Evictions  int64 `json:"evictions"`
+	Recompiles int64 `json:"recompiles"`
+	// Configurations enumerates the distinct engine keys, Sites the
+	// per-application stacking that produces them.
 	Configurations []managedConfiguration `json:"configurations"`
-	// Sites reports per-application stacking: each scope's contributing
-	// policies and the configuration the scope compiles (empty when its
-	// signatures are off), so operators see what is stacked and how many
-	// engines each application's scopes compile to.
-	Sites []siteComposition `json:"sites"`
+	Sites          []siteComposition      `json:"sites"`
 	// CommunityRules reports the stored-catalogue growth budget alongside the
 	// engine budget so operators see both capacity surfaces in one place.
 	CommunityRules communityRuleCapacity `json:"community_rules"`
@@ -82,7 +78,9 @@ type policyCapacityCheckInput struct {
 	Options  managedSignatureOptions `json:"options"`
 }
 type policyCapacityCheckOutput struct {
-	Limit           int      `json:"limit"`
+	MemoryBudget    int64    `json:"memory_budget"`
+	EstimatedBytes  int64    `json:"estimated_bytes"`
+	CandidateBytes  int64    `json:"candidate_bytes"`
 	Distinct        int      `json:"distinct"`
 	DistinctAfter   int      `json:"distinct_after"`
 	WouldCreateNew  bool     `json:"would_create_new"`
@@ -132,7 +130,16 @@ func managedScopeConfigurations(scopes map[int64][]policyScope) (map[string]*man
 				entry.Policies = append(entry.Policies, managedConfigurationPolicy{ID: member.ID, Name: member.Name, Mode: member.Spec.Mode})
 			}
 			if options.Mode != "off" {
-				key := managedRuntimeKey(options)
+				// Normalize before keying so the engine set counted here is
+				// the one the snapshot would resolve: defaults filled,
+				// composition applied. The runtime struct does this at
+				// load; the estimate only needs the same key discipline.
+				normalized, e := normalizeManagedSignatures(options)
+				if e != nil {
+					return nil, nil, e
+				}
+				normalized = effectiveManagedOptions(normalized, normalized.Mode)
+				key := managedEngineKey(normalized)
 				existing := configurations[key]
 				if existing == nil {
 					digest := sha256.Sum256([]byte(key))
@@ -186,8 +193,8 @@ func (a *App) policyCapacityReport(w http.ResponseWriter, r *http.Request, _ ide
 	if e != nil {
 		return e
 	}
-	report := managedCapacity{Limit: a.managedEngineLimit(), Distinct: len(configurations), Configurations: []managedConfiguration{}, Sites: sites}
-	report.Remaining = max(0, report.Limit-report.Distinct)
+	stats := a.engines.stats()
+	report := managedCapacity{MemoryBudget: a.managedEngineMemoryBudget(), EstimatedBytes: a.estimatedEngineBytes(r.Context(), configurations), Distinct: len(configurations), Engines: int64(stats.Engines), Evictions: stats.Evictions, Recompiles: stats.Recompiles, Configurations: []managedConfiguration{}, Sites: sites}
 	for _, entry := range configurations {
 		report.Configurations = append(report.Configurations, *entry)
 	}
@@ -199,6 +206,33 @@ func (a *App) policyCapacityReport(w http.ResponseWriter, r *http.Request, _ ide
 	report.CommunityRules.Remaining = max(0, report.CommunityRules.Limit-report.CommunityRules.Stored)
 	respond(w, 200, report)
 	return nil
+}
+
+// estimatedEngineBytes sums the per-key engine estimates for a configuration
+// set. Rule counts come from the stored signature sets; an unknown set (a
+// policy mid-curation, a fresh replica before load) counts only the base
+// cost so guidance never overstates a set it cannot see.
+func (a *App) estimatedEngineBytes(ctx context.Context, configurations map[string]*managedConfiguration) int64 {
+	if len(configurations) == 0 {
+		return 0
+	}
+	ruleCounts := map[string]int{}
+	rows, e := a.db.Query(ctx, "SELECT id,rule_count FROM signature_sets")
+	if e == nil {
+		for rows.Next() {
+			var id string
+			var count int
+			if rows.Scan(&id, &count) == nil {
+				ruleCounts[id] = count
+			}
+		}
+		rows.Close()
+	}
+	var total int64
+	for _, entry := range configurations {
+		total += engineBaseBytes + int64(ruleCounts[entry.Options.SetID])*engineBytesPerRule
+	}
+	return total
 }
 
 func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -228,7 +262,7 @@ func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ iden
 		if e != nil {
 			return e
 		}
-		runtime, e := compileManagedSignatures(set, options)
+		runtime, _, e := compileManagedSignatures(set, options)
 		if e != nil {
 			return e
 		}
@@ -238,11 +272,14 @@ func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ iden
 	if e != nil {
 		return e
 	}
-	result := policyCapacityCheckOutput{Limit: a.managedEngineLimit(), Distinct: len(before), DifferingFields: []string{}}
+	result := policyCapacityCheckOutput{MemoryBudget: a.managedEngineMemoryBudget(), EstimatedBytes: a.estimatedEngineBytes(r.Context(), before), CandidateBytes: engineBaseBytes, Distinct: len(before), DifferingFields: []string{}}
 	if options.Mode == "off" {
 		result.DistinctAfter = result.Distinct
 		respond(w, 200, result)
 		return nil
+	}
+	if set, e := a.signatureRuleCount(r.Context(), options.SetID); e == nil {
+		result.CandidateBytes += int64(set) * engineBytesPerRule
 	}
 	// Model the policy's actual assignments: an existing policy only mints an
 	// engine when it is bound to at least one enabled site, so an unassigned
@@ -282,12 +319,15 @@ func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ iden
 	if e != nil {
 		return e
 	}
-	if !stacked && occupiesEngine && after[managedRuntimeKey(options)] == nil {
-		after[managedRuntimeKey(options)] = &managedConfiguration{}
+	if !stacked && occupiesEngine && after[managedEngineKey(options)] == nil {
+		after[managedEngineKey(options)] = &managedConfiguration{}
 	}
 	result.DistinctAfter = len(after)
-	result.Blocked = result.DistinctAfter > a.managedEngineLimit()
-	result.WouldCreateNew = occupiesEngine && !stacked && before[managedRuntimeKey(options)] == nil
+	// Blocked is guidance now, not a save gate: the memory budget orders LRU
+	// eviction at runtime, so an over-budget policy set still saves and still
+	// inspects — under-provisioned replicas evict and recompile under load.
+	result.Blocked = a.estimatedEngineBytes(r.Context(), after) > result.MemoryBudget
+	result.WouldCreateNew = occupiesEngine && !stacked && before[managedEngineKey(options)] == nil
 	if stacked {
 		for key := range after {
 			if before[key] == nil {
@@ -305,6 +345,16 @@ func (a *App) policyCapacityCheck(w http.ResponseWriter, r *http.Request, _ iden
 	}
 	respond(w, 200, result)
 	return nil
+}
+
+// signatureRuleCount returns one signature set's stored rule count for the
+// capacity estimate; an unreadable set leaves the base estimate.
+func (a *App) signatureRuleCount(ctx context.Context, setID string) (int, error) {
+	var count int
+	if e := a.db.QueryRow(ctx, "SELECT rule_count FROM signature_sets WHERE id=$1", setID).Scan(&count); e != nil {
+		return 0, e
+	}
+	return count, nil
 }
 
 // The closest reusable posture by number of differing option fields.
