@@ -666,9 +666,12 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             "attack": {
                 "tool": {"name": "GoTestWAF", "version": GOTESTWAF_IMAGE.split(":")[-1],
                          "image": GOTESTWAF_IMAGE, "image_id": gtw_image_info["Id"],
-                         # GoTestWAF's fp is a per-run value (it changes with the
-                         # run date), not a hash of the test-case set: recorded
-                         # for correlation with the raw gotestwaf.json only.
+                         # GoTestWAF's fp is a per-run draw, not a stable hash
+                         # of the test-case set: 0.5.8 hashes the RawRequest
+                         # headers map in Go's randomized map-iteration order,
+                         # so it takes a few values across runs and repeats
+                         # often. Recorded for correlation with the raw
+                         # gotestwaf.json only.
                          "args": gtw.get("args"), "run_fingerprint": gtw.get("fp"),
                          "block_status_codes": BLOCK_STATUS_CODES},
                 "test_cases": {"total_sent": total, "blocked": blocked, "bypassed": bypassed,
