@@ -73,7 +73,7 @@ type canaryRef struct {
 	expires   time.Time
 }
 
-// loadCanaries reads the unexpired, unrevoked minted credentials into the
+// loadCanaryCredentials reads the unexpired, unrevoked minted credentials into the
 // snapshot, keyed by the owning policy. Expired and revoked rows stay in the
 // table (rotation history the alert join still names) but never match.
 func loadCanaryCredentials(ctx context.Context, tx pgx.Tx, next *snapshot) error {
