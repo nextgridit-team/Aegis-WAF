@@ -119,6 +119,7 @@ var nonPackClasses = map[string]bool{
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
 	"function-words":   true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
+	"percentages":      true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
 	"graphql-vars":     true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
 	"odata-options":    true, // #297 OData confirmation: query options beside operators, not pack rules
 	"json-lines":       true, // #304 JSON lines as text/plain: body format handling, not pack rules

@@ -44,7 +44,8 @@ import (
 // not count on text that mentions a file (issue #371, file_mentions.go), and
 // 932280 not on the counts of regular expressions (issue #397, regex_counts.go).
 // 942100, 942151 and 933160 do not count on calculations (issue #432,
-// calculation_confirmation.go).
+// calculation_confirmation.go), and 942100 not on a percentage in front of a
+// bracket (issue #483, percentage_confirmation.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -244,11 +245,13 @@ type waiverContext struct {
 	search    waiverFamily
 	// structured is the per-argument memo of structured_text.go.
 	structured structuredArguments
-	markup     waiverFamily
-	arguments  markupArguments
-	operators  operatorVariables
-	uploads    uploadNames
-	quoted     waiverFamily
+	// percentages is the per-argument memo of percentage_confirmation.go.
+	percentages percentageArguments
+	markup      waiverFamily
+	arguments   markupArguments
+	operators   operatorVariables
+	uploads     uploadNames
+	quoted      waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
 	sentences  sentenceArguments
@@ -269,6 +272,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
 	case w.calculationArgument(state, id, data):
+		return true
+	case id == sqlDetectorRule && w.percentages.confirmed(state, data):
 		return true
 	case id == shellExpressionRule && w.modes.unixCommands != nil:
 		check = func() bool {
@@ -386,24 +391,25 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	ctx := waiverContext{
 		proseVerdicts: map[proseVerdict]bool{},
 
-		modes:      modes,
-		prose:      waiverFamily{seen: map[int]bool{}},
-		graphql:    waiverFamily{seen: map[int]bool{}},
-		richText:   waiverFamily{seen: map[int]bool{}},
-		search:     waiverFamily{seen: map[int]bool{}},
-		structured: structuredArguments{},
-		quoted:     waiverFamily{seen: map[int]bool{}},
-		quotedArgs: placeholderArguments{},
-		sentences:  sentenceArguments{},
-		arguments:  markupArguments{},
-		markup:     waiverFamily{seen: map[int]bool{}},
-		image:      waiverFamily{seen: map[int]bool{}},
-		images:     imageArguments{},
-		odata:      odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
-		odataRules: waiverFamily{seen: map[int]bool{}},
-		domain:     waiverFamily{seen: map[int]bool{}},
-		template:   waiverFamily{seen: map[int]bool{}},
-		templates:  templateArguments{},
+		modes:       modes,
+		prose:       waiverFamily{seen: map[int]bool{}},
+		graphql:     waiverFamily{seen: map[int]bool{}},
+		richText:    waiverFamily{seen: map[int]bool{}},
+		search:      waiverFamily{seen: map[int]bool{}},
+		structured:  structuredArguments{},
+		percentages: percentageArguments{},
+		quoted:      waiverFamily{seen: map[int]bool{}},
+		quotedArgs:  placeholderArguments{},
+		sentences:   sentenceArguments{},
+		arguments:   markupArguments{},
+		markup:      waiverFamily{seen: map[int]bool{}},
+		image:       waiverFamily{seen: map[int]bool{}},
+		images:      imageArguments{},
+		odata:       odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
+		odataRules:  waiverFamily{seen: map[int]bool{}},
+		domain:      waiverFamily{seen: map[int]bool{}},
+		template:    waiverFamily{seen: map[int]bool{}},
+		templates:   templateArguments{},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
