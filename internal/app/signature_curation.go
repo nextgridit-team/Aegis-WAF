@@ -94,7 +94,7 @@ func curateSignatures(source signatureSet, name string, selected []int) (signatu
 	result.ID = "curated-" + hex.EncodeToString(sum[:16])
 	// Compile both directions before storing. This validates overlays and mandatory
 	// helpers without modifying a live policy or introducing another engine path.
-	compiled, e := compileManagedSignatures(result, managedSignatureOptions{SetID: result.ID, Mode: "observe", ResponseMode: "observe"})
+	compiled, _, e := compileManagedSignatures(result, managedSignatureOptions{SetID: result.ID, Mode: "observe", ResponseMode: "observe"})
 	if e != nil {
 		return signatureSet{}, invalid("curated signature set could not compile")
 	}

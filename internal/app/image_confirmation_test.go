@@ -27,34 +27,34 @@ func imageURL(kind, start string, size int) string {
 	return "data:image/" + kind + ";base64," + base64.StdEncoding.EncodeToString(append([]byte(start), content...))
 }
 
-func inspectForm(a *App, runtime *managedSignatureRuntime, body string) (managedSignatureResult, bool) {
+func inspectForm(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, body string) (managedSignatureResult, bool) {
 	r := proseRequest("POST", "/profile", body)
 	defer func() { _ = r.Body.Close() }()
 	if strings.HasPrefix(body, "{") {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
 func TestImagesPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for kind, start := range map[string]string{"png": pngStart, "jpeg": jpegStart, "jpg": jpegStart, "gif": gifStart, "webp": webpStart} {
 		image := imageURL(kind, start, 300)
 		for label, body := range map[string]string{
 			"form": "name=Dana&image=" + url.QueryEscape(image), "json": `{"images":["` + image + `"]}`,
 			"repeated": "image=" + url.QueryEscape(image) + "&image=" + url.QueryEscape(image),
 		} {
-			result, blocked := inspectForm(a, runtime, body)
+			result, blocked := inspectForm(a, runtime, options, body)
 			if blocked || len(result.ImageWaived) == 0 || !slices.Contains(result.RuleIDs, 932235) {
 				t.Errorf("%s %s: blocked=%v waived=%v ids=%v", kind, label, blocked, result.ImageWaived, result.RuleIDs)
 			}
 		}
 	}
 	body := "image=" + url.QueryEscape(imageURL("png", pngStart, 300))
-	a, runtime = proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ImageConfirmation = "off" })
-	if result, blocked := inspectForm(a, runtime, body); !blocked || len(result.ImageWaived) != 0 {
+	a, runtime, options = proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ImageConfirmation = "off" })
+	if result, blocked := inspectForm(a, runtime, options, body); !blocked || len(result.ImageWaived) != 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ImageWaived)
 	}
 }
@@ -63,7 +63,7 @@ func TestImagesPassWithEvidence(t *testing.T) {
 // outside the image.
 func TestLookAlikesStayBlocked(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	image := imageURL("png", pngStart, 300)
 	encode := func(kind, content string) string {
 		return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString([]byte(content))
@@ -81,7 +81,7 @@ func TestLookAlikesStayBlocked(t *testing.T) {
 		"another field":   "image=" + url.QueryEscape(image) + "&note=" + url.QueryEscape("x; cat /etc/passwd"),
 		"as a field name": url.QueryEscape(image) + "=1",
 	} {
-		if result, blocked := inspectForm(a, runtime, body); !blocked {
+		if result, blocked := inspectForm(a, runtime, options, body); !blocked {
 			t.Errorf("%s: passed, ids=%v waived=%v", name, result.RuleIDs, result.ImageWaived)
 		}
 	}
@@ -91,11 +91,11 @@ func TestLookAlikesStayBlocked(t *testing.T) {
 // argument as well, but never confirmed.
 func TestImagesOnlyInArguments(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	r := proseRequest("POST", "/profile", "a=b")
 	defer func() { _ = r.Body.Close() }()
 	r.Header.Set("X-Image", imageURL("png", pngStart, 300))
-	if result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); !blocked || len(result.ImageWaived) != 0 {
+	if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); !blocked || len(result.ImageWaived) != 0 {
 		t.Errorf("header: blocked=%v waived=%v ids=%v", blocked, result.ImageWaived, result.RuleIDs)
 	}
 }
@@ -153,11 +153,11 @@ func BenchmarkImageConfirmation(b *testing.B) {
 	for name, size := range map[string]int{"signature 6 KB": 6 << 10, "avatar 40 KB": 40 << 10} {
 		body := "image=" + url.QueryEscape(imageURL("jpeg", jpegStart, size))
 		for _, mode := range []string{"on", "off"} {
-			a, runtime := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.ImageConfirmation, o.BodyLimit = mode, 1<<20 })
+			a, runtime, options := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.ImageConfirmation, o.BodyLimit = mode, 1<<20 })
 			b.Run(name+" "+mode, func(b *testing.B) {
 				for range b.N {
 					r := proseRequest("POST", "/profile", body)
-					a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+					a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 					_ = r.Body.Close()
 				}
 			})

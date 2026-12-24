@@ -74,6 +74,10 @@ func (c *testAPI) call(method, path string, body any, want int) []byte {
 }
 
 // dbTestSlots bounds how many database-backed tests run concurrently: the
+// testSchemaSequence makes every test schema name unique even when two
+// parallel tests read the same wall-clock nanosecond under load.
+var testSchemaSequence atomic.Uint64
+
 // suite parallelizes across the host's cores, but every replica keeps its
 // own connection pool and the postgres behind TEST_DATABASE_URL caps
 // concurrent connections. Serial tests acquire and release immediately.
@@ -92,7 +96,8 @@ func testDB(t *testing.T) Config {
 	if e != nil {
 		t.Fatal(e)
 	}
-	schemaName := fmt.Sprintf("test_%d", time.Now().UnixNano())
+	schemaSeq := testSchemaSequence.Add(1)
+	schemaName := fmt.Sprintf("test_%d_%d", time.Now().UnixNano(), schemaSeq)
 	if _, e = admin.Exec(ctx, "CREATE SCHEMA "+schemaName); e != nil {
 		t.Fatal(e)
 	}
