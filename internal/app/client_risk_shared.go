@@ -59,7 +59,7 @@ for i=0,1 do
      fields[#fields+1]='c'..j
      fields[#fields+1]=tostring((tonumber(prev[3+j]) or 0)+c)
      fields[#fields+1]='p'..j
-     fields[#fields+1]=tostring((tonumber(prev[9+j]) or 0)+c*w[j])
+     fields[#fields+1]=tostring((tonumber(prev[10+j]) or 0)+c*w[j])
     end
    end
    if not existed then fields[#fields+1]='first' fields[#fields+1]=now end
