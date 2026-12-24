@@ -56,9 +56,9 @@ const (
 // canaryTripPrefix marks an access row's signals with the tripped canary.
 const canaryTripPrefix = "canary_trip:"
 
-// canaryRecord is one minted credential as the snapshot holds it, keyed by
+// canaryCredentialRecord is one minted credential as the snapshot holds it, keyed by
 // the owning policy's id.
-type canaryRecord struct {
+type canaryCredentialRecord struct {
 	id        int64
 	placement string
 	hash      [32]byte
@@ -76,15 +76,15 @@ type canaryRef struct {
 // loadCanaries reads the unexpired, unrevoked minted credentials into the
 // snapshot, keyed by the owning policy. Expired and revoked rows stay in the
 // table (rotation history the alert join still names) but never match.
-func loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error {
+func loadCanaryCredentials(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	rows, e := tx.Query(ctx, "SELECT id,policy_id,placement,value_hash,expires_at FROM canary_credentials WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())")
 	if e != nil {
 		return e
 	}
 	defer rows.Close()
-	next.canaries = map[int64][]canaryRecord{}
+	next.canaryCredentials = map[int64][]canaryCredentialRecord{}
 	for rows.Next() {
-		var record canaryRecord
+		var record canaryCredentialRecord
 		var policy int64
 		var hash []byte
 		// A NULL expires_at scans to nil and stays the zero time: the
@@ -99,7 +99,7 @@ func loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 			record.expires = *expires
 		}
 		copy(record.hash[:], hash)
-		next.canaries[policy] = append(next.canaries[policy], record)
+		next.canaryCredentials[policy] = append(next.canaryCredentials[policy], record)
 	}
 	return rows.Err()
 }
@@ -108,7 +108,7 @@ func loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 // compiled binding's hash set, so a canary minted for one policy matches
 // exactly the clients that policy's scope selects — internal and external
 // placements differ by construction.
-func attachScopeCanaries(binding *compiledPolicyBinding, scope *policyScope, canaries map[int64][]canaryRecord) {
+func attachScopeCanaries(binding *compiledPolicyBinding, scope *policyScope, canaries map[int64][]canaryCredentialRecord) {
 	for _, member := range scope.Members {
 		for _, record := range canaries[member.ID] {
 			if binding.canaries == nil {
