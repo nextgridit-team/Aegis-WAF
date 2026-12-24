@@ -287,6 +287,7 @@ func composeClientRisk(members []scopeMember) *clientRiskSettings {
 		ChallengeFailure: maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ChallengeFailure })),
 		RateDenial:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.RateDenial })),
 		TrapPath:         maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.TrapPath })),
+		CanaryTrip:       maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.CanaryTrip })),
 	}
 	out.HalfLifeS = maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.HalfLifeS }))
 	out.Thresholds = &clientRiskThresholds{

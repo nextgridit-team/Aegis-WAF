@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -36,9 +37,13 @@ const snapshotCacheLimit = 64 << 20
 // because the deception work already claimed 6 on main.
 // Format 8 added policy canaries (#225): an older cache would silently drop
 // every open canary's shadow evaluation, so it is rejected and rebuilt.
-// Format 9 added per-application API contract validators (#237 stage 2):
+// Format 9 added per-binding canary credentials (#245): an older cache cannot
+// carry a policy's minted credentials, so it is rejected and rebuilt from the
+// database.
+// Format 10 added per-application API contract validators (#237 stage 2):
 // older caches carry no compiled contract, so they are rejected and rebuilt.
-const snapshotCacheFormat = 9
+// Numbered 10 because the canary credential work already claimed 9 on main.
+const snapshotCacheFormat = 10
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -67,13 +72,28 @@ type cachedBinding struct {
 	// Contributors carries the stacked-scope composition (one entry per
 	// contributing policy, composition order); single-policy scopes hold one.
 	Contributors []composedPolicyRef
-	ID, Revision int64
-	Name         string
-	Priority     int
-	CIDRs        []string
-	Protection   ProtectionSettings
-	Rules        []cachedRule
+	// CanaryCredentials carries the binding's minted canary credentials so
+	// the boot-fast-path snapshot matches trips exactly as a freshly loaded
+	// one does. Absent on caches written before canaries existed.
+	CanaryCredentials []cachedCanaryCredential
+	ID, Revision      int64
+	Name              string
+	Priority          int
+	CIDRs             []string
+	Protection        ProtectionSettings
+	Rules             []cachedRule
 }
+
+// cachedCanaryCredential is one minted canary credential in the sealed
+// snapshot cache: the hash of the canonical value plus what a trip names.
+type cachedCanaryCredential struct {
+	ID        int64      `json:"id"`
+	Placement string     `json:"placement"`
+	Hash      []byte     `json:"hash"`
+	Expires   *time.Time `json:"expires,omitempty"`
+}
+
+// cachedCanary is one open policy canary shadow in the sealed snapshot cache.
 type cachedCanary struct {
 	PriorRevision   int64
 	PendingRevision int64
@@ -185,6 +205,15 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 	for site, bindings := range s.policyBindings {
 		for _, b := range bindings {
 			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			for hash, ref := range b.canaries {
+				cached := cachedCanaryCredential{ID: ref.id, Placement: ref.placement, Hash: hash[:]}
+				if !ref.expires.IsZero() {
+					expires := ref.expires
+					cached.Expires = &expires
+				}
+				binding.CanaryCredentials = append(binding.CanaryCredentials, cached)
+			}
+			sort.Slice(binding.CanaryCredentials, func(i, j int) bool { return binding.CanaryCredentials[i].ID < binding.CanaryCredentials[j].ID })
 			if b.Protection.network != nil {
 				binding.NetworkAccess = b.Protection.network.Settings
 				binding.NetworkMode = b.Protection.network.Mode
@@ -377,6 +406,21 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				return nil, errors.New("invalid cached policy composition order")
 			}
 			binding := compiledPolicyBinding{ManagedOptions: options, Contributors: contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: p}
+			for _, cached := range b.CanaryCredentials {
+				if len(cached.Hash) != 32 {
+					return nil, errors.New("invalid cached canary credential hash")
+				}
+				var hash [32]byte
+				copy(hash[:], cached.Hash)
+				ref := canaryRef{id: cached.ID, placement: cached.Placement}
+				if cached.Expires != nil {
+					ref.expires = *cached.Expires
+				}
+				if binding.canaries == nil {
+					binding.canaries = map[[32]byte]canaryRef{}
+				}
+				binding.canaries[hash] = ref
+			}
 			// Stacked scopes may share a priority (ties break by policy id at
 			// compile), so ordering is non-decreasing rather than strict.
 			if b.Priority < previous {
