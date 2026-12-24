@@ -156,6 +156,18 @@ jobs:
         run: python3 scripts/release-notes.py --tag "$TAG" > release-notes.md
       - name: Assemble the changelog for this release
         run: python3 scripts/changelog.py assemble "$TAG"
+      - name: Re-verify the remote tag still names the release commit
+        run: |
+          # --verify-tag only proves the tag exists. Re-read it from the remote
+          # right before publishing: a tag moved after resolve would attach the
+          # release page to a commit other than the one the assets were built
+          # from, so a moved tag refuses the publication.
+          git fetch --no-tags --depth=1 origin "+refs/tags/$TAG:refs/verified-tags/$TAG"
+          verified="$(git rev-parse --verify "refs/verified-tags/$TAG^{commit}")"
+          if [ "$verified" != "$SOURCE_SHA" ]; then
+            echo "::error::the remote tag $TAG now names $verified, not $SOURCE_SHA; refusing to publish against a moved tag"
+            exit 1
+          fi
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

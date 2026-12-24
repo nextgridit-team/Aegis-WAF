@@ -160,6 +160,85 @@ class TagResolverTests(unittest.TestCase):
                 result = self.resolve("--tag", tag)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_trailing_newline_is_refused(self):
+        """A trailing newline must not slip past the tag pattern."""
+        self.git("tag", "v1.2.3")
+        result = self.resolve("--tag", "v1.2.3\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a supported release tag", result.stderr)
+
+
+class RemoteTagFetchTests(unittest.TestCase):
+    """Fetching the tag from a remote, the way the release jobs do."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="aegis-release-remote-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.origin = self.root / "origin.git"
+        self.work = self.root / "work"
+        self.git("init", "-q", "--bare", str(self.origin))
+        self.git("init", "-q", "-b", "main", str(self.work))
+        self.commit(self.work, "Base commit")
+        self.base = self.rev(self.work, "HEAD")
+        self.git("-C", str(self.work), "remote", "add", "origin", str(self.origin))
+        self.git("-C", str(self.work), "push", "-q", "origin", "main")
+        self.tag = "v1.2.3"
+        self.git("-C", str(self.origin), "tag", self.tag, self.base)
+        self.runner = self.root / "runner"
+        self.git("clone", "-q", "--no-tags", "--depth=1", "--branch", "main", self.origin.as_uri(), str(self.runner))
+
+    def git(self, *args):
+        return subprocess.run(
+            [
+                "git",
+                "-c", "user.name=Release test",
+                "-c", "user.email=release-test@example.invalid",
+                *args,
+            ],
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+    def commit(self, repo, message):
+        self.git("-C", str(repo), "commit", "-q", "--allow-empty", "-m", message)
+
+    def rev(self, repo, ref):
+        return self.git("-C", str(repo), "rev-parse", ref).stdout.strip()
+
+    def resolve(self):
+        return subprocess.run(
+            [
+                "python3",
+                str(RESOLVER),
+                "resolve",
+                "--repo", str(self.runner),
+                "--tag", self.tag,
+                "--fetch-remote", "origin",
+                "--expect-head",
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_shallow_runner_fetches_the_tag_and_resolves_it(self):
+        result = self.resolve()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"sha={self.base}", result.stdout)
+
+    def test_tag_moved_on_the_remote_is_refused(self):
+        """The fetch must not silently overwrite a tag that moved after checkout."""
+        self.assertEqual(self.resolve().returncode, 0)
+        self.commit(self.work, "Moved on")
+        self.git("-C", str(self.work), "push", "-q", "origin", "main")
+        moved = self.rev(self.work, "HEAD")
+        self.git("-C", str(self.origin), "update-ref", f"refs/tags/{self.tag}", moved)
+        result = self.resolve()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not fetch tag", result.stderr)
+
 
 class EvidenceTests(unittest.TestCase):
     """The candidate record must name the source SHA, digest and artifacts."""
@@ -204,6 +283,23 @@ class EvidenceTests(unittest.TestCase):
             ("--tag", "v1.2.3-rc1", "--source-sha", self.sha, "--digest", self.digest),
             ("--tag", "v1.2.3", "--source-sha", self.sha, "--digest", "sha256:xyz"),
             ("--tag", "v1.2.3", "--source-sha", self.sha, "--digest", "latest"),
+        ):
+            with self.subTest(args=args):
+                result = self.evidence(*args, *self.artifacts())
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_trailing_newlines_are_refused(self):
+        """A trailing newline must not slip past the tag, SHA or digest pattern."""
+        for args in (
+            ("--tag", "v1.2.3\n", "--source-sha", self.sha, "--digest", self.digest),
+            ("--tag", "v1.2.3", "--source-sha", self.sha + "\n", "--digest", self.digest),
+            ("--tag", "v1.2.3", "--source-sha", self.sha, "--digest", self.digest + "\n"),
+            (
+                "--tag", "v1.2.3",
+                "--source-sha", self.sha,
+                "--digest", self.digest,
+                "--image", "ghcr.io/nextgridit-team/aegis-waf\n",
+            ),
         ):
             with self.subTest(args=args):
                 result = self.evidence(*args, *self.artifacts())
@@ -270,6 +366,13 @@ class WorkflowBindingTests(unittest.TestCase):
         self.assertContains(self.release, "--source-sha \"$SOURCE_SHA\"", "the evidence source SHA")
         self.assertContains(self.release, "--digest \"$DIGEST\"", "the evidence digest")
         self.assertContains(self.release, "release-assets/release-evidence.json", "the evidence asset")
+
+    def test_remote_tag_is_re_verified_before_the_release_is_created(self):
+        step = "Re-verify the remote tag still names the release commit"
+        self.assertContains(self.release, step, "the remote tag re-verification step")
+        self.assertLess(self.release.index(step), self.release.index("gh release create"),
+                        "the remote tag must be re-verified before the release is created")
+        self.assertContains(self.release, 'if [ "$verified" != "$SOURCE_SHA" ]; then', "the moved-tag refusal")
 
 
 if __name__ == "__main__":

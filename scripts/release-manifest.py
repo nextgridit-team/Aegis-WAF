@@ -26,9 +26,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-TAG_PATTERN = re.compile(r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$")
-SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+# \Z, not $: $ also matches before a trailing newline, and no input here may
+# carry one.
+TAG_PATTERN = re.compile(r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
+SHA_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
+DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}\Z")
+IMAGE_PATTERN = re.compile(r"^[a-z0-9.\-]+(/[a-z0-9.\-_]+)*\Z")
 
 
 def git(repo, *args):
@@ -112,7 +115,7 @@ def evidence(args):
     ):
         if not value or not pattern.match(value):
             return fail(f"{label} is missing or malformed: '{value}'")
-    if not re.match(r"^[a-z0-9.\-]+(/[a-z0-9.\-_]+)*$", args.image):
+    if not IMAGE_PATTERN.match(args.image):
         return fail(f"--image is not a registry repository name: '{args.image}'")
     artifacts = {}
     for item in args.artifact:

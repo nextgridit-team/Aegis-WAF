@@ -33,6 +33,11 @@ that arrives without its commit, and a release run publishes with the
 tag-bound cosign identity only. Re-running a release means re-running its tag;
 there is no manual-dispatch release path, because a dispatch identity names a
 branch rather than the tag. Pre-release and build suffixes are not release tags.
+The release job re-reads the tag from the remote right before it creates the
+GitHub release and refuses to publish if the tag no longer names the resolved
+commit. GitHub Actions runs the workflow file from the tagged commit itself, so
+push the tag on a commit that already contains the current release workflow; a
+tag on an older commit publishes through the release workflow as it stood then.
 
 Each release publishes `release-evidence.json` alongside the other assets. It
 records the tag, the expected source commit, the signed image digest and the
