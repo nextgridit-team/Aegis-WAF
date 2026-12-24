@@ -122,6 +122,37 @@ func TestMarkupPictureConfirmationPipeline(t *testing.T) {
 	}
 }
 
+// TestMarkupPictureProseWaiver pins the waiver's real breadth: a prose caption
+// that 932235 reads as a command word ("watch") is waived with the picture,
+// and a javascript-shaped caption still blocks through the rules that count.
+func TestMarkupPictureProseWaiver(t *testing.T) {
+	t.Parallel()
+	a, runtime := proseRuntime(t, "block", nil)
+	picture := func(caption string) string {
+		return "<p>" + caption + "</p><p><img src=\"" + markupDataURL("png") + "\" alt=\"picture\"></p>"
+	}
+	// CRS 932235 alone blocks the sentence on main; beside a confirmed
+	// picture the hit is the word-in-text false-positive class and is waived.
+	save := picture("Please watch them find the document")
+	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(save)))
+	if blocked {
+		t.Fatalf("prose caption beside a picture blocked; ids=%v waived=%v", result.RuleIDs, result.MarkupWaived)
+	}
+	if !containsInt(result.RuleIDs, 932235) || !containsInt(result.MarkupWaived, 932235) {
+		t.Errorf("932235 not hit and waived as expected; ids=%v waived=%v", result.RuleIDs, result.MarkupWaived)
+	}
+	// A javascript-shaped caption is not saved by the picture: the rules that
+	// still count keep the request blocked.
+	script := picture("javascript: name of the file")
+	result, blocked = markupInspect(a, runtime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(script)))
+	if !blocked {
+		t.Errorf("javascript-shaped caption beside a picture passed; ids=%v waived=%v", result.RuleIDs, result.MarkupWaived)
+	}
+	if containsInt(result.MarkupWaived, 941210) || containsInt(result.MarkupWaived, 949110) {
+		t.Errorf("a rule that must count was waived: %v", result.MarkupWaived)
+	}
+}
+
 // BenchmarkMarkupImageData measures the strict check on a picture the size of
 // a real pasted icon, and the full picture proof around it.
 func BenchmarkMarkupImageData(b *testing.B) {
