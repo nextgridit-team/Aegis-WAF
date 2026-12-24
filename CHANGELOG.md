@@ -1,5 +1,10 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — The detection pack catches download commands and tag-split event handlers in values no parser decodes (#440)
+
+- **New pack rules 600110 (class `shell-commands`) and 600120 (class `modern-xss`), each in its own file.** 600110 scores a download tool (`wget`, `curl`, `fetch`, `aria2c`, `lwp-download`, `tftp`) right after a shell separator or substitution, fetching a URL. 600120 scores an `on…` event-handler attribute whose name is split by an inserted tag, followed by a call. CRS already scores the plain forms in query and form values; the pack rules also see them when the value reaches the engine percent-encoded in a placement no parser decodes, such as a multipart form part. Prose naming the tools, documentation with a separator after the command, and markup with a closing tag after "on" do not match.
+- **Upgrade note.** Policies with `managed_signatures.detection_pack` on, the baseline default, get these rules with the next community feed release. A multipart field that carries shell sessions or raw HTML snippets of this kind can now score. Exclude rule 600110 or 600120, scoped to that field, or turn `detection_pack` off to restore the previous behaviour.
+
 ## Unreleased — event handlers with entity-encoded call parentheses (#421)
 
 - **A pack rule scores event handlers calling script sinks through entity-encoded parentheses.** A payload such as `&gt; src onerror=confirm&amp;lpar;1&amp;rpar;&lt;` carries no literal tag and no literal parenthesis — the angle brackets and the call are HTML character references, encoded once or more — so the tag-matching XSS filters and the paren-matching sinks do not see it; in a URL query the raw ampersands shred the payload across parameters, which is how both remaining GoTestWAF community-xss bypasses passed. Rule 600043 (class modern-xss, paranoia level 1, scoring only) matches an `on<name>=` handler followed by one of the known script sinks and the encoded opening parenthesis — named (`&lpar;`), decimal (`&#40;`) or hexadecimal (`&#x28;`), with any number of `&amp;` layers — across the raw undecoded request URI and the parsed arguments, names and body. Ordinary markup and prose (entity-encoded tags with no handler, parenthetical prose, an on-prefixed word before an equals sign, a handler calling an application function, a sink word in prose without a handler) do not match.
@@ -183,6 +188,13 @@ Risk-scoring surfaces for operators, on top of the stage 2 scoring core (#209):
 - **Precision.** Legitimate SMB shares (no `$`), custom hidden shares (`\\server\archive$`), plain Windows paths and prose that mentions a dollar amount or the UNC syntax do not match.
 - **Coverage.** Query parameters, form fields, JSON values (escaped backslashes), single path segments (through path inspection), Base64-encoded values (through decode inspection) and percent-encoded values in placements no request parser decodes (multipart parts, JSON strings), through the pack rules' `urlDecodeUni` transform. Signed feed release 16.
 
+## Unreleased — Sentences such as "The date is wrong; update it." are no longer refused as SQL (#445)
+
+- **Verbs behind a semicolon pass by default when they are part of a sentence.** CRS rule 942350 reads a semicolon and a verb such as `update`, `delete` or `select` as a second SQL statement, and 932370 reads `update` there as a Windows program. The weight of 942350 is now left out when no verb in such a place can begin a statement: a word such as `the` or `another` with a further word follows, a pronoun such as `it` that ends the sentence or goes on with ordinary words, or a second verb as in `update or drop it`.
+- **Statements still block.** Each verb is judged on its own. A verb with its object directly behind it (`; delete members`), an alias (`; delete it from members it`), comments and encoded characters count as before.
+- **Evidence.** The hits stay in the rule IDs and are listed in `prose_waived_rule_ids`.
+- **Upgrade note.** Both are on by default for every policy with managed signatures, including existing ones. The check for 942350 is part of `managed_signatures.prose_confirmation_structured`, the one for 932370 of `managed_signatures.prose_confirmation`. Setting `prose_confirmation` to `off` restores the previous behavior for both.
+
 ## Unreleased — Texts that mention a file such as package.json are no longer refused (#371)
 
 - **File names in a text pass by default.** CRS rule 930120 looks for the names of well-known files anywhere in an argument, so `package.json is missing` or `Please edit config.yml` was refused. Prose confirmation now sets aside file names that stand as words in a text and searches the rule's own list again in the rest.
@@ -223,6 +235,12 @@ Sealed material — certificate private keys, ACME account keys, DNS-provider to
 ## Unreleased — config-backup import lint debt cleared (#292)
 
 - The config-import path — request decoding, the transaction wrapper and every per-family importer (addresses, certificates, signature sets, sites, rules, policies, rule feeds, alerts, settings) — was rewritten into focused files with checked errors throughout, replacing the monolithic importer that carried the tracked lint findings. Import behavior is identical; existing import tests are unchanged and new tests cover rule re-import matching, missing alert channels, rule-feed subscription and rate-state settings restore.
+
+## Unreleased — Texts such as "The new user (Kim) cannot sign in." are no longer refused as SQL (#452)
+
+- **Words that are also names of SQL functions pass by default in front of a remark in parentheses.** Words such as user, database, schema, quote, interval or timestamp followed by a parenthesis look like a function call to CRS 942140, 942151 and 942190, and to libinjection (942100) in some texts. The weight of a rule is now left out when SQL could not call the function there, because the parentheses hold plain words without a comma or operator between them, or because a plain word stands in front of the name, and when the rule finds nothing else in the value.
+- **SQL function calls still block**, with or without a space in front of the parenthesis, also beside such a text. A text that is also a valid call, such as `Database (backup)` on its own, can still be refused.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. The hits stay in the rule IDs, and the rules are listed in `prose_waived_rule_ids`. Set `managed_signatures.prose_confirmation_structured` to `off` to restore the previous behavior; this also turns off the checks for lists, tasks and Boolean searches.
 
 ## Unreleased — HTML with a parenthesis behind a tag is no longer refused as a shell command (#424)
 

@@ -2,6 +2,7 @@ package app
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3/collection"
@@ -27,6 +28,9 @@ import (
 //
 // Words such as confirm in front of a remark in parentheses (issue #459) are in
 // script_words.go. Only 941390 is waived on them.
+//
+// Words such as user in front of a remark in parentheses are in
+// function_words.go (issue #452).
 
 const (
 	// searchMaxBytes and searchMaxTokens bound a Boolean search.
@@ -236,10 +240,16 @@ func (w *waiverContext) waiveStructured(state plugintypes.TransactionState, id i
 		return
 	}
 	switch {
+	case functionWordRule(id) && w.structured.all(state, data, strconv.Itoa(id), onlyFunctionWords(w.modes.files, id)):
+		w.removed += weight
+		w.prose.add(id)
 	case proseConfirmable(id) && w.structured.all(state, data, "list", isListText):
 		w.removed += weight
 		w.prose.add(id)
 	case id == statementRule && w.structured.all(state, data, "verbs", onlyTaskVerbs):
+		w.removed += weight
+		w.prose.add(id)
+	case id == stackedRule && w.structured.all(state, data, "clauses", onlySentenceVerbs):
 		w.removed += weight
 		w.prose.add(id)
 	case searchConfirmable(id) && w.structured.all(state, data, "search", isBooleanSearch):
