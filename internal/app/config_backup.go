@@ -103,6 +103,7 @@ type exportSite struct {
 	Headers        json.RawMessage `json:"headers"`
 	Protection     json.RawMessage `json:"protection"`
 	Traffic        json.RawMessage `json:"traffic"`
+	Declarations   json.RawMessage `json:"declarations,omitempty"`
 }
 
 // exportRule carries the source rule ID so policy specs (which reference rules

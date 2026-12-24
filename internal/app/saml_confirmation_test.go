@@ -106,10 +106,10 @@ func TestSAMLContentKeepsUnusualDeclarations(t *testing.T) {
 // samlInspect posts a message the way a browser does in the POST binding.
 func samlInspect(t testing.TB, message string, mutate func(*managedSignatureOptions)) (managedSignatureResult, bool) {
 	t.Helper()
-	a, runtime := proseRuntime(t, "block", mutate)
+	a, runtime, options := proseRuntime(t, "block", mutate)
 	r := proseRequest("POST", "/saml/acs", "SAMLResponse="+url.QueryEscape(base64.StdEncoding.EncodeToString([]byte(message))))
 	defer func() { _ = r.Body.Close() }()
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
@@ -238,11 +238,11 @@ func BenchmarkSAMLConfirmation(b *testing.B) {
 	})
 	form := "SAMLResponse=" + url.QueryEscape(base64.StdEncoding.EncodeToString([]byte(samlMessage("", samlSignature("#_r1", "")+samlAttributeValue("Dana")))))
 	for _, mode := range []string{"on", "off"} {
-		a, runtime := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.SAMLConfirmation = mode })
+		a, runtime, options := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.SAMLConfirmation = mode })
 		b.Run("sign-in "+mode, func(b *testing.B) {
 			for range b.N {
 				r := proseRequest("POST", "/saml/acs", form)
-				if result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); len(result.SAMLConfirmed) == 0 == (mode == "on") {
+				if result, _, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); len(result.SAMLConfirmed) == 0 == (mode == "on") {
 					b.Fatalf("SAML confirmation %s: %v", mode, result.SAMLConfirmed)
 				}
 				_ = r.Body.Close()

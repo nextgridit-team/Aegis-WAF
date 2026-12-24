@@ -1,0 +1,119 @@
+package app
+
+import (
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Verbs that begin SQL statements (issue #429), part of structured text
+// confirmation. CRS 942360 matches Create, Select, Update and similar verbs
+// behind a list marker, a number, a symbol or an empty line, so that "- Create
+// an account" counted as SQL injection.
+//
+// The rule's weight on an argument is not counted when no verb in such a place
+// can begin a statement. That is the case for "update the opening hours": the
+// first word behind the verb would have to be the name of a table or column, and
+// words such as "the" are not. An attacker can still introduce such a name as an
+// alias (delete a from members a), so the next word must not be a keyword. In a
+// SELECT it could be an alias itself, so the word after it must not continue the
+// statement either. All other forms that the rule matches keep their weight, and
+// so does every other rule.
+
+const (
+	// statementRule is CRS's rule for concatenated SQL statements.
+	statementRule = 942360
+	// statementMaxBytes bounds the values considered; longer ones always count.
+	statementMaxBytes = 4 << 10
+)
+
+var (
+	// statementVerb is the part of the rule for a verb behind the start of a
+	// line and signs. The first group holds verbs that always count.
+	statementVerb = regexp.MustCompile(`(?ism)^(?:json\.)?[^a-z_]+(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|(create|delete|drop|insert|load|rename|select|update)[\s\x0b]+[0-9a-z_])`)
+	// statementOther covers the other parts of the rule, and encoded characters,
+	// which the rule decodes before it looks at the text.
+	statementOther = regexp.MustCompile(`(?is)%(?:[0-9a-f]{2}|u)|load_file|group_concat|regexp|(?:alter|create|truncate|update|rename|delete|desc|insert|select|load)[\s\x0b]+char|end[\s\x0b]*\)|["'0-9A-Z_-z][\s\x0b]+as\b[\s\x0b]*["'0-9A-Z_-z]+[\s\x0b]*\bfrom`)
+	// taskWords is a verb with the two words behind it.
+	taskWords = regexp.MustCompile(`^[A-Za-z]+[ \t\r\n]+([A-Za-z]+)[ \t\r\n]+([A-Za-z]+)`)
+	// nextWord is the word at the beginning of a text.
+	nextWord = regexp.MustCompile(`^[A-Za-z]+`)
+)
+
+// taskObjects lists the words that can stand between a verb and what it acts
+// on. "and" is for a second verb, as in "create and edit".
+var taskObjects = wordSet(`a an and another her his its my new old our the their these this those your`)
+
+// taskReserved lists the keywords, in addition to searchReserved, that can stand
+// behind a name in a statement or begin the next statement.
+var taskReserved = wordSet(`
+	backup bulk checkpoint close containing contains dbcc deallocate declare deny
+	disable enable force go goto is kill member multiset open openquery
+	openrowset option output print qualify raiserror readtext receive reconfigure
+	restore return save send shutdown starting throw truncate updatetext use
+	waitfor writetext`)
+
+// onlyTaskVerbs reports whether a value has verbs that the rule matches, and
+// none of them can begin an SQL statement.
+func onlyTaskVerbs(value string) bool {
+	if len(value) > statementMaxBytes || !utf8.ValidString(value) {
+		return false
+	}
+	value = strings.ReplaceAll(value, "+", " ") // as the rule does
+	if statementOther.MatchString(value) {
+		return false
+	}
+	verbs := statementVerb.FindAllStringSubmatchIndex(value, -1)
+	for _, verb := range verbs {
+		if verb[2] >= 0 || !isTask(value[verb[4]:]) {
+			return false
+		}
+	}
+	return len(verbs) > 0
+}
+
+// isTask reports whether a text that begins with a verb cannot be a statement.
+func isTask(text string) bool {
+	words := taskWords.FindStringSubmatch(text)
+	if words == nil || !taskObjects[strings.ToLower(words[1])] {
+		return false
+	}
+	second, rest := strings.ToLower(words[2]), text[len(words[0]):]
+	if keepsStatement(second) || continuesWord(rest) {
+		return false
+	}
+	blank := strings.TrimLeft(rest, " \t\r\n")
+	if strings.HasPrefix(blank, ":") {
+		return false // a label in front of the next statement
+	}
+	return !strings.EqualFold(text[:len("select")], "select") || endsSelect(blank)
+}
+
+// endsSelect reports whether the text behind a name and its alias cannot
+// continue a SELECT: a sentence or the text ends, another item of a list begins,
+// or a word follows that is no keyword.
+func endsSelect(text string) bool {
+	if text == "" || strings.ContainsRune(".!?", rune(text[0])) || strings.HasPrefix(text, "- ") || strings.HasPrefix(text, "* ") {
+		return true
+	}
+	word := nextWord.FindString(text)
+	if word == "" || continuesWord(text[len(word):]) {
+		return false
+	}
+	word = strings.ToLower(word)
+	return word == "and" || word == "or" || !keepsStatement(word) // no operator can follow an alias
+}
+
+// keepsStatement reports whether a word can continue a statement behind a name.
+// NEW and OLD are reserved only as names, for the rows of a trigger.
+func keepsStatement(word string) bool {
+	return word != "new" && word != "old" && (searchReserved[word] || taskReserved[word])
+}
+
+// continuesWord reports whether a text begins with a character that belongs to
+// the word in front of it.
+func continuesWord(text string) bool {
+	next, _ := utf8.DecodeRuneInString(text)
+	return next == '_' || next == '$' || next == '#' || next == '@' || unicode.In(next, unicode.L, unicode.M, unicode.N)
+}

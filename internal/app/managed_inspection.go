@@ -2,10 +2,13 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,259 +68,508 @@ func managedInterruption(interruption *types.Interruption) (bool, int) {
 	}
 	return true, status
 }
-func (a *App) inspectManaged(runtime *managedSignatureRuntime, r *http.Request, ip netip.Addr, resolved ...bool) (result managedSignatureResult, blocked bool, status int) {
-	result = managedSignatureResult{SetID: runtime.Set.ID, Version: runtime.Set.Version, Mode: runtime.Options.Mode, Inspection: "complete", RuleIDs: []int{}}
-	select {
-	case a.managedSlots <- struct{}{}:
-	default:
-		result.Inspection = "busy"
-		if runtime.Options.Mode == "observe" {
-			return result, false, 0
-		}
-		return result, true, http.StatusServiceUnavailable
+
+// managedInspection is the per-request context the inspection phases share:
+// the shared engine runtime, the policy's per-transaction tuning, the
+// request, the client identity, and the result the phases record into. The
+// transaction, the response handoff and the reservation state live here too,
+// so the late phases and the defers read one context.
+type managedInspection struct {
+	runtime         *managedSignatureRuntime
+	options         managedSignatureOptions
+	request         *http.Request
+	ip              netip.Addr
+	reliable        bool
+	result          *managedSignatureResult
+	transaction     types.Transaction
+	responseState   *managedResponseState
+	originalBody    io.ReadCloser
+	release         func()
+	retained        bool
+	rawContentTypes map[string]bool
+	collectors      []func()
+}
+
+// inspectManaged runs one request through the shared managed-signature
+// engine. options carries the policy's per-transaction tuning (mode,
+// thresholds, exclusions, methods, content types); runtime is the shared
+// DetectionOnly engine the binding resolved. Denials the engine used to take
+// itself -- the @coraza.conf-recommended deny rules and CRS's blocking
+// evaluations -- are applied here from the matched rules, preserving the phase
+// at which each interrupted.
+func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request, ip netip.Addr, resolved ...bool) (result managedSignatureResult, blocked bool, status int) {
+	result = managedSignatureResult{SetID: runtime.Set.ID, Version: runtime.Set.Version, Mode: options.Mode, Inspection: "complete", RuleIDs: []int{}}
+	reserved, blocked, status := a.reserveManagedSlot(options, &result)
+	if blocked || !reserved {
+		return result, blocked, status
 	}
 	var releaseOnce sync.Once
-	release := func() { releaseOnce.Do(func() { <-a.managedSlots }) }
-	retained := false
-	originalBody := r.Body
+	d := &managedInspection{runtime: runtime, options: options, request: r, ip: ip, reliable: len(resolved) > 0 && resolved[0], result: &result, originalBody: r.Body, release: func() { releaseOnce.Do(func() { <-a.managedSlots }) }}
 	defer func() {
-		if recover() != nil {
+		if p := recover(); p != nil {
 			result.Inspection = "error"
 			blocked = true
 			status = http.StatusServiceUnavailable
 		}
-		if blocked && retained {
-			r.Body = originalBody
-			retained = false
-		}
-		if !retained {
-			release()
-		}
+		d.unwind(&blocked)
 	}()
+	d.responseState = contextValue[*managedResponseState](r.Context(), managedResponseKey{})
+	d.transaction = newManagedTransaction(runtime, r)
+	defer closeManagedTransaction(d.transaction, d.responseState)
+	defer func() { collectManagedMatches(d.transaction, options, runtime, &result) }()
+	defer d.runCollectors()
+	d.transaction.ProcessConnection(ip.String(), remotePort(r.RemoteAddr), "", 0)
+	profile := contextValue[string](r.Context(), endpointProfileKey{})
+	prefix, inspected, reject, code := d.inspectRequest(profile)
+	if reject {
+		return result, true, code
+	}
+	if _, reject, code := d.inspectFindings(inspected); reject {
+		return result, true, code
+	}
+	d.retain(prefix)
+	return result, false, 0
+}
 
-	var transaction types.Transaction
-	if withOptions, ok := runtime.WAF.(experimental.WAFWithOptions); ok {
-		transaction = withOptions.NewTransactionWithOptions(experimental.Options{Context: r.Context()})
-	} else {
-		transaction = runtime.WAF.NewTransaction()
-	}
-	responseState, _ := r.Context().Value(managedResponseKey{}).(*managedResponseState)
-	defer func() {
-		if responseState == nil || responseState.tx != transaction {
-			// Best-effort cleanup: the matches are collected above and the
-			// transaction is discarded, so its close error has no handler.
-			_ = transaction.Close()
+// reserveManagedSlot takes an inspection slot. On exhaustion Observe
+// records the busy inspection and skips it; Block fails closed. The
+// reserved flag distinguishes a taken slot from a skipped observe so the
+// release path never drains a slot it did not take.
+func (a *App) reserveManagedSlot(options managedSignatureOptions, result *managedSignatureResult) (reserved bool, blocked bool, status int) {
+	select {
+	case a.managedSlots <- struct{}{}:
+		return true, false, 0
+	default:
+		result.Inspection = "busy"
+		if options.Mode == "observe" {
+			return false, false, 0
 		}
-	}()
-	defer func() { collectManagedMatches(transaction, runtime, &result) }()
-	_, port, _ := net.SplitHostPort(r.RemoteAddr)
-	clientPort, _ := strconv.Atoi(port)
-	transaction.ProcessConnection(ip.String(), clientPort, "", 0)
-	reliable := len(resolved) > 0 && resolved[0]
-	if e := applySignatureExceptions(transaction, runtime.Options.ScopedExclusions, r, ip, reliable); e != nil {
-		result.Inspection = "error"
-		return result, true, http.StatusServiceUnavailable
+		return false, true, http.StatusServiceUnavailable
 	}
-	profile, _ := r.Context().Value(endpointProfileKey{}).(string)
-	if err := applyManagedMethods(transaction, profile, runtime.Options.AllowedMethods, r.Method); err != nil {
-		result.Inspection = "error"
-		return result, true, http.StatusServiceUnavailable
+}
+
+// newManagedTransaction opens the inspection transaction on the shared
+// engine, carrying the request context when the engine supports it.
+func newManagedTransaction(runtime *managedSignatureRuntime, r *http.Request) types.Transaction {
+	if withOptions, ok := runtime.WAF.(experimental.WAFWithOptions); ok {
+		return withOptions.NewTransactionWithOptions(experimental.Options{Context: r.Context()})
 	}
-	rawContentTypes, err := applyManagedContentTypes(transaction, profile, runtime.Options.AllowedContentTypes)
-	if err != nil {
-		result.Inspection = "error"
-		return result, true, http.StatusServiceUnavailable
+	return runtime.WAF.NewTransaction()
+}
+
+// closeManagedTransaction closes the transaction unless the response path
+// took it over for buffered response inspection.
+func closeManagedTransaction(transaction types.Transaction, responseState *managedResponseState) {
+	if responseState == nil || responseState.tx != transaction {
+		if e := transaction.Close(); e != nil {
+			slog.Debug("managed transaction close", "error", e)
+		}
 	}
-	transaction.ProcessURI(r.URL.RequestURI(), r.Method, r.Proto)
-	if runtime.Options.HeaderInspection == "on" {
+}
+
+// contextValue returns the typed value a request context carries under key,
+// or the zero value when the key is absent or holds another type.
+func contextValue[T any](ctx context.Context, key any) T {
+	var zero T
+	if value, ok := ctx.Value(key).(T); ok {
+		return value
+	}
+	return zero
+}
+
+// remotePort extracts the client's TCP port for the transaction's
+// connection metadata; an unparseable remote address records no port.
+func remotePort(remote string) int {
+	_, port, e := net.SplitHostPort(remote)
+	if e != nil {
+		return 0
+	}
+	clientPort, e := strconv.Atoi(port)
+	if e != nil {
+		return 0
+	}
+	return clientPort
+}
+
+// unwind restores the original request body when a blocked inspection had
+// retained one, and releases the reservation unless the request lifetime
+// still holds it.
+func (d *managedInspection) unwind(blocked *bool) {
+	if *blocked && d.retained {
+		d.request.Body = d.originalBody
+		d.retained = false
+	}
+	if !d.retained {
+		d.release()
+	}
+}
+
+// retain keeps the inspected prefix replayable and, for buffered response
+// inspection, hands the transaction to the response path. It reports
+// whether the request lifetime still holds the reservation.
+func (d *managedInspection) retain(prefix []byte) bool {
+	if len(prefix) > 0 {
+		bodyRelease := d.release
+		if d.responseState != nil {
+			bodyRelease = func() {}
+		}
+		d.request.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), original: d.originalBody, release: bodyRelease}
+		d.retained = true
+	}
+	if d.responseState != nil {
+		d.responseState.tx = d.transaction
+		d.responseState.release = d.release
+		d.result.ResponseInspection = "not_reached"
+		d.result.ResponseMode = d.options.ResponseMode
+		d.retained = true
+	}
+	return d.retained
+}
+
+// inspectRequest runs the request-side phases in order: tuning, argument
+// collection, the header phase and the bounded body read. It returns the
+// forwarded prefix and the inspected slice on success.
+func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []byte, blocked bool, status int) {
+	if reject, code := d.tune(d.transaction, profile); reject {
+		return nil, nil, true, code
+	}
+	d.transaction.ProcessURI(d.request.URL.RequestURI(), d.request.Method, d.request.Proto)
+	if reject, code := d.collectRequestArguments(d.transaction); reject {
+		return nil, nil, true, code
+	}
+	d.feedRequestHeaders(d.transaction)
+	if reject, code := d.inspectHeaders(d.transaction); reject {
+		return nil, nil, true, code
+	}
+	return d.inspectBody(d.transaction)
+}
+
+// inspectFindings runs the post-body phases in order: the body phase, the
+// threshold decision, and the literal, XML and decode passes. It returns the
+// waiver outcome alongside the rejection.
+func (d *managedInspection) inspectFindings(inspected []byte) (waiverOutcome, bool, int) {
+	if reject, code := d.finishBody(d.transaction); reject {
+		return waiverOutcome{}, true, code
+	}
+	outcome, reject, code := d.decideThreshold(d.transaction, inspected)
+	if reject {
+		return outcome, true, code
+	}
+	if reject, code := d.inspectLiterals(outcome); reject {
+		return outcome, true, code
+	}
+	if reject, code := d.inspectXMLBody(d.transaction, inspected); reject {
+		return outcome, true, code
+	}
+	if d.runtime.DecodeWAF != nil {
+		if reject, code := d.inspectDecodedValues(d.transaction); reject {
+			return outcome, true, code
+		}
+	}
+	return outcome, false, 0
+}
+
+// runCollectors runs the argument-field collectors in reverse registration
+// order, mirroring the defers the collection phases replaced.
+func (d *managedInspection) runCollectors() {
+	for i := len(d.collectors) - 1; i >= 0; i-- {
+		d.collectors[i]()
+	}
+}
+
+// tune applies the per-transaction tuning and the policy method and
+// content-type guards to the transaction before any rule runs. A setup
+// failure fails closed for Block and records the error for Observe.
+func (d *managedInspection) tune(tx types.Transaction, profile string) (bool, int) {
+	if e := applyManagedTuning(tx, d.options); e != nil {
+		d.result.Inspection = "error"
+		return true, http.StatusServiceUnavailable
+	}
+	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
+		d.result.Inspection = "error"
+		return true, http.StatusServiceUnavailable
+	}
+	if e := applyManagedMethods(tx, profile, d.options.AllowedMethods, d.request.Method); e != nil {
+		d.result.Inspection = "error"
+		return true, http.StatusServiceUnavailable
+	}
+	raw, e := applyManagedContentTypes(tx, profile, d.options.AllowedContentTypes)
+	if e != nil {
+		d.result.Inspection = "error"
+		return true, http.StatusServiceUnavailable
+	}
+	d.rawContentTypes = raw
+	return false, 0
+}
+
+// collectRequestArguments adds the application-defined header values and
+// path segments as engine arguments when those inspections are on; both
+// fail closed when over their bound. The field collectors they register
+// run at return, alongside the other defers.
+func (d *managedInspection) collectRequestArguments(tx types.Transaction) (bool, int) {
+	if d.options.HeaderInspection == "on" {
 		// Application-defined header values are inspected as arguments
 		// (header_inspection.go); over a bound fails closed.
-		arguments, limit := headerArguments(r.Header)
+		arguments, limit := headerArguments(d.request.Header)
 		if limit {
-			result.Inspection = "header_limit"
-			if runtime.Options.Mode == "block" {
-				return result, true, http.StatusForbidden
+			d.result.Inspection = "header_limit"
+			if d.options.Mode == "block" {
+				return true, http.StatusForbidden
 			}
 		}
 		added := make(map[string]bool, len(arguments))
 		for _, argument := range arguments {
-			transaction.AddGetRequestArgument(argument.name, argument.value)
+			tx.AddGetRequestArgument(argument.name, argument.value)
 			added[argument.name] = true
 		}
-		defer func() { collectHeaderFields(transaction, added, &result) }()
+		d.collectors = append(d.collectors, func() { collectHeaderFields(tx, added, d.result) })
 	}
-	if runtime.Options.PathInspection == "on" {
+	if d.options.PathInspection == "on" {
 		// Path segments that carry syntax are inspected as arguments
 		// path.<n> (path_inspection.go); over a bound fails closed.
-		added, limit := addPathArguments(transaction, r.URL.EscapedPath())
-		defer func() { collectPathFields(transaction, added, &result); clear(added) }()
+		added, limit := addPathArguments(tx, d.request.URL.EscapedPath())
+		d.collectors = append(d.collectors, func() { collectPathFields(tx, added, d.result); clear(added) })
 		if limit {
-			result.Inspection = "path_limit"
-			if runtime.Options.Mode == "block" {
-				return result, true, http.StatusForbidden
+			d.result.Inspection = "path_limit"
+			if d.options.Mode == "block" {
+				return true, http.StatusForbidden
 			}
 		}
 	}
-	transaction.SetServerName(requestHost(r.Host))
-	for key, values := range r.Header {
+	return false, 0
+}
+
+// feedRequestHeaders copies the request headers and framing into the
+// transaction ahead of the header phase.
+func (d *managedInspection) feedRequestHeaders(tx types.Transaction) {
+	tx.SetServerName(requestHost(d.request.Host))
+	for key, values := range d.request.Header {
 		for _, value := range values {
-			transaction.AddRequestHeader(key, value)
+			tx.AddRequestHeader(key, value)
 		}
 	}
-	transaction.AddRequestHeader("Host", r.Host)
-	for _, encoding := range r.TransferEncoding {
-		transaction.AddRequestHeader("Transfer-Encoding", encoding)
+	tx.AddRequestHeader("Host", d.request.Host)
+	for _, encoding := range d.request.TransferEncoding {
+		tx.AddRequestHeader("Transfer-Encoding", encoding)
 	}
-	if r.Body != nil && r.Body != http.NoBody && r.ContentLength >= 0 && r.Header.Get("Content-Length") == "" {
-		transaction.AddRequestHeader("Content-Length", strconv.FormatInt(r.ContentLength, 10))
+	if d.request.Body != nil && d.request.Body != http.NoBody && d.request.ContentLength >= 0 && d.request.Header.Get("Content-Length") == "" {
+		tx.AddRequestHeader("Content-Length", strconv.FormatInt(d.request.ContentLength, 10))
 	}
-	interruption := transaction.ProcessRequestHeaders()
-	if reject, code := managedInterruption(interruption); reject {
-		result.Inspection = "headers"
-		return result, true, code
+}
+
+// inspectHeaders runs the header phase and applies the engine deny rules
+// that interrupt there (200004/200009, both deny,status:400) so a shared
+// DetectionOnly engine rejects exactly where the compiled engine did, and
+// the body-limit rejection a policy can pin. Observe keeps the completed
+// inspection the non-disrupting match produced.
+func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
+	if reject, code := managedInterruption(tx.ProcessRequestHeaders()); reject {
+		d.result.Inspection = "headers"
+		return true, code
 	}
-	if runtime.Options.Mode == "block" && runtime.Options.BodyLimitAction == "reject" && r.ContentLength > int64(runtime.Options.BodyLimit) {
-		result.Inspection = "body_limit"
-		return result, true, http.StatusRequestEntityTooLarge
-	}
-	var prefix, inspected []byte
-	if transaction.IsRequestBodyAccessible() && r.Body != nil && r.Body != http.NoBody {
-		var e error
-		prefix, e = io.ReadAll(io.LimitReader(r.Body, int64(runtime.Options.BodyLimit)+1))
-		if e != nil {
-			result.Inspection = "invalid_request"
-			return result, true, http.StatusBadRequest
+	if id := matchedEngineDeny(tx); id == 200004 || id == 200009 {
+		if d.options.Mode == "block" {
+			d.result.Inspection = "headers"
+			return true, http.StatusBadRequest
 		}
-		inspected = prefix
-		if len(prefix) > runtime.Options.BodyLimit {
-			result.Inspection = "partial"
-			if runtime.Options.Mode == "block" && runtime.Options.BodyLimitAction == "reject" {
-				result.Inspection = "body_limit"
-				return result, true, http.StatusRequestEntityTooLarge
-			}
-			inspected = prefix[:runtime.Options.BodyLimit]
-		}
-		inspected = selectPlainTextProcessor(transaction, r, inspected, runtime.Options.BodyLimit)
-		if rawContentTypes[requestContentType(r)] {
-			// Allowed types outside the parsed families are forwarded as raw
-			// bytes: the engine never decodes them into arguments, so the
-			// UTF-8, byte-range and header-injection rules cannot fire on
-			// non-text bodies. Phase 2 still runs for every other collection.
-		} else {
-			interruption, _, e = transaction.WriteRequestBody(inspected)
-			if e != nil {
-				result.Inspection = "invalid_request"
-				return result, true, http.StatusBadRequest
-			}
-			if reject, code := managedInterruption(interruption); reject {
-				return result, true, code
-			}
-		}
-	} else {
-		selectPlainTextProcessor(transaction, r, nil, runtime.Options.BodyLimit)
 	}
-	interruption, e := transaction.ProcessRequestBody()
+	if d.options.Mode == "block" && d.options.BodyLimitAction == "reject" && d.request.ContentLength > int64(d.options.BodyLimit) {
+		d.result.Inspection = "body_limit"
+		return true, http.StatusRequestEntityTooLarge
+	}
+	return false, 0
+}
+
+// inspectBody reads the bounded body prefix into the transaction: raw
+// allowed types are forwarded as bytes, everything else is decoded into
+// arguments by the engine. It returns the forwarded prefix and the
+// inspected slice (truncated to the body limit when the request ran long).
+func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected []byte, blocked bool, status int) {
+	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
+		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
+		return nil, nil, false, 0
+	}
+	prefix, inspected, status, failed := d.readInspectedBody()
+	if failed {
+		return prefix, nil, true, status
+	}
+	// text/plain bodies the browser media types accept are read as JSON or
+	// plain fields (issue #296): the processor selection reads the body, so it
+	// runs per transaction before the body is written.
+	inspected = selectPlainTextProcessor(tx, d.request, inspected, d.options.BodyLimit)
+	if d.rawContentTypes[requestContentType(d.request)] {
+		// Allowed types outside the parsed families are forwarded as raw
+		// bytes: the engine never decodes them into arguments, so the
+		// UTF-8, byte-range and header-injection rules cannot fire on
+		// non-text bodies. Phase 2 still runs for every other collection.
+		return prefix, inspected, false, 0
+	}
+	interruption, _, e := tx.WriteRequestBody(inspected)
 	if e != nil {
-		if result.Inspection != "partial" {
-			result.Inspection = "invalid_request"
+		d.result.Inspection = "invalid_request"
+		return prefix, nil, true, http.StatusBadRequest
+	}
+	if reject, code := managedInterruption(interruption); reject {
+		return prefix, nil, true, code
+	}
+	return prefix, inspected, false, 0
+}
+
+// readInspectedBody reads up to the policy's body limit plus one byte: the
+// extra byte detects oversize bodies without treating an exactly-at-limit
+// body as partial. A read failure rejects with 400; an oversize body
+// rejects with 413 when the policy pins reject, otherwise the inspection
+// continues on the truncated prefix.
+func (d *managedInspection) readInspectedBody() (prefix, inspected []byte, status int, failed bool) {
+	prefix, e := io.ReadAll(io.LimitReader(d.request.Body, int64(d.options.BodyLimit)+1))
+	if e != nil {
+		d.result.Inspection = "invalid_request"
+		return prefix, nil, http.StatusBadRequest, true
+	}
+	inspected = prefix
+	if len(prefix) > d.options.BodyLimit {
+		d.result.Inspection = "partial"
+		if d.options.Mode == "block" && d.options.BodyLimitAction == "reject" {
+			d.result.Inspection = "body_limit"
+			return prefix, nil, http.StatusRequestEntityTooLarge, true
 		}
-		if runtime.Options.Mode == "block" {
-			return result, true, http.StatusBadRequest
+		inspected = prefix[:d.options.BodyLimit]
+	}
+	return prefix, inspected, 0, false
+}
+
+// finishBody processes the request body through phase 2 and applies the
+// body-phase engine deny rules (200002/200003/200005) in the order the
+// compiled engine interrupted with them.
+func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
+	interruption, e := tx.ProcessRequestBody()
+	if e != nil {
+		if d.result.Inspection != "partial" {
+			d.result.Inspection = "invalid_request"
+		}
+		if d.options.Mode == "block" {
+			return true, http.StatusBadRequest
 		}
 	}
 	if reject, code := managedInterruption(interruption); reject {
-		return result, true, code
+		return true, code
 	}
-	// The prose decision replaces the main pass's 949110 block, so it runs
-	// first; the decode pass keeps CRS's own threshold rule unchanged.
-	if runtime.AegisThreshold {
-		evaluated, block, outcome := proseDecision(transaction, runtime.Options.Threshold, waiverModes{
-			prose:        runtime.ProseConfirm,
-			decoded:      runtime.ProseDecoded,
-			unixCommands: runtime.UnixCommands,
-			mailHeaders:  runtime.MailHeaders,
-			structured:   runtime.Options.structuredText(),
-			graphql:      runtime.GraphQLConfirm,
-			body:         inspected,
-			richText:     richTextWaivedNames(runtime.Options.RichTextFields, r.URL.Path),
-			markup:       runtime.Options.MarkupConfirmation == "on",
-			uploads:      runtime.Options.UploadNames == "on",
-			images:       runtime.Options.ImageConfirmation == "on",
-			odata:        runtime.Options.odataLiteralLimit(),
-			domains:      runtime.Options.DomainConfirmation == "on",
+	if d.options.Mode == "block" {
+		if id := matchedEngineDeny(tx); id != 0 {
+			// The plain-text refusal is a security denial the rule itself
+			// answers with 403 on main; the setup denials (unparseable
+			// bodies, multipart strictness, argument limits) stay 400.
+			if id == plainRefusedRule {
+				return true, http.StatusForbidden
+			}
+			return true, http.StatusBadRequest
+		}
+	}
+	return false, 0
+}
 
-			windowsCommands: runtime.WindowsCommands,
-		})
-		result.ProseWaived = outcome.waived
-		result.SearchWaived = outcome.searchWaived
-		result.PlaceholderWaived = outcome.quotedWaived
-		result.GraphQLWaived = outcome.graphqlWaived
-		result.RichTextWaived = outcome.richTextWaived
-		result.MarkupWaived = outcome.markupWaived
-		result.ImageWaived = outcome.imageWaived
-		result.ODataWaived = outcome.odataWaived
-		result.DomainWaived = outcome.domainWaived
-		result.belowThreshold = evaluated && !block
-		if block && runtime.Options.Mode == "block" {
-			return result, true, http.StatusForbidden
-		}
-		if len(outcome.uploadNames) > 0 {
-			result.UploadNameWaived = []int{uploadNameRule}
-			if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, uploadInspection(outcome.uploadNames), r, ip, reliable, &result); reject {
-				return result, true, code
-			}
-		}
-		if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, outcome.odataStrings, r, ip, reliable, &result); reject {
-			return result, true, code
-		}
-		if len(outcome.graphqlWaived) > 0 {
-			// The grammar weight was not counted, so the data the documents
-			// carry — their string literals — is inspected on its own.
-			var literals []decodeCandidate
-			for key, document := range outcome.documents {
-				result.GraphQLFields = append(result.GraphQLFields, "ARGS:"+key)
-				for _, literal := range document.literals {
-					if strings.TrimSpace(literal) != "" {
-						literals = append(literals, decodeCandidate{name: key, field: "ARGS:" + key, chain: []string{"graphql_string"}, value: literal})
-					}
-				}
-			}
-			sort.Strings(result.GraphQLFields)
-			if reject, code := a.inspectCandidates(runtime, runtime.LiteralWAF, literals, r, ip, reliable, &result); reject {
-				return result, true, code
-			}
-		}
+// decideThreshold applies the per-transaction threshold decision that
+// replaces the engine's own 949110 block for every policy now that engines
+// are shared: the engine compiles 949110 as pass unconditionally (the
+// engine is shared across tuning, so the denial cannot live in it), CRS
+// computes and logs the anomaly score, and the threshold set above (before
+// any phase-1 rule ran) makes 949110's match carry this policy's limit.
+// With no confirmation switch enabled no weight is waived, so the decision
+// is exactly the engine's own deny. It returns the outcome so the literal
+// pass can examine the confirmed values.
+func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []byte) (waiverOutcome, bool, int) {
+	if !d.runtime.HasBlockingRule {
+		return waiverOutcome{}, false, 0
 	}
-	if runtime.Options.XMLInspection == "on" {
-		finding, limit := inspectXML(transaction, requestContentType(r), inspected, runtime.Options.XMLInspectionStrict == "on")
-		result.XML = finding
-		if limit {
-			result.Inspection = "xml_limit"
-		}
-		if (limit || finding != nil && finding.blocks()) && runtime.Options.Mode == "block" {
-			return result, true, http.StatusForbidden
-		}
+	proseConfirm := d.options.ProseConfirmation == "on" && d.runtime.HasBlockingRule
+	// The set-derived command and mail patterns ride the shared runtime
+	// ungated (every policy with this engine key sees the same set), so the
+	// prose gate main's compile-time runtime fields carried applies here,
+	// per transaction: with prose confirmation off, the sentence and mail
+	// confirmations that lean on those patterns stay off too.
+	var unixCommands, mailHeaders *regexp.Regexp
+	var windowsCommands map[int]*regexp.Regexp
+	if proseConfirm {
+		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands
 	}
-	if runtime.DecodeWAF != nil {
-		if reject, code := a.inspectDecoded(runtime, transaction, r, ip, reliable, &result); reject {
-			return result, true, code
-		}
+	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, waiverModes{
+		prose:           proseConfirm,
+		decoded:         proseConfirm && d.options.ProseDecoded == "on",
+		unixCommands:    unixCommands,
+		mailHeaders:     mailHeaders,
+		structured:      d.options.structuredText(),
+		graphql:         d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
+		body:            inspected,
+		files:           d.runtime.Set.Files,
+		richText:        requestRichTextWaivers(d.request),
+		markup:          d.options.MarkupConfirmation == "on",
+		uploads:         d.options.UploadNames == "on",
+		images:          d.options.ImageConfirmation == "on",
+		templates:       d.options.TemplateConfirmation == "on",
+		odata:           d.options.odataLiteralLimit(),
+		domains:         d.options.DomainConfirmation == "on",
+		windowsCommands: windowsCommands,
+	})
+	d.result.ProseWaived = outcome.waived
+	d.result.SearchWaived = outcome.searchWaived
+	d.result.PlaceholderWaived = outcome.quotedWaived
+	d.result.GraphQLWaived = outcome.graphqlWaived
+	d.result.RichTextWaived = outcome.richTextWaived
+	d.result.MarkupWaived = outcome.markupWaived
+	d.result.ImageWaived = outcome.imageWaived
+	d.result.ODataWaived = outcome.odataWaived
+	d.result.DomainWaived = outcome.domainWaived
+	d.result.TemplateWaived = outcome.templateWaived
+	d.result.belowThreshold = evaluated && !block
+	if block && d.options.Mode == "block" {
+		return outcome, true, http.StatusForbidden
 	}
-	if len(prefix) > 0 {
-		bodyRelease := release
-		if responseState != nil {
-			bodyRelease = func() {}
-		}
-		r.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), original: originalBody, release: bodyRelease}
-		retained = true
-	}
-	if responseState != nil {
-		responseState.tx = transaction
-		responseState.release = release
-		result.ResponseInspection = "not_reached"
-		result.ResponseMode = runtime.Options.ResponseMode
-		retained = true
-	}
+	return outcome, false, 0
+}
 
-	return result, false, 0
+// inspectLiterals inspects what the confirmations removed from the
+// threshold on its own: the names of confirmed uploads (issue #252), the
+// literals of OData query options (issue #297) and the string literals of
+// waived GraphQL documents. The weight was not counted, so the data those
+// values carry must still be examined.
+func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
+	if len(outcome.uploadNames) > 0 {
+		d.result.UploadNameWaived = []int{uploadNameRule}
+		if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, uploadInspection(outcome.uploadNames)); reject {
+			return true, code
+		}
+	}
+	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.odataStrings); reject {
+		return true, code
+	}
+	if len(outcome.graphqlWaived) == 0 {
+		return false, 0
+	}
+	var literals []decodeCandidate
+	for key, document := range outcome.documents {
+		d.result.GraphQLFields = append(d.result.GraphQLFields, "ARGS:"+key)
+		for _, literal := range document.literals {
+			if strings.TrimSpace(literal) != "" {
+				literals = append(literals, decodeCandidate{name: key, field: "ARGS:" + key, chain: []string{"graphql_string"}, value: literal})
+			}
+		}
+	}
+	sort.Strings(d.result.GraphQLFields)
+	return d.inspectCandidates(d.runtime.LiteralWAF, literals)
+}
+
+// inspectXMLBody runs the XML/SOAP inspection on the inspected prefix.
+func (d *managedInspection) inspectXMLBody(tx types.Transaction, inspected []byte) (bool, int) {
+	if d.options.XMLInspection != "on" {
+		return false, 0
+	}
+	finding, limit := inspectXML(tx, requestContentType(d.request), inspected, d.options.XMLInspectionStrict == "on")
+	d.result.XML = finding
+	if limit {
+		d.result.Inspection = "xml_limit"
+	}
+	if (limit || (finding != nil && finding.blocks())) && d.options.Mode == "block" {
+		return true, http.StatusForbidden
+	}
+	return false, 0
 }

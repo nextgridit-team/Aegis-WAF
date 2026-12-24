@@ -23,6 +23,57 @@ For a source build instead of the published image:
 docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 ```
 
+## Production deployment with a pinned digest
+
+The quickstart above runs the moving `latest` image; treat it as an evaluation setup. For production, the deployed image must be a deliberate, reviewable decision: schema changes and rollback compatibility make every image change an operator action, not something a nightly push decides.
+
+Use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
+
+```sh
+git clone https://github.com/nextgridit-team/Aegis-WAF.git
+cd Aegis-WAF
+python3 scripts/bootstrap-secrets.py
+```
+
+Find the release digest to pin from the [GitHub release](https://github.com/nextgridit-team/Aegis-WAF/releases) notes or the registry:
+
+```sh
+docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:v0.1.0-rc1
+```
+
+Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest:
+
+```sh
+cosign verify \
+  --certificate-identity-regexp '^https://github\.com/nextgridit-team/Aegis-WAF/' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/nextgridit-team/aegis-waf@sha256:<digest>
+```
+
+Then deploy (run from the repository root, like the quickstart, so Compose keeps the same project identity and database volume):
+
+```sh
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<digest> \
+  scripts/deploy-production.sh
+```
+
+### Record, upgrade and roll back
+
+Before an upgrade, record the digest that is running so you can return to it (run from the deployment directory; the default Compose file provides the service without needing `AEGIS_IMAGE`):
+
+```sh
+docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q app)"
+```
+
+Upgrade by verifying the new digest with `cosign verify` as above, then redeploying with it:
+
+```sh
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<new-digest> \
+  scripts/deploy-production.sh --force-recreate
+```
+
+Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md): back up PostgreSQL and retain the external encryption key before changing the image, and check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
+
 ## Bootstrap secrets
 
 The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
@@ -138,7 +189,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
 | `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
 | `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate                                             |
-| `MANAGED_ENGINE_LIMIT`                        | `8`; distinct managed-signature engines per replica, 1–64 (see below)                                               |
+| `MANAGED_ENGINE_MEMORY`                       | `4294967296`; memory budget for compiled managed-signature engines, 67108864–68719476736 bytes (see below)          |
 | `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
 | `COMMUNITY_RULE_BUDGET`                       | `2000`; total stored catalogue rules workspace-wide, 1–20000 (see below)                                            |
 | `TMPDIR`                                      | `/tmp` in the image                                                                                                 |
@@ -162,9 +213,9 @@ Every sealed secret stores the key identifier that sealed it, so a deployment ca
 
 Removing a key from `ENCRYPTION_KEY_PREVIOUS` while rows still use it is refused: initialization fails with the tables and row counts named, refresh stays unavailable and `GET /api/key-rotation` reports the stranded identifiers under `unknown_key_ids`. Restore the key or delete the affected rows. A database backup taken mid-rotation restores fine while both keys remain configured — the ring resolves the old-key rows and the worker drains them again.
 
-### Managed-signature engine budget
+### Managed-signature engine memory budget
 
-`MANAGED_ENGINE_LIMIT` (1–64, default 8) caps how many distinct managed-signature configurations each replica compiles into Coraza CRS engines. Policies with identical signature settings share one engine; each distinct combination costs roughly 54 MiB of resident memory and about 45 ms of compile time at every configuration refresh (see the [compile benchmark](benchmarks.md) — cost scales linearly), so raising the limit raises resident memory roughly linearly and adds refresh work. The dashboard's managed-signature chip and `GET /api/policy-capacity` always report the live value, and the save-time 409 names it. Take the per-engine cost from the benchmark into account against the host's memory: a replica at the default 8 engines already holds roughly 380–430 MiB, and a host that has OOM'd should not raise the limit without headroom. Restoring an encrypted snapshot whose cached engine count exceeds the currently configured limit fails closed: the replica discards the cache and performs full database startup (unchanged behavior, now limit-dependent).
+`MANAGED_ENGINE_MEMORY` (bytes, default 4294967296 = 4 GiB, range 64 MiB–64 GiB) is the memory budget for the managed-signature engines each replica keeps resident. Policies whose options differ only in mode, thresholds, exclusions (including scoped), allowed methods, allowed content types or streaming window share one engine — those are applied per transaction — so a policy count is never the limit; only compile-relevant differences (signature set, paranoia level, engine body limits, media types, engine-level switches) compile a separate engine. Each engine costs roughly 54 MiB of resident memory and about 45 ms to compile on first use (see the [compile benchmark](benchmarks.md) — cost scales linearly). Engines compile on demand and evict least-recently-used inside the budget; a request for an evicted engine recompiles it, and while an engine compiles, Observe allows the request and Block answers 503 — inspection is never skipped. The dashboard's managed-signature chip and `GET /api/policy-capacity` report the budget, estimated resident bytes, engine count, evictions and recompiles, and say what to add under pressure (more memory or another replica) instead of refusing a save. The default 4 GiB holds roughly sixty bundled CRS engines; size it against the host's memory, and a host that has OOM'd should not raise the budget without headroom. Encrypted snapshot caches store signature sets and validated options, not engines; the count-based restore check is gone and engines compile on first use after a restore.
 
 ### Community rule budget
 
