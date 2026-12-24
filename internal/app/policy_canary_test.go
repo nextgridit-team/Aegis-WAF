@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -330,5 +331,41 @@ func TestPolicyCanarySnapshotCacheRestore(t *testing.T) {
 	}
 	if _, e = a.decodeSnapshot(canaryCacheSnapshot(t, a, canaryCacheWith(now, set, options, key+"-wrong")), now); e == nil {
 		t.Fatal("a cached canary key that drifted from its options must be rejected")
+	}
+}
+
+// TestCanaryShadowLeavesPrimaryInspectionAlone proves the shadow inspection is
+// compare-only: it never takes over the primary inspection's response state
+// and always returns the inspection slot it reserved, so an open canary with
+// response inspection on cannot touch a response or drain the slot budget.
+func TestCanaryShadowLeavesPrimaryInspectionAlone(t *testing.T) {
+	t.Parallel()
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	options, e := validateManagedOptions(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20, ResponseMode: "block"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	runtime, validated, e := compileManagedSignatures(set, options)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := &App{engines: newEngineCache(0), managedSlots: make(chan struct{}, 4), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, 4)}}
+	shadow := &canaryShadow{PolicyID: 7, ManagedOptions: validated, ManagedKey: managedEngineKey(validated), ManagedSet: &set, WindowEnd: time.Now().Add(time.Hour)}
+	primaryTx := runtime.WAF.NewTransaction()
+	defer func() { _ = primaryTx.Close() }()
+	result := managedSignatureResult{RuleIDs: []int{}}
+	blocked := false
+	state := &managedResponseState{app: a, runtime: runtime, options: validated, result: &result, blocked: &blocked, tx: primaryTx, release: func() {}}
+	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.com/search", nil)
+	request = request.WithContext(context.WithValue(request.Context(), managedResponseKey{}, state))
+	a.evaluateCanary(shadow, request, netip.MustParseAddr("192.0.2.10"), false, primaryDecision{result: result, blocked: false})
+	if state.tx != primaryTx {
+		t.Fatal("the canary shadow took over the primary inspection's response transaction")
+	}
+	if len(a.managedSlots) != 0 {
+		t.Fatalf("the canary shadow leaked %d inspection slot(s)", len(a.managedSlots))
 	}
 }

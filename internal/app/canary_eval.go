@@ -117,16 +117,9 @@ func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP net
 	if managed == nil {
 		return
 	}
-	var prefix []byte
-	if wrapper, ok := r.Body.(*bufferedSignatureBody); ok && wrapper != nil {
-		wrapper.mu.Lock()
-		prefix = wrapper.raw
-		wrapper.mu.Unlock()
-	}
-	shadowReq := r.Clone(r.Context())
-	shadowReq.Body = io.NopCloser(bytes.NewReader(prefix))
-	shadowReq.ContentLength = int64(len(prefix))
+	shadowReq := canaryShadowRequest(r)
 	result, blocked, _ := a.inspectManaged(managed, shadow.ManagedOptions, shadowReq, clientIP, reliable)
+	releaseShadowBody(shadowReq)
 	if result.Inspection != "complete" {
 		// A degraded shadow (busy semaphore, partial body) is not a
 		// decision difference; recording it would invent traffic.
@@ -136,6 +129,38 @@ func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP net
 		return
 	}
 	a.recordCanarySample(shadow, shadowReq, primary, blocked, result)
+}
+
+// canaryShadowRequest builds the compare-only request the shadow inspects: a
+// clone whose body replays the buffered prefix the primary inspection read and
+// whose context carries no response-inspection handoff. The shadow must never
+// attach its transaction to the live response state: that state belongs to the
+// active policy's inspection, and handing it to the shadow would run the
+// pending revision's transaction on the response and keep the shadow's slot
+// and transaction alive past the request.
+func canaryShadowRequest(r *http.Request) *http.Request {
+	var prefix []byte
+	if wrapper, ok := r.Body.(*bufferedSignatureBody); ok && wrapper != nil {
+		wrapper.mu.Lock()
+		prefix = wrapper.raw
+		wrapper.mu.Unlock()
+	}
+	ctx := context.WithValue(r.Context(), managedResponseKey{}, (*managedResponseState)(nil))
+	shadowReq := r.Clone(ctx)
+	shadowReq.Body = io.NopCloser(bytes.NewReader(prefix))
+	shadowReq.ContentLength = int64(len(prefix))
+	return shadowReq
+}
+
+// releaseShadowBody closes the wrapper a retained shadow inspection left on
+// its own request, returning the inspection slot it reserved. Nothing
+// forwards the shadow's body, so nothing else closes it.
+func releaseShadowBody(request *http.Request) {
+	if wrapper, ok := request.Body.(*bufferedSignatureBody); ok && wrapper != nil {
+		// Best-effort: the wrapper's close error is its original's, the
+		// NopCloser over the replayed prefix; the slot is the reservation.
+		_ = wrapper.Close()
+	}
 }
 
 // canaryShadowEngine resolves the shared engine the pending revision inspects
