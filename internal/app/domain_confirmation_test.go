@@ -10,32 +10,32 @@ import (
 	"github.com/corazawaf/coraza/v3/types/variables"
 )
 
-func inspectPath(a *App, runtime *managedSignatureRuntime, target string) (managedSignatureResult, bool) {
+func inspectPath(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, target string) (managedSignatureResult, bool) {
 	r := proseRequest("GET", target, "")
 	defer func() { _ = r.Body.Close() }()
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
 func TestDomainPathsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	targets := []string{"/example.com", "/zones/a.b.example.com", "/users/sam.reed@example.com?tab=roles", "/users/sam%40example.com", "/zones/*.example.com"}
 	for _, target := range targets {
-		result, blocked := inspectPath(a, runtime, target)
+		result, blocked := inspectPath(a, runtime, options, target)
 		if blocked || !slices.Equal(result.DomainWaived, []int{restrictedExtensionRule}) || !slices.Contains(result.RuleIDs, restrictedExtensionRule) {
 			t.Errorf("%s: blocked=%v waived=%v ids=%v", target, blocked, result.DomainWaived, result.RuleIDs)
 		}
 	}
-	a, runtime = proseRuntime(t, "block", func(o *managedSignatureOptions) { o.DomainConfirmation = "off" })
-	if result, blocked := inspectPath(a, runtime, targets[0]); !blocked || len(result.DomainWaived) > 0 {
+	a, runtime, options = proseRuntime(t, "block", func(o *managedSignatureOptions) { o.DomainConfirmation = "off" })
+	if result, blocked := inspectPath(a, runtime, options, targets[0]); !blocked || len(result.DomainWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.DomainWaived)
 	}
 }
 
 func TestDomainLookAlikesStayBlocked(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for _, target := range []string{
 		"/tools/more.com", "/tools/MODE.COM", "/tools/eicar.com",
 		"/cgi-bin/shop.example.com", "/CGI-BIN/a/example.com", "/%63gi-bin/example.com", "/c:/example.com", "/bin/example.com",
@@ -45,7 +45,7 @@ func TestDomainLookAlikesStayBlocked(t *testing.T) {
 		// Another critical rule on the same request reaches the threshold alone.
 		"/example.com?fields=user(name)",
 	} {
-		if result, blocked := inspectPath(a, runtime, target); !blocked {
+		if result, blocked := inspectPath(a, runtime, options, target); !blocked {
 			t.Errorf("%s: passed, ids=%v waived=%v", target, result.RuleIDs, result.DomainWaived)
 		}
 	}

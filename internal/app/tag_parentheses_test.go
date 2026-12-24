@@ -13,7 +13,7 @@ const taggedRemark = "<p>(from 9 am)</p>"
 // remarkCommands returns the pattern of 932235 of the shipped rule set.
 func remarkCommands(t testing.TB) *regexp.Regexp {
 	t.Helper()
-	_, runtime := proseRuntime(t, "block", nil)
+	_, runtime, _ := proseRuntime(t, "block", nil)
 	if runtime.UnixCommands == nil {
 		t.Fatal("no pattern for Unix commands")
 	}
@@ -69,9 +69,9 @@ func TestTagParenthesesCommands(t *testing.T) {
 
 func TestTagParenthesesPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	field := "content=" + url.QueryEscape(taggedRemark)
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/pages", field))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/pages", field))
 	if blocked || !slices.Equal(result.ProseWaived, []int{shellExpressionRule}) || !slices.Contains(result.RuleIDs, shellExpressionRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -79,12 +79,12 @@ func TestTagParenthesesPassWithEvidence(t *testing.T) {
 		"second value": "&content=" + url.QueryEscape("x >(id)"), "other field": "&b=" + url.QueryEscape("x >(id)"), "name of a field": "&" + url.QueryEscape("x >(from 9)") + "=1", "same value": url.QueryEscape(" x >(id)"),
 		"command": url.QueryEscape("\ncat /etc/passwd"), "script": url.QueryEscape("<script>alert(1)</script>"), "SQL injection": url.QueryEscape("' union select a, b from c-- "),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/pages", field+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/pages", field+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := markupInspect(a, off, proseRequest("POST", "/pages", field)); !blocked || len(result.ProseWaived) > 0 {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/pages", field)); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

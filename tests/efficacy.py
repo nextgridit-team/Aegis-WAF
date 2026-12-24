@@ -21,8 +21,10 @@ paranoia level 1, Block mode):
 
 Writes a JSON summary (true-positive rate, false-positive rate, per-category
 breakdown, commit, policy, paranoia level, every miss/FP with request ids and
-matched rule ids) and a short markdown report. Removes everything it creates,
-including on failure. No Internet access is used beyond pulling images.
+matched rule ids) and a short markdown report. Removes the Compose project,
+containers, networks and volumes it creates, including on failure; the built
+image tag persists between runs for faster iteration. No Internet access is
+used beyond pulling images.
 
 Usage: python3 tests/efficacy.py [--image TAG] [--no-build] [--out DIR]
 """
@@ -490,7 +492,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         image_info = json.loads(run("docker", "image", "inspect", IMAGE).stdout)[0]
         gtw_image_info = json.loads(run("docker", "image", "inspect", GOTESTWAF_IMAGE).stdout)[0]
         report = {
-            "schema_version": 1,
+            "schema_version": 2,
             "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "aegis": {"commit": aegis_commit, "dirty_tree": aegis_dirty, "image": IMAGE,
                       "image_id": image_info["Id"],
@@ -502,7 +504,13 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             "attack": {
                 "tool": {"name": "GoTestWAF", "version": GOTESTWAF_IMAGE.split(":")[-1],
                          "image": GOTESTWAF_IMAGE, "image_id": gtw_image_info["Id"],
-                         "args": gtw.get("args"), "test_cases_fingerprint": gtw.get("fp"),
+                         # GoTestWAF's fp is a per-run draw, not a stable hash
+                         # of the test-case set: 0.5.8 hashes the RawRequest
+                         # headers map in Go's randomized map-iteration order,
+                         # so it takes a few values across runs and repeats
+                         # often. Recorded for correlation with the raw
+                         # gotestwaf.json only.
+                         "args": gtw.get("args"), "run_fingerprint": gtw.get("fp"),
                          "block_status_codes": BLOCK_STATUS_CODES},
                 "test_cases": {"total_sent": total, "blocked": blocked, "bypassed": bypassed,
                               "unresolved": unresolved, "failed": failed},
@@ -542,7 +550,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                                     for r in blocked_legit],
             },
             "heldout": heldout,
-            "determinism": {"corpus_sha256": corpus_sha, "gotestwaf_test_cases_fingerprint": gtw.get("fp"),
+            "determinism": {"corpus_sha256": corpus_sha,
                             "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
         }
 

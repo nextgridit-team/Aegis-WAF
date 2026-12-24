@@ -23,7 +23,7 @@ func bulkOrders(values int) string {
 // its number of leaf values, with the argument limit at its maximum (10000),
 // to price a higher argument-limit default (#181).
 func BenchmarkArgumentCount(b *testing.B) {
-	a, runtime := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.ArgumentLimit = 10000 })
+	a, runtime, options := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.ArgumentLimit = 10000 })
 	ip := netip.MustParseAddr("203.0.113.4")
 	for _, values := range []int{1000, 5000, 10000} {
 		body := bulkOrders(values)
@@ -31,7 +31,7 @@ func BenchmarkArgumentCount(b *testing.B) {
 			b.SetBytes(int64(len(body)))
 			for i := 0; i < b.N; i++ {
 				r := decodeRequest("POST", "/api/v1/imports/orders/bulk", "application/json", body, nil)
-				result, blocked, _ := a.inspectManaged(runtime, r, ip)
+				result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
 				if blocked {
 					b.Fatalf("a benign bulk import must not block: %s %v", result.Inspection, result.RuleIDs)
 				}

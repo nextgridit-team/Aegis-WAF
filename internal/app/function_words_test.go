@@ -103,11 +103,11 @@ func TestOnlyFunctionWords(t *testing.T) {
 
 func TestFunctionWordsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for value, rules := range map[string][]int{
 		newUser: {informationRule}, "Our database (PostgreSQL) is slow": {databaseNameRule, sqlFunctionRule, informationRule}, "At least (2) people": {sqlDetectorRule, sqlFunctionRule},
 	} {
-		result, blocked := markupInspect(a, runtime, proseRequest("POST", "/tickets", "text="+url.QueryEscape(value)))
+		result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/tickets", "text="+url.QueryEscape(value)))
 		if blocked || !slices.Equal(result.ProseWaived, rules) || !slices.Contains(result.RuleIDs, rules[0]) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
@@ -116,15 +116,15 @@ func TestFunctionWordsPassWithEvidence(t *testing.T) {
 	for attack, more := range map[string]string{
 		"second value": "&text=" + url.QueryEscape("1 or user ()"), "other field": "&b=" + url.QueryEscape("1 or user ()"), "same value": url.QueryEscape(" 1 or user ()"), "name of a field": "&" + url.QueryEscape("our user (Kim)") + "=1", "command": url.QueryEscape(";cat /etc/passwd"),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/tickets", field+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/tickets", field+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
 	for name, change := range map[string]func(*managedSignatureOptions){
 		"prose confirmation": func(o *managedSignatureOptions) { o.ProseConfirmation = "off" }, "structured text": func(o *managedSignatureOptions) { o.ProseStructured = "off" },
 	} {
-		_, off := proseRuntime(t, "block", change)
-		if result, blocked := markupInspect(a, off, proseRequest("POST", "/tickets", field)); !blocked || len(result.ProseWaived) > 0 {
+		_, off, offOptions := proseRuntime(t, "block", change)
+		if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/tickets", field)); !blocked || len(result.ProseWaived) > 0 {
 			t.Errorf("%s off: blocked=%v waived=%v", name, blocked, result.ProseWaived)
 		}
 	}
