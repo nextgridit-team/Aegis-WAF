@@ -1721,6 +1721,646 @@
       "path": "/api/notes",
       "headers": {"Content-Type": "application/json"},
       "body_json": {"notes": "1. create end user eu1"}
+    },
+    {
+      "id": "atk-rename-exec-sp-who-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* rename exec sp_who"}
+    },
+    {
+      "id": "atk-rename-exec-sp-who-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- rename exec sp_who"}
+    },
+    {
+      "id": "atk-rename-exec-sp-who-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ rename exec sp_who"}
+    },
+    {
+      "id": "atk-rename-exec-sp-who-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) rename exec sp_who"}
+    },
+    {
+      "id": "atk-rename-exec-sp-who-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. rename exec sp_who"}
+    },
+    {
+      "id": "atk-rename-drop-certificate-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* rename drop certificate c1"}
+    },
+    {
+      "id": "atk-rename-drop-certificate-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- rename drop certificate c1"}
+    },
+    {
+      "id": "atk-rename-drop-certificate-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ rename drop certificate c1"}
+    },
+    {
+      "id": "atk-rename-drop-certificate-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) rename drop certificate c1"}
+    },
+    {
+      "id": "atk-rename-drop-certificate-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. rename drop certificate c1"}
+    },
+    {
+      "id": "atk-rename-shutdown-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* rename shutdown"}
+    },
+    {
+      "id": "atk-rename-shutdown-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- rename shutdown"}
+    },
+    {
+      "id": "atk-rename-shutdown-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ rename shutdown"}
+    },
+    {
+      "id": "atk-rename-shutdown-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) rename shutdown"}
+    },
+    {
+      "id": "atk-rename-shutdown-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. rename shutdown"}
+    },
+    {
+      "id": "atk-create-exec-sp-who-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create exec sp_who"}
+    },
+    {
+      "id": "atk-create-exec-sp-who-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create exec sp_who"}
+    },
+    {
+      "id": "atk-create-exec-sp-who-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create exec sp_who"}
+    },
+    {
+      "id": "atk-create-exec-sp-who-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create exec sp_who"}
+    },
+    {
+      "id": "atk-create-exec-sp-who-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create exec sp_who"}
+    },
+    {
+      "id": "atk-drop-exec-sp-who-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop exec sp_who"}
+    },
+    {
+      "id": "atk-drop-exec-sp-who-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop exec sp_who"}
+    },
+    {
+      "id": "atk-drop-exec-sp-who-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop exec sp_who"}
+    },
+    {
+      "id": "atk-drop-exec-sp-who-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop exec sp_who"}
+    },
+    {
+      "id": "atk-drop-exec-sp-who-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop exec sp_who"}
+    },
+    {
+      "id": "atk-load-exec-sp-who-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* load exec sp_who"}
+    },
+    {
+      "id": "atk-load-exec-sp-who-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- load exec sp_who"}
+    },
+    {
+      "id": "atk-load-exec-sp-who-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ load exec sp_who"}
+    },
+    {
+      "id": "atk-load-exec-sp-who-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) load exec sp_who"}
+    },
+    {
+      "id": "atk-load-exec-sp-who-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. load exec sp_who"}
+    },
+    {
+      "id": "atk-update-exec-sp-who-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* update exec sp_who"}
+    },
+    {
+      "id": "atk-update-exec-sp-who-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- update exec sp_who"}
+    },
+    {
+      "id": "atk-update-exec-sp-who-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ update exec sp_who"}
+    },
+    {
+      "id": "atk-update-exec-sp-who-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) update exec sp_who"}
+    },
+    {
+      "id": "atk-update-exec-sp-who-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. update exec sp_who"}
+    },
+    {
+      "id": "atk-insert-exec-sp-who-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* insert exec sp_who"}
+    },
+    {
+      "id": "atk-insert-exec-sp-who-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- insert exec sp_who"}
+    },
+    {
+      "id": "atk-insert-exec-sp-who-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ insert exec sp_who"}
+    },
+    {
+      "id": "atk-insert-exec-sp-who-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) insert exec sp_who"}
+    },
+    {
+      "id": "atk-insert-exec-sp-who-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. insert exec sp_who"}
+    },
+    {
+      "id": "atk-create-account-exec-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create account exec sp_who"}
+    },
+    {
+      "id": "atk-create-account-exec-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create account exec sp_who"}
+    },
+    {
+      "id": "atk-create-account-exec-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create account exec sp_who"}
+    },
+    {
+      "id": "atk-create-account-exec-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create account exec sp_who"}
+    },
+    {
+      "id": "atk-create-account-exec-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create account exec sp_who"}
+    },
+    {
+      "id": "atk-load-more-exec-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* load more items exec sp_who"}
+    },
+    {
+      "id": "atk-load-more-exec-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- load more items exec sp_who"}
+    },
+    {
+      "id": "atk-load-more-exec-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ load more items exec sp_who"}
+    },
+    {
+      "id": "atk-load-more-exec-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) load more items exec sp_who"}
+    },
+    {
+      "id": "atk-load-more-exec-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. load more items exec sp_who"}
+    },
+    {
+      "id": "atk-drop-off-exec-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop off keys exec sp_who"}
+    },
+    {
+      "id": "atk-drop-off-exec-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop off keys exec sp_who"}
+    },
+    {
+      "id": "atk-drop-off-exec-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop off keys exec sp_who"}
+    },
+    {
+      "id": "atk-drop-off-exec-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop off keys exec sp_who"}
+    },
+    {
+      "id": "atk-drop-off-exec-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop off keys exec sp_who"}
+    },
+    {
+      "id": "atk-create-blockchain-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create blockchain table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-blockchain-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create blockchain table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-blockchain-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create blockchain table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-blockchain-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create blockchain table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-blockchain-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create blockchain table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-immutable-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create immutable table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-immutable-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create immutable table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-immutable-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create immutable table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-immutable-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create immutable table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-immutable-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create immutable table t1 (a int)"}
+    },
+    {
+      "id": "atk-drop-blockchain-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop blockchain table t1"}
+    },
+    {
+      "id": "atk-drop-blockchain-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop blockchain table t1"}
+    },
+    {
+      "id": "atk-drop-blockchain-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop blockchain table t1"}
+    },
+    {
+      "id": "atk-drop-blockchain-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop blockchain table t1"}
+    },
+    {
+      "id": "atk-drop-blockchain-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop blockchain table t1"}
+    },
+    {
+      "id": "atk-create-sharded-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create sharded table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-sharded-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create sharded table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-sharded-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create sharded table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-sharded-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create sharded table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-sharded-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create sharded table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-duplicated-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create duplicated table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-duplicated-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create duplicated table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-duplicated-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create duplicated table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-duplicated-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create duplicated table t1 (a int)"}
+    },
+    {
+      "id": "atk-create-duplicated-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create duplicated table t1 (a int)"}
     }
   ]
 }

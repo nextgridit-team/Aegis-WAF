@@ -35,6 +35,16 @@ import (
 //     following line must begin with a bullet marker, which no SQL
 //     continuation can cross, so an item beside the first one cannot complete
 //     it. The same line rule holds behind Create, Drop and Load.
+//   - No word behind the verb, neither the object nor a word further on the
+//     same line, can begin a statement of any dialect. A bullet is an operator
+//     that needs an operand, but a verb such as Rename or Load is no reserved
+//     word in every dialect, so it could be read as a column name and the word
+//     behind it as the start of a new statement ("* rename exec sp_who"); and
+//     behind Create, Drop and Load the rest of the line was unchecked. A word
+//     that begins a statement only together with one of its keywords (CREATE
+//     TABLE, DROP TABLE, LOAD DATA, BACKUP DATABASE, RELEASE SAVEPOINT) is
+//     refused only when that keyword follows, so "Create backup copy" and
+//     "Create release notes" stay items.
 //
 // Only ASCII letters, digits, ordinary punctuation and ASCII bullet markers
 // are accepted; a value with a quote, semicolon, comment or control character
@@ -70,35 +80,38 @@ var (
 // statementCreateWords lists the word that can stand directly behind CREATE or
 // DROP: every object keyword and every modifier that can stand in front of
 // one, such as TEMPORARY, UNLOGGED, VIRTUAL, UNIQUE, CLUSTERED, NONCLUSTERED,
-// BITMAP and RECURSIVE. It is taken from the CREATE and DROP statements of the
-// grammars of the supported databases: MySQL 8.4 and MariaDB (SQL Statements,
-// Data Definition; MariaDB also CREATE CATALOG), PostgreSQL 17 (SQL Commands),
-// Microsoft SQL Server (T-SQL CREATE and DROP), Oracle Database 23ai (SQL
-// Language Reference, including CREATE ANALYTIC VIEW, CREATE ATTRIBUTE
-// DIMENSION, CREATE DATA GRANT, CREATE END USER, CREATE HIERARCHY, CREATE JSON
-// RELATIONAL DUALITY VIEW, CREATE LOCKDOWN PROFILE, CREATE LOGICAL PARTITION
-// TRACKING, CREATE MACRO, CREATE MLE ENV, CREATE PFILE, CREATE PMEM FILESTORE,
-// CREATE PRIVATE TEMPORARY TABLE, CREATE GUARANTEED RESTORE POINT, CREATE TRUE
-// CACHE, CREATE VECTOR INDEX and CREATE HYBRID VECTOR INDEX) and SQLite (CREATE
-// and DROP syntax). "tables" is kept as the plural of TABLE.
+// BITMAP, RECURSIVE, SHARDED, DUPLICATED, BLOCKCHAIN and IMMUTABLE. It is taken
+// from the CREATE and DROP statements of the grammars of the supported
+// databases: MySQL 8.4 and MariaDB (SQL Statements, Data Definition; MariaDB
+// also CREATE CATALOG), PostgreSQL 17 (SQL Commands), Microsoft SQL Server
+// (T-SQL CREATE and DROP), Oracle Database 23ai (SQL Language Reference,
+// including CREATE ANALYTIC VIEW, CREATE ATTRIBUTE DIMENSION, CREATE DATA
+// GRANT, CREATE END USER, CREATE HIERARCHY, CREATE JSON RELATIONAL DUALITY
+// VIEW, CREATE LOCKDOWN PROFILE, CREATE LOGICAL PARTITION TRACKING, CREATE
+// MACRO, CREATE MLE ENV, CREATE PFILE, CREATE PMEM FILESTORE, CREATE PRIVATE
+// TEMPORARY TABLE, CREATE GUARANTEED RESTORE POINT, CREATE TRUE CACHE, CREATE
+// VECTOR INDEX, CREATE HYBRID VECTOR INDEX, CREATE BLOCKCHAIN TABLE, CREATE
+// IMMUTABLE TABLE, CREATE SHARDED TABLE and CREATE DUPLICATED TABLE) and SQLite
+// (CREATE and DROP syntax). "tables" is kept as the plural of TABLE.
 var statementCreateWords = wordSet(`
 	access aggregate algorithm analytic application asymmetric assertion assembly
-	attribute audit authorization availability bigfile binding bitmap broker
-	catalog cast certificate cluster clustered collation column columnstore
+	attribute audit authorization availability bigfile binding bitmap blockchain
+	broker catalog cast certificate cluster clustered collation column columnstore
 	concurrent constraint context contract controlfile conversion credential
 	cryptographic data database default definer dimension directive diskgroup
-	directory domain edition editionable editioning end endpoint event extension
-	external flashback force foreign fulltext function global group guaranteed
-	hierarchy hybrid iceberg index indextype inmemory java json language library
-	link local lockdown logfile logical login macro master materialized message
-	method mle multivalue noforce nonclustered noneditionable operator or outline
-	owned package partition pfile pluggable pmem policy primary private
-	procedural procedure profile property public publication queue recursive
-	reference remote replace resource restore role rollback route routine rule
-	schema search security selective sensitivity sequence server service sharing
-	signature smallfile spatial spfile statistics stoplist subscription symmetric
-	synonym table tables tablespace temp temporary text transform trigger true
-	trusted type undo unique unlogged user vector view virtual workload xml`)
+	directory domain duplicated edition editionable editioning end endpoint event
+	extension external flashback force foreign fulltext function global group
+	guaranteed hierarchy hybrid iceberg immutable index indextype inmemory java
+	json language library link local lockdown logfile logical login macro master
+	materialized message method mle multivalue noforce nonclustered noneditionable
+	operator or outline owned package partition pfile pluggable pmem policy
+	primary private procedural procedure profile property public publication queue
+	recursive reference remote replace resource restore role rollback route
+	routine rule schema search security selective sensitivity sequence server
+	service sharded sharing signature smallfile spatial spfile statistics
+	stoplist subscription symmetric synonym table tables tablespace temp temporary
+	text transform trigger true trusted type undo unique unlogged user vector view
+	virtual workload xml`)
 
 // statementLoadWords lists the word that can stand directly behind LOAD in the
 // grammars of MySQL 8.4 and MariaDB (LOAD DATA, LOAD XML, LOAD INDEX, LOAD
@@ -116,6 +129,65 @@ var statementLoadWords = wordSet(`
 var statementRestWords = mergeWordSets(searchReserved, taskReserved, functionReserved, wordSet(`
 	cast column concurrent data delayed definer high_priority infile local
 	low_priority materialized publication routine subscription user xml`))
+
+// statementStartWords lists the words that can begin a statement of a
+// supported database with a name, expression or similar behind them: the first
+// word of the statements of MySQL 8.4 and MariaDB (SQL Statements), the SQL
+// Commands of PostgreSQL 17, the statements of Microsoft SQL Server (T-SQL),
+// the SQL statements of Oracle Database 23ai and the syntax of SQLite. A word
+// that begins a statement only together with one of its keywords is not here
+// but in statementFollowWords.
+var statementStartWords = wordSet(`
+	abort administer alter analyze associate audit begin bulk call checkpoint
+	close cluster commit dbcc deallocate declare delete deny desc describe
+	disable discard disassociate do enable end exec execute explain flush goto
+	grant handler insert kill listen merge move noaudit notify open pragma
+	prepare print purge raiserror readtext receive reconfigure reindex rename
+	replace reset restart return revert revoke rollback savepoint select send set
+	setuser shutdown table throw truncate updatetext update use vacuum values
+	waitfor with writetext`)
+
+// statementFollowWords lists, for a word that begins a statement only together
+// with one of its keywords, the keywords that can follow it: CREATE TABLE,
+// DROP TABLE, LOAD DATA, BACKUP DATABASE, RELEASE SAVEPOINT and their like. A
+// word whose keyword does not stand behind it begins no statement there, so an
+// ordinary item such as "Create backup copy" or "Create release notes" stays an
+// item. The keyword sets are those of the CREATE and DROP statements above and
+// of the same grammars.
+var statementFollowWords = map[string]map[string]bool{
+	"attach":    wordSet(`database`),
+	"backup":    wordSet(`certificate database lock log master service stage`),
+	"change":    wordSet(`master replication`),
+	"check":     wordSet(`table tables`),
+	"checksum":  wordSet(`table tables`),
+	"clone":     wordSet(`instance local`),
+	"comment":   wordSet(`on`),
+	"create":    statementCreateWords,
+	"detach":    wordSet(`database`),
+	"drop":      statementCreateWords,
+	"flashback": wordSet(`database table transaction`),
+	"import":    wordSet(`foreign table`),
+	"install":   wordSet(`component plugin`),
+	"load":      statementLoadWords,
+	"lock":      wordSet(`instance table tables`),
+	"optimize":  wordSet(`partition table tables`),
+	"purge":     wordSet(`binary dba_recyclebin index logs master recyclebin table tables`),
+	"reassign":  wordSet(`owned`),
+	"refresh":   wordSet(`materialized`),
+	"release":   wordSet(`savepoint`),
+	"repair":    wordSet(`table tables view`),
+	"restore":   wordSet(`certificate database file filelistonly headeronly labelonly log master service verifyonly`),
+	"save":      wordSet(`tran transaction`),
+	"security":  wordSet(`label`),
+	"start":     wordSet(`group replica slave transaction`),
+	"stop":      wordSet(`group replica slave`),
+	"uninstall": wordSet(`component plugin`),
+	"unlock":    wordSet(`instance table tables`),
+}
+
+// copyEndWords are the words that complete a COPY statement behind its table:
+// COPY table FROM or TO in PostgreSQL.
+var copyEndWords = wordSet(`from to`)
 
 // onlyVerbItems reports whether every verb that 942360 reads as the start of
 // an SQL statement is a task text (#429) or a short list item (issue #490).
@@ -163,7 +235,7 @@ func listItemASCII(value string) bool {
 }
 
 // listItemVerb reports whether the verb at offset at, which stands behind a
-// list marker on its line, cannot begin an SQL statement. raw is the value
+// bullet marker on its line, cannot begin an SQL statement. raw is the value
 // before "+" was replaced by a space, so that a "+" marker can be read.
 func listItemVerb(raw, value string, at int) bool {
 	start := strings.LastIndexByte(value[:at], '\n') + 1
@@ -176,25 +248,53 @@ func listItemVerb(raw, value string, at int) bool {
 		return false
 	}
 	verb, object := strings.ToLower(text[head[2]:head[3]]), strings.ToLower(text[head[4]:head[5]])
-	rest := text[head[1]:]
+	behind, tails := listItemLine(text[head[1]:])
+	return !hasStatementStart(object+" "+behind) && listItemTailsOK(tails) && listItemVerbFamily(verb, object, behind)
+}
+
+// listItemVerbFamily reports whether the verb and the object behind it are no
+// statement of the verb's own family, given the rest of the first line behind
+// the object. Create and Drop take an object keyword (CREATE TABLE), Load takes
+// its own (LOAD DATA), and behind Rename, Update and Insert no SQL word on the
+// line can continue the statement (TO, SET, VALUES, SELECT, INTO).
+// hasStatementStart already refuses a statement behind the verb.
+func listItemVerbFamily(verb, object, behind string) bool {
 	switch verb {
 	case "create", "drop":
-		return !statementCreateWords[object] && listItemTailsOK(listItemNextLines(rest))
+		return !statementCreateWords[object]
 	case "load":
-		return !statementLoadWords[object] && listItemTailsOK(listItemNextLines(rest))
+		return !statementLoadWords[object]
 	case "rename", "update", "insert":
-		return listItemRestOK(rest)
+		return !hasStatementWord(behind)
 	default:
 		return false
 	}
 }
 
-// listItemRestOK reports whether the text behind the object of an Update,
-// Insert or Rename item cannot continue the statement: no SQL word on the
-// same line, and only list items on the lines behind it.
-func listItemRestOK(rest string) bool {
-	line, rest := listItemLine(rest)
-	return !hasStatementWord(line) && listItemTailsOK(rest)
+// hasStatementStart reports whether a text holds a word that can begin a
+// statement: a word of statementStartWords, a word of statementFollowWords
+// with its keyword directly behind it, or COPY with its table and FROM or TO.
+func hasStatementStart(text string) bool {
+	words := listItemWord.FindAllString(text, -1)
+	for i := range words {
+		words[i] = strings.ToLower(words[i])
+	}
+	for i, word := range words {
+		if statementStartWords[word] {
+			return true
+		}
+		next := ""
+		if i+1 < len(words) {
+			next = words[i+1]
+		}
+		if follow := statementFollowWords[word]; follow != nil && follow[next] {
+			return true
+		}
+		if word == "copy" && i+2 < len(words) && copyEndWords[words[i+2]] {
+			return true
+		}
+	}
+	return false
 }
 
 // listItemLine splits the rest of the item at the real end of its line.
@@ -203,13 +303,6 @@ func listItemLine(rest string) (string, string) {
 		return rest[:at], rest[at:]
 	}
 	return rest, ""
-}
-
-// listItemNextLines returns the lines behind the first line with their line
-// endings kept.
-func listItemNextLines(rest string) string {
-	_, next := listItemLine(rest)
-	return next
 }
 
 // listItemTailsOK reports whether every line behind the first begins with a
