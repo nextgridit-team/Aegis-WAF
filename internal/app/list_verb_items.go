@@ -14,14 +14,27 @@ import (
 // #429); this file confirms the shorter ones.
 //
 // An item counts only when the verb stands directly behind a bullet list
-// marker at the start of its line and cannot begin an SQL statement in any
-// dialect:
+// marker at the start of its line and one of the confirmed verbs, Create,
+// Drop, Load, Update or Insert. That rests on one property of the supported
+// databases, which needs no complete word list:
 //
-//   - Bullets only: "-", "*" or "+". A numbered marker is never confirmed,
-//     here or on a following line: "1)" closes a bracket and "1." is a
-//     number, so SQL Server lets a second statement follow either without a
-//     semicolon, while a bullet is an operator that needs an operand, so no
-//     statement can start behind it.
+//   - A bullet ("-", "*" or "+") is an operator and needs an operand. A
+//     numbered marker is never confirmed, here or on a following line: "1)"
+//     closes a bracket and "1." is a number, so SQL Server lets a second
+//     statement follow either without a semicolon.
+//   - Create, Drop, Load, Update and Insert are reserved words in SQL Server
+//     (T-SQL reserved keywords), so none of them can be the operand behind a
+//     bullet: the batch does not parse and nothing of it runs.
+//   - The other supported databases (MySQL 8.4 and MariaDB, PostgreSQL 17,
+//     Oracle Database 23ai, SQLite) need a semicolon between two statements,
+//     and a value with a semicolon never qualifies.
+//   - Rename is not a reserved word in SQL Server and can be read as a column
+//     name, so it is not a confirmed verb; an item that begins with it keeps
+//     the weight of the rule, which is a known limit.
+//
+// The checks below are a second line of defence. They are not complete and
+// do not have to be:
+//
 //   - The verb and the word behind it stand on the same line; a line that
 //     ends after the verb is refused, so the object can never be the first
 //     word of the next line.
@@ -29,22 +42,17 @@ import (
 //     of those statements in the grammar of any supported database (CREATE
 //     TABLE, DROP CERTIFICATE, LOAD DATA). SQL needs that keyword directly
 //     behind the verb.
-//   - Rename, Update and Insert are followed by a word, and the rest of the
-//     line holds no SQL word that could continue the statement (TO for a
-//     rename, SET for an update, VALUES, SELECT or INTO for an insert). Every
-//     following line must begin with a bullet marker, which no SQL
-//     continuation can cross, so an item beside the first one cannot complete
-//     it. The same line rule holds behind Create, Drop and Load.
+//   - Update and Insert are followed by a word, and the rest of the line
+//     holds no SQL word that could continue the statement (SET for an update,
+//     VALUES, SELECT or INTO for an insert).
 //   - No word behind the verb, neither the object nor a word further on the
-//     same line, can begin a statement of any dialect. A bullet is an operator
-//     that needs an operand, but a verb such as Rename or Load is no reserved
-//     word in every dialect, so it could be read as a column name and the word
-//     behind it as the start of a new statement ("* rename exec sp_who"); and
-//     behind Create, Drop and Load the rest of the line was unchecked. A word
-//     that begins a statement only together with one of its keywords (CREATE
-//     TABLE, DROP TABLE, LOAD DATA, BACKUP DATABASE, RELEASE SAVEPOINT) is
-//     refused only when that keyword follows, so "Create backup copy" and
-//     "Create release notes" stay items.
+//     same line, is one of the statement words the lists name (EXEC,
+//     SHUTDOWN, CREATE TABLE). A word that begins a statement only together
+//     with one of its keywords is refused only when that keyword follows, so
+//     "Create backup copy" and "Create release notes" stay items.
+//   - Every following line must begin with a bullet marker, which no SQL
+//     continuation can cross, so an item beside the first one cannot complete
+//     it.
 //
 // Only ASCII letters, digits, ordinary punctuation and ASCII bullet markers
 // are accepted; a value with a quote, semicolon, comment or control character
@@ -120,23 +128,22 @@ var statementLoadWords = wordSet(`
 	cache concurrent data delayed file from high_priority ignore index infile
 	into local low_priority master replace table xml`)
 
-// statementRestWords lists the SQL words that can continue a statement behind
-// the object of Update, Insert or Rename: the reserved words of the checks in
-// structured_text.go, statement_verbs.go and function_words.go, and the
-// keywords that the grammars of the supported databases add there (COLUMN and
-// USER for RENAME COLUMN and RENAME USER in MySQL, MariaDB, PostgreSQL and
-// SQL Server).
+// statementRestWords lists SQL words that can continue a statement behind the
+// object of Update or Insert: the reserved words of the checks in
+// structured_text.go, statement_verbs.go and function_words.go, and keywords
+// that the grammars of the supported databases add there. It is a second line
+// of defence, not a complete list.
 var statementRestWords = mergeWordSets(searchReserved, taskReserved, functionReserved, wordSet(`
 	cast column concurrent data delayed definer high_priority infile local
 	low_priority materialized publication routine subscription user xml`))
 
-// statementStartWords lists the words that can begin a statement of a
-// supported database with a name, expression or similar behind them: the first
-// word of the statements of MySQL 8.4 and MariaDB (SQL Statements), the SQL
-// Commands of PostgreSQL 17, the statements of Microsoft SQL Server (T-SQL),
-// the SQL statements of Oracle Database 23ai and the syntax of SQLite. A word
-// that begins a statement only together with one of its keywords is not here
-// but in statementFollowWords.
+// statementStartWords lists words that can begin a statement of a supported
+// database with a name, expression or similar behind them, taken from the
+// grammars of MySQL 8.4 and MariaDB (SQL Statements), PostgreSQL 17 (SQL
+// Commands), Microsoft SQL Server (T-SQL), Oracle Database 23ai (SQL
+// statements) and SQLite. It is a second line of defence, not a complete
+// list. A word that begins a statement only together with one of its keywords
+// is not here but in statementFollowWords.
 var statementStartWords = wordSet(`
 	abort administer alter analyze associate audit begin bulk call checkpoint
 	close cluster commit dbcc deallocate declare delete deny desc describe
@@ -252,19 +259,21 @@ func listItemVerb(raw, value string, at int) bool {
 	return !hasStatementStart(object+" "+behind) && listItemTailsOK(tails) && listItemVerbFamily(verb, object, behind)
 }
 
-// listItemVerbFamily reports whether the verb and the object behind it are no
-// statement of the verb's own family, given the rest of the first line behind
-// the object. Create and Drop take an object keyword (CREATE TABLE), Load takes
-// its own (LOAD DATA), and behind Rename, Update and Insert no SQL word on the
-// line can continue the statement (TO, SET, VALUES, SELECT, INTO).
-// hasStatementStart already refuses a statement behind the verb.
+// listItemVerbFamily reports whether the verb is a confirmed one (Create,
+// Drop, Load, Update or Insert) and the object behind it is no statement of
+// the verb's own family, given the rest of the first line behind the object.
+// Create and Drop take an object keyword (CREATE TABLE), Load takes its own
+// (LOAD DATA), and behind Update and Insert no SQL word on the line can
+// continue the statement (SET, VALUES, SELECT, INTO). Rename is not a
+// confirmed verb: it is no reserved word in SQL Server and can be read as a
+// column name. hasStatementStart already refuses a statement behind the verb.
 func listItemVerbFamily(verb, object, behind string) bool {
 	switch verb {
 	case "create", "drop":
 		return !statementCreateWords[object]
 	case "load":
 		return !statementLoadWords[object]
-	case "rename", "update", "insert":
+	case "update", "insert":
 		return !hasStatementWord(behind)
 	default:
 		return false
@@ -274,6 +283,7 @@ func listItemVerbFamily(verb, object, behind string) bool {
 // hasStatementStart reports whether a text holds a word that can begin a
 // statement: a word of statementStartWords, a word of statementFollowWords
 // with its keyword directly behind it, or COPY with its table and FROM or TO.
+// The word lists behind it are a second line of defence and are not complete.
 func hasStatementStart(text string) bool {
 	words := listItemWord.FindAllString(text, -1)
 	for i := range words {

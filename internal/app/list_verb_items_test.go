@@ -38,6 +38,7 @@ var shortListItemAttacks = []string{
 	"create sharded table t1 (a int)", "create duplicated table t1 (a int)",
 	"rename exec sp_who", "rename execute sp_help", "rename call p()",
 	"rename use master", "rename drop certificate c1", "rename shutdown",
+	"rename draft folder", "rename table a to b", "rename draft folder to archive",
 	"create exec sp_who", "drop exec sp_who", "load exec sp_who",
 	"update exec sp_who", "insert exec sp_who", "create shutdown x",
 	"drop shutdown x", "load shutdown x", "update shutdown x",
@@ -51,7 +52,7 @@ func TestShortListItems(t *testing.T) {
 		"* Update translations", "* Update dependencies", "* Update translations (de, fr)",
 		"* Create account", "* Create invoice drafts", "* Create backup copy",
 		"* Load more items", "* Drop off the keys at 9", "* Drop expired rows",
-		"* Rename draft folder", "* Insert translations",
+		"* Insert translations",
 		"* Update release notes", "* Update comment thread", "* Update lock file",
 		"* Update change log", "* Update stop words", "* Update backup schedule",
 		"* Update translations\n* Create invoice drafts\n* Load more items",
@@ -125,6 +126,10 @@ func TestNoShortListItems(t *testing.T) {
 		"/load-data":                "* Load data infile '/etc/passwd' into table x",
 		"/load-xml":                 "* Load xml infile 'x' into table t",
 		"/load-index":               "* Load index into cache t",
+		"/rename-item":              "* Rename draft folder",
+		"/rename-item-dash":         "- rename draft folder",
+		"/rename-item-plus":         "+ rename draft folder",
+		"/rename-item-checkbox":     "- [ ] Rename draft folder",
 		"/rename-table":             "* Rename table a to b",
 		"/rename-to":                "* Rename draft to folder",
 		"/rename-to-behind":         "* Rename draft folder to archive",
@@ -238,6 +243,10 @@ func TestShortListItemsNextLineRefused(t *testing.T) {
 func TestShortListItemsStatementWordRefused(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{
+		// A "+" item is not listed here: the single-line prose confirmation,
+		// unchanged by this check, waives rule 942360 on such a text (see
+		// TestNoShortListItems and the held-out set).
+		"* Rename draft folder", "- rename draft folder",
 		"* rename exec sp_who", "* rename drop certificate c1", "* rename shutdown",
 		"* rename use master", "* rename call p()", "* rename execute sp_help",
 		"* create exec sp_who", "* drop exec sp_who", "* load exec sp_who",
@@ -286,7 +295,7 @@ func TestShortListItemsPassWithEvidence(t *testing.T) {
 // beyond the judged verbs, and a statement beside an item is never confirmed.
 func FuzzShortListItems(f *testing.F) {
 	rule := statementPattern(f)
-	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1", "* Drop certificate c1", "1) drop assembly a1", "* create clustered index i1 on users (id)", "* Update", "* Create\ndrop table members", "* Create account\nDrop table members", "* rename exec sp_who", "* rename drop certificate c1", "* rename shutdown", "* Create blockchain table t1 (a int)", "* Create immutable table t1 (a int)", "* create account exec sp_who"} {
+	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1", "* Drop certificate c1", "1) drop assembly a1", "* create clustered index i1 on users (id)", "* Update", "* Create\ndrop table members", "* Create account\nDrop table members", "* Rename draft folder", "* rename exec sp_who", "* rename drop certificate c1", "* rename shutdown", "* Create blockchain table t1 (a int)", "* Create immutable table t1 (a int)", "* create account exec sp_who"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {

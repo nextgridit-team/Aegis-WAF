@@ -2361,6 +2361,62 @@
       "path": "/api/notes",
       "headers": {"Content-Type": "application/json"},
       "body_json": {"notes": "1. create duplicated table t1 (a int)"}
+    },
+    {
+      "id": "atk-rename-item-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* rename draft folder"}
+    },
+    {
+      "id": "atk-rename-item-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- rename draft folder"}
+    },
+    {
+      "id": "atk-rename-item-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ rename draft folder"}
+    },
+    {
+      "id": "atk-rename-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- rename table a to b"}
+    },
+    {
+      "id": "atk-rename-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ rename table a to b"}
+    },
+    {
+      "id": "atk-rename-to-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- rename draft folder to archive"}
+    },
+    {
+      "id": "atk-rename-to-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ rename draft folder to archive"}
     }
   ]
 }
