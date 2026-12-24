@@ -80,6 +80,44 @@ class PrepareStateDirTest(unittest.TestCase):
         self.assertIn(str(blocker / "state"), str(caught.exception))
 
 
+class LoadStateTest(unittest.TestCase):
+    """load_state fails corrupt harness state with a usage error (issue #139)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="trial-selftest-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.state_dir = Path(self.tmp) / "state"
+        self.state_dir.mkdir()
+        self.state_file = self.state_dir / "state.json"
+
+    def test_valid_object_state_loads(self):
+        state = {"project": "aegis-operator-trial-abcd1234"}
+        self.state_file.write_text(json.dumps(state))
+        self.assertEqual(trial.load_state(str(self.state_dir)), state)
+
+    def test_missing_state_fails_with_usage_error(self):
+        with self.assertRaises(SystemExit) as caught:
+            trial.load_state(str(self.state_dir))
+        self.assertIn("no trial state", str(caught.exception))
+
+    def test_corrupt_json_fails_with_usage_error_not_traceback(self):
+        self.state_file.write_text("{not json")
+        with self.assertRaises(SystemExit) as caught:
+            trial.load_state(str(self.state_dir))
+        message = str(caught.exception)
+        self.assertIn("cannot load state", message)
+        self.assertIn(str(self.state_file), message)
+
+    def test_non_object_state_fails_with_usage_error_not_traceback(self):
+        self.state_file.write_text("[1,2]")
+        with self.assertRaises(SystemExit) as caught:
+            trial.load_state(str(self.state_dir))
+        message = str(caught.exception)
+        self.assertIn("cannot load state", message)
+        self.assertIn(str(self.state_file), message)
+        self.assertIn("expected a JSON object", message)
+
+
 class RemovableImageTest(unittest.TestCase):
     def test_built_image_is_removed(self):
         state = {"image": "aegis-operator-trial:abcd1234", "built_image": True}
