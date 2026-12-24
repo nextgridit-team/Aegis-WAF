@@ -36,3 +36,4 @@ This directory is the **single source of truth** for the management API referenc
 | `19-application-declarations.md` | Per-application rich-text field declarations |
 | `20-key-rotation.md` | Encryption-key rotation state |
 | `21-mcp-operation-index.md` | The MCP operation index |
+| `22-canary-credentials.md` | Canary credentials: per-policy minted decoy secrets, harvest trips and alerts |

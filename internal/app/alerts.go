@@ -250,9 +250,9 @@ func normalizeAlertRule(in *alertRule) error {
 		return invalid("provide name, threshold 1–1000000, window 1–60 minutes and cooldown 1–10080 minutes")
 	}
 	switch in.Kind {
-	case "blocked_volume", "upstream_errors", "certificate_expiry", "acme_failure", "inspection_saturation", "feed_stale", "flood_capacity_exceeded", "management_plaintext_non_loopback", "access_log_loss":
+	case "blocked_volume", "upstream_errors", "certificate_expiry", "acme_failure", "inspection_saturation", "feed_stale", "flood_capacity_exceeded", "management_plaintext_non_loopback", "access_log_loss", "canary_trip":
 	default:
-		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback or access_log_loss")
+		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback, access_log_loss or canary_trip")
 	}
 	if in.Kind == "certificate_expiry" && in.Threshold > 90 {
 		return invalid("certificate expiry threshold is days (1–90)")
