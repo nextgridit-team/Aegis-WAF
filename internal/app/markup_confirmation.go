@@ -44,8 +44,13 @@ var markupWaivedRules = map[int]bool{941100: true, 941160: true, 941180: true}
 // (#300): CRS reads the Base64 blob of a pasted picture as shell commands
 // (932235, 932260) and script-looking substrings (941130, 941170). They are
 // waived only on a value that carries a confirmed picture and whose text
-// runs are plain prose, so the hits are attributable to the picture: prose
-// cannot contain the metacharacters those patterns need.
+// runs are plain prose without a data URL. The prose shape allows no shell
+// metacharacter, no attribute break-out and no URL scheme, and libinjection
+// clears its SQLi and XSS classes, so a text run cannot carry an executable
+// payload: a hit the prose triggers is the same word-in-text false-positive
+// class sentence and clause confirmation waive (#334), while the blob's
+// hits are matched against a magic-checked, code-screened image. A command
+// beside the picture fails the prose shape and keeps its weight.
 var markupPictureRules = map[int]bool{932235: true, 932260: true, 941130: true, 941170: true}
 
 // markupElements are the elements that only structure or style text, plus img.
@@ -331,8 +336,9 @@ func allInertMarkupPicture(values []string) bool {
 // inertMarkupPicture reports whether a value is inert markup that carries at
 // least one confirmed picture: every data URL in it sits in an img src that
 // passes the strict check, and every text run is plain prose without one.
-// The prose bound keeps the command-family rules' hits attributable to the
-// picture: their patterns need metacharacters the prose shape does not allow.
+// The prose bound keeps a text run from carrying an executable payload, so
+// a waived rule hit on it is a word-in-text false positive; a command beside
+// the picture fails the shape and keeps its weight.
 func inertMarkupPicture(value string) bool {
 	if !inertRawMarkup(value) {
 		return false
@@ -364,7 +370,7 @@ func markupPictureStep(rest string) (length int, picture bool) {
 }
 
 // markupPictureTag takes one tag token: the length it consumes, and whether
-// it holds a confirmed picture. A tag that does not qualifies reports
+// it holds a confirmed picture. A tag that does not qualify reports
 // length 0.
 func markupPictureTag(rest string) (int, bool) {
 	length := markupToken(rest)

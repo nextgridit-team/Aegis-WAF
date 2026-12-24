@@ -109,8 +109,10 @@ func markupImageLegibleAfter(content []byte, position int) bool {
 // markupPictureTextPattern is the prose shape opened to single words, because
 // editor saves label pictures with them ("Before:"), and with a trailing
 // colon, because they lead into a picture with one ("Here is the
-// screenshot:"). The class still excludes every metacharacter the
-// command-family patterns need.
+// screenshot:"). The shape keeps a run out of any metacharacter, attribute
+// context or executable URL scheme, so text that passes it cannot carry an
+// executable payload; a rule that reads words in it is a false positive of
+// the sentence-confirmation class.
 var markupPictureTextPattern = regexp.MustCompile(`^[\p{L}\p{N}]+(?:[ ,.!?:]+[\p{L}\p{N}]+)*[.!?:]?$`)
 
 // markupPictureText reports whether a text run of a picture-bearing save is
