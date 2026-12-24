@@ -548,7 +548,7 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 		}
 		next.policyBindings[site] = bindings
 	}
-	return nil
+	return a.attachCanaryEngines(ctx, tx, next, pack)
 }
 
 // validateManagedOptions runs the compile's option validation without
