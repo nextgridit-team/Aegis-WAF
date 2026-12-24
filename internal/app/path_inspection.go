@@ -100,3 +100,17 @@ func collectPathFields(tx types.Transaction, added map[string]bool, result *mana
 	}
 	sort.Strings(result.PathFields)
 }
+
+// path-segment inspection options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizePathInspectionOptions(o *managedSignatureOptions) error {
+	if o.PathInspection == "" {
+		o.PathInspection = "on"
+	}
+	if o.PathInspection != "on" && o.PathInspection != "off" {
+		return invalid("path inspection must be on or off")
+	}
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizePathInspectionOptions) }
