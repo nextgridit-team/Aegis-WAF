@@ -347,3 +347,23 @@ func inspectXML(tx types.Transaction, contentType string, body []byte, strict bo
 	}
 	return recorded, false
 }
+
+// XML inspection options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeXMLInspectionOptions(o *managedSignatureOptions) error {
+	if o.XMLInspection == "" {
+		o.XMLInspection = "on"
+	}
+	if o.XMLInspection != "on" && o.XMLInspection != "off" {
+		return invalid("XML inspection must be on or off")
+	}
+	if o.XMLInspectionStrict == "" {
+		o.XMLInspectionStrict = "off"
+	}
+	if o.XMLInspectionStrict != "on" && o.XMLInspectionStrict != "off" {
+		return invalid("XML inspection strict must be on or off")
+	}
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeXMLInspectionOptions) }

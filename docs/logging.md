@@ -75,7 +75,7 @@ A persistently failing stdout sink therefore retains rows indefinitely by design
 
 Cleanup uses database coordination, bounded transactions and catch-up passes when a batch limit is reached. Normal checks settle to a five-second interval when caught up. Database outages, export failures, an upgrade backlog or insufficient storage throughput can extend physical retention. This is a retention target, not a guaranteed hard disk-size cap. Deleted PostgreSQL space becomes reusable; files do not necessarily shrink immediately.
 
-**System → Logs & retention** shows both retention windows, export backlog, last checks, cleanup totals/errors, table size and current-replica drop counters. The management API exposes the same state at `GET /api/log-settings`; revision-checked changes use `PUT /api/log-settings`. [API contract](management-api.md#global-log-retention).
+**System → Logs & retention** shows both retention windows, export backlog, last checks, cleanup totals/errors, table size and current-replica drop counters. The management API exposes the same state at `GET /api/log-settings`; revision-checked changes use `PUT /api/log-settings`. [API contract](management-api/18-log-retention.md#global-log-retention).
 
 ## Delivery and failure behavior
 

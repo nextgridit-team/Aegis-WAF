@@ -1,0 +1,7 @@
+---
+category: Security
+title: detection pack rules percent-decode body values
+---
+
+- **Pack rules now run `t:urlDecodeUni`, closing the encoded-body bypass.** The detection pack's 20 rules matched raw `ARGS`, `ARGS_NAMES` and `REQUEST_BODY` values with `t:none`. Query and form values arrive already percent-decoded by the parsers, but placements no parser decodes — multipart parts, JSON strings, text bodies — reached the regexes still encoded, so a payload sent percent-encoded there matched nothing. That is exactly how the two remaining efficacy-suite misses were sent: GoTestWAF's URL encoder (`url.PathEscape`) plus its HTMLMultipartForm placeholder writes the encoded payload into a multipart field. `urlDecodeUni` is the transform CRS itself applies to these targets, so the pack now sees the same decoded view CRS sees: values are decoded for matching only, stored collections are untouched, and the #217 decoded-prose false-positive waivers keep operating on raw values. Benign look-alikes sent the same way (percent-encoded prose, help text naming `--exec`) stay allowed — the anchored regexes still do not match prose.
+- Held-out additions (`code-exec-args`, add-only): six percent-encoded attack cases across JSON and multipart placements and three percent-encoded benign look-alikes, plus a walker-level regression test (`TestDetectionPackEncodedPlacements`) covering multipart, JSON and text placements for all three families.

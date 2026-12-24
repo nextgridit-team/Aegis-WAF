@@ -24,4 +24,4 @@ For shipped changes, update [the dated change history](../CHANGELOG.md), relevan
 
 ## Management API twins are generated
 
-`docs/management-api.md` and `internal/app/agent_management_contract.md` are generated from the split area files in [docs/management-api/](management-api/README.md) — never hand-edit the twins. Make the change in the area file, run `make management-api`, and commit the area file with both regenerated twins. Continuous integration runs the drift check (`make management-api-check`), so a stale or hand-edited twin fails the build; the check also replaces the old byte-comparison of the two twins.
+The management API reference lives only in the split area files under [docs/management-api/](management-api/README.md). The Go binary embeds those files and concatenates them at runtime for the `get_management_contract` MCP tool, so there is nothing to regenerate: make the change in the area file and commit it. Continuous integration runs `make management-api-check`, which proves the served contract equals the area files on disk.
