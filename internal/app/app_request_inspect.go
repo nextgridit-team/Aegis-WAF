@@ -22,7 +22,6 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 		f.policyID = f.selected.ID
 		f.policyRevision = f.selected.Revision
 		f.policyName = f.selected.Name
-		f.managed = f.selected.Managed
 	}
 	f.secureResponse = f.secureResponse || f.policy.forwardedProto(r) == "https"
 	f.exemptions = []string{}
@@ -304,30 +303,64 @@ func (f *requestFlow) evaluateTrapPolicy() {
 	}
 }
 
-// beginManagedInspection runs managed-signature request inspection and, when
-// response inspection is also on, arms the response state the proxy reads.
-// It returns the cleanup Public defers, or nil when nothing was inspected.
-func (f *requestFlow) beginManagedInspection(r *http.Request) func() {
-	if f.botEndpoint || f.trapHit || f.managed == nil || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked {
-		return nil
+// skipManagedInspection reports whether this flow never inspects managed
+// signatures: bot and trap endpoints answer themselves, and network,
+// protection or trap verdicts have already decided the request.
+func (f *requestFlow) skipManagedInspection() bool {
+	return f.botEndpoint || f.trapHit || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked
+}
+
+// answerCompilingEngine answers a request whose engine is still compiling
+// under Block (a 503 with the compiling inspection result) and reports
+// whether it answered; Observe records the inspection and lets the flow
+// continue.
+func (f *requestFlow) answerCompilingEngine(options managedSignatureOptions) bool {
+	result, serve := managedCompilingResult(options, f.rt.site, f.w, f.r)
+	f.managedResult = result
+	return serve
+}
+
+// beginManagedInspection resolves the shared managed-signature engine the
+// selected policy compiles to (issue #236: the engine cache compiles it on
+// demand) and runs request inspection, arming the response state the proxy
+// reads when response inspection is also on. It returns the cleanup Public
+// defers and whether the request continues: a compile failure or a
+// still-compiling engine under Block is answered here and stops the flow,
+// while Observe records a "compiling" inspection and continues.
+func (f *requestFlow) beginManagedInspection(r *http.Request) (func(), bool) {
+	if f.skipManagedInspection() {
+		return nil, true
 	}
-	managed := f.managed
+	managed, options, engineCompiling, engineReady := f.app.managedRequestEngine(f.rt.site, f.selected, f.w, r)
+	if !engineReady {
+		return nil, false
+	}
+	if managed == nil {
+		return nil, !engineCompiling || !f.answerCompilingEngine(options)
+	}
+	return f.armManagedInspection(managed, options, r), true
+}
+
+// armManagedInspection arms the response state the proxy reads when response
+// inspection is on, then runs request inspection and returns the cleanup
+// Public defers.
+func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, options managedSignatureOptions, r *http.Request) func() {
 	cleanup := managedInspectionCleanup{}
-	if managed.Options.ResponseMode != "off" {
+	if options.ResponseMode != "off" {
 		ctx, cancel := context.WithCancel(r.Context())
 		cleanup.cancel = cancel
-		cleanup.state = &managedResponseState{runtime: managed, result: &f.managedResult, blocked: &f.managedBlocked, cancel: cancel, app: f.app, site: f.rt.site, clientIP: f.clientIP, reliable: f.reliableIdentity}
+		cleanup.state = &managedResponseState{runtime: managed, options: options, result: &f.managedResult, blocked: &f.managedBlocked, cancel: cancel, app: f.app, site: f.rt.site, clientIP: f.clientIP, reliable: f.reliableIdentity}
 		r = r.WithContext(context.WithValue(ctx, managedResponseKey{}, cleanup.state))
 	}
 	// The application's declarations are request-scoped (#301): they
 	// ride the request like the endpoint profile, so the shared engine
 	// never sees them.
-	waivers := effectiveRichTextWaivers(managed.Options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
+	waivers := effectiveRichTextWaivers(options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
 	r = r.WithContext(withRichTextWaivers(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile), waivers))
 	f.r = r
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body
-	f.managedResult, f.managedBlocked, f.managedStatus = f.app.inspectManaged(managed, r, f.clientIP, f.reliableIdentity)
+	f.managedResult, f.managedBlocked, f.managedStatus = f.app.inspectManaged(managed, options, r, f.clientIP, f.reliableIdentity)
 	return cleanup.run
 }
 

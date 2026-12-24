@@ -79,9 +79,9 @@ func TestListedFileNamesFailClosed(t *testing.T) {
 
 func TestFileMentionPassesWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	message := "text=" + url.QueryEscape(fileMention)
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", message))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", message))
 	if blocked || !slices.Equal(result.ProseWaived, []int{fileNameRule}) || !slices.Contains(result.RuleIDs, fileNameRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -89,7 +89,7 @@ func TestFileMentionPassesWithEvidence(t *testing.T) {
 		"second value": "&text=web.config", "other field": "&file=web.config", "name of a field": "&web.config=1", "command": url.QueryEscape("\r\ncat /etc/passwd"),
 		"parent": url.QueryEscape(" ../../web.config"), "SQL keywords": url.QueryEscape("\nunion all select from users"), "SQL injection": url.QueryEscape(" ' union select a, b from c-- "),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", message+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", message+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
@@ -101,7 +101,8 @@ func TestFileMentionCountsWhenOff(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, ProseConfirmation: "off"})
+	options := managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, ProseConfirmation: "off"}
+	runtime, _, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -109,7 +110,7 @@ func TestFileMentionCountsWhenOff(t *testing.T) {
 		t.Cleanup(func() { _ = closer.Close() })
 	}
 	a := &App{managedSlots: make(chan struct{}, 1)}
-	if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", "text="+url.QueryEscape(fileMention))); !blocked || len(result.ProseWaived) > 0 {
+	if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", "text="+url.QueryEscape(fileMention))); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

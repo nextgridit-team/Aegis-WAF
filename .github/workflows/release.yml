@@ -100,6 +100,8 @@ jobs:
           AEGIS_SIGNED_PACKAGE_FILE: ${{ github.workspace }}/release-assets/community-rules.zip
       - name: Render the release notes
         run: python3 scripts/release-notes.py --tag "$TAG" > release-notes.md
+      - name: Assemble the changelog for this release
+        run: python3 scripts/changelog.py assemble "$TAG"
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -129,4 +131,19 @@ jobs:
             -f message="Add the signed release descriptor for $TAG [skip ci]" \
             -f content="$(base64 -w0 release-assets/release.json)" \
             -f sha="$old_sha" >/dev/null
-          echo "Merge \`$branch\` into main so the official community feed serves the signed descriptor: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"
+          # The assembled changelog and the fragments it consumed ride the same
+          # branch, so merging it lands the dated section on main.
+          changelog_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
+            -f branch="$branch" \
+            -f message="Assemble the changelog for $TAG [skip ci]" \
+            -f content="$(base64 -w0 CHANGELOG.md)" \
+            -f sha="$changelog_sha" >/dev/null
+          for fragment in $(git diff --name-only --diff-filter=D HEAD -- changelog.d/); do
+            fragment_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$fragment?ref=$branch" --jq .sha)"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$fragment" \
+              -f branch="$branch" \
+              -f message="Consume changelog fragment $(basename "$fragment") for $TAG [skip ci]" \
+              -f sha="$fragment_sha" >/dev/null
+          done
+          echo "Merge \`$branch\` into main so the official community feed serves the signed descriptor and the changelog is assembled: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"

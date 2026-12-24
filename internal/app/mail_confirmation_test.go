@@ -78,9 +78,9 @@ func TestMailHeaderPatternFailsClosed(t *testing.T) {
 
 func TestQuotedMailPassesWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	message := "text=" + url.QueryEscape("Thanks.\r\n\r\n"+quotedMail+"\r\n\r\nSee you")
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", message))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", message))
 	if blocked || !slices.Equal(result.ProseWaived, []int{mailHeaderRule}) || !slices.Contains(result.RuleIDs, mailHeaderRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -88,7 +88,7 @@ func TestQuotedMailPassesWithEvidence(t *testing.T) {
 		"second value": "&text=" + url.QueryEscape("a@example.com\r\nTo: b@example.net"), "other field": "&email=" + url.QueryEscape("a@example.com\r\nTo: b@example.net"), "command": url.QueryEscape("\r\nRCPT TO:<b@example.net>"),
 		"SQL injection": url.QueryEscape("' union select a, b from c-- "), "SQL keywords": url.QueryEscape("\r\nunion all select from users"), "shell command": url.QueryEscape("\r\n;cat /etc/passwd"),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", message+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", message+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
@@ -103,21 +103,25 @@ func TestQuotedMailCountsWhenOff(t *testing.T) {
 	pack, _ := bundledDetectionPack(t)
 	for name, options := range map[string]managedSignatureOptions{"prose off": {DetectionPack: true, ProseConfirmation: "off"}, "pack off": {}} {
 		options.SetID, options.Mode, options.Paranoia, options.Threshold, options.BodyLimit = set.ID, "block", 1, 5, 1<<20
-		runtime, e := compileManagedSignaturesWithPack(set, options, pack)
+		runtime, options, e := compilePackRuntime(t, set, options, pack)
 		if e != nil {
 			t.Fatal(e)
 		}
 		if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
 			t.Cleanup(func() { _ = closer.Close() })
 		}
-		if runtime.MailHeaders != nil {
+		// The shared runtime carries the set-derived mail pattern for every
+		// policy with this engine key (issue #236), so the pattern is present
+		// whenever the set mounts the pack; only a set without the pack —
+		// the "pack off" compile — leaves it off the runtime.
+		if !options.DetectionPack && runtime.MailHeaders != nil {
 			t.Errorf("%s: mail confirmation is on", name)
 		}
 		if !options.DetectionPack {
 			continue
 		}
 		a := &App{managedSlots: make(chan struct{}, 1)}
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/messages", "text="+url.QueryEscape("Hi\r\n\r\n"+quotedMail))); !blocked || len(result.ProseWaived) > 0 {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/messages", "text="+url.QueryEscape("Hi\r\n\r\n"+quotedMail))); !blocked || len(result.ProseWaived) > 0 {
 			t.Errorf("%s: blocked=%v waived=%v", name, blocked, result.ProseWaived)
 		}
 	}

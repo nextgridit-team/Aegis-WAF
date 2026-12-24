@@ -39,12 +39,12 @@ func TestJSONLines(t *testing.T) {
 func TestJSONLinesInspected(t *testing.T) {
 	t.Parallel()
 	const attack = `"x\u0027 UNION SELECT login, secret FROM accounts-- -"`
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	for line := range 4 {
 		lines := []string{`{"q":"a"}`, `{"q":"b"}`, `[{"q":"c"}]`, `{"q":"d"}`}
 		lines[line] = `{"q":` + attack + `}`
 		r := decodeRequest("POST", "/collect", beaconType, strings.Join(lines, "\n"), nil)
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 		if !blocked || !slices.Contains(result.RuleIDs, 942100) {
 			t.Errorf("line %d: blocked=%v ids=%v", line, blocked, result.RuleIDs)
 		}
@@ -56,9 +56,9 @@ func TestJSONLinesInspected(t *testing.T) {
 func TestJSONLinesForwarded(t *testing.T) {
 	t.Parallel()
 	const body = "{\"a\":1}\r\n\r\n{\"b\":2}\r\n"
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	r := decodeRequest("POST", "/collect", beaconType, body, nil)
-	if result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); blocked {
+	if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
 		t.Fatal(result.RuleIDs)
 	}
 	forwarded, e := io.ReadAll(r.Body)
@@ -125,7 +125,7 @@ func FuzzJSONLines(f *testing.F) {
 // BenchmarkJSONLines compares lines with the same documents as one array.
 func BenchmarkJSONLines(b *testing.B) {
 	const document = `{"event":"click","target":"basket","n":1}`
-	a, runtime := decodeRuntime(b, "block", nil)
+	a, runtime, options := decodeRuntime(b, "block", nil)
 	for _, test := range []struct{ name, body string }{
 		{"lines", strings.Repeat(document+"\n", 100)},
 		{"array", "[" + strings.Repeat(document+",", 99) + document + "]"},
@@ -133,7 +133,7 @@ func BenchmarkJSONLines(b *testing.B) {
 		b.Run(fmt.Sprintf("%s/%dB", test.name, len(test.body)), func(b *testing.B) {
 			for b.Loop() {
 				r := decodeRequest("POST", "/collect", beaconType, test.body, nil)
-				if result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); blocked {
+				if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
 					b.Fatal(result.RuleIDs)
 				}
 				_ = r.Body.Close()

@@ -95,9 +95,9 @@ func TestIsBooleanSearch(t *testing.T) {
 // mutate.
 func structuredInspect(t testing.TB, value string, mutate func(*managedSignatureOptions)) (managedSignatureResult, bool) {
 	t.Helper()
-	a, runtime := proseRuntime(t, "block", mutate)
+	a, runtime, options := proseRuntime(t, "block", mutate)
 	r := proseRequest("POST", "/notes", "note="+url.QueryEscape(value))
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
@@ -130,9 +130,9 @@ func TestStructuredTextKeepsAttacksBlocked(t *testing.T) {
 // TestStructuredTextNeedsEveryValue sends a search and an attack under one
 // name: neither may lend its verdict to the other.
 func TestStructuredTextNeedsEveryValue(t *testing.T) {
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	body := "note=" + url.QueryEscape(exclusionFor) + "&note=" + url.QueryEscape("1' or 1=1-- -")
-	result, blocked, _ := a.inspectManaged(runtime, proseRequest("POST", "/notes", body), netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, proseRequest("POST", "/notes", body), netip.MustParseAddr("203.0.113.4"))
 	if !blocked || len(result.SearchWaived) != 0 {
 		t.Errorf("blocked=%v waived=%v", blocked, result.SearchWaived)
 	}
@@ -141,12 +141,12 @@ func TestStructuredTextNeedsEveryValue(t *testing.T) {
 // TestStructuredTextWithMarkup sends a list, a search and inert markup in one
 // request: each family waives its own hits, and an attack beside them blocks.
 func TestStructuredTextWithMarkup(t *testing.T) {
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	body := "list=" + url.QueryEscape(taskList) + "&search=" + url.QueryEscape(exclusionFor) +
 		"&html=" + url.QueryEscape(`<p style="color:red">Hello</p>`)
 	for suffix, want := range map[string]bool{"": false, "&id=" + url.QueryEscape("1' or 1=1-- -"): true} {
 		r := proseRequest("POST", "/notes", body+suffix)
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 		_ = r.Body.Close()
 		if blocked != want {
 			t.Errorf("with %q: blocked=%v, want %v; ids=%v", suffix, blocked, want, result.RuleIDs)
@@ -254,11 +254,11 @@ func BenchmarkStructuredText(b *testing.B) {
 		}
 	})
 	for _, mode := range []string{"on", "off"} {
-		a, runtime := proseRuntime(b, "block", func(o *managedSignatureOptions) { o.ProseStructured = mode })
+		a, runtime, options := proseRuntime(b, "block", func(o *managedSignatureOptions) { o.ProseStructured = mode })
 		b.Run("request "+mode, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				r := proseRequest("POST", "/notes", "note="+url.QueryEscape(taskList))
-				if _, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); blocked != (mode == "off") {
+				if _, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked != (mode == "off") {
 					b.Fatalf("structured text %s: blocked=%v", mode, blocked)
 				}
 				_ = r.Body.Close()

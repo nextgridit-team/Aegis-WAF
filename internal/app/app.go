@@ -64,7 +64,6 @@ type snapshot struct {
 	rateState         *sharedRateState
 	localGeo          *localGeoPolicy
 	managedSets       map[string]signatureSet
-	managedWAFs       map[string]*managedSignatureRuntime
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
 	certificates      map[int64]*tls.Certificate
@@ -123,6 +122,7 @@ type App struct {
 	regions                       atomic.Pointer[regionCache]
 	geoHTTP                       http.RoundTripper
 	managedSlots                  chan struct{}
+	engines                       *engineCache
 	cacheMu                       sync.Mutex
 	cacheAt                       time.Time
 	cacheVersion                  int64
@@ -182,7 +182,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.AccessSpoolDir != "" {
 		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)

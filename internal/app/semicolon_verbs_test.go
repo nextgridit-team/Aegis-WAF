@@ -115,9 +115,9 @@ func FuzzSentenceVerbs(f *testing.F) {
 
 func TestSentenceVerbsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	field := "text=" + url.QueryEscape(wrongDate)
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes", field))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", field))
 	if blocked || !slices.Equal(result.ProseWaived, []int{windowsCommandRule, stackedRule}) || !slices.Contains(result.RuleIDs, stackedRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -125,7 +125,7 @@ func TestSentenceVerbsPassWithEvidence(t *testing.T) {
 		"second value": "&text=" + url.QueryEscape("1; drop table members"), "other field": "&b=" + url.QueryEscape("1; drop table members"), "same value": url.QueryEscape("; drop table members"), "name of a field": "&" + url.QueryEscape("1; drop table members") + "=1",
 		"command": url.QueryEscape("\n;cat /etc/passwd"), "Windows command": url.QueryEscape("; powershell -enc aQBkAA=="), "SQL injection": url.QueryEscape("' union select a, b from c-- "),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes", field+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", field+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}

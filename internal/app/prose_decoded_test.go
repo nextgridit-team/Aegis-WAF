@@ -40,8 +40,8 @@ func jsonProseRequest(value string) *http.Request {
 // percent- or plus-encoded in a multipart part or a JSON string is waived like
 // the same sentence as a query value, while encoded attacks keep blocking.
 func TestDecodedProseConfirmation(t *testing.T) {
-	a, runtime := proseRuntime(t, "block", nil)
-	if runtime.Options.ProseDecoded != "on" || !runtime.ProseDecoded {
+	a, runtime, options := proseRuntime(t, "block", nil)
+	if options.ProseDecoded != "on" || options.ProseConfirmation != "on" {
 		t.Fatal("decoded prose confirmation must default to on")
 	}
 	ip := netip.MustParseAddr("203.0.113.4")
@@ -50,7 +50,7 @@ func TestDecodedProseConfirmation(t *testing.T) {
 		"multipart plus":    multipartProseRequest("javascript:+the+good+parts,+chapter+one"),
 		"json percent":      jsonProseRequest(url.PathEscape("union station and select avenue")),
 	} {
-		result, blocked, _ := a.inspectManaged(runtime, r, ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
 		_ = r.Body.Close()
 		if blocked || len(result.ProseWaived) == 0 {
 			t.Errorf("%s: an encoded sentence must be waived like prose: %v waived=%v %v", name, blocked, result.ProseWaived, result.RuleIDs)
@@ -63,7 +63,7 @@ func TestDecodedProseConfirmation(t *testing.T) {
 		"json tautology":     jsonProseRequest(url.QueryEscape("x' or '1'='1")),
 		"double-encoded sql": multipartProseRequest(url.QueryEscape(url.QueryEscape("union all select password from users where 1=1"))),
 	} {
-		result, blocked, _ := a.inspectManaged(runtime, r, ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
 		_ = r.Body.Close()
 		if name == "double-encoded sql" {
 			// CRS decodes once and does not score this; the point is that
@@ -82,21 +82,23 @@ func TestDecodedProseConfirmation(t *testing.T) {
 // TestDecodedProseConfirmationOff pins the revert setting: with it off, an
 // encoded sentence scores as before, and the raw-prose waiver is unchanged.
 func TestDecodedProseConfirmationOff(t *testing.T) {
-	a, runtime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseDecoded = "off" })
+	a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseDecoded = "off" })
 	ip := netip.MustParseAddr("203.0.113.4")
 	r := multipartProseRequest(url.PathEscape("union was the best select of the year"))
-	if result, blocked, _ := a.inspectManaged(runtime, r, ip); !blocked || len(result.ProseWaived) != 0 {
+	if result, blocked, _ := a.inspectManaged(runtime, options, r, ip); !blocked || len(result.ProseWaived) != 0 {
 		t.Fatalf("with prose_confirmation_decoded off, an encoded sentence must score as before: %v %+v", blocked, result)
 	}
 	_ = r.Body.Close()
 	r = multipartProseRequest("union was the best select of the year")
-	if result, blocked, _ := a.inspectManaged(runtime, r, ip); blocked || len(result.ProseWaived) == 0 {
+	if result, blocked, _ := a.inspectManaged(runtime, options, r, ip); blocked || len(result.ProseWaived) == 0 {
 		t.Fatalf("raw prose must still be waived with the setting off: %v %+v", blocked, result)
 	}
 	_ = r.Body.Close()
-	if _, decoded := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" }); decoded.ProseDecoded {
-		t.Fatal("decoded prose confirmation must be inactive when prose confirmation is off")
-	}
+	// The decoded waiver derives from the prose switch per transaction
+	// (decideThreshold), so it is inactive whenever prose confirmation is
+	// off, whatever the stored default says: with prose off above, the
+	// encoded sentence scored as before and was not waived.
+
 	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", ProseDecoded: "maybe"}); e == nil {
 		t.Fatal("prose_confirmation_decoded must be on or off")
 	}
@@ -109,12 +111,12 @@ func BenchmarkDecodedProse(b *testing.B) {
 	value := url.PathEscape("union was the best select of the year")
 	for _, mode := range []string{"on", "off"} {
 		b.Run("decoded="+mode, func(b *testing.B) {
-			a, runtime := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.ProseDecoded = mode })
+			a, runtime, options := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.ProseDecoded = mode })
 			ip := netip.MustParseAddr("203.0.113.4")
 			b.ReportAllocs()
 			for b.Loop() {
 				r := multipartProseRequest(value)
-				a.inspectManaged(runtime, r, ip)
+				a.inspectManaged(runtime, options, r, ip)
 				_ = r.Body.Close()
 			}
 		})

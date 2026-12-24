@@ -360,7 +360,7 @@ def expect_status(port, path, status, seconds=30):
 def policy_save_input(view, applications):
     """Convert a policy view from GET /api/policies into the documented PUT body.
 
-    Responses carry versioned `rules` snapshots (docs/management-api.md), which
+    Responses carry versioned `rules` snapshots (docs/management-api/), which
     are not writable; saves accept `rule_ids` for community mitigations and
     policy groups instead."""
     spec = json.loads(json.dumps(view["spec"]))

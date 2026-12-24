@@ -28,7 +28,7 @@ func managedPublicFixture(t *testing.T, upstreamURL string, overrides ...managed
 		options.SetID = set.ID
 	}
 	options, _ = normalizeManagedSignatures(options)
-	runtime, e := compileManagedSignatures(set, options)
+	runtime, options, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -39,7 +39,12 @@ func managedPublicFixture(t *testing.T, upstreamURL string, overrides ...managed
 	// fixture never configures).
 	policy.connectionMode = "block"
 	a := &App{managedSlots: make(chan struct{}, 64), access: make(chan accessEvent, 1024)}
-	a.active.Store(&snapshot{routes: map[string]*route{"managed.test": {site: Site{ID: 1}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Managed", Priority: 10000, Protection: policy, ManagedOptions: options, Managed: runtime}}}})
+	// Seed the engine cache with the compiled runtime so the fixture
+	// exercises the shared-engine lookup a replica performs.
+	engines := newEngineCache(defaultManagedEngineMemory)
+	engines.install(runtime.Key, runtime, engineEstimate(&set))
+	a.engines = engines
+	a.active.Store(&snapshot{routes: map[string]*route{"managed.test": {site: Site{ID: 1}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Managed", Priority: 10000, Protection: policy, ManagedOptions: options, ManagedKey: runtime.Key, ManagedSet: &set}}}})
 	return a
 }
 func TestManagedSignaturesPreserveStreamingAndHTTP2(t *testing.T) {
@@ -174,7 +179,7 @@ func TestManagedBodyConcurrentCloseUnblocksRead(t *testing.T) {
 }
 func TestManagedUnknownLengthObserveBody(t *testing.T) {
 	set, _ := bundledSignatureSet()
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", BodyLimit: 4096})
+	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", BodyLimit: 4096})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -186,7 +191,7 @@ func TestManagedUnknownLengthObserveBody(t *testing.T) {
 	r.Header.Set("User-Agent", "browser")
 	r.Header.Set("Accept", "text/html")
 	r.Header.Set("Content-Type", "application/octet-stream")
-	result, blocked, _ := a.inspectManaged(runtime, r, mustManagedIP())
+	result, blocked, _ := a.inspectManaged(runtime, options, r, mustManagedIP())
 	if blocked || result.Inspection != "partial" {
 		t.Fatal("unknown-length capped Observe rejected", result)
 	}
