@@ -219,3 +219,16 @@ func normalizeUploadNames(value string) (string, error) {
 	}
 	return value, invalid("upload name confirmation must be on or off")
 }
+
+// upload-name confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeUploadNameOptions(o *managedSignatureOptions) error {
+	v, e := normalizeUploadNames(o.UploadNames)
+	if e != nil {
+		return e
+	}
+	o.UploadNames = v
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeUploadNameOptions) }

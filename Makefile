@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal production-test fmt lint management-api management-api-check
+.PHONY: build dashboard test integration container-test browser-test rehearsal production-test fmt lint management-api-check
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -23,12 +23,10 @@ rehearsal:
 	python3 tests/release-rehearsal.py --image "$(AEGIS_IMAGE)" $(REHEARSAL_ARGS)
 fmt:
 	gofmt -w cmd internal
-	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../compose.production.yaml $$(find ../docs -maxdepth 1 -name '*.md' ! -name 'management-api.md' | sort) ../README.md
+	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../compose.production.yaml $$(find ../docs -maxdepth 1 -name '*.md' | sort) ../README.md
 lint:
 	@base="$$(git merge-base HEAD origin/main)"; \
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev="$$base" ./...; \
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
-management-api:
-	python3 scripts/generate-management-contract.py --write
 management-api-check:
-	python3 scripts/generate-management-contract.py --check
+	go test -count=1 -run TestAgentManagementContractMatchesAreaFiles ./internal/app/

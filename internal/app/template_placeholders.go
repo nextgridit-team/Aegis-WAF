@@ -149,3 +149,16 @@ func normalizeTemplateConfirmation(value string) (string, error) {
 	}
 	return value, invalid("template confirmation must be on or off")
 }
+
+// template confirmation options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeTemplateOptions(o *managedSignatureOptions) error {
+	v, e := normalizeTemplateConfirmation(o.TemplateConfirmation)
+	if e != nil {
+		return e
+	}
+	o.TemplateConfirmation = v
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeTemplateOptions) }

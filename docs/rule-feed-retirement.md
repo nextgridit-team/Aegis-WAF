@@ -142,8 +142,8 @@ trust the metadata without re-deriving it:
   `GET /api/rule-feeds/{id}/items` returns `retired: true` and `replaced_by`).
 - The Rules page marks a retired rule and names its successor, in both the
   catalogue review panel and the policy editor picker.
-- `docs/management-api.md` and `internal/app/agent_management_contract.md` stay
-  byte-identical (`make`/CI compares them).
+- the served management contract stays equal to the area files under
+  `docs/management-api/` (`make management-api-check` proves it).
 
 ### 1.4 Following policies
 

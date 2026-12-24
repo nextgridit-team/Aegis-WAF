@@ -360,7 +360,7 @@ def expect_status(port, path, status, seconds=30):
 def policy_save_input(view, applications):
     """Convert a policy view from GET /api/policies into the documented PUT body.
 
-    Responses carry versioned `rules` snapshots (docs/management-api.md), which
+    Responses carry versioned `rules` snapshots (docs/management-api/), which
     are not writable; saves accept `rule_ids` for community mitigations and
     policy groups instead."""
     spec = json.loads(json.dumps(view["spec"]))
@@ -380,10 +380,26 @@ def policy_save_input(view, applications):
 
 
 def load_state(state_dir):
+    """Read the trial state written by 'up' (issue #139).
+
+    A missing file is a usage error ('run up first'). A state.json that
+    cannot be read or decoded, or that holds something other than a JSON
+    object, is corrupt harness state: it fails with a usage error naming
+    the file and the reason, not a traceback.
+    """
     state_file = Path(state_dir) / "state.json"
     if not state_file.exists():
         raise SystemExit(f"no trial state at {state_file}; run 'up' first")
-    return json.loads(state_file.read_text())
+    try:
+        state = json.loads(state_file.read_text())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"cannot load state {state_file}: {error}") from error
+    if not isinstance(state, dict):
+        raise SystemExit(
+            f"cannot load state {state_file}: expected a JSON object, "
+            f"got {type(state).__name__}"
+        )
+    return state
 
 
 def prepare_state_dir(argument):
