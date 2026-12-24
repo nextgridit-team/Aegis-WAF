@@ -16,6 +16,11 @@ For application changes, follow [development and verification](docs/development.
 enforce it on changed lines.
 Every application change starts as an issue and lands through a reviewed pull request; see the
 [issue → PR → review → merge workflow](docs/agent-workflow.md).
+Describe every application change in a changelog fragment — a new
+`changelog.d/<issue>-<slug>.md` file (see [changelog.d/README.md](changelog.d/README.md)) —
+instead of editing `CHANGELOG.md`, which is assembled from fragments at release
+time and fails PR hygiene when edited directly. Docs-only and test-only changes
+need no fragment.
 Use synthetic or sanitized fixtures. Do not submit credentials, personal traffic
 or code copied without compatible licensing. Report security issues using the
 [security guidance](docs/security.md).
