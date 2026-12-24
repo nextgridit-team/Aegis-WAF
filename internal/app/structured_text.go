@@ -24,9 +24,13 @@ import (
 //     cannot be part of a valid SQL statement; see isBooleanSearch.
 //
 // Tasks and steps such as "2. Create an account (free)" are the third shape
-// (issue #429); see statement_verbs.go. Only 942360 is waived on them. Words
-// such as user in front of a remark in parentheses are in function_words.go
-// (issue #452).
+// (issue #429); see statement_verbs.go. Only 942360 is waived on them.
+//
+// Words such as confirm in front of a remark in parentheses (issue #459) are in
+// script_words.go. Only 941390 is waived on them.
+//
+// Words such as user in front of a remark in parentheses are in
+// function_words.go (issue #452).
 
 const (
 	// searchMaxBytes and searchMaxTokens bound a Boolean search.
@@ -251,6 +255,9 @@ func (w *waiverContext) waiveStructured(state plugintypes.TransactionState, id i
 	case searchConfirmable(id) && w.structured.all(state, data, "search", isBooleanSearch):
 		w.removed += weight
 		w.search.add(id)
+	case id == scriptCallRule && w.structured.all(state, data, "script", onlyScriptWords(w.modes.files)):
+		w.removed += weight
+		w.prose.add(id)
 	}
 }
 
