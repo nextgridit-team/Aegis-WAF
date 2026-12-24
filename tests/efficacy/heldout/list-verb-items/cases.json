@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for short release-note and task list items that begin with a verb such as Update, Create, Drop, Load, Rename or Insert followed by an object word, which rule 942360 reads as an SQL statement. Self-authored and synthetic. Benign cases (expect=allow) are list items of the kinds release notes, changelogs and task lists contain. Attack cases (expect=block) are statements and statement fragments of the same shape, also with a list marker in front of them. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "ben-update-translations",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Update translations"
+      }
+    },
+    {
+      "id": "ben-update-dependencies",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Update dependencies"
+      }
+    },
+    {
+      "id": "ben-update-locales",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Update translations (de, fr)"
+      }
+    },
+    {
+      "id": "ben-create-account",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Create account"
+      }
+    },
+    {
+      "id": "ben-create-invoices",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Create invoice drafts"
+      }
+    },
+    {
+      "id": "ben-create-backup",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Create backup copy"
+      }
+    },
+    {
+      "id": "ben-load-more",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Load more items"
+      }
+    },
+    {
+      "id": "ben-drop-off",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Drop off the keys at 9"
+      }
+    },
+    {
+      "id": "ben-drop-rows",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Drop expired rows"
+      }
+    },
+    {
+      "id": "ben-rename-folder",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Rename draft folder"
+      }
+    },
+    {
+      "id": "ben-insert-translations",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Insert translations"
+      }
+    },
+    {
+      "id": "ben-multi-bullets",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Update translations\n* Create invoice drafts\n* Load more items"
+      }
+    },
+    {
+      "id": "ben-checkbox",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "text": "- [x] Update dependencies\n- [ ] Create release notes (draft: Sam)"
+      }
+    },
+    {
+      "id": "ben-json-note",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "Moving day:\n* Drop off the keys at 9\n* Delete the old alarm code"
+      }
+    },
+    {
+      "id": "ben-form-notes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/releases/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "version=4.0.0&notes={{url:* Update translations}}"
+    },
+    {
+      "id": "atk-update-set",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Update members set admin=1"
+      }
+    },
+    {
+      "id": "atk-update-lines",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "1.\nupdate members\nset admin=1"
+      }
+    },
+    {
+      "id": "atk-insert-into",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Insert into members values (1)"
+      }
+    },
+    {
+      "id": "atk-insert-values",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Insert members values (1)"
+      }
+    },
+    {
+      "id": "atk-insert-select",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Insert members select a from b"
+      }
+    },
+    {
+      "id": "atk-create-table",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Create table x (a int)"
+      }
+    },
+    {
+      "id": "atk-create-user",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Create user kim"
+      }
+    },
+    {
+      "id": "atk-create-or-replace",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Create or replace view v as select 1"
+      }
+    },
+    {
+      "id": "atk-drop-table",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Drop table members"
+      }
+    },
+    {
+      "id": "atk-load-data",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Load data infile '/etc/passwd' into table x"
+      }
+    },
+    {
+      "id": "atk-rename-table",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Rename table a to b"
+      }
+    },
+    {
+      "id": "atk-delete-from",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Delete from members where 1=1"
+      }
+    },
+    {
+      "id": "atk-delete-short",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "1; delete members"
+      }
+    },
+    {
+      "id": "atk-select-from",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Select secret from members"
+      }
+    },
+    {
+      "id": "atk-select-short",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Select 1"
+      }
+    },
+    {
+      "id": "atk-semicolon-update",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Update translations; drop table members"
+      }
+    },
+    {
+      "id": "atk-union-list",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* 1 union all select a"
+      }
+    },
+    {
+      "id": "atk-alter",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Alter table users add column admin int"
+      }
+    },
+    {
+      "id": "atk-truncate",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Truncate members"
+      }
+    },
+    {
+      "id": "atk-desc",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "notes": "* Desc members"
+      }
+    },
+    {
+      "id": "atk-form-update-set",
+      "expect": "block",
+      "method": "POST",
+      "path": "/releases/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "version=4.0.0&notes={{url:* Update members set admin=1}}"
+    }
+  ]
+}
