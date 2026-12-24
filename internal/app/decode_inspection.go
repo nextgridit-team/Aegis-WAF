@@ -412,3 +412,17 @@ func containsInt(values []int, value int) bool {
 	}
 	return false
 }
+
+// decode inspection options (#405: moved from normalizeManagedSignatures;
+// the body is unchanged, the option struct is now taken by pointer).
+func normalizeDecodeOptions(o *managedSignatureOptions) error {
+	if o.DecodeInspection == "" {
+		o.DecodeInspection = "on"
+	}
+	if o.DecodeInspection != "on" && o.DecodeInspection != "off" {
+		return invalid("decode inspection must be on or off")
+	}
+	return nil
+}
+
+func init() { registerOptionNormaliser(normalizeDecodeOptions) }
