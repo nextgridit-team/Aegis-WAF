@@ -71,8 +71,8 @@ func FuzzPathArguments(f *testing.F) {
 // segment blocks on its detector family with the segment named as evidence,
 // and ordinary REST and content paths pass (issue #194).
 func TestPathInspection(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
-	if runtime.Options.PathInspection != "on" {
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if options.PathInspection != "on" {
 		t.Fatal("path inspection must default to on")
 	}
 	ip := netip.MustParseAddr("203.0.113.4")
@@ -86,7 +86,7 @@ func TestPathInspection(t *testing.T) {
 		"ssti":    {"{{ request.application.__globals__ }}", 934000, 935000},
 	} {
 		target := "/api/items/" + url.PathEscape(test.segment) + "/detail"
-		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", target, "", "", nil), ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", target, "", "", nil), ip)
 		inFamily := slices.ContainsFunc(result.RuleIDs, func(id int) bool { return id >= test.from && id < test.to })
 		if !blocked || !inFamily || !slices.Equal(result.PathFields, []string{"path.3"}) {
 			t.Errorf("%s: injection in a path segment must block on family %d with evidence path.3: %v %v %v", name, test.from, blocked, result.RuleIDs, result.PathFields)
@@ -100,7 +100,7 @@ func TestPathInspection(t *testing.T) {
 		"/shop/jackets;fit=slim/page/2",
 		"/assets/" + url.PathEscape("logo (dark).svg"),
 	} {
-		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", target, "", "", nil), ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", target, "", "", nil), ip)
 		if blocked {
 			t.Errorf("%s: an ordinary path must pass: %v", target, result.RuleIDs)
 		}
@@ -110,12 +110,12 @@ func TestPathInspection(t *testing.T) {
 func TestPathInspectionLimit(t *testing.T) {
 	target := strings.Repeat("/a;b", pathInspectMaxSegments+1)
 	ip := netip.MustParseAddr("203.0.113.4")
-	a, runtime := decodeRuntime(t, "block", nil)
-	if result, blocked, status := a.inspectManaged(runtime, decodeRequest("GET", target, "", "", nil), ip); !blocked || status != 403 || result.Inspection != "path_limit" {
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("GET", target, "", "", nil), ip); !blocked || status != 403 || result.Inspection != "path_limit" {
 		t.Fatalf("over the bound must fail closed in Block: %v %d %+v", blocked, status, result)
 	}
-	a, runtime = decodeRuntime(t, "observe", nil)
-	if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", target, "", "", nil), ip); blocked || result.Inspection != "path_limit" {
+	a, runtime, options = decodeRuntime(t, "observe", nil)
+	if result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", target, "", "", nil), ip); blocked || result.Inspection != "path_limit" {
 		t.Fatalf("Observe records path_limit without blocking: %v %+v", blocked, result)
 	}
 }
@@ -123,9 +123,9 @@ func TestPathInspectionLimit(t *testing.T) {
 // TestPathInspectionOptionOff pins the revert setting: with it off, a path
 // segment is not inspected as an argument, as before.
 func TestPathInspectionOptionOff(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.PathInspection = "off" })
+	a, runtime, options := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.PathInspection = "off" })
 	target := "/api/items/" + url.PathEscape("0 UNION ALL SELECT name, secret FROM vault-- -")
-	if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", target, "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked || len(result.PathFields) != 0 {
+	if result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", target, "", "", nil), netip.MustParseAddr("203.0.113.4")); blocked || len(result.PathFields) != 0 {
 		t.Fatalf("with path_inspection off, a path segment must score as before: %v %+v", blocked, result)
 	}
 	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", PathInspection: "sometimes"}); e == nil {
@@ -143,11 +143,11 @@ func BenchmarkPathInspection(b *testing.B) {
 	} {
 		for _, mode := range []string{"on", "off"} {
 			b.Run(shape.name+"/path="+mode, func(b *testing.B) {
-				a, runtime := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.PathInspection = mode })
+				a, runtime, options := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.PathInspection = mode })
 				ip := netip.MustParseAddr("203.0.113.4")
 				b.ReportAllocs()
 				for b.Loop() {
-					if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", shape.target, "", "", nil), ip); blocked {
+					if result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", shape.target, "", "", nil), ip); blocked {
 						b.Fatalf("benign request blocked: %s %v", result.Inspection, result.RuleIDs)
 					}
 				}

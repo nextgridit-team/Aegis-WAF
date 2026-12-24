@@ -20,7 +20,7 @@ import (
 // field), which is how the two remaining #222 bypasses were measured. The
 // payloads are this set's own family variants, not GoTestWAF text.
 func TestDetectionPackEncodedPlacements(t *testing.T) {
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	attacks := map[string]string{
 		"yaml-python-new":   "!!python/object/new:subprocess.check_output [[\"id\"]]",
 		"vbs-split-eval":    "Ev al (\"Ex\"&\"e\"&\"cute(\"\"x\"\")\")",
@@ -65,7 +65,7 @@ func TestDetectionPackEncodedPlacements(t *testing.T) {
 		r.Header.Set("Content-Type", contentType)
 		r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 		r.Header.Set("Accept", "text/html")
-		result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+		result, _, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 		var packIDs []int
 		for _, id := range result.RuleIDs {
 			if detectionPackBand(id) {

@@ -273,8 +273,16 @@ func TestPolicyStackCombinationSharesEngineAcrossSites(t *testing.T) {
 	if e = a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
-	if count := len(a.active.Load().managedWAFs); count != 1 {
-		t.Fatal("two sites composing the same policy set must share one engine, got", count)
+	keys := map[string]bool{}
+	for _, bindings := range a.active.Load().policyBindings {
+		for _, binding := range bindings {
+			if binding.ManagedKey != "" {
+				keys[binding.ManagedKey] = true
+			}
+		}
+	}
+	if len(keys) != 1 {
+		t.Fatal("two sites composing the same policy set must share one engine key, got", keys)
 	}
 }
 

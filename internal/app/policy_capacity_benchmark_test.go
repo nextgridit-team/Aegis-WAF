@@ -25,7 +25,7 @@ func BenchmarkCompileManagedSignatures(b *testing.B) {
 			b.ResetTimer()
 			for b.Loop() {
 				for _, candidate := range options {
-					runtime, e := compileManagedSignatures(source, candidate)
+					runtime, _, e := compileManagedSignatures(source, candidate)
 					if e != nil {
 						b.Fatal(e)
 					}

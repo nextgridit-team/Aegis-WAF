@@ -114,7 +114,7 @@ func TestStreamingWindowDetectionAndPreservation(t *testing.T) {
 func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
 	t.Parallel()
 	set, _ := bundledSignatureSet()
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", ResponseMode: "observe"})
+	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", ResponseMode: "observe"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -123,7 +123,7 @@ func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
 	blocked := false
 	request := httptest.NewRequest("GET", "http://managed.test/", nil)
 	response := &http.Response{StatusCode: 200, Proto: "HTTP/1.1", Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Request: request}
-	s := &managedResponseState{app: a, runtime: runtime, result: &result, blocked: &blocked, clientIP: netip.MustParseAddr("198.51.100.1")}
+	s := &managedResponseState{app: a, runtime: runtime, options: options, result: &result, blocked: &blocked, clientIP: netip.MustParseAddr("198.51.100.1")}
 	body := &streamSignatureBody{original: io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("x"), 256<<10))), state: s, response: response, limit: 4096, window: make([]byte, 0, 4096)}
 	result.ResponseInspection = "stream_windows"
 	p := make([]byte, 32<<10)
@@ -147,7 +147,7 @@ func TestStreamingWindowMemoryBoundAndBusy(t *testing.T) {
 	if e := body.inspectWindow(); e != nil || result.ResponseInspection != "stream_busy" {
 		t.Fatal("observe busy behavior", e, result)
 	}
-	runtime.Options.ResponseMode = "block"
+	s.options.ResponseMode = "block"
 	if e := body.inspectWindow(); e == nil || !blocked {
 		t.Fatal("block busy behavior", e)
 	}
