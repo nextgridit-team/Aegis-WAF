@@ -121,6 +121,13 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 	defer closeManagedTransaction(d.transaction, d.responseState)
 	defer func() { collectManagedMatches(d.transaction, options, runtime, &result) }()
 	defer d.runCollectors()
+	defer func() {
+		// Field learning (#326, stage 1): the capture is bounded and only
+		// armed when the application's learning mode asked for it.
+		if r.Context().Value(fieldLearningKey{}) != nil {
+			captureLearningFields(d.transaction, &result)
+		}
+	}()
 	d.transaction.ProcessConnection(ip.String(), remotePort(r.RemoteAddr), "", 0)
 	profile := contextValue[string](r.Context(), endpointProfileKey{})
 	prefix, inspected, reject, code := d.inspectRequest(profile)

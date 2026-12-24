@@ -42,6 +42,7 @@ type spooledAccessEvent struct {
 	Managed             json.RawMessage  `json:"managed_signatures"`
 	Network             json.RawMessage  `json:"network_access"`
 	Bot                 json.RawMessage  `json:"bot"`
+	Violations          json.RawMessage  `json:"api_contract_violations"`
 	Evidence            *spooledEvidence `json:"evidence,omitempty"`
 }
 
@@ -82,6 +83,9 @@ func spoolEvent(e accessEvent) (spooledAccessEvent, error) {
 	if out.Bot, err = json.Marshal(e.bot); err != nil {
 		return out, fmt.Errorf("marshal bot results: %w", err)
 	}
+	if out.Violations, err = json.Marshal(e.violations); err != nil {
+		return out, fmt.Errorf("marshal contract violations: %w", err)
+	}
 	if e.evidence != nil {
 		out.Evidence = &spooledEvidence{ID: e.evidence.id, At: e.evidence.at, Site: e.evidence.site, Expires: e.evidence.expires, Data: e.evidence.data}
 	}
@@ -120,6 +124,11 @@ func spoolAccessEvent(e spooledAccessEvent) (accessEvent, error) {
 	if len(e.Bot) > 0 {
 		if err = json.Unmarshal(e.Bot, &out.bot); err != nil {
 			return out, fmt.Errorf("unmarshal bot results: %w", err)
+		}
+	}
+	if len(e.Violations) > 0 {
+		if err = json.Unmarshal(e.Violations, &out.violations); err != nil {
+			return out, fmt.Errorf("unmarshal contract violations: %w", err)
 		}
 	}
 	if e.Evidence != nil {

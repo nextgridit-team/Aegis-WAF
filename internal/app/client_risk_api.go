@@ -337,6 +337,7 @@ func rollbackForgive(ctx context.Context, tx pgx.Tx) {
 // clientRiskAPI registers the stage 2 read-only routes and the stage 4
 // forgive mutation.
 func clientRiskAPI(a *App, m *http.ServeMux) {
+	m.HandleFunc("GET /api/field-learning", a.wrap(true, a.listFieldLearning))
 	m.HandleFunc("GET /api/client-risk", a.wrap(true, a.listClientRisk))
 	m.HandleFunc("GET /api/client-risk/{id}", a.wrap(true, a.explainClientRisk))
 	m.HandleFunc("POST /api/client-risk/{id}/forgive", a.wrap(true, a.forgiveClientRisk))

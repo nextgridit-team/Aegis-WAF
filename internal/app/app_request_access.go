@@ -7,9 +7,40 @@ import "time"
 // enqueues the access row once the response is complete. Public defers it.
 func (f *requestFlow) recordAccessEvent() {
 	f.appendClientRiskSignals()
+	f.observeFieldLearning()
 	f.signals = append(f.signals, managedResultSignals(f.managedResult)...)
 	f.appendConnectionSignals()
 	f.enqueueAccessEvent(f.buildAccessEvent())
+}
+
+// observeFieldLearning feeds the learning observer (#326, stage 1) for allowed
+// requests only: a request Aegis blocked or flagged teaches nothing, so a
+// poisoned or hostile stream cannot shape a declaration. The fold happens
+// here, off the response path; the store keeps shapes and counts only.
+func (f *requestFlow) observeFieldLearning() {
+	policy := f.policy
+	if policy == nil || policy.FieldLearning == nil || policy.FieldLearning.Mode != "observe" {
+		return
+	}
+	if f.managedResult.LearningFields == nil || f.requestTeachesNothing() {
+		return
+	}
+	f.app.learning().observe(f.rt.site.ID, f.r.Method, normalizePathClass(f.path), f.app.learningClientKey(f.rt.site.ID, f.clientIP), f.managedResult.LearningFields)
+	// The captured values are consumed: the store keeps shapes and counts
+	// only, and the transient snapshot does not outlive the fold.
+	f.managedResult.LearningFields = nil
+}
+
+// requestTeachesNothing reports whether this request must stay out of the
+// learning store: anything Aegis blocked or flagged (the poisoning-resistance
+// bar of #326) — a hostile or poisoned stream cannot shape a declaration. A
+// managed-signature rule hit counts as flagged even when the signatures only
+// observe, and so does any custom-rule result on the access row (an observe
+// action still records that the operator's rule matched), so a request whose
+// field carries suspicious content never teaches.
+func (f *requestFlow) requestTeachesNothing() bool {
+	return f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked ||
+		f.network.Blocked || f.botDecision.Score > 0 || len(f.managedResult.RuleIDs) > 0 || len(f.results) > 0
 }
 
 // appendClientRiskSignals applies this request's contributions to client risk
@@ -65,7 +96,7 @@ func (f *requestFlow) appendConnectionSignals() {
 // buildAccessEvent assembles the access row for the completed request,
 // applies the capture policy's evidence settings, and observes it.
 func (f *requestFlow) buildAccessEvent() accessEvent {
-	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint}
+	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint}
 	f.app.prom.observeEvent(event)
 	f.app.assignAccessSequence(&event)
 	if capture := f.s.capture[f.rt.site.ID]; capture != nil {
