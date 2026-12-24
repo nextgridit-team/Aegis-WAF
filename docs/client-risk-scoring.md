@@ -1,10 +1,11 @@
 # Client risk scoring: cross-request reputation with decay and graduated enforcement
 
-Status: **stage 2 shipped in Observe mode (#209); the enforcement tiers and later
-stages remain design.** Written 2026-12-21 for issue #198 (epic #197, stage 1).
-Stage 2 shipped the score accumulation, decay and the `risk_elevated` signal with
-no traffic action; the enforcement tiers below (challenge, block, long-block) and
-the later stages are not implemented yet, and this document is the design for them.
+Status: **stages 2–3 shipped (Observe and Enforce, #209/#210); the later stages
+remain design.** Written 2026-12-21 for issue #198 (epic #197, stage 1).
+Stage 2 shipped the score accumulation, decay and the `risk_elevated` signal;
+stage 3 ships Enforce mode and the tier ladder below (challenge through the
+bot-challenge flow, block with `Retry-After`, 24-hour long block). The later
+stages are not implemented yet, and this document is the design for them.
 
 Aegis judges every request on its own. CRS anomaly scoring adds up evidence
 *within* one request, the flood budgets judge one instant, and then the request
@@ -237,6 +238,17 @@ Tier thresholds apply to the decayed score of the record §1.1 evaluates:
   (network access still wins) and after per-request rules/managed signatures
   (clear attacks still block per-request, unchanged — the score is an
   additional layer, never a replacement).
+- That ordering scopes what enforce mode scores: the tier evaluation runs
+  only for a request that would otherwise reach the upstream, so a request
+  the per-request rules blocked contributes no managed-rule hits to the
+  record — the per-request rules already answered that traffic. An
+  observe-mode preview therefore reads slightly higher than what enforce
+  accumulates for rule-blocked traffic; the two modes measure different
+  things for it. The challenge-failure signal carries across modes: it is
+  attributed once per challenge id on the response path (a reissue of a
+  challenge that expired unused or exhausted its attempts, or the exhausting
+  verify itself), so a bot that ignores challenges escalates at the same
+  rate in both modes.
 - The atomic update adds this request's contributions **before** comparing
   thresholds: a request that itself crosses a boundary is acted on, not the
   next one. Tier comparisons allow a small tolerance (1e-3 points) for the
@@ -482,7 +494,17 @@ control, per the attribution discipline already in the harness.
   escalation, long block). Acceptance: red-first tests pin each tier action,
   the 503 fail-closed path in enforce mode, and the NAT separation
   (fingerprint-record evaluation); challenge tier reuses the bot-challenge
-  caps; escalation reset proven; scenario 1 green.
+  caps; escalation reset proven; scenario 1 green. Shipped: the ladder
+  runs on the request path with the contributions added before the
+  threshold comparison, in both state backends (the shared backend's Lua
+  script runs the same ladder server-side); the challenge tier degrades to
+  the log tier's signal-only behavior when challenges are off or the
+  endpoint is a machine endpoint, and never blocks. One honest correction
+  to §1.1's decay claim: a score that peaked exactly at the block
+  threshold (50) decays to 12.5 after two half-lives — still above the log
+  threshold — and below it inside three; the scenario-1 harness phase
+  asserts both half-life bounds, and any peak under 40 does cross log
+  within two.
 - **Stage 4 — AI-operator tools and dashboard view.** Acceptance: MCP
   catalogue/parity/contract twins for the three routes with scopes; forgive
   audited; policy-editor fields for `client_risk` with the editor UI suite
