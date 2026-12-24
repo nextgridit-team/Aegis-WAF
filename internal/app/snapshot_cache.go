@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -189,7 +188,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 	if cached.Format != snapshotCacheFormat || cached.Version < 1 || cached.At.IsZero() || now.Sub(cached.At) > age || cached.At.After(now.Add(5*time.Minute)) {
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
-	s := &snapshot{managedSets: map[string]signatureSet{}, managedWAFs: map[string]*managedSignatureRuntime{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, siteDeclarations: map[int64][]fieldDeclaration{}}
+	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, siteDeclarations: map[int64][]fieldDeclaration{}}
 	for site, declarations := range cached.Declarations {
 		normalized, e := normalizeFieldDeclarations(declarations)
 		if e != nil {
@@ -363,19 +362,15 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				if !ok {
 					return nil, errors.New("cached signature set missing")
 				}
-				key := managedRuntimeKey(options)
-				runtime := s.managedWAFs[key]
-				if runtime == nil {
-					if len(s.managedWAFs) >= a.managedEngineLimit() {
-						return nil, fmt.Errorf("cached signature capacity exceeded: at most %d active managed signature configurations per replica", a.managedEngineLimit())
-					}
-					runtime, e = compileManagedSignatures(set, options)
-					if e != nil {
-						return nil, e
-					}
-					s.managedWAFs[key] = runtime
+				// Validate against the restored set exactly as a refresh
+				// would; the engine itself compiles on first use.
+				validated, e := validateManagedOptions(set, options)
+				if e != nil {
+					return nil, e
 				}
-				binding.Managed = runtime
+				binding.ManagedOptions = validated
+				binding.ManagedKey = managedEngineKey(validated)
+				binding.ManagedSet = &set
 			}
 			binding.Rules, e = restoreRules(b.Rules)
 			if e != nil {

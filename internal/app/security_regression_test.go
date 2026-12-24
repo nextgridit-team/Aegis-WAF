@@ -17,7 +17,7 @@ func TestAttackRegressionMatrix(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096})
+	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -32,7 +32,7 @@ func TestAttackRegressionMatrix(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			r := httptest.NewRequest("GET", "http://regression.test/?q="+url.QueryEscape(test.query), nil)
 			r.Header.Set("User-Agent", "Regression client")
-			_, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"))
+			_, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"))
 			if blocked != test.attack {
 				t.Fatalf("blocked=%v want=%v", blocked, test.attack)
 			}
@@ -57,7 +57,7 @@ func TestScopedSignatureExceptions(t *testing.T) {
 		t.Fatal(e)
 	}
 	options := managedSignatureOptions{SetID: set.ID, Mode: "observe", ScopedExclusions: []signatureException{{RuleIDs: []int{942100}, PathPrefix: "/search", Parameters: []string{"q"}, ClientCIDRs: []string{"198.51.100.0/24"}}}}
-	runtime, e := compileManagedSignatures(set, options)
+	runtime, options, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -71,7 +71,7 @@ func TestScopedSignatureExceptions(t *testing.T) {
 	}{{"/search", "q", "198.51.100.1", true, true}, {"/./search", "q", "198.51.100.1", true, true}, {"//search", "q", "198.51.100.1", true, true}, {"/x/../search", "q", "198.51.100.1", true, true}, {"/other", "q", "198.51.100.1", true, false}, {"/search", "other", "198.51.100.1", true, false}, {"/search", "q", "203.0.113.1", true, false}, {"/search", "q", "198.51.100.1", false, false}} {
 		r := httptest.NewRequest("GET", "http://regression.test"+test.path+"?"+test.param+"="+url.QueryEscape("1' OR '1'='1' --"), nil)
 		r.Header.Set("User-Agent", "Regression client")
-		result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr(test.ip), test.reliable)
+		result, _, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr(test.ip), test.reliable)
 		found := false
 		for _, id := range result.RuleIDs {
 			found = found || id == 942100
@@ -106,7 +106,7 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 }
 func TestBodyInspectionBoundsAndReplay(t *testing.T) {
 	set, _ := bundledSignatureSet()
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", BodyLimit: 4096})
+	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", BodyLimit: 4096})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -120,7 +120,7 @@ func TestBodyInspectionBoundsAndReplay(t *testing.T) {
 	r.ContentLength = -1
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("User-Agent", "Regression client")
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"))
 	if blocked || reader.read > 4097 || result.Inspection != "partial" {
 		t.Fatalf("read=%d result=%+v", reader.read, result)
 	}
@@ -134,7 +134,7 @@ func TestBodyInspectionBoundsAndReplay(t *testing.T) {
 	r = httptest.NewRequest("POST", "http://regression.test/", io.NopCloser(reader))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("User-Agent", "Regression client")
-	result, _, _ = a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"))
+	result, _, _ = a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"))
 	r.Body.Close()
 	if len(result.RuleIDs) == 0 {
 		t.Fatal("chunk boundary bypass")

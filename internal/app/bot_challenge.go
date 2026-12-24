@@ -65,8 +65,12 @@ func (c *botClearanceCache) remember(key string, expires int64) {
 }
 func (a *App) botMAC(purpose, value string) string {
 	h := hmac.New(sha256.New, a.cfg.Key)
-	io.WriteString(h, "aegis-bot-v1:"+purpose+":")
-	io.WriteString(h, value)
+	// hash.Hash documents that Write never returns an error; the check
+	// exists so a contract change surfaces instead of silently altering
+	// every issued cookie MAC.
+	if _, e := io.WriteString(h, "aegis-bot-v1:"+purpose+":"+value); e != nil {
+		slog.Warn("bot-cookie HMAC write failed", "error", e)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 func (a *App) encodeBotCookie(c botClaims) (string, error) {

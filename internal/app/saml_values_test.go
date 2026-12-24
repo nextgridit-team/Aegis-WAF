@@ -123,7 +123,7 @@ func TestSplitSAMLBoundsTheValues(t *testing.T) {
 // BenchmarkSAMLManyValues compares a message at the bound with one just over
 // it, which is inspected as one text.
 func BenchmarkSAMLManyValues(b *testing.B) {
-	a, runtime := proseRuntime(b, "observe", nil)
+	a, runtime, options := proseRuntime(b, "observe", nil)
 	for _, values := range []int{samlMaxValues - 10, samlMaxValues} {
 		content := strings.Builder{}
 		for i := range values {
@@ -133,7 +133,7 @@ func BenchmarkSAMLManyValues(b *testing.B) {
 		b.Run(strconv.Itoa(values), func(b *testing.B) {
 			for range b.N {
 				r := proseRequest("POST", "/saml/acs", form)
-				if result, _, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); len(result.SAMLConfirmed) == 0 {
+				if result, _, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); len(result.SAMLConfirmed) == 0 {
 					b.Fatal("the message was not confirmed")
 				}
 				_ = r.Body.Close()

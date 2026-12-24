@@ -91,7 +91,7 @@ func BenchmarkWebSocketFrameParseOnly(b *testing.B) {
 }
 
 func BenchmarkWebSocketFrameParseAndInspect(b *testing.B) {
-	a, runtime := decodeRuntime(b, "block", nil)
+	a, runtime, options := decodeRuntime(b, "block", nil)
 	frames := make([][]byte, 32)
 	for i := range frames {
 		frames[i] = wsFrame(0x1, []byte(`{"message":"check the articles edit before Friday","page":2}`))
@@ -105,7 +105,7 @@ func BenchmarkWebSocketFrameParseAndInspect(b *testing.B) {
 		}
 		r := httptest.NewRequestWithContext(b.Context(), "POST", "https://bench.test/upload", bytes.NewReader(payload))
 		r.Header.Set("Content-Type", "application/json")
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"), true)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"), true)
 		// The real request path closes the body (or reads it through), which
 		// releases the inspection reservation the retained wrapper holds.
 		_ = r.Body.Close()
@@ -205,7 +205,7 @@ func BenchmarkGRPCSchemalessExtractionOnly(b *testing.B) {
 }
 
 func BenchmarkGRPCSchemalessExtractionAndInspect(b *testing.B) {
-	a, runtime := decodeRuntime(b, "block", nil)
+	a, runtime, options := decodeRuntime(b, "block", nil)
 	message := protoField(1, []byte("check the articles edit before Friday")) + protoField(2, []byte("page02"))
 	payload := grpcFrame([]byte(message))
 	b.ReportAllocs()
@@ -219,7 +219,7 @@ func BenchmarkGRPCSchemalessExtractionAndInspect(b *testing.B) {
 		for _, value := range out {
 			r := httptest.NewRequestWithContext(b.Context(), "POST", "https://bench.test/upload", bytes.NewReader(value))
 			r.Header.Set("Content-Type", "text/plain")
-			result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"), true)
+			result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"), true)
 			_ = r.Body.Close()
 			if blocked {
 				b.Fatalf("benign field blocked: %v", result.RuleIDs)

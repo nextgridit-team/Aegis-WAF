@@ -53,10 +53,10 @@ func TestOtherExpressionsCount(t *testing.T) {
 
 func TestFormulaPassesWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for value, rule := range map[string]int{conditionalFormula: conditionalRule, "=MID(A1,1,2)": sqlFunctionRule} {
 		cell := "value=" + url.QueryEscape(value)
-		result, blocked := markupInspect(a, runtime, proseRequest("POST", "/cells", cell))
+		result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cells", cell))
 		if blocked || !slices.Equal(result.ProseWaived, []int{rule}) || !slices.Contains(result.RuleIDs, rule) {
 			t.Errorf("%s: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
@@ -64,7 +64,7 @@ func TestFormulaPassesWithEvidence(t *testing.T) {
 			"second value": "&value=" + url.QueryEscape("=IF(password>1,1,0)"), "other field": "&id=" + url.QueryEscape("=IF(password>1,1,0)"), "union": url.QueryEscape(" union select name from users"),
 			"other rule": "&value=" + url.QueryEscape("=IF(1=1,SLEEP(5),0)"), "name of a field": "&" + url.QueryEscape("IF(a>1,1,0)") + "=1",
 		} {
-			if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/cells", cell+more)); !blocked {
+			if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cells", cell+more)); !blocked {
 				t.Errorf("%s, %s: passed: ids=%v waived=%v", value, attack, result.RuleIDs, result.ProseWaived)
 			}
 		}
@@ -73,9 +73,9 @@ func TestFormulaPassesWithEvidence(t *testing.T) {
 
 func TestFormulaVerdictIsNotUsedForOtherRules(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for name, value := range map[string]string{"text with desc": `="desc secret "&MID(A1,1,1)`, "text with union": `=IF(A1>1,"x","union was a great select")`, "query function": `=IF(A1>1,1,0)&QUERY(A1:C9,"select A where B > 5")`} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/cells", "value="+url.QueryEscape(value))); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cells", "value="+url.QueryEscape(value))); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", name, result.RuleIDs, result.ProseWaived)
 		}
 	}
@@ -83,8 +83,8 @@ func TestFormulaVerdictIsNotUsedForOtherRules(t *testing.T) {
 
 func TestFormulaCountsWhenOff(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/cells", "value="+url.QueryEscape(conditionalFormula))); !blocked || len(result.ProseWaived) > 0 {
+	a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cells", "value="+url.QueryEscape(conditionalFormula))); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

@@ -12,14 +12,19 @@ Anyone may submit a fork/PR or request a rule. Follow the [reviewed contribution
 2. Describe applicability, coverage, limitations and false positive risk honestly. Include CVEs, technology and public HTTPS primary advisory references. Do not imply full vulnerability coverage from a broad header guard.
 3. Use the [bounded native rule format](../../docs/rules.md). The placeholder scope is replaced for assigned applications; the proposed action is Observe. Policy mode controls enforcement.
 4. Include 2–16 regression cases with matching **and** nonmatching requests. Test normal traffic, case variants and near matches. These are harmless matcher inputs, not live exploit attempts.
-5. Regenerate the package and release descriptor and run validation:
+5. Validate the rule sources without committing generated artifacts:
 
 ```sh
-python3 scripts/build-rule-feed.py
-python3 scripts/build-rule-feed.py --check
+python3 scripts/build-rule-feed.py --check --sources
 go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'
 ```
 
-The script discovers individual JSON files recursively, preserves their exact bytes, and generates an archive with stable ordering, timestamps and file modes. It increases the release revision when the package changes. Commit the rule file, `community-rules.zip` and `release.json` together; do not maintain a master rule list. CI validates source/package agreement, independent revisions and regression fixtures. Existing unchanged archives are reused so checks do not depend on the producer's zlib version.
+Commit the individual rule file and its tests only. The generated package and
+release descriptor are rebuilt centrally after merges (the community feed
+rebuild PR), so rule PRs do not conflict with each other. If you regenerate
+them anyway, commit the rule, ZIP and descriptor together and CI runs the full
+freshness check on your PR instead.
+
+The script discovers individual JSON files recursively, preserves their exact bytes, and generates an archive with stable ordering, timestamps and file modes. It increases the release revision when the package changes. Do not maintain a master rule list. CI validates source/package agreement, independent revisions and regression fixtures; PRs that change only sources are checked in sources mode, and PRs that commit artifacts run the full freshness check. Existing unchanged archives are reused so checks do not depend on the producer's zlib version.
 
 For another host, publish `release.json` and `community-rules.zip` together over public HTTPS and subscribe to the release URL. Keep the relative archive path beneath the release directory. SHA-256 provides consistency, not an independent publisher signature. See [distribution and compatibility](../../docs/rule-feed-distribution.md). `manifest.json` is a frozen legacy v2 snapshot and must not be extended for new releases.

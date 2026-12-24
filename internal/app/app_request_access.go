@@ -135,6 +135,7 @@ var managedResultSignalSpecs = []managedResultSignalSpec{
 	{hit: func(m *managedSignatureResult) bool { return m.XML != nil }, label: func(m *managedSignatureResult) string { return "xml_" + m.XML.Kind }},
 	{hit: func(m *managedSignatureResult) bool { return len(m.ProseWaived) > 0 }, label: fixedLabel("prose_unconfirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.PlaceholderWaived) > 0 }, label: fixedLabel("placeholder_confirmed")},
+	{hit: func(m *managedSignatureResult) bool { return len(m.TemplateWaived) > 0 }, label: fixedLabel("template_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.SearchWaived) > 0 }, label: fixedLabel("search_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.GraphQLWaived) > 0 }, label: fixedLabel("graphql_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.RichTextWaived) > 0 }, label: fixedLabel("rich_text_waived")},

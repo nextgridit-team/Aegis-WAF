@@ -29,7 +29,7 @@ func TestGraphQLTriggerIsolation(t *testing.T) {
 	}
 	// GraphQL confirmation (#166) clears these documents by default; it is
 	// off here so the CRS triggers themselves stay pinned.
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, GraphQLConfirmation: "off"})
+	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, GraphQLConfirmation: "off"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -56,7 +56,7 @@ func TestGraphQLTriggerIsolation(t *testing.T) {
 		r := httptest.NewRequest("POST", "http://regression.test/graphql", strings.NewReader(test.body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("User-Agent", "Regression client")
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 		if blocked != test.blocked {
 			t.Fatalf("%s blocked=%v want=%v ids=%v", test.body, blocked, test.blocked, result.RuleIDs)
 		}
@@ -92,7 +92,7 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 	// clears the same documents by default, is off so the preset's path and
 	// parameter scope stay what decides.
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, ScopedExclusions: []signatureException{preset}, GraphQLConfirmation: "off"}
-	runtime, e := compileManagedSignatures(set, options)
+	runtime, options, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -104,7 +104,7 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 		r := httptest.NewRequest("POST", "http://regression.test"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("User-Agent", "Regression client")
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 		r.Body.Close()
 		if blocked {
 			t.Fatalf("corpus request blocked: %s ids=%v", body, result.RuleIDs)
@@ -136,7 +136,7 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 	get := func(query string) {
 		r := httptest.NewRequest("GET", "http://regression.test/graphql?query="+url.QueryEscape(query), nil)
 		r.Header.Set("User-Agent", "Regression client")
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 		if blocked {
 			t.Fatalf("GET corpus request blocked ids=%v", result.RuleIDs)
 		}
@@ -149,7 +149,7 @@ func TestGraphQLScopedExceptions(t *testing.T) {
 		r := httptest.NewRequest("POST", "http://regression.test"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("User-Agent", "Regression client")
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 		r.Body.Close()
 		if !blocked {
 			t.Fatalf("attack passed: %s", body)

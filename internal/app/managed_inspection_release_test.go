@@ -19,14 +19,14 @@ func managedReleaseFixture(t *testing.T, upstreamURL string, options managedSign
 	}
 	options.SetID = set.ID
 	options, _ = normalizeManagedSignatures(options)
-	runtime, e := compileManagedSignatures(set, options)
+	runtime, _, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
 	}
 	target, _ := url.Parse(upstreamURL)
 	policy, _ := compileProtection(defaultProtection())
 	a := &App{managedSlots: make(chan struct{}, 1), access: make(chan accessEvent, 8)}
-	a.active.Store(&snapshot{routes: map[string]*route{"managed.test": {site: Site{ID: 1}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Managed", Priority: 10000, Protection: policy, ManagedOptions: options, Managed: runtime}}}})
+	a.active.Store(&snapshot{routes: map[string]*route{"managed.test": {site: Site{ID: 1}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Managed", Priority: 10000, Protection: policy, ManagedOptions: options, ManagedKey: runtime.Key, ManagedSet: &set}}}})
 	return a
 }
 

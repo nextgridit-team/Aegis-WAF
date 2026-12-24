@@ -207,8 +207,12 @@ func (a *App) cleanupLogPass(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer tx.Rollback(context.Background())
+	// Advisory locks are database-global and ignore search_path, so the key
+	// mixes the schema in (the same trick the feed sync lock uses): replicas
+	// of one deployment share a schema and still serialize, while separate
+	// schemas — parallel test fixtures — no longer block each other's passes.
 	var locked bool
-	if err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(700071)").Scan(&locked); err != nil || !locked {
+	if err = tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(700071, hashtext(current_schema()))").Scan(&locked); err != nil || !locked {
 		return false, err
 	}
 	var due bool

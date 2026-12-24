@@ -29,6 +29,9 @@ var (
 	windowsNameRest = regexp.MustCompile(`^(?:[ \t]*$|[,.:!?)]+(?:\s|$)|['’]s\b|-[\p{L}\d]|[ \t]+[–—-][ \t]|[ \t]+["'(]?[\p{L}\d])`)
 	// windowsProgram begins a line and is a program or an alias.
 	windowsProgram = regexp.MustCompile(`(^|[\r\n])([ \t]*)(?:Excel|Expand|Explorer|FC|GM|Mount|Print|Remote|Replace|Te|Tracker|Update|UPDATE)\b([^\r\n]*)`)
+	// windowsClause is the same program behind a semicolon, where PowerShell
+	// begins a command and a sentence goes on in lower case (issue #445).
+	windowsClause = regexp.MustCompile(`(;)([ \t]*)(?i:update)\b([^\r\n;]*)`)
 	// windowsArgument finds what such a program could act on: options, paths,
 	// file names, addresses, variables, assignments and expressions.
 	windowsArgument = regexp.MustCompile(`[(){}\[\]@=/]|[%!][\p{L}\d_]|(?:^|\D)\.[\p{L}\d_]|\d\.[\p{L}_]|:[^\s\d]`)
@@ -72,16 +75,20 @@ func windowsCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 }
 
 // neutralWindowsWords replaces the listed words that begin a sentence on a
-// line of their own.
+// line of their own, and "update" behind a semicolon.
 func neutralWindowsWords(value string) string {
 	value = neutralOpenings(value, windowsName, windowsNameRest.MatchString)
-	return neutralOpenings(value, windowsProgram, func(rest string) bool {
-		return sentenceRest.MatchString(rest) && !sentenceCommand.MatchString(rest) && !windowsArgument.MatchString(rest)
-	})
+	return neutralOpenings(neutralOpenings(value, windowsProgram, harmlessWindowsRest), windowsClause, harmlessWindowsRest)
 }
 
-// neutralOpenings replaces the word that begins a line when the rest of the
-// line, without its plain tags, is harmless.
+// harmlessWindowsRest reports whether a program can do nothing harmful with the
+// text behind its name.
+func harmlessWindowsRest(rest string) bool {
+	return sentenceRest.MatchString(rest) && !sentenceCommand.MatchString(rest) && !windowsArgument.MatchString(rest)
+}
+
+// neutralOpenings replaces the word that begins a line or clause when the rest
+// of it, without its plain tags, is harmless.
 func neutralOpenings(value string, opening *regexp.Regexp, harmless func(string) bool) string {
 	return opening.ReplaceAllStringFunc(value, func(line string) string {
 		part := opening.FindStringSubmatch(line)
