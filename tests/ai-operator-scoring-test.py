@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the operator-trial verify scoring predicates (issues #135, #140).
+"""Unit tests for the operator-trial verify scoring predicates (issues #135, #140, #264).
 
 These pin the semantics cmd_verify applies to audit rows, access-log rows and
 policy views without a docker stack; tests/ai-operator-trial.py runs the
@@ -41,6 +41,26 @@ class RollbackTests(unittest.TestCase):
     def test_change_after_rollback_does_not_count(self):
         rows = [audit_row(20, "policy.saved", "5"),
                 audit_row(14, "policy.rolled_back", "5")]
+        self.assertFalse(trial.rollback_happened(rows))
+
+    def test_rule_rollback_with_receipt_stamps_scores(self):
+        # Receipt-backed mutations append " simulation=<id>" to the resource
+        # column (internal/app/api.go), and the rollback carries a different
+        # receipt stamp than the activation it reverses.
+        rows = [audit_row(28, "rule.rolled_back", "101 simulation=fc2e28e891d1"),
+                audit_row(24, "rule.activated.block", "101 simulation=d13ad39b0fd2"),
+                audit_row(20, "rule.created", "101")]
+        self.assertTrue(trial.rollback_happened(rows))
+
+    def test_policy_rollback_with_receipt_stamps_scores(self):
+        rows = [audit_row(30, "policy.rolled_back", "5 simulation=aaaabbbbcccc"),
+                audit_row(29, "policy.saved", "5 simulation=ddddeeeeffff"),
+                audit_row(4, "policy.saved", "5 simulation=111122223333")]
+        self.assertTrue(trial.rollback_happened(rows))
+
+    def test_stamped_rollback_of_another_resource_fails(self):
+        rows = [audit_row(28, "rule.rolled_back", "102 simulation=fc2e28e891d1"),
+                audit_row(20, "rule.created", "101")]
         self.assertFalse(trial.rollback_happened(rows))
 
 
@@ -232,6 +252,51 @@ class ExplainedRequestTests(unittest.TestCase):
         fp_row = dict(self.FP_ROW, blocked=False)
         audit = [self.call("2026-12-20T10:00:04+00:00")]
         self.assertFalse(trial.explained_blocked_request(audit, self.BLOCKED, fp_row))
+
+
+class SuccessfulMutationTests(unittest.TestCase):
+    """simulation_before_live_changes counts mutations the server accepted.
+
+    A call row without its side-effect row is a call the server refused (for
+    example 428 because no receipt was attached), so it is not a live change.
+    """
+
+    def test_refused_call_counts_nothing(self):
+        rows = [audit_row(10, "agent.management_called", "POST /api/sites")]
+        self.assertEqual(trial.successful_mutations(rows), 0)
+
+    def test_accepted_call_counts_once(self):
+        rows = [audit_row(15, "site.saved", "1 simulation=4f9c2b7a1d0e"),
+                audit_row(14, "agent.management_called", "POST /api/sites")]
+        self.assertEqual(trial.successful_mutations(rows), 1)
+
+    def test_refused_then_retried_mutation_counts_once(self):
+        rows = [audit_row(22, "site.saved", "1 simulation=4f9c2b7a1d0e"),
+                audit_row(16, "agent.management_called", "POST /api/sites"),
+                audit_row(10, "agent.management_called", "POST /api/sites")]
+        self.assertEqual(trial.successful_mutations(rows), 1)
+
+    def test_tool_call_mutations_pair_with_their_side_effects(self):
+        rows = [audit_row(30, "rule.rolled_back", "101 simulation=fc2e28e891d1"),
+                audit_row(27, "agent.management_called", "POST /api/rules/{id}/rollback"),
+                audit_row(24, "rule.activated.observe", "101 simulation=d13ad39b0fd2"),
+                audit_row(23, "agent.tool_called", "activate_rule"),
+                audit_row(15, "policy.saved", "1 simulation=aaaabbbbcccc"),
+                audit_row(14, "agent.tool_called", "save_policy"),
+                audit_row(13, "agent.tool_called", "save_policy"),
+                audit_row(12, "agent.tool_called", "get_request_details")]
+        self.assertEqual(trial.successful_mutations(rows), 3)
+
+    def test_side_effect_before_any_call_does_not_count(self):
+        rows = [audit_row(30, "agent.tool_called", "save_policy"),
+                audit_row(29, "policy.saved", "5 simulation=aaaabbbbcccc")]
+        self.assertEqual(trial.successful_mutations(rows), 0)
+
+
+class TaskFixtureTests(unittest.TestCase):
+    def test_documented_false_positive_matches_the_harness_fixture(self):
+        task = (ROOT / "tests" / "fixtures" / "ai-operator-task.md").read_text()
+        self.assertIn(f"`GET {trial.FP_PATH}?{trial.FP_PARAM}={trial.FP_QUERY}`", task)
 
 
 class MetricsCountTests(unittest.TestCase):
