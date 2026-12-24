@@ -1,0 +1,8 @@
+---
+category: Changed
+title: MCP tools publish real input schemas and name the offending field in argument errors
+---
+
+- **`simulate_rule_impact` describes every test payload field.** The `test_payloads` item schema now publishes `host`, `method`, `path`, `client_ip`, `headers`, `body`, `response` and `identity`, with `expected` as the verdict enum `allow, block, challenge, unroutable`, and rejects unknown fields — synthetic tests can be built from `tools/list` alone.
+- **Fixed tool inputs are published.** `list_access_logs` exposes its filter keys with their types and bounds (`site_id`, `client_ip`, `blocked`, `status`, `rule_id`, `request_id`, `host`, `policy_id`, `path_class`, `min_risk_tier`, `from`, `to`, `limit`, `cursor`) and accepts a missing `input` as "no filters"; `activate_rule` publishes `{action, ttl_seconds}` with the 60–86400 second lifetime bound. Tools whose input is a management API payload or a RuleSpec keep the generic object schema: their shape is published by the management contract and `get_rule_schema`.
+- **Argument decode errors name the offending field.** A misspelled top-level field is reported by name (`unknown field "test_payload"`), and a bad field inside a test payload is reported with the payload's index (`unknown field "hostname" in test_payloads[0]`), mirroring the management API's #129 decode hygiene. The generic tool wrapper reports `invalid tool arguments: <name>` and the simulation tool `invalid simulation input: <name>`.

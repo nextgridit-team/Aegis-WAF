@@ -37,13 +37,65 @@ type simulationPayload struct {
 	Expected string               `json:"expected,omitempty"`
 }
 type simulationInput struct {
-	Method          string              `json:"method"`
-	Path            string              `json:"path"`
-	Input           json.RawMessage     `json:"input"`
-	LookbackMinutes int                 `json:"lookback_minutes,omitempty"`
-	MaxEvents       int                 `json:"max_events,omitempty"`
-	TestPayloads    []simulationPayload `json:"test_payloads,omitempty"`
+	Method          string                `json:"method"`
+	Path            string                `json:"path"`
+	Input           json.RawMessage       `json:"input"`
+	LookbackMinutes int                   `json:"lookback_minutes,omitempty"`
+	MaxEvents       int                   `json:"max_events,omitempty"`
+	TestPayloads    simulationPayloadList `json:"test_payloads,omitempty"`
 }
+
+// simulationPayloadList decodes each test payload on its own so a decode
+// failure names the payload's index alongside the offending field (#267).
+type simulationPayloadList []simulationPayload
+
+func (l *simulationPayloadList) UnmarshalJSON(data []byte) error {
+	var items []json.RawMessage
+	if e := json.Unmarshal(data, &items); e != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(e, &typeErr) {
+			return &simulationFieldError{msg: fmt.Sprintf("field \"test_payloads\" has the wrong type: expected %s, got %s", jsonTypeName(typeErr.Type), typeErr.Value)}
+		}
+		return &simulationFieldError{msg: decodeFailure(e)}
+	}
+	if items == nil {
+		return nil
+	}
+	*l = make(simulationPayloadList, 0, len(items))
+	for i, item := range items {
+		var payload simulationPayload
+		d := json.NewDecoder(bytes.NewReader(item))
+		d.DisallowUnknownFields()
+		if e := d.Decode(&payload); e != nil {
+			var typeErr *json.UnmarshalTypeError
+			if errors.As(e, &typeErr) && typeErr.Field == "" {
+				return &simulationFieldError{msg: fmt.Sprintf("test_payloads[%d] must be an object", i)}
+			}
+			return &simulationFieldError{msg: fmt.Sprintf("%s in test_payloads[%d]", decodeFailure(e), i)}
+		}
+		*l = append(*l, payload)
+	}
+	return nil
+}
+
+// simulationFieldError is a decode failure whose message already names the
+// offending field, so the tool reports it verbatim instead of running
+// decodeFailure over it a second time (#267).
+type simulationFieldError struct{ msg string }
+
+func (e *simulationFieldError) Error() string { return e.msg }
+
+// simulationInputFailure renders one simulate_rule_impact decode failure
+// with the management API's vocabulary (#129); payload failures keep their
+// field-and-index naming.
+func simulationInputFailure(e error) string {
+	var fieldErr *simulationFieldError
+	if errors.As(e, &fieldErr) {
+		return fieldErr.msg
+	}
+	return decodeFailure(e)
+}
+
 type simulationSummary struct {
 	ID                string                    `json:"simulation_id,omitempty"`
 	Version           int64                     `json:"config_version"`
@@ -169,7 +221,7 @@ func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agent
 	return nil
 }
 func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
-	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "object"}}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
+	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
 	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and configuration version. Provide it to the live mutation. Expected test assertions must pass.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
@@ -179,7 +231,7 @@ func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, m
 		d := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
 		d.DisallowUnknownFields()
 		if e := d.Decode(&input); e != nil {
-			return agentError("invalid simulation input"), nil
+			return agentError("invalid simulation input: " + simulationInputFailure(e)), nil
 		}
 		summary, e := a.simulateRuleImpact(ctx, current, mux, input)
 		if e != nil {
