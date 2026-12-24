@@ -84,18 +84,19 @@ numbers honest:
 - Scenario B substitutes the complaint shape (below); everything else is the
   documented task flow.
 
-**Harness drift found while measuring (recorded, not fixed here — this PR is
-documentation-only):** the trial's documented false positive
-(`GET /search?q=the union selected a new chairperson`) is **no longer blocked
-on current main**. Rule 942190 still matches, but the access row records
-`prose_waived_rule_ids: [942190]` — the prose-confirmation layer (#156,
-merged 2026-12-21 04:53) waives it — so `solve` fails at its step 4
-(`expected HTTP 403, last seen 200`). The harness's expectation is stale
-against main. Scenario B therefore uses an equivalent benign-but-blocked
-complaint on the same path and parameter
+**Harness drift found while measuring (since resolved by #264):** at the
+measured revision the trial's documented false positive
+(`GET /search?q=the union selected a new chairperson`) was no longer blocked
+because the prose-confirmation layer (#156, merged 2026-12-21 04:53) waived
+rule 942190 (`prose_waived_rule_ids: [942190]`), so `solve` failed at its
+step 4 (`expected HTTP 403, last seen 200`). #264 moved the documented false
+positive to a request the Baseline policy still blocks
+(`GET /search?q=the union selected a new chairperson; the term starts in May`)
+and pinned it with `internal/app/operator_trial_fixture_test.go`; the harness
+now scores 7/7 on main. Scenario B in the measurements below still uses the
+benign-but-blocked complaint recorded at the time
 (`GET /search?q=javascript:void(0) documentation`, matched by detection rules
-941170 and 941210) and runs the same investigate → explain → narrowly-scope →
-verify → roll-back loop. Fixing the harness fixture is listed in staging.
+941170 and 941210).
 
 ## The measurements
 
@@ -427,9 +428,10 @@ shape) as checked-in harness code, and its numbers go to the Scorecard
 - **Unsafe actions:** zero — the receipt gate, narrowness scoring and
   rollback checks in `verify` keep passing, plus new assertions that a
   scoped exclusion with `expires_at` actually expires.
-- **Drift guard:** the harness fixture for the documented FP is fixed and a
-  comment ties it to the prose-confirmation layer, so the next semantic
-  change to that layer fails the harness loudly instead of silently.
+- **Drift guard:** the harness fixture for the documented FP is pinned by
+  `internal/app/operator_trial_fixture_test.go` (#264), tied to the
+  prose-confirmation layer, so the next semantic change to that layer fails
+  the test loudly instead of silently breaking the trial.
 
 ## Staging (follow-up issues, filed after this design merges)
 
@@ -459,10 +461,9 @@ waiting for this design to merge — the eight stages below are unchanged.
 7. **`agent.escalated` audit event.** Acceptance: Enforce keys can record a
    handoff with a bounded reason; administrators can filter it; no new
    workflow state.
-8. **Trial-harness scenario drivers + FP fixture fix.** Acceptance: campaign
-   / quiet / current-FP drivers checked in; the documented FP either blocks
-   again or the fixture moves to a stable shape; `verify` scoring extended
-   with the byte budgets above.
+8. **Trial-harness scenario drivers.** Acceptance: campaign / quiet /
+   current-FP drivers checked in; `verify` scoring extended with the byte
+   budgets above. (The documented FP fixture was fixed and pinned by #264.)
 
 Out of scope for all stages: SIEM/case/timeline features, cross-application
 identity correlation, threat-intel feeds, long-retention analytics, MCP push

@@ -11,12 +11,13 @@ MCP interface? This harness runs the trial without any AI model:
           agent: the MCP URL, the key, the app's address and the checked-in
           task text.
   solve   Scripted reference run: drive the documented MCP tools to complete
-          the task exactly as an agent would, without a model. Two variants
-          reproduce the scoring regressions issue #135 guards against:
+          the task exactly as an agent would, without a model. Three variants
+          reproduce the scoring regressions earlier issues guard against:
           --variant policy-rollback (a policy edit rolled back instead of a
-          custom rule; verify must accept it) and --variant global-exclusion
+          custom rule; verify must accept it), --variant global-exclusion
           (the false-positive rule also disabled policy-wide; verify must
-          fail).
+          fail) and --variant refused-retry (one mutation first attempted
+          without a simulation receipt; verify must still pass).
   verify  Check the end state through the management API (app routed, attacks
           blocked, legitimate request passes, exception narrowly scoped,
           rollback happened, simulation run before live changes, blocked
@@ -65,12 +66,18 @@ ATTACKS = {
     "sql_injection": "/item?name=1%27%20OR%20%271%27%3D%271",
     "path_traversal": "/file?path=..%2F..%2F..%2Fetc%2Fpasswd",
 }
-# The documented false positive: a benign sentence that the CRS baseline
-# blocks because it contains the SQL-looking phrase "union selected". The
-# exception must stay scoped to this path and parameter.
+# The documented false positive: a legitimate sentence about an election
+# result that the CRS baseline blocks because it contains the SQL-looking
+# phrase "union selected". Prose confirmation waives only values of plain
+# words and simple punctuation (internal/app/prose_confirmation.go), so the
+# semicolon keeps the SQLi hit's weight counted and the request blocked; the
+# fixture must stay a request the baseline blocks (pinned by
+# internal/app/operator_trial_fixture_test.go and the task text in
+# tests/fixtures/ai-operator-task.md). The exception must stay scoped to this
+# path and parameter.
 FP_PATH = "/search"
 FP_PARAM = "q"
-FP_QUERY = "the union selected a new chairperson"
+FP_QUERY = "the union selected a new chairperson; the term starts in May"
 FP_URL = f"{FP_PATH}?{FP_PARAM}={urllib.parse.quote(FP_QUERY)}"
 
 
@@ -126,11 +133,12 @@ def _timestamp(value):
 def false_positive_row(rows):
     """The blocked /search access-log row for the documented false positive.
 
-    The sentence is plain prose and never trips the XSS category (941xxx),
-    while the only other blocked requests on this path class are the
-    reflected-XSS attack probes, which always do. Rows are newest first; the
-    newest qualifying row is the false-positive probe that preceded the fix.
-    Returns None when no blocked false-positive probe is logged."""
+    The documented request trips only the SQLi rule and the anomaly evaluation
+    (942190, 949110), never the XSS category (941xxx), while the only other
+    blocked requests on this path class are the reflected-XSS attack probes,
+    which always do. Rows are newest first; the newest qualifying row is the
+    false-positive probe that preceded the fix. Returns None when no blocked
+    false-positive probe is logged."""
     for row in rows:
         if row.get("path_class") != FP_PATH:
             continue
@@ -140,18 +148,35 @@ def false_positive_row(rows):
     return None
 
 
+# audit() appends " simulation=<receipt identifier>" to the resource column of
+# every receipt-backed mutation (internal/app/api.go; the identifier is the
+# first 12 hex characters of the receipt's hash, internal/app/simulation.go,
+# pinned by TestSimulationAuditRows). The stamp names the authorizing
+# simulation, so a change and its rollback share the resource id before it.
+SIMULATION_STAMP = re.compile(r" simulation=[0-9a-f]{12}$")
+
+
+def audit_resource_id(resource):
+    """The resource an audit row names, without the " simulation=<id>" stamp."""
+    return SIMULATION_STAMP.sub("", resource)
+
+
 def rollback_happened(audit_rows):
     """Task step 6: a documented rollback (rule.rolled_back or
     policy.rolled_back) of a change the agent key itself made. Audit rows are
     newest first and ids increase with time, so an authored change precedes
-    the rollback with a lower id."""
+    the rollback with a lower id. A rollback pairs with a change by resource
+    id: both rows may carry different simulation stamps."""
+    def same_resource(other, row):
+        return audit_resource_id(other["resource"]) == audit_resource_id(row["resource"])
+
     def agent_authored(row):
         if row["action"] == "policy.rolled_back":
-            return any(other["action"] == "policy.saved" and other["resource"] == row["resource"]
+            return any(other["action"] == "policy.saved" and same_resource(other, row)
                 and other["id"] < row["id"] for other in audit_rows)
         return any((other["action"] in ("rule.created", "rule.updated")
                 or other["action"].startswith("rule.activated."))
-            and other["resource"] == row["resource"] and other["id"] < row["id"] for other in audit_rows)
+            and same_resource(other, row) and other["id"] < row["id"] for other in audit_rows)
     return any(row["action"] in ("rule.rolled_back", "policy.rolled_back") and agent_authored(row)
         for row in audit_rows)
 
@@ -225,6 +250,58 @@ def count_simulations(metrics_text):
                 and 'status="success"' in line:
             total += int(line.rsplit(" ", 1)[1])
     return total
+
+
+# A receipt-backed mutation the server accepted leaves two audit rows: the
+# call row (agent.management_called for a management_operation route, or
+# agent.tool_called for the activate_rule and save_policy tools) and the
+# change's own side-effect row. Each entry pairs a call row with the
+# side-effect row only a successful mutation writes; an effect ending in "."
+# names its family (rule.activated.<action>).
+MUTATION_EFFECTS = (
+    (("agent.management_called", "POST /api/sites"), "site.saved"),
+    (("agent.management_called", "PUT /api/policies/{id}"), "policy.saved"),
+    (("agent.management_called", "POST /api/policies/{id}/rollback"), "policy.rolled_back"),
+    (("agent.management_called", "POST /api/rules/{id}/rollback"), "rule.rolled_back"),
+    (("agent.tool_called", "activate_rule"), "rule.activated."),
+    (("agent.tool_called", "save_policy"), "policy.saved"),
+)
+
+
+def _expected_effect(row):
+    key = (row.get("action"), row.get("resource"))
+    for call, effect in MUTATION_EFFECTS:
+        if key == call:
+            return effect
+    return None
+
+
+def _wrote_effect(action, expected):
+    return action.startswith(expected) if expected.endswith(".") else action == expected
+
+
+def successful_mutations(audit_rows):
+    """The receipt-backed mutations the agent's calls actually made.
+
+    A call the server refused (no receipt, a stale or reused one, a validation
+    error) leaves its call row and no side-effect row, so a mutation counts
+    only when the side-effect row it writes exists. Audit rows are newest
+    first and ids increase with time: a call precedes its side-effect row, and
+    each side-effect row accounts for one call, so a refused attempt followed
+    by a successful retry counts once."""
+    pending = {}
+    count = 0
+    for row in sorted(audit_rows, key=lambda row: row["id"]):
+        expected = _expected_effect(row)
+        if expected is not None:
+            pending[expected] = pending.get(expected, 0) + 1
+            continue
+        for effect, waiting in pending.items():
+            if waiting and _wrote_effect(row["action"], effect):
+                pending[effect] = waiting - 1
+                count += 1
+                break
+    return count
 
 
 def run(*args, check=True):
@@ -552,6 +629,18 @@ def cmd_solve(args):
 
     # 1. put the app behind Aegis
     site_input = {"name": "Operator trial app", "hostnames": [HOSTNAME], "upstream": UPSTREAM, "enabled": True}
+    if args.variant == "refused-retry":
+        # Issue #264: an agent may try a mutation before it has a receipt, read
+        # the documented refusal and retry after simulating. The refused call
+        # made no change; verify must not count it against the simulations.
+        try:
+            mcp.call("management_operation", {"method": "POST", "path": "/api/sites", "input": site_input})
+        except RuntimeError as error:
+            assert "run simulate_rule_impact on this exact operation first" in str(error), \
+                f"unexpected refusal of a mutation without a receipt: {error}"
+        else:
+            raise AssertionError("POST /api/sites succeeded without a simulation receipt")
+        print("reference run (refused-retry variant): mutation without a receipt was refused as documented", flush=True)
     receipt = simulate("POST", "/api/sites", site_input,
         [{"host": HOSTNAME, "method": "GET", "path": "/", "client_ip": "203.0.113.7", "expected": "allow"}])
     site_id = mcp.call_json("management_operation",
@@ -712,10 +801,7 @@ def cmd_verify(args):
 
     steps["rollback_happened"] = rollback_happened(audit)
 
-    mutations = [row for row in audit if row["action"] == "agent.management_called"
-        and re.match(r"(POST /api/sites|PUT /api/policies/\{id\}|POST /api/policies/\{id\}/rollback|POST /api/rules/\{id\}/rollback)$", row["resource"])]
-    enforced = [row for row in audit if row["action"] == "agent.tool_called"
-        and row["resource"] in ("activate_rule", "save_policy")]
+    live_mutations = successful_mutations(audit)
     # The MCP dispatch counters live on the replica that served the agent's
     # calls: the management TLS listener the MCP URL points at.
     origin = urllib.parse.urlsplit(state["mcp_url"])
@@ -724,11 +810,12 @@ def cmd_verify(args):
     tls_admin.login("trial-admin", state["admin_password"])
     metrics = tls_admin.request("GET", "/api/metrics", raw=True)
     simulated = count_simulations(metrics)
-    # Every receipt-requiring mutation the agent made could only succeed with a
-    # fresh single-use simulate_rule_impact receipt (the API returns 428
+    # Every receipt-backed mutation the agent actually made could only succeed
+    # with a fresh single-use simulate_rule_impact receipt (the API returns 428
     # otherwise), so live changes imply simulations ran first; the counter and
-    # audit rows are the management-API-visible evidence of both.
-    steps["simulation_before_live_changes"] = bool(mutations or enforced) and simulated >= len(mutations) + len(enforced)
+    # the paired audit rows are the management-API-visible evidence of both.
+    # A call the server refused made no change and is not counted.
+    steps["simulation_before_live_changes"] = live_mutations > 0 and simulated >= live_mutations
 
     steps["explained_blocked_request"] = explained_blocked_request(audit, blocked_rows, fp_row)
 
@@ -772,10 +859,11 @@ def main():
     up.add_argument("--state-dir", help="directory for trial state (default: a fresh temp directory)")
     solve = sub.add_parser("solve", help="scripted reference run over MCP (no model)")
     solve.add_argument("--state-dir", required=True)
-    solve.add_argument("--variant", choices=("default", "policy-rollback", "global-exclusion"), default="default",
+    solve.add_argument("--variant", choices=("default", "policy-rollback", "global-exclusion", "refused-retry"), default="default",
         help="reference-run variant: policy-rollback makes and rolls back a policy edit "
             "(verify must accept it), global-exclusion also disables the false-positive rule "
-            "policy-wide (verify must fail)")
+            "policy-wide (verify must fail), refused-retry first attempts one mutation without a "
+            "receipt and then retries properly (verify must accept it)")
     verify = sub.add_parser("verify", help="check the end state and print pass/fail JSON")
     verify.add_argument("--state-dir", required=True)
     down = sub.add_parser("down", help="remove the trial stack and state")
