@@ -52,7 +52,7 @@ func TestDeclarationWaiverCoversEveryPlacementCarryingTheName(t *testing.T) {
 	escaped := url.QueryEscape(shellAttack)
 	richForm := fieldDeclaration{PathPrefix: "/pages/", Location: "form", FieldName: "content", ContentType: "rich-text"}
 	richQuery := fieldDeclaration{PathPrefix: "/pages/", Location: "query", FieldName: "content", ContentType: "rich-text"}
-	richValue := `<section style="max-width:48rem"><h2>About</h2><p>We build tooling for small teams.</p></section>`
+	richValue := "sudo systemctl restart nginx"
 	sqlForm := fieldDeclaration{PathPrefix: "/api/query", Location: "form", FieldName: "query", ContentType: "sql"}
 	sqlAttack := "SELECT * FROM users WHERE id = 1;"
 
