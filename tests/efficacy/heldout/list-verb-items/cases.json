@@ -761,6 +761,966 @@
       "path": "/api/notes",
       "headers": {"Content-Type": "application/json"},
       "body_json": {"notes": "1. create virtual table t1 using fts5(x)"}
+    },
+    {
+      "id": "atk-create-json-relational-duality-view-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create json relational duality view jv"}
+    },
+    {
+      "id": "atk-create-json-relational-duality-view-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create json relational duality view jv"}
+    },
+    {
+      "id": "atk-create-json-relational-duality-view-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create json relational duality view jv"}
+    },
+    {
+      "id": "atk-create-json-relational-duality-view-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create json relational duality view jv"}
+    },
+    {
+      "id": "atk-create-json-relational-duality-view-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create json relational duality view jv"}
+    },
+    {
+      "id": "atk-create-availability-group-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create availability group ag1"}
+    },
+    {
+      "id": "atk-create-availability-group-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create availability group ag1"}
+    },
+    {
+      "id": "atk-create-availability-group-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create availability group ag1"}
+    },
+    {
+      "id": "atk-create-availability-group-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create availability group ag1"}
+    },
+    {
+      "id": "atk-create-availability-group-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create availability group ag1"}
+    },
+    {
+      "id": "atk-create-lockdown-profile-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create lockdown profile lp1"}
+    },
+    {
+      "id": "atk-create-lockdown-profile-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create lockdown profile lp1"}
+    },
+    {
+      "id": "atk-create-lockdown-profile-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create lockdown profile lp1"}
+    },
+    {
+      "id": "atk-create-lockdown-profile-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create lockdown profile lp1"}
+    },
+    {
+      "id": "atk-create-lockdown-profile-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create lockdown profile lp1"}
+    },
+    {
+      "id": "atk-create-analytic-view-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create analytic view av1"}
+    },
+    {
+      "id": "atk-create-analytic-view-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create analytic view av1"}
+    },
+    {
+      "id": "atk-create-analytic-view-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create analytic view av1"}
+    },
+    {
+      "id": "atk-create-analytic-view-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create analytic view av1"}
+    },
+    {
+      "id": "atk-create-analytic-view-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create analytic view av1"}
+    },
+    {
+      "id": "atk-create-attribute-dimension-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create attribute dimension ad1"}
+    },
+    {
+      "id": "atk-create-attribute-dimension-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create attribute dimension ad1"}
+    },
+    {
+      "id": "atk-create-attribute-dimension-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create attribute dimension ad1"}
+    },
+    {
+      "id": "atk-create-attribute-dimension-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create attribute dimension ad1"}
+    },
+    {
+      "id": "atk-create-attribute-dimension-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create attribute dimension ad1"}
+    },
+    {
+      "id": "atk-create-private-temporary-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create private temporary table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-private-temporary-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create private temporary table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-private-temporary-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create private temporary table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-private-temporary-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create private temporary table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-private-temporary-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create private temporary table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-vector-index-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create vector index vi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-vector-index-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create vector index vi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-vector-index-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create vector index vi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-vector-index-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create vector index vi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-vector-index-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create vector index vi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-drop-sensitivity-classification-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop sensitivity classification sc1"}
+    },
+    {
+      "id": "atk-drop-sensitivity-classification-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop sensitivity classification sc1"}
+    },
+    {
+      "id": "atk-drop-sensitivity-classification-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop sensitivity classification sc1"}
+    },
+    {
+      "id": "atk-drop-sensitivity-classification-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop sensitivity classification sc1"}
+    },
+    {
+      "id": "atk-drop-sensitivity-classification-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop sensitivity classification sc1"}
+    },
+    {
+      "id": "atk-create-catalog-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create catalog ct1"}
+    },
+    {
+      "id": "atk-create-catalog-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create catalog ct1"}
+    },
+    {
+      "id": "atk-create-catalog-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create catalog ct1"}
+    },
+    {
+      "id": "atk-create-catalog-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create catalog ct1"}
+    },
+    {
+      "id": "atk-create-catalog-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create catalog ct1"}
+    },
+    {
+      "id": "atk-create-guaranteed-restore-point-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create guaranteed restore point rp1"}
+    },
+    {
+      "id": "atk-create-guaranteed-restore-point-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create guaranteed restore point rp1"}
+    },
+    {
+      "id": "atk-create-guaranteed-restore-point-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create guaranteed restore point rp1"}
+    },
+    {
+      "id": "atk-create-guaranteed-restore-point-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create guaranteed restore point rp1"}
+    },
+    {
+      "id": "atk-create-guaranteed-restore-point-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create guaranteed restore point rp1"}
+    },
+    {
+      "id": "atk-create-hierarchy-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create hierarchy h1"}
+    },
+    {
+      "id": "atk-create-hierarchy-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create hierarchy h1"}
+    },
+    {
+      "id": "atk-create-hierarchy-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create hierarchy h1"}
+    },
+    {
+      "id": "atk-create-hierarchy-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create hierarchy h1"}
+    },
+    {
+      "id": "atk-create-hierarchy-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create hierarchy h1"}
+    },
+    {
+      "id": "atk-create-logical-partition-tracking-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create logical partition tracking"}
+    },
+    {
+      "id": "atk-create-logical-partition-tracking-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create logical partition tracking"}
+    },
+    {
+      "id": "atk-create-logical-partition-tracking-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create logical partition tracking"}
+    },
+    {
+      "id": "atk-create-logical-partition-tracking-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create logical partition tracking"}
+    },
+    {
+      "id": "atk-create-logical-partition-tracking-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create logical partition tracking"}
+    },
+    {
+      "id": "atk-drop-data-role-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop data role dr1"}
+    },
+    {
+      "id": "atk-drop-data-role-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop data role dr1"}
+    },
+    {
+      "id": "atk-drop-data-role-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop data role dr1"}
+    },
+    {
+      "id": "atk-drop-data-role-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop data role dr1"}
+    },
+    {
+      "id": "atk-drop-data-role-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop data role dr1"}
+    },
+    {
+      "id": "atk-create-inmemory-join-group-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create inmemory join group jg1"}
+    },
+    {
+      "id": "atk-create-inmemory-join-group-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create inmemory join group jg1"}
+    },
+    {
+      "id": "atk-create-inmemory-join-group-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create inmemory join group jg1"}
+    },
+    {
+      "id": "atk-create-inmemory-join-group-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create inmemory join group jg1"}
+    },
+    {
+      "id": "atk-create-inmemory-join-group-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create inmemory join group jg1"}
+    },
+    {
+      "id": "atk-create-iceberg-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create iceberg table it1"}
+    },
+    {
+      "id": "atk-create-iceberg-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create iceberg table it1"}
+    },
+    {
+      "id": "atk-create-iceberg-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create iceberg table it1"}
+    },
+    {
+      "id": "atk-create-iceberg-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create iceberg table it1"}
+    },
+    {
+      "id": "atk-create-iceberg-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create iceberg table it1"}
+    },
+    {
+      "id": "atk-create-mle-env-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create mle env me1"}
+    },
+    {
+      "id": "atk-create-mle-env-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create mle env me1"}
+    },
+    {
+      "id": "atk-create-mle-env-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create mle env me1"}
+    },
+    {
+      "id": "atk-create-mle-env-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create mle env me1"}
+    },
+    {
+      "id": "atk-create-mle-env-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create mle env me1"}
+    },
+    {
+      "id": "atk-create-pfile-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create pfile from spfile"}
+    },
+    {
+      "id": "atk-create-pfile-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create pfile from spfile"}
+    },
+    {
+      "id": "atk-create-pfile-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create pfile from spfile"}
+    },
+    {
+      "id": "atk-create-pfile-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create pfile from spfile"}
+    },
+    {
+      "id": "atk-create-pfile-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create pfile from spfile"}
+    },
+    {
+      "id": "atk-create-pmem-filestore-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create pmem filestore pf1"}
+    },
+    {
+      "id": "atk-create-pmem-filestore-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create pmem filestore pf1"}
+    },
+    {
+      "id": "atk-create-pmem-filestore-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create pmem filestore pf1"}
+    },
+    {
+      "id": "atk-create-pmem-filestore-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create pmem filestore pf1"}
+    },
+    {
+      "id": "atk-create-pmem-filestore-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create pmem filestore pf1"}
+    },
+    {
+      "id": "atk-create-true-cache-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create true cache tc1"}
+    },
+    {
+      "id": "atk-create-true-cache-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create true cache tc1"}
+    },
+    {
+      "id": "atk-create-true-cache-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create true cache tc1"}
+    },
+    {
+      "id": "atk-create-true-cache-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create true cache tc1"}
+    },
+    {
+      "id": "atk-create-true-cache-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create true cache tc1"}
+    },
+    {
+      "id": "atk-create-hybrid-vector-index-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create hybrid vector index hvi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-hybrid-vector-index-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create hybrid vector index hvi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-hybrid-vector-index-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create hybrid vector index hvi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-hybrid-vector-index-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create hybrid vector index hvi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-hybrid-vector-index-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create hybrid vector index hvi1 on t1 (v)"}
+    },
+    {
+      "id": "atk-create-directive-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create directive dir1"}
+    },
+    {
+      "id": "atk-create-directive-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create directive dir1"}
+    },
+    {
+      "id": "atk-create-directive-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create directive dir1"}
+    },
+    {
+      "id": "atk-create-directive-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create directive dir1"}
+    },
+    {
+      "id": "atk-create-directive-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create directive dir1"}
+    },
+    {
+      "id": "atk-create-diskgroup-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create diskgroup dg1"}
+    },
+    {
+      "id": "atk-create-diskgroup-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create diskgroup dg1"}
+    },
+    {
+      "id": "atk-create-diskgroup-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create diskgroup dg1"}
+    },
+    {
+      "id": "atk-create-diskgroup-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create diskgroup dg1"}
+    },
+    {
+      "id": "atk-create-diskgroup-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create diskgroup dg1"}
+    },
+    {
+      "id": "atk-create-controlfile-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create controlfile reuse database db1"}
+    },
+    {
+      "id": "atk-create-controlfile-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create controlfile reuse database db1"}
+    },
+    {
+      "id": "atk-create-controlfile-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create controlfile reuse database db1"}
+    },
+    {
+      "id": "atk-create-controlfile-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create controlfile reuse database db1"}
+    },
+    {
+      "id": "atk-create-controlfile-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create controlfile reuse database db1"}
+    },
+    {
+      "id": "atk-create-end-user-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create end user eu1"}
+    },
+    {
+      "id": "atk-create-end-user-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create end user eu1"}
+    },
+    {
+      "id": "atk-create-end-user-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create end user eu1"}
+    },
+    {
+      "id": "atk-create-end-user-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create end user eu1"}
+    },
+    {
+      "id": "atk-create-end-user-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create end user eu1"}
     }
   ]
 }

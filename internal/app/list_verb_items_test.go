@@ -21,6 +21,18 @@ var shortListItemAttacks = []string{
 	"drop application role r1", "create clustered index i1 on users (id)",
 	"create endpoint e1", "create unlogged table t1 (id int)",
 	"drop tables users", "create virtual table t1 using fts5(x)",
+	"create json relational duality view jv", "create availability group ag1",
+	"create lockdown profile lp1", "create analytic view av1",
+	"create attribute dimension ad1", "create private temporary table t1 (id int)",
+	"create vector index vi1 on t1 (v)", "drop sensitivity classification sc1",
+	"create catalog ct1", "create guaranteed restore point rp1",
+	"create hierarchy h1", "create logical partition tracking",
+	"drop data role dr1", "create inmemory join group jg1",
+	"create iceberg table it1", "create mle env me1", "create pfile from spfile",
+	"create pmem filestore pf1", "create true cache tc1",
+	"create hybrid vector index hvi1 on t1 (v)", "create directive dir1",
+	"create diskgroup dg1", "create controlfile reuse database db1",
+	"create end user eu1",
 }
 
 func TestShortListItems(t *testing.T) {
@@ -80,54 +92,64 @@ func TestShortListItemsRefused(t *testing.T) {
 func TestNoShortListItems(t *testing.T) {
 	t.Parallel()
 	for name, value := range map[string]string{
-		"/set":                 "* Update members set admin=1",
-		"/set-lines":           "1.\nupdate members\nset admin=1",
-		"/set-comma":           "* Update members, set admin=1",
-		"/set-alias":           "3) update m set m.admin = 1 from members m",
-		"/values":              "* Insert members values (1)",
-		"/into":                "* Insert into members values (1)",
-		"/insert-select":       "* Insert members select a from b",
-		"/insert-default":      "* Insert members default values",
-		"/insert-columns":      "* Insert members (a, b) values (1, 2)",
-		"/table":               "* Create table x (a int)",
-		"/temporary-table":     "* Create temporary table t (a int)",
-		"/user":                "* Create user kim",
-		"/index":               "* Create index on members",
-		"/definer":             "* Create definer=root view v as select 1",
-		"/or-replace":          "* Create or replace view v as select 1",
-		"/drop-table":          "* Drop table members",
-		"/drop-database":       "* Drop database members",
-		"/drop-view":           "* Drop view v",
-		"/load-data":           "* Load data infile '/etc/passwd' into table x",
-		"/load-xml":            "* Load xml infile 'x' into table t",
-		"/load-index":          "* Load index into cache t",
-		"/rename-table":        "* Rename table a to b",
-		"/rename-to":           "* Rename draft to folder",
-		"/rename-to-behind":    "* Rename draft folder to archive",
-		"/delete-from":         "* Delete from members where 1=1",
-		"/delete-short":        "1; delete members",
-		"/delete-where":        "* Delete members where id > 1",
-		"/select-one":          "* Select 1",
-		"/select-from":         "* Select secret from members",
-		"/select-alias":        "* Select secret from members a",
-		"/union":               "* 1 union all select a",
-		"/alter":               "* Alter table users add column admin int",
-		"/truncate":            "* Truncate members",
-		"/desc":                "* Desc members",
-		"/semicolon":           "* Update translations; drop table members",
-		"/semicolon-create":    "* Create account; drop table members",
-		"/comment-dash":        "* Update translations -- see notes",
-		"/comment-block":       "* Update translations /* see notes */",
-		"/no-marker":           "update translations",
-		"/no-marker-set":       "update members set admin=1",
-		"/label":               "1; update translations",
-		"/slash-marker":        "/ Update translations",
-		"/update-keyword":      "* Update table set a=1",
-		"/update-paren-select": "* Update translations (select 1)",
-		"/update-next-set":     "* Update translations\nset admin=1",
-		"/update-tab-set":      "* Update translations\n\t set admin=1",
-		"/insert-paragraph":    "* Insert translations\nthe records with values 1",
-		"/rename-next-to":      "* Rename draft folder\n to archive",
+		"/set":                     "* Update members set admin=1",
+		"/set-lines":               "1.\nupdate members\nset admin=1",
+		"/set-comma":               "* Update members, set admin=1",
+		"/set-alias":               "3) update m set m.admin = 1 from members m",
+		"/values":                  "* Insert members values (1)",
+		"/into":                    "* Insert into members values (1)",
+		"/insert-select":           "* Insert members select a from b",
+		"/insert-default":          "* Insert members default values",
+		"/insert-columns":          "* Insert members (a, b) values (1, 2)",
+		"/table":                   "* Create table x (a int)",
+		"/temporary-table":         "* Create temporary table t (a int)",
+		"/user":                    "* Create user kim",
+		"/index":                   "* Create index on members",
+		"/definer":                 "* Create definer=root view v as select 1",
+		"/or-replace":              "* Create or replace view v as select 1",
+		"/drop-table":              "* Drop table members",
+		"/drop-database":           "* Drop database members",
+		"/drop-view":               "* Drop view v",
+		"/load-data":               "* Load data infile '/etc/passwd' into table x",
+		"/load-xml":                "* Load xml infile 'x' into table t",
+		"/load-index":              "* Load index into cache t",
+		"/rename-table":            "* Rename table a to b",
+		"/rename-to":               "* Rename draft to folder",
+		"/rename-to-behind":        "* Rename draft folder to archive",
+		"/delete-from":             "* Delete from members where 1=1",
+		"/delete-short":            "1; delete members",
+		"/delete-where":            "* Delete members where id > 1",
+		"/select-one":              "* Select 1",
+		"/select-from":             "* Select secret from members",
+		"/select-alias":            "* Select secret from members a",
+		"/union":                   "* 1 union all select a",
+		"/alter":                   "* Alter table users add column admin int",
+		"/truncate":                "* Truncate members",
+		"/desc":                    "* Desc members",
+		"/semicolon":               "* Update translations; drop table members",
+		"/semicolon-create":        "* Create account; drop table members",
+		"/comment-dash":            "* Update translations -- see notes",
+		"/comment-block":           "* Update translations /* see notes */",
+		"/no-marker":               "update translations",
+		"/no-marker-set":           "update members set admin=1",
+		"/label":                   "1; update translations",
+		"/slash-marker":            "/ Update translations",
+		"/update-keyword":          "* Update table set a=1",
+		"/update-paren-select":     "* Update translations (select 1)",
+		"/update-next-set":         "* Update translations\nset admin=1",
+		"/update-tab-set":          "* Update translations\n\t set admin=1",
+		"/insert-paragraph":        "* Insert translations\nthe records with values 1",
+		"/rename-next-to":          "* Rename draft folder\n to archive",
+		"/verb-alone":              "* Update",
+		"/create-verb-alone":       "* Create",
+		"/update-verb-next":        "* Update\ndrop table members",
+		"/create-verb-next":        "* Create\ndrop table members",
+		"/create-verb-next-bullet": "* Create\n+ drop table members",
+		"/rename-verb-next":        "* Rename\ntable a to b",
+		"/load-verb-next":          "* Load\ndata infile x",
+		"/insert-verb-next":        "* Insert\nvalues (1)",
+		"/create-account-next":     "* Create account\nDrop table members",
+		"/update-account-next":     "* Update translations\ninsert members values (1)",
 	} {
 		if onlyVerbItems(value) || onlyListItemVerbs(value) {
 			t.Errorf("%s: confirmed %q", name, value)
@@ -165,6 +187,16 @@ func TestShortListItemsFuzzShape(t *testing.T) {
 	}
 }
 
+func TestShortListItemsNextLineRefused(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"* Update\ndrop table members", "* Create\n+ drop table members", "* Create account\nDrop table members"} {
+		result, blocked := structuredInspect(t, value, nil)
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
+		}
+	}
+}
+
 func TestShortListItemsPassWithEvidence(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"* Update translations", "* Create account", "* Load more items"} {
@@ -198,7 +230,7 @@ func TestShortListItemsPassWithEvidence(t *testing.T) {
 // beyond the judged verbs, and a statement beside an item is never confirmed.
 func FuzzShortListItems(f *testing.F) {
 	rule := statementPattern(f)
-	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1", "* Drop certificate c1", "1) drop assembly a1", "* create clustered index i1 on users (id)"} {
+	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1", "* Drop certificate c1", "1) drop assembly a1", "* create clustered index i1 on users (id)", "* Update", "* Create\ndrop table members", "* Create account\nDrop table members"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {

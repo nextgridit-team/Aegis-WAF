@@ -22,6 +22,9 @@ import (
 //     number, so SQL Server lets a second statement follow either without a
 //     semicolon, while a bullet is an operator that needs an operand, so no
 //     statement can start behind it.
+//   - The verb and the word behind it stand on the same line; a line that
+//     ends after the verb is refused, so the object can never be the first
+//     word of the next line.
 //   - Create, Drop and Load are followed by a word that is no object keyword
 //     of those statements in the grammar of any supported database (CREATE
 //     TABLE, DROP CERTIFICATE, LOAD DATA). SQL needs that keyword directly
@@ -31,7 +34,7 @@ import (
 //     rename, SET for an update, VALUES, SELECT or INTO for an insert). Every
 //     following line must begin with a bullet marker, which no SQL
 //     continuation can cross, so an item beside the first one cannot complete
-//     it.
+//     it. The same line rule holds behind Create, Drop and Load.
 //
 // Only ASCII letters, digits, ordinary punctuation and ASCII bullet markers
 // are accepted; a value with a quote, semicolon, comment or control character
@@ -53,8 +56,10 @@ var (
 	listItemPrefix = regexp.MustCompile(`^` + listItemMarker + `$`)
 	// listItemTail is a following line that begins with a list marker.
 	listItemTail = regexp.MustCompile(`^` + listItemMarker)
-	// listItemHead is the verb and the word directly behind it.
-	listItemHead = regexp.MustCompile(`^([A-Za-z]+)[ \t\r\n]+([A-Za-z]+)`)
+	// listItemHead is the verb and the word directly behind it on the same
+	// line. A line break between the two would let the first word of the next
+	// line fill the object slot and escape the following-line rule.
+	listItemHead = regexp.MustCompile(`^([A-Za-z]+)[ 	]+([A-Za-z]+)`)
 	// listItemWord finds the words of a line.
 	listItemWord = regexp.MustCompile(`[A-Za-z]+`)
 	// listItemUnsafe finds signs no item may hold: a quote, a semicolon and
@@ -67,25 +72,33 @@ var (
 // one, such as TEMPORARY, UNLOGGED, VIRTUAL, UNIQUE, CLUSTERED, NONCLUSTERED,
 // BITMAP and RECURSIVE. It is taken from the CREATE and DROP statements of the
 // grammars of the supported databases: MySQL 8.4 and MariaDB (SQL Statements,
-// Data Definition), PostgreSQL 17 (SQL Commands), Microsoft SQL Server (T-SQL
-// CREATE and DROP), Oracle Database 23ai (SQL Language Reference) and SQLite
-// (CREATE and DROP syntax). "tables" is kept as the plural of TABLE.
+// Data Definition; MariaDB also CREATE CATALOG), PostgreSQL 17 (SQL Commands),
+// Microsoft SQL Server (T-SQL CREATE and DROP), Oracle Database 23ai (SQL
+// Language Reference, including CREATE ANALYTIC VIEW, CREATE ATTRIBUTE
+// DIMENSION, CREATE DATA GRANT, CREATE END USER, CREATE HIERARCHY, CREATE JSON
+// RELATIONAL DUALITY VIEW, CREATE LOCKDOWN PROFILE, CREATE LOGICAL PARTITION
+// TRACKING, CREATE MACRO, CREATE MLE ENV, CREATE PFILE, CREATE PMEM FILESTORE,
+// CREATE PRIVATE TEMPORARY TABLE, CREATE GUARANTEED RESTORE POINT, CREATE TRUE
+// CACHE, CREATE VECTOR INDEX and CREATE HYBRID VECTOR INDEX) and SQLite (CREATE
+// and DROP syntax). "tables" is kept as the plural of TABLE.
 var statementCreateWords = wordSet(`
-	access aggregate algorithm application asymmetric assertion assembly audit
-	authorization bigfile binding bitmap broker cast certificate cluster
-	clustered collation column columnstore concurrent constraint context
-	contract conversion credential cryptographic database default definer
-	dimension directory domain edition editionable editioning endpoint event
-	extension external flashback force foreign fulltext function global group
-	index indextype java language library link local logfile login master
-	materialized message method multivalue noforce nonclustered noneditionable
-	operator or outline owned package partition pluggable policy primary
+	access aggregate algorithm analytic application asymmetric assertion assembly
+	attribute audit authorization availability bigfile binding bitmap broker
+	catalog cast certificate cluster clustered collation column columnstore
+	concurrent constraint context contract controlfile conversion credential
+	cryptographic data database default definer dimension directive diskgroup
+	directory domain edition editionable editioning end endpoint event extension
+	external flashback force foreign fulltext function global group guaranteed
+	hierarchy hybrid iceberg index indextype inmemory java json language library
+	link local lockdown logfile logical login macro master materialized message
+	method mle multivalue noforce nonclustered noneditionable operator or outline
+	owned package partition pfile pluggable pmem policy primary private
 	procedural procedure profile property public publication queue recursive
 	reference remote replace resource restore role rollback route routine rule
-	schema search security selective sequence server service sharing signature
-	smallfile spatial spfile statistics stoplist subscription symmetric synonym
-	table tables tablespace temp temporary text transform trigger trusted type
-	undo unique unlogged user view virtual workload xml`)
+	schema search security selective sensitivity sequence server service sharing
+	signature smallfile spatial spfile statistics stoplist subscription symmetric
+	synonym table tables tablespace temp temporary text transform trigger true
+	trusted type undo unique unlogged user vector view virtual workload xml`)
 
 // statementLoadWords lists the word that can stand directly behind LOAD in the
 // grammars of MySQL 8.4 and MariaDB (LOAD DATA, LOAD XML, LOAD INDEX, LOAD
@@ -166,9 +179,9 @@ func listItemVerb(raw, value string, at int) bool {
 	rest := text[head[1]:]
 	switch verb {
 	case "create", "drop":
-		return !statementCreateWords[object]
+		return !statementCreateWords[object] && listItemTailsOK(listItemNextLines(rest))
 	case "load":
-		return !statementLoadWords[object]
+		return !statementLoadWords[object] && listItemTailsOK(listItemNextLines(rest))
 	case "rename", "update", "insert":
 		return listItemRestOK(rest)
 	default:
@@ -180,13 +193,23 @@ func listItemVerb(raw, value string, at int) bool {
 // Insert or Rename item cannot continue the statement: no SQL word on the
 // same line, and only list items on the lines behind it.
 func listItemRestOK(rest string) bool {
-	line := rest
-	if at := strings.IndexAny(rest, "\r\n"); at >= 0 {
-		line, rest = rest[:at], rest[at:]
-	} else {
-		rest = ""
-	}
+	line, rest := listItemLine(rest)
 	return !hasStatementWord(line) && listItemTailsOK(rest)
+}
+
+// listItemLine splits the rest of the item at the real end of its line.
+func listItemLine(rest string) (string, string) {
+	if at := strings.IndexAny(rest, "\r\n"); at >= 0 {
+		return rest[:at], rest[at:]
+	}
+	return rest, ""
+}
+
+// listItemNextLines returns the lines behind the first line with their line
+// endings kept.
+func listItemNextLines(rest string) string {
+	_, next := listItemLine(rest)
+	return next
 }
 
 // listItemTailsOK reports whether every line behind the first begins with a
