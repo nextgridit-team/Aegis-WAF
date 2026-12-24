@@ -147,6 +147,8 @@ type App struct {
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
 	deception                     deceptionRuntime
+	fieldLearning                 *fieldLearningStore
+	learningOnce                  sync.Once
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
