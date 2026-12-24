@@ -16,8 +16,8 @@ import (
 //
 // The content types map to fixed rule families, documented in
 // docs/management-api/19-application-declarations.md and tested in
-// declaration_waivers_test.go. Operators choose a content type; they cannot
-// edit the mapping.
+// declaration_content_types_test.go. Operators choose a content type; they
+// cannot edit the mapping.
 //
 //   - rich-text: the #207 fixed set, unchanged — libinjection's XSS detector
 //     (941100) and the HTML-tag and code-block rules (941160, 932235, 932370).
