@@ -14,17 +14,18 @@ const percentageSlide = "Revenue +12% (vs. Q1 2025)"
 func TestPercentages(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{
-		percentageSlide, "VAT 19% (Germany)", "Conversion 3.5% (mobile)", "Margin 42% (up from 38%)", "Discount 15% (members only)",
-		"Uptime 99.95% (last 30 days)", "Usage 80% (of the plan limit)", "Battery 15% (low power mode)", "Interest 1.5% (variable)",
-		"Score 90% (pass mark)", "Load 68% (average)", "Share +12 % (vs last year)", "Preis 19% (inkl. MwSt.)", "Réduction 20% (membres)",
-		"Growth 2.4% (today)", "Completion 75% (on track)", "Survey 72% (of respondents)", "Sales rose 12% (see chart)",
+		percentageSlide, "Margin 42% (up from 38%)", "Discount 15% (members only)",
+		"Uptime 99.95% (last 30 days)", "Battery 15% (low power mode)", "Score 90% (pass mark)",
+		"Share +12 % (vs last year)", "Preis 19% (inkl. MwSt.)", "Réduction 20% (membres inscrits)",
+		"Completion 75% (on track)", "Survey 72% (of respondents)", "Sales rose 12% (see chart)",
+		"Progress 45% (3 of 7 steps)", "Fee 1.5% (per transaction)",
 		"Revenue  12% (vs. Q1 2025)", "Q1 revenue +12% (vs. Q1 2025)", "Costs 12% (of the total), 4% (per unit)",
 	} {
 		if !onlyPercentages([]string{value}) {
 			t.Errorf("not confirmed: %q", value)
 		}
 	}
-	if !onlyPercentages([]string{percentageSlide, "VAT 19% (Germany)"}) || onlyPercentages(nil) {
+	if !onlyPercentages([]string{percentageSlide, "Battery 15% (low power mode)"}) || onlyPercentages(nil) {
 		t.Error("wrong verdict on several values or on none")
 	}
 	half := "Usage " + strings.Repeat("words ", percentageMaxBytes/6) + "12% (x)"
@@ -44,7 +45,8 @@ func TestNoPercentages(t *testing.T) {
 		"nothing": "", "blank": " ", "number only": "12", "word": "Revenue", "no bracket": "Revenue +12% today",
 		"no word in front": "12% (id)", "one letter in front": "x 12% (id)", "number in front": "1 12% (id)",
 		"SQL word in front": "and 12% (id)", "SQL word and a number": "1 and 12% (id)", "SQL word at the end": "Revenue 12% (id) or 1=1",
-		"signed and one word": "Revenue +12% (id)", "signed negative and one word": "Revenue -12% (id)", "signed and a number": "Revenue +12% (2025)",
+		"unsigned and one word": "Revenue 12% (id)", "unsigned and a place": "VAT 19% (Germany)",
+		"column and no sign": "uid 5%(balance)", "signed and one word": "Revenue +12% (id)", "signed negative and one word": "Revenue -12% (id)", "signed and a number": "Revenue +12% (2025)",
 		"select in remark": "Revenue +12% (select 1)", "union in remark": "Revenue 12% (union select 1)", "sleep in remark": "Revenue 12% (sleep 5)",
 		"sleep call": "12% (sleep(5))", "extract call": "Revenue 12% (extractvalue(1,concat(0x7e,version())))", "case when": "price +12% (case when 1=1 then 1 else 0 end)",
 		"table in remark": "Revenue 12% (table)", "where in remark": "Revenue 12% (where id)", "quote": "x' AND 12% (id)--", "quote in remark": "Revenue 12% (it's)",
@@ -56,7 +58,20 @@ func TestNoPercentages(t *testing.T) {
 		"backslash": `Revenue 12% (id) \x`, "variable": "Revenue 12% (id) $var", "markup": "Revenue 12% (id) <b>", "newline": "Revenue 12% (id)\nx",
 		"NUL": "Revenue 12% (id)\x00", "invalid UTF-8": "Revenue 12% (id) \xff", "too long": "Usage " + strings.Repeat("words ", percentageMaxBytes/6) + "12% (x)",
 		"too long a remark": "Revenue 12% (" + strings.Repeat("words ", percentageRemarkBytes/6+2) + "x)",
-		"too many brackets": "Revenue" + strings.Repeat(" 12% (x)", percentageGroups+1),
+		"too many brackets": "Revenue" + strings.Repeat(" 12% (x y)", percentageGroups+1),
+		"limit in remark":   "Usage 80% (of the plan limit)",
+		"logical and":       "uid && 5%(balance)", "bitwise and": "uid & 5%(balance)", "divide": "uid / 5%(balance)",
+		"subtract": "uid - 5%(balance)", "cast": "uid 5%(balance)::int", "json operator": "uid ? 5%(balance)",
+		"colon operator": "uid : 5%(balance)", "order by": "uid order by 5%(balance)", "group by": "uid group by 5%(balance)",
+		"limit before": "uid limit 5%(balance)", "like before": "uid like 5%(balance)", "in before": "uid in 5%(balance)",
+		"is before": "uid is 5%(balance)", "is true behind": "uid && 5%(balance) is true",
+		"like inside": "Revenue 5%(balance like id)", "is inside": "Revenue 5%(balance is id)", "and inside": "Revenue 5%(balance and id)",
+		"order behind": "Revenue 5%(balance) order by 1", "limit behind": "Revenue 5%(balance) limit 1",
+		"dotted remark": "Revenue 5%(balance.column)", "spaced dotted remark": "Revenue 5%(balance . column)",
+		"colon in remark": "Revenue 12% (id: 3)", "question in remark": "Revenue 12% (is it high?)", "bang in remark": "Revenue 12% (high!)",
+		"modulo in remark": "Revenue 12% (balance % 5%)", "modulo tight in remark": "Revenue 12% (balance%5)",
+		"minus after": "Revenue 12% (vs Q1) - 1", "plus after": "Revenue 12% (vs Q1)+1", "minus in a word": "Revenue 12% (vs Q1) pre-tax",
+		"trailing percent in text": "Revenue 12% (vs Q1) and 4%",
 	} {
 		if onlyPercentages([]string{value}) || onlyPercentages([]string{percentageSlide, value}) || onlyPercentages([]string{value, percentageSlide}) {
 			t.Errorf("%s: confirmed %q", name, value)
@@ -95,13 +110,41 @@ func TestPercentagesPassWithEvidence(t *testing.T) {
 	}
 }
 
+// TestPercentageOperatorsBlocked checks the operator, clause and separator
+// shapes that use a percentage with a bracket and are refused on the default
+// branch: each shape is blocked with the confirmation on and, as before the
+// change, with the option off. The other operator shapes are covered by
+// TestNoPercentages, where the check must not confirm them.
+func TestPercentageOperatorsBlocked(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	for _, attack := range []string{
+		"uid && 5%(balance)", "uid && 5%(balance) is true", "uid order by 5%(balance)",
+		"uid 5%(balance)::int", "uid group by 5%(balance)", "uid limit 5%(balance)",
+		"Revenue 5%(balance like id)", "Revenue 5%(balance is id)", "Revenue 5%(balance and id)",
+		"Revenue 5%(balance) order by 1", "Revenue 5%(balance) limit 1", "Revenue 5%(balance) is true",
+		"Revenue 5%(a.b)", "Revenue 5%(balance % 5%)",
+	} {
+		field := "note=" + url.QueryEscape(attack)
+		request := func() *http.Request { return proseRequest("POST", "/reports/save", field) }
+		if result, blocked := markupInspect(a, runtime, options, request()); !blocked {
+			t.Errorf("%q passes with confirmation on: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
+		}
+		if result, blocked := markupInspect(a, off, offOptions, request()); !blocked {
+			t.Errorf("%q passes with confirmation off: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
+		}
+	}
+}
+
 // FuzzPercentages: a confirmed value holds no character that could end a
-// string, compare, comment or open a bracket, and SQL beside it always counts.
+// string, compare, comment or open a bracket, and no operator or clause in
+// front of or behind it is confirmed.
 func FuzzPercentages(f *testing.F) {
 	for _, seed := range []string{percentageSlide, "VAT 19% (Germany)", "Share +12 % (vs last year)", "Revenue 12% (", "12% (x)", "Réduction 20% (membres)"} {
 		f.Add(seed)
 	}
-	forbidden := regexp.MustCompile(`['"=<>\x00-\x1f;\x7f\\` + "`" + `$#@{}|!~^*\[\]]`)
+	forbidden := regexp.MustCompile(`['"=<>\x00-\x08\x0b\x0c\x0e-\x1f;\x7f\\` + "`" + `$#@{}|!~^*\[\]:?&/]`)
 	f.Fuzz(func(t *testing.T, value string) {
 		if onlyPercentages([]string{value}) {
 			if forbidden.MatchString(value) {
@@ -116,6 +159,13 @@ func FuzzPercentages(f *testing.F) {
 				t.Errorf("confirmed %q", attack)
 			}
 		}
+		for _, op := range []string{"&&", "&", "/", "-", ":", "?", "order by", "group by", "limit", "like", "in", "is"} {
+			for _, attack := range []string{value + " " + op + " 1", "uid " + op + " " + value} {
+				if onlyPercentages([]string{attack}) {
+					t.Errorf("confirmed %q with operator %q beside it", attack, op)
+				}
+			}
+		}
 	})
 }
 
@@ -124,9 +174,9 @@ func BenchmarkPercentages(b *testing.B) {
 		return start + strings.Repeat(part, (percentageMaxBytes-len(start)-len(end))/len(part)) + end
 	}
 	for name, value := range map[string]string{
-		"slide": percentageSlide, "long remark": "Revenue 12% (" + strings.Repeat("a", percentageRemarkBytes-1) + ")",
-		"brackets": strings.Repeat("Revenue 12% (x) ", percentageGroups), "words": fill("Usage ", "words ", "12% (x)"),
-		"spaces": fill("Usage ", " ", "12% (x)"), "reject": fill("Usage ", "(", "12% (x)"),
+		"slide": percentageSlide, "long remark": "Revenue 12% (long remark " + strings.Repeat("a", percentageRemarkBytes-14) + ")",
+		"brackets": strings.Repeat("Revenue 12% (x y) ", percentageGroups), "words": fill("Usage ", "words ", "12% (x y)"),
+		"spaces": fill("Usage ", " ", "12% (x y)"), "reject": fill("Usage ", "(", "12% (x y)"),
 	} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {

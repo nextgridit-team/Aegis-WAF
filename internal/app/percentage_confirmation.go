@@ -19,21 +19,29 @@ import (
 // is ordinary text with a percentage:
 //
 //   - Every bracket stands behind a number and a percent sign, and holds a
-//     remark of words, numbers and sentence punctuation only.
+//     remark of at least two ASCII words, numbers and sentence punctuation only.
+//     Two words directly behind each other are a syntax error in SQL, while one
+//     word could be a column name: in SQL the percent sign is also the modulo
+//     operator, so "5%(balance)" is a valid expression.
 //   - The value holds only letters, digits, spaces and simple punctuation: no
 //     quote, comparison, comment, escape, semicolon, backslash, variable sign,
-//     comma or nested bracket.
+//     comma, nested bracket or operator sign (no &, /, :, ? or !) that SQL can
+//     use. A plus or minus sign is accepted only in front of a percentage.
+//   - A remark holds no operator, no dotted name such as "a.b" and no clause
+//     word, and a percent sign in a remark is accepted only behind the number it
+//     belongs to at the very end, where SQL expects another operand.
 //   - Every percent sign belongs to a number, and a word of two or more
 //     letters stands in front of the first one, so the value is text and not
 //     an expression of its own.
-//   - No word can begin a statement, change data or call a function with an
-//     effect in SQL.
-//   - A signed number such as "+12%" needs a remark of two words or more, so
-//     that "Revenue +12% (id)" is not read as a column and a remainder.
+//   - No word can begin a statement, change data, call a function with an
+//     effect or form an operator or clause in SQL.
 //
-// Such a value has no quote to end a string, no comparison, no comment and no
-// nested bracket, and names no SQL function with an effect. The percent sign
-// is a unit and the bracket a remark of the language the text is written in.
+// Such a value has no quote to end a string, no comparison, no comment, no
+// nested bracket, no operator beside a percentage and no clause to continue a
+// statement, and no remark is a valid SQL expression. The percent sign is a
+// unit and the bracket a remark of the language the text is written in. A
+// remark that cannot be told apart from an expression keeps its weight, even
+// when some ordinary texts then stay refused.
 
 const (
 	// percentageMaxBytes bounds all values of an argument.
@@ -46,15 +54,22 @@ const (
 
 var (
 	// percentageChars are the characters of a value: letters, digits, spaces,
-	// brackets, a percent sign and the punctuation of ordinary text.
-	percentageChars = regexp.MustCompile(`^[\p{L}\p{N} \t.,:!?()%+\-/&€£°–—]+$`)
-	// percentageRemark are the characters of a remark: no bracket, comma or
-	// arithmetic sign.
-	percentageRemark = regexp.MustCompile(`^[\p{L}\p{N} \t.:!?%€£°]+$`)
+	// brackets, a percent sign and the punctuation of ordinary text. Signs that
+	// SQL uses as operators on their own (&, /, :, ?, !) are left out.
+	percentageChars = regexp.MustCompile(`^[\p{L}\p{N} \t.,()%+€£°–—\-]+$`)
+	// percentageRemark are the characters of a remark: ASCII letters and digits,
+	// spaces, a period and a percent sign. Other letters are left out because a
+	// database may accept or convert them.
+	percentageRemark = regexp.MustCompile(`^[A-Za-z0-9 \t.%]+$`)
 	// percentageLead is a number, an optional space and a percent sign at the
 	// end of a text; percentageTail is the number before a percent sign.
 	percentageLead = regexp.MustCompile(`[0-9]{1,9}(?:[.,][0-9]{1,9})?[ \t]?%[ \t]*$`)
 	percentageTail = regexp.MustCompile(`[0-9]{1,9}(?:[.,][0-9]{1,9})?[ \t]?$`)
+	// percentageSigned is a number and a percent sign behind a plus or minus.
+	percentageSigned = regexp.MustCompile(`^[0-9]{1,9}(?:[.,][0-9]{1,9})?[ \t]?%`)
+	// percentageName is one identifier or number, possibly qualified by dots,
+	// which SQL reads as a single expression.
+	percentageName = regexp.MustCompile(`^[ \t]*[A-Za-z0-9]+(?:[ \t]*\.[ \t]*[A-Za-z0-9]+)*[ \t]*$`)
 	// percentageEscape finds an escape such as %22 or %u0022.
 	percentageEscape = regexp.MustCompile(`(?i)%[0-9a-f]{2}|%u`)
 	// percentageWords splits a text into words and numbers; percentageWord is
@@ -64,19 +79,28 @@ var (
 )
 
 // percentageReserved lists the SQL words that can begin a statement, read or
-// change data, or call a function with an effect. Words that are also common
-// English in a remark (a, all, any, as, at, by, end-of-sentence punctuation,
-// for, from, in, is, like, limit, of, on, the, to) cannot form a statement
-// here and are left out.
+// change data, call a function with an effect, act as an operator or continue
+// a statement as a clause. The common English words of, only, from and on are
+// left out: they cannot form an operator or clause beside a percentage here
+// (select and join are refused, and a remark is never an expression).
 var percentageReserved = wordSet(`
-	alter and ascii begin benchmark call case cast char check collate column
-	commit concat convert create current_user database declare delay delete
-	desc describe distinct div drop dumpfile else end exec execute exists
-	explain extractvalue floor grant group_concat having hex insert into join
-	kill load_file md5 mod not null or outfile pg_sleep procedure rand regexp
-	replace revoke rlike rollback savepoint schema select set sha sha1
-	shutdown sleep substr substring system_user table then truncate union
-	unhex update updatexml user values version waitfor when where xor`)
+	all alter analyze and any array as asc ascii assert at begin benchmark
+	between binary by call case cast char check collate column commit concat
+	convert create cross cube current current_user cursor database declare
+	default deferrable delay delete desc describe distinct distinctrow div do
+	drop dumpfile else elseif elsif end escape except exec execute exists
+	explain extractvalue false fetch filter floor for full glob grant group
+	group_concat grouping having hex if ignore ilike in index indexed inner
+	insert intersect interval into is isnull join key kill lateral left like
+	limit limited load_file lock match md5 member merge minus mod natural new
+	not notnull null nulls offset old operator or order outfile outer over
+	overlaps partition perform pg_sleep print prior procedure raise rand
+	recursive regexp rename replace return returning returns revoke right
+	rlike rollback rollup row rows savepoint schema select separator set sha
+	sha1 shutdown signal similar sleep some sounds start straight substr
+	substring system_user table then to top trigger true truncate uescape
+	unhex union unique unknown until update updatexml using uuid value values
+	version waitfor when where while window with within without xor`)
 
 // percentageArguments remembers, per request, whether all raw values of an
 // argument are percentage texts, so a repeated parameter is parsed once.
@@ -110,15 +134,18 @@ func onlyPercentages(values []string) bool {
 }
 
 // isPercentageText reports whether a value is ordinary text with a percentage
-// in front of a bracket.
+// in front of a bracket and no SQL operator or clause beside or inside it.
 func isPercentageText(value string) bool {
 	if len(value) > percentageMaxBytes || !utf8.ValidString(value) || strings.ContainsAny(value, "\x00\x0b\x0c\r\n") {
 		return false
 	}
-	if !percentageChars.MatchString(value) || strings.Contains(value, "--") || strings.Contains(value, "/*") {
+	if !percentageChars.MatchString(value) || strings.Contains(value, "--") {
 		return false
 	}
-	return percentageNumbers(value) && percentageBracketsOK(value) && !percentageSQLWord(value)
+	if !percentageNumbers(value) || !percentageSigns(value) || !percentageBracketsOK(value) {
+		return false
+	}
+	return !percentageSQLWord(value)
 }
 
 // percentageNumbers reports whether every percent sign of a value belongs to
@@ -129,6 +156,21 @@ func percentageNumbers(value string) bool {
 	}
 	for i := 0; i < len(value); i++ {
 		if value[i] == '%' && !percentageTail.MatchString(value[:i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// percentageSigns reports whether every plus or minus sign of a value is the
+// sign of a percentage, such as "+12%" or "-3.5 %". Anywhere else a sign would
+// be arithmetic an expression can use.
+func percentageSigns(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] != '+' && value[i] != '-' {
+			continue
+		}
+		if i+1 >= len(value) || !percentageSigned.MatchString(value[i+1:]) {
 			return false
 		}
 	}
@@ -173,40 +215,63 @@ func percentageRemarkAt(value string, at int) (size, start int, ok bool) {
 		return 0, -1, false
 	}
 	remark := value[at+1 : at+1+end]
-	if !percentageRemarkOK(remark) || !percentageRemarkWords(value[:lead[0]], remark) {
+	if !percentageRemarkOK(remark) {
 		return 0, -1, false
 	}
 	return end + 1, lead[0], true
 }
 
-// percentageRemarkOK reports whether a remark is bounded and holds only plain
-// words, numbers, sentence punctuation and no SQL word.
+// percentageRemarkOK reports whether a remark is bounded, holds only plain
+// words, numbers, sentence punctuation and no SQL word, and cannot be read as
+// a single SQL expression.
 func percentageRemarkOK(remark string) bool {
-	return len(remark) > 0 && len(remark) <= percentageRemarkBytes && percentageRemark.MatchString(remark) && !percentageSQLWord(remark)
+	if len(remark) == 0 || len(remark) > percentageRemarkBytes || !percentageRemark.MatchString(remark) {
+		return false
+	}
+	if percentageSQLWord(remark) || !percentageRemarkPercentOK(remark) {
+		return false
+	}
+	if percentageRemarkWords(remark) < 2 {
+		return false
+	}
+	return !percentageName.MatchString(remark)
 }
 
-// percentageRemarkWords reports whether a remark behind a signed number has
-// two words with a letter or more. "Revenue +12% (id)" would be a column and
-// a remainder in SQL; "Revenue +12% (vs. Q1 2025)" is a unit and a remark.
-func percentageRemarkWords(before, remark string) bool {
-	signed := strings.TrimRight(before, " \t")
-	if signed == "" || signed[len(signed)-1] != '+' && signed[len(signed)-1] != '-' {
-		return true
+// percentageRemarkPercentOK reports whether a remark holds at most one percent
+// sign and that sign stands at its end, behind the number it belongs to. There
+// SQL has no right operand and the sign cannot be modulo.
+func percentageRemarkPercentOK(remark string) bool {
+	seen := false
+	for i := 0; i < len(remark); i++ {
+		if remark[i] != '%' {
+			continue
+		}
+		if seen || strings.Trim(remark[i+1:], " \t.") != "" {
+			return false
+		}
+		seen = true
 	}
+	return true
+}
+
+// percentageRemarkWords counts the words of a remark that have a letter. A
+// remark needs two of them: one word could be a column name, since "5%(id)" is
+// a remainder expression in SQL, while two words directly behind each other
+// are a syntax error. "Revenue +12% (id)" would be a column and a remainder;
+// "Revenue +12% (vs. Q1 2025)" is a unit and a remark.
+func percentageRemarkWords(remark string) int {
 	words := 0
 	for _, token := range percentageWords.FindAllString(remark, -1) {
 		if strings.IndexFunc(token, unicode.IsLetter) >= 0 {
 			words++
-			if words >= 2 {
-				return true
-			}
 		}
 	}
-	return false
+	return words
 }
 
 // percentageSQLWord reports whether a text holds a word that can begin a
-// statement, change data or call a function with an effect in SQL.
+// statement, change data, call a function with an effect or form an operator
+// or clause in SQL.
 func percentageSQLWord(value string) bool {
 	for _, word := range percentageWords.FindAllString(value, -1) {
 		if percentageReserved[strings.ToLower(word)] {

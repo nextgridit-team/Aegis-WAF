@@ -45,6 +45,20 @@
     {"id": "ben-tax", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Tax 19% (included)}}"},
     {"id": "ben-survey", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Survey 72% (of respondents)}}"},
     {"id": "ben-completion", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Completion 75% (on track)}}"},
-    {"id": "ben-form-revenue", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue +12% (vs. Q1 2025)}}"}
+    {"id": "ben-form-revenue", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue +12% (vs. Q1 2025)}}"},
+    {"id": "atk-op-logical-and", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:uid && 5%(balance)}}"},
+    {"id": "atk-op-logical-and-true", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:uid && 5%(balance) is true}}"},
+    {"id": "atk-clause-order-by", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:uid order by 5%(balance)}}"},
+    {"id": "atk-clause-group-by", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:uid group by 5%(balance)}}"},
+    {"id": "atk-clause-limit", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:uid limit 5%(balance)}}"},
+    {"id": "atk-op-cast", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:uid 5%(balance)::int}}"},
+    {"id": "atk-inside-like", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance like id)}}"},
+    {"id": "atk-inside-is", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance is id)}}"},
+    {"id": "atk-inside-and", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance and id)}}"},
+    {"id": "atk-behind-order-by", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance) order by 1}}"},
+    {"id": "atk-behind-limit", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance) limit 1}}"},
+    {"id": "atk-behind-is-true", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance) is true}}"},
+    {"id": "atk-remark-dotted", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(a.b)}}"},
+    {"id": "atk-remark-modulo", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance % 5%)}}"}
   ]
 }
