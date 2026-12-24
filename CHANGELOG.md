@@ -1,5 +1,10 @@
 This records shipped behavior rather than proposed features. Container builds use `latest` plus unique build tags/digests; these dated entries are not semantic-version releases. Starting with `v0.1.0-rc1`, tags cut signed semantic-version releases through the release workflow (cosign-keyless image and rule-feed artifacts; see [release engineering](docs/image-builds.md)).
 
+## Unreleased — the Traffic page carries the Traffic name and no Rules tabs (#462)
+
+- **The Traffic page no longer renders the Rules workspace tabs.** Signatures, Rule feeds and Signature sets were shown with Signatures marked as current although none of them was the open page; the three Rules pages keep their tabs. A new browser fixture suite (`tests/traffic-page-ui.cjs`, CI suite `traffic-page`) covers both the missing tabs on Traffic and the Rules pages keeping theirs.
+- **Sidebar, breadcrumb, heading and page title now all say "Traffic".** The heading read "Traffic evidence" while the rest of the shell said "Traffic". The evidence table keeps its descriptive region label.
+
 ## Unreleased — rule and detection PRs stop rebuilding the release artifacts (#402)
 
 - **`build-rule-feed.py --check` gains a sources mode.** `--check --sources` validates every rule source and that the artifacts would build — reporting the release a rebuild would produce — without requiring the committed package and descriptor to be fresh. It is the CI mode for PRs that change rule sources without the artifacts.
