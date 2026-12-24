@@ -368,6 +368,12 @@ func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, opt
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body
 	f.managedResult, f.managedBlocked, f.managedStatus = f.app.inspectManaged(managed, options, r, f.clientIP, f.reliableIdentity)
+	// A canary on this policy compares the pending revision's
+	// managed decision on the same request and records where they
+	// differ; the response keeps the active policy's decision.
+	if shadow := f.s.canaries[f.policyID]; shadow != nil {
+		f.app.evaluateCanary(shadow, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
+	}
 	return cleanup.run
 }
 

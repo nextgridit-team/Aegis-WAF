@@ -1,0 +1,124 @@
+package app
+
+import "encoding/json"
+
+// Published input shapes for the MCP tools whose input is not a management
+// API payload (#267): the access-log filters, the rule activation body and
+// the simulate_rule_impact test payloads. Each schema mirrors the
+// validation its endpoint or simulation run enforces; the tool table and
+// the simulation registration consume them through agentToolInput.
+
+// agentInputSpec is the published input contract of one body tool: the
+// JSON schema of its input object and whether the input may be omitted.
+type agentInputSpec struct {
+	schema   map[string]any
+	optional bool
+}
+
+// agentToolInput publishes the input contract of one body tool. Tools whose
+// input is a management API payload or a RuleSpec keep the generic object
+// schema: their shape is published by the management contract and
+// get_rule_schema, not repeated here.
+func agentToolInput(name string) agentInputSpec {
+	switch name {
+	case "list_access_logs":
+		return agentInputSpec{schema: accessLogFilterSchema(), optional: true}
+	case "activate_rule":
+		return agentInputSpec{schema: ruleActivationSchema()}
+	}
+	return agentInputSpec{schema: map[string]any{"type": "object"}}
+}
+
+// agentInputAccepted reports whether one body tool's raw input is
+// acceptable: a present input must be a JSON object, and a missing input
+// only where the tool publishes it as optional.
+func agentInputAccepted(input json.RawMessage, spec agentInputSpec) bool {
+	if len(input) == 0 {
+		return spec.optional
+	}
+	return input[0] == '{'
+}
+
+// accessLogFilterSchema publishes the filter object list_access_logs reads
+// under input. The keys mirror accessLogQueryFromInput's allowlist and the
+// bounds parseAccessLogQuery enforces; an omitted input means no filters.
+func accessLogFilterSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"site_id":    map[string]any{"type": "integer", "minimum": 1},
+			"client_ip":  map[string]any{"type": "string", "description": "Exact IP address or CIDR"},
+			"blocked":    map[string]any{"type": "boolean"},
+			"status":     map[string]any{"type": "integer", "minimum": 100, "maximum": 599},
+			"rule_id":    map[string]any{"type": "integer", "minimum": 1},
+			"request_id": map[string]any{"type": "string"},
+			"host":       map[string]any{"type": "string"},
+			"policy_id":  map[string]any{"type": "integer", "minimum": 1},
+			"path_class": map[string]any{"type": "string"},
+			"min_risk_tier": map[string]any{
+				"type": "string",
+				"enum": []string{"log", "challenge", "block", "long_block"},
+			},
+			"from":   map[string]any{"type": "string", "description": "RFC3339 timestamp"},
+			"to":     map[string]any{"type": "string", "description": "RFC3339 timestamp"},
+			"limit":  map[string]any{"type": "integer", "minimum": 1, "maximum": accessPageSizeMax},
+			"cursor": map[string]any{"type": "string"},
+		},
+	}
+}
+
+// ruleActivationSchema publishes the body activate_rule sends to
+// POST /api/rules/{id}/activate. compileRule enforces the action vocabulary
+// and the 60–86400 second lifetime; tighten-only keys narrow block
+// activations further, which a static schema cannot express.
+func ruleActivationSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"action":      map[string]any{"type": "string", "description": "observe or block"},
+			"ttl_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 86400},
+		},
+		"required": []string{"action", "ttl_seconds"},
+	}
+}
+
+// simulationTestPayloadSchema publishes the shape of one synthetic test
+// payload for simulate_rule_impact. It mirrors simulationPayload and the
+// bounds simulatePayload enforces; keep the two in step.
+func simulationTestPayloadSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"host":      map[string]any{"type": "string", "description": "Hostname the synthetic request targets; a host no route covers answers unroutable"},
+			"method":    map[string]any{"type": "string", "description": "Defaults to GET"},
+			"path":      map[string]any{"type": "string", "maxLength": 2048, "description": "Relative request path; defaults to /"},
+			"client_ip": map[string]any{"type": "string", "description": "Source address; defaults to 198.51.100.1"},
+			"headers":   map[string]any{"type": "object", "maxProperties": 32, "additionalProperties": map[string]any{"type": "string"}},
+			"body":      map[string]any{"type": "string", "maxLength": maxInspectionBytes},
+			"response": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"status":  map[string]any{"type": "integer", "description": "0 or omitted means 200; otherwise 200–599"},
+					"headers": map[string]any{"type": "object", "maxProperties": 32, "additionalProperties": map[string]any{"type": "string"}},
+					"body":    map[string]any{"type": "string", "maxLength": maxInspectionBytes},
+				},
+			},
+			"identity": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"subject":  map[string]any{"type": "string", "maxLength": 2048},
+					"username": map[string]any{"type": "string", "maxLength": 512},
+					"email":    map[string]any{"type": "string", "maxLength": 512},
+					"groups":   map[string]any{"type": "array", "maxItems": 512, "items": map[string]any{"type": "string", "maxLength": 2048}},
+				},
+				"required": []string{"subject"},
+			},
+			"expected": map[string]any{"type": "string", "enum": []string{"allow", "block", "challenge", "unroutable"}},
+		},
+	}
+}

@@ -22,8 +22,11 @@ import (
 // its inspected prefix is forwarded, or when the request is closed. WebSocket
 // lifetime and response streaming never hold an inspection slot.
 type bufferedSignatureBody struct {
-	mu         sync.Mutex
-	prefix     *bytes.Reader
+	mu     sync.Mutex
+	prefix *bytes.Reader
+	// raw is the same backing array the prefix reader serves; the canary
+	// dual evaluation replays it without consuming the reader.
+	raw        []byte
 	original   io.ReadCloser
 	release    func()
 	closeOnce  sync.Once
@@ -220,7 +223,7 @@ func (d *managedInspection) retain(prefix []byte) bool {
 		if d.responseState != nil {
 			bodyRelease = func() {}
 		}
-		d.request.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), original: d.originalBody, release: bodyRelease}
+		d.request.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), raw: prefix, original: d.originalBody, release: bodyRelease}
 		d.retained = true
 	}
 	if d.responseState != nil {
