@@ -31,4 +31,6 @@ This page describes the remaining boundaries. An optional feature needs configur
 
 Published benchmarks cover specific small workloads, not production capacity, detection completeness or security parity with another WAF. [Measurements and comparison limits](proxy-comparison.md).
 
+The full list of resource limits with defaults and how to change each is on [Resource limits](resource-limits.md); the adversarial resource-exhaustion harness under `tests/` measures them.
+
 See the [review and next priorities](limitations-review.md) and [documentation index](README.md).
