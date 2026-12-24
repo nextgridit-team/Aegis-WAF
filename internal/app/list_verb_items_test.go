@@ -9,6 +9,20 @@ import (
 
 const shortVerbNotes = "* Fix: login with a user name in capital letters (#1182)\n* Fix: wrong total in the cart (#1190, #1193)\n* Update translations"
 
+// shortListItemMarkers are the markers a verb can stand behind: bullets,
+// which the check confirms, and numbered markers, which it never confirms.
+var shortListItemMarkers = []string{"* ", "- ", "+ ", "1) ", "1. "}
+
+// shortListItemAttacks are statements and statement fragments that have the
+// shape of a short list item, taken from the CREATE and DROP grammars of the
+// supported databases. None may pass behind any marker.
+var shortListItemAttacks = []string{
+	"drop certificate c1", "drop assembly a1", "drop symmetric key k1",
+	"drop application role r1", "create clustered index i1 on users (id)",
+	"create endpoint e1", "create unlogged table t1 (id int)",
+	"drop tables users", "create virtual table t1 using fts5(x)",
+}
+
 func TestShortListItems(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{
@@ -19,7 +33,7 @@ func TestShortListItems(t *testing.T) {
 		"* Update translations\n* Create invoice drafts\n* Load more items",
 		"- [x] Update dependencies\n- [ ] Create release notes (draft: Sam)",
 		"Moving day:\n* Drop off the keys at 9\n* Delete the old alarm code",
-		"+ Update translations", "1) Create account", "2. Drop expired rows", shortVerbNotes,
+		"+ Update translations", "- Create account", "+ Drop expired rows", shortVerbNotes,
 	} {
 		if !onlyVerbItems(value) {
 			t.Errorf("not confirmed: %q", value)
@@ -34,6 +48,32 @@ func TestShortListItems(t *testing.T) {
 	}
 	if onlyVerbItems("* Update translations\x00") || onlyVerbItems("* Update translations\u00e9") || onlyVerbItems("* Update translations\xff") {
 		t.Error("control or non-ASCII bytes must not be confirmed")
+	}
+}
+
+// TestShortListItemsRefused covers the forms the check must never confirm: a
+// numbered marker in front of a verb or a statement, a statement from the
+// CREATE and DROP grammars of the supported databases behind every marker,
+// and a numbered line behind a valid item.
+func TestShortListItemsRefused(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{
+		"1) Create account", "2. Drop expired rows", "1) Update translations",
+		"3) Load more items", "1. Create account", "2) Drop expired rows",
+		"Moving day:\n1. Drop off the keys at 9\n2. Load more items",
+		"* Update translations\n1. Create account", "* Update translations\n2) Load more items",
+		"- Create account\n1) Load more items", shortVerbNotes + "\n1. Update dependencies",
+	} {
+		if onlyVerbItems(value) || onlyListItemVerbs(value) {
+			t.Errorf("numbered marker: confirmed %q", value)
+		}
+	}
+	for _, marker := range shortListItemMarkers {
+		for _, shape := range shortListItemAttacks {
+			if onlyVerbItems(marker+shape) || onlyListItemVerbs(marker+shape) {
+				t.Errorf("%q: confirmed %q", marker, marker+shape)
+			}
+		}
 	}
 }
 
@@ -116,6 +156,13 @@ func TestShortListItemsFuzzShape(t *testing.T) {
 			}
 		}
 	}
+	for _, shape := range shortListItemAttacks {
+		for _, marker := range shortListItemMarkers {
+			if onlyVerbItems(marker + shape) {
+				t.Errorf("confirmed %q", marker+shape)
+			}
+		}
+	}
 }
 
 func TestShortListItemsPassWithEvidence(t *testing.T) {
@@ -151,7 +198,7 @@ func TestShortListItemsPassWithEvidence(t *testing.T) {
 // beyond the judged verbs, and a statement beside an item is never confirmed.
 func FuzzShortListItems(f *testing.F) {
 	rule := statementPattern(f)
-	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1"} {
+	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1", "* Drop certificate c1", "1) drop assembly a1", "* create clustered index i1 on users (id)"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
@@ -164,9 +211,16 @@ func FuzzShortListItems(f *testing.F) {
 				t.Errorf("the rule also finds %q in %q", found, value)
 			}
 		}
-		for _, attack := range []string{value + "\n* Update members set admin=1", value + "\n; drop table members", "1 update members set a=1\n" + value} {
+		for _, attack := range []string{value + "\n* Update members set admin=1", value + "\n; drop table members", "1 update members set a=1\n" + value, value + "\n1. Create account"} {
 			if onlyVerbItems(attack) {
 				t.Errorf("confirmed %q", attack)
+			}
+		}
+		for _, shape := range shortListItemAttacks {
+			for _, marker := range shortListItemMarkers {
+				if onlyVerbItems(marker+shape) || onlyVerbItems(value+"\n"+marker+shape) {
+					t.Errorf("confirmed %q", marker+shape)
+				}
 			}
 		}
 	})

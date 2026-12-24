@@ -13,29 +13,38 @@ import (
 // SQL statement. Longer task items are confirmed by statement_verbs.go (issue
 // #429); this file confirms the shorter ones.
 //
-// An item counts only when the verb stands directly behind a list marker at
-// the start of its line and cannot begin an SQL statement in any dialect:
+// An item counts only when the verb stands directly behind a bullet list
+// marker at the start of its line and cannot begin an SQL statement in any
+// dialect:
 //
+//   - Bullets only: "-", "*" or "+". A numbered marker is never confirmed,
+//     here or on a following line: "1)" closes a bracket and "1." is a
+//     number, so SQL Server lets a second statement follow either without a
+//     semicolon, while a bullet is an operator that needs an operand, so no
+//     statement can start behind it.
 //   - Create, Drop and Load are followed by a word that is no object keyword
-//     of those statements (CREATE TABLE, DROP INDEX, LOAD DATA). SQL needs
-//     that keyword directly behind the verb.
+//     of those statements in the grammar of any supported database (CREATE
+//     TABLE, DROP CERTIFICATE, LOAD DATA). SQL needs that keyword directly
+//     behind the verb.
 //   - Rename, Update and Insert are followed by a word, and the rest of the
 //     line holds no SQL word that could continue the statement (TO for a
 //     rename, SET for an update, VALUES, SELECT or INTO for an insert). Every
-//     following line must begin with a list marker, which no SQL continuation
-//     can cross, so an item beside the first one cannot complete it.
+//     following line must begin with a bullet marker, which no SQL
+//     continuation can cross, so an item beside the first one cannot complete
+//     it.
 //
-// Only ASCII letters, digits, ordinary punctuation and ASCII list markers are
-// accepted; a value with a quote, semicolon, comment or control character
+// Only ASCII letters, digits, ordinary punctuation and ASCII bullet markers
+// are accepted; a value with a quote, semicolon, comment or control character
 // never qualifies. The value is bounded like a task text. Any other form that
 // the rule matches keeps its weight, and so does every other rule.
 
 const (
 	// listItemTailCount bounds the lines a value may hold.
 	listItemTailCount = 200
-	// listItemMarker is a list marker at the start of a line: a bullet or a
-	// number with a dot or a parenthesis, with an optional checkbox behind it.
-	listItemMarker = `[ \t]*(?:[-*+]|\d{1,3}[.)])(?:[ \t]+\[[ xX]\])?[ \t]+`
+	// listItemMarker is a bullet list marker at the start of a line: "-", "*"
+	// or "+", with an optional checkbox behind it. A numbered marker is never
+	// one; see the comment above.
+	listItemMarker = `[ 	]*(?:[-*+])(?:[ 	]+\[[ xX]\])?[ 	]+`
 )
 
 var (
@@ -53,29 +62,47 @@ var (
 	listItemUnsafe = regexp.MustCompile("[\"'`;]|--|/\\*|\\*/")
 )
 
-// statementCreateWords lists the object keywords that can stand directly
-// behind CREATE or DROP in an SQL statement of any dialect.
+// statementCreateWords lists the word that can stand directly behind CREATE or
+// DROP: every object keyword and every modifier that can stand in front of
+// one, such as TEMPORARY, UNLOGGED, VIRTUAL, UNIQUE, CLUSTERED, NONCLUSTERED,
+// BITMAP and RECURSIVE. It is taken from the CREATE and DROP statements of the
+// grammars of the supported databases: MySQL 8.4 and MariaDB (SQL Statements,
+// Data Definition), PostgreSQL 17 (SQL Commands), Microsoft SQL Server (T-SQL
+// CREATE and DROP), Oracle Database 23ai (SQL Language Reference) and SQLite
+// (CREATE and DROP syntax). "tables" is kept as the plural of TABLE.
 var statementCreateWords = wordSet(`
-	access aggregate algorithm assertion asymmetric authorization cast cluster
-	collation column concurrent constraint contract conversion credential database
-	default definer directory domain editionable editioning event extension
-	external force foreign fulltext function global index java language library
-	link local login materialized method noforce operator or owned partition
-	policy procedural profile public publication queue replace resource restore
-	role routine rule schema security sequence server service sharing spatial
-	statistics subscription synonym table tablespace temp temporary transform
-	trigger trusted type unique user view workload`)
+	access aggregate algorithm application asymmetric assertion assembly audit
+	authorization bigfile binding bitmap broker cast certificate cluster
+	clustered collation column columnstore concurrent constraint context
+	contract conversion credential cryptographic database default definer
+	dimension directory domain edition editionable editioning endpoint event
+	extension external flashback force foreign fulltext function global group
+	index indextype java language library link local logfile login master
+	materialized message method multivalue noforce nonclustered noneditionable
+	operator or outline owned package partition pluggable policy primary
+	procedural procedure profile property public publication queue recursive
+	reference remote replace resource restore role rollback route routine rule
+	schema search security selective sequence server service sharing signature
+	smallfile spatial spfile statistics stoplist subscription symmetric synonym
+	table tables tablespace temp temporary text transform trigger trusted type
+	undo unique unlogged user view virtual workload xml`)
 
-// statementLoadWords lists the words that can follow LOAD in MySQL.
+// statementLoadWords lists the word that can stand directly behind LOAD in the
+// grammars of MySQL 8.4 and MariaDB (LOAD DATA, LOAD XML, LOAD INDEX, LOAD
+// TABLE).
 var statementLoadWords = wordSet(`
-	concurrent data delayed file from high_priority ignore index local
-	low_priority table xml`)
+	cache concurrent data delayed file from high_priority ignore index infile
+	into local low_priority master replace table xml`)
 
 // statementRestWords lists the SQL words that can continue a statement behind
-// the object of Update, Insert or Rename.
+// the object of Update, Insert or Rename: the reserved words of the checks in
+// structured_text.go, statement_verbs.go and function_words.go, and the
+// keywords that the grammars of the supported databases add there (COLUMN and
+// USER for RENAME COLUMN and RENAME USER in MySQL, MariaDB, PostgreSQL and
+// SQL Server).
 var statementRestWords = mergeWordSets(searchReserved, taskReserved, functionReserved, wordSet(`
-	cast concurrent data delayed definer high_priority infile local
-	low_priority materialized publication routine subscription xml`))
+	cast column concurrent data delayed definer high_priority infile local
+	low_priority materialized publication routine subscription user xml`))
 
 // onlyVerbItems reports whether every verb that 942360 reads as the start of
 // an SQL statement is a task text (#429) or a short list item (issue #490).

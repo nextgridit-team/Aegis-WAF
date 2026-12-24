@@ -401,6 +401,366 @@
       "path": "/api/notes",
       "headers": {"Content-Type": "application/json"},
       "body_json": {"notes": "* Update table set a=1"}
+    },
+    {
+      "id": "atk-drop-certificate-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop certificate c1"}
+    },
+    {
+      "id": "atk-drop-certificate-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop certificate c1"}
+    },
+    {
+      "id": "atk-drop-certificate-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop certificate c1"}
+    },
+    {
+      "id": "atk-drop-certificate-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop certificate c1"}
+    },
+    {
+      "id": "atk-drop-certificate-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop certificate c1"}
+    },
+    {
+      "id": "atk-drop-assembly-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop assembly a1"}
+    },
+    {
+      "id": "atk-drop-assembly-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop assembly a1"}
+    },
+    {
+      "id": "atk-drop-assembly-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop assembly a1"}
+    },
+    {
+      "id": "atk-drop-assembly-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop assembly a1"}
+    },
+    {
+      "id": "atk-drop-assembly-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop assembly a1"}
+    },
+    {
+      "id": "atk-drop-symmetric-key-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop symmetric key k1"}
+    },
+    {
+      "id": "atk-drop-symmetric-key-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop symmetric key k1"}
+    },
+    {
+      "id": "atk-drop-symmetric-key-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop symmetric key k1"}
+    },
+    {
+      "id": "atk-drop-symmetric-key-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop symmetric key k1"}
+    },
+    {
+      "id": "atk-drop-symmetric-key-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop symmetric key k1"}
+    },
+    {
+      "id": "atk-drop-application-role-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop application role r1"}
+    },
+    {
+      "id": "atk-drop-application-role-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop application role r1"}
+    },
+    {
+      "id": "atk-drop-application-role-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop application role r1"}
+    },
+    {
+      "id": "atk-drop-application-role-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop application role r1"}
+    },
+    {
+      "id": "atk-drop-application-role-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop application role r1"}
+    },
+    {
+      "id": "atk-create-clustered-index-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create clustered index i1 on users (id)"}
+    },
+    {
+      "id": "atk-create-clustered-index-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create clustered index i1 on users (id)"}
+    },
+    {
+      "id": "atk-create-clustered-index-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create clustered index i1 on users (id)"}
+    },
+    {
+      "id": "atk-create-clustered-index-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create clustered index i1 on users (id)"}
+    },
+    {
+      "id": "atk-create-clustered-index-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create clustered index i1 on users (id)"}
+    },
+    {
+      "id": "atk-create-endpoint-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create endpoint e1"}
+    },
+    {
+      "id": "atk-create-endpoint-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create endpoint e1"}
+    },
+    {
+      "id": "atk-create-endpoint-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create endpoint e1"}
+    },
+    {
+      "id": "atk-create-endpoint-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create endpoint e1"}
+    },
+    {
+      "id": "atk-create-endpoint-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create endpoint e1"}
+    },
+    {
+      "id": "atk-create-unlogged-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create unlogged table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-unlogged-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create unlogged table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-unlogged-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create unlogged table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-unlogged-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create unlogged table t1 (id int)"}
+    },
+    {
+      "id": "atk-create-unlogged-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create unlogged table t1 (id int)"}
+    },
+    {
+      "id": "atk-drop-tables-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* drop tables users"}
+    },
+    {
+      "id": "atk-drop-tables-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- drop tables users"}
+    },
+    {
+      "id": "atk-drop-tables-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ drop tables users"}
+    },
+    {
+      "id": "atk-drop-tables-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) drop tables users"}
+    },
+    {
+      "id": "atk-drop-tables-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. drop tables users"}
+    },
+    {
+      "id": "atk-create-virtual-table-star",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* create virtual table t1 using fts5(x)"}
+    },
+    {
+      "id": "atk-create-virtual-table-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "- create virtual table t1 using fts5(x)"}
+    },
+    {
+      "id": "atk-create-virtual-table-plus",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "+ create virtual table t1 using fts5(x)"}
+    },
+    {
+      "id": "atk-create-virtual-table-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1) create virtual table t1 using fts5(x)"}
+    },
+    {
+      "id": "atk-create-virtual-table-dot",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1. create virtual table t1 using fts5(x)"}
     }
   ]
 }
