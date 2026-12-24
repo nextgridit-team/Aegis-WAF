@@ -117,6 +117,18 @@ func healthcheckClient(insecureTLS bool) *http.Client {
 	}
 	return client
 }
+
+// negotiatedProtocols enables HTTP/1.1 and HTTP/2 on a listener that
+// terminates TLS above the request framing guard. Go 1.26 only enters its TLS
+// and HTTP/2 paths for a *tls.Conn, so the decrypted stream arrives as
+// unencrypted HTTP/2 prior knowledge after ALPN selects h2.
+func negotiatedProtocols() *http.Protocols {
+	p := new(http.Protocols)
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	return p
+}
+
 func run() error {
 	cfg, e := app.LoadConfig()
 	if e != nil {
@@ -146,25 +158,31 @@ func run() error {
 			return fmt.Errorf("listen on %s: %w", addr, e)
 		}
 		listeners = append(listeners, l)
-		var handler http.Handler = http.HandlerFunc(a.Public)
+		handler := app.WithTLSState(http.HandlerFunc(a.Public))
 		if i == 2 {
-			handler = a.Management()
+			handler = app.WithTLSState(a.Management())
 		}
-		s := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
+		s := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20, ConnContext: a.ConnectionContext}
 		if i != 2 {
-			s.ConnContext = a.ConnectionContext
 			s.ConnState = a.ConnectionState
 		}
-		if i == 1 {
+		switch {
+		case i == 1:
 			// The public HTTPS listener is wrapped for TLS client
 			// fingerprinting: the ClientHello is captured below the TLS
 			// server so sites that opt in can key shared budgets by it.
 			listeners[i] = app.NewFingerprintListener(l)
 			s.TLSConfig = a.TLSConfig()
 			s.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
-		}
-		if i == 2 && cfg.ManagementTLS {
+			listeners[i] = app.NewTLSRequestFramingListener(listeners[i], s.TLSConfig)
+			s.Protocols = negotiatedProtocols()
+		case i == 2 && cfg.ManagementTLS:
 			s.TLSConfig = a.ManagementTLSConfig()
+			s.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
+			listeners[i] = app.NewTLSRequestFramingListener(l, s.TLSConfig)
+			s.Protocols = negotiatedProtocols()
+		default:
+			listeners[i] = app.NewRequestFramingListener(l)
 		}
 		servers = append(servers, s)
 	}
@@ -189,12 +207,10 @@ func run() error {
 					errs <- errors.New("listener stopped unexpectedly")
 				}
 			}()
-			var e error
-			if i == 1 || (i == 2 && cfg.ManagementTLS) {
-				e = s.ServeTLS(listeners[i], "", "")
-			} else {
-				e = s.Serve(listeners[i])
-			}
+			// The listeners already terminate TLS (above the request framing
+			// guard where configured); Serve keeps the HTTP/2 setup the TLS
+			// configuration advertises.
+			var e = s.Serve(listeners[i])
 			if !errors.Is(e, http.ErrServerClosed) {
 				errs <- e
 			}

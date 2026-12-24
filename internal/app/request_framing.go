@@ -1,0 +1,686 @@
+package app
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The request framing guard rejects requests whose message boundaries are
+// ambiguous before net/http resolves them. Go's HTTP/1.1 server silently drops
+// Content-Length when Transfer-Encoding is present and accepts a repeated,
+// identical Content-Length; both readings are a classic request-smuggling
+// differential when any other hop reads the message differently. The guard
+// parses only the framing lines of each request on the connection, forwards
+// the exact bytes it received, and answers 400 without forwarding when a
+// request carries both headers or more than one Content-Length.
+const (
+	framingHeaderLimit  = 1 << 20
+	framingChunkLineMax = 4096
+	framingReadBuffer   = 32 << 10
+	framingDenialBody   = "ambiguous request framing declined\n"
+)
+
+var errFramingRejected = errors.New("ambiguous request framing")
+var errFramingPassthrough = errors.New("framing delegated to net/http")
+var errFramingLineTooLong = errors.New("request framing line too long")
+
+func framingRejection() []byte {
+	head := "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: " + strconv.Itoa(len(framingDenialBody)) + "\r\n\r\n"
+	return []byte(head + framingDenialBody)
+}
+
+// NewRequestFramingListener wraps a plaintext HTTP listener so every accepted
+// connection passes through the request framing guard before net/http parses
+// it. Other malformed framing stays with net/http and its normal error
+// responses; only ambiguous Content-Length and Transfer-Encoding combinations
+// are refused here.
+func NewRequestFramingListener(l net.Listener) net.Listener {
+	return &framingListener{Listener: l}
+}
+
+type framingListener struct{ net.Listener }
+
+func (l *framingListener) Accept() (net.Conn, error) {
+	c, e := l.Listener.Accept()
+	if e != nil {
+		return nil, e
+	}
+	return newFramingConn(c, nil), nil
+}
+
+// NewTLSRequestFramingListener terminates TLS above l with config and applies
+// the request framing guard to the decrypted HTTP/1.1 stream. HTTP/2
+// connections negotiated through ALPN pass through unchanged; their header
+// framing is validated by the HTTP/2 implementation. The returned connection
+// reports its TLS state and performs the handshake for http.Server, so the
+// listener can be passed to Server.Serve in place of Server.ServeTLS.
+func NewTLSRequestFramingListener(l net.Listener, config *tls.Config) net.Listener {
+	return &tlsFramingListener{Listener: l, config: config}
+}
+
+type tlsFramingListener struct {
+	net.Listener
+	config *tls.Config
+}
+
+func (l *tlsFramingListener) Accept() (net.Conn, error) {
+	c, e := l.Listener.Accept()
+	if e != nil {
+		return nil, e
+	}
+	secured := tls.Server(c, l.config)
+	return &tlsFramingConn{framingConn: newFramingConn(secured, secured), secured: secured}, nil
+}
+
+// framingConn feeds the HTTP server a validated copy of the client's byte
+// stream. The pump reads the client connection, validates each request's
+// framing, and writes the untouched bytes into a pipe; the server reads from
+// the other end of that pipe. Writes and address lookups go straight to the
+// client connection.
+type framingConn struct {
+	raw        net.Conn
+	secured    *tls.Conn
+	pipeServer net.Conn
+	pipePump   net.Conn
+	start      sync.Once
+	handshake  sync.Once
+	hsErr      error
+}
+
+func newFramingConn(c net.Conn, secured *tls.Conn) *framingConn {
+	server, pump := net.Pipe()
+	return &framingConn{raw: c, secured: secured, pipeServer: server, pipePump: pump}
+}
+
+// tlsFramingConn exposes the wrapped TLS connection for client fingerprint
+// lookup. net/http's TLS state arrives through FramingTLSState and the
+// WithTLSState middleware rather than the ConnectionState method: Go 1.26 only
+// enters its TLS and HTTP/2 paths for a connection whose concrete type is
+// *tls.Conn.
+type tlsFramingConn struct {
+	*framingConn
+	secured *tls.Conn
+}
+
+func (c *tlsFramingConn) Unwrap() net.Conn { return c.secured }
+
+// connectionTLSKey carries the connection's TLS state provider from
+// ConnContext to WithTLSState.
+type connectionTLSKey struct{}
+
+type tlsStateProvider interface {
+	FramingTLSState() (tls.ConnectionState, bool)
+}
+
+// FramingTLSState reports the handshake's connection state once available.
+func (c *framingConn) FramingTLSState() (tls.ConnectionState, bool) {
+	if c.secured == nil {
+		return tls.ConnectionState{}, false
+	}
+	return c.secured.ConnectionState(), true
+}
+
+// WithTLSState fills Request.TLS from the connection state carried in the
+// request context. The TLS framing listener performs the handshake on its
+// wrapped *tls.Conn, so net/http does not populate Request.TLS itself.
+func WithTLSState(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil {
+			if provider, ok := r.Context().Value(connectionTLSKey{}).(tlsStateProvider); ok {
+				if state, ready := provider.FramingTLSState(); ready {
+					r.TLS = &state
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (c *framingConn) Read(p []byte) (int, error) {
+	if c.secured != nil {
+		if e := c.handshakeTLS(); e != nil {
+			return 0, e
+		}
+		if c.secured.ConnectionState().NegotiatedProtocol == "h2" {
+			return c.raw.Read(p)
+		}
+	}
+	c.start.Do(c.startPump)
+	return c.pipeServer.Read(p)
+}
+
+func (c *framingConn) handshakeTLS() error {
+	c.handshake.Do(func() {
+		// The listener's read deadline bounds the handshake.
+		c.hsErr = c.secured.HandshakeContext(context.Background())
+	})
+	return c.hsErr
+}
+
+func (c *framingConn) Write(p []byte) (int, error) { return c.raw.Write(p) }
+
+func (c *framingConn) LocalAddr() net.Addr { return c.raw.LocalAddr() }
+
+func (c *framingConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
+
+func (c *framingConn) Close() error {
+	pipeErr := c.pipeServer.Close()
+	rawErr := c.raw.Close()
+	if pipeErr != nil && !errors.Is(pipeErr, io.ErrClosedPipe) {
+		return pipeErr
+	}
+	if rawErr != nil && !errors.Is(rawErr, net.ErrClosed) {
+		return rawErr
+	}
+	return nil
+}
+
+func (c *framingConn) SetDeadline(t time.Time) error {
+	if err := c.pipeServer.SetDeadline(t); err != nil {
+		return err
+	}
+	return c.raw.SetDeadline(t)
+}
+
+// SetReadDeadline applies to the server's read from the pipe and to the
+// client connection: the pump retries transient read deadlines so the HTTP
+// server can abort a background read without ending the connection.
+func (c *framingConn) SetReadDeadline(t time.Time) error {
+	if err := c.pipeServer.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.raw.SetReadDeadline(t)
+}
+
+func (c *framingConn) SetWriteDeadline(t time.Time) error {
+	return c.raw.SetWriteDeadline(t)
+}
+
+func (c *framingConn) startPump() {
+	go func() {
+		source := &retryDeadlineReader{conn: c.raw}
+		pump := &framingPump{r: bufio.NewReaderSize(source, framingReadBuffer), out: c.pipePump, buf: make([]byte, framingReadBuffer)}
+		c.finish(pump.run())
+	}()
+}
+
+// retryDeadlineReader keeps the pump reading when net/http moves the
+// connection deadline into the past to interrupt its background reader. A
+// real close still surfaces as an error and ends the pump.
+type retryDeadlineReader struct{ conn net.Conn }
+
+func (r *retryDeadlineReader) Read(p []byte) (int, error) {
+	for {
+		n, e := r.conn.Read(p)
+		if n > 0 {
+			return n, nil
+		}
+		if e == nil {
+			continue
+		}
+		var netErr net.Error
+		if errors.As(e, &netErr) && netErr.Timeout() {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		return 0, e
+	}
+}
+
+// finish signals the server side of the pipe that no more bytes will arrive.
+// A rejected request also receives the fixed 400 response and has its
+// connection closed; every other ending (client EOF, server close) leaves the
+// server to close the connection.
+func (c *framingConn) finish(runErr error) {
+	if errors.Is(runErr, errFramingRejected) {
+		if _, e := c.raw.Write(framingRejection()); e != nil {
+			slog.Debug("writing framing rejection failed", "error", e)
+		}
+		if e := c.raw.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
+			slog.Debug("closing rejected connection failed", "error", e)
+		}
+	}
+	if e := c.pipePump.Close(); e != nil && !errors.Is(e, io.ErrClosedPipe) {
+		slog.Debug("closing framing pipe failed", "error", e)
+	}
+}
+
+type framingBodyKind uint8
+
+const (
+	framingNoBody framingBodyKind = iota
+	framingContentLength
+	framingChunked
+)
+
+type requestFraming struct {
+	method  string
+	version string
+	kind    framingBodyKind
+	length  uint64
+	upgrade bool
+}
+
+type parsedHeaders struct {
+	clCount    int
+	teCount    int
+	clValue    string
+	teValue    string
+	upgrade    string
+	connection string
+	invalidCL  bool
+}
+
+type framingPump struct {
+	r   *bufio.Reader
+	out io.Writer
+	buf []byte
+}
+
+func (p *framingPump) run() error {
+	previousMethod := ""
+	for {
+		head, plan, e := p.readHead(previousMethod)
+		if errors.Is(e, errFramingRejected) {
+			return e
+		}
+		if len(head) > 0 {
+			if werr := p.write(head); werr != nil {
+				return werr
+			}
+		}
+		if errors.Is(e, errFramingPassthrough) {
+			_, cerr := io.Copy(p.out, p.r)
+			return cerr
+		}
+		if e != nil {
+			return e
+		}
+		previousMethod = plan.method
+		if plan.upgrade {
+			_, cerr := io.Copy(p.out, p.r)
+			return cerr
+		}
+		if e := p.forwardBody(plan); e != nil {
+			if errors.Is(e, errFramingPassthrough) {
+				_, cerr := io.Copy(p.out, p.r)
+				return cerr
+			}
+			return e
+		}
+	}
+}
+
+func (p *framingPump) readHead(previousMethod string) ([]byte, requestFraming, error) {
+	var head []byte
+	var plan requestFraming
+	line, e := p.readLine(framingHeaderLimit)
+	head = append(head, line...)
+	if e != nil {
+		return head, plan, headReadError(e)
+	}
+	// net/http tolerates leading CR/LF bytes on the connection after a POST.
+	// Mirror that so the request behind them is still framed and guarded.
+	skipped := 0
+	for previousMethod == "POST" && isBlankLine(line) && skipped+len(line) <= 4 {
+		skipped += len(line)
+		line, e = p.readLine(framingHeaderLimit - len(head))
+		head = append(head, line...)
+		if e != nil {
+			return head, plan, headReadError(e)
+		}
+	}
+	if isBlankLine(line) {
+		return head, plan, errFramingPassthrough
+	}
+	var ok bool
+	plan.method, plan.version, ok = parseRequestLine(line)
+	if !ok {
+		return head, plan, errFramingPassthrough
+	}
+	headers, e := p.readHeaders(&head)
+	if e != nil {
+		return head, plan, e
+	}
+	plan, e = evaluateRequestFraming(plan, headers)
+	return head, plan, e
+}
+
+func headReadError(e error) error {
+	if errors.Is(e, errFramingLineTooLong) {
+		return errFramingPassthrough
+	}
+	return e
+}
+
+func (p *framingPump) readHeaders(head *[]byte) (parsedHeaders, error) {
+	var parsed parsedHeaders
+	for {
+		if len(*head) >= framingHeaderLimit {
+			return parsed, errFramingPassthrough
+		}
+		line, e := p.readLine(framingHeaderLimit - len(*head))
+		*head = append(*head, line...)
+		if e != nil {
+			return parsed, headReadError(e)
+		}
+		if len(*head) > framingHeaderLimit {
+			return parsed, errFramingPassthrough
+		}
+		if isBlankLine(line) {
+			return parsed, nil
+		}
+		if foldedHeaderLine(line) {
+			return parsed, errFramingRejected
+		}
+		name, value, ok := splitHeaderLine(line)
+		if !ok {
+			return parsed, errFramingPassthrough
+		}
+		parsed = accumulateHeader(parsed, name, value)
+	}
+}
+
+func accumulateHeader(parsed parsedHeaders, name, value string) parsedHeaders {
+	switch {
+	case strings.EqualFold(name, "Content-Length"):
+		parsed.clCount++
+		parsed.clValue = value
+		parsed.invalidCL = !validContentLength(value)
+	case strings.EqualFold(name, "Transfer-Encoding"):
+		parsed.teCount++
+		parsed.teValue = value
+	case strings.EqualFold(name, "Upgrade"):
+		parsed.upgrade = value
+	case strings.EqualFold(name, "Connection"):
+		parsed.connection = value
+	}
+	return parsed
+}
+
+func evaluateRequestFraming(plan requestFraming, h parsedHeaders) (requestFraming, error) {
+	if (h.clCount > 0 && h.teCount > 0) || h.clCount > 1 {
+		return plan, errFramingRejected
+	}
+	if plan.method == "CONNECT" || hasUpgradeToken(h.upgrade, h.connection) {
+		plan.upgrade = true
+		return plan, nil
+	}
+	if h.clCount == 1 {
+		return contentLengthFraming(plan, h)
+	}
+	return transferEncodingFraming(plan, h)
+}
+
+func contentLengthFraming(plan requestFraming, h parsedHeaders) (requestFraming, error) {
+	if h.invalidCL {
+		return plan, errFramingPassthrough
+	}
+	n, e := strconv.ParseUint(h.clValue, 10, 63)
+	if e != nil {
+		return plan, errFramingPassthrough
+	}
+	plan.kind = framingContentLength
+	plan.length = n
+	return plan, nil
+}
+
+// transferEncodingFraming mirrors net/http: Transfer-Encoding is ignored on
+// HTTP/1.0, and later versions accept only one "chunked" header value. Every
+// other shape is delegated so net/http answers its own 501 and closes the
+// connection.
+func transferEncodingFraming(plan requestFraming, h parsedHeaders) (requestFraming, error) {
+	if h.teCount == 0 || plan.version == "HTTP/1.0" {
+		return plan, nil
+	}
+	if h.teCount == 1 && strings.EqualFold(h.teValue, "chunked") {
+		plan.kind = framingChunked
+		return plan, nil
+	}
+	return plan, errFramingPassthrough
+}
+
+func parseRequestLine(line []byte) (string, string, bool) {
+	text := trimLineEnding(line)
+	method, rest, found := strings.Cut(text, " ")
+	if !found {
+		return "", "", false
+	}
+	_, version, found := strings.Cut(rest, " ")
+	if !found || strings.ContainsAny(version, " \t\r") {
+		return "", "", false
+	}
+	return method, version, true
+}
+
+func foldedHeaderLine(line []byte) bool {
+	text := trimLineEnding(line)
+	return text != "" && (text[0] == ' ' || text[0] == '\t')
+}
+
+func splitHeaderLine(line []byte) (string, string, bool) {
+	text := trimLineEnding(line)
+	if text == "" || strings.ContainsRune(text, '\r') {
+		return "", "", false
+	}
+	name, value, found := strings.Cut(text, ":")
+	if !found || name == "" || strings.ContainsAny(name, " \t") {
+		return "", "", false
+	}
+	return name, strings.Trim(value, " \t"), true
+}
+
+func trimLineEnding(line []byte) string {
+	text := string(line)
+	text = strings.TrimSuffix(text, "\n")
+	return strings.TrimSuffix(text, "\r")
+}
+
+func isBlankLine(line []byte) bool { return trimLineEnding(line) == "" }
+
+func validContentLength(value string) bool {
+	if value == "" {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func hasUpgradeToken(upgrade, connection string) bool {
+	if upgrade == "" {
+		return false
+	}
+	for _, token := range strings.Split(connection, ",") {
+		if strings.EqualFold(strings.Trim(token, " \t"), "upgrade") {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *framingPump) forwardBody(plan requestFraming) error {
+	switch plan.kind {
+	case framingContentLength:
+		return p.copyN(plan.length)
+	case framingChunked:
+		return p.copyChunked()
+	default:
+		return nil
+	}
+}
+
+func (p *framingPump) copyN(n uint64) error {
+	for n > 0 {
+		want := uint64(len(p.buf))
+		if n < want {
+			want = n
+		}
+		nr, e := p.r.Read(p.buf[:want])
+		if nr > 0 {
+			if werr := p.write(p.buf[:nr]); werr != nil {
+				return werr
+			}
+			n -= uint64(nr)
+		}
+		if e != nil {
+			if errors.Is(e, io.EOF) && n > 0 {
+				return io.ErrUnexpectedEOF
+			}
+			return e
+		}
+	}
+	return nil
+}
+
+func (p *framingPump) copyChunked() error {
+	for {
+		line, e := p.readLine(framingChunkLineMax)
+		if len(line) > 0 {
+			if werr := p.write(line); werr != nil {
+				return werr
+			}
+		}
+		if e != nil {
+			return headReadError(e)
+		}
+		size, ok := chunkSize(line)
+		if !ok {
+			return errFramingPassthrough
+		}
+		if size == 0 {
+			return p.copyTrailers()
+		}
+		if e := p.copyN(size); e != nil {
+			return e
+		}
+		if e := p.copyChunkEnd(); e != nil {
+			return e
+		}
+	}
+}
+
+func (p *framingPump) copyChunkEnd() error {
+	if _, e := io.ReadFull(p.r, p.buf[:2]); e != nil {
+		return e
+	}
+	if werr := p.write(p.buf[:2]); werr != nil {
+		return werr
+	}
+	if p.buf[0] != '\r' || p.buf[1] != '\n' {
+		return errFramingPassthrough
+	}
+	return nil
+}
+
+func (p *framingPump) copyTrailers() error {
+	remaining := framingHeaderLimit
+	for {
+		line, e := p.readLine(framingChunkLineMax)
+		if len(line) > 0 {
+			remaining -= len(line)
+			if werr := p.write(line); werr != nil {
+				return werr
+			}
+		}
+		if e != nil {
+			return headReadError(e)
+		}
+		if remaining < 0 {
+			return errFramingPassthrough
+		}
+		if isBlankLine(line) {
+			return nil
+		}
+	}
+}
+
+func chunkSize(line []byte) (uint64, bool) {
+	if len(line) < 2 || line[len(line)-1] != '\n' || line[len(line)-2] != '\r' {
+		return 0, false
+	}
+	content := line[:len(line)-2]
+	if bytes.IndexByte(content, '\r') >= 0 {
+		return 0, false
+	}
+	content = bytes.TrimRight(content, " \t")
+	if i := bytes.IndexByte(content, ';'); i >= 0 {
+		content = content[:i]
+	}
+	return parseChunkHex(content)
+}
+
+func parseChunkHex(content []byte) (uint64, bool) {
+	if len(content) == 0 || len(content) > 16 {
+		return 0, false
+	}
+	var n uint64
+	for _, c := range content {
+		digit, ok := hexDigit(c)
+		if !ok {
+			return 0, false
+		}
+		n = n<<4 | uint64(digit)
+	}
+	return n, true
+}
+
+func hexDigit(c byte) (byte, bool) {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0', true
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10, true
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+func (p *framingPump) readLine(limit int) ([]byte, error) {
+	var out []byte
+	for {
+		part, e := p.r.ReadSlice('\n')
+		out = append(out, part...)
+		if len(out) > limit {
+			return out, errFramingLineTooLong
+		}
+		if e == nil {
+			return out, nil
+		}
+		if !errors.Is(e, bufio.ErrBufferFull) {
+			return out, e
+		}
+	}
+}
+
+func (p *framingPump) write(b []byte) error {
+	for len(b) > 0 {
+		n, e := p.out.Write(b)
+		if n > 0 {
+			b = b[n:]
+		}
+		if e != nil {
+			return e
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}
