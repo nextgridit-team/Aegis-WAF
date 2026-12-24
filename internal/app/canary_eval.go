@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -80,17 +81,41 @@ func (c *canaryRecorder) write(ctx context.Context, a *App, batch []canaryRecord
 	defer cancel()
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
+		canaryWriteFailed(batch, "begin", e)
 		return
 	}
 	defer rollbackConfigExport(ctx, tx)
 	for _, r := range batch {
 		if _, e = tx.Exec(ctx, "INSERT INTO canary_samples(canary_id,method,path,current_blocked,canary_blocked,current_rule_ids,canary_rule_ids) SELECT id,$2,$3,$4,$5,$6,$7 FROM policy_canaries WHERE policy_id=$1 AND status='canary' AND (SELECT count(*) FROM canary_samples s WHERE s.canary_id=policy_canaries.id) < $8", r.policyID, r.method, r.path, r.currentBlocked, r.canaryBlocked, r.currentRuleIDs, r.canaryRuleIDs, canarySampleCap); e != nil {
+			canaryWriteFailed(batch, "insert", e)
 			return
 		}
 	}
 	if e = tx.Commit(ctx); e != nil {
-		return
+		canaryWriteFailed(batch, "commit", e)
 	}
+}
+
+// canaryWriteFailed logs a batch the recorder could not store. A lost batch
+// leaves the counters where they were, so without the warning a database
+// failure reads as a clean canary: no differences found.
+func canaryWriteFailed(batch []canaryRecord, stage string, e error) {
+	slog.Warn("canary sample batch write failed", "stage", stage, "policy_ids", canaryBatchPolicyIDs(batch), "batch_size", len(batch), "error", e)
+}
+
+// canaryBatchPolicyIDs lists the distinct policies a batch carries, sorted, so
+// the failure log names every policy whose samples were lost.
+func canaryBatchPolicyIDs(batch []canaryRecord) []int64 {
+	seen := map[int64]bool{}
+	ids := []int64{}
+	for _, r := range batch {
+		if !seen[r.policyID] {
+			seen[r.policyID] = true
+			ids = append(ids, r.policyID)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // startCanaryRecorder launches the drain goroutine once. The test bed calls

@@ -220,20 +220,26 @@ func (a *App) cancelCanary(w http.ResponseWriter, r *http.Request, i identity) e
 	return nil
 }
 
-// canaryState is the grouped summary one policy's canary reports.
+// canaryState is the grouped summary one policy's canary reports. While the
+// canary is open, Comparison names whether the shadow can evaluate on this
+// window: "active", or "inactive" with ComparisonReason naming the silent side
+// ("active_revision_inspects_nothing" or "pending_revision_inspects_nothing").
+// A zero summary under an inactive comparison is not a clean result.
 type canaryState struct {
-	PolicyID        int64          `json:"policy_id"`
-	PriorRevision   int64          `json:"prior_revision"`
-	PendingRevision int64          `json:"pending_revision"`
-	Status          string         `json:"status"`
-	StartedAt       time.Time      `json:"started_at"`
-	WindowEnd       time.Time      `json:"window_end"`
-	AutoPromote     bool           `json:"auto_promote"`
-	Compared        int64          `json:"compared"`
-	WouldChange     int64          `json:"would_change"`
-	WouldBlockMore  int64          `json:"would_block_more"`
-	WouldAllowMore  int64          `json:"would_allow_more"`
-	Samples         []canarySample `json:"samples"`
+	PolicyID         int64          `json:"policy_id"`
+	PriorRevision    int64          `json:"prior_revision"`
+	PendingRevision  int64          `json:"pending_revision"`
+	Status           string         `json:"status"`
+	StartedAt        time.Time      `json:"started_at"`
+	WindowEnd        time.Time      `json:"window_end"`
+	AutoPromote      bool           `json:"auto_promote"`
+	Compared         int64          `json:"compared"`
+	WouldChange      int64          `json:"would_change"`
+	WouldBlockMore   int64          `json:"would_block_more"`
+	WouldAllowMore   int64          `json:"would_allow_more"`
+	Comparison       string         `json:"comparison"`
+	ComparisonReason string         `json:"comparison_reason,omitempty"`
+	Samples          []canarySample `json:"samples"`
 }
 
 // canarySample is one recorded decision difference.
@@ -275,23 +281,94 @@ func (a *App) readCanaryState(ctx context.Context, id int64) (canaryState, error
 	if state.Status != "canary" {
 		return state, nil
 	}
-	if e := a.db.QueryRow(ctx, "SELECT count(*),coalesce(sum(CASE WHEN canary_blocked AND NOT current_blocked THEN 1 ELSE 0 END),0),coalesce(sum(CASE WHEN current_blocked AND NOT canary_blocked THEN 1 ELSE 0 END),0) FROM canary_samples c JOIN policy_canaries p ON p.id=c.canary_id WHERE p.policy_id=$1 AND p.status='canary'", id).Scan(&state.Compared, &state.WouldBlockMore, &state.WouldAllowMore); e != nil {
+	if e := a.readCanarySummary(ctx, id, &state); e != nil {
 		return state, e
 	}
+	return state, a.readCanarySamples(ctx, id, &state)
+}
+
+// readCanarySummary fills the comparison state and the grouped counters of an
+// open canary.
+func (a *App) readCanarySummary(ctx context.Context, id int64, state *canaryState) error {
+	comparison, reason, e := a.canaryComparisonState(ctx, id, state.PendingRevision)
+	if e != nil {
+		return e
+	}
+	state.Comparison, state.ComparisonReason = comparison, reason
+	if e := a.db.QueryRow(ctx, "SELECT count(*),coalesce(sum(CASE WHEN canary_blocked AND NOT current_blocked THEN 1 ELSE 0 END),0),coalesce(sum(CASE WHEN current_blocked AND NOT canary_blocked THEN 1 ELSE 0 END),0) FROM canary_samples c JOIN policy_canaries p ON p.id=c.canary_id WHERE p.policy_id=$1 AND p.status='canary'", id).Scan(&state.Compared, &state.WouldBlockMore, &state.WouldAllowMore); e != nil {
+		return e
+	}
 	state.WouldChange = state.WouldBlockMore + state.WouldAllowMore
+	return nil
+}
+
+// readCanarySamples fills the bounded recent would_change samples of an open
+// canary.
+func (a *App) readCanarySamples(ctx context.Context, id int64, state *canaryState) error {
 	rows, e := a.db.Query(ctx, "SELECT c.at,c.method,c.path,c.current_blocked,c.canary_blocked,c.current_rule_ids,c.canary_rule_ids FROM canary_samples c JOIN policy_canaries p ON p.id=c.canary_id WHERE p.policy_id=$1 AND p.status='canary' ORDER BY c.at DESC LIMIT 20", id)
 	if e != nil {
-		return state, e
+		return e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s canarySample
 		if e := rows.Scan(&s.At, &s.Method, &s.Path, &s.CurrentBlocked, &s.CanaryBlocked, &s.CurrentRuleIDs, &s.CanaryRuleIDs); e != nil {
-			return state, e
+			return e
 		}
 		state.Samples = append(state.Samples, s)
 	}
-	return state, rows.Err()
+	return rows.Err()
+}
+
+// canaryComparisonState names whether the shadow can compare on this canary's
+// window: the active policy and the pending revision must both inspect managed
+// signatures for a sample to be possible.
+func (a *App) canaryComparisonState(ctx context.Context, id, pendingRevision int64) (string, string, error) {
+	var activeRaw, pendingRaw []byte
+	if e := a.db.QueryRow(ctx, "SELECT p.spec,r.spec FROM policies p JOIN policy_revisions r ON r.policy_id=p.id AND r.revision=$2 WHERE p.id=$1", id, pendingRevision).Scan(&activeRaw, &pendingRaw); e != nil {
+		return "", "", e
+	}
+	activeInspects, e := canaryRevisionInspects(activeRaw)
+	if e != nil {
+		return "", "", e
+	}
+	pendingInspects, e := canaryRevisionInspects(pendingRaw)
+	if e != nil {
+		return "", "", e
+	}
+	comparison, reason := canaryComparison(activeInspects, pendingInspects)
+	return comparison, reason, nil
+}
+
+// canaryRevisionInspects reports whether a stored revision's effective
+// managed-signature configuration inspects managed signatures. A revision
+// whose effective mode is off never reaches the managed inspection, so a
+// shadow on it records nothing.
+func canaryRevisionInspects(raw []byte) (bool, error) {
+	var spec policySpec
+	if e := json.Unmarshal(raw, &spec); e != nil {
+		return false, e
+	}
+	options, e := normalizeManagedSignatures(spec.ManagedSignatures)
+	if e != nil {
+		return false, e
+	}
+	options = effectiveManagedOptions(options, spec.Mode)
+	return options.Mode != "off" && options.Mode != "", nil
+}
+
+// canaryComparison names whether the shadow can compare and which side is
+// silent when it cannot, so an agent reading a zero summary can tell it from a
+// window that compared traffic and found no differences.
+func canaryComparison(activeInspects, pendingInspects bool) (comparison, reason string) {
+	switch {
+	case !activeInspects:
+		return "inactive", "active_revision_inspects_nothing"
+	case !pendingInspects:
+		return "inactive", "pending_revision_inspects_nothing"
+	default:
+		return "active", ""
+	}
 }
 
 // promoteDueCanaries advances every canary whose window ended and whose

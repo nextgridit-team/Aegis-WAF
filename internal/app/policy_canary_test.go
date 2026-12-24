@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // canaryFixture builds the standard canary test bed: two replicas behind one
@@ -396,5 +397,150 @@ func TestCanaryShadowRequestCarriesItsOwnWaivers(t *testing.T) {
 	waivers, ok = canaryShadowRequest(request, shadow, primary).Context().Value(richTextWaiversKey{}).(richTextWaivers)
 	if !ok || waivers.empty() {
 		t.Fatal("the shadow must waive the declared field when its options honour declarations")
+	}
+}
+
+// TestCanaryRecorderLogsFailedBatch proves a batch the database refuses is
+// logged with the policies and size it carried, instead of vanishing and
+// leaving the canary reading as a clean comparison.
+func TestCanaryRecorderLogsFailedBatch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, e := pgxpool.New(ctx, "postgres://aegis_waf@127.0.0.1:1/canary-write-test?sslmode=disable&connect_timeout=1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pool.Close()
+	a := &App{db: pool, canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, 4)}}
+	var lines logTestBuffer
+	restore := swapDefaultLogger(&lines)
+	defer restore()
+	batch := []canaryRecord{{policyID: 9, method: "GET", path: "/b"}, {policyID: 7, method: "GET", path: "/a"}, {policyID: 9, method: "POST", path: "/c"}}
+	a.canaryRecorder.write(ctx, a, batch)
+	var failure map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(lines.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var record map[string]any
+		if e := json.Unmarshal([]byte(line), &record); e != nil {
+			t.Fatalf("log line is not JSON: %s", line)
+		}
+		if record["msg"] == "canary sample batch write failed" {
+			failure = record
+		}
+	}
+	if failure == nil {
+		t.Fatalf("failed batch not logged: %s", lines.String())
+	}
+	if failure["stage"] != "begin" || failure["batch_size"] != float64(3) {
+		t.Fatalf("failure log missing stage or batch size: %v", failure)
+	}
+	ids, ok := failure["policy_ids"].([]any)
+	if !ok || len(ids) != 2 || ids[0] != float64(7) || ids[1] != float64(9) {
+		t.Fatalf("failure log did not name the distinct policies sorted: %v", failure["policy_ids"])
+	}
+}
+
+// TestCanaryComparisonNamesInspectingRevisions pins the comparison naming
+// without a database: a revision whose effective managed mode is off inspects
+// nothing, and the comparison names which side is silent.
+func TestCanaryComparisonNamesInspectingRevisions(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, managedMode, policyMode string
+		want                          bool
+	}{
+		{"block", "block", "block", true},
+		{"observe", "observe", "block", true},
+		{"managed off", "off", "block", false},
+		{"policy off", "block", "off", false},
+		{"empty managed mode", "", "block", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			raw, e := json.Marshal(policySpec{Mode: c.policyMode, ManagedSignatures: managedSignatureOptions{Mode: c.managedMode, SetID: "crs"}})
+			if e != nil {
+				t.Fatal(e)
+			}
+			got, e := canaryRevisionInspects(raw)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if got != c.want {
+				t.Fatalf("canaryRevisionInspects = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if comparison, reason := canaryComparison(true, true); comparison != "active" || reason != "" {
+		t.Fatalf("comparing revisions not named active: %q %q", comparison, reason)
+	}
+	if comparison, reason := canaryComparison(false, true); comparison != "inactive" || reason != "active_revision_inspects_nothing" {
+		t.Fatalf("silent active revision not named: %q %q", comparison, reason)
+	}
+	if comparison, reason := canaryComparison(true, false); comparison != "inactive" || reason != "pending_revision_inspects_nothing" {
+		t.Fatalf("silent pending revision not named: %q %q", comparison, reason)
+	}
+}
+
+// canarySpecCopy copies the fixture's spec map so a test can vary one field
+// without changing the shared input.
+func canarySpecCopy(t *testing.T, input map[string]any) map[string]any {
+	t.Helper()
+	spec, ok := input["spec"].(map[string]any)
+	if !ok {
+		t.Fatal("fixture spec malformed")
+	}
+	copied := map[string]any{}
+	for k, v := range spec {
+		copied[k] = v
+	}
+	return copied
+}
+
+// TestPolicyCanaryStateNamesInactiveComparison proves an open canary reports
+// its comparison state: an active revision that inspects no managed signatures
+// and a pending revision that inspects none each name their reason instead of
+// reading as a clean zero.
+func TestPolicyCanaryStateNamesInactiveComparison(t *testing.T) {
+	t.Parallel()
+	a, api, policyID, input := canaryFixture(t)
+	ctx := context.Background()
+	pending := canaryPendingWithExclusion(t, input)
+	body := map[string]any{"spec": pending, "revision": input["revision"], "canary_window_minutes": json.Number("15")}
+	api.call("POST", fmt.Sprintf("/api/policies/%d/canary", policyID), body, 201)
+	state, e := a.readCanaryState(ctx, policyID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if state.Comparison != "active" || state.ComparisonReason != "" {
+		t.Fatalf("a canary over inspecting revisions is not named active: %+v", state)
+	}
+	api.call("POST", fmt.Sprintf("/api/policies/%d/canary/cancel", policyID), nil, 200)
+	off := canaryPendingWithExclusion(t, input)
+	managedOf(off)["mode"] = "off"
+	body = map[string]any{"spec": off, "revision": input["revision"], "canary_window_minutes": json.Number("15")}
+	api.call("POST", fmt.Sprintf("/api/policies/%d/canary", policyID), body, 201)
+	state, e = a.readCanaryState(ctx, policyID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if state.Comparison != "inactive" || state.ComparisonReason != "pending_revision_inspects_nothing" {
+		t.Fatalf("a pending revision that inspects nothing is not named: %+v", state)
+	}
+	activeSpec := canarySpecCopy(t, input)
+	activeSpec["name"] = "Inspect-nothing policy"
+	activeSpec["managed_signatures"] = map[string]any{"mode": "off"}
+	inactiveID := mustID(t, api.call("POST", "/api/policies", map[string]any{"spec": activeSpec, "applications": input["applications"], "revision": 0}, 200))
+	enabling := canarySpecCopy(t, input)
+	body = map[string]any{"spec": enabling, "revision": json.Number("1"), "canary_window_minutes": json.Number("15")}
+	api.call("POST", fmt.Sprintf("/api/policies/%d/canary", inactiveID), body, 201)
+	state, e = a.readCanaryState(ctx, inactiveID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if state.Comparison != "inactive" || state.ComparisonReason != "active_revision_inspects_nothing" {
+		t.Fatalf("an active revision that inspects nothing is not named: %+v", state)
 	}
 }
