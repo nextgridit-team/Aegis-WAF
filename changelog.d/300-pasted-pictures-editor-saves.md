@@ -1,0 +1,8 @@
+---
+category: Changed
+title: Pasted pictures in editor saves no longer count as code execution
+---
+
+- **An editor save with a pasted picture passes by default.** Rich-text editors insert a pasted picture as `<img src="data:image/png;base64,...">`, and CRS read the Base64 blob as an attack: shell-command patterns by chance (932235, 932260) and script-looking substrings (941130, 941170), so every such save was refused. The inert-markup confirmation now accepts an `img src` that is one image data URL — PNG, JPEG, GIF or WebP, strict Base64, content that starts like the declared type, at most 32 KiB decoded, and no interpreter or markup tag in the content (SVG and `text/html` never qualify) — and does not count those four rules on a value that carries a confirmed picture whose text runs are plain prose without a data URL. The prose shape allows no shell metacharacter, attribute break-out or URL scheme and libinjection clears it, so a hit on the prose is the same word-in-text false-positive class sentence confirmation waives; a hit on the blob is matched against a magic-checked, code-screened image. A command in the text beside a picture fails the prose shape and keeps its weight.
+- **What still blocks.** A command in the text beside a picture, SVG and `text/html` data URLs, data URLs in `href`, `srcset` or CSS, invalid Base64, a type that does not match the content, code appended to image bytes, and a data URL pasted as text all keep their weight. Every other rule still counts on these values.
+- **Evidence.** The hits stay in the rule IDs and are listed in `markup_waived_rule_ids` with the `markup_confirmed` signal, under the existing `managed_signatures.markup_confirmation` setting (`on` by default; `off` in any stacked policy applies).
