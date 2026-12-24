@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,7 @@ func TestFieldLearningShapeClassifier(t *testing.T) {
 		"status:ok":         "search",
 		"name=x":            "search",
 		"name = x":          "prose",
+		"":                  "",
 	} {
 		if got := classifyFieldShape(value); got != want {
 			t.Errorf("classifyFieldShape(%q) = %q, want %q", value, got, want)
@@ -129,6 +131,81 @@ func TestFieldLearningSiteCapEvicts(t *testing.T) {
 	}
 }
 
+func TestFieldLearningEmptyValueSkipped(t *testing.T) {
+	t.Parallel()
+	store := newFieldLearningStore()
+	store.observe(1, "GET", "/search", "client-a", []learningField{{source: "query", name: "q", value: ""}})
+	if stored := store.snapshot(1); len(stored.Endpoints) != 0 {
+		t.Fatalf("an empty value must teach nothing, got %+v", stored)
+	}
+	store.observe(1, "GET", "/search", "client-a", []learningField{
+		{source: "query", name: "q", value: ""},
+		{source: "query", name: "page", value: "2"},
+	})
+	snapshot := store.snapshot(1)
+	if len(snapshot.Endpoints) != 1 || len(snapshot.Endpoints[0].Fields) != 1 {
+		t.Fatalf("only the non-empty field must be recorded, got %+v", snapshot.Endpoints)
+	}
+	if _, ok := snapshot.Endpoints[0].Fields["query:page"]; !ok {
+		t.Errorf("the non-empty field must be recorded, got %+v", snapshot.Endpoints[0].Fields)
+	}
+}
+
+// TestFieldLearningGateArms pins every arm of the poisoning gate: a request
+// carrying any of them teaches nothing.
+func TestFieldLearningGateArms(t *testing.T) {
+	t.Parallel()
+	if (&requestFlow{}).requestTeachesNothing() {
+		t.Error("an unflagged request must teach")
+	}
+	arms := []struct {
+		name string
+		flow *requestFlow
+	}{
+		{"blocked", &requestFlow{blocked: true}},
+		{"protection blocked", &requestFlow{protectionBlocked: true}},
+		{"managed blocked", &requestFlow{managedBlocked: true}},
+		{"bot blocked", &requestFlow{botBlocked: true}},
+		{"method blocked", &requestFlow{methodBlocked: true}},
+		{"network blocked", &requestFlow{network: networkAccessResult{Blocked: true}}},
+		{"bot scored", &requestFlow{botDecision: botResult{Score: 1}}},
+		{"managed rule hit", &requestFlow{managedResult: managedSignatureResult{RuleIDs: []int{942100}}}},
+	}
+	for _, arm := range arms {
+		if !arm.flow.requestTeachesNothing() {
+			t.Errorf("%s: the request must teach nothing", arm.name)
+		}
+	}
+}
+
+// fieldLearningAPI starts a replica with an administrator session and an
+// upstream, so a test can save a policy and probe through the public path.
+func fieldLearningAPI(t *testing.T) (*App, testAPI, string) {
+	t.Helper()
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	server := httptest.NewServer(a.Management())
+	t.Cleanup(server.Close)
+	jar, e := cookiejar.New(nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	api := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
+	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "field learning password 123", "secret": cfg.BootstrapSecret}, 201)
+	var login map[string]string
+	if e := json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "field learning password 123"}, 200), &login); e != nil {
+		t.Fatal(e)
+	}
+	api.csrf = login["csrf"]
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	return a, api, up.URL
+}
+
 // fieldLearningPolicyInput is the policy the end-to-end test saves: the
 // documented configuration surface, managed signatures observing so the
 // inspection (where the capture runs) is active.
@@ -160,33 +237,13 @@ type fieldLearningRead struct {
 // observer, and the management read returns the summary. A policy without the
 // option overrides a site-protection value, like every other overlaid field.
 func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
-	cfg := testDB(t)
-	a := newTestReplica(t, cfg)
+	a, api, upstreamURL := fieldLearningAPI(t)
 	ctx := context.Background()
-	server := httptest.NewServer(a.Management())
-	t.Cleanup(server.Close)
-	jar, e := cookiejar.New(nil)
-	if e != nil {
-		t.Fatal(e)
-	}
-	api := testAPI{t, &http.Client{Jar: jar}, server.URL, ""}
-	api.call("POST", "/api/setup", map[string]string{"username": "admin", "password": "field learning password 123", "secret": cfg.BootstrapSecret}, 201)
-	var login map[string]string
-	if e := json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "field learning password 123"}, 200), &login); e != nil {
-		t.Fatal(e)
-	}
-	api.csrf = login["csrf"]
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if _, e := io.WriteString(w, "application"); e != nil {
-			t.Errorf("upstream write failed: %v", e)
-		}
-	}))
-	t.Cleanup(up.Close)
 	// The site's own protection observes, and the policy saved below does not
 	// carry the option: the policy overlay wins and learning stays off.
 	protection := defaultProtection()
 	protection.FieldLearning = &fieldLearningSettings{Mode: "observe"}
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Field learning app", "hostnames": []string{"fields.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Field learning app", "hostnames": []string{"fields.test"}, "upstream": upstreamURL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	policy := mustID(t, api.call("POST", "/api/policies", fieldLearningPolicyInput(t, "No learning", site, nil), 200))
 	if e := a.refresh(ctx); e != nil {
 		t.Fatal(e)
@@ -252,6 +309,86 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 		if !ok || field.Samples != 1 || field.Clients != 1 || field.Shapes[shape] != 1 {
 			t.Fatalf("field %s summary = %+v (present=%v)", name, field, ok)
 		}
+	}
+}
+
+// TestFieldLearningGateEndToEnd drives the poisoning gate through the real
+// request path: an allowed request teaches, a request the managed engine
+// flags in Observe mode teaches nothing, a managed-blocked request teaches
+// nothing, and a bot-flagged request teaches nothing.
+func TestFieldLearningGateEndToEnd(t *testing.T) {
+	a, api, upstreamURL := fieldLearningAPI(t)
+	ctx := context.Background()
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Field learning gate app", "hostnames": []string{"gate.test"}, "upstream": upstreamURL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	input := fieldLearningPolicyInput(t, "Learning gate", site, &fieldLearningSettings{Mode: "observe"})
+	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
+	revision := int64(1)
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	send := func(query, userAgent string) (int, accessEvent) {
+		r := httptest.NewRequestWithContext(ctx, "GET", "http://gate.test/search"+query, nil)
+		r.Header.Set("User-Agent", userAgent)
+		r.RemoteAddr = "198.51.100.7:3000"
+		w := httptest.NewRecorder()
+		a.Public(w, r)
+		return w.Code, <-a.access
+	}
+	snapshotJSON := func() string {
+		data, e := json.Marshal(a.learning().snapshot(site))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(data)
+	}
+	code, event := send("?q=search+term", "Mozilla/5.0")
+	if code != 200 || len(event.managed.RuleIDs) != 0 {
+		t.Fatalf("an allowed request must forward unflagged, got %d with rules %v", code, event.managed.RuleIDs)
+	}
+	baseline := snapshotJSON()
+	if baseline == `{"endpoints":[]}` {
+		t.Fatalf("the allowed request must teach, got %s", baseline)
+	}
+	update := func() {
+		input.Revision = revision
+		api.call("PUT", fmt.Sprintf("/api/policies/%d", policy), input, 200)
+		revision++
+		if e := a.refresh(ctx); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// Observe-mode rule hit: allowed, flagged, and excluded from learning.
+	code, event = send("?q="+url.QueryEscape("1 UNION SELECT password FROM users"), "Mozilla/5.0")
+	if code != 200 || len(event.managed.RuleIDs) == 0 {
+		t.Fatalf("an observe-mode rule hit must forward and be flagged, got %d rules %v", code, event.managed.RuleIDs)
+	}
+	if got := snapshotJSON(); got != baseline {
+		t.Fatalf("a rule-flagged request taught: %s", got)
+	}
+	// Managed block: denied, and excluded from learning. The policy mode
+	// must be block too, or the compiled options downgrade to observe.
+	input.Spec.ManagedSignatures.Mode = "block"
+	input.Spec.Mode = "block"
+	update()
+	code, event = send("?q="+url.QueryEscape("1 UNION SELECT password FROM users"), "Mozilla/5.0")
+	if code != 403 || !event.blocked || len(event.managed.RuleIDs) == 0 {
+		t.Fatalf("a blocked request must be denied and flagged, got %d blocked=%v rules %v", code, event.blocked, event.managed.RuleIDs)
+	}
+	if got := snapshotJSON(); got != baseline {
+		t.Fatalf("a blocked request taught: %s", got)
+	}
+	// Bot-flagged: forwarded in Observe mode, and excluded from learning.
+	input.Spec.Mode = "observe"
+	input.Spec.ManagedSignatures.Mode = "observe"
+	input.Spec.BotEnabled = true
+	input.Spec.BotChallenge = botChallengeSettings{Enabled: true, Threshold: 60, ClearanceMinutes: 30, RequestsPerSecond: 25, Burst: 50}
+	update()
+	code, event = send("?q=search+term", "headlesschrome")
+	if code != 200 || event.bot.Score == 0 || len(event.managed.RuleIDs) != 0 {
+		t.Fatalf("a bot-flagged request must forward unflagged by signatures, got %d bot %+v rules %v", code, event.bot, event.managed.RuleIDs)
+	}
+	if got := snapshotJSON(); got != baseline {
+		t.Fatalf("a bot-flagged request taught: %s", got)
 	}
 }
 

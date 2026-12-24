@@ -158,7 +158,7 @@ func (a *App) learningClientKey(site int64, ip netip.Addr) string {
 // observe folds one allowed request's captured fields into the store. The
 // call happens in the deferred access closure, off the response path.
 func (s *fieldLearningStore) observe(site int64, method, path string, client string, fields []learningField) {
-	if len(fields) == 0 {
+	if !hasShapeEvidence(fields) {
 		return
 	}
 	now := s.now()
@@ -188,9 +188,25 @@ func (s *fieldLearningStore) observe(site int64, method, path string, client str
 	}
 }
 
+// hasShapeEvidence reports whether any captured field carries a value: an
+// empty value teaches nothing, so a request of only empty values creates no
+// endpoint.
+func hasShapeEvidence(fields []learningField) bool {
+	for _, field := range fields {
+		if field.value != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // foldFieldSample folds one captured field into its endpoint summary,
-// respecting the per-field client cap.
+// respecting the per-field client cap. An empty value carries no shape
+// evidence and is skipped.
 func foldFieldSample(endpoint *learningEndpointSummary, field learningField, client string, now time.Time) {
+	if field.value == "" {
+		return
+	}
 	name := field.source + ":" + truncateUTF8(field.name, fieldLearningNameBytes)
 	summary, ok := endpoint.Fields[name]
 	if !ok {
@@ -302,11 +318,12 @@ func countRunes(value string) runeCensus {
 	return out
 }
 
-// classifyFieldShape names the shape of one bounded value prefix.
+// classifyFieldShape names the shape of one bounded value prefix; an empty
+// value names no shape.
 func classifyFieldShape(value string) string {
 	value = truncateUTF8(value, fieldLearningValueBytes)
 	if value == "" {
-		return "numeric"
+		return ""
 	}
 	census := countRunes(value)
 	if strings.Contains(value, "<") && strings.Contains(value, ">") {

@@ -33,10 +33,12 @@ func (f *requestFlow) observeFieldLearning() {
 
 // requestTeachesNothing reports whether this request must stay out of the
 // learning store: anything Aegis blocked or flagged (the poisoning-resistance
-// bar of #326) — a hostile or poisoned stream cannot shape a declaration.
+// bar of #326) — a hostile or poisoned stream cannot shape a declaration. A
+// managed-signature rule hit counts as flagged even when the signatures only
+// observe, so a request whose field carries an attack payload never teaches.
 func (f *requestFlow) requestTeachesNothing() bool {
 	return f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked ||
-		f.network.Blocked || f.botDecision.Score > 0
+		f.network.Blocked || f.botDecision.Score > 0 || len(f.managedResult.RuleIDs) > 0
 }
 
 // appendClientRiskSignals applies this request's contributions to client risk
