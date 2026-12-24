@@ -91,10 +91,10 @@ func TestInertMarkupPicture(t *testing.T) {
 
 func TestMarkupPictureConfirmationPipeline(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
+	a, runtime, options := proseRuntime(t, "block", nil)
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
 	save := "<p>Here is the screenshot I mentioned:</p><p><img src=\"" + markupDataURL("png") + "\" alt=\"picture\"></p><p>Please take a look.</p>"
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(save)))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(save)))
 	if blocked {
 		t.Fatalf("editor save with a picture blocked; ids=%v waived=%v", result.RuleIDs, result.MarkupWaived)
 	}
@@ -107,17 +107,17 @@ func TestMarkupPictureConfirmationPipeline(t *testing.T) {
 			t.Errorf("rule %d hit but not waived: %v", id, result.MarkupWaived)
 		}
 	}
-	if result, blocked := markupInspect(off, offRuntime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(save))); !blocked {
+	if result, blocked := markupInspect(off, offRuntime, offOptions, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(save))); !blocked {
 		t.Error("off: the save with a picture passed")
 	} else if len(result.MarkupWaived) != 0 {
 		t.Errorf("off: waived=%v", result.MarkupWaived)
 	}
 	command := "<p>Run this now:</p><p><img src=\"" + markupDataURL("png") + "\" alt=\"picture\"></p><p>x; rm -rf /tmp/cache</p>"
-	if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(command))); !blocked {
+	if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(command))); !blocked {
 		t.Errorf("command beside a picture passed; ids=%v waived=%v", result.RuleIDs, result.MarkupWaived)
 	}
 	svg := "<p><img src=\"data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>")) + "\" alt=\"x\"></p>"
-	if _, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(svg))); !blocked {
+	if _, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(svg))); !blocked {
 		t.Error("SVG data URL in img src passed")
 	}
 }
@@ -127,14 +127,14 @@ func TestMarkupPictureConfirmationPipeline(t *testing.T) {
 // and a javascript-shaped caption still blocks through the rules that count.
 func TestMarkupPictureProseWaiver(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	picture := func(caption string) string {
 		return "<p>" + caption + "</p><p><img src=\"" + markupDataURL("png") + "\" alt=\"picture\"></p>"
 	}
 	// CRS 932235 alone blocks the sentence on main; beside a confirmed
 	// picture the hit is the word-in-text false-positive class and is waived.
 	save := picture("Please watch them find the document")
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(save)))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(save)))
 	if blocked {
 		t.Fatalf("prose caption beside a picture blocked; ids=%v waived=%v", result.RuleIDs, result.MarkupWaived)
 	}
@@ -144,7 +144,7 @@ func TestMarkupPictureProseWaiver(t *testing.T) {
 	// A javascript-shaped caption is not saved by the picture: the rules that
 	// still count keep the request blocked.
 	script := picture("javascript: name of the file")
-	result, blocked = markupInspect(a, runtime, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(script)))
+	result, blocked = markupInspect(a, runtime, options, proseRequest("POST", "/notes/editor", "text="+url.QueryEscape(script)))
 	if !blocked {
 		t.Errorf("javascript-shaped caption beside a picture passed; ids=%v waived=%v", result.RuleIDs, result.MarkupWaived)
 	}
