@@ -527,8 +527,8 @@ and small, 4 follow precedent):
   narrowness scoring, 07:00) postdates it without updating the FP
   expectation.
 - MCP tool table, scopes and catalogue: `internal/app/mcp.go:323-343`,
-  `internal/app/mcp_operations.go:27-72`; contract twins
-  `internal/app/agent_management_contract.md` ↔ `docs/management-api.md`.
+  `internal/app/mcp_operations.go:27-72`; the contract's area files
+  under `docs/management-api/`.
 - Dashboard aggregate snapshot pattern and windows:
   `internal/app/dashboard.go:163-283`.
 - Investigation filters, cursor, export cap: `internal/app/investigation.go`,
