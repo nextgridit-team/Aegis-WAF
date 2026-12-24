@@ -20,7 +20,7 @@ The root README is the landing page: explain who Aegis helps, what works, what i
 
 A documentation-only edit needs relevant command, link and factual review. Runtime changes require the checks in the [development guide](development.md).
 
-For shipped changes, update [the dated change history](../CHANGELOG.md), relevant task guides and the bundled MCP skill/API contract. Keep the root README at the feature/quickstart level. Prefer the current measured report while preserving older reports as historical evidence.
+For shipped changes, add a fragment in [changelog.d/](../changelog.d/README.md) instead of editing the assembled change history, update the relevant task guides and the bundled MCP skill/API contract. Keep the root README at the feature/quickstart level. Prefer the current measured report while preserving older reports as historical evidence.
 
 ## Management API reference lives in the area files
 
