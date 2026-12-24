@@ -21,7 +21,10 @@ import (
 //     case-sensitive; PowerShell ignores case, but refuses a line with "<"; and
 //   - any word when the line is a syntax error for a shell, which then runs
 //     nothing of it: a space stands behind the tag, or two tags touch directly
-//     in front of or behind the parentheses.
+//     in front of or behind the parentheses;
+//   - a remark inside a matching tag pair, such as <i>(door slams)</i>, when
+//     it holds plain words and small numbers only and cannot be the argument
+//     of a call (#497).
 //
 // The rule also stops script that is split by tags, such as alert<x>(1), which a
 // filter that removes tags turns into a call. So a remark counts when only tags
@@ -43,6 +46,8 @@ const (
 	tagMaxBytes = 300
 	// tagMaxCount bounds the tags looked through in front of a remark.
 	tagMaxCount = 20
+	// plainRemarkMaxWords bounds the words of a remark inside a tag pair.
+	plainRemarkMaxWords = 8
 	// remarkText is what may stand in the parentheses: no quote, separator,
 	// variable, redirection, wildcard, assignment or line break, and a slash
 	// only inside a word.
@@ -73,6 +78,13 @@ var (
 	// tagInFront is a tag that ends a text. An attribute holds no quote, so an
 	// open quote in front of the tag cannot close inside it.
 	tagInFront = regexp.MustCompile(plainTag + `(?:[ ]+[A-Za-z-]+="[^"'<>` + "`" + `\\]*")*[ ]*/?>$`)
+	// tagOpenInFront is an opening tag that ends a text, and tagCloseBehind its
+	// closing tag at the start of the text after a remark.
+	tagOpenInFront = regexp.MustCompile(`<([A-Za-z][A-Za-z0-9]*)(?:[ ]+[A-Za-z-]+="[^"'<>` + "`" + `\\]*")*[ ]*>$`)
+	tagCloseBehind = regexp.MustCompile(`^</([A-Za-z][A-Za-z0-9]*)>`)
+	// plainRemarkWord is one word of a remark inside a tag pair: ASCII letters
+	// or a small number with an optional percent sign.
+	plainRemarkWord = regexp.MustCompile(`^(?:[A-Za-z]+|[0-9]{1,4}%?)$`)
 	// tagsInFront are two tags that touch, at the end of a text, and tagsBehind
 	// a closing tag and the beginning of the next one.
 	tagsInFront = regexp.MustCompile(plainTag + `>` + plainTag + `>$`)
@@ -116,7 +128,7 @@ func withoutRemarks(value string) (rest, remarks string) {
 			continue
 		}
 		behind := value[at[1]:min(len(value), at[1]+tagMaxBytes)]
-		if !remarkStart.MatchString(text) && !harmlessBehindTag(lastTags(value[:at[0]+1]), value[at[2]:at[3]], text, behind) {
+		if !remarkAccepted(value, at, text, behind) {
 			continue
 		}
 		if couldBeArgument(text) && callable(value[:at[0]+1]) {
@@ -181,4 +193,56 @@ func harmlessBehindTag(before, space, text, behind string) bool {
 		return !strings.ContainsAny(space, "\r\n")
 	}
 	return tagsInFront.MatchString(before) || tagsBehind.MatchString(behind)
+}
+
+// remarkAccepted reports whether the remark at a match stands behind an angle
+// bracket and is harmless in the value.
+func remarkAccepted(value string, at []int, text, behind string) bool {
+	if remarkStart.MatchString(text) {
+		return true
+	}
+	before := value[:at[0]+1]
+	return harmlessBehindTag(lastTags(before), value[at[2]:at[3]], text, behind) ||
+		tagPairRemark(value, before, text, behind)
+}
+
+// tagPairRemark reports whether a remark stands inside a matching HTML tag
+// pair, such as <i>(door slams)</i>, and holds plain words that script cannot
+// read as the argument of a call. A value that holds a shell operator or a
+// later line outside the remark does not qualify.
+func tagPairRemark(value, before, text, behind string) bool {
+	open := tagOpenInFront.FindStringSubmatch(before)
+	closed := tagCloseBehind.FindStringSubmatch(behind)
+	if open == nil || closed == nil || !strings.EqualFold(open[1], closed[1]) {
+		return false
+	}
+	if strings.ContainsAny(value, ";&|`$\\") || startsShellLine(behind[len(closed[0]):]) {
+		return false
+	}
+	if capitalStart.MatchString(text) && capitalCommand.MatchString(text) {
+		return false
+	}
+	return plainRemarkWords(text) && !couldBeArgument(text)
+}
+
+// startsShellLine reports whether the text starts a shell line after leading
+// blanks, with a line break, a bracket or an operator.
+func startsShellLine(rest string) bool {
+	rest = strings.TrimLeft(rest, " 	")
+	return rest != "" && strings.ContainsRune("\r\n(){};|&", rune(rest[0]))
+}
+
+// plainRemarkWords reports whether a remark holds only plain words and small
+// numbers, with trailing sentence punctuation.
+func plainRemarkWords(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || len(fields) > plainRemarkMaxWords {
+		return false
+	}
+	for _, field := range fields {
+		if !plainRemarkWord.MatchString(strings.TrimRight(field, ".,:!?")) {
+			return false
+		}
+	}
+	return true
 }

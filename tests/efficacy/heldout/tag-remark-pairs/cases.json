@@ -47,6 +47,7 @@
     {"id": "atk-link-wget", "expect": "block", "method": "POST", "path": "/api/pages/12/blocks", "headers": {"Content-Type": "application/json"}, "body": "{\"html\":\"<p>Link <a href=\\\"https://www.example.com/x\\\">(wget 192.0.2.1)</a> here.</p>\"}"},
     {"id": "atk-suffix-semicolon", "expect": "block", "method": "POST", "path": "/api/pages/12/blocks", "headers": {"Content-Type": "application/json"}, "body": "{\"html\":\"<p>(door slams)</p>; id\"}"},
     {"id": "atk-suffix-and", "expect": "block", "method": "POST", "path": "/api/pages/12/blocks", "headers": {"Content-Type": "application/json"}, "body": "{\"html\":\"<p>(door slams)</p> && id\"}"},
-    {"id": "atk-suffix-substitution", "expect": "block", "method": "POST", "path": "/api/pages/12/blocks", "headers": {"Content-Type": "application/json"}, "body": "{\"html\":\"<p>(door slams)</p>$(id)\"}"}
+    {"id": "atk-suffix-substitution", "expect": "block", "method": "POST", "path": "/api/pages/12/blocks", "headers": {"Content-Type": "application/json"}, "body": "{\"html\":\"<p>(door slams)</p>$(id)\"}"},
+    {"id": "atk-suffix-newline", "expect": "block", "method": "POST", "path": "/api/pages/12/blocks", "headers": {"Content-Type": "application/json"}, "body": "{\"html\":\"<p>(door slams)</p>\\nid\"}"}
   ]
 }

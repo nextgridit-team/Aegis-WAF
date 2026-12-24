@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"slices"
@@ -29,6 +30,10 @@ func TestTagParentheses(t *testing.T) {
 		"<b>x</b> (gluten free)", "<b>x</b>\t(gluten free)", "<p><em>(gluten free)", "x</p><em>(gluten free)", "<p></p>(gluten free)", "<em>(gluten free)</em></p>", "<em>(gluten free)</em><br>",
 		"<ul><li>(12)", "Tables:<br>(12)", "Tables: <br>(12)", "Tables;<br>(12)", "Tables,<br>(12)", "Free!<br>(12)", "Hall<br>(12 rooms)", "Hall<br>(First floor)", "size>(12)", strings.Repeat("<b>", tagMaxCount-1) + "(12)",
 		"<p>(from 9)</p>\n<p>(until 10)</p>", "<p>(" + strings.Repeat("a ", remarkMaxBytes/2) + ")",
+		"<i>(door slams)</i>", "<p>(gluten free)</p>", "<p>Opening hours <strong>(closed Mondays)</strong> on the door.</p>",
+		"<p>Rooms from 89 EUR <b>(breakfast included)</b> per night.</p>", "<p>Winter coat <em>(sold out)</em> until March.</p>",
+		"<p>Note <span>(two words)</span> after the tag.</p>", `<p>See the map <a href="https://www.example.com/map">(show map)</a> for details.</p>`,
+		"<p>Tables <strong>(six seats)</strong> for groups.</p>", "<i>(door slams)</i> and more",
 	} {
 		if !onlyTagParentheses(commands, []string{value}) {
 			t.Errorf("not confirmed: %.90q", value)
@@ -57,6 +62,11 @@ func TestTagParenthesesCommands(t *testing.T) {
 		"call": "alert<x>(1)", "call behind a closing tag": "alert</x>(1)", "call behind two tags": "alert<x><y>(origin)", "call behind apart tags": "alert<x> <y>\n(1)", "call with a space": "alert<x> (origin)", "call with a name": "alert<x>(Date)", "call with this": "alert<x>(this)", "call with two arguments": "alert<x>(1, 2)", "call with an operator": "alert<x>(1 in x)", "call with a query": "union<x><y>(select a from b)", "call of an element": "a[b]<x>(1)", "optional call": "alert?.<x>(1)", "bracket in an attribute": `alert<x a="<">(1)`, "comment before a call": "alert/**/<x>(1)", "many tags": ";" + strings.Repeat("<b>", tagMaxCount) + "(1)",
 		"dollar parenthesis": "$(id)", "dollar brace": "${x}", "dollar bracket": "$[1]", "class in a path": "/b[i]n", "open expression": "$(id", "quote inside": `x >"(id)`, "separator inside": "x >;(id)", "escaped parenthesis": `x >\(id)`, "space inside": "x > \n(id)",
 		"long remark": "<p>(" + strings.Repeat("a ", remarkMaxBytes/2+1) + ")", "NUL": taggedRemark + "\x00", "invalid UTF-8": taggedRemark + "\xff", "large": taggedRemark + strings.Repeat("a", tagTextMaxBytes),
+		"pair one word": "<p>(id)</p>", "pair mismatched": "<i>(door slams)</b>", "pair unclosed": "<i>(door slams)", "pair command flag": "<p>(rm -rf tmp)</p>",
+		"pair known command": "<p>(wget 192.0.2.1)</p>", "pair command capital": "<p>(Curl example)</p>", "pair address": "<p>(nc 192.0.2.1 4444)</p>", "pair suffix": "<i>(id)</i> x",
+		"pair semicolon suffix": "<p>(door slams)</p>; id", "pair newline suffix": "<p>(door slams)</p>\nid", "pair pipe": "<p>(door slams | id)</p>", "pair substituted": "<p>($(id))</p>",
+		"pair quoted": `<p>("door slams")</p>`, "pair after separator": "<p>; id <b>(door slams)</b>", "pair with entity": "<p>(door &amp; slams)</p>", "pair with path": "<p>(door slams /etc)</p>",
+		"pair with number in a name": "<p>(7z x a.7z)</p>", "pair newline in remark": "<p>(door\nslams)</p>", "pair e-mail": "<p>(door slams@example.com)</p>",
 	} {
 		if onlyTagParentheses(commands, []string{value}) {
 			t.Errorf("%s: confirmed %.80q", name, value)
@@ -89,13 +99,48 @@ func TestTagParenthesesPassWithEvidence(t *testing.T) {
 	}
 }
 
+func TestTagRemarkPairPassesWithEvidence(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{"<p>Opening hours <strong>(closed Mondays)</strong> on the door.</p>", "<i>(door slams)</i>"} {
+		field := "content=" + url.QueryEscape(value)
+		result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/pages", field))
+		if blocked || !slices.Equal(result.ProseWaived, []int{shellExpressionRule}) || !slices.Contains(result.RuleIDs, shellExpressionRule) {
+			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
+		}
+		decoded := map[string]any{"html": value}
+		raw, e := json.Marshal(decoded)
+		if e != nil {
+			t.Fatal(e)
+		}
+		result, blocked = markupInspect(a, runtime, options, decodeRequest("POST", "/api/pages", "application/json", string(raw), nil))
+		if blocked || !slices.Contains(result.RuleIDs, shellExpressionRule) {
+			t.Errorf("json %q: blocked=%v ids=%v waived=%v", value, blocked, result.RuleIDs, result.ProseWaived)
+		}
+		_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+		if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/pages", field)); !blocked || len(result.ProseWaived) > 0 {
+			t.Errorf("off %q: blocked=%v waived=%v", value, blocked, result.ProseWaived)
+		}
+	}
+	field := "content=" + url.QueryEscape("<i>(door slams)</i>")
+	for name, attack := range map[string]string{
+		"one word": "<p>(id)</p>", "mismatched tag": "<i>(door slams)</b>", "unclosed": "<i>(door slams)",
+		"option": "<p>(rm -rf tmp)</p>", "command": "<p>(wget 192.0.2.1)</p>", "address": "<p>(nc 192.0.2.1 4444)</p>",
+		"suffix": "<p>(door slams)</p>; id", "beside": "<i>(door slams)</i> <p>(rm -rf tmp)</p>",
+	} {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/pages", field+"&b="+url.QueryEscape(attack))); !blocked {
+			t.Errorf("%s: passed: ids=%v waived=%v", name, result.RuleIDs, result.ProseWaived)
+		}
+	}
+}
+
 func FuzzTagParentheses(f *testing.F) {
 	commands := remarkCommands(f)
-	for _, seed := range []string{taggedRemark, "<", "<b>(", "\\", `<a b="`, "<p><b>(x)"} {
+	for _, seed := range []string{taggedRemark, "<", "<b>(", "\\", `<a b="`, "<p><b>(x)", "<p>(door slams)</p>", "<i>(door slams)</i>"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
-		for _, attack := range []string{value + "\nx >(id)", "x >(id) x\n" + value, value + " <b>(from; id)", value + " $(id)"} {
+		for _, attack := range []string{value + "\nx >(id)", "x >(id) x\n" + value, value + " <b>(from; id)", value + " $(id)", value + " <p>(rm -rf tmp)</p>", value + " <i>(id)</i> x", value + " <p>(nc 192.0.2.1 4444)</p>", value + " <i>(door slams)</b>"} {
 			if onlyTagParentheses(commands, []string{attack}) {
 				t.Errorf("confirmed %q", attack)
 			}
@@ -106,7 +151,7 @@ func FuzzTagParentheses(f *testing.F) {
 func BenchmarkTagParentheses(b *testing.B) {
 	commands := remarkCommands(b)
 	fill := func(part string) string { return strings.Repeat(part, tagTextMaxBytes/len(part)) }
-	for name, value := range map[string]string{"remark": taggedRemark, "remarks": fill(taggedRemark), "short": fill("<b>(a)"), "names": fill("<b>(Aa)"), "open": fill("<b>("), "brackets": fill(">"), "spaces": fill(" "), "tags": fill("<b>"), "text": fill("Some words. ")} {
+	for name, value := range map[string]string{"remark": taggedRemark, "remarks": fill(taggedRemark), "short": fill("<b>(a)"), "names": fill("<b>(Aa)"), "pairs": fill("<b>(aa bb)</b>"), "open": fill("<b>("), "brackets": fill(">"), "spaces": fill(" "), "tags": fill("<b>"), "text": fill("Some words. ")} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
 				onlyTagParentheses(commands, []string{value})
