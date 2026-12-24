@@ -73,11 +73,11 @@ type canaryRef struct {
 	expires   time.Time
 }
 
-// loadCanaries reads the unexpired minted credentials into the snapshot,
-// keyed by the owning policy. Expired rows stay in the table (rotation
-// history) but never match.
+// loadCanaries reads the unexpired, unrevoked minted credentials into the
+// snapshot, keyed by the owning policy. Expired and revoked rows stay in the
+// table (rotation history the alert join still names) but never match.
 func loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error {
-	rows, e := tx.Query(ctx, "SELECT id,policy_id,placement,value_hash,expires_at FROM canary_credentials WHERE expires_at IS NULL OR expires_at>now()")
+	rows, e := tx.Query(ctx, "SELECT id,policy_id,placement,value_hash,expires_at FROM canary_credentials WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())")
 	if e != nil {
 		return e
 	}
@@ -238,11 +238,16 @@ func readRequestCookies(r *http.Request) []string {
 
 // canaryBodyFieldValues reads the bounded body prefix — restoring it for
 // every later stage through the shared buffered re-wrap — and returns the
-// form and JSON string field values it carries. Multipart and non-text
-// bodies contribute nothing: canary placement is a config file, a trap
-// response or an HTML comment, all text.
+// form and JSON string field values it carries. The content type is checked
+// first, so every other body (multipart, uploads, streaming profiles, plain
+// text) contributes nothing without a buffered read: canary placement is a
+// config file, a trap response or an HTML comment, all text.
 func canaryBodyFieldValues(r *http.Request) []string {
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return nil
+	}
+	contentType := requestContentType(r)
+	if contentType != "application/x-www-form-urlencoded" && contentType != "application/json" {
 		return nil
 	}
 	original := r.Body
@@ -252,13 +257,10 @@ func canaryBodyFieldValues(r *http.Request) []string {
 		return nil
 	}
 	r.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), original: original, release: func() {}}
-	switch requestContentType(r) {
-	case "application/x-www-form-urlencoded":
+	if contentType == "application/x-www-form-urlencoded" {
 		return formFieldValues(prefix)
-	case "application/json":
-		return jsonLeafStrings(prefix)
 	}
-	return nil
+	return jsonLeafStrings(prefix)
 }
 
 // formFieldValues returns the urlencoded form field values, bounded by the

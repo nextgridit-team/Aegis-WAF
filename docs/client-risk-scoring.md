@@ -321,7 +321,9 @@ holds. The evidence shape (also the `explain` API response):
     "scanner_paths": {"count": 6, "points": 6},
     "upstream_4xx": {"count": 0, "points": 0},
     "challenge_failures": {"count": 0, "points": 0},
-    "rate_denials": {"count": 2, "points": 2}
+    "rate_denials": {"count": 2, "points": 2},
+    "trap_paths": {"count": 0, "points": 0},
+    "canary_trips": {"count": 1, "points": 100}
   },
   "first_seen": "2026-12-21T10:04:00Z",
   "last_seen": "2026-12-21T10:19:00Z",
@@ -378,7 +380,7 @@ Zeroes the record and clears any block in one operation, audited as
 exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
-`client_risk` object — `mode` (`off`/`observe`/`block`), `weights` (the six
+`client_risk` object — `mode` (`off`/`observe`/`block`), `weights` (the seven
 signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
@@ -387,7 +389,7 @@ policy field; no new mutation route). Example write fragment:
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
  "scanner_path":1,"upstream_4xx":1,"challenge_failure":8,"rate_denial":1,
- "trap_path":8},
+ "trap_path":8,"canary_trip":100},
  "half_life_s":1800,"thresholds":{"log":10,"challenge":25,"block":50,
  "long_block":100},"block_minutes":10,"escalation_factor":2}}}
 ```

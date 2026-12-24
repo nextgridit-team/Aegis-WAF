@@ -11,9 +11,11 @@ import (
 // canaryTripMatches evaluates a canary_trip alert rule: it counts the
 // access rows whose signals carry a canary trip in the window and, for the
 // alert details, names the placements that were tripped. Revoked canaries
-// keep naming their placement (the row survives revoke for exactly this
+// keep naming their placement (revoke marks the row revoked for exactly this
 // history), but revoked rows never trip again — matching happens on the
-// compiled binding, which drops them at the next policy change.
+// compiled binding, which drops them at the next policy change. A deleted
+// policy cascades its canary rows away, so the count stands alone when no
+// row survives to name.
 func canaryTripMatches(ctx context.Context, tx pgx.Tx, start, now time.Time, site int64) (int64, string, error) {
 	var count int64
 	if e := tx.QueryRow(ctx, "SELECT count(*) FROM access_logs WHERE at>$1 AND at<=$2 AND ($3=0 OR site_id=$3) AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(signals) s WHERE s LIKE 'canary_trip:%')", start, now, site).Scan(&count); e != nil {
@@ -38,9 +40,12 @@ func canaryTripMatches(ctx context.Context, tx pgx.Tx, start, now time.Time, sit
 	if e = rows.Err(); e != nil {
 		return 0, "", e
 	}
-	details := "harvested canary credential used from placement " + strings.Join(placements, ", ")
-	if count > int64(len(placements)) && len(placements) == 4 {
-		details += " (and more)"
+	details := "harvested canary credential used"
+	if len(placements) > 0 {
+		details += " from placement " + strings.Join(placements, ", ")
+		if count > int64(len(placements)) && len(placements) == 4 {
+			details += " (and more)"
+		}
 	}
 	return count, details, nil
 }

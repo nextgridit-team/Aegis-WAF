@@ -89,6 +89,16 @@ Observe-mode risk scoring adds one limiter contribution per request in memory mo
 
 The per-request cost is the deferred block's map contribution — about 0.01% of the forwarding baseline's per-request budget and far inside the rate-state envelope that bounds the shared path. The listing scan is an administrator-route cost, not on the request path: it decays and copies each record's evidence view, so it grows linearly with the site's record count and remains under a millisecond at a thousand clients. Records TTL out after ten half-lives (default 5 hours), bounding the map size the scan walks.
 
+## Canary credential lookup cost (2026-12-24)
+
+The request-path canary stage only runs when the selected policy binding carries canary credentials; a policy with none skips it entirely. `BenchmarkCanaryLookup` measures the ceiling case: a binding holding the 20-canary per-policy cap and a request carrying 33 candidate strings across the Authorization header, other headers, cookies and a JSON body, each hashed once (SHA-256) and looked up in the binding's hash set. Run with `go test ./internal/app -run '^$' -bench '^BenchmarkCanaryLookup$' -benchmem -count=3` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.27.5). Three runs measured 21.9–26.3 µs/op, 5,820–5,823 B/op and 75 allocs/op.
+
+| Workload | Cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Canary stage, 20 canaries, 33 candidates | 22–26 µs | 5.8 KiB | 75 |
+
+The cost scales with candidate count (one hash and one set lookup each) and is bounded by the 256-candidate, 512-byte, 256 KiB-body caps; the per-candidate cost is the same whether or not a canary trips.
+
 ## Efficacy: attack bypass and false-positive rates (2026-12-20)
 
 `python3 tests/efficacy.py --out <dir>` builds Aegis from the checkout, brings up an isolated Compose project (PostgreSQL plus a logging echo upstream, random localhost ports, everything removed on exit — including on failure), applies the bundled baseline policy to a synthetic `example.com` site and verifies an attack canary is blocked before measuring. GoTestWAF 0.5.8 (MIT) runs as its own pinned test-time container against that local stack only; it is never part of the product compose files, and the harness has no mode for testing any other target. HTTP 403/413/400 count as blocked. A held-out response that is neither a block status nor a 2xx/3xx allow (a 5xx under load, for example) counts as unresolved, is named per set, and fails the run — it is never counted as a miss or a false-negative-free allow (#330). Raw artifacts: [efficacy-report.json](benchmarks/efficacy-20261220/efficacy-report.json), [efficacy-report.md](benchmarks/efficacy-20261220/efficacy-report.md), [GoTestWAF output](benchmarks/efficacy-20261220/gotestwaf.json).

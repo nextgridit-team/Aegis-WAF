@@ -37,7 +37,7 @@ func (a *App) listCanaryCredentials(w http.ResponseWriter, r *http.Request, _ id
 	if e != nil {
 		return e
 	}
-	rows, e := a.db.Query(r.Context(), "SELECT id,kind,placement,created_at,expires_at FROM canary_credentials WHERE policy_id=$1 ORDER BY id DESC", id)
+	rows, e := a.db.Query(r.Context(), "SELECT id,kind,placement,created_at,expires_at FROM canary_credentials WHERE policy_id=$1 AND revoked_at IS NULL ORDER BY id DESC", id)
 	if e != nil {
 		return e
 	}
@@ -123,7 +123,7 @@ func insertCanaryCredential(ctx context.Context, tx pgx.Tx, policy int64, in *ca
 		return 0, apiError{404, "policy not found"}
 	}
 	var minted int
-	if e := tx.QueryRow(ctx, "SELECT count(*) FROM canary_credentials WHERE policy_id=$1", policy).Scan(&minted); e != nil {
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM canary_credentials WHERE policy_id=$1 AND revoked_at IS NULL", policy).Scan(&minted); e != nil {
 		return 0, e
 	}
 	if minted >= canaryPerPolicyCap {
@@ -140,10 +140,11 @@ func insertCanaryCredential(ctx context.Context, tx pgx.Tx, policy int64, in *ca
 	return cid, nil
 }
 
-// revokeCanaryCredential removes a canary so it stops matching at the next
-// policy change. Rotation is always revoke-and-mint; there is no in-place
-// rewrite, and trip history (the canary_trip:<id> signals on access rows)
-// stays readable.
+// revokeCanaryCredential marks a canary revoked so it stops matching at the
+// next policy change. Rotation is always revoke-and-mint; there is no
+// in-place rewrite. The row stays — hidden from the listing and the per-policy
+// cap, excluded from matching — so trips already on access rows keep naming
+// their placement in the canary_trip alert details.
 func (a *App) revokeCanaryCredential(w http.ResponseWriter, r *http.Request, who identity) error {
 	id, e := resourceID(r)
 	if e != nil {
@@ -155,7 +156,7 @@ func (a *App) revokeCanaryCredential(w http.ResponseWriter, r *http.Request, who
 	}
 	ctx := r.Context()
 	e = a.change(ctx, func(tx pgx.Tx) error {
-		tag, e := tx.Exec(ctx, "DELETE FROM canary_credentials WHERE id=$1 AND policy_id=$2", cid, id)
+		tag, e := tx.Exec(ctx, "UPDATE canary_credentials SET revoked_at=now() WHERE id=$1 AND policy_id=$2 AND revoked_at IS NULL", cid, id)
 		if e != nil {
 			return e
 		}
