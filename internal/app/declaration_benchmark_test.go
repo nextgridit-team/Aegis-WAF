@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"net/netip"
 	"testing"
 )
 
@@ -26,18 +27,32 @@ func BenchmarkDeclarationWaiver(b *testing.B) {
 		}},
 	}
 	a, runtime, options := richTextRuntime(b, "block")
+	ip := netip.MustParseAddr("203.0.113.4")
+	// inspect mirrors declared() and closes the request body the way the proxy
+	// does: a buffered body holds its inspection slot until the body is closed,
+	// so without this the 64-slot test pool runs dry and later calls fail closed.
+	inspect := func(b *testing.B, build func() *http.Request) (managedSignatureResult, bool, int) {
+		b.Helper()
+		r := build()
+		r = r.WithContext(withDeclarationWaivers(r.Context(), effectiveDeclarationWaivers(options, declarations, r.URL.Path)))
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip, true)
+		if e := r.Body.Close(); e != nil {
+			b.Fatalf("close body: %v", e)
+		}
+		return result, blocked, status
+	}
 	for _, arm := range arms {
 		b.Run(arm.name, func(b *testing.B) {
 			// Precondition: the arm's request matches rules its content type
 			// waives, and the declaration set waives them.
-			result, blocked, status := a.declared(b, runtime, options, declarations, arm.build())
+			result, blocked, status := inspect(b, arm.build)
 			if blocked || len(result.FieldDeclarationWaivers) == 0 {
 				b.Fatalf("%s: declaration arm must waive matches: %d %+v", arm.name, status, result)
 			}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				a.declared(b, runtime, options, declarations, arm.build())
+				inspect(b, arm.build)
 			}
 		})
 	}
