@@ -122,6 +122,9 @@ func emitSecurityEvent(logger *slog.Logger, e accessEvent) error {
 	if e.fingerprint != "" {
 		attrs = append(attrs, slog.String("client_fingerprint", e.fingerprint))
 	}
+	if len(e.violations) > 0 {
+		attrs = append(attrs, slog.Any("api_contract_violations", e.violations))
+	}
 	if payload != nil {
 		attrs = append(attrs, slog.String("request_sample", *payload))
 	}

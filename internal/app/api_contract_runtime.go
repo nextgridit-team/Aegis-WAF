@@ -1,0 +1,66 @@
+package app
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Runtime wiring for API contract validation (#237 stage 2): loading each
+// application's latest stored document into the active snapshot, and running
+// the validator on the request path in Observe.
+
+// loadAPIContracts compiles the latest imported contract of every application
+// into the snapshot. A stored document that no longer decodes is an error: the
+// refresh retains the previous snapshot instead of silently dropping a
+// contract the operator imported.
+func loadAPIContracts(ctx context.Context, tx pgx.Tx, s *snapshot) error {
+	s.contracts = map[int64]*apiContractValidator{}
+	rows, e := tx.Query(ctx, "SELECT DISTINCT ON (site_id) site_id,document FROM api_contracts ORDER BY site_id,id DESC")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var site int64
+		var stored []byte
+		if e = rows.Scan(&site, &stored); e != nil {
+			return e
+		}
+		validator, e := compileAPIContract(stored)
+		if e != nil {
+			return fmt.Errorf("contract for site %d: %w", site, e)
+		}
+		s.contracts[site] = validator
+	}
+	return rows.Err()
+}
+
+// validateAPIContract runs the application's contract validator when it has
+// one and the request is still heading for the application. Violations are
+// only recorded: no decision or response changes in stage 2.
+func (f *requestFlow) validateAPIContract() {
+	validator := f.s.contracts[f.rt.site.ID]
+	if validator == nil || f.skipContractValidation() {
+		return
+	}
+	f.violations = validator.validateRequest(f.r)
+	if len(f.violations) == 0 {
+		return
+	}
+	f.signals = append(f.signals, "api_contract_violation")
+	for _, violation := range f.violations {
+		if violation.Rule == "anomaly" || violation.Rule == "unsupported_keyword" {
+			f.signals = append(f.signals, "api_contract_anomaly")
+			break
+		}
+	}
+}
+
+// skipContractValidation mirrors the earlier request-path stages: traffic that
+// was answered at the gateway, bypassed the WAF, or already blocked is not
+// contract-validated.
+func (f *requestFlow) skipContractValidation() bool {
+	return f.botEndpoint || f.trapHit || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked || f.methodBlocked
+}

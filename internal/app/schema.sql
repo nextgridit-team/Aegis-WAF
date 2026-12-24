@@ -411,8 +411,10 @@ INSERT INTO schema_version VALUES (39) ON CONFLICT DO NOTHING;
 -- audited; the endpoint inventory derived from the current document is
 -- replaced wholesale on each import. Parameters carry name, location and
 -- the document's required flag; content types list the request body's
--- media types. Observed-traffic columns and undeclared discovery join in
--- stage 2. Numbered 40 because the SSO work carries Version 39 on main.
+-- media types. Undeclared method+path discovery arrives as stage-2 access-row
+-- violations; observed-traffic inventory columns remain a separate follow-up
+-- stage tracked on #237. Numbered 40 because the SSO work carries Version 39
+-- on main.
 CREATE TABLE IF NOT EXISTS api_contracts(
   id bigserial PRIMARY KEY,
   site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
@@ -539,3 +541,12 @@ CREATE TABLE IF NOT EXISTS canary_credentials(
 );
 CREATE INDEX IF NOT EXISTS canary_credentials_policy_idx ON canary_credentials(policy_id);
 INSERT INTO schema_version VALUES (43) ON CONFLICT DO NOTHING;
+
+-- Version 44: API contract validation in Observe (#237 stage 2). Each access
+-- row carries the structured contract violations observed for that request
+-- (endpoint, field, rule and optional detail). Existing rows default to an
+-- empty list; no response behavior changes until a later enforcement stage.
+-- Numbered 44 because the policy canary (42) and canary credential (43) work
+-- carry the earlier numbers on main.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS api_contract_violations jsonb NOT NULL DEFAULT '[]';
+INSERT INTO schema_version VALUES (44) ON CONFLICT DO NOTHING;

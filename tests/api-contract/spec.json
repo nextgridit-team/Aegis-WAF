@@ -1,0 +1,116 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Orders service",
+    "version": "1.4.0",
+    "description": "Self-authored contract fixture shaped like a small real service: path and query parameters, required headers, referenced schemas and a JSON request body."
+  },
+  "servers": [
+    { "url": "https://api.example.test" }
+  ],
+  "paths": {
+    "/users": {
+      "get": {
+        "summary": "List users",
+        "parameters": [
+          { "name": "role", "in": "query", "schema": { "type": "string", "enum": ["admin", "member", "viewer"] } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+          { "name": "X-Request-ID", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "description": "Users" } }
+      },
+      "post": {
+        "summary": "Create a user",
+        "parameters": [
+          { "name": "dryRun", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "X-Request-ID", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/User" } }
+          }
+        },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/users/{userId}": {
+      "parameters": [
+        { "name": "userId", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
+      ],
+      "get": {
+        "summary": "Fetch a user",
+        "parameters": [
+          { "name": "include", "in": "query", "schema": { "type": "array", "items": { "type": "string", "enum": ["orders", "profile", "roles"] } } },
+          { "name": "X-Request-ID", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "responses": { "200": { "description": "User" } }
+      },
+      "put": {
+        "summary": "Update a user",
+        "parameters": [
+          { "name": "X-Request-ID", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/User" } }
+          }
+        },
+        "responses": { "200": { "description": "Updated" } }
+      }
+    },
+    "/users/{userId}/orders": {
+      "parameters": [
+        { "name": "userId", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
+      ],
+      "get": {
+        "summary": "List a user's orders",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["pending", "paid", "shipped"] } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+          { "name": "X-Api-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8, "maxLength": 64 } }
+        ],
+        "responses": { "200": { "description": "Orders" } }
+      }
+    },
+    "/orders/{orderId}": {
+      "parameters": [
+        { "name": "orderId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+      ],
+      "get": {
+        "summary": "Fetch an order",
+        "parameters": [
+          { "name": "X-Api-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8, "maxLength": 64 } }
+        ],
+        "responses": { "200": { "description": "Order" } }
+      }
+    },
+    "/search": {
+      "get": {
+        "summary": "Search users",
+        "parameters": [
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 100 } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } }
+        ],
+        "responses": { "200": { "description": "Matches" } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "User": {
+        "type": "object",
+        "required": ["email", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "email": { "type": "string", "format": "email", "maxLength": 254 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "role": { "type": "string", "enum": ["admin", "member", "viewer"] },
+          "age": { "type": "integer", "minimum": 13, "maximum": 120 },
+          "tags": { "type": "array", "maxItems": 5, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 32 } }
+        }
+      }
+    }
+  }
+}

@@ -124,6 +124,31 @@
     },
     "region_name": {
       "type": "string"
+    },
+    "api_contract_violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "field",
+          "rule"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
     }
   },
   "allOf": [

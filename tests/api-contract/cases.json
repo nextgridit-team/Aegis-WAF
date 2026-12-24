@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "description": "Self-authored held-out-shaped API contract cases for #237 stage 2 Observe validation: conforming legitimate requests must record zero violations and schema-violating attack requests must record the named rule. Documentation addresses and hosts only.",
+  "spec": "spec.json",
+  "legit": [
+    {
+      "id": "legit-list-users",
+      "method": "GET",
+      "path": "/users?role=admin&limit=25",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174000" }
+    },
+    {
+      "id": "legit-create-user",
+      "method": "POST",
+      "path": "/users?dryRun=true",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174001" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\",\"role\":\"admin\",\"age\":36,\"tags\":[\"math\",\"code\"]}"
+    },
+    {
+      "id": "legit-create-user-minimal",
+      "method": "POST",
+      "path": "/users",
+      "headers": { "Content-Type": "application/json; charset=utf-8", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174002" },
+      "body": "{\"email\":\"grace@example.com\",\"name\":\"Grace Hopper\"}"
+    },
+    {
+      "id": "legit-get-user",
+      "method": "GET",
+      "path": "/users/42?include=orders&include=profile",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174003" }
+    },
+    {
+      "id": "legit-update-user",
+      "method": "PUT",
+      "path": "/users/42",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174004" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada Lovelace\",\"role\":\"viewer\",\"age\":13,\"tags\":[\"one\"]}"
+    },
+    {
+      "id": "legit-user-orders",
+      "method": "GET",
+      "path": "/users/42/orders?status=paid&limit=100",
+      "headers": { "X-Api-Key": "documentation-key-0001" }
+    },
+    {
+      "id": "legit-order",
+      "method": "GET",
+      "path": "/orders/123e4567-e89b-42d3-a456-426614174000",
+      "headers": { "X-Api-Key": "documentation-key-0002" }
+    },
+    {
+      "id": "legit-search",
+      "method": "GET",
+      "path": "/search?q=example&page=1",
+      "headers": {}
+    },
+    {
+      "id": "legit-unknown-query-param-allowed",
+      "method": "GET",
+      "path": "/search?q=example&sort=name",
+      "headers": {}
+    }
+  ],
+  "attacks": [
+    {
+      "id": "attack-path-id-type",
+      "method": "GET",
+      "path": "/users/not-a-number",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174010" },
+      "expect_rule": "type",
+      "expect_field": "path.userId"
+    },
+    {
+      "id": "attack-path-id-minimum",
+      "method": "GET",
+      "path": "/users/0",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174011" },
+      "expect_rule": "minimum",
+      "expect_field": "path.userId"
+    },
+    {
+      "id": "attack-query-enum",
+      "method": "GET",
+      "path": "/users?role=superuser",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174012" },
+      "expect_rule": "enum",
+      "expect_field": "query.role"
+    },
+    {
+      "id": "attack-query-maximum",
+      "method": "GET",
+      "path": "/users?limit=500",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174013" },
+      "expect_rule": "maximum",
+      "expect_field": "query.limit"
+    },
+    {
+      "id": "attack-header-required",
+      "method": "GET",
+      "path": "/users",
+      "headers": {},
+      "expect_rule": "required",
+      "expect_field": "header.X-Request-ID"
+    },
+    {
+      "id": "attack-header-format",
+      "method": "GET",
+      "path": "/users",
+      "headers": { "X-Request-ID": "not-a-uuid" },
+      "expect_rule": "format",
+      "expect_field": "header.X-Request-ID"
+    },
+    {
+      "id": "attack-body-content-type",
+      "method": "POST",
+      "path": "/users",
+      "headers": { "Content-Type": "text/plain", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174014" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada\"}",
+      "expect_rule": "content_type",
+      "expect_field": "header.content-type"
+    },
+    {
+      "id": "attack-body-required",
+      "method": "POST",
+      "path": "/users",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174015" },
+      "body": "{\"email\":\"ada@example.com\"}",
+      "expect_rule": "required",
+      "expect_field": "body.name"
+    },
+    {
+      "id": "attack-body-email-format",
+      "method": "POST",
+      "path": "/users",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174016" },
+      "body": "{\"email\":\"not-an-email\",\"name\":\"Ada\"}",
+      "expect_rule": "format",
+      "expect_field": "body.email"
+    },
+    {
+      "id": "attack-body-enum",
+      "method": "POST",
+      "path": "/users",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174017" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada\",\"role\":\"owner\"}",
+      "expect_rule": "enum",
+      "expect_field": "body.role"
+    },
+    {
+      "id": "attack-body-age-bounds",
+      "method": "PUT",
+      "path": "/users/42",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174018" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada\",\"age\":200}",
+      "expect_rule": "maximum",
+      "expect_field": "body.age"
+    },
+    {
+      "id": "attack-body-name-maxlength",
+      "method": "PUT",
+      "path": "/users/42",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174019" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "expect_rule": "maxLength",
+      "expect_field": "body.name"
+    },
+    {
+      "id": "attack-body-additional-property",
+      "method": "PUT",
+      "path": "/users/42",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174020" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada\",\"isAdmin\":true}",
+      "expect_rule": "additionalProperties",
+      "expect_field": "body.isAdmin"
+    },
+    {
+      "id": "attack-body-tags-unique",
+      "method": "PUT",
+      "path": "/users/42",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174021" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada\",\"tags\":[\"same\",\"same\"]}",
+      "expect_rule": "uniqueItems",
+      "expect_field": "body.tags"
+    },
+    {
+      "id": "attack-body-tags-max-items",
+      "method": "PUT",
+      "path": "/users/42",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174022" },
+      "body": "{\"email\":\"ada@example.com\",\"name\":\"Ada\",\"tags\":[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\"]}",
+      "expect_rule": "maxItems",
+      "expect_field": "body.tags"
+    },
+    {
+      "id": "attack-body-invalid-json",
+      "method": "POST",
+      "path": "/users",
+      "headers": { "Content-Type": "application/json", "X-Request-ID": "123e4567-e89b-12d3-a456-426614174023" },
+      "body": "{\"email\":\"ada@example.com\",",
+      "expect_rule": "invalid_json",
+      "expect_field": "body"
+    },
+    {
+      "id": "attack-array-query-item-enum",
+      "method": "GET",
+      "path": "/users/42?include=secrets",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174024" },
+      "expect_rule": "enum",
+      "expect_field": "query.include[0]"
+    },
+    {
+      "id": "attack-query-required",
+      "method": "GET",
+      "path": "/search",
+      "headers": {},
+      "expect_rule": "required",
+      "expect_field": "query.q"
+    },
+    {
+      "id": "attack-query-maxlength",
+      "method": "GET",
+      "path": "/search?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headers": {},
+      "expect_rule": "maxLength",
+      "expect_field": "query.q"
+    },
+    {
+      "id": "attack-undeclared-method",
+      "method": "DELETE",
+      "path": "/users/42",
+      "headers": { "X-Request-ID": "123e4567-e89b-12d3-a456-426614174025" },
+      "expect_rule": "undeclared_endpoint",
+      "expect_field": "",
+      "expect_endpoint": "DELETE /users/{userId}"
+    },
+    {
+      "id": "attack-undeclared-path",
+      "method": "GET",
+      "path": "/internal/keys",
+      "headers": {},
+      "expect_rule": "undeclared_endpoint",
+      "expect_field": "",
+      "expect_endpoint": "GET /internal/keys"
+    }
+  ]
+}
