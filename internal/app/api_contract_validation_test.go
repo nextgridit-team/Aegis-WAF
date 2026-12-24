@@ -42,6 +42,9 @@ func contractValidationFixture(t *testing.T) (*App, testAPI, int64, chan string)
 		"name": "Contract validation app", "hostnames": []string{"contract.test"},
 		"upstream": up.URL, "enabled": true, "redirect_https": false, "traffic_profile": "api",
 	}, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
 	return a, owner, site, received
 }
 
