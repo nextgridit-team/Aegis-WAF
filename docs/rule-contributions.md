@@ -17,24 +17,31 @@ Aegis uses declarative WAF matchers, not executable Nuclei templates.
 4. Add matching, legitimate nonmatching and useful near-match/case/encoding
    regression fixtures. Use harmless synthetic requests, not live exploit tests
    against third parties. Preserve attribution and license compatibility.
-5. Run the checks below, commit the individual rule, regenerated package and release descriptor,
-   then open a PR using the [community-rule template](../.github/PULL_REQUEST_TEMPLATE/community-rule.md).
+5. Run the checks below and commit the individual rule and its fixtures. Do not
+   commit the generated package or release descriptor: after merge, a community
+   feed rebuild PR regenerates them from main, so rule PRs do not conflict with
+   each other. If you do regenerate them, commit the rule, package and
+   descriptor together as before — CI then runs the full freshness check on
+   your PR. Open a PR using the
+   [community-rule template](../.github/PULL_REQUEST_TEMPLATE/community-rule.md).
    Include the command output and explain compatibility tradeoffs. CI runs
    isolated validation without production credentials or external target scans. The official release must also fit the baseline execution budget; increasing catalogue capacity alone does not increase policy capacity.
 6. Address review comments. A changed rule needs a higher revision; changes after
    approval require fresh review when the documented branch protection is active.
 
 ```sh
-python3 scripts/build-rule-feed.py
-python3 scripts/build-rule-feed.py --check
-python3 scripts/check-rule-revisions.py --base-ref origin/main
+python3 scripts/build-rule-feed.py --check --sources
+python3 scripts/check-rule-revisions.py --base-ref origin/main --pr
 go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'
 ```
 
 For a new file, start revision 1. For any edit to an existing rule's bytes,
-including formatting or metadata, increment its revision. The generator updates
-package checksum and increases the release revision. Rebase competing feed PRs and
-regenerate the package and descriptor when necessary. Existing entries keep their stable IDs.
+including formatting or metadata, increment its revision. The sources check
+validates the rules and that the artifacts would build; the revision gate
+accepts the untouched release descriptor because regeneration is deferred to
+the community feed rebuild PR after merge. Competing rule PRs no longer
+conflict: each carries only its source files and tests. Existing entries keep
+their stable IDs.
 Checks cover bounded rules, required metadata, SHA-256, revisions and positive /
 negative regression cases. They do not prove exploit coverage or low false-positive
 rates for every application.
@@ -46,9 +53,11 @@ has known gaps (NoSQL query operators, LDAP filter injection, mail header and
 command injection, template/SSI injection, modern XSS variants). They are
 ModSecurity/SecLang syntax under `rules/community/detections/<class>.conf` and
 ship inside the same signed release package as the JSON rules, so the submission
-path is identical: fork, add a file, run the checks above, open a PR. The
-builder collects `detections/*.conf` automatically and bumps the release
-descriptor to schema 4.
+path is identical: fork, add a file, run the checks above, open a PR. Commit the
+detection file and its held-out cases only; like rule PRs, detection PRs do not
+touch the release artifacts. The builder collects `detections/*.conf`
+automatically and bumps the release descriptor to schema 4 when the community
+feed rebuild regenerates the package.
 
 Authoring constraints, enforced at parse time on every load:
 
@@ -86,8 +95,10 @@ exceeds the matcher or a broad block is not adequately explained.
 
 A maintainer approval is separate from green CI. Merge accepted rules through a
 pull request; do not auto-merge submissions solely because tests pass. Merged
-individual JSON files, generated package and release descriptor become available at the main-branch
-community URL. Rule-only merges run community validation without rebuilding the application image; running installations use feed sync. Application, nightly and manual image builds still depend on community validation. Rejected,
+individual JSON files and detection sources are picked up when the community
+feed rebuild PR regenerates the package and release descriptor, after which they
+become available at the main-branch
+community URL; main's freshness check enforces that regeneration. Rule-only merges run community validation without rebuilding the application image; running installations use feed sync. Application, nightly and manual image builds still depend on community validation. Rejected,
 open and unmerged PRs never enter that feed. Fork owners can publish a separate
 feed, but that is not the reviewed Aegis community source.
 
