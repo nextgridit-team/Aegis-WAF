@@ -25,8 +25,8 @@ export function mountPolicyForm(
     const template = document.createElement("template");
     template.innerHTML = section.markup(context);
     const nodes = Array.from(template.content.childNodes);
-    const previous = merged[merged.length - 1];
-    if (previous?.id === section.group.id) previous.nodes.push(...nodes);
+    const existing = merged.find((entry) => entry.id === section.group.id);
+    if (existing) existing.nodes.push(...nodes);
     else merged.push({ ...section.group, nodes });
   }
   const layout = mountPolicyLayout(form, merged);
