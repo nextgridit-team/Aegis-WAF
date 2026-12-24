@@ -1,6 +1,6 @@
 ## Application field declarations
 
-Applications declare the request fields that carry rich text from markdown or HTML editors (#301). A declaration is application state, not policy state: one application's editor fields no longer widen another application that shares the same policy, and applications with different declarations keep sharing one engine because waivers are computed per request.
+Applications declare the request fields whose content type the operator knows, so the matching signature families can be set aside on those fields (#301, #230). A declaration is application state, not policy state: one application's declared fields no longer widen another application that shares the same policy, and applications with different declarations keep sharing one engine because waivers are computed per request.
 
 | Operation                                     | MCP scope | Input / result                                                       |
 | --------------------------------------------- | --------- | -------------------------------------------------------------------- |
@@ -8,24 +8,35 @@ Applications declare the request fields that carry rich text from markdown or HT
 | `GET /api/application-declarations/{id}`     | Read      | One application: `{site_id,revision,declarations}`; 404 if no site    |
 | `PUT /api/application-declarations/{id}`     | Enforce   | `{declarations:[…],revision:n}`; replaces the set and bumps revision |
 
-`declarations` is a JSON array of at most 64 entries, each `{path_prefix, location, field_name, content_type}`:
+`declarations` is a JSON array of at most 32 entries, each `{path_prefix, location, field_name, content_type}`:
 
-- `path_prefix` — URL path prefix the declaration applies under (longest match wins; `""` covers the whole application), at most 1024 bytes.
+- `path_prefix` — URL path prefix the declaration applies under, starting with `/` and at most 1024 bytes; `"/"` covers the whole application.
 - `location` — where the field is read from: `form` (multipart and urlencoded bodies), `query` (query string), or `json` (JSON body, nesting by dotted name: `post.content` matches `{"post":{"content":…}}`).
-- `field_name` — the argument name, at most 256 bytes.
-- `content_type` — `rich-text` (currently the only supported content type).
+- `field_name` — the argument name: 1–64 letters, digits, dots, underscores or hyphens.
+- `content_type` — one of the fixed content types below. An unknown content type is refused with 400; a declaration stored or built with an unknown content type or location waives nothing (fail closed).
 
-The set is stored canonically sorted and de-duplicated. `PUT` requires the current `revision` and returns 409 on a mismatch; every save is audited as `application_declarations.saved`.
+The content types and the rule families each one waives are fixed in code, documented here and tested; operators cannot edit the mapping. Every other rule still counts on a declared field, and all rules count on undeclared fields and paths.
 
-Effect: on a declared field only, the weight of the libinjection XSS detector (941100) and the HTML-tag and code-block rules (941160, 932235, 932370) is not counted toward the threshold — the waived hits stay in the rule IDs, are listed in `rich_text_waived_rule_ids` and add the `rich_text_waived` signal — while script tags, event handlers, URL schemes and every other family still count on those fields.
+| `content_type` | Rule families whose weight is not counted | Notes |
+| --- | --- | --- |
+| `rich-text` | 941100, 941160, 932235, 932370 | The original #207 waiver set, unchanged: libinjection's XSS detector, HTML-tag and code-block rules. Script tags, event handlers, URL schemes and every other rule still count. |
+| `markdown` | CRS 930 and 932, plus 941100 and 941160 | Fenced code blocks (CRS 930/932) and inline HTML handled as rich-text. Script tags, event handlers and URL schemes still count. |
+| `shell` | CRS 930 and 932 (file access and command injection) | For posts, tickets and snippets that show shell commands. |
+| `sql` | CRS 942 (SQL injection) | For query consoles, snippets and pasted queries. |
+| `code` | CRS 930 and 932 (file access and command injection) | General source code. XSS (941) is never waived by this content type; use `rich-text` for inline HTML. |
 
-The assigned policy decides whether declarations are honoured: `managed_signatures.declarations` (`on`, default, or `off`) turns them off for that policy, and `managed_signatures.declaration_content_types` (an allowlist, empty for all honoured) intersects per content type. In stacked policies `off` in any of them applies. A policy save that still carries the old `managed_signatures.rich_text_fields` key is refused with a pointer to this route; schema version 38 migrates existing entries (a plain argument name becomes both a `form` and a `query` declaration, a `json.`-prefixed name becomes one `json` declaration) and strips them from the policy.
+The set is stored canonically sorted and de-duplicated. `PUT` requires the current `revision` and returns 409 on a mismatch; every save is audited as `application_declarations.saved` and follows the application-scope rules for administrators and agent keys.
+
+Effect: on a declared field only, the weight of the rules in its content type's mapping is not counted toward the inbound threshold. The waived hits stay in `rule_ids` and appear in `field_declaration_waivers` as `{path_prefix, location, field_name, content_type, waived_rule_ids}`, naming both the declaration and the rules it waived; the request also carries the `field_declaration_waived` signal. A `rich-text` declaration additionally keeps the legacy `rich_text_waived_rule_ids` list and `rich_text_waived` signal, so existing clients see the same result as before.
+
+The assigned policy decides whether declarations are honoured: `managed_signatures.declarations` (`on`, default, or `off`) turns them off for that policy, and `managed_signatures.declaration_content_types` (an allowlist drawn from the five content types, empty for all honoured) intersects per content type. In stacked policies `off` in any of them applies and the allowlists intersect. A policy save that still carries the old `managed_signatures.rich_text_fields` key is refused with a pointer to this route; schema version 38 migrates existing entries (a plain argument name becomes both a `form` and a `query` declaration, a `json.`-prefixed name becomes one `json` declaration) and strips them from the policy.
 
 ```json
 {
   "declarations": [
     { "path_prefix": "/kb/articles", "location": "form", "field_name": "body", "content_type": "rich-text" },
-    { "path_prefix": "/api", "location": "json", "field_name": "post.content", "content_type": "rich-text" }
+    { "path_prefix": "/api/snippets", "location": "json", "field_name": "content", "content_type": "shell" },
+    { "path_prefix": "/api/queries", "location": "form", "field_name": "sql", "content_type": "sql" }
   ],
   "revision": 3
 }

@@ -504,7 +504,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		graphql:         d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
 		body:            inspected,
 		files:           d.runtime.Set.Files,
-		richText:        requestRichTextWaivers(d.request),
+		declarations:    requestDeclarationWaivers(d.request),
 		markup:          d.options.MarkupConfirmation == "on",
 		uploads:         d.options.UploadNames == "on",
 		images:          d.options.ImageConfirmation == "on",
@@ -518,6 +518,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	d.result.PlaceholderWaived = outcome.quotedWaived
 	d.result.GraphQLWaived = outcome.graphqlWaived
 	d.result.RichTextWaived = outcome.richTextWaived
+	d.result.FieldDeclarationWaivers = outcome.declarationWaivers
 	d.result.MarkupWaived = outcome.markupWaived
 	d.result.ImageWaived = outcome.imageWaived
 	d.result.ODataWaived = outcome.odataWaived

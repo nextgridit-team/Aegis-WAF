@@ -148,8 +148,13 @@ type managedSignatureResult struct {
 	GraphQLWaived []int    `json:"graphql_waived_rule_ids,omitempty"`
 	// RichTextWaived lists the rules whose weight on a declared rich-text
 	// field was not counted toward the inbound threshold (issue #192);
-	// they stay in RuleIDs.
+	// they stay in RuleIDs. Kept for clients of the original rich-text
+	// declarations; FieldDeclarationWaivers also names the declaration.
 	RichTextWaived []int `json:"rich_text_waived_rule_ids,omitempty"`
+	// FieldDeclarationWaivers names each application field declaration that
+	// waived matched weight and the rule IDs it waived (issue #230). The
+	// waived hits stay in RuleIDs.
+	FieldDeclarationWaivers []declarationWaiver `json:"field_declaration_waivers,omitempty"`
 	// MarkupWaived lists the XSS rules whose weight was not counted because
 	// the argument is inert markup (issue #231); they stay in RuleIDs.
 	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
@@ -179,6 +184,17 @@ type managedSignatureResult struct {
 	// belowThreshold: CRS evaluated the threshold but the request stayed
 	// below it once prose weight was removed, so 949110 is not reported.
 	belowThreshold bool
+}
+
+// declarationWaiver names one application field declaration that waived
+// matched rule weight and the rules it waived (issue #230), so an operator or
+// agent can audit what the declaration let through.
+type declarationWaiver struct {
+	PathPrefix    string `json:"path_prefix"`
+	Location      string `json:"location"`
+	FieldName     string `json:"field_name"`
+	ContentType   string `json:"content_type"`
+	WaivedRuleIDs []int  `json:"waived_rule_ids"`
 }
 
 var signatureIDPattern = regexp.MustCompile(`\bid\s*:\s*([0-9]+)`)

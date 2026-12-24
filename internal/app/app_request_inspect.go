@@ -355,8 +355,8 @@ func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, opt
 	// The application's declarations are request-scoped (#301): they
 	// ride the request like the endpoint profile, so the shared engine
 	// never sees them.
-	waivers := effectiveRichTextWaivers(options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
-	r = r.WithContext(withRichTextWaivers(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile), waivers))
+	waivers := effectiveDeclarationWaivers(options, f.s.siteDeclarations[f.rt.site.ID], r.URL.Path)
+	r = r.WithContext(withDeclarationWaivers(withEndpointProfile(r.Context(), f.rt.site.TrafficProfile), waivers))
 	f.r = r
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body

@@ -116,6 +116,18 @@ func fixedLabel(name string) func(*managedSignatureResult) string {
 	return func(*managedSignatureResult) string { return name }
 }
 
+// hasNonRichTextDeclarationWaiver reports whether a declaration other than
+// rich-text waived weight. Rich-text keeps its original rich_text_waived
+// signal; the other content types add field_declaration_waived (#230).
+func hasNonRichTextDeclarationWaiver(m *managedSignatureResult) bool {
+	for _, waiver := range m.FieldDeclarationWaivers {
+		if waiver.ContentType != "rich-text" {
+			return true
+		}
+	}
+	return false
+}
+
 // responseInspectionSignal maps a response-inspection state to its access
 // row signal; empty means the state adds no signal.
 func responseInspectionSignal(state string) string {
@@ -139,6 +151,7 @@ var managedResultSignalSpecs = []managedResultSignalSpec{
 	{hit: func(m *managedSignatureResult) bool { return len(m.SearchWaived) > 0 }, label: fixedLabel("search_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.GraphQLWaived) > 0 }, label: fixedLabel("graphql_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.RichTextWaived) > 0 }, label: fixedLabel("rich_text_waived")},
+	{hit: func(m *managedSignatureResult) bool { return hasNonRichTextDeclarationWaiver(m) }, label: fixedLabel("field_declaration_waived")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.MarkupWaived) > 0 }, label: fixedLabel("markup_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.UploadNameWaived) > 0 }, label: fixedLabel("upload_name_confirmed")},
 	{hit: func(m *managedSignatureResult) bool { return len(m.ImageWaived) > 0 }, label: fixedLabel("image_confirmed")},

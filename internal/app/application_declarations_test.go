@@ -85,6 +85,15 @@ func TestNormalizeFieldDeclarations(t *testing.T) {
 	if types, e := normalizeDeclarationContentTypes([]string{"rich-text"}); e != nil || !slices.Equal(types, []string{"rich-text"}) {
 		t.Fatalf("content type allowlist not canonicalized: %v %v", types, e)
 	}
+	allTypes := []string{"rich-text", "shell", "sql", "code", "markdown"}
+	if types, e := normalizeDeclarationContentTypes([]string{"sql", "markdown", "rich-text", "code", "shell", "sql"}); e != nil || !slices.Equal(types, []string{"code", "markdown", "rich-text", "shell", "sql"}) {
+		t.Fatalf("new content types not accepted and canonicalized: %v %v", types, e)
+	}
+	for _, contentType := range allTypes {
+		if normalized, e := normalizeFieldDeclarations([]fieldDeclaration{{PathPrefix: "/api", FieldName: "body", ContentType: contentType}}); e != nil || len(normalized) != 1 || normalized[0].ContentType != contentType {
+			t.Fatalf("content type %q rejected or changed: %+v %v", contentType, normalized, e)
+		}
+	}
 	if types, e := normalizeDeclarationContentTypes(nil); e != nil || types != nil {
 		t.Fatalf("empty allowlist must stay empty: %v %v", types, e)
 	}
@@ -320,13 +329,29 @@ func TestRichTextFieldMigrationMovesLegacyPolicyEntries(t *testing.T) {
 	// body-path declaration — and nothing anywhere else. The options
 	// carry only the switches, which default to honouring declarations.
 	options := managedSignatureOptions{}
-	for path, want := range map[string]richTextWaivers{
-		"/kb/articles/12": {form: map[string]bool{"body": true, "summary": true}, query: map[string]bool{"body": true, "summary": true}},
-		"/api/v2":         {form: map[string]bool{"body": true}, query: map[string]bool{"body": true}, json: map[string]bool{"post.content": true}},
+	for path, want := range map[string]map[string]map[string]bool{
+		"/kb/articles/12": {"form": {"body": true, "summary": true}, "query": {"body": true, "summary": true}},
+		"/api/v2":         {"form": {"body": true}, "query": {"body": true}, "json": {"post.content": true}},
 		"/shop/checkout":  {},
 	} {
-		if got := effectiveRichTextWaivers(options, read(cmsID).Declarations, path); !reflect.DeepEqual(got, want) {
+		if got := declaredFieldNames(effectiveDeclarationWaivers(options, read(cmsID).Declarations, path)); !reflect.DeepEqual(got, want) {
 			t.Fatalf("migrated declarations changed the waivers on %s: %+v want %+v", path, got, want)
 		}
 	}
+}
+
+// declaredFieldNames renders a waiver set as placement -> field name -> true
+// for equality checks in tests.
+func declaredFieldNames(w declarationWaivers) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for location, fields := range map[string]map[string][]fieldDeclaration{"form": w.form, "query": w.query, "json": w.json} {
+		if len(fields) == 0 {
+			continue
+		}
+		out[location] = map[string]bool{}
+		for name := range fields {
+			out[location][name] = true
+		}
+	}
+	return out
 }
