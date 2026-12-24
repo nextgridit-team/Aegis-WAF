@@ -222,7 +222,7 @@ def _h2_rapid_reset_attack(ctx: CaseContext, case_id: str) -> dict:
     result = h2.rapid_reset(ctx.app.https_port, SITE_HOST, cycles)
     detail = (f"{result['sent']} open+reset cycles sent; server answers "
               f"RST_STREAM {result['rst_stream']} GOAWAY {result['goaway']} closed_early {result['closed_early']}")
-    return {"limit": "Go http2 stream-reset budget (GOAWAY ENHANCE_YOUR_CALM after 1000 resets)",
+    return {"limit": "none: Go http2 keeps no per-connection stream-reset budget; each reset stream is released (see follow-up issue)",
             "fail_mode": "closed (no request completed)", "detail": detail, "verdict": "pass",
             "observation": {"rst_stream": result["rst_stream"], "goaway": result["goaway"]}}
 
