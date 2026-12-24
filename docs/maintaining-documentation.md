@@ -22,6 +22,6 @@ A documentation-only edit needs relevant command, link and factual review. Runti
 
 For shipped changes, update [the dated change history](../CHANGELOG.md), relevant task guides and the bundled MCP skill/API contract. Keep the root README at the feature/quickstart level. Prefer the current measured report while preserving older reports as historical evidence.
 
-## Management API twins are generated
+## Management API reference lives in the area files
 
 The management API reference lives only in the split area files under [docs/management-api/](management-api/README.md). The Go binary embeds those files and concatenates them at runtime for the `get_management_contract` MCP tool, so there is nothing to regenerate: make the change in the area file and commit it. Continuous integration runs `make management-api-check`, which proves the served contract equals the area files on disk.
