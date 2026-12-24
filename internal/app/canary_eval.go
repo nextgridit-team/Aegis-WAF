@@ -102,23 +102,28 @@ func (a *App) startCanaryRecorder(ctx context.Context) {
 }
 
 // primaryDecision carries the active policy's managed decision into the
-// canary comparison.
+// canary comparison, together with the request-flow inputs the shadow needs
+// to evaluate the pending revision on the same terms: the application's
+// field declarations and the client identity.
 type primaryDecision struct {
-	result  managedSignatureResult
-	blocked bool
+	result       managedSignatureResult
+	blocked      bool
+	declarations []fieldDeclaration
+	clientIP     netip.Addr
+	reliable     bool
 }
 
 // evaluateCanary compares the pending revision's managed decision with the
 // active one on the same request. r.Body is the primary inspection's buffered
 // wrapper at this point; the shadow replays its prefix. Flood, bot and
 // network decisions are not re-evaluated: they consume shared state.
-func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP netip.Addr, reliable bool, primary primaryDecision) {
+func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, primary primaryDecision) {
 	managed := a.canaryShadowEngine(shadow)
 	if managed == nil {
 		return
 	}
-	shadowReq := canaryShadowRequest(r)
-	result, blocked, _ := a.inspectManaged(managed, shadow.ManagedOptions, shadowReq, clientIP, reliable)
+	shadowReq := canaryShadowRequest(r, shadow, primary)
+	result, blocked, _ := a.inspectManaged(managed, shadow.ManagedOptions, shadowReq, primary.clientIP, primary.reliable)
 	releaseShadowBody(shadowReq)
 	if result.Inspection != "complete" {
 		// A degraded shadow (busy semaphore, partial body) is not a
@@ -133,12 +138,13 @@ func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP net
 
 // canaryShadowRequest builds the compare-only request the shadow inspects: a
 // clone whose body replays the buffered prefix the primary inspection read and
-// whose context carries no response-inspection handoff. The shadow must never
-// attach its transaction to the live response state: that state belongs to the
-// active policy's inspection, and handing it to the shadow would run the
-// pending revision's transaction on the response and keep the shadow's slot
-// and transaction alive past the request.
-func canaryShadowRequest(r *http.Request) *http.Request {
+// whose context carries no response-inspection handoff and the pending
+// revision's own rich-text waivers. The shadow must never attach its
+// transaction to the live response state: that state belongs to the active
+// policy's inspection, and handing it to the shadow would run the pending
+// revision's transaction on the response and keep the shadow's slot and
+// transaction alive past the request.
+func canaryShadowRequest(r *http.Request, shadow *canaryShadow, primary primaryDecision) *http.Request {
 	var prefix []byte
 	if wrapper, ok := r.Body.(*bufferedSignatureBody); ok && wrapper != nil {
 		wrapper.mu.Lock()
@@ -146,6 +152,10 @@ func canaryShadowRequest(r *http.Request) *http.Request {
 		wrapper.mu.Unlock()
 	}
 	ctx := context.WithValue(r.Context(), managedResponseKey{}, (*managedResponseState)(nil))
+	// The waiver switches are policy options: the shadow computes the waivers
+	// the pending revision's options produce over the same declarations and
+	// path, so a pending revision that changes one is compared faithfully.
+	ctx = withRichTextWaivers(ctx, effectiveRichTextWaivers(shadow.ManagedOptions, primary.declarations, r.URL.Path))
 	shadowReq := r.Clone(ctx)
 	shadowReq.Body = io.NopCloser(bytes.NewReader(prefix))
 	shadowReq.ContentLength = int64(len(prefix))

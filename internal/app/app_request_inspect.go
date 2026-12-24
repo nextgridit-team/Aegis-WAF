@@ -365,7 +365,7 @@ func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, opt
 	// managed decision on the same request and records where they
 	// differ; the response keeps the active policy's decision.
 	if shadow := f.s.canaries[f.policyID]; shadow != nil {
-		f.app.evaluateCanary(shadow, cleanup.inspected, f.clientIP, f.reliableIdentity, primaryDecision{result: f.managedResult, blocked: f.managedBlocked})
+		f.app.evaluateCanary(shadow, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
 	}
 	return cleanup.run
 }
