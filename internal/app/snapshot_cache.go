@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/oschwald/maxminddb-golang/v2"
@@ -31,9 +32,12 @@ const snapshotCacheLimit = 64 << 20
 // Format 6 added per-policy deception settings: older caches cannot carry them,
 // so they are rejected and rebuilt from the database.
 // Format 7 added per-application field declarations (#301): older caches
-// cannot waive declared fields, so they are rejected and rebuilt. Numbered 7
-// because the deception work already claimed 6 on main.
-const snapshotCacheFormat = 7
+// cannot waive declared fields, so they are rejected and rebuilt.
+// Format 8 added policy canaries (#225): an older cache would silently drop
+// every open canary's shadow evaluation, so it is rejected and rebuilt.
+// Numbered 8 because the deception and field-declaration work carry 6 and 7 on
+// main.
+const snapshotCacheFormat = 8
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -69,7 +73,21 @@ type cachedBinding struct {
 	Protection   ProtectionSettings
 	Rules        []cachedRule
 }
+type cachedCanary struct {
+	PriorRevision   int64
+	PendingRevision int64
+	WindowEnd       time.Time
+	AutoPromote     bool
+	ManagedOptions  managedSignatureOptions
+	// ManagedSetID names the resolved signature set (the merged detection
+	// pack set when DetectionPack is on) and ManagedKey is the shared-engine
+	// cache key the refresh computed from it. The engine itself is never
+	// cached: it compiles on first use from the replica's engine cache.
+	ManagedSetID string
+	ManagedKey   string
+}
 type cachedSnapshot struct {
+	Canaries     map[int64]cachedCanary
 	RateState    *storedRateState
 	LocalGeo     *localGeoPolicy
 	ManagedSets  map[string]signatureSet
@@ -119,7 +137,14 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}}
+	for id, shadow := range s.canaries {
+		setID := ""
+		if shadow.ManagedSet != nil {
+			setID = shadow.ManagedSet.ID
+		}
+		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey}
+	}
 	if s.rateState != nil {
 		stored := s.rateState.stored
 		cache.RateState = &stored
@@ -393,6 +418,38 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		if len(bindings) > 0 && defaults != 1 {
 			return nil, errors.New("cached policy fallback missing")
 		}
+	}
+	s.canaries = map[int64]*canaryShadow{}
+	for id, c := range cached.Canaries {
+		options, e := normalizeManagedSignatures(c.ManagedOptions)
+		if e != nil {
+			return nil, e
+		}
+		shadow := &canaryShadow{PolicyID: id, PriorRevision: c.PriorRevision, PendingRevision: c.PendingRevision, WindowEnd: c.WindowEnd, AutoPromote: c.AutoPromote, ManagedOptions: options}
+		if options.Mode != "off" && options.Mode != "" {
+			set, ok := s.managedSets[c.ManagedSetID]
+			if !ok {
+				return nil, errors.New("cached canary signature set missing")
+			}
+			// Validate against the restored set exactly as a refresh
+			// would; the engine itself compiles on first use.
+			validated, e := validateManagedOptions(set, options)
+			if e != nil {
+				return nil, e
+			}
+			// The key must be the one a refresh derives from the same
+			// validated options, including a detection pack digest; a
+			// key that drifted from its options could reuse a wrong
+			// engine for the shadow.
+			key := managedEngineKey(validated)
+			if c.ManagedKey != key && !strings.HasPrefix(c.ManagedKey, key+"+") {
+				return nil, errors.New("cached canary engine key mismatch")
+			}
+			shadow.ManagedOptions = validated
+			shadow.ManagedKey = c.ManagedKey
+			shadow.ManagedSet = &set
+		}
+		s.canaries[id] = shadow
 	}
 	if len(cached.Geo) > 0 {
 		s.geo, e = maxminddb.OpenBytes(cached.Geo)
