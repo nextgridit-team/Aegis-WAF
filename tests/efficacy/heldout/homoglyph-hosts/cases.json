@@ -134,6 +134,28 @@
       "note": "Uppercase www prefix with a fullwidth label and an ASCII TLD: the scheme/www alternative must be case-insensitive."
     },
     {
+      "id": "hg-a14",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "body": "url=http%3A%2F%2Fa%09b.%E2%93%94%E2%93%A7%E2%93%90%E2%93%9C%E2%93%9F%E2%93%9B%E2%93%94.com%2Fx",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Tab inside the authority before the homoglyph host: URL clients strip tab before fetching, so the authority span must not end at a tab."
+    },
+    {
+      "id": "hg-a15",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "body": "url=http%3A%2F%2Fa%0d%0ab.%E2%93%94%E2%93%A7%E2%93%90%E2%93%9C%E2%93%9F%E2%93%9B%E2%93%94.com%2Fx",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "CRLF inside the authority before the homoglyph host: clients that strip CRLF still fetch the host, so the authority span must not end at a line break."
+    },
+    {
       "id": "hg-b1",
       "expect": "allow",
       "method": "POST",
@@ -208,6 +230,17 @@
       "method": "GET",
       "path": "/search?q=http%3A%2F%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddd.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.example.com%2Ftags%2F%E2%93%92%E2%93%A4%E2%93%A3%E2%93%94",
       "note": "Circled letters in the path only, behind a deep ASCII authority: the authority span stops at the path separator."
+    },
+    {
+      "id": "hg-b9",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "body": "text=see%20http%3A%2F%2Fexample.com%20and%20%E2%93%97%E2%93%94%E2%93%9B%E2%93%9B%E2%93%9E%20notes",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "A URL followed by space-separated prose with decorative circled words: the space ends the authority span."
     }
   ]
 }
