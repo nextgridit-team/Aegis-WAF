@@ -36,6 +36,29 @@ func newProxyProtocolTestConn(wire string) *proxyProtocolConn {
 	return &proxyProtocolConn{Conn: base, reader: bufio.NewReaderSize(base, proxyProtocolBufferSize)}
 }
 
+// parsedProxyProtocolTestConn parses the wire-shaped header on a scripted
+// connection, consuming it, so the connection reports what the header said.
+func parsedProxyProtocolTestConn(t *testing.T, wire string) *proxyProtocolConn {
+	t.Helper()
+	conn := newProxyProtocolTestConn(wire + "GET / HTTP/1.1\r\n")
+	if _, e := io.ReadFull(conn, make([]byte, 1)); e != nil {
+		t.Fatalf("parse PROXY protocol header: %v", e)
+	}
+	return conn
+}
+
+// claimedProxyProtocolConn is a connection whose header named a client
+// address.
+func claimedProxyProtocolConn(addr string) *proxyProtocolConn {
+	return &proxyProtocolConn{parsed: true, claimed: netip.MustParseAddr(addr)}
+}
+
+// addresslessProxyProtocolConn is a connection whose header parsed cleanly
+// but named no client address (v1 UNKNOWN, v2 LOCAL, v2 AF_UNSPEC).
+func addresslessProxyProtocolConn() *proxyProtocolConn {
+	return &proxyProtocolConn{parsed: true}
+}
+
 func proxyProtocolV2WireLength(command, family byte, length uint16, payload []byte) string {
 	out := append([]byte{}, proxyProtocolV2Signature...)
 	out = append(out, 0x20|command, family, byte(length>>8), byte(length))
@@ -72,7 +95,7 @@ func TestProxyProtocolV1Header(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := newProxyProtocolTestConn(tc.wire)
-			if _, ok := conn.ProxyProtocolClient(); ok {
+			if claim := conn.ProxyProtocolClaim(); claim.parsed || claim.addr.IsValid() {
 				t.Fatal("claim visible before the header was parsed")
 			}
 			data, e := io.ReadAll(conn)
@@ -82,13 +105,16 @@ func TestProxyProtocolV1Header(t *testing.T) {
 			if string(data) != tc.rest {
 				t.Fatalf("replayed %q, want %q", data, tc.rest)
 			}
-			claimed, ok := conn.ProxyProtocolClient()
+			claim := conn.ProxyProtocolClaim()
+			if !claim.parsed {
+				t.Fatal("a valid header did not report a parsed header")
+			}
 			if tc.claimed == "" {
-				if ok {
-					t.Fatalf("claimed %v, want none", claimed)
+				if claim.addr.IsValid() {
+					t.Fatalf("claimed %v, want none", claim.addr)
 				}
-			} else if !ok || claimed.String() != tc.claimed {
-				t.Fatalf("claimed %v (%v), want %s", claimed, ok, tc.claimed)
+			} else if claim.addr.String() != tc.claimed {
+				t.Fatalf("claimed %v, want %s", claim.addr, tc.claimed)
 			}
 		})
 	}
@@ -111,8 +137,8 @@ func TestProxyProtocolV1RejectsMalformedHeaders(t *testing.T) {
 			if _, e := io.ReadAll(conn); !errors.Is(e, errProxyProtocol) {
 				t.Fatalf("got error %v, want %v", e, errProxyProtocol)
 			}
-			if claimed, ok := conn.ProxyProtocolClient(); ok {
-				t.Fatalf("malformed header claimed %v", claimed)
+			if claim := conn.ProxyProtocolClaim(); claim.parsed || claim.addr.IsValid() {
+				t.Fatalf("malformed header claimed %v", claim)
 			}
 		})
 	}
@@ -138,13 +164,16 @@ func TestProxyProtocolV2Header(t *testing.T) {
 			if string(data) != tc.rest {
 				t.Fatalf("replayed %q, want %q", data, tc.rest)
 			}
-			claimed, ok := conn.ProxyProtocolClient()
+			claim := conn.ProxyProtocolClaim()
+			if !claim.parsed {
+				t.Fatal("a valid header did not report a parsed header")
+			}
 			if tc.claimed == "" {
-				if ok {
-					t.Fatalf("claimed %v, want none", claimed)
+				if claim.addr.IsValid() {
+					t.Fatalf("claimed %v, want none", claim.addr)
 				}
-			} else if !ok || claimed.String() != tc.claimed {
-				t.Fatalf("claimed %v (%v), want %s", claimed, ok, tc.claimed)
+			} else if claim.addr.String() != tc.claimed {
+				t.Fatalf("claimed %v, want %s", claim.addr, tc.claimed)
 			}
 		})
 	}
@@ -170,8 +199,8 @@ func TestProxyProtocolV2RejectsMalformedHeaders(t *testing.T) {
 			if _, e := io.ReadAll(conn); !errors.Is(e, errProxyProtocol) {
 				t.Fatalf("got error %v, want %v", e, errProxyProtocol)
 			}
-			if claimed, ok := conn.ProxyProtocolClient(); ok {
-				t.Fatalf("malformed header claimed %v", claimed)
+			if claim := conn.ProxyProtocolClaim(); claim.parsed || claim.addr.IsValid() {
+				t.Fatalf("malformed header claimed %v", claim)
 			}
 		})
 	}
@@ -195,17 +224,21 @@ func TestProxyProtocolParserLeavesServerDeadline(t *testing.T) {
 	}
 }
 
-// TestProxyProtocolClientUnwrapsConnectionLayers pins the unwrap path through
+// TestProxyProtocolClaimUnwrapsConnectionLayers pins the unwrap path through
 // the TLS capture wrapper the public HTTPS listener stacks above this layer.
-func TestProxyProtocolClientUnwrapsConnectionLayers(t *testing.T) {
+func TestProxyProtocolClaimUnwrapsConnectionLayers(t *testing.T) {
 	claim := netip.MustParseAddr("198.51.100.7")
-	layered := &fingerprintConn{Conn: &proxyProtocolConn{claimed: claim}}
-	got, ok := connProxyProtocolClient(layered)
-	if !ok || got != claim {
-		t.Fatalf("unwrapped %v (%v), want %s", got, ok, claim)
+	layered := &fingerprintConn{Conn: claimedProxyProtocolConn(claim.String())}
+	got := connProxyProtocolClaim(layered)
+	if !got.parsed || got.addr != claim {
+		t.Fatalf("unwrapped %+v, want %s", got, claim)
 	}
-	if _, ok := connProxyProtocolClient(&scriptedConn{}); ok {
-		t.Fatal("a connection without a PROXY protocol header reported a claim")
+	addressless := &fingerprintConn{Conn: addresslessProxyProtocolConn()}
+	if got := connProxyProtocolClaim(addressless); !got.parsed || got.addr.IsValid() {
+		t.Fatalf("addressless header reported %+v", got)
+	}
+	if got := connProxyProtocolClaim(&scriptedConn{}); got.parsed {
+		t.Fatal("a connection without a PROXY protocol header reported a parsed header")
 	}
 }
 
@@ -221,9 +254,9 @@ func listenLocalTCP(t *testing.T) net.Listener {
 
 // proxyProtocolPublicRequest starts a public HTTPS listener wrapped in the same
 // layers main uses (PROXY protocol below TLS fingerprint capture), sends one
-// connection through it, and returns the upstream-visible X-Forwarded-For and
-// recorded access event.
-func proxyProtocolPublicRequest(t *testing.T, trusted []string) (string, accessEvent) {
+// connection through it with the given PROXY protocol header line, and returns
+// the upstream-visible X-Forwarded-For and recorded access event.
+func proxyProtocolPublicRequest(t *testing.T, trusted []string, headerLine string) (string, accessEvent) {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Seen-Forwarded-For", r.Header.Get("X-Forwarded-For"))
@@ -271,7 +304,7 @@ func proxyProtocolPublicRequest(t *testing.T, trusted []string) (string, accessE
 			t.Errorf("close client connection: %v", e)
 		}
 	})
-	if _, e = raw.Write([]byte("PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n")); e != nil {
+	if _, e = raw.Write([]byte(headerLine)); e != nil {
 		t.Fatal(e)
 	}
 	client := tls.Client(raw, &tls.Config{ServerName: "proxy.test", InsecureSkipVerify: true}) //nolint:gosec // test listener with an ephemeral self-signed certificate
@@ -303,13 +336,35 @@ func proxyProtocolPublicRequest(t *testing.T, trusted []string) (string, accessE
 }
 
 func TestProxyProtocolListenerHonoursTrustedProxyOnly(t *testing.T) {
-	seen, event := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"})
+	seen, event := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"}, "PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n")
 	if seen != "198.51.100.7" || event.peer != "198.51.100.7" {
 		t.Fatalf("trusted proxy claim not used: forwarded %q peer %q", seen, event.peer)
 	}
-	seen, event = proxyProtocolPublicRequest(t, nil)
+	seen, event = proxyProtocolPublicRequest(t, nil, "PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n")
 	if seen != "127.0.0.1" || event.peer != "127.0.0.1" {
 		t.Fatalf("untrusted peer claim was honoured: forwarded %q peer %q", seen, event.peer)
+	}
+}
+
+// TestProxyProtocolAddresslessHeaderIgnoresForwardingHeader pins the
+// end-to-end behaviour of a header that named no client address (v1 UNKNOWN,
+// v2 LOCAL, v2 AF_UNSPEC) from a trusted peer: the request keeps the transport
+// peer as its identity and the client-supplied X-Forwarded-For is neither
+// resolved nor forwarded upstream, because the TCP load balancer does not
+// write HTTP headers.
+func TestProxyProtocolAddresslessHeaderIgnoresForwardingHeader(t *testing.T) {
+	ipv4 := proxyProtocolV2IPv4Payload([4]byte{198, 51, 100, 7}, [4]byte{127, 0, 0, 1}, 54321, 443)
+	for _, tc := range []struct{ name, header string }{
+		{"v1 UNKNOWN", "PROXY UNKNOWN\r\n"},
+		{"v2 LOCAL", proxyProtocolV2Wire(0, 0x11, ipv4)},
+		{"v2 AF_UNSPEC", proxyProtocolV2Wire(1, 0x00, nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seen, event := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"}, tc.header)
+			if seen != "127.0.0.1" || event.peer != "127.0.0.1" {
+				t.Fatalf("addressless header let a forwarding header choose the client: forwarded %q peer %q", seen, event.peer)
+			}
+		})
 	}
 }
 

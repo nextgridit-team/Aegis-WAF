@@ -193,17 +193,24 @@ func transportPeer(r *http.Request) netip.Addr {
 // the trusted-proxy set; then the next hop toward the client comes from a
 // PROXY protocol header on the connection (when the listener supplied one) and
 // from the one configured client-address header, one hop at a time, stopping
-// at the first untrusted address. A missing, malformed or oversized chain
-// resolves to the transport peer with reliable=false, which keeps the request
-// ineligible for CIDR exemptions.
+// at the first untrusted address. A PROXY protocol header that named no client
+// address (v1 UNKNOWN, v2 LOCAL, v2 AF_UNSPEC) also ends at the transport
+// peer: the load balancer forwards HTTP bytes untouched, so a forwarding
+// header on that connection was written by the client and is never read. A
+// missing, malformed or oversized chain, like an addressless PROXY protocol
+// header, resolves to the transport peer with reliable=false, which keeps the
+// request ineligible for CIDR exemptions.
 func (p *protectionPolicy) resolveClientIP(r *http.Request) (netip.Addr, bool) {
 	peer := transportPeer(r)
 	if !p.trusts(peer) {
 		return peer, peer.IsValid()
 	}
 	ip := peer
-	if claimed, ok := proxyProtocolClient(r); ok {
-		ip = claimed
+	if claim := proxyProtocolClaimOf(r); claim.parsed {
+		if !claim.addr.IsValid() {
+			return peer, false
+		}
+		ip = claim.addr
 	}
 	if !p.trusts(ip) {
 		return ip, true

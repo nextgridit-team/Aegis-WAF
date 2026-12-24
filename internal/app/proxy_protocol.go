@@ -78,18 +78,31 @@ type proxyProtocolConn struct {
 	net.Conn
 	reader  *bufio.Reader
 	once    sync.Once
+	parsed  bool
 	claimed netip.Addr
 	err     error
 }
 
-// ProxyProtocolClient reports the client address claimed by the connection's
-// PROXY protocol header. It is false when no valid header supplied one (a
-// LOCAL or UNKNOWN header, or a header not yet parsed).
-func (c *proxyProtocolConn) ProxyProtocolClient() (netip.Addr, bool) {
-	if c.err != nil || !c.claimed.IsValid() {
-		return netip.Addr{}, false
+// proxyProtocolClaim is what a connection's PROXY protocol header said about
+// the client. parsed tells a connection that carried a header from one the
+// listener never wrapped: both leave addr invalid, but a header that named no
+// address (v1 UNKNOWN, v2 LOCAL, v2 AF_UNSPEC) still proves the connection
+// arrived through the TCP load balancer, which forwards HTTP bytes untouched
+// and so cannot have written any client-address header on the request.
+type proxyProtocolClaim struct {
+	parsed bool
+	addr   netip.Addr
+}
+
+// ProxyProtocolClaim reports what the connection's PROXY protocol header
+// said. parsed is true only for a header that validated cleanly, including
+// one that named no address; a malformed header or an unparsed connection
+// reports no header.
+func (c *proxyProtocolConn) ProxyProtocolClaim() proxyProtocolClaim {
+	if c.err != nil || !c.parsed {
+		return proxyProtocolClaim{}
 	}
-	return c.claimed, true
+	return proxyProtocolClaim{parsed: true, addr: c.claimed}
 }
 
 func (c *proxyProtocolConn) Read(p []byte) (int, error) {
@@ -117,6 +130,7 @@ func (c *proxyProtocolConn) parse() {
 	default:
 		c.err = proxyProtocolError("missing signature")
 	}
+	c.parsed = c.err == nil
 }
 
 // parseV1 parses the human-readable v1 header: "PROXY" followed by the
@@ -261,33 +275,33 @@ func (c *proxyProtocolConn) claimV2IPv6(length int) error {
 	return c.discardV2(length - len(block))
 }
 
-// proxyProtocolClient returns the client address a PROXY protocol header
-// claimed on this request's connection. It is absent when the listener did not
-// parse one; the caller decides whether the transport peer may be trusted.
-func proxyProtocolClient(r *http.Request) (netip.Addr, bool) {
+// proxyProtocolClaimOf reports what a PROXY protocol header said on this
+// request's connection. parsed is false when the listener did not parse one;
+// the caller decides whether the transport peer may be trusted.
+func proxyProtocolClaimOf(r *http.Request) proxyProtocolClaim {
 	conn, ok := r.Context().Value(connectionKey{}).(net.Conn)
 	if !ok {
-		return netip.Addr{}, false
+		return proxyProtocolClaim{}
 	}
-	return connProxyProtocolClient(conn)
+	return connProxyProtocolClaim(conn)
 }
 
-// connProxyProtocolClient unwraps the connection layers between the HTTP
+// connProxyProtocolClaim unwraps the connection layers between the HTTP
 // server and the listener (TLS, the TLS fingerprint capture) to find a PROXY
 // protocol connection beneath them.
-func connProxyProtocolClient(c net.Conn) (netip.Addr, bool) {
+func connProxyProtocolClaim(c net.Conn) proxyProtocolClaim {
 	for range proxyProtocolUnwrapLimit {
 		if c == nil {
-			return netip.Addr{}, false
+			return proxyProtocolClaim{}
 		}
-		if claimed, ok := c.(interface{ ProxyProtocolClient() (netip.Addr, bool) }); ok {
-			return claimed.ProxyProtocolClient()
+		if claim, ok := c.(interface{ ProxyProtocolClaim() proxyProtocolClaim }); ok {
+			return claim.ProxyProtocolClaim()
 		}
 		wrapper, ok := c.(interface{ NetConn() net.Conn })
 		if !ok {
-			return netip.Addr{}, false
+			return proxyProtocolClaim{}
 		}
 		c = wrapper.NetConn()
 	}
-	return netip.Addr{}, false
+	return proxyProtocolClaim{}
 }

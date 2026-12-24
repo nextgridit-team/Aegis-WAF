@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -67,7 +66,7 @@ func TestDefaultConfigurationTrustsNoForwardingHeaders(t *testing.T) {
 		r.Header.Set("True-Client-IP", "203.0.113.9")
 		r.Header.Set("Forwarded", "for=203.0.113.9;proto=https")
 		r.Header.Set("X-Forwarded-Proto", "https")
-		r = r.WithContext(context.WithValue(r.Context(), connectionKey{}, &proxyProtocolConn{claimed: netip.MustParseAddr("203.0.113.50")}))
+		r = r.WithContext(context.WithValue(r.Context(), connectionKey{}, claimedProxyProtocolConn("203.0.113.50")))
 		if ip, reliable := p.resolveClientIP(r); ip.String() != "198.51.100.5" || !reliable {
 			t.Fatalf("default policy resolved %s (%v), want the transport peer", ip, reliable)
 		}
@@ -195,7 +194,7 @@ func TestTrustedProxySingleAddressHeaders(t *testing.T) {
 
 func TestProxyProtocolClaimRequiresTrustedPeer(t *testing.T) {
 	withClaim := func(r *http.Request, claimed string) *http.Request {
-		return r.WithContext(context.WithValue(r.Context(), connectionKey{}, &proxyProtocolConn{claimed: netip.MustParseAddr(claimed)}))
+		return r.WithContext(context.WithValue(r.Context(), connectionKey{}, claimedProxyProtocolConn(claimed)))
 	}
 	p := identityPolicy(t, "", "10.0.0.1/32", "10.0.0.2/32")
 	for _, tc := range []struct {
@@ -219,6 +218,39 @@ func TestProxyProtocolClaimRequiresTrustedPeer(t *testing.T) {
 				t.Fatalf("resolved %s (%v), want %s (%v)", got, reliable, tc.want, tc.reliable)
 			}
 		})
+	}
+}
+
+// TestAddresslessProxyProtocolHeaderStopsAtPeer pins that a trusted peer's
+// PROXY protocol header that named no client address (v1 UNKNOWN, v2 LOCAL,
+// v2 AF_UNSPEC) ends resolution at the transport peer, unreliable for CIDR
+// exemptions, and never reads any client-address header: the TCP load balancer
+// forwards HTTP bytes untouched, so a forwarding header on that connection was
+// written by the client.
+func TestAddresslessProxyProtocolHeaderStopsAtPeer(t *testing.T) {
+	ipv4 := proxyProtocolV2IPv4Payload([4]byte{198, 51, 100, 7}, [4]byte{10, 0, 0, 1}, 51234, 8080)
+	shapes := []struct{ name, wire string }{
+		{"v1 UNKNOWN", "PROXY UNKNOWN\r\n"},
+		{"v2 LOCAL", proxyProtocolV2Wire(0, 0x11, ipv4)},
+		{"v2 AF_UNSPEC", proxyProtocolV2Wire(1, 0x00, nil)},
+	}
+	headers := []struct{ name, header, value string }{
+		{"x-forwarded-for", "X-Forwarded-For", "203.0.113.9"},
+		{"x-real-ip", "X-Real-IP", "203.0.113.9"},
+		{"cf-connecting-ip", "CF-Connecting-IP", "203.0.113.9"},
+	}
+	for _, shape := range shapes {
+		for _, header := range headers {
+			t.Run(shape.name+"/"+header.name, func(t *testing.T) {
+				p := identityPolicy(t, header.name, "10.0.0.1/32")
+				r := identityRequest("10.0.0.1:1234", map[string][]string{header.header: {header.value}})
+				r = r.WithContext(context.WithValue(r.Context(), connectionKey{}, parsedProxyProtocolTestConn(t, shape.wire)))
+				got, reliable := identityResolved(t, p, r)
+				if got != "10.0.0.1" || reliable {
+					t.Fatalf("addressless header resolved %s (%v), want the transport peer (false)", got, reliable)
+				}
+			})
+		}
 	}
 }
 
