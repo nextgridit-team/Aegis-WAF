@@ -2,9 +2,9 @@
 
 Closes #
 
-Author lane: <!-- waf-buildN, or "maintainer" / your GitHub handle -->
-
 ## What changed and why
+
+<!-- Code changes add a changelog fragment changelog.d/<issue>-<slug>.md instead of editing CHANGELOG.md; docs-only and test-only changes excepted. -->
 
 ## Acceptance criteria (from the issue)
 

@@ -98,7 +98,7 @@ type heldOutVerdict struct {
 
 // inspectHeldOutCase sends one recorded case through the pack runtime and
 // returns the engine's verdict. The request body is closed before return.
-func inspectHeldOutCase(t *testing.T, a *App, runtime *managedSignatureRuntime, testCase map[string]any) heldOutVerdict {
+func inspectHeldOutCase(t *testing.T, a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, testCase map[string]any) heldOutVerdict {
 	t.Helper()
 	r := heldOutRequest(t, testCase)
 	defer func() {
@@ -106,7 +106,7 @@ func inspectHeldOutCase(t *testing.T, a *App, runtime *managedSignatureRuntime, 
 			t.Error(e)
 		}
 	}()
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("198.51.100.1"), true)
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("198.51.100.1"), true)
 	verdict := heldOutVerdict{blocked: blocked, ruleIDs: result.RuleIDs}
 	for _, id := range result.RuleIDs {
 		if detectionPackBand(id) {
@@ -166,7 +166,7 @@ func TestHeldOutRequestContentType(t *testing.T) {
 // rule), and not blocked. A not-blocked attack is what fails the held-out
 // test, so this checks that the verdict reports it.
 func TestInspectHeldOutCaseVerdicts(t *testing.T) {
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for _, c := range []struct {
 		name          string
 		testCase      map[string]any
@@ -176,7 +176,7 @@ func TestInspectHeldOutCaseVerdicts(t *testing.T) {
 		{"CRS only", map[string]any{"method": "GET", "path": "/api/users?user={{url:1;sleep(5000)}}"}, true, false},
 		{"not blocked", map[string]any{"method": "GET", "path": "/search?q={{url:winter boots}}"}, false, false},
 	} {
-		verdict := inspectHeldOutCase(t, a, runtime, c.testCase)
+		verdict := inspectHeldOutCase(t, a, runtime, options, c.testCase)
 		if verdict.blocked != c.blocked || (len(verdict.packIDs) != 0) != c.pack {
 			t.Errorf("%s: blocked=%v packIDs=%v rules=%v; want blocked=%v pack=%v", c.name, verdict.blocked, verdict.packIDs, verdict.ruleIDs, c.blocked, c.pack)
 		}

@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -59,10 +60,10 @@ type sitePolicySummary struct {
 }
 type snapshot struct {
 	applicationAccess map[int64]applicationAccessSnapshot
+	siteDeclarations  map[int64][]fieldDeclaration
 	rateState         *sharedRateState
 	localGeo          *localGeoPolicy
 	managedSets       map[string]signatureSet
-	managedWAFs       map[string]*managedSignatureRuntime
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
 	certificates      map[int64]*tls.Certificate
@@ -110,6 +111,8 @@ type accessEvent struct {
 	exemptions                                           []string
 }
 type App struct {
+	crawlers                      *crawlerVerifier
+	crawlersOnce                  sync.Once
 	identityHTTP                  http.RoundTripper
 	identitySlots                 chan struct{}
 	connections                   connectionLimiter
@@ -119,6 +122,7 @@ type App struct {
 	regions                       atomic.Pointer[regionCache]
 	geoHTTP                       http.RoundTripper
 	managedSlots                  chan struct{}
+	engines                       *engineCache
 	cacheMu                       sync.Mutex
 	cacheAt                       time.Time
 	cacheVersion                  int64
@@ -139,6 +143,7 @@ type App struct {
 	riskChallengeFailures         botClearanceCache
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
+	deception                     deceptionRuntime
 	fieldLearning                 *fieldLearningStore
 	learningOnce                  sync.Once
 	replicaID                     string
@@ -156,6 +161,11 @@ type App struct {
 	accessSequence                atomic.Uint64
 	loss                          accessLossCounters
 	stdoutDropped                 atomic.Uint64
+	spool                         *accessSpool
+	spoolOverflow                 atomic.Uint64
+	spoolExpired                  atomic.Uint64
+	spoolCorrupt                  atomic.Uint64
+	spoolWriteFailed              atomic.Uint64
 	unexportedAccess              atomic.Int64
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
@@ -174,8 +184,16 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
 	a.prom = newGatewayTelemetry(a)
+	if cfg.AccessSpoolDir != "" {
+		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
+		if e != nil {
+			db.Close()
+			return nil, fmt.Errorf("access spool: %w", e)
+		}
+		a.spool = spool
+	}
 	if cfg.SnapshotCacheFile != "" {
 		if e := a.restoreSnapshotCache(); e != nil {
 			slog.Warn("snapshot cache unavailable; database startup required")
@@ -422,6 +440,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
 		return nil, e
 	}
+	wireDeceptionActions(next)
 	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {
 		return nil, e
 	}
@@ -432,6 +451,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = loadApplicationAccess(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadApplicationDeclarations(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	return next, nil

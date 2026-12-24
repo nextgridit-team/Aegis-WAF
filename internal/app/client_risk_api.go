@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/netip"
@@ -10,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type riskEvidence struct {
@@ -36,7 +40,7 @@ func riskEvidenceFrom(view riskRecordView) riskEvidence {
 	for i, name := range riskContributionNames {
 		contributions[name] = riskContribution{Count: view.counts[i], Points: view.points[i]}
 	}
-	return riskEvidence{
+	evidence := riskEvidence{
 		ID:            base64.RawURLEncoding.EncodeToString([]byte(view.key)),
 		IdentityKind:  view.kind,
 		ClientIP:      view.ip,
@@ -48,6 +52,11 @@ func riskEvidenceFrom(view riskRecordView) riskEvidence {
 		LastSeen:      view.at,
 		ExpiresAt:     view.expires,
 	}
+	if view.blockedUntil.After(time.Now()) {
+		blockedUntil := view.blockedUntil
+		evidence.BlockedUntil = &blockedUntil
+	}
+	return evidence
 }
 
 // riskUpdateScript is the shared-backend read-modify-write: server-time lazy
@@ -92,6 +101,8 @@ func (e clientRiskEvidence) counts() [riskSignalCount]int {
 		switch signal {
 		case "client_rate", "endpoint_rate", "fingerprint_rate":
 			counts[riskSignalRateDenials]++
+		case "trap_path":
+			counts[riskSignalTrapPaths]++
 		}
 	}
 	return counts
@@ -263,9 +274,66 @@ func (a *App) explainClientRisk(w http.ResponseWriter, r *http.Request, _ identi
 	return nil
 }
 
-// clientRiskAPI registers the stage 2 read-only routes.
+// forgiveClientRisk serves POST /api/client-risk/{id}/forgive (design part
+// 7): zeroes the record and clears any block in one operation. The prior
+// score and tier return in the response and land in the audit trail as
+// risk.client_forgiven (actor, record id, prior score/tier). Foreign or
+// expired ids return 404 — no existence oracle, and nothing is audited
+// because nothing happened. The block field is a stage 3 concern: forgiving
+// deletes the whole record, so a future block stored on it clears with it.
+func (a *App) forgiveClientRisk(w http.ResponseWriter, r *http.Request, idn identity) error {
+	id := r.PathValue("id")
+	raw, e := base64.RawURLEncoding.DecodeString(id)
+	if e != nil || len(raw) != 64 || !riskIDFormat.Match(raw) {
+		return apiError{404, "no such client risk record"}
+	}
+	key := string(raw)
+	var view riskRecordView
+	var ok bool
+	if shared := a.activeRiskBackend(); shared != nil {
+		if view, ok, e = shared.riskForgive(r.Context(), key); e != nil {
+			return apiError{503, "risk state unavailable"}
+		}
+	} else {
+		view, ok = a.riskScores.forgive(key)
+	}
+	if !ok {
+		// Same discipline as explain: a foreign or expired id is a 404 with
+		// no existence oracle, and nothing is audited because nothing
+		// happened — a retried forgive after a success lands here too.
+		return apiError{404, "no such client risk record"}
+	}
+	priorScore := int(math.Round(view.score))
+	priorTier := riskTier(view.score, view.thresholds)
+	tx, e := a.db.Begin(r.Context())
+	if e != nil {
+		return e
+	}
+	defer rollbackForgive(r.Context(), tx)
+	if e = audit(r.Context(), tx, idn.Username, "risk.client_forgiven", "client-risk:"+id+" prior_score="+strconv.Itoa(priorScore)+" prior_tier="+priorTier); e != nil {
+		return e
+	}
+	if e = tx.Commit(r.Context()); e != nil {
+		return e
+	}
+	respond(w, 200, map[string]any{"forgiven": true, "prior_score": priorScore, "prior_tier": priorTier})
+	return nil
+}
+
+// rollbackForgive mirrors the config-import rollback helper: a rollback
+// failure after a successful commit is expected (ErrTxClosed) and only
+// worth a warning.
+func rollbackForgive(ctx context.Context, tx pgx.Tx) {
+	if e := tx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+		slog.Warn("client risk forgive rollback failed", "error", e)
+	}
+}
+
+// clientRiskAPI registers the stage 2 read-only routes and the stage 4
+// forgive mutation.
 func clientRiskAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/field-learning", a.wrap(true, a.listFieldLearning))
 	m.HandleFunc("GET /api/client-risk", a.wrap(true, a.listClientRisk))
 	m.HandleFunc("GET /api/client-risk/{id}", a.wrap(true, a.explainClientRisk))
+	m.HandleFunc("POST /api/client-risk/{id}/forgive", a.wrap(true, a.forgiveClientRisk))
 }

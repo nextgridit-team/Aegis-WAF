@@ -75,9 +75,9 @@ func TestSyntaxFree(t *testing.T) {
 
 func TestHeaderInspectionBlocksInjection(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
-	off, offRuntime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.HeaderInspection = "off" })
-	a, runtime := decodeRuntime(t, "block", nil)
-	if runtime.Options.HeaderInspection != "on" {
+	off, offRuntime, offOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.HeaderInspection = "off" })
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if options.HeaderInspection != "on" {
 		t.Fatal("header inspection must default to on")
 	}
 	for name, header := range map[string][2]string{
@@ -96,11 +96,11 @@ func TestHeaderInspectionBlocksInjection(t *testing.T) {
 		}
 		if name != "sensitive file" && name != "xss" {
 			// Precondition: CRS alone does not inspect the header.
-			if _, blocked, _ := off.inspectManaged(offRuntime, request(), ip); blocked {
+			if _, blocked, _ := off.inspectManaged(offRuntime, offOptions, request(), ip); blocked {
 				t.Errorf("%s: precondition: blocked with header inspection off", name)
 			}
 		}
-		result, blocked, status := a.inspectManaged(runtime, request(), ip)
+		result, blocked, status := a.inspectManaged(runtime, options, request(), ip)
 		field := "REQUEST_HEADERS:" + strings.ToLower(header[0])
 		if !blocked || status != http.StatusForbidden || !slices.Contains(result.HeaderFields, field) {
 			t.Errorf("%s: not blocked with header evidence: blocked=%v %+v", name, blocked, result)
@@ -109,7 +109,7 @@ func TestHeaderInspectionBlocksInjection(t *testing.T) {
 }
 
 func TestHeaderInspectionAllowsOrdinaryHeaders(t *testing.T) {
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
 	for name, headers := range map[string]map[string]string{
 		"browser": {"Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", "Accept-Language": "nl-NL,nl;q=0.9,en;q=0.6",
@@ -124,7 +124,7 @@ func TestHeaderInspectionAllowsOrdinaryHeaders(t *testing.T) {
 			"X-Goog-Upload-Protocol": "resumable", "X-Ms-Version": "2025-01-05"},
 		"windows path": {"X-Source-File": `D:\Shared\Reports\2026\summary (draft).docx`},
 	} {
-		result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/api/items", "", "", headers), ip)
+		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/api/items", "", "", headers), ip)
 		if blocked {
 			t.Errorf("%s: ordinary headers blocked: %+v", name, result)
 		}
@@ -136,45 +136,45 @@ func TestHeaderInspectionAllowsOrdinaryHeaders(t *testing.T) {
 func TestHeaderInspectionFeedsXMLLayer(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	document := `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY e SYSTEM "https://203.0.113.7/k">]><r>&e;</r>`
-	a, runtime := decodeRuntime(t, "block", nil)
-	if _, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip); !blocked {
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	if _, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip); !blocked {
 		t.Fatal("entity declaration in a header passed")
 	}
 	// CRS may block the markup first; Observe runs every layer.
-	observe, observeRuntime := decodeRuntime(t, "observe", nil)
-	result, _, _ := observe.inspectManaged(observeRuntime, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip)
+	observe, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
+	result, _, _ := observe.inspectManaged(observeRuntime, observeOptions, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip)
 	if result.XML == nil || result.XML.Kind != "entity_declaration" || result.XML.Field != "ARGS:header.x-payload" {
 		t.Fatalf("XML layer did not see the header document: %+v", result)
 	}
-	off, offRuntime := decodeRuntime(t, "observe", func(o *managedSignatureOptions) { o.HeaderInspection = "off" })
-	if result, _, _ := off.inspectManaged(offRuntime, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip); result.XML != nil {
+	off, offRuntime, offOptions := decodeRuntime(t, "observe", func(o *managedSignatureOptions) { o.HeaderInspection = "off" })
+	if result, _, _ := off.inspectManaged(offRuntime, offOptions, decodeRequest("GET", "/import", "", "", map[string]string{"X-Payload": document}), ip); result.XML != nil {
 		t.Errorf("with header inspection off the XML layer must not see headers: %+v", result.XML)
 	}
 }
 
 func TestHeaderInspectionBoundsAndExceptions(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	many := map[string]string{}
 	for i := 0; i <= headerInspectMaxValues; i++ {
 		many["X-Custom-"+strconv.Itoa(i)] = "ok fine"
 	}
-	if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/", "", "", many), ip); !blocked || result.Inspection != "header_limit" {
+	if result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/", "", "", many), ip); !blocked || result.Inspection != "header_limit" {
 		t.Errorf("over the value bound must fail closed: %v %+v", blocked, result)
 	}
 	long := map[string]string{"X-Blob": strings.Repeat("a b ", headerInspectMaxValueBytes/4+1)}
-	if result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/", "", "", long), ip); !blocked || result.Inspection != "header_limit" {
+	if result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/", "", "", long), ip); !blocked || result.Inspection != "header_limit" {
 		t.Errorf("over the byte bound must fail closed: %v %+v", blocked, result)
 	}
-	observe, observeRuntime := decodeRuntime(t, "observe", nil)
-	if result, blocked, _ := observe.inspectManaged(observeRuntime, decodeRequest("GET", "/", "", "", long), ip); blocked || result.Inspection != "header_limit" {
+	observe, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
+	if result, blocked, _ := observe.inspectManaged(observeRuntime, observeOptions, decodeRequest("GET", "/", "", "", long), ip); blocked || result.Inspection != "header_limit" {
 		t.Errorf("observe records the bound without blocking: %v %+v", blocked, result)
 	}
 
 	// A scoped exception names the header as parameter header.<name>; the same
 	// value in another header still blocks.
 	payload := "77' or 'a'='a"
-	result, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/legacy/x", "", "", map[string]string{"X-Filter": payload}), ip)
+	result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/legacy/x", "", "", map[string]string{"X-Filter": payload}), ip)
 	if !blocked {
 		t.Fatal("precondition: payload blocks")
 	}
@@ -184,13 +184,13 @@ func TestHeaderInspectionBoundsAndExceptions(t *testing.T) {
 			ids = append(ids, id)
 		}
 	}
-	scoped, scopedRuntime := decodeRuntime(t, "block", func(o *managedSignatureOptions) {
+	scoped, scopedRuntime, scopedOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) {
 		o.ScopedExclusions = []signatureException{{RuleIDs: ids, PathPrefix: "/legacy/", Parameters: []string{"header.x-filter"}}}
 	})
-	if result, blocked, _ := scoped.inspectManaged(scopedRuntime, decodeRequest("GET", "/legacy/x", "", "", map[string]string{"X-Filter": payload}), ip); blocked {
+	if result, blocked, _ := scoped.inspectManaged(scopedRuntime, scopedOptions, decodeRequest("GET", "/legacy/x", "", "", map[string]string{"X-Filter": payload}), ip); blocked {
 		t.Errorf("scoped exception on header.x-filter not applied: %+v", result)
 	}
-	if _, blocked, _ := scoped.inspectManaged(scopedRuntime, decodeRequest("GET", "/legacy/x", "", "", map[string]string{"X-Other": payload}), ip); !blocked {
+	if _, blocked, _ := scoped.inspectManaged(scopedRuntime, scopedOptions, decodeRequest("GET", "/legacy/x", "", "", map[string]string{"X-Other": payload}), ip); !blocked {
 		t.Error("exception leaked to another header")
 	}
 	if _, e := normalizeManagedSignatures(managedSignatureOptions{SetID: "x", Mode: "block", HeaderInspection: "maybe"}); e == nil {
@@ -217,10 +217,10 @@ func BenchmarkHeaderInspection(b *testing.B) {
 		headers := shapes[shape]
 		for _, mode := range []string{"on", "off"} {
 			b.Run(shape+"/header="+mode, func(b *testing.B) {
-				a, runtime := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.HeaderInspection = mode })
+				a, runtime, options := decodeRuntime(b, "block", func(o *managedSignatureOptions) { o.HeaderInspection = mode })
 				b.ReportAllocs()
 				for b.Loop() {
-					if _, blocked, _ := a.inspectManaged(runtime, decodeRequest("GET", "/api/items?page=2&sort=name", "", "", headers), netip.MustParseAddr("203.0.113.4")); blocked {
+					if _, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/api/items?page=2&sort=name", "", "", headers), netip.MustParseAddr("203.0.113.4")); blocked {
 						b.Fatal("benign request blocked")
 					}
 				}

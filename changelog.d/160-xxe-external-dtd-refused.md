@@ -1,0 +1,7 @@
+---
+category: Security
+title: XML external entities and external DTDs are refused
+---
+
+- **XML documents can no longer declare entities, load an external DTD or use XInclude.** CRS reads XML element and attribute values but has no rule for what a document declares in its prolog, so XML external entity (XXE) attacks, entity-expansion bombs and out-of-band DTD fetches reached the application's parser. Managed signatures now tokenize XML request bodies (XML media types, and bodies of any type that start with markup and declare something, including UTF-16 documents) and XML-looking form fields and JSON values. They never expand or fetch anything. An `<!ENTITY …>` declaration, a `<!DOCTYPE … SYSTEM …>` or an XInclude element is refused in Block mode. The access log carries the `xml_entity_declaration`, `xml_external_dtd` or `xml_xinclude` signal and an `xml` record naming the field and kind (never the declaration text). A DOCTYPE with a PUBLIC identifier and no internal subset, as Apple property lists and legacy XHTML use, is allowed and logged as `xml_public_dtd`. Hitting a size or count bound fails closed as inspection `xml_limit`.
+- **Upgrade note.** This is on by default for every policy with managed signatures, including existing ones. An application that legitimately receives XML with inline entity declarations or SYSTEM DTDs can restore the previous behavior for its policy by setting `managed_signatures.xml_inspection` to `off`.

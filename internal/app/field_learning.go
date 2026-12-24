@@ -65,6 +65,31 @@ func (s *fieldLearningSettings) normalize() error {
 	return nil
 }
 
+// normalizeFieldLearning validates the spec object and returns a private
+// copy; a nil input stays nil (off).
+func normalizeFieldLearning(in *fieldLearningSettings) (*fieldLearningSettings, error) {
+	if in == nil {
+		return nil, nil
+	}
+	out := *in
+	if e := out.normalize(); e != nil {
+		return nil, e
+	}
+	return &out, nil
+}
+
+// composeFieldLearning merges the learning mode of a stacked scope: any
+// member asking to observe arms it for the whole scope, since a composed
+// scope observes what its contributing policies observe.
+func composeFieldLearning(members []scopeMember) *fieldLearningSettings {
+	for _, member := range members {
+		if member.Spec.FieldLearning != nil && member.Spec.FieldLearning.Mode == "observe" {
+			return &fieldLearningSettings{Mode: "observe"}
+		}
+	}
+	return members[0].Spec.FieldLearning
+}
+
 // learningField is one captured field occurrence: where it came from, its
 // name, and one bounded value to classify. Header and path pseudo-arguments
 // are excluded — they carry inspection syntax, not application fields.

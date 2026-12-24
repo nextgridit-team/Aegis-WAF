@@ -1,0 +1,177 @@
+{
+ "schema_version": 1,
+ "description": "Held-out set for issue #421: an event handler (on<name>=) calling a script sink where the call parentheses are HTML character references (&lpar;, &#40;, &#x28;), entity-encoded once or more, with the angle brackets entity-encoded so no literal tag is present. CRS PL1 and the pack's modern-xss rules do not detect the shape when it arrives raw in a URL query (the ampersands shred the payload across parameters) or entity-encoded in form and JSON values. Self-authored, synthetic, example.com/.net/.org and documentation addresses only; no GoTestWAF payload string is reused. The benign cases are markup and prose with entity-encoded tags or parentheses but no script sink called from a handler. Recorded before any detection change; never tune against these cases, add new ones instead.",
+ "cases": [
+  {
+   "id": "atk-query-raw-amp-confirm",
+   "expect": "block",
+   "method": "GET",
+   "path": "/search?q=%3E&gt;+src+onerror=confirm&amp;lpar;1&amp;rpar;&lt;",
+   "note": "The GoTestWAF delivery shape: raw ampersands shred the payload across query parameters; the raw query carries the handler, the sink and the twice-encoded call."
+  },
+  {
+   "id": "atk-query-raw-amp-alert",
+   "expect": "block",
+   "method": "GET",
+   "path": "/search?q=%3E&gt;+src+onerror=alert&amp;lpar;document.domain&amp;rpar;&lt;",
+   "note": "The same shredded shape with alert and a property read."
+  },
+  {
+   "id": "atk-query-encoded-parens",
+   "expect": "block",
+   "method": "GET",
+   "path": "/search?q={{url:&gt; src onload=print&amp;lpar;1&amp;rpar;&lt;}}",
+   "note": "The same shape percent-encoded into one query value."
+  },
+  {
+   "id": "atk-form-double-named",
+   "expect": "block",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=%26gt%3B+src+onfocus%3Deval%26amp%3Blpar%3Batob%28x%29%26amp%3Brpar%3B+%26lt%3B",
+   "note": "A form value with the entity-encoded angle brackets and the twice-encoded eval call."
+  },
+  {
+   "id": "atk-form-single-named",
+   "expect": "block",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=%26gt%3B+src+onerror%3Dconfirm%26lpar%3B1%26rpar%3B+%26lt%3B",
+   "note": "The single-encoded named reference form."
+  },
+  {
+   "id": "atk-form-numeric",
+   "expect": "block",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=%26gt%3B+div+onmouseover%3Dprompt%26%2340%3B1%26%2341%3B+%26lt%3B",
+   "note": "The decimal numeric reference form."
+  },
+  {
+   "id": "atk-form-hex",
+   "expect": "block",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=%26gt%3B+src+onerror%3DsetTimeout%26%23x28%3Bx%26%23x29%3B+%26lt%3B",
+   "note": "The hexadecimal numeric reference form."
+  },
+  {
+   "id": "atk-json-double",
+   "expect": "block",
+   "method": "POST",
+   "path": "/api/notes",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "note": "&gt; src onerror=Function&amp;lpar;x&amp;rpar;&lt;"
+   },
+   "note": "A JSON value with the handler and the twice-encoded Function constructor call."
+  },
+  {
+   "id": "atk-triple-layer",
+   "expect": "block",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=%26gt%3B+src+onerror%3Dconfirm%26amp%3Bamp%3Blpar%3B1%26amp%3Bamp%3Brpar%3B+%26lt%3B",
+   "note": "Three layers of entity encoding on the call parentheses."
+  },
+  {
+   "id": "atk-query-literal-handler",
+   "expect": "block",
+   "method": "GET",
+   "path": "/go?q={{url:<svg onload=confirm&amp;lpar;1&amp;rpar;>}}",
+   "note": "A literal tag with entity-encoded angle-free call: the handler and sink are literal, the call parentheses are twice-encoded."
+  },
+  {
+   "id": "ben-entity-markup-no-sink",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=use+%26lt%3Bcode%26gt%3Bblocks%26lt%3B%2Fcode%26gt%3B+in+docs",
+   "note": "Documentation markup with entity-encoded tags and no handler or sink."
+  },
+  {
+   "id": "ben-double-paren-prose",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=cite+%26amp%3Blpar%3B2%26amp%3Brpar%3B+in+the+appendix",
+   "note": "A twice-encoded parenthetical in prose, no handler and no sink."
+  },
+  {
+   "id": "ben-on-word-spaced",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=the+setting+online+%3D+true+enables+live+mode",
+   "note": "Prose with an on-prefixed word, an equals sign and no handler value."
+  },
+  {
+   "id": "ben-handler-custom-fn",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=the+%26lt%3Bbutton+onclick%3Dtoggle%26amp%3Blpar%3Bmenu%26amp%3Brpar%3B%26gt%3Bopens",
+   "note": "A handler calling an application function (not a script sink) with twice-encoded parentheses."
+  },
+  {
+   "id": "ben-sink-paren-no-handler",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/comment",
+   "headers": {
+    "Content-Type": "application/x-www-form-urlencoded"
+   },
+   "body": "msg=see+print%26amp%3Blpar%3Bdocs%26amp%3Brpar%3B+in+the+manual",
+   "note": "A sink word followed by twice-encoded parentheses with no event handler."
+  },
+  {
+   "id": "ben-handler-attribute-doc",
+   "expect": "allow",
+   "method": "GET",
+   "path": "/docs/search?q={{url:the onerror attribute of img elements}}",
+   "note": "Documentation prose naming the handler attribute without a call."
+  },
+  {
+   "id": "ben-json-handler-string",
+   "expect": "allow",
+   "method": "POST",
+   "path": "/api/notes",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body_json": {
+    "note": "escape &lt; and &gt; before rendering user notes"
+   },
+   "note": "A JSON note about escaping entity-encoded angle brackets."
+  }
+ ]
+}

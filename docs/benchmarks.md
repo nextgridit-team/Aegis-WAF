@@ -67,7 +67,7 @@ These are single-phase fixture measurements on a shared local host, not sustaine
 
 ## Managed-signature engine compile scaling (2026-11-16)
 
-Every distinct managed-signature configuration compiles one Coraza CRS engine per replica at snapshot load. The compiled-engine budget (`MANAGED_ENGINE_LIMIT`, default 8, range 1–64) is enforced at save time; this benchmark measures the compile cost that gates raising it. Run with `go test ./internal/app -run '^$' -bench 'BenchmarkCompileManagedSignatures' -benchmem` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.26, bundled CRS source, 10 iterations per case).
+Every compile-relevant managed-signature configuration compiles one Coraza CRS engine per replica, on first use inside the engine memory budget (`MANAGED_ENGINE_MEMORY`, default 4 GiB) with least-recently-used eviction; this benchmark measures the per-engine compile cost that sizing the budget trades against. Run with `go test ./internal/app -run '^$' -bench 'BenchmarkCompileManagedSignatures' -benchmem` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.26, bundled CRS source, 10 iterations per case).
 
 | Distinct engines | Compile time | Allocated | Allocations |
 | ---: | ---: | ---: | ---: |
@@ -91,7 +91,7 @@ The per-request cost is the deferred block's map contribution — about 0.01% of
 
 ## Efficacy: attack bypass and false-positive rates (2026-12-20)
 
-`python3 tests/efficacy.py --out <dir>` builds Aegis from the checkout, brings up an isolated Compose project (PostgreSQL plus a logging echo upstream, random localhost ports, everything removed on exit — including on failure), applies the bundled baseline policy to a synthetic `example.com` site and verifies an attack canary is blocked before measuring. GoTestWAF 0.5.8 (MIT) runs as its own pinned test-time container against that local stack only; it is never part of the product compose files, and the harness has no mode for testing any other target. HTTP 403/413/400 count as blocked. Raw artifacts: [efficacy-report.json](benchmarks/efficacy-20261220/efficacy-report.json), [efficacy-report.md](benchmarks/efficacy-20261220/efficacy-report.md), [GoTestWAF output](benchmarks/efficacy-20261220/gotestwaf.json).
+`python3 tests/efficacy.py --out <dir>` builds Aegis from the checkout, brings up an isolated Compose project (PostgreSQL plus a logging echo upstream, random localhost ports, everything removed on exit — including on failure), applies the bundled baseline policy to a synthetic `example.com` site and verifies an attack canary is blocked before measuring. GoTestWAF 0.5.8 (MIT) runs as its own pinned test-time container against that local stack only; it is never part of the product compose files, and the harness has no mode for testing any other target. HTTP 403/413/400 count as blocked. A held-out response that is neither a block status nor a 2xx/3xx allow (a 5xx under load, for example) counts as unresolved, is named per set, and fails the run — it is never counted as a miss or a false-negative-free allow (#330). Raw artifacts: [efficacy-report.json](benchmarks/efficacy-20261220/efficacy-report.json), [efficacy-report.md](benchmarks/efficacy-20261220/efficacy-report.md), [GoTestWAF output](benchmarks/efficacy-20261220/gotestwaf.json).
 
 | Phase | Sent | Blocked | Not blocked | Rate |
 | --- | ---: | ---: | ---: | ---: |

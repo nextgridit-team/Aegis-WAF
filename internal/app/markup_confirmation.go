@@ -289,7 +289,7 @@ func (w *waiverContext) waiveMarkup(state plugintypes.TransactionState, id int, 
 	if !w.modes.markup || !markupWaivedRules[id] && !documentRules[id] {
 		return false
 	}
-	if richTextWaivedRules[id] && richTextArgument(w.modes.richText, data) {
+	if richTextWaivedRules[id] && richTextArgument(state, w.modes.richText, data) {
 		return false
 	}
 	if !w.arguments.inert(state, data) || documentRules[id] && !isMarkupDocument(data.Value()) {
@@ -317,6 +317,7 @@ func normalizeMarkupConfirmation(value string) (string, error) {
 func (o managedSignatureOptions) appliesThreshold() bool {
 	return o.ProseConfirmation == "on" || o.GraphQLConfirmation == "on" ||
 		o.MarkupConfirmation == "on" || o.UploadNames == "on" ||
-		o.ImageConfirmation == "on" || o.ODataConfirmation == "on" ||
-		o.DomainConfirmation == "on" || len(o.RichTextFields) > 0
+		o.ImageConfirmation == "on" || o.TemplateConfirmation == "on" ||
+		o.ODataConfirmation == "on" ||
+		o.DomainConfirmation == "on" || o.Declarations != "off"
 }

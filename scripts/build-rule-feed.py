@@ -11,7 +11,10 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--check', action='store_true')
+parser.add_argument('--sources', action='store_true', help='with --check: validate the rule sources and that the artifacts would build, without requiring the committed artifacts to be fresh')
 args = parser.parse_args()
+if args.sources and not args.check:
+    parser.error('--sources only applies to --check')
 root = Path(__file__).resolve().parents[1]
 folder = root / 'rules/community'
 release = folder / 'release.json'
@@ -86,7 +89,7 @@ def archive_matches(raw):
 
 raw = package.read_bytes() if package.exists() else b''
 if not archive_matches(raw):
-    if args.check:
+    if args.check and not args.sources:
         raise SystemExit('Package is stale; run python3 scripts/build-rule-feed.py')
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
@@ -126,7 +129,12 @@ if signature is not None:
 if old and new != old:
     new['revision'] += 1
 text = json.dumps(new, indent=2) + '\n'
-if args.check:
+if args.check and args.sources:
+    # Source-only PR mode (issue #402): sources validated above and the bytes
+    # built below prove the artifacts would build; the committed artifacts are
+    # regenerated centrally after merge, so their freshness is not required here.
+    print(f'PASS: sources valid; rebuild would produce release {new["revision"]}, {rule_count} individual rules, {detection_count} detection files, {len(raw)} archive bytes')
+elif args.check:
     if not release.exists() or release.read_text() != text:
         raise SystemExit('Release descriptor is stale; run python3 scripts/build-rule-feed.py')
     print(f'PASS: release {new["revision"]}, {rule_count} individual rules, {detection_count} detection files, {len(raw)} archive bytes')
