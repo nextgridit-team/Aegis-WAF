@@ -2,9 +2,10 @@ package app
 
 import (
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"net/http"
 	"strconv"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Manual renewal only queues work. The existing worker coordinates issuance

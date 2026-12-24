@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -27,16 +26,26 @@ type canaryShadow struct {
 	WindowEnd       time.Time
 	AutoPromote     bool
 	ManagedOptions  managedSignatureOptions
-	Managed         *managedSignatureRuntime
+	// ManagedKey names the shared managed-signature engine the pending
+	// revision's options compile to and ManagedSet is the signature set they
+	// were validated against (the merged detection pack set when
+	// DetectionPack is on). The snapshot never holds the compiled engine: the
+	// replica's engine cache compiles it on first use and shares it with
+	// every binding on the same key, so a canary that matches the active
+	// policy's managed configuration compiles nothing. An empty key means
+	// the pending revision inspects nothing and the shadow records no sample.
+	ManagedKey string
+	ManagedSet *signatureSet
 	// dropped counts comparisons the recorder could not persist because its
 	// buffer was full; the state endpoint reports it beside the samples.
 	dropped atomic.Uint64
 }
 
-// loadCanaries reads every open canary and compiles its pending revision's
-// managed-signature options. The managed runtime is resolved afterwards by
-// attachCanaryRuntimes, which shares runtimes by options hash: a canary whose
-// managed configuration matches the active policy's adds no compile cost.
+// loadCanaries reads every open canary and resolves its pending revision's
+// managed-signature options. The set and the shared-engine key are resolved
+// afterwards by attachCanaryEngines, which shares keys by options hash: a
+// canary whose managed configuration matches the active policy's evaluates on
+// the active policy's engine.
 func (a *App) loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.canaries = map[int64]*canaryShadow{}
 	rows, e := tx.Query(ctx, "SELECT c.policy_id,c.prior_revision,c.pending_revision,c.window_end,c.auto_promote,r.spec FROM policy_canaries c JOIN policy_revisions r ON r.policy_id=c.policy_id AND r.revision=c.pending_revision WHERE c.status='canary'")
@@ -64,78 +73,56 @@ func (a *App) loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error
 	return rows.Err()
 }
 
-// attachCanaryRuntimes resolves each open canary's managed runtime the same
-// way loadManagedSignatures resolves the bindings': share by options hash and
-// pack digest, reuse the previous snapshot's runtime when the key matches,
-// and respect the per-replica managed engine limit.
-func (a *App) attachCanaryRuntimes(ctx context.Context, tx pgx.Tx, next *snapshot, pack *detectionPack) error {
+// attachCanaryEngines validates each open canary's pending managed-signature
+// options against its signature set and records the shared-engine key the same
+// way loadManagedSignatures resolves a binding's: by options hash, with the
+// detection pack digest joined when the pending revision asks for the pack.
+// Nothing compiles here; the engine cache compiles on first use.
+func (a *App) attachCanaryEngines(ctx context.Context, tx pgx.Tx, next *snapshot, pack *detectionPack) error {
 	for _, shadow := range next.canaries {
-		shadow.Managed = a.inheritCanaryRuntime(next, shadow)
-		if shadow.Managed != nil {
+		options := shadow.ManagedOptions
+		if options.Mode == "off" || options.Mode == "" {
 			continue
 		}
-		runtime, e := a.resolveCanaryRuntime(ctx, tx, next, shadow, pack)
+		set, e := canarySignatureSet(ctx, tx, next, options.SetID)
 		if e != nil {
 			return e
 		}
-		shadow.Managed = runtime
+		key := ""
+		if options.DetectionPack {
+			if pack == nil {
+				loaded, e := loadDetectionPack(ctx, tx)
+				if e != nil {
+					return e
+				}
+				pack = &loaded
+			}
+			if len(pack.Files) > 0 {
+				merged, ok := next.managedSets[set.ID+"+pack:"+pack.Digest]
+				if !ok {
+					merged, e = mergedDetectionSet(set, *pack)
+					if e != nil {
+						return e
+					}
+					next.managedSets[merged.ID] = merged
+				}
+				set = merged
+				key = "+" + pack.Digest
+			}
+		}
+		// Validate against the resolved set exactly as a refresh resolves
+		// an active binding: an unknown exclusion or scoped-exception rule
+		// ID fails the refresh here, the same failure point the compile-time
+		// check owns for bindings.
+		validated, e := validateManagedOptions(set, options)
+		if e != nil {
+			return e
+		}
+		shadow.ManagedOptions = validated
+		shadow.ManagedKey = managedEngineKey(validated) + key
+		shadow.ManagedSet = &set
 	}
 	return nil
-}
-
-// inheritCanaryRuntime reuses a runtime the previous snapshot or this
-// snapshot already compiled for the shadow's options.
-func (a *App) inheritCanaryRuntime(next *snapshot, shadow *canaryShadow) *managedSignatureRuntime {
-	key := managedRuntimeKey(shadow.ManagedOptions)
-	if runtime := next.managedWAFs[key]; runtime != nil {
-		return runtime
-	}
-	if old := a.active.Load(); old != nil {
-		return old.managedWAFs[key]
-	}
-	return nil
-}
-
-// resolveCanaryRuntime compiles or reuses one canary's managed runtime.
-func (a *App) resolveCanaryRuntime(ctx context.Context, tx pgx.Tx, next *snapshot, shadow *canaryShadow, pack *detectionPack) (*managedSignatureRuntime, error) {
-	options := shadow.ManagedOptions
-	if options.Mode == "off" || options.Mode == "" {
-		return nil, nil
-	}
-	set, e := canarySignatureSet(ctx, tx, next, options.SetID)
-	if e != nil {
-		return nil, e
-	}
-	key := managedRuntimeKey(options)
-	if options.DetectionPack {
-		digest, e := canaryPackDigest(ctx, tx, pack)
-		if e != nil {
-			return nil, e
-		}
-		key += "+" + digest
-	}
-	compiled, e := a.compileCanaryRuntime(ctx, tx, next, set, options)
-	if e != nil {
-		return nil, e
-	}
-	next.managedWAFs[key] = compiled
-	return compiled, nil
-}
-
-// compileCanaryRuntime compiles one new managed runtime for a canary within
-// the per-replica engine limit.
-func (a *App) compileCanaryRuntime(ctx context.Context, tx pgx.Tx, next *snapshot, set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, error) {
-	if len(next.managedWAFs) >= a.managedEngineLimit() {
-		return nil, fmt.Errorf("at most %d active managed signature configurations per replica", a.managedEngineLimit())
-	}
-	if options.DetectionPack {
-		loaded, e := loadDetectionPack(ctx, tx)
-		if e != nil {
-			return nil, e
-		}
-		return compileManagedSignaturesWithPack(set, options, loaded)
-	}
-	return compileManagedSignatures(set, options)
 }
 
 // canarySignatureSet returns the named signature set, reading and caching it
@@ -150,17 +137,4 @@ func canarySignatureSet(ctx context.Context, tx pgx.Tx, next *snapshot, id strin
 	}
 	next.managedSets[set.ID] = set
 	return set, nil
-}
-
-// canaryPackDigest returns the detection pack digest for the runtime cache
-// key, loading the pack once when the caller has not.
-func canaryPackDigest(ctx context.Context, tx pgx.Tx, pack *detectionPack) (string, error) {
-	if pack == nil {
-		loaded, e := loadDetectionPack(ctx, tx)
-		if e != nil {
-			return "", e
-		}
-		return loaded.Digest, nil
-	}
-	return pack.Digest, nil
 }

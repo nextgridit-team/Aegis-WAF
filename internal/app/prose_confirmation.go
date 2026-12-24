@@ -26,9 +26,13 @@ import (
 // rules (941100, 941101, 942100) and every other family (RCE, LFI,
 // protocol, ...) always count, except 921130 on text that mentions an HTTP
 // version (issue #314, version_confirmation.go) and 932120 on text that
-// mentions PowerShell (issue #325, command_confirmation.go). The detection
-// pack's 600020 does not count on text that quotes the headers of a mail
-// (issue #355, mail_confirmation.go).
+// mentions PowerShell (issue #325, command_confirmation.go), and the command
+// rules on ordinary sentences (sentence_confirmation.go).
+// The detection pack's 600020 does not count on text that quotes the headers
+// of a mail (issue #355, mail_confirmation.go), and its 600010 not on text whose
+// parentheses only look like an LDAP filter (issue #415, filter_lookalikes.go).
+// 932130, 932280 and 933180 do not count on formulas in LaTeX notation (issue
+// #434, math_notation.go).
 //
 // The same threshold application also removes the weight of the rich-text
 // waiver set (issue #192) on arguments declared by the operator as rich-text
@@ -36,11 +40,20 @@ import (
 // markup), 941160 (HTML tags), 932235 and 932370 (code-block commands).
 // The script-tag, event-handler and URL-scheme XSS classes and every other
 // family always count on those fields too. Markup confirmation (issue #231,
-// markup_confirmation.go) removes HTML-tag weight on inert markup.
+// markup_confirmation.go) removes HTML-tag weight on inert markup. 930120 does
+// not count on text that mentions a file (issue #371, file_mentions.go), and
+// 932280 not on the counts of regular expressions (issue #397, regex_counts.go).
+// 942100, 942151 and 933160 do not count on calculations (issue #432,
+// calculation_confirmation.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
 const proseBlockingRule = 949110
+
+// outboundBlockingRule is CRS's outbound anomaly evaluation; like the inbound
+// evaluation it cannot disrupt on the shared DetectionOnly engines, and the
+// response paths apply the outbound threshold themselves.
+const outboundBlockingRule = 959100
 
 // proseMaxBytes bounds the values considered prose; longer values always count.
 const proseMaxBytes = 4096
@@ -154,15 +167,25 @@ type waiverModes struct {
 	structured bool
 	graphql    bool
 	// body is the request body as inspected, for the operator check (#276).
-	body     []byte
-	richText map[string]bool
+	body []byte
+	// files is the rule set in use, for the list of 930120 (#371).
+	files signatureFS
+	// richText carries the application's declared rich-text fields for this
+	// request, per placement (#301); empty when the policy does not honour
+	// declarations.
+	richText richTextWaivers
 	markup   bool
 	uploads  bool
 	images   bool
+	// templates: the ${name} text waiver (#305).
+	templates bool
 	// odata bounds the literals of OData confirmation; 0 is off.
 	odata int
 	// domains: 920440 on paths that end in a domain name or e-mail address.
 	domains bool
+	// windowsCommands holds the patterns of the rules for Windows commands by
+	// rule id (#364); nil without prose confirmation.
+	windowsCommands map[int]*regexp.Regexp
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
@@ -177,6 +200,7 @@ type waiverOutcome struct {
 	uploadNames    []string
 	imageWaived    []int
 	quotedWaived   []int // part of prose confirmation (#308)
+	templateWaived []int
 	odataWaived    []int
 	domainWaived   []int
 	odataStrings   []decodeCandidate
@@ -198,7 +222,7 @@ func (f *waiverFamily) add(id int) {
 }
 
 // proseVerdict identifies one check of prose confirmation: the argument, and
-// the rule it was checked for: 921130, 932120, 600020 or 0 for the SQL and XSS rules.
+// the rule it was checked for, or 0 for the SQL and XSS rules.
 type proseVerdict struct {
 	rule      int
 	name, key string
@@ -230,6 +254,9 @@ type waiverContext struct {
 	sentences  sentenceArguments
 	image      waiverFamily
 	images     imageArguments
+	// template: the ${name} text waiver's rule ids (#305).
+	template   waiverFamily
+	templates  templateArguments
 	odata      odataArguments
 	odataRules waiverFamily
 	domain     waiverFamily
@@ -241,20 +268,40 @@ type waiverContext struct {
 func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
+	case w.calculationArgument(state, id, data):
+		return true
+	case id == shellExpressionRule && w.modes.unixCommands != nil:
+		check = func() bool {
+			values := argumentValues(state, data)
+			return onlyTagParentheses(w.modes.unixCommands, values) || onlyMathNotation(id, values)
+		}
+	case id == phpVariableCallRule:
+		check = func() bool { return onlyMathNotation(id, argumentValues(state, data)) }
 	case id == splittingRule:
 		check = func() bool { return onlyMentionsVersion(argumentValues(state, data)) }
+	case id == fileNameRule:
+		check = func() bool { return onlyMentionsFiles(listedFileNames(w.modes.files), argumentValues(state, data)) }
+	case id == braceRule:
+		check = func() bool {
+			values := argumentValues(state, data)
+			return onlyRegexCounts(values) || onlyMathNotation(id, values)
+		}
 	case id == powershellRule:
 		check = func() bool { return onlyMentionsCommands(argumentValues(state, data)) }
 	case id == mailHeaderRule && w.modes.mailHeaders != nil:
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
+	case id == filterRule:
+		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
 	case data.Variable().Name() == "REQUEST_XML":
 		// XML values share one key and are judged one by one.
 		return check()
+	case (id == conditionalRule || id == sqlFunctionRule) && w.formulaArgument(state, data):
+		return true
 	}
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
-	if id == splittingRule || id == powershellRule || id == mailHeaderRule {
+	if !proseConfirmable(id) {
 		argument.rule = id
 	}
 	verdict, known := w.proseVerdicts[argument]
@@ -277,7 +324,7 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.prose && w.proseClaims(state, id, data):
 		w.removed += weight
 		w.prose.add(id)
-	case w.modes.richText != nil && richTextWaivedRules[id] && richTextArgument(w.modes.richText, data):
+	case !w.modes.richText.empty() && richTextWaivedRules[id] && richTextArgument(state, w.modes.richText, data):
 		w.removed += weight
 		w.richText.add(id)
 	default:
@@ -295,7 +342,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -355,6 +402,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		odata:      odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
 		odataRules: waiverFamily{seen: map[int]bool{}},
 		domain:     waiverFamily{seen: map[int]bool{}},
+		template:   waiverFamily{seen: map[int]bool{}},
+		templates:  templateArguments{},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
@@ -367,6 +416,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	sort.Ints(ctx.markup.ids)
 	sort.Ints(ctx.image.ids)
 	sort.Ints(ctx.odataRules.ids)
+	sort.Ints(ctx.template.ids)
 	return true, score-ctx.removed >= threshold, waiverOutcome{
 		waived:         ctx.prose.ids,
 		searchWaived:   ctx.search.ids,
@@ -375,6 +425,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		markupWaived:   ctx.markup.ids,
 		uploadNames:    ctx.uploads.confirmed,
 		quotedWaived:   ctx.quoted.ids,
+		templateWaived: ctx.template.ids,
 		imageWaived:    ctx.image.ids,
 		odataWaived:    ctx.odataRules.ids,
 		domainWaived:   ctx.domain.ids,

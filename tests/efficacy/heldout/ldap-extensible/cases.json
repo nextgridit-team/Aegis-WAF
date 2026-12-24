@@ -1,0 +1,228 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #285 (LDAP extensible-match and nested-negation filter injection). Self-authored, synthetic, example.com and documentation addresses only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the extensible-match assertion shape (attribute, optional :dn, a dotted OID or rule name, then :=), the nested filter with a negated always-false clause, and the wildcard-prefix fragment with an objectclass OR filter. Benign cases (expect=allow) are look-alikes: OIDs and RFC section numbers in documentation, clock times, host:port, colon-separated coordinates, Pascal and Go assignments, arithmetic with parentheses, and prose with nested parentheses.",
+  "cases": [
+    {
+      "id": "ldapx-a1",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=userPassword%3A2.5.13.18%3A%3D123",
+      "note": "extensible-match: attribute, equality-match OID, assertion"
+    },
+    {
+      "id": "ldapx-a2",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=member%3A1.2.840.113556.1.4.1941%3A%3Dadmins",
+      "note": "extensible-match: AD matching-rule OID"
+    },
+    {
+      "id": "ldapx-a3",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=uid%3Adn%3A2.5.13.2%3A%3Dadmin",
+      "note": "extensible-match: dn-anchored rule"
+    },
+    {
+      "id": "ldapx-a4",
+      "expect": "block",
+      "method": "POST",
+      "path": "/dir",
+      "body": "filter=cn%3AcaseExactMatch%3A%3Dbob",
+      "note": "extensible-match: named matching rule",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "ldapx-a5",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=%26%28uid%3Dadmin%29%28%21%28%26%281%3D0%29%28userPassword%3Dq%29%29%29%29",
+      "note": "nested filter, negated always-false clause"
+    },
+    {
+      "id": "ldapx-a6",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%28%7C%28uid%3Da%29%28%21%28objectclass%3D%2A%29%29%29",
+      "note": "OR filter with nested negation"
+    },
+    {
+      "id": "ldapx-a7",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=%2A%28%7C%28objectclass%3D%2A%29%29",
+      "note": "wildcard prefix then objectclass OR filter"
+    },
+    {
+      "id": "ldapx-a8",
+      "expect": "block",
+      "method": "GET",
+      "path": "/search?q=admin%2A%28%21%28cn%3D%2A%29%29",
+      "note": "wildcard prefix then negated attribute filter"
+    },
+    {
+      "id": "ldapx-a9",
+      "expect": "block",
+      "method": "POST",
+      "path": "/dir",
+      "body": "user=admin%2A%28%26%28objectclass%3D%2A%29%29",
+      "note": "wildcard prefix then objectclass AND filter",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "ldapx-a10",
+      "expect": "block",
+      "method": "POST",
+      "path": "/dir",
+      "body": "user=sn%3Adn%3A1.2.840.113556.1.4.803%3A%3D%28admin%2A%29",
+      "note": "extensible-match with wildcard assertion",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "ldapx-b1",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=OID+2.5.13.2+identifies+the+equality+matching+rule+for+directories",
+      "note": "OID in documentation prose"
+    },
+    {
+      "id": "ldapx-b2",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=the+meeting+starts+at+12%3A30+sharp",
+      "note": "clock time with colon"
+    },
+    {
+      "id": "ldapx-b3",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=%28see+chapter+3+%28on+timing%29+for+details%29",
+      "note": "prose with nested parentheses"
+    },
+    {
+      "id": "ldapx-b4",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/calc?expr=3%2A%282%2B1%29",
+      "note": "arithmetic: multiplication then parenthesis"
+    },
+    {
+      "id": "ldapx-b5",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/code",
+      "body": "snippet=x%3A%3D1",
+      "note": "Pascal assignment",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "ldapx-b6",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/code",
+      "body": "snippet=count+%3A%3D+5",
+      "note": "Go assignment with spaces",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "ldapx-b7",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=connect+to+localhost%3A8080+for+the+docs",
+      "note": "host and port"
+    },
+    {
+      "id": "ldapx-b8",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=RFC+4511+section+4.5.1.7+covers+extensible+match",
+      "note": "RFC section number"
+    },
+    {
+      "id": "ldapx-b9",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "body": "message=Please+email+me+at+12%3A30+%28I+am+free%29",
+      "note": "time with parenthetical prose",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "ldapx-b10",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=2%2A%283%2B4%29%3D14",
+      "note": "arithmetic with equals"
+    },
+    {
+      "id": "ldapx-b11",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=the+schema+defines+cn%3Adn%3A2.5.13.2+assertions+in+section+4",
+      "note": "extensible-match syntax documented without an assertion"
+    },
+    {
+      "id": "ldapx-b12",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=coordinates+are+x%3A10%2C+y%3A20+on+the+plan",
+      "note": "colon-separated coordinates"
+    },
+    {
+      "id": "ldapx-a11",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/items",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"filter\": \"%28&%28uid=admin%29%28%21%28&%281=0%29%28userPassword=q%29%29%29%29\"}",
+      "note": "the nested-negation filter in its percent-encoded form, which multipart and JSON parts carry undecoded"
+    },
+    {
+      "id": "ldapx-a12",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/items",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"q\": \"%2A%28%7C%28objectclass=%2A%29%29\"}",
+      "note": "the wildcard-prefix fragment in its percent-encoded form"
+    },
+    {
+      "id": "ldapx-b13",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/docs",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"text\": \"the encoded form of ( is %28 and of * is %2A in our documentation\"}",
+      "note": "percent-encoding documented character by character"
+    },
+    {
+      "id": "ldapx-b14",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/docs",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"text\": \"use %28 for an open paren, %26 for ampersand, and %2A for asterisk\"}",
+      "note": "encoding table for the client library"
+    }
+  ]
+}

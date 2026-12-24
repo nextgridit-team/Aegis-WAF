@@ -248,6 +248,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 func (a *App) Management() http.Handler {
 	m := http.NewServeMux()
 	applicationAccessAPI(a, m)
+	applicationDeclarationsAPI(a, m)
 	m.Handle("GET /metrics", a.metricsHandler())
 	m.HandleFunc("GET /api/metrics", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { a.serveMetrics(w, r); return nil }))
 	alertAPI(a, m)
@@ -281,6 +282,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/setup", a.wrap(false, a.setup))
 	m.HandleFunc("POST /api/login", a.wrap(false, a.login))
 	adminAPI(a, m)
+	adminSSORoutes(a, m)
 	m.HandleFunc("POST /api/logout", a.wrap(true, a.logout))
 	m.HandleFunc("GET /api/me", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		respond(w, 200, map[string]any{"username": i.Username, "csrf": i.CSRF, "role": i.Role, "mfa_enabled": i.MFAEnabled})
@@ -291,7 +293,7 @@ func (a *App) Management() http.Handler {
 		if s := a.active.Load(); s != nil {
 			v = s.version
 		}
-		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.loss.total(), "dropped_access_logs_by_cause": a.loss.snapshot(), "access_events_generated": a.accessSequence.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback()})
+		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.loss.total(), "dropped_access_logs_by_cause": a.loss.snapshot(), "access_events_generated": a.accessSequence.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "access_spool": a.spool.Snapshot(), "dropped_spool_overflow": a.spoolOverflow.Load(), "dropped_spool_expired": a.spoolExpired.Load(), "dropped_spool_corrupt": a.spoolCorrupt.Load(), "dropped_spool_write_failed": a.spoolWriteFailed.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback()})
 		return nil
 	}))
 	m.HandleFunc("GET /api/key-rotation", a.wrap(true, a.serveKeyRotation))
@@ -302,6 +304,9 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
 	m.HandleFunc("PUT /api/sites/{id}", a.wrap(true, a.saveSite))
 	m.HandleFunc("DELETE /api/sites/{id}", a.wrap(true, a.deleteSite))
+	m.HandleFunc("GET /api/sites/{id}/api-contract", a.wrap(true, a.apiContractCurrent))
+	m.HandleFunc("POST /api/sites/{id}/api-contract", a.wrap(true, a.apiContractImport))
+	m.HandleFunc("GET /api/sites/{id}/api-contract/endpoints", a.wrap(true, a.apiContractEndpoints))
 	m.HandleFunc("GET /api/certificates", a.wrap(true, a.listCertificates))
 	m.HandleFunc("POST /api/certificates", a.wrap(true, a.upload))
 	m.HandleFunc("PUT /api/certificates/{id}", a.wrap(true, a.upload))
@@ -382,7 +387,7 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	if len(body.Username) < 3 || len(body.Username) > 64 || strings.TrimSpace(body.Username) != body.Username || len(body.Password) < 14 || len(body.Password) > 72 {
 		return invalid("username must be 3–64 characters; password must be 14–72 bytes")
 	}
-	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), 12)
+	pw, e := bcrypt.GenerateFromPassword([]byte(body.Password), a.passwordCost())
 	if e != nil {
 		return e
 	}
@@ -414,6 +419,8 @@ func (a *App) setup(w http.ResponseWriter, r *http.Request, _ identity) error {
 	return nil
 }
 
+// The dummy hash equalizes unknown-username login timing; it keeps the
+// production cost because it is generated before any configuration is read.
 var dummyPassword, _ = bcrypt.GenerateFromPassword([]byte("invalid-login-timing-placeholder"), 12)
 
 func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -433,7 +440,10 @@ func (a *App) login(w http.ResponseWriter, r *http.Request, _ identity) error {
 	var id int64
 	var pw string
 	var mfaEnrolled bool
-	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1", b.Username).Scan(&id, &pw, &mfaEnrolled)
+	// Accounts provisioned over SSO carry no local password; they are
+	// skipped exactly like unknown usernames so a local takeover of their
+	// name is impossible.
+	e := a.db.QueryRow(r.Context(), "SELECT id,password_hash,mfa_enrolled_at IS NOT NULL FROM administrators WHERE username=$1 AND password_hash IS NOT NULL", b.Username).Scan(&id, &pw, &mfaEnrolled)
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		return e
 	}
@@ -751,7 +761,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		// against the post-save state on every site save, not only when an
 		// initial policy is attached. The site row above is already updated,
 		// so the distinct-active-config and capacity counts see this change.
-		if e := checkPolicyAssignments(r.Context(), tx, a.managedEngineLimit()); e != nil {
+		if e := checkPolicyAssignments(r.Context(), tx); e != nil {
 			return e
 		}
 		if e := validateAddressConsumers(r.Context(), tx); e != nil {

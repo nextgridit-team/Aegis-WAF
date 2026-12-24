@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"sync/atomic"
@@ -112,7 +113,20 @@ type primaryDecision struct {
 // wrapper at this point; the shadow replays its prefix. Flood, bot and
 // network decisions are not re-evaluated: they consume shared state.
 func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP netip.Addr, reliable bool, primary primaryDecision) {
-	if shadow == nil || shadow.Managed == nil {
+	if shadow == nil || shadow.ManagedKey == "" || shadow.ManagedSet == nil {
+		return
+	}
+	// The shadow runs on the shared engine cache: when the pending revision
+	// matches the active policy's managed configuration this is the engine
+	// the primary inspection just used. A compile failure or an engine still
+	// compiling degrades the shadow to no sample; the response is already
+	// decided on the active policy and is never affected.
+	managed, e := a.acquireManagedEngine(shadow.ManagedSet, shadow.ManagedKey, shadow.ManagedOptions)
+	if e != nil {
+		slog.Warn("canary shadow engine unavailable", "policy_id", shadow.PolicyID, "error", e)
+		return
+	}
+	if managed == nil {
 		return
 	}
 	var prefix []byte
@@ -124,7 +138,7 @@ func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP net
 	shadowReq := r.Clone(r.Context())
 	shadowReq.Body = io.NopCloser(bytes.NewReader(prefix))
 	shadowReq.ContentLength = int64(len(prefix))
-	result, blocked, _ := a.inspectManaged(shadow.Managed, shadowReq, clientIP, reliable)
+	result, blocked, _ := a.inspectManaged(managed, shadow.ManagedOptions, shadowReq, clientIP, reliable)
 	if result.Inspection != "complete" {
 		// A degraded shadow (busy semaphore, partial body) is not a
 		// decision difference; recording it would invent traffic.

@@ -146,7 +146,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 				payload = "q=%3Cscript%3Ealert%281%29%3C%2Fscript%3E&data=" + payload
 				content = "application/x-www-form-urlencoded"
 			}
-			runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, BodyLimitAction: "process_partial", Exclusions: []int{920420}})
+			runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, BodyLimitAction: "process_partial", Exclusions: []int{920420}})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -154,7 +154,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 			r := httptest.NewRequest("POST", "http://managed.test/upload", strings.NewReader(payload))
 			r.Header.Set("Content-Type", content)
 			r.Header.Set("User-Agent", "browser")
-			result, blocked, status := a.inspectManaged(runtime, r, mustManagedIP())
+			result, blocked, status := a.inspectManaged(runtime, options, r, mustManagedIP())
 			if kind == "attack" {
 				if !blocked {
 					t.Fatal("partial action bypassed prefix attack")
@@ -183,7 +183,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 			}
 		})
 	}
-	runtime, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, Exclusions: []int{920420}})
+	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, Exclusions: []int{920420}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -193,7 +193,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 	r.TransferEncoding = []string{"chunked"}
 	r.Header.Set("Content-Type", "application/octet-stream")
 	r.Header.Set("User-Agent", "browser")
-	result, blocked, status := a.inspectManaged(runtime, r, mustManagedIP())
+	result, blocked, status := a.inspectManaged(runtime, options, r, mustManagedIP())
 	if blocked || result.Inspection != "complete" {
 		t.Fatalf("exact limit rejected: %d %+v", status, result)
 	}

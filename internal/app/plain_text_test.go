@@ -14,10 +14,10 @@ const beaconType = "text/plain;charset=UTF-8"
 // inspectBeacon runs one POST through the pipeline with the default policy.
 func inspectBeacon(t testing.TB, change func(*managedSignatureOptions), contentType, body string, headers map[string]string) (managedSignatureResult, bool) {
 	t.Helper()
-	a, runtime := decodeRuntime(t, "block", change)
+	a, runtime, options := decodeRuntime(t, "block", change)
 	r := decodeRequest("POST", "/collect", contentType, body, headers)
 	r.Host = "example.com"
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
@@ -82,10 +82,10 @@ func TestPlainTextRefusesOtherFormats(t *testing.T) {
 // TestPlainTextWithoutBody: the media type alone is no reason to refuse.
 func TestPlainTextWithoutBody(t *testing.T) {
 	t.Parallel()
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	r := decodeRequest("GET", "/status", "text/plain", "", nil)
 	r.Body = http.NoBody
-	if result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4")); blocked {
+	if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
 		t.Fatalf("refused: %v", result.RuleIDs)
 	}
 }
@@ -167,10 +167,12 @@ func TestBrowserBodiesOptions(t *testing.T) {
 }
 
 // TestPlainRefusedByDefault: without the look at the body, the processor the
-// rule selects refuses it.
+// rule selects refuses it. The shared engine is DetectionOnly (issue #236),
+// so the denial is not an interruption here — the body-phase rule match is
+// what the request path reads to refuse.
 func TestPlainRefusedByDefault(t *testing.T) {
 	t.Parallel()
-	_, runtime := decodeRuntime(t, "block", nil)
+	_, runtime, _ := decodeRuntime(t, "block", nil)
 	tx := runtime.WAF.NewTransaction()
 	defer tx.Close()
 	tx.AddRequestHeader("Content-Type", "text/plain")
@@ -180,8 +182,11 @@ func TestPlainRefusedByDefault(t *testing.T) {
 	if _, _, e := tx.WriteRequestBody([]byte("ready")); e != nil {
 		t.Fatal(e)
 	}
-	if interruption, e := tx.ProcessRequestBody(); e != nil || interruption == nil || interruption.RuleID != plainRefusedRule {
-		t.Fatalf("not refused: %v %v", interruption, e)
+	if _, e := tx.ProcessRequestBody(); e != nil {
+		t.Fatal(e)
+	}
+	if id := matchedEngineDeny(tx); id != plainRefusedRule {
+		t.Fatalf("not refused: rule %d", id)
 	}
 }
 
@@ -221,7 +226,7 @@ func FuzzPlainTextFields(f *testing.F) {
 // BenchmarkPlainText compares a beacon with the same data under the media type
 // the baseline already accepts.
 func BenchmarkPlainText(b *testing.B) {
-	a, runtime := decodeRuntime(b, "block", nil)
+	a, runtime, options := decodeRuntime(b, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
 	batch := "[" + strings.Repeat(`{"event":"click","target":"basket","n":1},`, 100) + `{"event":"end"}]`
 	form := strings.Repeat("event=click&target=basket&", 50) + "n=1"
@@ -232,7 +237,7 @@ func BenchmarkPlainText(b *testing.B) {
 		b.Run(fmt.Sprintf("%s/%dB", test.name, len(test.body)), func(b *testing.B) {
 			for b.Loop() {
 				r := decodeRequest("POST", "/collect", test.contentType, test.body, nil)
-				if result, blocked, _ := a.inspectManaged(runtime, r, ip); blocked {
+				if result, blocked, _ := a.inspectManaged(runtime, options, r, ip); blocked {
 					b.Fatal(result.RuleIDs)
 				}
 				_ = r.Body.Close()

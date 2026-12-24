@@ -63,25 +63,25 @@ func TestNeutralLinksChangeOnlyValues(t *testing.T) {
 
 func TestLinkValuesPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
-	inspect := func(runtime *managedSignatureRuntime, body string) (managedSignatureResult, bool) {
-		return markupInspect(a, runtime, proseRequest("POST", "/posts", body))
+	a, runtime, options := packRuntime(t)
+	inspect := func(runtime *managedSignatureRuntime, options managedSignatureOptions, body string) (managedSignatureResult, bool) {
+		return markupInspect(a, runtime, options, proseRequest("POST", "/posts", body))
 	}
 	link := "text=" + url.QueryEscape("See https://example.com/list?type=file&utm_source=post&b=c")
 	markup := "text=" + url.QueryEscape(`<p class="file">Report</p>`)
 	for name, body := range map[string]string{"link": link, "markup": markup} {
-		result, blocked := inspect(runtime, body)
+		result, blocked := inspect(runtime, options, body)
 		if blocked || !slices.Equal(result.ProseWaived, []int{unixCommandRule}) || !slices.Contains(result.RuleIDs, unixCommandRule) {
 			t.Errorf("%s: blocked=%v waived=%v ids=%v", name, blocked, result.ProseWaived, result.RuleIDs)
 		}
 		for attack, more := range map[string]string{"second value": "&text=" + url.QueryEscape("x;find /"), "same value": url.QueryEscape(";find /"), "SQL injection": url.QueryEscape("' union select a, b from c-- ")} {
-			if result, blocked := inspect(runtime, body+more); !blocked {
+			if result, blocked := inspect(runtime, options, body+more); !blocked {
 				t.Errorf("%s and %s: passed: ids=%v waived=%v", name, attack, result.RuleIDs, result.ProseWaived)
 			}
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := inspect(off, link); !blocked || len(result.ProseWaived) > 0 {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := inspect(off, offOptions, link); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

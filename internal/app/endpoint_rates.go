@@ -55,18 +55,20 @@ func rejectUnknownEndpointRateKeys(body []byte) error {
 			EndpointRates []map[string]json.RawMessage `json:"endpoint_rates"`
 		} `json:"spec"`
 	}
-	if e := json.Unmarshal(body, &probe); e != nil {
-		return nil
-	}
-	for n, entry := range probe.Spec.EndpointRates {
-		keys := make([]string, 0, len(entry))
-		for key := range entry {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if !endpointRateKeys[key] {
-				return invalid(fmt.Sprintf("endpoint rate override %d has unknown key %q; allowed keys are path_pattern, match, requests_per_second, burst and scope", n+1, key))
+	// A body that is not valid JSON at all is reported by the strict decode
+	// that follows this probe, so the probe only scans bodies that parse;
+	// it never rejects what the strict decode would have accepted.
+	if e := json.Unmarshal(body, &probe); e == nil {
+		for n, entry := range probe.Spec.EndpointRates {
+			keys := make([]string, 0, len(entry))
+			for key := range entry {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				if !endpointRateKeys[key] {
+					return invalid(fmt.Sprintf("endpoint rate override %d has unknown key %q; allowed keys are path_pattern, match, requests_per_second, burst and scope", n+1, key))
+				}
 			}
 		}
 	}

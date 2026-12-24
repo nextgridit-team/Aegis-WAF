@@ -83,12 +83,12 @@ func TestCommandNamesAreCurrent(t *testing.T) {
 
 func TestCommandMentionsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
-	inspect := func(runtime *managedSignatureRuntime, body string) (managedSignatureResult, bool) {
-		return markupInspect(a, runtime, proseRequest("POST", "/jobs", body))
+	a, runtime, options := packRuntime(t)
+	inspect := func(runtime *managedSignatureRuntime, options managedSignatureOptions, body string) (managedSignatureResult, bool) {
+		return markupInspect(a, runtime, options, proseRequest("POST", "/jobs", body))
 	}
 	mention := "text=" + url.QueryEscape("We script in Bash or PowerShell")
-	result, blocked := inspect(runtime, mention)
+	result, blocked := inspect(runtime, options, mention)
 	if blocked || !slices.Equal(result.ProseWaived, []int{powershellRule}) || !slices.Contains(result.RuleIDs, powershellRule) {
 		t.Errorf("mention: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -99,22 +99,22 @@ func TestCommandMentionsPassWithEvidence(t *testing.T) {
 		"field and mention":  mention + "&powershell=1",
 		"with SQL injection": mention + url.QueryEscape("' union select a, b from c-- "),
 	} {
-		if result, blocked := inspect(runtime, body); !blocked {
+		if result, blocked := inspect(runtime, options, body); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", name, result.RuleIDs, result.ProseWaived)
 		}
 	}
 	// The verdict on one rule must not decide about another one.
-	mixed, _ := inspect(runtime, "text="+url.QueryEscape("We use PowerShell' or 1=1 union select a, b from c where 1=1 or sleep(5)"))
+	mixed, _ := inspect(runtime, options, "text="+url.QueryEscape("We use PowerShell' or 1=1 union select a, b from c where 1=1 or sleep(5)"))
 	if !slices.Equal(mixed.ProseWaived, []int{powershellRule}) {
 		t.Errorf("injection beside a mention: ids=%v waived=%v", mixed.RuleIDs, mixed.ProseWaived)
 	}
 	r := proseRequest("GET", "/", "")
 	r.Header.Set("X-Note", "We use PowerShell")
-	if result, _ := markupInspect(a, runtime, r); len(result.ProseWaived) > 0 {
+	if result, _ := markupInspect(a, runtime, options, r); len(result.ProseWaived) > 0 {
 		t.Errorf("header: waived=%v", result.ProseWaived)
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := inspect(off, mention); !blocked || len(result.ProseWaived) > 0 {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := inspect(off, offOptions, mention); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

@@ -58,7 +58,27 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	return pack, len(detections)
 }
 
-func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
+// compilePackRuntime compiles from the derived set a detection-pack policy
+// refresh would build (see mergedDetectionSet), with the shared-engine
+// compile's three-value return: the tests must carry the validated options
+// on their requests the way a binding carries them, or the per-transaction
+// tuning reads unset fields. The pack joins the set only when the options
+// select it, exactly as the snapshot refresh derives the set.
+func compilePackRuntime(t *testing.T, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
+	t.Helper()
+	merged := set
+	if options.DetectionPack {
+		var e error
+		merged, e = mergedDetectionSet(set, pack)
+		if e != nil {
+			return nil, options, e
+		}
+	}
+	runtime, validated, e := compileManagedSignatures(merged, options)
+	return runtime, validated, e
+}
+
+func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -68,14 +88,15 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 	if count == 0 {
 		t.Fatal("shipped release carries no detection files")
 	}
-	runtime, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}, pack)
+	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
+	runtime, options, e := compilePackRuntime(t, set, options, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
 		t.Cleanup(func() { closer.Close() })
 	}
-	return &App{managedSlots: make(chan struct{}, 64)}, runtime
+	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
 }
 
 // nonPackClasses are held-out sets recorded for detection mechanisms the pack
@@ -83,23 +104,36 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime) {
 var nonPackClasses = map[string]bool{
 	"upload-names":     true, // #252 upload-name confirmation: attacks in multipart file names
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
+	"tag-parentheses":  true, // #424 HTML tags in front of a parenthesis that 932130 reads as process substitution, not pack rules
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
+	"calculations":     true, // #432 arithmetic and functions with numbers beside SQL and PHP expressions, {{url:...}} templates, not pack rules
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
+	"formulas":         true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
 	"image-data-urls":  true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
+	"semicolon-verbs":  true, // #445 sentences with a verb behind a semicolon beside stacked SQL statements, {{url:...}} templates, not pack rules
 	"domain-paths":     true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"command-mentions": true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
+	"file-mentions":    true, // #371 file names in text beside names and paths as values, not pack rules
+	"regex-counts":     true, // #397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules
+	"list-verbs":       true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
 	"custom-headers":   true, // #169 header inspection: payloads in headers
 	"xml-entities":     true, // #164 XML inspection: DOCTYPE payloads
-	"graphql-vars":     true, // #276 GraphQL confirmation: operators beside documents, {{url:...}} templates
+	"function-words":   true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
+	"graphql-vars":     true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
 	"odata-options":    true, // #297 OData confirmation: query options beside operators, not pack rules
 	"json-lines":       true, // #304 JSON lines as text/plain: body format handling, not pack rules
 	"graphql":          true, // #166 GraphQL confirmation: injection in document literals
 	"text-media-types": true, // #182 CSV/TSV bodies: media-type handling, not pack rules
 	"xml-media-types":  true, // #165 XML media types: media-type handling, not pack rules
 	"link-values":      true, // #338 links and attributes: values that 932235 reads as commands, not pack rules
+	"entity-words":     true, // #352 words behind an ampersand or entity that 932235 reads as commands, not pack rules
+	"clause-words":     true, // #392 ordinary words behind a semicolon or ampersand that 932235 reads as commands, not pack rules
 	"saml-post":        true, // #233 SAML confirmation: {{b64:...}} templates
 	"saml-attributes":  true, // #255 SAML attribute names and values: {{b64:...}} templates
+	"math-notation":    true, // #434 formulas in LaTeX notation beside shell and PHP expressions, {{url:...}} templates, not pack rules
+	"ldap-lookalikes":  true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
 	"sentence-lines":   true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
+	"windows-lines":    true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"quoted-mail":      true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
 	"url-path":         true, // #195 path inspection: payloads in URL path segments
 	"encoded-prose":    true, // #217 prose confirmation: percent-encoded prose in multipart/JSON
@@ -107,8 +141,9 @@ var nonPackClasses = map[string]bool{
 	"html-markup":      true, // #242 markup waiver: HTML-tag markup a strict parser proves inert
 	"list-search-text": true, // #251 list/search text confirmation: {{url:...}} templates
 
-	"quoted-placeholders": true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
-	"http-version-text":   true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
+	"quoted-placeholders":   true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
+	"template-placeholders": true, // #305 template confirmation: ${name} texts, not pack rules
+	"http-version-text":     true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
@@ -269,11 +304,11 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 // does not block fails; nothing is waived. No benign look-alike may be
 // matched by a pack rule. The cases are never edited to satisfy this test.
 func TestDetectionPackHeldOutCases(t *testing.T) {
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	var attacks, benign, packCovered, crsOnly int
 	for class, cases := range heldOutCases(t) {
 		for _, testCase := range cases {
-			verdict := inspectHeldOutCase(t, a, runtime, testCase)
+			verdict := inspectHeldOutCase(t, a, runtime, options, testCase)
 			id := testCaseString(testCase, "id")
 			if testCaseString(testCase, "expect") != "block" {
 				benign++
@@ -317,8 +352,8 @@ func mailAttack() *http.Request {
 // pack hit raises the inbound anomaly score to the threshold and the CRS
 // blocking evaluation (not the pack) decides, in the operator's mode.
 func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
-	a, runtime := packRuntime(t)
-	if _, blocked, _ := a.inspectManaged(runtime, mailAttack(), netip.MustParseAddr("198.51.100.1"), true); !blocked {
+	a, runtime, options := packRuntime(t)
+	if _, blocked, _ := a.inspectManaged(runtime, options, mailAttack(), netip.MustParseAddr("198.51.100.1"), true); !blocked {
 		t.Fatal("pack contribution did not reach the blocking evaluation")
 	}
 	// The same runtime in observe mode must report without blocking.
@@ -327,14 +362,15 @@ func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
 		t.Fatal(e)
 	}
 	pack, _ := bundledDetectionPack(t)
-	observe, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "observe", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}, pack)
+	observeOptions := managedSignatureOptions{SetID: set.ID, Mode: "observe", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
+	observe, observeOptions, e := compilePackRuntime(t, set, observeOptions, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if closer, ok := observe.WAF.(interface{ Close() error }); ok {
 		defer closer.Close()
 	}
-	result, blocked, _ := a.inspectManaged(observe, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
+	result, blocked, _ := a.inspectManaged(observe, observeOptions, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
 	seen := false
 	for _, id := range result.RuleIDs {
 		seen = seen || detectionPackBand(id)
@@ -348,8 +384,8 @@ func TestDetectionPackBlocksThroughAnomalyScoring(t *testing.T) {
 // rule exactly like a CRS rule, and that unknown ids (pack disabled, or not
 // in the compiled pack) stay rejected.
 func TestDetectionPackScopedExclusions(t *testing.T) {
-	a, runtime := packRuntime(t)
-	result, blocked, _ := a.inspectManaged(runtime, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
+	a, runtime, options := packRuntime(t)
+	result, blocked, _ := a.inspectManaged(runtime, options, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
 	if !blocked {
 		t.Fatalf("mail attack unexpectedly unblocked: %v", result.RuleIDs)
 	}
@@ -367,14 +403,15 @@ func TestDetectionPackScopedExclusions(t *testing.T) {
 		t.Fatal(e)
 	}
 	pack, _ := bundledDetectionPack(t)
-	excluded, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: fired}, pack)
+	excludedOptions := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: fired}
+	excluded, excludedOptions, e := compilePackRuntime(t, set, excludedOptions, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if closer, ok := excluded.WAF.(interface{ Close() error }); ok {
 		defer closer.Close()
 	}
-	result, blocked, _ = a.inspectManaged(excluded, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
+	result, blocked, _ = a.inspectManaged(excluded, excludedOptions, mailAttack(), netip.MustParseAddr("198.51.100.1"), true)
 	for _, id := range result.RuleIDs {
 		if detectionPackBand(id) {
 			t.Fatalf("excluded pack rule still fired: %v", result.RuleIDs)
@@ -384,11 +421,11 @@ func TestDetectionPackScopedExclusions(t *testing.T) {
 		t.Fatalf("attack blocked after excluding the pack rules that fired: %v", result.RuleIDs)
 	}
 	// Without the pack enabled the id is unknown and must be rejected.
-	if _, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600000}}); e == nil {
+	if _, _, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600000}}); e == nil {
 		t.Fatal("pack id accepted as a known exclusion without the pack compiled")
 	}
 	// Inside the pack band but not shipped in this pack.
-	if _, e := compileManagedSignaturesWithPack(set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600999}}, pack); e == nil {
+	if _, _, e := compilePackRuntime(t, set, managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20, Exclusions: []int{600999}}, pack); e == nil {
 		t.Fatal("unshipped pack id accepted as a known exclusion")
 	}
 }
@@ -405,11 +442,11 @@ func TestDetectionPackRuntimeKeyAndReportable(t *testing.T) {
 		t.Fatal(e)
 	}
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
-	if key := managedRuntimeKey(options); !strings.Contains(key, "detection_pack") {
+	if key := managedEngineKey(options); !strings.Contains(key, "detection_pack") {
 		t.Fatalf("pack identity missing from runtime key: %q", key)
 	}
 	pack, _ := bundledDetectionPack(t)
-	runtime, e := compileManagedSignaturesWithPack(set, options, pack)
+	runtime, _, e := compilePackRuntime(t, set, options, pack)
 	if e != nil {
 		t.Fatal(e)
 	}

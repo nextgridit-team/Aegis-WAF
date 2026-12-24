@@ -32,6 +32,8 @@ type policySpec struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
+	Deception             *deceptionSettings       `json:"deception,omitempty"`
+	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -63,6 +65,8 @@ type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
+	Deception             *deceptionSettingsInput  `json:"deception,omitempty"`
+	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
 	NetworkAccess         networkAccessSettings    `json:"network_access"`
 	ManagedSignatures     managedSignatureOptions  `json:"managed_signatures"`
@@ -99,7 +103,17 @@ type policyView struct {
 }
 type compiledPolicyBinding struct {
 	ManagedOptions managedSignatureOptions
-	Managed        *managedSignatureRuntime
+	// ManagedKey/ManagedSet name the shared engine this binding resolves at
+	// request time (issue #236): the engine compiles on first use through the
+	// replica's engine cache and is shared by every policy whose options
+	// carry the same key. ManagedSet points into the snapshot's set map.
+	ManagedKey string
+	ManagedSet *signatureSet
+	// DeceptionActions carries the policy's validated deception action
+	// settings and, once wireDeceptionActions has run, the divert proxy
+	// built from the site's forwarding machinery. Nil when the policy
+	// configures no deception actions.
+	DeceptionActions *compiledDeceptionActions
 	// Contributors lists every policy stacked in this binding's scope, in
 	// composition order; ID, Revision and Name mirror the lead (first)
 	// contributor. Single-policy scopes carry one contributor.
@@ -154,6 +168,9 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 			return nil, e
 		}
 		compiled.endpoints, e = compileEndpointRates(s.EndpointRates)
+		if e == nil {
+			compiled.traps, compiled.decoy, e = compileDeception(s.Deception)
+		}
 	}
 	return compiled, e
 }
@@ -202,6 +219,9 @@ func validatePolicySpec(s policySpec) error {
 	}
 	if s.Mode != "off" && s.Mode != "observe" && s.Mode != "block" {
 		return invalid("policy mode must be off, observe or block")
+	}
+	if e := validateDeceptionActionPolicy(s.DeceptionActions, storedPolicyGroups(s)); e != nil {
+		return e
 	}
 	if _, e := policyProtection(nil, s, 0); e != nil {
 		return e
@@ -271,7 +291,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		if e != nil {
 			return policySpec{}, e
 		}
-		if _, e = compileManagedSignatures(set, managed); e != nil {
+		if _, _, e = compileManagedSignatures(set, managed); e != nil {
 			return policySpec{}, e
 		}
 	}
@@ -304,7 +324,15 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	deception, e := normalizeDeception(in.Deception)
+	if e != nil {
+		return policySpec{}, e
+	}
+	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	if in.DeceptionActions != nil {
+		actions := *in.DeceptionActions
+		s.DeceptionActions = &actions
+	}
 	if len(in.Groups) > 10 {
 		return s, invalid("at most 10 groups per policy")
 	}
@@ -414,7 +442,7 @@ func checkAssignedRuleCapacity(ctx context.Context, tx pgx.Tx, replacementID int
 	}
 	return nil
 }
-func checkPolicyAssignments(ctx context.Context, tx pgx.Tx, managedLimit int) error {
+func checkPolicyAssignments(ctx context.Context, tx pgx.Tx) error {
 	if e := checkAssignedRuleCapacity(ctx, tx, 0, nil); e != nil {
 		return e
 	}
@@ -422,60 +450,74 @@ func checkPolicyAssignments(ctx context.Context, tx pgx.Tx, managedLimit int) er
 	if e != nil {
 		return e
 	}
-	configurations := map[string]bool{}
 	for site, siteScopes := range scopes {
-		assignments, defaults, scoped := 0, 0, 0
-		for n := range siteScopes {
-			scope := &siteScopes[n]
-			assignments += len(scope.Members)
-			if len(scope.CIDRs) == 0 {
-				defaults++
-			} else {
-				scoped++
-			}
-			if len(scope.Members) > policyCompositionLimit {
-				lead := scope.Members[0]
-				return apiError{409, fmt.Sprintf("application %d already stacks %d policies in this client scope (led by %q); at most %d policies may compose per scope", site, len(scope.Members), lead.Name, policyCompositionLimit)}
-			}
-			options := scope.Members[0].managed
-			if len(scope.Members) > 1 {
-				composed, e := composePolicySpecs(scope.Members)
-				if e != nil {
-					return apiError{409, "stacked policies do not compose: " + e.Error()}
-				}
-				if _, e = policyProtection(nil, composed, 0); e != nil {
-					return apiError{409, "stacked policies do not compose: " + e.Error()}
-				}
-				options = composed.ManagedSignatures
-			}
-			if options.Mode != "off" {
-				configurations[managedRuntimeKey(options)] = true
-			}
-		}
-		if assignments > 10 {
-			return apiError{409, "at most 10 policies per application"}
-		}
-		if scoped > 0 && defaults == 0 {
-			return apiError{409, "each application with scoped policies needs one default policy"}
+		if e := checkPolicyComposition(site, siteScopes); e != nil {
+			return e
 		}
 	}
-	if len(configurations) > managedLimit {
-		return apiError{409, fmt.Sprintf("at most %d distinct active managed signature configurations", managedLimit)}
+	// No engine-count budget remains (issue #236): managed engines compile on
+	// first use inside the replica's memory budget with LRU eviction, so the
+	// number of distinct engine keys a policy set produces no longer fails a
+	// save. The capacity endpoint reports the estimated memory and eviction
+	// activity as guidance.
+	return nil
+}
+
+// checkPolicyComposition enforces the per-application policy-composition
+// rules: at most 10 policies per application, at most policyCompositionLimit
+// per client scope, every application with scoped policies keeps a default
+// policy, and stacked policies must compose into one valid protection.
+func checkPolicyComposition(site int64, siteScopes []policyScope) error {
+	assignments, defaults, scoped := 0, 0, 0
+	for n := range siteScopes {
+		scope := &siteScopes[n]
+		assignments += len(scope.Members)
+		if len(scope.CIDRs) == 0 {
+			defaults++
+		} else {
+			scoped++
+		}
+		if len(scope.Members) > policyCompositionLimit {
+			lead := scope.Members[0]
+			return apiError{409, fmt.Sprintf("application %d already stacks %d policies in this client scope (led by %q); at most %d policies may compose per scope", site, len(scope.Members), lead.Name, policyCompositionLimit)}
+		}
+		if len(scope.Members) > 1 {
+			composed, e := composePolicySpecs(scope.Members)
+			if e != nil {
+				return apiError{409, "stacked policies do not compose: " + e.Error()}
+			}
+			if _, e = policyProtection(nil, composed, 0); e != nil {
+				return apiError{409, "stacked policies do not compose: " + e.Error()}
+			}
+		}
+	}
+	if assignments > 10 {
+		return apiError{409, "at most 10 policies per application"}
+	}
+	if scoped > 0 && defaults == 0 {
+		return apiError{409, "each application with scoped policies needs one default policy"}
 	}
 	return nil
 }
+
+// rejectUnknownPolicyKeys runs every raw-body key check a policy edit accepts,
+// in one place so a policy save and a canary submit reject the same unknown
+// keys.
+func rejectUnknownPolicyKeys(body []byte) error {
+	for _, reject := range []func([]byte) error{rejectUnknownScopedExclusionKeys, rejectPolicyRichTextFieldKeys, rejectUnknownEndpointRateKeys, rejectUnknownDeceptionKeys} {
+		if e := reject(body); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) error {
 	body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if readErr != nil {
 		return invalid("the policy request body could not be read")
 	}
-	if e := rejectUnknownScopedExclusionKeys(body); e != nil {
-		return e
-	}
-	if e := rejectUnknownRichTextFieldKeys(body); e != nil {
-		return e
-	}
-	if e := rejectUnknownEndpointRateKeys(body); e != nil {
+	if e := rejectUnknownPolicyKeys(body); e != nil {
 		return e
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -566,13 +608,9 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		}
 		raw, _ := json.Marshal(spec)
 		if id == 0 {
-			var count int
-			if e = tx.QueryRow(ctx, "SELECT count(*) FROM policies p WHERE NOT EXISTS(SELECT 1 FROM built_in_policies b WHERE b.policy_id=p.id)").Scan(&count); e != nil {
-				return e
-			}
-			if count >= 50 {
-				return apiError{409, "at most 50 custom policies are supported"}
-			}
+			// No policy-count cap: scale is bounded by hardware, not by the
+			// number of policies (#236 — shared engines mean each policy no
+			// longer mints its own Coraza engine).
 			if e = tx.QueryRow(ctx, "INSERT INTO policies(spec) VALUES($1) RETURNING id", raw).Scan(&id); e != nil {
 				return e
 			}
@@ -610,7 +648,7 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 				return e
 			}
 		}
-		if e = checkPolicyAssignments(ctx, tx, a.managedEngineLimit()); e != nil {
+		if e = checkPolicyAssignments(ctx, tx); e != nil {
 			return e
 		}
 		if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) SELECT id,revision,spec,$2 FROM policies WHERE id=$1", id, i.Username); e != nil {
@@ -707,6 +745,13 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 		return nil, e
 	}
 	binding.ManagedOptions = effectiveManagedOptions(binding.ManagedOptions, spec.Mode)
+	if settings := normalizeDeceptionActions(spec.DeceptionActions); settings != nil {
+		target, e := divertTargetFor(settings.DivertUpstream)
+		if e != nil {
+			return nil, e
+		}
+		binding.DeceptionActions = &compiledDeceptionActions{Settings: *settings, DivertTarget: target}
+	}
 	binding.Protection, e = policyProtection(base, spec, binding.ID)
 	if e != nil {
 		return nil, e
@@ -728,6 +773,13 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 				seen[rule.RuleID] = true
 				rule.Spec.Scope.SiteID = site
 				rule.Spec.Action = effectivePolicyRuleAction(member.Spec, rule)
+				// A deception action that lost its settings — the rule
+				// was edited after the policy was saved — degrades to a
+				// plain block rather than failing the snapshot: the
+				// client still never reaches the real upstream.
+				if deceptionAction(rule.Spec.Action) && !binding.deceptionReadyFor(rule.Spec.Action) {
+					rule.Spec.Action = "block"
+				}
 				compiled, e := compileRule(rule.Spec)
 				if e != nil {
 					return nil, e
@@ -799,7 +851,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "policy changed; reload before rollback"}
 			}
-			if e = checkPolicyAssignments(ctx, tx, a.managedEngineLimit()); e != nil {
+			if e = checkPolicyAssignments(ctx, tx); e != nil {
 				return e
 			}
 			if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) SELECT id,revision,spec,$2 FROM policies WHERE id=$1", id, i.Username); e != nil {
@@ -835,7 +887,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "policy changed or was removed; reload before deleting"}
 			}
-			if e = checkPolicyAssignments(r.Context(), tx, a.managedEngineLimit()); e != nil {
+			if e = checkPolicyAssignments(r.Context(), tx); e != nil {
 				return e
 			}
 			return audit(r.Context(), tx, i.Username, "policy.deleted", strconv.FormatInt(id, 10))

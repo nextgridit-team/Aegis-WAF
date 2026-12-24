@@ -89,6 +89,9 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-access/{id}" {
 		return true
 	}
+	if pattern == "PUT /api/application-declarations/{id}" {
+		return true
+	}
 	if strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/sites") || strings.HasPrefix(path, "/api/protection-settings") || pattern == "PUT /api/rate-state" {
 		return true
 	}
@@ -508,12 +511,15 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 		}
 		if match == "matched" {
 			ids = append(ids, rule.ID)
-			if rule.Spec.Action == "block" {
+			// Deception actions answer at the gateway — the simulated
+			// client never reaches the real application — so they carry
+			// the block verdict like a plain blocking rule.
+			if rule.Spec.Action == "block" || deceptionAction(rule.Spec.Action) {
 				return "block", ids
 			}
 		}
 	}
-	if selected != nil && selected.Managed != nil {
+	if selected != nil && selected.ManagedKey != "" {
 		unknown = true
 	}
 	if policy != nil && (policy.Mode == "block" || policy.BotMode == "block") {
@@ -576,11 +582,25 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 	policy := snapshot.protection[site]
 	rules := snapshot.rules[site]
 	var managed *managedSignatureRuntime
+	var managedOptions managedSignatureOptions
 	selected := selectPolicy(snapshot.policyBindings[site], ip, true)
 	if selected != nil {
 		policy = selected.Protection
 		rules = selected.Rules
-		managed = selected.Managed
+		if selected.ManagedKey != "" {
+			managedOptions = selected.ManagedOptions
+			// Plain assignment: := would shadow the outer managed and the
+			// simulation below would silently skip managed inspection.
+			managed, e = app.acquireManagedEngine(selected.ManagedSet, selected.ManagedKey, selected.ManagedOptions)
+			if e != nil {
+				return "", nil, e
+			}
+			if managed == nil {
+				// The engine is compiling; the simulation answers from what
+				// it can evaluate rather than skipping inspection silently.
+				return "unknown", nil, nil
+			}
+		}
 	}
 	if policy != nil {
 		network := policy.network.evaluate(ip, true, func() string { return countryFor(snapshot.geo, ip) })
@@ -615,17 +635,22 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 	if managed != nil {
 		result := managedSignatureResult{}
 		managedBlocked := false
-		state := &managedResponseState{runtime: managed, result: &result, blocked: &managedBlocked, cancel: func() {}, app: app, site: route.site, clientIP: ip, reliable: true}
-		if managed.Options.ResponseMode != "off" && payload.Response != nil {
+		state := &managedResponseState{runtime: managed, options: managedOptions, result: &result, blocked: &managedBlocked, cancel: func() {}, app: app, site: route.site, clientIP: ip, reliable: true}
+		// Simulated requests are inspected with the application's own
+		// declarations (#301): the value rides the request like the live
+		// path attaches it, before the response state and endpoint profile
+		// stack on top of it.
+		request = request.WithContext(withRichTextWaivers(ctx, effectiveRichTextWaivers(managedOptions, snapshot.siteDeclarations[site], payload.Path)))
+		if managedOptions.ResponseMode != "off" && payload.Response != nil {
 			request = request.WithContext(context.WithValue(request.Context(), managedResponseKey{}, state))
 			defer state.Close()
 		}
 		request = request.WithContext(withEndpointProfile(request.Context(), route.site.TrafficProfile))
-		result, blocked, _ = app.inspectManaged(managed, request, ip, true)
+		result, blocked, _ = app.inspectManaged(managed, managedOptions, request, ip, true)
 		if blocked {
 			return "block", ids, nil
 		}
-		if payload.Response != nil && managed.Options.ResponseMode != "off" {
+		if payload.Response != nil && managedOptions.ResponseMode != "off" {
 			response := payload.Response
 			if len(response.Body) > maxInspectionBytes || len(response.Headers) > 32 {
 				return "", nil, invalid("bound synthetic response body to 64 KiB and headers to 32")

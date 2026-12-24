@@ -69,10 +69,8 @@ func (a *App) submitCanary(w http.ResponseWriter, r *http.Request, i identity) e
 	if readErr != nil {
 		return invalid("the policy request body could not be read")
 	}
-	for _, reject := range []func([]byte) error{rejectUnknownScopedExclusionKeys, rejectUnknownRichTextFieldKeys, rejectUnknownEndpointRateKeys} {
-		if e := reject(body); e != nil {
-			return e
-		}
+	if e := rejectUnknownPolicyKeys(body); e != nil {
+		return e
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	var input struct {
