@@ -14,7 +14,7 @@ By default Aegis sends these upstream headers:
 
 The incoming forwarding/identity headers are discarded before generating these values. `Forwarded`, `CF-Connecting-IP`, `True-Client-IP` and `X-Client-IP` are not passed through as independent identities. Uncheck **Forward validated client headers to the upstream** to omit all managed identity headers. Custom header operations still work when forwarding is off. Existing Host preservation remains a separate setting.
 
-By default the connection peer is the client; forwarding headers cannot change that. If Aegis receives traffic from a load balancer, list only that proxy's IPs/CIDRs under **Trusted proxy CIDRs** and select the header it sanitizes:
+By default the connection peer is the client; no forwarding header is read until at least one trusted proxy is named, and forwarding headers cannot change that. If Aegis receives traffic from a load balancer, list only that proxy's IPs/CIDRs under **Trusted proxy CIDRs** and select the header it sanitizes:
 
 - **X-Forwarded-For:** walk the chain from the trusted transport peer towards the client, stopping at the first untrusted hop. Ignore forged prefixes beyond that hop.
 - **X-Real-IP** or **CF-Connecting-IP:** require exactly one header containing one valid IP, supplied by a trusted transport peer.
@@ -22,6 +22,30 @@ By default the connection peer is the client; forwarding headers cannot change t
 Resolved identity is used consistently for upstream forwarding, rules, rate limits, logs, captured identity and geolocation. A missing/invalid header from a trusted proxy falls back to its transport address for logging and limiting, and is ineligible for CIDR exemptions. This avoids treating an unidentified external request as a trusted internal client. Direct trusted internal clients should not be indiscriminately included in the proxy-trust list.
 
 Using Cloudflare DNS for ACME is separate from using Cloudflare as a traffic proxy. Trust headers only from the actual proxy addresses on your request path. Aegis cannot reconstruct original clients behind source NAT without a trustworthy identity source.
+
+### Deployment examples
+
+These examples use documentation ranges; substitute the addresses that actually reach Aegis. Never add visitor ranges to **Trusted proxy CIDRs**: the list authorizes a proxy's identity headers, it does not allowlist its visitors.
+
+- **Cloudflare in front.** Cloudflare connects from its published edge ranges (take the current list from Cloudflare; it changes) and appends the visitor address to `X-Forwarded-For`; it also sends `CF-Connecting-IP`. Put Cloudflare's published IPv4 and IPv6 ranges in **Trusted proxy CIDRs** and select **CF-Connecting-IP**, or select **X-Forwarded-For**: both resolve the visitor, because the walk stops at the right-most untrusted address and never takes a forged prefix. Traffic from any other address is treated as a direct client, so a visitor who finds the origin server cannot choose an identity.
+- **AWS Application Load Balancer.** An ALB appends the client address to `X-Forwarded-For` and sets `X-Forwarded-Proto`. List the addresses the load balancer uses to reach Aegis (for example the load balancer subnet `192.0.2.0/24`) in **Trusted proxy CIDRs** and select **X-Forwarded-For**. Because the balancer appends instead of replacing, a forged prefix sits to the left of the visitor and is ignored.
+- **AWS Network Load Balancer (TCP).** An NLB forwards TCP and cannot add HTTP headers. Set `PROXY_PROTOCOL=true` (see below) and list the NLB's addresses in **Trusted proxy CIDRs**. The PROXY protocol source becomes the first hop toward the client; a claim arriving from any other address is ignored.
+- **nginx in front.** In the `server` or `location` block that forwards to Aegis:
+
+  ```nginx
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_set_header Host $host;
+  proxy_pass http://aegis.internal:8080;
+  ```
+
+  `$proxy_add_x_forwarded_for` appends the peer address to any incoming chain, the same shape as Cloudflare and an ALB. List nginx's address (for example `192.0.2.10`) in **Trusted proxy CIDRs** and select **X-Forwarded-For**. Replacing the header instead (`proxy_set_header X-Forwarded-For $remote_addr;`) resolves the same visitor. Do not switch to the RFC 7239 `Forwarded` header: Aegis does not read it as an identity source, and strips it before forwarding.
+
+### PROXY protocol for TCP load balancers
+
+For a TCP load balancer that forwards the connection itself, set `PROXY_PROTOCOL=true` on the replicas behind it. Both public listeners (HTTP and HTTPS) then require a PROXY protocol v1 or v2 header on every connection and read it before TLS and HTTP: a connection with a missing, malformed or oversized header is closed before any request is parsed, and a client that cannot send the header cannot reach the listener while the flag is on. The management listener is never wrapped. Leave the flag off anywhere not behind such a balancer.
+
+The address in the header is a claim from the connection peer, honoured only when that peer is in the application's **Trusted proxy CIDRs**, exactly as for a forwarded header. From any other peer the claim is ignored and the transport peer is used. When the claimed hop is itself a trusted proxy, resolution continues into the selected client-address header and stops at the first untrusted address. The header supplies only the client address: `X-Forwarded-Proto` is still accepted only from a trusted proxy as described above, and v2 TLVs, UDP and UNIX address families are not used.
 
 ### Client TLS fingerprinting (opt-in)
 
