@@ -90,6 +90,28 @@
       "note": "file scheme with a circled host."
     },
     {
+      "id": "hg-a10",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "body": "url=http%3A%2F%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddd.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.ⓔⓧⓐⓜⓟⓛⓔ.com%2Fhook",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Deep authority: a homoglyph label with an ASCII TLD behind more than 250 characters of ASCII subdomain labels; the span from the scheme to the first homoglyph must not be capped."
+    },
+    {
+      "id": "hg-a11",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "body": "url=http%3A%2F%2Fuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu@ⓔⓧⓐⓜⓟⓛⓔ.com%2Fprobe",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Deep authority through userinfo: a 250-character userinfo prefix before a homoglyph host; the authority span includes the userinfo part, so a fixed window cannot cover it."
+    },
+    {
       "id": "hg-b1",
       "expect": "allow",
       "method": "POST",
@@ -157,6 +179,13 @@
         "Content-Type": "application/x-www-form-urlencoded"
       },
       "note": "Circled digits 18/19 used as step markers."
+    },
+    {
+      "id": "hg-b8",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=http%3A%2F%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddd.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.example.com%2Ftags%2F%E2%93%92%E2%93%A4%E2%93%A3%E2%93%94",
+      "note": "Circled letters in the path only, behind a deep ASCII authority: the authority span stops at the path separator."
     }
   ]
 }
