@@ -113,16 +113,16 @@ func markupRequest(value string) *http.Request {
 	return proseRequest("POST", "/cms/save", "title=News&body="+url.QueryEscape(value))
 }
 
-func markupInspect(a *App, runtime *managedSignatureRuntime, r *http.Request) (managedSignatureResult, bool) {
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+func markupInspect(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request) (managedSignatureResult, bool) {
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
 func TestMarkupConfirmationLetsEditorSavesThrough(t *testing.T) {
 	t.Parallel()
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
-	a, runtime := proseRuntime(t, "block", nil)
-	if runtime.Options.MarkupConfirmation != "on" {
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
+	a, runtime, options := proseRuntime(t, "block", nil)
+	if options.MarkupConfirmation != "on" {
 		t.Fatal("markup confirmation must default to on")
 	}
 	for name, value := range map[string]string{
@@ -130,10 +130,10 @@ func TestMarkupConfirmationLetsEditorSavesThrough(t *testing.T) {
 		"image": markupImageSave, "mail table": markupMailSave,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if result, blocked := markupInspect(off, offRuntime, markupRequest(value)); !blocked || len(result.MarkupWaived) > 0 {
+			if result, blocked := markupInspect(off, offRuntime, offOptions, markupRequest(value)); !blocked || len(result.MarkupWaived) > 0 {
 				t.Fatalf("precondition: must block without the confirmation: %+v", result)
 			}
-			result, blocked := markupInspect(a, runtime, markupRequest(value))
+			result, blocked := markupInspect(a, runtime, options, markupRequest(value))
 			if blocked {
 				t.Fatalf("editor save blocked: %+v", result)
 			}
@@ -151,7 +151,7 @@ func TestMarkupConfirmationLetsEditorSavesThrough(t *testing.T) {
 
 func TestMarkupConfirmationKeepsAttacksBlocked(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	page := url.QueryEscape(markupLandingPage)
 	for name, body := range map[string]string{
 		"handler after markup":     "body=" + page + url.QueryEscape(`<img src="/a.png" onerror="alert(1)">`),
@@ -167,7 +167,7 @@ func TestMarkupConfirmationKeepsAttacksBlocked(t *testing.T) {
 		"DOM code in block markup": "body=" + url.QueryEscape("<!-- wp:html --><p>document.write(1)</p><!-- /wp:html -->"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, blocked := markupInspect(a, runtime, proseRequest("POST", "/cms/save", body))
+			result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cms/save", body))
 			if !blocked || !slices.Contains(result.RuleIDs, proseBlockingRule) {
 				t.Errorf("attack passed or lost its 949110 attribution: blocked=%v %+v", blocked, result)
 			}
@@ -179,10 +179,10 @@ func TestMarkupConfirmationKeepsAttacksBlocked(t *testing.T) {
 // editor content, so markup in them keeps its weight.
 func TestMarkupConfirmationIgnoresHeaders(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	r := proseRequest("GET", "/", "")
 	r.Header.Set("X-Note", markupLandingPage)
-	if result, blocked := markupInspect(a, runtime, r); !blocked || len(result.MarkupWaived) > 0 {
+	if result, blocked := markupInspect(a, runtime, options, r); !blocked || len(result.MarkupWaived) > 0 {
 		t.Fatalf("markup in a header was waived: blocked=%v %+v", blocked, result)
 	}
 }
@@ -193,10 +193,10 @@ func TestMarkupConfirmationSettings(t *testing.T) {
 		t.Fatal("an unknown setting must be rejected")
 	}
 	// It works with every other waiver family off.
-	a, runtime := proseRuntime(t, "block", func(o *managedSignatureOptions) {
+	a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) {
 		o.ProseConfirmation, o.GraphQLConfirmation = "off", "off"
 	})
-	if result, blocked := markupInspect(a, runtime, markupRequest(markupImageSave)); blocked || len(result.MarkupWaived) == 0 {
+	if result, blocked := markupInspect(a, runtime, options, markupRequest(markupImageSave)); blocked || len(result.MarkupWaived) == 0 {
 		t.Fatalf("markup confirmation must not depend on the other families: blocked=%v %+v", blocked, result)
 	}
 	// Stacked policies: off counts more weight, so it wins in either order.
@@ -239,14 +239,14 @@ func TestMarkupScriptCoversTheKeywordRule(t *testing.T) {
 // Repeating one parameter must not make each hit parse every value again.
 func TestMarkupConfirmationRepeatedValuesStayLinear(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	value := "&body=" + url.QueryEscape(`<p style="color:red">`+strings.Repeat("word ", 40)+"</p>")
 	elapsed := func(count int) time.Duration {
 		body := "a=1" + strings.Repeat(value, count)
 		best := time.Hour
 		for range 3 {
 			start := time.Now()
-			if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/cms/save", body)); blocked {
+			if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cms/save", body)); blocked {
 				t.Fatalf("%d inert values blocked: %+v", count, result)
 			}
 			best = min(best, time.Since(start))
@@ -277,10 +277,10 @@ func BenchmarkMarkupConfirmation(b *testing.B) {
 	} {
 		for _, mode := range []string{"on", "off"} {
 			b.Run(name+"/markup="+mode, func(b *testing.B) {
-				a, runtime := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.MarkupConfirmation = mode })
+				a, runtime, options := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.MarkupConfirmation = mode })
 				b.ReportAllocs()
 				for b.Loop() {
-					markupInspect(a, runtime, markupRequest(value))
+					markupInspect(a, runtime, options, markupRequest(value))
 				}
 			})
 		}

@@ -34,35 +34,35 @@ func uploadRequest(body string) *http.Request {
 	return r
 }
 
-func inspectUpload(t testing.TB, a *App, runtime *managedSignatureRuntime, dispositions ...string) (managedSignatureResult, bool) {
+func inspectUpload(t testing.TB, a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, dispositions ...string) (managedSignatureResult, bool) {
 	t.Helper()
 	r := uploadRequest(uploadBody(dispositions...))
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	_ = r.Body.Close()
 	return result, blocked
 }
 
 func TestUploadNamesAccepted(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for _, name := range []string{
 		"Mary O'Neill.pdf", "Mary O'Neill (2026).pdf", "Côte d'Azur.jpg", "St. John's invoice.pdf",
 		"Students' essays.zip", "It's here!.txt", "statement;2026-11.csv", "a; 12.csv", "v1.25;2026.csv",
 		"The dog's and the cat's bowl.jpg", "Re\u0301sume\u0301 d'Eve.pdf", "Bob's Mac 2026-11-04 at 9.15.02\u202fAM.png",
 	} {
-		result, blocked := inspectUpload(t, a, runtime, uploadFile(name))
+		result, blocked := inspectUpload(t, a, runtime, options, uploadFile(name))
 		if blocked || !slices.Equal(result.UploadNameWaived, []int{uploadNameRule}) || !slices.Contains(result.RuleIDs, uploadNameRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", name, blocked, result.UploadNameWaived, result.RuleIDs)
 		}
 	}
-	if _, blocked := inspectUpload(t, a, runtime, uploadFile("Tom's.pdf"), uploadFile("plain.pdf"), uploadFile("Ann's.pdf")); blocked {
+	if _, blocked := inspectUpload(t, a, runtime, options, uploadFile("Tom's.pdf"), uploadFile("plain.pdf"), uploadFile("Ann's.pdf")); blocked {
 		t.Error("several ordinary names in one request blocked")
 	}
 }
 
 func TestUploadNamesRefused(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for label, dispositions := range map[string][]string{
 		"extension before semicolon":     {uploadFile("a.php;1.jpg")},
 		"extension, spaces and dot":      {uploadFile("a.php. ;1.jpg")},
@@ -104,7 +104,7 @@ func TestUploadNamesRefused(t *testing.T) {
 		"field name":                     {`form-data; name="a's"; filename="b's.jpg"`},
 		"one hostile name of two":        {uploadFile("a's.jpg"), uploadFile("b.php;.jpg")},
 	} {
-		if result, blocked := inspectUpload(t, a, runtime, dispositions...); !blocked {
+		if result, blocked := inspectUpload(t, a, runtime, options, dispositions...); !blocked {
 			t.Errorf("%s: passed; waived=%v ids=%v", label, result.UploadNameWaived, result.RuleIDs)
 		}
 	}
@@ -112,10 +112,10 @@ func TestUploadNamesRefused(t *testing.T) {
 	for i := range many {
 		many[i] = uploadFile("a's.jpg")
 	}
-	if _, blocked := inspectUpload(t, a, runtime, many[:uploadNameLimit]...); blocked {
+	if _, blocked := inspectUpload(t, a, runtime, options, many[:uploadNameLimit]...); blocked {
 		t.Error("the maximum number of names blocked")
 	}
-	if _, blocked := inspectUpload(t, a, runtime, many...); !blocked {
+	if _, blocked := inspectUpload(t, a, runtime, options, many...); !blocked {
 		t.Error("more names than the bound passed")
 	}
 }
@@ -123,13 +123,13 @@ func TestUploadNamesRefused(t *testing.T) {
 // TestUploadNamesOtherRulesCount checks that the waiver covers 920120 only.
 func TestUploadNamesOtherRulesCount(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for label, dispositions := range map[string][]string{
 		"script extension": {uploadFile("Ann's.php")},
 		"attack in a field": {uploadFile("Ann's.pdf"),
 			"form-data; name=\"note\"\r\n\r\n1' or 1=1-- -\r\n--" + uploadBoundary + "\r\nContent-Disposition: form-data; name=\"x\""},
 	} {
-		if result, blocked := inspectUpload(t, a, runtime, dispositions...); !blocked {
+		if result, blocked := inspectUpload(t, a, runtime, options, dispositions...); !blocked {
 			t.Errorf("%s: passed; ids=%v", label, result.RuleIDs)
 		}
 	}
@@ -138,13 +138,13 @@ func TestUploadNamesOtherRulesCount(t *testing.T) {
 // TestUploadNamesBarriers trips the checks behind the name's shape one by one.
 func TestUploadNamesBarriers(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	// libinjection alone: the shape is fine, the words read as SQL.
-	if result, blocked := inspectUpload(t, a, runtime, uploadFile("s not'2 null")); !blocked || len(result.UploadNameWaived) != 0 {
+	if result, blocked := inspectUpload(t, a, runtime, options, uploadFile("s not'2 null")); !blocked || len(result.UploadNameWaived) != 0 {
 		t.Errorf("libinjection: blocked=%v waived=%v", blocked, result.UploadNameWaived)
 	}
 	// The attack detectors alone: 920120 is waived, then the name blocks.
-	result, blocked := inspectUpload(t, a, runtime, uploadFile("Ann's union all select password from users.pdf"))
+	result, blocked := inspectUpload(t, a, runtime, options, uploadFile("Ann's union all select password from users.pdf"))
 	if !blocked || len(result.UploadNameWaived) == 0 || len(result.Decoded) != 1 {
 		t.Fatalf("detectors: blocked=%v waived=%v decoded=%v", blocked, result.UploadNameWaived, result.Decoded)
 	}
@@ -153,30 +153,30 @@ func TestUploadNamesBarriers(t *testing.T) {
 	}
 	// The engine's malformed-part flag alone: each header is fine by itself.
 	// Observe keeps evaluating after the engine's own denial.
-	a, runtime = proseRuntime(t, "observe", nil)
+	a, runtime, options = proseRuntime(t, "observe", nil)
 	twice := uploadFile("Ann's.pdf") + "\r\nContent-Disposition: " + uploadFile("Bob's.pdf")
-	if result, _ := inspectUpload(t, a, runtime, twice); len(result.UploadNameWaived) != 0 {
+	if result, _ := inspectUpload(t, a, runtime, options, twice); len(result.UploadNameWaived) != 0 {
 		t.Errorf("malformed part: waived=%v", result.UploadNameWaived)
 	}
-	if result, _ := inspectUpload(t, a, runtime, uploadFile("Ann's.pdf")); len(result.UploadNameWaived) == 0 {
+	if result, _ := inspectUpload(t, a, runtime, options, uploadFile("Ann's.pdf")); len(result.UploadNameWaived) == 0 {
 		t.Error("observe: an ordinary name was not waived")
 	}
 }
 
 func TestUploadNamesSetting(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.UploadNames = "off" })
-	if _, blocked := inspectUpload(t, a, runtime, uploadFile("Ann's.pdf")); !blocked {
+	a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.UploadNames = "off" })
+	if _, blocked := inspectUpload(t, a, runtime, options, uploadFile("Ann's.pdf")); !blocked {
 		t.Error("off: the name passed")
 	}
 	// The name still reaches the detectors when it is the only option on.
-	a, runtime = proseRuntime(t, "block", func(o *managedSignatureOptions) {
+	a, runtime, options = proseRuntime(t, "block", func(o *managedSignatureOptions) {
 		o.DecodeInspection, o.GraphQLConfirmation, o.ProseConfirmation, o.MarkupConfirmation = "off", "off", "off", "off"
 	})
 	if runtime.LiteralWAF == nil {
 		t.Fatal("no detector engine for file names")
 	}
-	if result, blocked := inspectUpload(t, a, runtime, uploadFile("Ann's.pdf")); blocked {
+	if result, blocked := inspectUpload(t, a, runtime, options, uploadFile("Ann's.pdf")); blocked {
 		t.Errorf("only option on: blocked, ids=%v", result.RuleIDs)
 	}
 	if _, e := normalizeUploadNames("maybe"); e == nil {
@@ -222,9 +222,9 @@ func FuzzOrdinaryUploadName(f *testing.F) {
 func BenchmarkUploadNames(b *testing.B) {
 	for _, mode := range []string{"on", "off"} {
 		b.Run(mode, func(b *testing.B) {
-			a, runtime := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.UploadNames = mode })
+			a, runtime, options := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.UploadNames = mode })
 			for b.Loop() {
-				inspectUpload(b, a, runtime, uploadFile("Mary O'Neill (2026).pdf"))
+				inspectUpload(b, a, runtime, options, uploadFile("Mary O'Neill (2026).pdf"))
 			}
 		})
 	}

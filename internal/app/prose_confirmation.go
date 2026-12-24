@@ -50,6 +50,11 @@ import (
 // Aegis applies the threshold after removing unconfirmed prose weight.
 const proseBlockingRule = 949110
 
+// outboundBlockingRule is CRS's outbound anomaly evaluation; like the inbound
+// evaluation it cannot disrupt on the shared DetectionOnly engines, and the
+// response paths apply the outbound threshold themselves.
+const outboundBlockingRule = 959100
+
 // proseMaxBytes bounds the values considered prose; longer values always count.
 const proseMaxBytes = 4096
 

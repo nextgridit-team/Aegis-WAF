@@ -62,9 +62,9 @@ func TestCallsThroughParentheses(t *testing.T) {
 
 func TestFilterLookalikePassesWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	field := "text=" + url.QueryEscape(footnoteText)
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes", field))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", field))
 	if blocked || !slices.Equal(result.ProseWaived, []int{filterRule}) || !slices.Contains(result.RuleIDs, filterRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -72,22 +72,25 @@ func TestFilterLookalikePassesWithEvidence(t *testing.T) {
 		"second value": "&text=" + url.QueryEscape("x)(y"), "other field": "&b=" + url.QueryEscape("x)(y"), "name of a field": "&" + url.QueryEscape("(*)") + "=1", "same value": url.QueryEscape(" *)(uid=*"),
 		"encoded twice": url.QueryEscape("%29%28uid=a"), "command": url.QueryEscape("\ncat /etc/passwd"), "SQL injection": url.QueryEscape("' union select a, b from c-- "),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/notes", field+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", field+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	options := runtime.Options
-	options.ProseConfirmation = "off"
+	// The off case carries the per-transaction options like a binding does:
+	// the runtime never holds them, so a copy is mutated and validated by
+	// the same compile the pack policy uses.
+	offOptions := options
+	offOptions.ProseConfirmation = "off"
 	pack, _ := bundledDetectionPack(t)
 	set, e := bundledSignatureSet()
 	if e != nil {
 		t.Fatal(e)
 	}
-	off, e := compileManagedSignaturesWithPack(set, options, pack)
+	off, offOptions, e := compilePackRuntime(t, set, offOptions, pack)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if result, blocked := markupInspect(a, off, proseRequest("POST", "/notes", field)); !blocked || len(result.ProseWaived) > 0 {
+	if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/notes", field)); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }
