@@ -1,0 +1,7 @@
+---
+category: Changed
+title: URL path segments inspected by the argument detectors
+---
+
+- **Injection in a path segment is scored like injection in a parameter.** At PL1 CRS runs its SQLi, XSS, RCE and template-injection detectors on arguments but only a few traversal and protocol rules on the URL path, so `/api/items/<payload>` passed where `?id=<payload>` blocked — while REST routers bind path segments to handler parameters. Each segment that carries syntax is now added to the main signature pass as an argument named `path.<n>` (its 1-based position; `%2F` stays inside its segment), with the same detectors, threshold, prose confirmation and exclusions; syntax-free segments (letters, digits, `_.:-`: slugs, ids, dates, file names) are skipped. A match adds the `path_signature` signal and a `path_fields` list naming the segments, never their values. More than 32 inspected segments, or one over 4 KiB, records inspection `path_limit` and rejects in Block.
+- **Upgrade note.** On by default. A path segment with injection-shaped content (a route parameter carrying a SQL fragment, a template expression or shell metacharacters) can newly reach the threshold; review Observe-mode `path_signature` events before enforcing, and exclude a rule for one segment with a scoped exclusion naming `path.<n>` as its parameter. Revert with `managed_signatures.path_inspection: "off"`. Cost on the in-process inspection benchmark: none for a path whose segments are all syntax-free; about +0.3 ms for a path with two segments that carry syntax.
