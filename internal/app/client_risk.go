@@ -19,8 +19,10 @@ import (
 // management routes. No tier action exists yet; the thresholds beyond log
 // are stored and displayed only.
 
-// The five contribution signals, in a fixed order shared by the spec weights,
-// the record counters and the evidence object.
+// The seven contribution signals, in a fixed order shared by the spec weights,
+// the record counters and the evidence object. A canary trip is the
+// strongest: its value exists nowhere but planted decoy content, so it
+// outweighs every heuristic signal.
 const (
 	riskSignalManagedRuleHits = iota
 	riskSignalScannerPaths
@@ -28,12 +30,13 @@ const (
 	riskSignalChallengeFailures
 	riskSignalRateDenials
 	riskSignalTrapPaths
+	riskSignalCanaryTrips
 	riskSignalCount
 )
 
 // riskContributionNames are the evidence object's keys (docs twin documents
-// the same six).
-var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths"}
+// the same seven).
+var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips"}
 
 const (
 	riskRecordCap    = 100000
@@ -67,10 +70,11 @@ type clientRiskWeights struct {
 	ChallengeFailure int `json:"challenge_failure"`
 	RateDenial       int `json:"rate_denial"`
 	TrapPath         int `json:"trap_path"`
+	CanaryTrip       int `json:"canary_trip"`
 }
 
 func (w clientRiskWeights) array() [riskSignalCount]int {
-	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath}
+	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip}
 }
 
 // clientRiskThresholds are the tier boundaries the record carries; stage 2
@@ -98,7 +102,7 @@ type clientRiskSettings struct {
 }
 
 func defaultClientRiskWeights() *clientRiskWeights {
-	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8}
+	return &clientRiskWeights{ManagedRuleHit: 2, ScannerPath: 1, Upstream4xx: 1, ChallengeFailure: 8, RateDenial: 1, TrapPath: 8, CanaryTrip: 100}
 }
 
 func defaultClientRiskThresholds() *clientRiskThresholds {

@@ -481,7 +481,6 @@ UPDATE policies
 SET spec = jsonb_set(spec,'{managed_signatures}',(spec->'managed_signatures')-('rich_text_fields'::text))
 WHERE spec ? 'managed_signatures' AND spec->'managed_signatures' ? 'rich_text_fields';
 INSERT INTO schema_version VALUES (41) ON CONFLICT DO NOTHING;
-
 -- Version 42: policy canaries (issue #225, stage 1). An agent-made policy edit
 -- can be applied in observe for a bounded window before it governs responses:
 -- the pending revision is stored and evaluated as a shadow, the active spec is
@@ -521,3 +520,22 @@ CREATE TABLE IF NOT EXISTS canary_samples(
 );
 CREATE INDEX IF NOT EXISTS canary_samples_canary ON canary_samples(canary_id, at);
 INSERT INTO schema_version VALUES (42) ON CONFLICT DO NOTHING;
+
+-- Version 43: canary credentials (#245). Minted decoy secrets — api_key,
+-- bearer and basic-auth pairs — placed per policy. Only the SHA-256 of the
+-- canonical value is stored, so the plaintext exists exactly once, in the
+-- mint response. Rotation is mint-and-revoke: a revoked row stays as
+-- history so alerts keep naming its placement, and never matches again.
+-- Numbered 43 because the policy canary work already claimed 42 on main.
+CREATE TABLE IF NOT EXISTS canary_credentials(
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  kind text NOT NULL,
+  placement text NOT NULL,
+  value_hash bytea NOT NULL UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  revoked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS canary_credentials_policy_idx ON canary_credentials(policy_id);
+INSERT INTO schema_version VALUES (43) ON CONFLICT DO NOTHING;
