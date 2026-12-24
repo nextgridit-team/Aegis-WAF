@@ -5723,6 +5723,900 @@
       "headers": {"Content-Type": "application/json"},
       "body_json": {"recipe": 118, "from": 4, "to": 6, "lines": [{"text": "1 1/2 cups rice", "factor": 1.5}, {"text": "2 cloves garlic, minced", "factor": 1.5}, {"text": "salt/pepper to taste", "factor": null}]},
       "note": "Recipe scaled to other portions."
+    },
+    {
+      "id": "tkt-001",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Account+locked&text=One+of+our+users+%28Ms.+Fern%2C+accounting%29+is+locked+out+since+this+morning.+She+tried+the+reset+link+twice%3B+no+e-mail+arrived.&priority=high",
+      "note": "Ticket about an account."
+    },
+    {
+      "id": "tkt-002",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/tickets/4120/reply",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "text=Thanks+for+the+details.+I+have+unlocked+the+account+and+sent+a+new+link+%28valid+for+24+hours%29.+Please+let+me+know+if+it+works.&status=pending",
+      "note": "Answer of a support agent."
+    },
+    {
+      "id": "tkt-003",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Order list very slow", "body": "Since the update last night the order list takes 40-60 seconds to load. Filtering by date is fine, sorting by customer is not. Same in Firefox and Edge.", "tags": ["orders", "performance"]},
+      "note": "Ticket about a slow page."
+    },
+    {
+      "id": "tkt-004",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Printer+on+floor+2&text=The+printer+next+to+room+2.14+prints+only+half+of+each+page.+I+switched+it+off+%26+on+again%2C+no+change.+Paper+is+OK.&priority=low",
+      "note": "Ticket about a printer."
+    },
+    {
+      "id": "tkt-005",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/api/tickets/881/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"internal": true, "text": "Checked with Robin: the customer database was moved to the new server on Tuesday, the old address is still in the settings of this branch. Will change it tonight after 8 pm."},
+      "note": "Internal note on a ticket."
+    },
+    {
+      "id": "tkt-006",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Import+stops+at+line+218&text=I+export+the+list+from+our+cash+register+and+import+it+here.+It+always+stops+at+line+218+%28see+attachment%29.+That+line+contains+a+customer+named+O%27Neill.%0A%0ACan+you+have+a+look%3F",
+      "note": "Ticket about an import."
+    },
+    {
+      "id": "tkt-007",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/tickets/77/close",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "reason=solved&comment=Solved%3A+the+wrong+time+zone+was+set+%28UTC+instead+of+local+time%29.",
+      "note": "Closing a ticket with a reason."
+    },
+    {
+      "id": "tkt-008",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/api/tickets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"subject": "Access for a new colleague", "body": "Please give Alex Moss the same rights as me, except: delete invoices, change prices. Start date is 1 February. Thanks!", "requester": "kim@example.com"},
+      "note": "Ticket about access rights."
+    },
+    {
+      "id": "tkt-009",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/tickets/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Invoice+2025-0143+wrong%3F&text=We+ordered+12+units+but+the+invoice+says+21.+Total+should+be+12+x+8.50+%3D+102.00+EUR%2C+not+178.50.+Please+correct+it+and+send+it+again.",
+      "note": "Ticket about a wrong invoice."
+    },
+    {
+      "id": "tkt-010",
+      "category": "Support tickets",
+      "method": "POST",
+      "path": "/api/tickets/902/survey",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"score": 4, "comment": "Quick answer, problem solved. Minus one star because I had to explain everything twice (chat, then phone)."},
+      "note": "Rating of an answer."
+    },
+    {
+      "id": "cmt-001",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/posts/18/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Great+article%21+One+small+thing%3A+the+link+in+the+third+paragraph+is+broken.",
+      "note": "Comment below an article."
+    },
+    {
+      "id": "cmt-002",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/posts/18/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=I+tried+this+at+home+and+it+works+%28mostly%29.+Mine+took+50+minutes+instead+of+35%2C+though.",
+      "note": "Comment with an aside."
+    },
+    {
+      "id": "cmt-003",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/api/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"post": 231, "text": "Haha, same here :D We drove 300 km just to find out it was closed..."},
+      "note": "Comment with an emoticon."
+    },
+    {
+      "id": "cmt-004",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/api/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"post": 231, "parent": 9, "text": "@Dana No, that is not what the author says. Read it again: \"may\" is not \"must\"."},
+      "note": "Reply to another reader."
+    },
+    {
+      "id": "cmt-005",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/photos/553/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Wow%21%21%21+Where+is+this%3F+Looks+like+the+coast+near+Springfield%2C+or+is+it+further+north%3F",
+      "note": "Comment below a photo."
+    },
+    {
+      "id": "cmt-006",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/news/1204/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=So+they+close+the+pool+from+June+to+August.+The+pool.+In+summer.+You+can%27t+make+this+up.&name=Robin&notify=1",
+      "note": "Opinion on local news."
+    },
+    {
+      "id": "cmt-007",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/api/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"post": 88, "text": "Small correction: the bridge opened in 1931, not in 1913. Source: the sign right next to it ;-)"},
+      "note": "Correction by a reader."
+    },
+    {
+      "id": "cmt-008",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/videos/71/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=2%3A15+intro+ends%2C+4%3A40+best+part%2C+9%3A05+he+drops+the+cup.+You%27re+welcome.",
+      "note": "Comment with times in a video."
+    },
+    {
+      "id": "cmt-009",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/posts/19/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Could+you+add+the+amounts+in+grams%2C+too%3F+Not+everybody+has+cups.+Thank+you+%3C3",
+      "note": "Comment that asks for a change."
+    },
+    {
+      "id": "cmt-010",
+      "category": "Short comments",
+      "method": "POST",
+      "path": "/api/comments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"post": 90, "text": "My top 3:\n1) the old mill\n2) the harbour at night\n3) anything with coffee"},
+      "note": "Comment with a short list."
+    },
+    {
+      "id": "tch-001",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/12/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Morning! I'm working from home today, call me if the door does not open again"},
+      "note": "Message in a team chat."
+    },
+    {
+      "id": "tch-002",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/12/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Who booked room 3 (the small one) from 10 to 12? We need it for the interview"},
+      "note": "Message about a meeting room."
+    },
+    {
+      "id": "tch-003",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Heads up: I will restart the test server at 16:00, takes about 5 min. Production is not affected."},
+      "note": "Message about a server."
+    },
+    {
+      "id": "tch-004",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/7/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Can someone review the text for the home page? Draft is in the shared folder > Website > 2026"},
+      "note": "Message about a task."
+    },
+    {
+      "id": "tch-005",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/3/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "> can we move it to Thursday?\nThursday is fine for me, but only until 3 (school run)"},
+      "note": "Message with a quotation."
+    },
+    {
+      "id": "tch-006",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/3/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "<@U0142> here is the form: https://intranet.example.com/forms/travel?year=2026&type=train", "thread": "1766491200.0042"},
+      "note": "Message with a mention and a link."
+    },
+    {
+      "id": "tch-007",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/9/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Lunch? Options: pizza, soup, that new place (no idea if it's good). Vote with an emoji"},
+      "note": "Message about lunch."
+    },
+    {
+      "id": "tch-008",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/9/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "WHO TOOK THE LAST COFFEE AND DID NOT MAKE NEW ONE??? (not angry, just sad)"},
+      "note": "Message in capitals."
+    },
+    {
+      "id": "tch-009",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/12/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "*Reminder:* time sheets are due _today_. If yours is empty, select your project first, then enter the hours."},
+      "note": "Message with formatted text."
+    },
+    {
+      "id": "tch-010",
+      "category": "Team chat",
+      "method": "POST",
+      "path": "/api/channels/5/messages",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Final count: 48 guests + 6 kids = 54, minus the two who cancelled -> 52"},
+      "note": "Message about a number."
+    },
+    {
+      "id": "err-001",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/bugs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Save+button+does+nothing&steps=1.+Open+any+contact%0A2.+Change+the+phone+number%0A3.+Click+Save&expected=Number+is+saved&actual=Nothing+happens%2C+no+message&browser=Firefox+134%2C+Windows+11",
+      "note": "Bug report with steps."
+    },
+    {
+      "id": "err-002",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/bugs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Error+when+I+open+the+calendar&steps=Just+open+it.&actual=A+box+says%3A+%22Something+went+wrong+%28code+5021%29%22.+After+a+reload+it+works.",
+      "note": "Bug report with an error text."
+    },
+    {
+      "id": "err-003",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/api/errors",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"message": "TypeError: Cannot read properties of undefined (reading 'length')", "source": "https://www.example.com/assets/app.4f2a.js", "line": 1, "column": 48213, "stack": "TypeError: Cannot read properties of undefined (reading 'length')\n    at renderList (https://www.example.com/assets/app.4f2a.js:1:48213)\n    at https://www.example.com/assets/app.4f2a.js:1:51902"},
+      "note": "Error sent by a page."
+    },
+    {
+      "id": "err-004",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/api/errors",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"message": "Request failed with status code 504", "url": "/api/reports/monthly?year=2025", "duration_ms": 30012, "online": true},
+      "note": "Failed request sent by a page."
+    },
+    {
+      "id": "err-005",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/bugs/310/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Same+problem+here%2C+but+only+for+users+with+more+than+one+address.+With+exactly+one+address+it+works+as+expected.",
+      "note": "Comment on a bug report."
+    },
+    {
+      "id": "err-006",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/bugs/310/comments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "comment=Found+it%3A+the+list+is+null+when+the+customer+has+no+orders%2C+and+the+page+expects+an+empty+list.+Fixed+in+the+next+version.",
+      "note": "Developer's answer on a bug report."
+    },
+    {
+      "id": "err-007",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/api/crashes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"app": "com.example.shop", "version": "5.2.0 (1180)", "device": "Pixel 8", "exception": "java.lang.NullPointerException: Attempt to invoke virtual method 'int java.lang.String.length()' on a null object reference", "thread": "main", "frames": ["com.example.shop.CartFragment.onResume(CartFragment.kt:88)", "android.app.Activity.performResume(Activity.java:8551)"]},
+      "note": "Crash report of a phone app."
+    },
+    {
+      "id": "err-008",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/bugs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Total+is+off+by+one+cent&steps=Add+3+items+at+0.35+each&expected=1.05&actual=1.04+%28sometimes+1.06%29",
+      "note": "Bug report about a wrong total."
+    },
+    {
+      "id": "err-009",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/api/errors",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"device": "boiler-02", "level": "warning", "text": "Pressure low: 0.8 bar (min. 1.0). Check valve V3, then reset the display."},
+      "note": "Warning of a device."
+    },
+    {
+      "id": "err-010",
+      "category": "Error reports",
+      "method": "POST",
+      "path": "/bugs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Search+finds+too+much&steps=Search+for+red+shoes&expected=Only+red+shoes&actual=Red+shoes%2C+but+also+everything+that+has+%27red%27+in+the+text%2C+e.g.+%27reduced%27",
+      "note": "Bug report about a search."
+    },
+    {
+      "id": "mtg-001",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Team+meeting+12+January&text=Present%3A+Kim%2C+Robin%2C+Dana+%28from+10%3A30%29%0A%0A1.+Website%3A+texts+are+ready%2C+photos+missing%0A2.+Trade+fair%3A+stand+is+booked%0A3.+Any+other+business%3A+none%0A%0ANext+meeting%3A+26+January%2C+10+am",
+      "note": "Minutes of a meeting."
+    },
+    {
+      "id": "mtg-002",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Decisions&text=-+We+keep+the+old+logo+until+summer.%0A-+Budget+for+the+fair%3A+max.+4%2C000+EUR+%28incl.+travel%29.%0A-+Dana+asks+the+printer+for+a+second+offer.",
+      "note": "Decisions of a meeting."
+    },
+    {
+      "id": "mtg-003",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Call with the caterer", "text": "80 people, buffet, 1/3 vegetarian. Price per head 24-28 EUR depending on dessert. Needs final number 5 days before."},
+      "note": "Notes of a phone call."
+    },
+    {
+      "id": "mtg-004",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Workshop: open questions", "items": ["Who owns the customer list?", "Do we need a separate system for returns (or is a table enough)?", "What happens when a user leaves the company?"]},
+      "note": "Open questions after a workshop."
+    },
+    {
+      "id": "mtg-005",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Biology%2C+lesson+4&text=Cell+%3D+smallest+unit+of+life.+Parts%3A+nucleus+%28control%29%2C+membrane+%28border%29%2C+mitochondria+%28energy%29.%0ATest+next+Friday%2C+pages+30-42.",
+      "note": "Notes of a lesson."
+    },
+    {
+      "id": "mtg-006",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/minutes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Annual+meeting&text=The+treasurer+reports%3A+income+12%2C430.50%2C+expenses+11%2C980.00%2C+balance+%2B450.50.+The+board+is+relieved+unanimously+%283+abstentions%29.",
+      "note": "Minutes of a club."
+    },
+    {
+      "id": "mtg-007",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Interview A. Fern", "text": "Strong in planning, less experience with budgets. Asked about: working hours, home office (2 days?), training. Can start in April."},
+      "note": "Notes of a job interview."
+    },
+    {
+      "id": "mtg-008",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/notes/save",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Site+visit&text=Kitchen%3A+tiles+done%2C+joints+still+open.+Bathroom%3A+wrong+tap+delivered+-%3E+exchange.+Window+in+the+hall+sticks+%28carpenter+comes+on+Monday%29.",
+      "note": "Notes of a building site."
+    },
+    {
+      "id": "mtg-009",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Outage on 3 January", "text": "08:12 first call\n08:20 cause found: certificate expired\n08:31 new certificate installed\n08:35 all systems normal\n\nAction: reminder 30 days before the date"},
+      "note": "Timeline of an incident."
+    },
+    {
+      "id": "mtg-010",
+      "category": "Meeting notes",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Saturday", "text": "buy: milk, bread, light bulb (E14!)\ncall mum\nreturn books // library closes at 1 pm"},
+      "note": "Private to-do note."
+    },
+    {
+      "id": "adv-001",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/ads/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=City+bike%2C+28+inch%2C+very+good+condition&text=Bought+in+2022%2C+hardly+used.+New+tyres%2C+lights+work.+Small+scratch+on+the+frame+%28see+photo+3%29.+Pick-up+only.&price=180&currency=EUR",
+      "note": "Ad for a bicycle."
+    },
+    {
+      "id": "adv-002",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/ads/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=2-room+flat+with+balcony&text=54+sqm%2C+3rd+floor+%28no+lift%29%2C+quiet+back+yard.+690+%2B+140+utilities%2C+deposit+3+months.+Free+from+1+March.+No+smokers%2C+cats+ok.&price=830",
+      "note": "Ad for a flat."
+    },
+    {
+      "id": "adv-003",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Sofa to give away", "text": "Grey, 3 seats, 210 x 90 cm. Must be gone by Sunday, otherwise it goes to the dump. You need two strong people!", "price": 0},
+      "note": "Ad for a sofa."
+    },
+    {
+      "id": "adv-004",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/ads/551/message",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "text=Hello%2C+is+the+table+still+available%3F+Would+you+take+60+%28cash%2C+pick-up+today%29%3F",
+      "note": "Question to a seller."
+    },
+    {
+      "id": "adv-005",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/ads/551/message",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "text=Sorry%2C+60+is+too+low.+75+and+it+is+yours.+I%27m+at+home+after+6.",
+      "note": "Answer of a seller."
+    },
+    {
+      "id": "adv-006",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Cook wanted (m/f/d)", "text": "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. Apply: jobs@example.com", "type": "job"},
+      "note": "Job offer."
+    },
+    {
+      "id": "adv-007",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/ads/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Estate+car%2C+diesel%2C+2016&text=143%2C000+km%2C+110+kW%2C+full+service+history%2C+next+inspection+09%2F2026.+Winter+tyres+included.+Air+con+needs+a+refill.+Price+is+negotiable.",
+      "note": "Ad for a car."
+    },
+    {
+      "id": "adv-008",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/ads/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=WANTED%3A+old+radio&text=Looking+for+tube+radios+%28working+or+not%29+and+spare+parts.+Please+write+with+photo+%26+price.",
+      "note": "Search ad."
+    },
+    {
+      "id": "adv-009",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Piano lessons for kids and adults", "text": "Trial lesson 15, then 32 per 45 min. At my place or yours (max 10 km). I speak English, German and a little Spanish.", "price": 32},
+      "note": "Ad for lessons."
+    },
+    {
+      "id": "adv-010",
+      "category": "Classified ads",
+      "method": "POST",
+      "path": "/ads/902/report",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "reason=fraud&text=Same+photos+as+in+another+ad+%28city+and+name+are+different%29.+Seller+wants+money+in+advance+and+does+not+answer+the+phone.",
+      "note": "Report of a suspicious ad."
+    },
+    {
+      "id": "rpt-001",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/api/dashboards/4/widgets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "number", "title": "Open orders (today)", "metric": "orders.open", "range": "today", "compare": "previous_day"},
+      "note": "Tile of a dashboard."
+    },
+    {
+      "id": "rpt-002",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/api/reports",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Sales by region", "group_by": ["region", "month"], "columns": ["revenue", "orders", "avg_basket"], "sort": [{"by": "revenue", "dir": "desc"}], "limit": 100},
+      "note": "Definition of a report."
+    },
+    {
+      "id": "rpt-003",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/reports/71/comment",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "text=November+looks+better+than+it+is%3A+two+large+orders+from+October+were+booked+late.+Without+them+we+are+at+-3%25+vs.+last+year.",
+      "note": "Remark on a report."
+    },
+    {
+      "id": "rpt-004",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/api/reports/annotations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"chart": "visitors", "date": "2025-11-28", "text": "Peak: newsletter + sale (4x normal traffic)"},
+      "note": "Note on a chart."
+    },
+    {
+      "id": "rpt-005",
+      "category": "Reports and dashboards",
+      "method": "GET",
+      "path": "/analytics/collect?e=page_view&dt=Garden%20chairs%20%28set%20of%202%29%20%7C%20Example%20Shop&dl=https%3A%2F%2Fshop.example.com%2Fgarden%2Fchairs%3Fcolor%3Dgreen%26page%3D2&sr=1920x1080&ul=en-us",
+      "note": "Page view of a statistics script."
+    },
+    {
+      "id": "rpt-006",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/reports/schedule",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "report=stock&name=Stock+below+minimum&every=monday&at=07%3A00&to=kim%40example.com%2C+robin%40example.com&format=pdf",
+      "note": "Schedule of a report by mail."
+    },
+    {
+      "id": "rpt-007",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/api/kpis",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Return rate", "description": "Returned items divided by sold items, per month (without exchanges)", "target": "< 8 %", "owner": "Dana Moss"},
+      "note": "Goals with a formula in words."
+    },
+    {
+      "id": "rpt-008",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/api/reports/summary",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"month": "2025-12", "text": "Revenue 84.2k (+6%), costs 61.9k (+1%), result 22.3k. Best product: tea set (412 sold). Weakest: umbrella, 3 sold.", "approved": false},
+      "note": "Summary of a month."
+    },
+    {
+      "id": "rpt-009",
+      "category": "Reports and dashboards",
+      "method": "GET",
+      "path": "/reports/export?title=Hours%20per%20project%20%28Q4%29&from=2025-10-01&to=2025-12-31&columns=project%2Cperson%2Chours%2Crate&format=xlsx",
+      "note": "Export with a title and a range."
+    },
+    {
+      "id": "rpt-010",
+      "category": "Reports and dashboards",
+      "method": "POST",
+      "path": "/api/alerts",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Freezer too warm", "when": "temperature is above -15 for more than 10 minutes", "then": "send a text message to the person on duty", "active": true},
+      "note": "Alert in words."
+    },
+    {
+      "id": "ttl-001",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/folders/rename",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "id=88&name=Contracts+%28signed%29+2025",
+      "note": "Name of a folder."
+    },
+    {
+      "id": "ttl-002",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/documents/upload/meta",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Minutes_2026-01-12_final+%282%29.docx&folder=Board&tags=minutes%3B+board%3B+2026",
+      "note": "Name of a document."
+    },
+    {
+      "id": "ttl-003",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/api/albums",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Lisbon '25 - days 1 & 2", "description": "Trams, tiles, too much cake"},
+      "note": "Title of a photo album."
+    },
+    {
+      "id": "ttl-004",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/api/playlists",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Rainy Sunday (slow)", "tracks": 34, "public": false},
+      "note": "Name of a playlist."
+    },
+    {
+      "id": "ttl-005",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/events/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Flea+market%3A+Create+%2B+Swap+%2B+Repair&place=Old+town+hall%2C+1st+floor&start=2026-03-14T10%3A00&end=2026-03-14T16%3A00",
+      "note": "Title of an event."
+    },
+    {
+      "id": "ttl-006",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/api/labels",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"labels": [{"name": "bug", "color": "#d73a4a"}, {"name": "question?", "color": "#d876e3"}, {"name": "on hold (customer)", "color": "#fbca04"}, {"name": "v2.1+", "color": "#0e8a16"}]},
+      "note": "Labels of a board."
+    },
+    {
+      "id": "ttl-007",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/products/312/title",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Screwdriver+set%2C+24+pcs.+%28PH%2FPZ%2FTX%29%2C+magnetic&subtitle=incl.+case",
+      "note": "Title of a product."
+    },
+    {
+      "id": "ttl-008",
+      "category": "Titles and labels",
+      "method": "GET",
+      "path": "/search?q=The%20Lighthouse%20Keeper%27s%20Daughter%20%282nd%20edition%29&in=books",
+      "note": "Search for a title."
+    },
+    {
+      "id": "ttl-009",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/api/devices/19",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Lamp / hallway (left)", "room": "Hallway", "icon": "bulb"},
+      "note": "Name of a device."
+    },
+    {
+      "id": "ttl-010",
+      "category": "Titles and labels",
+      "method": "POST",
+      "path": "/calendar/quick",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "text=Dentist+Tue+9%3A45+%28bring+insurance+card%29",
+      "note": "Entry in a calendar as one line."
+    },
+    {
+      "id": "rel-001",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/releases/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "version=3.8.0&notes=%23%23%23+New%0A-+Dark+mode%0A-+Export+to+PDF+%28beta%29%0A%0A%23%23%23+Fixed%0A-+Search+no+longer+ignores+umlauts%0A-+Date+picker+on+small+screens",
+      "note": "Release notes with a list."
+    },
+    {
+      "id": "rel-002",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/releases/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "version=3.8.1&notes=%2A+Fix%3A+login+with+a+user+name+in+capital+letters+%28%231182%29%0A%2A+Fix%3A+wrong+total+in+the+cart+%28%231190%2C+%231193%29%0A%2A+Update+translations",
+      "note": "Release notes with issue numbers."
+    },
+    {
+      "id": "rel-003",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/api/announcements",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Maintenance on Sunday", "text": "Our service is not available on Sunday from 2:00 to 4:00 am (CET). We move the database to faster hardware. No action is needed on your side."},
+      "note": "Notice of planned work."
+    },
+    {
+      "id": "rel-004",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/api/announcements",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "New prices from 1 February", "text": "Basic: 9 -> 10 EUR, Plus: 19 (no change), Team: from 49 to 45 EUR per month. Yearly plans keep the current price until they are renewed."},
+      "note": "Notice of a change in prices."
+    },
+    {
+      "id": "rel-005",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/changelog/entry",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "type=changed&text=Passwords+must+now+have+at+least+12+characters+%28was+8%29.+Existing+passwords+stay+valid.",
+      "note": "Entry in a changelog."
+    },
+    {
+      "id": "rel-006",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/api/releases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"version": "6.0", "locale": "en-US", "text": "What's new:\n• Faster start\n• Share lists with family & friends\n• Bug fixes\n\nEnjoying the app? Rate us!"},
+      "note": "Release notes of a phone app."
+    },
+    {
+      "id": "rel-007",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/changelog/entry",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "type=removed&text=The+old+import+%28CSV+with+semicolons%29+is+gone.+Use+the+new+import%2C+which+detects+the+separator+itself.",
+      "note": "Entry about a removed function."
+    },
+    {
+      "id": "rel-008",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/api/releases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"version": "2.4.0", "text": "The option `timeout` now takes seconds instead of milliseconds; if you set it to 5000, please change it to 5."},
+      "note": "Release notes with code words."
+    },
+    {
+      "id": "rel-009",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/api/announcements",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Resolved: delayed e-mails", "text": "Between 9:10 and 11:25 some e-mails were delayed. All of them have been delivered by now. We are sorry for the trouble!"},
+      "note": "Notice of a fixed outage."
+    },
+    {
+      "id": "rel-010",
+      "category": "Release notes",
+      "method": "POST",
+      "path": "/releases/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "version=4.0.0&notes=%2A%2ABefore+you+update%3A%2A%2A+make+a+backup%21+The+update+changes+the+structure+of+the+database+and+cannot+be+undone.%0A%0AThen+follow+the+steps+in+the+guide+%28chapter+2%29.",
+      "note": "Release notes with an upgrade step."
+    },
+    {
+      "id": "qna-001",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/products/88/questions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "question=Does+the+cover+fit+a+mattress+of+90+x+200+cm+%2822+cm+high%29%3F",
+      "note": "Question about a size."
+    },
+    {
+      "id": "qna-002",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/products/88/questions/4/answers",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "answer=Yes%2C+it+does.+I+have+the+same+size.+Wash+it+at+40+degrees+max.%2C+mine+shrank+a+bit+at+60.",
+      "note": "Answer of a customer."
+    },
+    {
+      "id": "qna-003",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/api/products/140/questions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"question": "Can I connect 2 phones at the same time? And does it work without the app?"},
+      "note": "Question about a device."
+    },
+    {
+      "id": "qna-004",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/api/products/140/questions/9/answers",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"answer": "Yes / no: two phones work, but the first setup needs the app (Android 10+ or iOS 15+).", "author": "Shop team"},
+      "note": "Answer of a shop."
+    },
+    {
+      "id": "qna-005",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/products/207/questions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "question=Is+there+any+nut+in+it%3F+The+label+says+%22may+contain+traces%22+-+of+what+exactly%3F",
+      "note": "Question about ingredients."
+    },
+    {
+      "id": "qna-006",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/api/products/207/questions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"question": "Why is the 500 g pack 6.90 and the 1 kg pack 14.50? Is that a mistake, or is it a different quality?"},
+      "note": "Question about a price."
+    },
+    {
+      "id": "qna-007",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/products/31/questions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "question=The+manual+says%3A+insert+the+key+%28short+side+first%29%2C+then+turn+left.+Mine+does+not+turn+at+all.+Any+tips%3F",
+      "note": "Question about a manual."
+    },
+    {
+      "id": "qna-008",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/api/products/31/questions/2/answers",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"answer": "Same here at first. Push harder, wait for the click, THEN turn. Took me 3 tries :-)"},
+      "note": "Answer with steps."
+    },
+    {
+      "id": "qna-009",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/products/62/questions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "question=If+I+order+today%2C+will+it+arrive+before+Christmas+%2824th%29%3F+Delivery+to+Austria.",
+      "note": "Question about delivery."
+    },
+    {
+      "id": "qna-010",
+      "category": "Product questions and answers",
+      "method": "POST",
+      "path": "/api/products/62/questions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"question": "What is the difference between model A200 and A200+? Only the colour or also the battery (4000 vs. 5000 mAh)?"},
+      "note": "Question about a comparison."
     }
   ]
 }
