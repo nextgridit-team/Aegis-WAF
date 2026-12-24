@@ -106,6 +106,7 @@ var nonPackClasses = map[string]bool{
 	"base64":           true, // #154 decode inspection: {{b64:...}} templates
 	"tag-parentheses":  true, // #424 HTML tags in front of a parenthesis that 932130 reads as process substitution, not pack rules
 	"natural-language": true, // #156 prose confirmation: {{url:...}} templates
+	"script-words":     true, // #459 words such as confirm or import in front of a remark in parentheses, beside JavaScript calls, {{url:...}} templates, not pack rules
 	"calculations":     true, // #432 arithmetic and functions with numbers beside SQL and PHP expressions, {{url:...}} templates, not pack rules
 	"browser-beacons":  true, // #286 browser reports and beacons: media-type handling, not pack rules
 	"formulas":         true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
