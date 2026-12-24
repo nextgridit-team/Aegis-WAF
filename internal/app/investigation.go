@@ -459,7 +459,7 @@ func (a *App) listAudit(w http.ResponseWriter, r *http.Request, _ identity) erro
 
 // accessLogExportColumns is the explicit export column set: the same metadata
 // the listing shows, and nothing from retained request evidence.
-const accessLogExportColumns = "id,at,site_id,site_name,host,method,path_class,status,blocked,response_source,peer,request_id,policy_id,policy_revision,policy_name,duration_ms,upstream_us,observed_country,region_code,rule_results,signals,client_fingerprint,replica,sequence"
+const accessLogExportColumns = "id,at,site_id,site_name,host,method,path_class,status,blocked,response_source,peer,request_id,policy_id,policy_revision,policy_name,duration_ms,upstream_us,observed_country,region_code,rule_results,signals,client_fingerprint,replica,sequence,api_contract_violations"
 
 const accessExportHeader = "id,at,site_id,site_name,host,method,path_class,status,blocked,response_source,client_ip,request_id,policy_id,policy_revision,policy_name,duration_ms,upstream_us,observed_country,region_code,rule_ids,signals,client_fingerprint,replica,sequence"
 

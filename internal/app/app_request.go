@@ -134,6 +134,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.evaluateRequestRules()
 	f.evaluateMethodPolicy()
 	f.evaluateTrapPolicy()
+	f.validateAPIContract()
 	cleanup, proceed := f.beginManagedInspection(f.r)
 	if cleanup != nil {
 		defer cleanup()
@@ -214,7 +215,10 @@ type requestFlow struct {
 
 	path    string
 	results []RuleResult
-	blocked bool
+	// violations carries the API contract mismatches observed in stage 2;
+	// they join the access row without changing the response.
+	violations []contractViolation
+	blocked    bool
 	// deception is the deception action the matched rules call for (divert,
 	// tarpit or decoy), empty when none did.
 	deception string

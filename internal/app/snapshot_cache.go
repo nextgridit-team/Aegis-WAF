@@ -33,7 +33,9 @@ const snapshotCacheLimit = 64 << 20
 // Format 7 added per-application field declarations (#301): older caches
 // cannot waive declared fields, so they are rejected and rebuilt. Numbered 7
 // because the deception work already claimed 6 on main.
-const snapshotCacheFormat = 7
+// Format 8 added per-application API contract validators (#237 stage 2):
+// older caches carry no compiled contract, so they are rejected and rebuilt.
+const snapshotCacheFormat = 8
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -74,6 +76,7 @@ type cachedSnapshot struct {
 	LocalGeo     *localGeoPolicy
 	ManagedSets  map[string]signatureSet
 	Declarations map[int64][]fieldDeclaration
+	Contracts    map[int64]json.RawMessage
 	Format       int
 	At           time.Time
 	Version      int64
@@ -119,13 +122,18 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData}
 	if s.rateState != nil {
 		stored := s.rateState.stored
 		cache.RateState = &stored
 	}
 	for site, declarations := range s.siteDeclarations {
 		cache.Declarations[site] = declarations
+	}
+	for site, contract := range s.contracts {
+		if contract != nil {
+			cache.Contracts[site] = json.RawMessage(contract.document)
+		}
 	}
 	for id, cert := range s.certificates {
 		key, e := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
@@ -188,7 +196,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 	if cached.Format != snapshotCacheFormat || cached.Version < 1 || cached.At.IsZero() || now.Sub(cached.At) > age || cached.At.After(now.Add(5*time.Minute)) {
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
-	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, siteDeclarations: map[int64][]fieldDeclaration{}}
+	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}}
 	for site, declarations := range cached.Declarations {
 		normalized, e := normalizeFieldDeclarations(declarations)
 		if e != nil {
@@ -198,6 +206,13 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			return nil, errors.New("invalid cached declaration count")
 		}
 		s.siteDeclarations[site] = normalized
+	}
+	for site, document := range cached.Contracts {
+		validator, e := compileAPIContract(document)
+		if e != nil {
+			return nil, errors.New("invalid cached API contract")
+		}
+		s.contracts[site] = validator
 	}
 	if cached.RateState != nil {
 		s.rateState, e = a.compileRateState(*cached.RateState)

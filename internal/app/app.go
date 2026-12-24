@@ -61,6 +61,7 @@ type sitePolicySummary struct {
 type snapshot struct {
 	applicationAccess map[int64]applicationAccessSnapshot
 	siteDeclarations  map[int64][]fieldDeclaration
+	contracts         map[int64]*apiContractValidator
 	rateState         *sharedRateState
 	localGeo          *localGeoPolicy
 	managedSets       map[string]signatureSet
@@ -104,6 +105,7 @@ type accessEvent struct {
 	peer                                                 string
 	pathClass                                            string
 	results                                              []RuleResult
+	violations                                           []contractViolation
 	evidence                                             *evidenceEvent
 	country                                              string
 	blocked                                              bool
@@ -452,6 +454,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = loadApplicationDeclarations(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadAPIContracts(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	return next, nil

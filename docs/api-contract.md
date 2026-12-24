@@ -1,0 +1,146 @@
+# API contract validation
+
+Aegis can compare application traffic against an imported OpenAPI contract. Stage 1
+([#237](https://github.com/nextgridit-team/Aegis-WAF/issues/237)) stores one versioned
+OpenAPI 3.0 or 3.1 document per application and derives its endpoint inventory at
+`GET /api/sites/{id}/api-contract` and `GET /api/sites/{id}/api-contract/endpoints`.
+Stage 2 validates requests against that document **in Observe**: every mismatch is
+recorded on the request's access row, and no response is changed.
+
+Enforcement (blocking violations or undeclared endpoints) is a later, opt-in stage.
+An application without an imported contract is not validated.
+
+## What is checked
+
+For each request to an application with a contract, Aegis matches the method and
+path template first, then validates:
+
+- path, query, header and cookie parameters (required presence, types, formats,
+  enums and bounds);
+- the request body content type against the operation's declared media types
+  (exact, `type/*` or `*/*`), the required body, and the JSON or
+  `application/x-www-form-urlencoded` body schema.
+
+A request whose method and path match no declared endpoint is recorded as an
+`undeclared_endpoint` violation. When the path matches a declared template but the
+method does not, the violation names that template (`POST /pets/{petId}`); when no
+template matches, it names the observed path, bounded and cleaned of control bytes
+and NUL. Literal path segments take precedence over template parameters.
+
+Query, header and cookie parameters the document does not declare are allowed;
+the contract validates what it declares. Unknown JSON body properties are allowed
+unless the schema sets `additionalProperties: false`.
+
+## Where violations are logged
+
+Violations join the existing access row in `api_contract_violations`, a JSON array
+of objects:
+
+```json
+{
+  "endpoint": "POST /users",
+  "field": "body.email",
+  "rule": "format",
+  "detail": "email"
+}
+```
+
+`endpoint` is the matched method and path template (or the observed path for an
+undeclared endpoint), `field` is the location (`path.id`, `query.limit`,
+`header.X-Request-Id`, `cookie.session`, `body.user.email`, `body.items[0].id`),
+and `rule` names the failed check (for example `required`, `type`, `format`,
+`enum`, `const`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
+`multipleOf`, `minLength`, `maxLength`, `pattern`, `minItems`, `maxItems`,
+`uniqueItems`, `minProperties`, `maxProperties`, `additionalProperties`,
+`anyOf`, `oneOf`, `not`, `content_type`, `unexpected_body`, `invalid_json`,
+`invalid_form`, `undeclared_endpoint`, `unsupported_keyword` or `anomaly`).
+`detail` is a fixed word or schema fragment, never a request value.
+
+An access row with violations carries the signal `api_contract_violation`; an
+anomaly also carries `api_contract_anomaly`. The structured list appears in
+`GET /api/access-logs`, `GET /api/access-logs/{id}`, the JSON export, and the
+structured security event stdout field `api_contract_violations`. Request values
+are never logged. Rules are validated on raw schema paths; secrets and field
+values stay out of the record.
+
+## Supported schema keywords
+
+The request validator implements this bounded subset of OpenAPI/JSON Schema:
+
+- **Core:** `type` (including a type list), `nullable` (OpenAPI 3.0), `enum`,
+  `const`, `$ref` (in-document `#/` pointers; recursive schemas work up to the
+  depth limit), `allOf`, `anyOf`, `oneOf`, `not`.
+- **Numbers:** `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum`
+  (both the 3.0 boolean form and the 3.1 numeric form), `multipleOf`.
+- **Strings:** `minLength`, `maxLength` (Unicode code points), `pattern` (Go RE2
+  syntax), `format`.
+- **Arrays:** `items` (schema, or tuple array in 3.0; `false` rejects extra
+  items), `prefixItems` (3.1), `minItems`, `maxItems`, `uniqueItems`.
+- **Objects:** `properties`, `required`, `additionalProperties` (boolean or
+  schema), `minProperties`, `maxProperties`.
+
+Supported string formats are `date-time`, `date`, `time`, `email`, `uuid`,
+`ipv4`, `ipv6`, `hostname`, `uri` and `byte`. Number formats `int32` and `int64`
+enforce their integer ranges; `float` and `double` accept any JSON number.
+Unknown formats are open per OpenAPI and impose no constraint.
+
+## Unsupported keywords and fail-closed behavior
+
+These assertion keywords are **not** implemented: `patternProperties`,
+`propertyNames`, `dependentRequired`, `dependentSchemas`, `dependencies`, `if`,
+`then`, `else`, `contains`, `minContains`, `maxContains`, `unevaluatedProperties`,
+`unevaluatedItems`, `additionalItems`, `contentEncoding`, `contentMediaType`,
+`contentSchema`, and any other assertion keyword outside the supported list.
+Boolean schema `false`, an external or missing `$ref`, a `pattern` that does not
+compile in RE2, an unsupported type name, a parameter `content` schema, a
+parameter style other than `form` (query/cookie) or `simple` (path/header), a
+media type `encoding`, and object-valued parameters are also unsupported.
+
+Aegis never silently treats an unsupported keyword or schema fault as valid: when
+a request reaches that schema node, validation records an `anomaly` (or
+`unsupported_keyword` naming the keyword), carries `api_contract_anomaly`, and
+stops validating that request. External references are never fetched.
+
+## Supported parameter and body serialization
+
+- Query and cookie parameters use the default `form` style; `explode: true`
+  passes arrays as repeated keys and `explode: false` splits comma-separated
+  values. Path and header parameters use `simple` (comma-separated arrays).
+- Parameter values are parsed into the declared schema type (`integer`, `number`,
+  `boolean`, `string`); a value that cannot be parsed is a `type` violation.
+- Request bodies validate `application/json` and `*+json` as JSON, and
+  `application/x-www-form-urlencoded` as a flat form object. A declared XML,
+  multipart or other media type that matches a request is recorded as an anomaly
+  because its body schema cannot be validated.
+
+## Bounds
+
+Validation is bounded; hitting any limit records an `anomaly` and stops the
+request's validation:
+
+| Limit | Value |
+| --- | --- |
+| Request body read for validation | 1 MiB |
+| Query string | 64 KiB, 256 values |
+| JSON body depth / values | 32 / 4,096 |
+| Schema depth / `$ref` resolutions per request | 32 / 64 |
+| Schema nodes compiled per contract | 8,192 |
+| Validation steps per request | 4,096 |
+| Violations stored per request | 32 (the last slot becomes the anomaly) |
+| `pattern` length / `enum` values / `properties` and `required` entries / unique-array check | 512 bytes / 256 / 256 / 256 items |
+| Path-template match steps | 256 |
+
+The body read is replayed to the upstream wrapped as a bounded replay body, so
+forwarding still sees every byte even when validation stops at a limit. A limit
+hit is visible on the row; it is never silently accepted.
+
+## Verification
+
+`internal/app/openapi_validate_test.go` covers every supported keyword, format,
+parameter location and serialization, body content type and every bound.
+`internal/app/api_contract_validation_test.go` drives the management import,
+snapshot refresh and public request path end to end (response unchanged, body
+replayed intact, stored row). `tests/api-contract/` holds a self-authored
+real-world-shaped specification and held-out-shaped cases: the efficacy test
+requires zero violations on every conforming legitimate request and the named
+violation on every schema-violating attack request.
