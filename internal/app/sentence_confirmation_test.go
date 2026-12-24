@@ -91,12 +91,12 @@ func TestUnixCommandPatternFailsClosed(t *testing.T) {
 
 func TestSentencesPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
-	inspect := func(runtime *managedSignatureRuntime, body string) (managedSignatureResult, bool) {
-		return markupInspect(a, runtime, proseRequest("POST", "/messages", body))
+	a, runtime, options := packRuntime(t)
+	inspect := func(runtime *managedSignatureRuntime, options managedSignatureOptions, body string) (managedSignatureResult, bool) {
+		return markupInspect(a, runtime, options, proseRequest("POST", "/messages", body))
 	}
 	message := "text=" + url.QueryEscape("Hi team,\nLook at the plan.\nThis time we find a day.")
-	result, blocked := inspect(runtime, message)
+	result, blocked := inspect(runtime, options, message)
 	if blocked || !slices.Equal(result.ProseWaived, []int{unixCommandRule}) || !slices.Contains(result.RuleIDs, unixCommandRule) {
 		t.Errorf("message: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -108,12 +108,16 @@ func TestSentencesPassWithEvidence(t *testing.T) {
 		"name of field":  message + "&" + command + "=1",
 		"SQL injection":  message + url.QueryEscape("' union select a, b from c-- "),
 	} {
-		if result, blocked := inspect(runtime, body); !blocked {
+		if result, blocked := inspect(runtime, options, body); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", name, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := inspect(off, message); !blocked || len(result.ProseWaived) > 0 || off.UnixCommands != nil {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	// The engine is shared across the policies that select it (issue
+	// #236), so the runtime still carries the set-derived command pattern;
+	// the prose gate now applies per transaction — asserted by the empty
+	// waiver and the block below — rather than by the runtime field.
+	if result, blocked := inspect(off, offOptions, message); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

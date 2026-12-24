@@ -125,13 +125,13 @@ func TestWindowsCommandPatternsFailClosed(t *testing.T) {
 
 func TestWindowsSentencesPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
-	inspect := func(runtime *managedSignatureRuntime, body string) (managedSignatureResult, bool) {
-		return markupInspect(a, runtime, proseRequest("POST", "/messages", body))
+	a, runtime, options := packRuntime(t)
+	inspect := func(runtime *managedSignatureRuntime, options managedSignatureOptions, body string) (managedSignatureResult, bool) {
+		return markupInspect(a, runtime, options, proseRequest("POST", "/messages", body))
 	}
 	message := "text=" + url.QueryEscape("Hi team,\nMicrosoft Teams works again.\nOffline on Sunday.\nMount the sign.")
 	ids := []int{windowsAliasRule, unixCommandRule, windowsCommandRule, windowsSystemRule}
-	result, blocked := inspect(runtime, message)
+	result, blocked := inspect(runtime, options, message)
 	if blocked || !slices.Equal(result.ProseWaived, ids) || !slices.Contains(result.RuleIDs, windowsCommandRule) {
 		t.Errorf("message: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -145,12 +145,15 @@ func TestWindowsSentencesPassWithEvidence(t *testing.T) {
 		"unix command": message + url.QueryEscape("\nfind a"),
 		"SQL":          message + url.QueryEscape("\n' union select a, b from c-- "),
 	} {
-		if result, blocked := inspect(runtime, body); !blocked {
+		if result, blocked := inspect(runtime, options, body); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", name, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := inspect(off, message); !blocked || len(result.ProseWaived) > 0 || off.WindowsCommands != nil {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	// Shared engine (issue #236): the runtime carries the set-derived
+	// windows patterns for every policy with this key; the per-transaction
+	// prose gate is asserted by the empty waiver and the block below.
+	if result, blocked := inspect(off, offOptions, message); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

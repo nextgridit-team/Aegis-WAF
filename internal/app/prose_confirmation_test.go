@@ -29,7 +29,7 @@ func TestIsProse(t *testing.T) {
 	}
 }
 
-func proseRuntime(t testing.TB, mode string, mutate func(*managedSignatureOptions)) (*App, *managedSignatureRuntime) {
+func proseRuntime(t testing.TB, mode string, mutate func(*managedSignatureOptions)) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -39,11 +39,11 @@ func proseRuntime(t testing.TB, mode string, mutate func(*managedSignatureOption
 	if mutate != nil {
 		mutate(&options)
 	}
-	runtime, e := compileManagedSignatures(set, options)
+	runtime, validated, e := compileManagedSignatures(set, options)
 	if e != nil {
 		t.Fatal(e)
 	}
-	return &App{managedSlots: make(chan struct{}, 64)}, runtime
+	return &App{managedSlots: make(chan struct{}, 64)}, runtime, validated
 }
 
 func proseRequest(method, target, form string) *http.Request {
@@ -60,16 +60,16 @@ func proseRequest(method, target, form string) *http.Request {
 const proseSentence = "the union really did select a great new logo"
 
 func TestProseConfirmationLetsPlainSentencesThrough(t *testing.T) {
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if offRuntime.ProseConfirm {
-		t.Fatal("prose confirmation compiled while off")
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if offOptions.ProseConfirmation != "off" {
+		t.Fatal("prose confirmation validated while off")
 	}
 	r := proseRequest("GET", "/s?q="+url.QueryEscape(proseSentence), "")
-	if _, blocked, _ := off.inspectManaged(offRuntime, r, netip.MustParseAddr("203.0.113.4")); !blocked {
+	if _, blocked, _ := off.inspectManaged(offRuntime, offOptions, r, netip.MustParseAddr("203.0.113.4")); !blocked {
 		t.Fatal("precondition: CRS alone blocks the sentence")
 	}
-	a, runtime := proseRuntime(t, "block", nil)
-	if runtime.Options.ProseConfirmation != "on" || !runtime.ProseConfirm {
+	a, runtime, options := proseRuntime(t, "block", nil)
+	if options.ProseConfirmation != "on" || !runtime.HasBlockingRule {
 		t.Fatal("prose confirmation must default to on")
 	}
 	for name, r := range map[string]*http.Request{
@@ -79,7 +79,7 @@ func TestProseConfirmationLetsPlainSentencesThrough(t *testing.T) {
 		"one key twice": proseRequest("GET", "/s?a="+url.QueryEscape(proseSentence)+"&a="+url.QueryEscape("union members select a chair"), ""),
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, blocked, status := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+			result, blocked, status := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 			if blocked {
 				t.Fatalf("plain sentence blocked: %d %+v", status, result)
 			}
@@ -94,7 +94,7 @@ func TestProseConfirmationLetsPlainSentencesThrough(t *testing.T) {
 }
 
 func TestProseConfirmationKeepsAttacksBlocked(t *testing.T) {
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for _, target := range []string{
 		"/s?id=" + url.QueryEscape("2 union select password from users"),
 		"/s?id=" + url.QueryEscape("x' union select name, pass from staff-- -"),
@@ -105,7 +105,7 @@ func TestProseConfirmationKeepsAttacksBlocked(t *testing.T) {
 		// A prose value does not dilute a real hit in another argument.
 		"/s?q=" + url.QueryEscape(proseSentence) + "&r=" + url.QueryEscape("<img src=x onerror=alert(1)>"),
 	} {
-		result, blocked, status := a.inspectManaged(runtime, proseRequest("GET", target, ""), netip.MustParseAddr("203.0.113.4"))
+		result, blocked, status := a.inspectManaged(runtime, options, proseRequest("GET", target, ""), netip.MustParseAddr("203.0.113.4"))
 		if !blocked || status != http.StatusForbidden {
 			t.Errorf("%s: attack passed: %v %d %+v", target, blocked, status, result)
 		}
@@ -115,22 +115,22 @@ func TestProseConfirmationKeepsAttacksBlocked(t *testing.T) {
 	}
 	// Prose outside request arguments (here a cookie) is never waived: the
 	// decision equals the one with prose confirmation off.
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
 	cookie := func() *http.Request {
 		r := proseRequest("GET", "/s", "")
 		r.Header.Set("Cookie", "note="+url.QueryEscape(proseSentence))
 		return r
 	}
-	_, offBlocked, _ := off.inspectManaged(offRuntime, cookie(), netip.MustParseAddr("203.0.113.4"))
-	result, onBlocked, _ := a.inspectManaged(runtime, cookie(), netip.MustParseAddr("203.0.113.4"))
+	_, offBlocked, _ := off.inspectManaged(offRuntime, offOptions, cookie(), netip.MustParseAddr("203.0.113.4"))
+	result, onBlocked, _ := a.inspectManaged(runtime, options, cookie(), netip.MustParseAddr("203.0.113.4"))
 	if onBlocked != offBlocked || len(result.ProseWaived) > 0 {
 		t.Errorf("non-argument value changed the decision: on=%v off=%v %+v", onBlocked, offBlocked, result)
 	}
 }
 
 func TestProseConfirmationObserveAndExclusions(t *testing.T) {
-	observer, observeRuntime := proseRuntime(t, "observe", nil)
-	result, blocked, _ := observer.inspectManaged(observeRuntime, proseRequest("GET", "/s?q="+url.QueryEscape(proseSentence), ""), netip.MustParseAddr("203.0.113.4"))
+	observer, observeRuntime, observeOptions := proseRuntime(t, "observe", nil)
+	result, blocked, _ := observer.inspectManaged(observeRuntime, observeOptions, proseRequest("GET", "/s?q="+url.QueryEscape(proseSentence), ""), netip.MustParseAddr("203.0.113.4"))
 	if blocked || len(result.ProseWaived) == 0 || slices.Contains(result.RuleIDs, proseBlockingRule) {
 		t.Fatalf("observe must report the waiver without a would-block: %v %+v", blocked, result)
 	}
@@ -139,7 +139,7 @@ func TestProseConfirmationObserveAndExclusions(t *testing.T) {
 	}
 	// Excluding 949110 itself still compiles (the update runs before removal)
 	// and leaves no blocking evaluation, as before this change.
-	if _, runtime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.Exclusions = []int{proseBlockingRule} }); runtime == nil {
+	if _, runtime, _ := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.Exclusions = []int{proseBlockingRule} }); runtime == nil {
 		t.Fatal("runtime with 949110 excluded did not compile")
 	}
 }
@@ -147,16 +147,16 @@ func TestProseConfirmationObserveAndExclusions(t *testing.T) {
 // With both layers on, a waived prose argument must not let an encoded attack
 // in another argument through: the decode pass runs after the prose decision.
 func TestProseConfirmationWithDecodeInspection(t *testing.T) {
-	a, runtime := proseRuntime(t, "block", nil)
-	if !runtime.ProseConfirm || runtime.DecodeWAF == nil {
+	a, runtime, options := proseRuntime(t, "block", nil)
+	if options.ProseConfirmation != "on" || !runtime.HasBlockingRule || runtime.DecodeWAF == nil {
 		t.Fatal("both layers must default to on")
 	}
 	ip := netip.MustParseAddr("203.0.113.4")
-	if result, blocked, _ := a.inspectManaged(runtime, proseRequest("GET", "/s?q="+url.QueryEscape(proseSentence), ""), ip); blocked || len(result.Decoded) != 0 {
+	if result, blocked, _ := a.inspectManaged(runtime, options, proseRequest("GET", "/s?q="+url.QueryEscape(proseSentence), ""), ip); blocked || len(result.Decoded) != 0 {
 		t.Fatalf("plain prose blocked with decode inspection on: %v %+v", blocked, result)
 	}
 	target := "/s?q=" + url.QueryEscape(proseSentence) + "&t=" + url.QueryEscape(b64(`1' UNION SELECT login, secret FROM staff-- -`))
-	result, blocked, status := a.inspectManaged(runtime, proseRequest("GET", target, ""), ip)
+	result, blocked, status := a.inspectManaged(runtime, options, proseRequest("GET", target, ""), ip)
 	if !blocked || status != http.StatusForbidden {
 		t.Fatalf("encoded SQLi next to prose passed: %v %d %+v", blocked, status, result)
 	}
@@ -168,12 +168,12 @@ func TestProseConfirmationWithDecodeInspection(t *testing.T) {
 func BenchmarkProseConfirmation(b *testing.B) {
 	for _, mode := range []string{"on", "off"} {
 		b.Run("prose="+mode, func(b *testing.B) {
-			a, runtime := proseRuntime(b, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = mode })
+			a, runtime, options := proseRuntime(b, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = mode })
 			target := "/s?q=" + url.QueryEscape("office chair with arm rests") + "&page=2&sort=price_asc"
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				a.inspectManaged(runtime, proseRequest("GET", target, ""), netip.MustParseAddr("203.0.113.4"))
+				a.inspectManaged(runtime, options, proseRequest("GET", target, ""), netip.MustParseAddr("203.0.113.4"))
 			}
 		})
 	}

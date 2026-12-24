@@ -45,9 +45,9 @@ func TestBraceExpansionCounts(t *testing.T) {
 
 func TestRegexCountPassesWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	field := "pattern=" + url.QueryEscape(countedRegex)
-	result, blocked := markupInspect(a, runtime, proseRequest("POST", "/fields", field))
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/fields", field))
 	if blocked || !slices.Equal(result.ProseWaived, []int{braceRule}) || !slices.Contains(result.RuleIDs, braceRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
@@ -55,12 +55,12 @@ func TestRegexCountPassesWithEvidence(t *testing.T) {
 		"second value": "&pattern=" + url.QueryEscape("{x,y}"), "other field": "&b=" + url.QueryEscape("{x,y}"), "name of a field": "&" + url.QueryEscape("[a]{1,2}") + "=1", "same value": url.QueryEscape(";{x,y}"),
 		"command": url.QueryEscape("\ncat /etc/passwd"), "SQL injection": url.QueryEscape("' union select a, b from c-- "),
 	} {
-		if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/fields", field+more)); !blocked {
+		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/fields", field+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := markupInspect(a, off, proseRequest("POST", "/fields", field)); !blocked || len(result.ProseWaived) > 0 {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/fields", field)); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

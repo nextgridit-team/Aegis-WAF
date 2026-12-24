@@ -7,6 +7,10 @@ import (
 	"sync"
 )
 
+// statusWriter wraps the http.ResponseWriter a proxied request runs with: it
+// records the response status for the access event, applies the connection
+// write deadline as the response progresses, and routes hijacked connections
+// through the site's hijack hook.
 type statusWriter struct {
 	limits         *connectionRequestState
 	responseSource string
@@ -56,6 +60,8 @@ func (w *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, buffer, e
 }
 
+// trackedConnection wraps a hijacked connection so the access event is
+// recorded exactly once, when the connection closes.
 type trackedConnection struct {
 	net.Conn
 	once   sync.Once

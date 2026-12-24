@@ -38,7 +38,7 @@ func TestMethodAllowlistNativeEnforcement(t *testing.T) {
 	// Managed signatures off: the policy-owned allowlist still enforces.
 	off := managedPublicFixture(t, up.URL, managedSignatureOptions{AllowedMethods: []string{"GET"}})
 	bindings := off.active.Load().policyBindings[1]
-	bindings[0].Managed = nil
+	bindings[0].ManagedOptions.Mode = "off"
 	if code, signals := probe(off, "PUT"); code != http.StatusForbidden {
 		t.Fatal("method allowlist silently unenforced with managed signatures off:", code)
 	} else if !containsSignal(signals, "method_not_allowed") {
@@ -50,7 +50,7 @@ func TestMethodAllowlistNativeEnforcement(t *testing.T) {
 	// Observe mode reports without blocking.
 	observe := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "observe", AllowedMethods: []string{"GET"}})
 	observeBindings := observe.active.Load().policyBindings[1]
-	observeBindings[0].Managed = nil
+	observeBindings[0].ManagedOptions.Mode = "off"
 	observeBindings[0].Protection.connectionMode = "observe"
 	if code, signals := probe(observe, "PUT"); code != 200 {
 		t.Fatal("observe mode blocked a disallowed method:", code)

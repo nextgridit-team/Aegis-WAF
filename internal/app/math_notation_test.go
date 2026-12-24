@@ -133,22 +133,22 @@ func FuzzMathNotation(f *testing.F) {
 
 func TestMathNotationPassesWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	a, runtime, options := packRuntime(t)
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
 	for rule, form := range mathForms {
 		field := "text=" + url.QueryEscape(form)
-		result, blocked := markupInspect(a, runtime, proseRequest("POST", "/lessons", field))
+		result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/lessons", field))
 		if blocked || !slices.Equal(result.ProseWaived, []int{rule}) || !slices.Contains(result.RuleIDs, rule) {
 			t.Errorf("%d: blocked=%v waived=%v ids=%v", rule, blocked, result.ProseWaived, result.RuleIDs)
 		}
 		for attack, more := range map[string]string{
 			"second value": "&text=" + url.QueryEscape("$(id)"), "other field": "&b=" + url.QueryEscape("$(id)"), "same value": url.QueryEscape(" $(id)"), "name of a field": "&" + url.QueryEscape("$(id)") + "=1", "SQL injection": url.QueryEscape("' or 1=1-- "),
 		} {
-			if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/lessons", field+more)); !blocked {
+			if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/lessons", field+more)); !blocked {
 				t.Errorf("%d: %s: passed: ids=%v waived=%v", rule, attack, result.RuleIDs, result.ProseWaived)
 			}
 		}
-		if result, blocked := markupInspect(off, offRuntime, proseRequest("POST", "/lessons", field)); !blocked || len(result.ProseWaived) > 0 {
+		if result, blocked := markupInspect(off, offRuntime, offOptions, proseRequest("POST", "/lessons", field)); !blocked || len(result.ProseWaived) > 0 {
 			t.Errorf("%d: off: blocked=%v waived=%v", rule, blocked, result.ProseWaived)
 		}
 	}
