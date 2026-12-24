@@ -135,9 +135,14 @@ const path = require("node:path");
       );
       // Traffic stays reachable from the sidebar while a Rules page is open.
       assert.equal(
-        await nav("Traffic").count(),
-        1,
-        "sidebar keeps the Traffic link on Rules pages",
+        await nav("Traffic").getAttribute("href"),
+        "#traffic",
+        "sidebar Traffic link points at the Traffic page on Rules pages",
+      );
+      assert.equal(
+        await nav("Traffic").isVisible(),
+        true,
+        "sidebar Traffic link is visible on Rules pages",
       );
     }
     assert.deepEqual(errors, []);
