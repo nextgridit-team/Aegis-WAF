@@ -172,14 +172,18 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 	api.call("PUT", path, input, 200)
 	input.Revision++
 	refresh()
-	// An unrelated policy edit reuses compiled immutable rules.
-	previous := a.active.Load().policyBindings[site][1].Managed
+	// An unrelated policy edit reuses the cached engine: no recompile.
+	previousKey := a.active.Load().policyBindings[site][1].ManagedKey
+	compiles := a.engines.stats().Compiles
 	input.Spec.Description = "description only"
 	api.call("PUT", path, input, 200)
 	input.Revision++
 	refresh()
-	if a.active.Load().policyBindings[site][1].Managed != previous {
-		t.Fatal("unchanged managed rules recompiled")
+	if a.active.Load().policyBindings[site][1].ManagedKey != previousKey {
+		t.Fatal("unchanged managed rules re-keyed")
+	}
+	if after := a.engines.stats().Compiles; after != compiles {
+		t.Fatal("unchanged managed rules recompiled:", after)
 	}
 	if e := a.storeAccessBatch(ctx, events); e != nil {
 		t.Fatal(e)
@@ -212,7 +216,7 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 			t.Fatalf("response policy not restored/enforced: %d %+v", w.Code, event.managed)
 		}
 		binding := replica.active.Load().policyBindings[site][1]
-		if binding.Managed.Options.ResponseBodyLimit != 128<<10 || binding.Managed.Options.BodyLimitAction != "process_partial" {
+		if binding.ManagedOptions.ResponseBodyLimit != 128<<10 || binding.ManagedOptions.BodyLimitAction != "process_partial" {
 			t.Fatal("body settings not preserved")
 		}
 		if e := a.storeAccessBatch(ctx, []accessEvent{event}); e != nil {

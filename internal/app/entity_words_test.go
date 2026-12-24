@@ -46,21 +46,21 @@ func TestEntityWordsKeepCommands(t *testing.T) {
 
 func TestEntityWordsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	markup, name := "text="+url.QueryEscape("<p>Food &amp; service</p>"), "text="+url.QueryEscape("Food & Service team")
 	for label, body := range map[string]string{"markup": markup, "name": name} {
-		result, blocked := markupInspect(a, runtime, proseRequest("POST", "/pages", body))
+		result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/pages", body))
 		if blocked || !slices.Equal(result.ProseWaived, []int{unixCommandRule}) || !slices.Contains(result.RuleIDs, unixCommandRule) {
 			t.Errorf("%s: blocked=%v waived=%v ids=%v", label, blocked, result.ProseWaived, result.RuleIDs)
 		}
 		for attack, more := range map[string]string{"second value": "&text=" + url.QueryEscape("x &amp; find /"), "same value": url.QueryEscape(" &amp; find /"), "SQL injection": url.QueryEscape("' union select a, b from c-- ")} {
-			if result, blocked := markupInspect(a, runtime, proseRequest("POST", "/pages", body+more)); !blocked {
+			if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/pages", body+more)); !blocked {
 				t.Errorf("%s and %s: passed: ids=%v waived=%v", label, attack, result.RuleIDs, result.ProseWaived)
 			}
 		}
 	}
-	_, off := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked := markupInspect(a, off, proseRequest("POST", "/pages", markup)); !blocked || len(result.ProseWaived) > 0 {
+	_, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	if result, blocked := markupInspect(a, off, offOptions, proseRequest("POST", "/pages", markup)); !blocked || len(result.ProseWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }

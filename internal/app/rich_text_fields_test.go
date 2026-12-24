@@ -22,20 +22,20 @@ const (
 // richTextRuntime compiles the shared engine the way a policy would: the
 // declarations live on the application, so the runtime never sees them.
 // Markup confirmation (#231) is off so these tests isolate the declaration.
-func richTextRuntime(t testing.TB, mode string) (*App, *managedSignatureRuntime) {
+func richTextRuntime(t testing.TB, mode string) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
-	a, runtime := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
-	return a, runtime
+	a, runtime, options := proseRuntime(t, mode, func(o *managedSignatureOptions) { o.MarkupConfirmation = "off" })
+	return a, runtime, options
 }
 
 // declared inspects one request the way the request path does: the
 // application's declarations are attached to the request only, never to the
 // engine, so two applications with different declarations still share the
 // engine compiled from the same policy options (#236).
-func declared(t testing.TB, a *App, runtime *managedSignatureRuntime, declarations []fieldDeclaration, r *http.Request) (managedSignatureResult, bool, int) {
+func (a *App) declared(t testing.TB, runtime *managedSignatureRuntime, options managedSignatureOptions, declarations []fieldDeclaration, r *http.Request) (managedSignatureResult, bool, int) {
 	t.Helper()
-	r = r.WithContext(withRichTextWaivers(r.Context(), effectiveRichTextWaivers(runtime.Options, declarations, r.URL.Path)))
-	return a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	r = r.WithContext(withRichTextWaivers(r.Context(), effectiveRichTextWaivers(options, declarations, r.URL.Path)))
+	return a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"), true)
 }
 
 // editorDeclarations is the application-side equivalent of the old policy
@@ -59,16 +59,16 @@ func TestRichTextDeclarationsLetBenignEditorSavesThrough(t *testing.T) {
 	t.Parallel()
 	// Baseline: without declarations the corpus saves block at the default
 	// threshold — the red-first precondition the feature exists for.
-	plain, plainRuntime := richTextRuntime(t, "block")
+	plain, plainRuntime, plainOptions := richTextRuntime(t, "block")
 	for name, r := range map[string]*http.Request{
 		"markdown": proseRequest("POST", "/kb/articles/draft", richTextMarkdownBody),
 		"html":     proseRequest("POST", "/pages/44/save", richTextHTMLBody),
 	} {
-		if result, blocked, status := declared(t, plain, plainRuntime, nil, r); !blocked || status != http.StatusForbidden {
+		if result, blocked, status := plain.declared(t, plainRuntime, plainOptions, nil, r); !blocked || status != http.StatusForbidden {
 			t.Fatalf("%s: precondition failed — the save must block without declarations (blocked=%v %d %+v)", name, blocked, status, result)
 		}
 	}
-	a, runtime := richTextRuntime(t, "block")
+	a, runtime, options := richTextRuntime(t, "block")
 	declarations := editorDeclarations("/kb/articles", "/pages/")
 	for name, r := range map[string]*http.Request{
 		"markdown": proseRequest("POST", "/kb/articles/draft", richTextMarkdownBody),
@@ -76,7 +76,7 @@ func TestRichTextDeclarationsLetBenignEditorSavesThrough(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			result, blocked, status := declared(t, a, runtime, declarations, r)
+			result, blocked, status := a.declared(t, runtime, options, declarations, r)
 			if blocked {
 				t.Fatalf("benign editor save blocked: %d %+v", status, result)
 			}
@@ -97,8 +97,8 @@ func TestRichTextDeclarationsLetBenignEditorSavesThrough(t *testing.T) {
 		})
 	}
 	// Observe mode reports the waiver without blocking.
-	observe, observeRuntime := richTextRuntime(t, "observe")
-	result, blocked, _ := declared(t, observe, observeRuntime, editorDeclarations("/pages/"), proseRequest("POST", "/pages/44/save", richTextHTMLBody))
+	observe, observeRuntime, observeOptions := richTextRuntime(t, "observe")
+	result, blocked, _ := observe.declared(t, observeRuntime, observeOptions, editorDeclarations("/pages/"), proseRequest("POST", "/pages/44/save", richTextHTMLBody))
 	if blocked || len(result.RichTextWaived) == 0 {
 		t.Fatalf("observe mode must report the waiver without blocking: blocked=%v %+v", blocked, result)
 	}
@@ -106,7 +106,7 @@ func TestRichTextDeclarationsLetBenignEditorSavesThrough(t *testing.T) {
 
 func TestRichTextDeclarationsKeepAttacksBlocked(t *testing.T) {
 	t.Parallel()
-	a, runtime := richTextRuntime(t, "block")
+	a, runtime, options := richTextRuntime(t, "block")
 	declarations := editorDeclarations("/pages/")
 	// Every payload sits in the DECLARED argument of a declared path.
 	for name, payload := range map[string]string{
@@ -118,7 +118,7 @@ func TestRichTextDeclarationsKeepAttacksBlocked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			body := "slug=about-us&content=" + url.QueryEscape(payload)
-			result, blocked, status := declared(t, a, runtime, declarations, proseRequest("POST", "/pages/44/save", body))
+			result, blocked, status := a.declared(t, runtime, options, declarations, proseRequest("POST", "/pages/44/save", body))
 			if !blocked || status != http.StatusForbidden {
 				t.Errorf("attack in a declared field passed: %d %+v", status, result)
 			}
@@ -135,11 +135,11 @@ func TestRichTextDeclarationsKeepAttacksBlocked(t *testing.T) {
 	// An attack in an UNDECLARED argument of the same request keeps its
 	// full weight: the waiver is per declared field name.
 	body := "slug=" + url.QueryEscape("<script>alert(document.cookie)</script>") + "&content=About+us"
-	if result, blocked, _ := declared(t, a, runtime, declarations, proseRequest("POST", "/pages/44/save", body)); !blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, declarations, proseRequest("POST", "/pages/44/save", body)); !blocked {
 		t.Fatalf("attack in an undeclared argument passed: %+v", result)
 	}
 	// The same argument name on an undeclared path keeps its weight too.
-	if result, blocked, _ := declared(t, a, runtime, declarations, proseRequest("POST", "/comments", "slug=about-us&content="+url.QueryEscape("<script>alert(document.cookie)</script>"))); !blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, declarations, proseRequest("POST", "/comments", "slug=about-us&content="+url.QueryEscape("<script>alert(document.cookie)</script>"))); !blocked {
 		t.Fatalf("attack on an undeclared path passed: %+v", result)
 	}
 }
@@ -151,39 +151,39 @@ func TestRichTextDeclarationsKeepAttacksBlocked(t *testing.T) {
 // reports with a json. prefix.
 func TestRichTextDeclarationsArePlacementScoped(t *testing.T) {
 	t.Parallel()
-	a, runtime := richTextRuntime(t, "block")
+	a, runtime, options := richTextRuntime(t, "block")
 	formOnly := []fieldDeclaration{{PathPrefix: "/pages/", Location: "form", FieldName: "content", ContentType: "rich-text"}}
 	queryPayload := richTextHTMLBody[strings.Index(richTextHTMLBody, "content=")+len("content="):]
 	// The benign HTML corpus in the query string: a form-only declaration
 	// must not waive it.
 	query := proseRequest("GET", "/pages/44/save?content="+queryPayload, "")
-	if result, blocked, _ := declared(t, a, runtime, formOnly, query); !blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, formOnly, query); !blocked {
 		t.Fatalf("form declaration waived a query argument: %+v", result)
 	}
 	// And a query-only declaration must not waive the body argument.
 	queryOnly := []fieldDeclaration{{PathPrefix: "/pages/", Location: "query", FieldName: "content", ContentType: "rich-text"}}
-	if result, blocked, _ := declared(t, a, runtime, queryOnly, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); !blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, queryOnly, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); !blocked {
 		t.Fatalf("query declaration waived a body argument: %+v", result)
 	}
 	// Both placements together reproduce the old argument_names behaviour
 	// exactly: either placement of the declared name is waived.
 	both := append(append([]fieldDeclaration{}, formOnly...), queryOnly...)
-	if result, blocked, _ := declared(t, a, runtime, both, query); blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, both, query); blocked {
 		t.Fatalf("form+query declarations did not waive the query argument: %+v", result)
 	}
-	if result, blocked, _ := declared(t, a, runtime, both, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, both, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); blocked {
 		t.Fatalf("form+query declarations did not waive the body argument: %+v", result)
 	}
 	// A JSON declaration covers the JSON body path the engine reports as
 	// json.content — written without the prefix, like a scoped exclusion.
 	jsonOnly := []fieldDeclaration{{PathPrefix: "/pages/", Location: "json", FieldName: "content", ContentType: "rich-text"}}
 	jsonBody := `{"slug":"about-us","content":"<section style=\"max-width:48rem\"><h2>About</h2><p>We build tooling for small teams.</p></section>"}`
-	if result, blocked, _ := declared(t, a, runtime, jsonOnly, jsonRequest("/pages/44/save", jsonBody)); blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, jsonOnly, jsonRequest("/pages/44/save", jsonBody)); blocked {
 		t.Fatalf("json declaration did not waive the body path: %+v", result)
 	}
 	// The same body path is not waived by a form declaration: the engine
 	// reports it as a json. argument, which a form name does not match.
-	if result, blocked, _ := declared(t, a, runtime, formOnly, jsonRequest("/pages/44/save", jsonBody)); !blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, formOnly, jsonRequest("/pages/44/save", jsonBody)); !blocked {
 		t.Fatalf("form declaration waived a JSON body path: %+v", result)
 	}
 }
@@ -199,24 +199,24 @@ func jsonRequest(target, body string) *http.Request {
 // can narrow which declarations are honoured.
 func TestRichTextDeclarationPolicySwitch(t *testing.T) {
 	t.Parallel()
-	a, runtime := richTextRuntime(t, "block")
+	a, runtime, options := richTextRuntime(t, "block")
 	declarations := editorDeclarations("/pages/")
-	off, offRuntime := richTextRuntime(t, "block")
-	offRuntime.Options.Declarations = "off"
-	if result, blocked, _ := declared(t, off, offRuntime, declarations, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); !blocked {
+	off, offRuntime, offOptions := richTextRuntime(t, "block")
+	offOptions.Declarations = "off"
+	if result, blocked, _ := off.declared(t, offRuntime, offOptions, declarations, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); !blocked {
 		t.Fatalf("policy with declarations off still waived: %+v", result)
 	}
 	// An empty or missing allowlist honours every known content type.
-	if waivers := effectiveRichTextWaivers(runtime.Options, declarations, "/pages/44/save"); waivers.empty() {
+	if waivers := effectiveRichTextWaivers(options, declarations, "/pages/44/save"); waivers.empty() {
 		t.Fatal("empty allowlist must honour rich-text declarations")
 	}
-	narrowed := *runtime
-	narrowed.Options.DeclarationContentTypes = []string{"rich-text"}
-	if waivers := effectiveRichTextWaivers(narrowed.Options, declarations, "/pages/44/save"); waivers.empty() {
+	narrowed := options
+	narrowed.DeclarationContentTypes = []string{"rich-text"}
+	if waivers := effectiveRichTextWaivers(narrowed, declarations, "/pages/44/save"); waivers.empty() {
 		t.Fatal("allowlist naming rich-text must honour rich-text declarations")
 	}
 	// A request that carries no declared argument never reports waivers.
-	if result, blocked, _ := declared(t, a, runtime, declarations, proseRequest("POST", "/pages/44/save", "slug=about-us")); blocked || len(result.RichTextWaived) != 0 {
+	if result, blocked, _ := a.declared(t, runtime, options, declarations, proseRequest("POST", "/pages/44/save", "slug=about-us")); blocked || len(result.RichTextWaived) != 0 {
 		t.Fatalf("undeclared request must not block or report waivers: blocked=%v %+v", blocked, result)
 	}
 }
@@ -226,12 +226,12 @@ func TestRichTextDeclarationPolicySwitch(t *testing.T) {
 // prefix does not leak onto another path with the same argument name.
 func TestRichTextDeclarationPathScope(t *testing.T) {
 	t.Parallel()
-	a, runtime := richTextRuntime(t, "block")
+	a, runtime, options := richTextRuntime(t, "block")
 	scoped := []fieldDeclaration{{PathPrefix: "/kb/articles", Location: "form", FieldName: "content", ContentType: "rich-text"}}
-	if result, blocked, _ := declared(t, a, runtime, scoped, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); !blocked {
+	if result, blocked, _ := a.declared(t, runtime, options, scoped, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); !blocked {
 		t.Fatalf("declaration leaked across paths: %+v", result)
 	}
-	if waivers := effectiveRichTextWaivers(runtime.Options, editorDeclarations("/pages/"), "//pages/./44/save"); !waivers.form["content"] {
+	if waivers := effectiveRichTextWaivers(options, editorDeclarations("/pages/"), "//pages/./44/save"); !waivers.form["content"] {
 		t.Fatalf("dot-segment path escaped the declaration: %+v", waivers)
 	}
 }

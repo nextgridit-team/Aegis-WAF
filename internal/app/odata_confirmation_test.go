@@ -20,7 +20,7 @@ func odataTarget(path string, options ...string) string {
 	return path + "?" + strings.Join(options, "&")
 }
 
-func inspectOData(a *App, runtime *managedSignatureRuntime, target, body string) (managedSignatureResult, bool) {
+func inspectOData(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, target, body string) (managedSignatureResult, bool) {
 	method := "GET"
 	if body != "" {
 		method = "POST"
@@ -30,13 +30,13 @@ func inspectOData(a *App, runtime *managedSignatureRuntime, target, body string)
 	if strings.HasPrefix(body, "{") {
 		r.Header.Set("Content-Type", "application/json")
 	}
-	result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
 func TestODataPassesWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for target, body := range map[string]string{
 		odataTarget("/odata/Orders", "$top=20", "$count=true"):                                                 "",
 		odataTarget("/odata/Orders", "$filter="):                                                               "",
@@ -48,21 +48,21 @@ func TestODataPassesWithEvidence(t *testing.T) {
 		"/odata/Orders?%24top=5": "",
 		"/api/$batch":            `{"requests":[{"id":"1","method":"GET","url":"/orders?$top=5&$filter=Name%20eq%20'x'"}]}`,
 	} {
-		result, blocked := inspectOData(a, runtime, target, body)
+		result, blocked := inspectOData(a, runtime, options, target, body)
 		if blocked || !slices.Contains(result.ODataWaived, odataOperatorRule) || !slices.Contains(result.RuleIDs, odataOperatorRule) {
 			t.Errorf("%s %s: blocked=%v waived=%v ids=%v", target, body, blocked, result.ODataWaived, result.RuleIDs)
 		}
 	}
 	off := func(o *managedSignatureOptions) { o.ODataConfirmation = "off" }
-	a, runtime = proseRuntime(t, "block", off)
-	if result, blocked := inspectOData(a, runtime, "/odata/Orders?$top=5", ""); !blocked || len(result.ODataWaived) > 0 {
+	a, runtime, options = proseRuntime(t, "block", off)
+	if result, blocked := inspectOData(a, runtime, options, "/odata/Orders?$top=5", ""); !blocked || len(result.ODataWaived) > 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.ODataWaived)
 	}
 }
 
 func TestODataLookAlikesStayBlocked(t *testing.T) {
 	t.Parallel()
-	a, runtime := packRuntime(t)
+	a, runtime, options := packRuntime(t)
 	for name, request := range map[string][2]string{
 		"operator":                {"/items?$gt=1", ""},
 		"nested name":             {"/items?a[$top]=1", ""},
@@ -81,7 +81,7 @@ func TestODataLookAlikesStayBlocked(t *testing.T) {
 		"script in a string":      {odataTarget("/items", "$filter=Name eq '<script>alert(1)</script>'"), ""},
 		"attack beside an option": {odataTarget("/items", "$top=5", "q=x' UNION SELECT a, b FROM c-- -"), ""},
 	} {
-		if result, blocked := inspectOData(a, runtime, request[0], request[1]); !blocked {
+		if result, blocked := inspectOData(a, runtime, options, request[0], request[1]); !blocked {
 			t.Errorf("%s: passed, ids=%v waived=%v", name, result.RuleIDs, result.ODataWaived)
 		}
 	}
@@ -94,19 +94,19 @@ func TestODataLiteralLimit(t *testing.T) {
 	filter := func(count int) string {
 		return odataTarget("/items", "$filter=Name in ("+strings.TrimSuffix(strings.Repeat("'ab',", count), ",")+")")
 	}
-	a, runtime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ArgumentLimit = 10 })
-	if result, blocked := inspectOData(a, runtime, filter(10), ""); blocked {
+	a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ArgumentLimit = 10 })
+	if result, blocked := inspectOData(a, runtime, options, filter(10), ""); blocked {
 		t.Errorf("at the argument limit: ids=%v", result.RuleIDs)
 	}
-	if _, blocked := inspectOData(a, runtime, filter(11), ""); !blocked {
+	if _, blocked := inspectOData(a, runtime, options, filter(11), ""); !blocked {
 		t.Error("beyond the argument limit: passed")
 	}
-	a, runtime = proseRuntime(t, "block", nil)
-	if _, blocked := inspectOData(a, runtime, filter(odataLiterals), ""); blocked {
+	a, runtime, options = proseRuntime(t, "block", nil)
+	if _, blocked := inspectOData(a, runtime, options, filter(odataLiterals), ""); blocked {
 		t.Error("at the literal limit: blocked")
 	}
 	half := strings.TrimPrefix(filter(odataLiterals/2+1), "/items?")
-	if _, blocked := inspectOData(a, runtime, "/items?"+half+"&"+half, ""); !blocked {
+	if _, blocked := inspectOData(a, runtime, options, "/items?"+half+"&"+half, ""); !blocked {
 		t.Error("beyond the literal limit in two values: passed")
 	}
 }
@@ -171,10 +171,10 @@ func BenchmarkODataConfirmation(b *testing.B) {
 		"plain": "/odata/Orders?page=2&size=20",
 	} {
 		for _, mode := range []string{"on", "off"} {
-			a, runtime := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.ODataConfirmation = mode })
+			a, runtime, options := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.ODataConfirmation = mode })
 			b.Run(name+" "+mode, func(b *testing.B) {
 				for range b.N {
-					inspectOData(a, runtime, target, "")
+					inspectOData(a, runtime, options, target, "")
 				}
 			})
 		}
