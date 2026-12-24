@@ -9,15 +9,15 @@ import (
 	"testing"
 )
 
-func templateForm(t *testing.T, body string) (*App, *managedSignatureRuntime, *http.Request) {
+func templateForm(t *testing.T, body string) (*App, *managedSignatureRuntime, managedSignatureOptions, *http.Request) {
 	t.Helper()
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader(body))
 	if e != nil {
 		t.Fatal(e)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	return a, runtime, req
+	return a, runtime, options, req
 }
 
 // TestPlaceholdersPassWithEvidence: values whose every $ belongs to a naming
@@ -32,20 +32,20 @@ func TestPlaceholdersPassWithEvidence(t *testing.T) {
 		"amount beside": "body=Your+invoice+of+%24100+is+due%3B+pay+by+%24%7Bdue_date%7D.",
 		"trailing sign": "body=Total%3A+%2450+and+%24%7Btax%7D",
 	} {
-		a, runtime, req := templateForm(t, body)
-		result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
+		a, runtime, options, req := templateForm(t, body)
+		result, blocked, _ := a.inspectManaged(runtime, options, req, netip.MustParseAddr("203.0.113.4"))
 		if blocked || len(result.TemplateWaived) == 0 {
 			t.Errorf("%s: blocked=%v waived=%v ids=%v", name, blocked, result.TemplateWaived, result.RuleIDs)
 		}
 	}
 	// JSON values confirm the same way.
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/translations", strings.NewReader(`{"welcome": "Hello ${name}!", "footer": "Sent to ${user.email}."}`))
 	if e != nil {
 		t.Fatal(e)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, req, netip.MustParseAddr("203.0.113.4"))
 	if blocked || len(result.TemplateWaived) == 0 {
 		t.Errorf("json: blocked=%v waived=%v ids=%v", blocked, result.TemplateWaived, result.RuleIDs)
 	}
@@ -70,8 +70,8 @@ func TestPlaceholderLookAlikesStayBlocked(t *testing.T) {
 		"sql beside":     "body=Hi+%24%7Buser.name%7D%2C+x%27+UNION+SELECT+login+FROM+accounts--+-",
 		"second value":   "t=Hi+%24%7Bname%7D&q=%24%7BIFS%7D",
 	} {
-		a, runtime, req := templateForm(t, body)
-		result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
+		a, runtime, options, req := templateForm(t, body)
+		result, blocked, _ := a.inspectManaged(runtime, options, req, netip.MustParseAddr("203.0.113.4"))
 		if !blocked {
 			t.Errorf("%s: passed, ids=%v waived=%v", name, result.RuleIDs, result.TemplateWaived)
 		}
@@ -81,13 +81,13 @@ func TestPlaceholderLookAlikesStayBlocked(t *testing.T) {
 // TestPlaceholderSetting: off restores the refusal.
 func TestPlaceholderSetting(t *testing.T) {
 	t.Parallel()
-	a, runtime := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.TemplateConfirmation = "off" })
+	a, runtime, options := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.TemplateConfirmation = "off" })
 	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader("body=Hi+%24%7Bname%7D"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, req, netip.MustParseAddr("203.0.113.4"))
 	if !blocked || len(result.TemplateWaived) != 0 {
 		t.Errorf("off: blocked=%v waived=%v", blocked, result.TemplateWaived)
 	}
@@ -134,14 +134,14 @@ func TestPlaceholderValue(t *testing.T) {
 // TestPlaceholderHeaderAndPath: header and path arguments never confirm.
 func TestPlaceholderHeaderAndPath(t *testing.T) {
 	t.Parallel()
-	a, runtime := decodeRuntime(t, "block", nil)
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	req, e := http.NewRequestWithContext(context.Background(), "POST", "http://template.test/admin/t", strings.NewReader("t=1"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Template", "Hi ${name}")
-	result, blocked, _ := a.inspectManaged(runtime, req, netip.MustParseAddr("203.0.113.4"))
+	result, blocked, _ := a.inspectManaged(runtime, options, req, netip.MustParseAddr("203.0.113.4"))
 	if !blocked || len(result.TemplateWaived) != 0 {
 		t.Errorf("header: blocked=%v waived=%v ids=%v", blocked, result.TemplateWaived, result.RuleIDs)
 	}

@@ -38,7 +38,7 @@ func (a *App) applyBundle(ctx context.Context, tx pgx.Tx, bundle *configBundle) 
 			return nil, e
 		}
 	}
-	if e := checkPolicyAssignments(ctx, tx, a.managedEngineLimit()); e != nil {
+	if e := checkPolicyAssignments(ctx, tx); e != nil {
 		return nil, e
 	}
 	if e := validateAddressConsumers(ctx, tx); e != nil {

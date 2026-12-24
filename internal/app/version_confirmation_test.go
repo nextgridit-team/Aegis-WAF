@@ -13,18 +13,18 @@ import (
 
 func TestVersionMentionsPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	a, runtime, options := proseRuntime(t, "block", nil)
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
 	for _, text := range []string{
 		"http/1.1", "HTTP/2", "We now support HTTP/2 and HTTP/3.", "Protocol: HTTP/1.1", "It uses HTTP/1.1",
 		"Hello,\r\n\r\nthe client falls back to HTTP/1.1, which is slow.\r\nThanks", "We use HTTP/3\nand it works", "Über HTTP/2 geht 100% mehr.",
 	} {
 		body := "text=" + url.QueryEscape(text)
-		result, blocked := inspectForm(a, runtime, body)
+		result, blocked := inspectForm(a, runtime, options, body)
 		if blocked || !slices.Equal(result.ProseWaived, []int{splittingRule}) || !slices.Contains(result.RuleIDs, splittingRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", text, blocked, result.ProseWaived, result.RuleIDs)
 		}
-		if result, blocked := inspectForm(off, offRuntime, body); !blocked || len(result.ProseWaived) != 0 {
+		if result, blocked := inspectForm(off, offRuntime, offOptions, body); !blocked || len(result.ProseWaived) != 0 {
 			t.Errorf("off: %q: blocked=%v waived=%v", text, blocked, result.ProseWaived)
 		}
 	}
@@ -81,20 +81,20 @@ func TestSplitMessagesStayCounted(t *testing.T) {
 // rules count.
 func TestVersionsOnlyInArguments(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, body := range map[string]string{
 		"name":        url.QueryEscape("HTTP/2 a") + "=1",
 		"other field": "a=HTTP/2&b=" + url.QueryEscape("x\r\nHTTP/1.1 200 OK"),
 		"other rule":  "a=" + url.QueryEscape("HTTP/2 <script>alert(1)</script>"),
 	} {
-		if result, blocked := inspectForm(a, runtime, body); !blocked {
+		if result, blocked := inspectForm(a, runtime, options, body); !blocked {
 			t.Errorf("%s passed: %v", name, result.RuleIDs)
 		}
 	}
 	for header, value := range map[string]string{"X-Text": "HTTP/2 a", "Cookie": "a=HTTP/2"} {
 		r := proseRequest("POST", "/profile", "a=b")
 		r.Header.Set(header, value)
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 		_ = r.Body.Close()
 		if !blocked || len(result.ProseWaived) != 0 {
 			t.Errorf("%s: blocked=%v waived=%v ids=%v", header, blocked, result.ProseWaived, result.RuleIDs)
