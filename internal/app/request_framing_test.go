@@ -18,16 +18,25 @@ import (
 // the same shape as the production listeners.
 func framingTestServer(t *testing.T, handler http.Handler, tlsConfig *tls.Config) string {
 	t.Helper()
+	return framingTestServerWithMaxHeaderBytes(t, handler, tlsConfig, 0)
+}
+
+func framingTestServerWithMaxHeaderBytes(t *testing.T, handler http.Handler, tlsConfig *tls.Config, maxHeaderBytes int) string {
+	t.Helper()
 	var lc net.ListenConfig
 	raw, e := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
 	}
-	listener := NewRequestFramingListener(raw)
-	if tlsConfig != nil {
-		listener = NewTLSRequestFramingListener(raw, tlsConfig)
+	var options []FramingOption
+	if maxHeaderBytes > 0 {
+		options = append(options, WithFramingMaxHeaderBytes(maxHeaderBytes))
 	}
-	srv := &http.Server{Handler: WithTLSState(handler), ReadHeaderTimeout: 5 * time.Second, TLSConfig: tlsConfig, ConnContext: (&App{}).ConnectionContext}
+	listener := NewRequestFramingListener(raw, options...)
+	if tlsConfig != nil {
+		listener = NewTLSRequestFramingListener(raw, tlsConfig, options...)
+	}
+	srv := &http.Server{Handler: WithTLSState(handler), ReadHeaderTimeout: 5 * time.Second, TLSConfig: tlsConfig, ConnContext: (&App{}).ConnectionContext, MaxHeaderBytes: maxHeaderBytes}
 	if tlsConfig != nil {
 		protocols := new(http.Protocols)
 		protocols.SetHTTP1(true)
@@ -357,6 +366,133 @@ func TestTLSRequestFramingKeepsHTTP2(t *testing.T) {
 	}
 }
 
+func TestTLSRequestFramingRejectsHTTP1FallbackAfterH2ALPN(t *testing.T) {
+	var seen atomic.Int32
+	config := framingTLSConfig(t)
+	addr := framingTestServer(t, tlsCheckingEchoHandler(t, &seen), config)
+	clientTLS := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, ServerName: "frame.example", NextProtos: []string{"h2"}}
+	conn := dialFraming(t, addr, clientTLS)
+	secured, ok := conn.(*tls.Conn)
+	if !ok {
+		t.Fatalf("connection is %T, want *tls.Conn", conn)
+	}
+	if proto := secured.ConnectionState().NegotiatedProtocol; proto != "h2" {
+		t.Fatalf("negotiated protocol %q, want h2", proto)
+	}
+	status, body := framingRoundTrip(t, bufio.NewReader(conn), conn, "POST / HTTP/1.1\r\nHost: frame.example\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n")
+	if status != http.StatusBadRequest || !strings.Contains(body, "ambiguous request framing") {
+		t.Fatalf("h2 ALPN with HTTP/1.1 framing: %d %q", status, body)
+	}
+	if seen.Load() != 0 {
+		t.Fatalf("handler saw %d requests, want 0", seen.Load())
+	}
+	conn = dialFraming(t, addr, clientTLS)
+	if status, body := framingRoundTrip(t, bufio.NewReader(conn), conn, "POST /ok HTTP/1.1\r\nHost: frame.example\r\nContent-Length: 5\r\n\r\nhello"); status != 200 || body != "hello" {
+		t.Fatalf("h2 ALPN HTTP/1.1 ordinary request: %d %q", status, body)
+	}
+	if seen.Load() != 1 {
+		t.Fatalf("handler saw %d requests, want 1", seen.Load())
+	}
+}
+
+func paddedAmbiguousRequest(t *testing.T, totalHeadBytes int) string {
+	t.Helper()
+	prefix := "POST / HTTP/1.1\r\nHost: frame.example\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\nX-Pad: "
+	body := "\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+	pad := totalHeadBytes - len(prefix) - len("\r\n\r\n")
+	if pad <= 0 {
+		t.Fatalf("target head %d leaves no room for padding", totalHeadBytes)
+	}
+	return prefix + strings.Repeat("a", pad) + body
+}
+
+func TestRequestFramingRejectsAmbiguousPaddedHeaderBlock(t *testing.T) {
+	cases := []struct {
+		name           string
+		maxHeaderBytes int
+		headBytes      int
+	}{
+		{name: "default 1 MiB listener slop window", maxHeaderBytes: 0, headBytes: 1_048_592},
+		{name: "configured small limit above slop", maxHeaderBytes: 1 << 16, headBytes: 68_000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.maxHeaderBytes > 0 && tc.headBytes >= tc.maxHeaderBytes+4096 {
+				t.Fatalf("test head %d is beyond net/http acceptance for max header bytes %d", tc.headBytes, tc.maxHeaderBytes)
+			}
+			var seen atomic.Int32
+			addr := framingTestServerWithMaxHeaderBytes(t, framingEchoHandler(t, &seen), nil, tc.maxHeaderBytes)
+			conn := dialFraming(t, addr, nil)
+			raw := paddedAmbiguousRequest(t, tc.headBytes)
+			if got := strings.Index(raw, "\r\n\r\n") + 4; got != tc.headBytes {
+				t.Fatalf("head is %d bytes, want %d", got, tc.headBytes)
+			}
+			status, body := framingRoundTrip(t, bufio.NewReader(conn), conn, raw)
+			if status != http.StatusBadRequest || !strings.Contains(body, "ambiguous request framing") {
+				t.Fatalf("padded ambiguous head: %d %q", status, body)
+			}
+			if seen.Load() != 0 {
+				t.Fatalf("handler saw %d requests, want 0", seen.Load())
+			}
+		})
+	}
+}
+
+func TestRequestFramingDeliversAcceptedResponseBeforeRejection(t *testing.T) {
+	var seen atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	addr := framingTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		seen.Add(1)
+		close(started)
+		<-release
+		if _, e := io.WriteString(w, "first"); e != nil {
+			t.Errorf("write first response: %v", e)
+		}
+	}), nil)
+	conn := dialFraming(t, addr, nil)
+	reader := bufio.NewReader(conn)
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	pipelined := "GET /one HTTP/1.1\r\nHost: frame.example\r\n\r\nPOST /two HTTP/1.1\r\nHost: frame.example\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+	if _, e := io.WriteString(conn, pipelined); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler did not start")
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	for i, wantStatus := range []int{http.StatusOK, http.StatusBadRequest} {
+		res, e := http.ReadResponse(reader, nil)
+		if e != nil {
+			t.Fatalf("read response %d: %v", i, e)
+		}
+		body, readErr := io.ReadAll(res.Body)
+		if cerr := res.Body.Close(); cerr != nil {
+			t.Errorf("close response %d body: %v", i, cerr)
+		}
+		if readErr != nil {
+			t.Fatalf("read response %d body: %v", i, readErr)
+		}
+		if res.StatusCode != wantStatus {
+			t.Fatalf("response %d status %d, want %d (body %q)", i, res.StatusCode, wantStatus, body)
+		}
+		if i == 0 && string(body) != "first" {
+			t.Fatalf("first response body %q, want %q", body, "first")
+		}
+		if i == 1 && !strings.Contains(string(body), "ambiguous request framing") {
+			t.Fatalf("second response body %q does not name the rejection", body)
+		}
+	}
+	if seen.Load() != 1 {
+		t.Fatalf("handler saw %d requests, want 1", seen.Load())
+	}
+}
+
 func TestUnwrapConnectionFindsFingerprintConn(t *testing.T) {
 	client, server := net.Pipe()
 	defer func() {
@@ -368,7 +504,7 @@ func TestUnwrapConnectionFindsFingerprintConn(t *testing.T) {
 		}
 	}()
 	secured := tls.Server(&fingerprintConn{Conn: server}, &tls.Config{MinVersion: tls.VersionTLS12})
-	guarded := &tlsFramingConn{framingConn: newFramingConn(secured, secured), secured: secured}
+	guarded := &tlsFramingConn{framingConn: newFramingConn(secured, secured, framingDefaultHeaderLimit), secured: secured}
 	conn, ok := unwrapConnection(guarded).(*tls.Conn)
 	if !ok {
 		t.Fatalf("unwrap produced %T, want *tls.Conn", unwrapConnection(guarded))

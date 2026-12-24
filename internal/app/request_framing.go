@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,10 +26,17 @@ import (
 // the exact bytes it received, and answers 400 without forwarding when a
 // request carries both headers or more than one Content-Length.
 const (
-	framingHeaderLimit  = 1 << 20
-	framingChunkLineMax = 4096
-	framingReadBuffer   = 32 << 10
-	framingDenialBody   = "ambiguous request framing declined\n"
+	framingDefaultMaxHeaderBytes = 1 << 20
+	// net/http accepts a header block up to MaxHeaderBytes plus its 4096-byte
+	// bufio slop before answering 431. The guard's limit sits above that and
+	// adds its own margin so no request net/http would accept passes unguarded.
+	framingServerReadSlop     = 4096
+	framingGuardHeaderMargin  = 4096
+	framingDefaultHeaderLimit = framingDefaultMaxHeaderBytes + framingServerReadSlop + framingGuardHeaderMargin
+	framingChunkLineMax       = 4096
+	framingReadBuffer         = 32 << 10
+	framingDenialBody         = "ambiguous request framing declined\n"
+	http2ClientPreface        = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 )
 
 var errFramingRejected = errors.New("ambiguous request framing")
@@ -40,38 +48,75 @@ func framingRejection() []byte {
 	return []byte(head + framingDenialBody)
 }
 
+// FramingOption adjusts the request framing guard for one listener.
+type FramingOption func(*framingConfig)
+
+type framingConfig struct {
+	headerLimit int
+}
+
+// WithFramingMaxHeaderBytes sets the guard's header-block limit from the HTTP
+// server's configured MaxHeaderBytes. A value of zero or less uses the net/http
+// default of 1 MiB.
+func WithFramingMaxHeaderBytes(maxHeaderBytes int) FramingOption {
+	return func(cfg *framingConfig) {
+		if maxHeaderBytes <= 0 {
+			maxHeaderBytes = framingDefaultMaxHeaderBytes
+		}
+		cfg.headerLimit = maxHeaderBytes + framingServerReadSlop + framingGuardHeaderMargin
+	}
+}
+
+func framingConfigWith(options []FramingOption) framingConfig {
+	cfg := framingConfig{headerLimit: framingDefaultHeaderLimit}
+	for _, option := range options {
+		if option != nil {
+			option(&cfg)
+		}
+	}
+	return cfg
+}
+
 // NewRequestFramingListener wraps a plaintext HTTP listener so every accepted
 // connection passes through the request framing guard before net/http parses
 // it. Other malformed framing stays with net/http and its normal error
 // responses; only ambiguous Content-Length and Transfer-Encoding combinations
 // are refused here.
-func NewRequestFramingListener(l net.Listener) net.Listener {
-	return &framingListener{Listener: l}
+func NewRequestFramingListener(l net.Listener, options ...FramingOption) net.Listener {
+	cfg := framingConfigWith(options)
+	return &framingListener{Listener: l, headerLimit: cfg.headerLimit}
 }
 
-type framingListener struct{ net.Listener }
+type framingListener struct {
+	net.Listener
+	headerLimit int
+}
 
 func (l *framingListener) Accept() (net.Conn, error) {
 	c, e := l.Listener.Accept()
 	if e != nil {
 		return nil, e
 	}
-	return newFramingConn(c, nil), nil
+	return newFramingConn(c, nil, l.headerLimit), nil
 }
 
 // NewTLSRequestFramingListener terminates TLS above l with config and applies
-// the request framing guard to the decrypted HTTP/1.1 stream. HTTP/2
-// connections negotiated through ALPN pass through unchanged; their header
-// framing is validated by the HTTP/2 implementation. The returned connection
-// reports its TLS state and performs the handshake for http.Server, so the
-// listener can be passed to Server.Serve in place of Server.ServeTLS.
-func NewTLSRequestFramingListener(l net.Listener, config *tls.Config) net.Listener {
-	return &tlsFramingListener{Listener: l, config: config}
+// the request framing guard to the decrypted HTTP/1.1 stream. A connection
+// that negotiates h2 through ALPN passes through unchanged only while it sends
+// the HTTP/2 client preface; an HTTP/1.1 fallback still goes through the
+// guard. HTTP/2 header framing is validated by the HTTP/2 implementation. The
+// returned connection reports its TLS state and performs the handshake for
+// http.Server, so the listener can be passed to Server.Serve in place of
+// Server.ServeTLS.
+func NewTLSRequestFramingListener(l net.Listener, config *tls.Config, options ...FramingOption) net.Listener {
+	cfg := framingConfigWith(options)
+	return &tlsFramingListener{Listener: l, config: config, headerLimit: cfg.headerLimit}
 }
 
 type tlsFramingListener struct {
 	net.Listener
-	config *tls.Config
+	config      *tls.Config
+	headerLimit int
 }
 
 func (l *tlsFramingListener) Accept() (net.Conn, error) {
@@ -80,7 +125,7 @@ func (l *tlsFramingListener) Accept() (net.Conn, error) {
 		return nil, e
 	}
 	secured := tls.Server(c, l.config)
-	return &tlsFramingConn{framingConn: newFramingConn(secured, secured), secured: secured}, nil
+	return &tlsFramingConn{framingConn: newFramingConn(secured, secured, l.headerLimit), secured: secured}, nil
 }
 
 // framingConn feeds the HTTP server a validated copy of the client's byte
@@ -89,18 +134,28 @@ func (l *tlsFramingListener) Accept() (net.Conn, error) {
 // the other end of that pipe. Writes and address lookups go straight to the
 // client connection.
 type framingConn struct {
-	raw        net.Conn
-	secured    *tls.Conn
-	pipeServer net.Conn
-	pipePump   net.Conn
-	start      sync.Once
-	handshake  sync.Once
-	hsErr      error
+	raw           net.Conn
+	secured       *tls.Conn
+	pipeServer    net.Conn
+	pipePump      net.Conn
+	headerLimit   int
+	start         sync.Once
+	handshake     sync.Once
+	hsErr         error
+	sniffMu       sync.Mutex
+	sniffReader   *bufio.Reader
+	sniffed       bool
+	speaksHTTP2   bool
+	pendingBytes  []byte
+	rejectPending atomic.Bool
 }
 
-func newFramingConn(c net.Conn, secured *tls.Conn) *framingConn {
+func newFramingConn(c net.Conn, secured *tls.Conn, headerLimit int) *framingConn {
+	if headerLimit <= 0 {
+		headerLimit = framingDefaultHeaderLimit
+	}
 	server, pump := net.Pipe()
-	return &framingConn{raw: c, secured: secured, pipeServer: server, pipePump: pump}
+	return &framingConn{raw: c, secured: secured, pipeServer: server, pipePump: pump, headerLimit: headerLimit}
 }
 
 // tlsFramingConn exposes the wrapped TLS connection for client fingerprint
@@ -153,11 +208,61 @@ func (c *framingConn) Read(p []byte) (int, error) {
 			return 0, e
 		}
 		if c.secured.ConnectionState().NegotiatedProtocol == "h2" {
-			return c.raw.Read(p)
+			return c.readHTTP2OrGuard(p)
 		}
 	}
 	c.start.Do(c.startPump)
 	return c.pipeServer.Read(p)
+}
+
+// readHTTP2OrGuard keeps the raw pass-through only for a connection that
+// actually opens with the HTTP/2 client preface. net/http decides between
+// unencrypted HTTP/2 and HTTP/1.1 by sniffing that preface, so a client that
+// negotiates h2 through ALPN and then sends HTTP/1.1 must still go through the
+// framing guard.
+func (c *framingConn) readHTTP2OrGuard(p []byte) (int, error) {
+	c.sniffMu.Lock()
+	if !c.sniffed {
+		if e := c.sniffClientPrefaceLocked(); e != nil {
+			c.sniffMu.Unlock()
+			return 0, e
+		}
+	}
+	if c.speaksHTTP2 {
+		n, e := c.sniffReader.Read(p)
+		c.sniffMu.Unlock()
+		return n, e
+	}
+	c.sniffMu.Unlock()
+	c.start.Do(c.startPump)
+	return c.pipeServer.Read(p)
+}
+
+func (c *framingConn) sniffClientPrefaceLocked() error {
+	if c.sniffReader == nil {
+		c.sniffReader = bufio.NewReaderSize(c.raw, framingReadBuffer)
+	}
+	got, e := c.sniffReader.Peek(len(http2ClientPreface))
+	if e != nil {
+		var netErr net.Error
+		if errors.As(e, &netErr) && netErr.Timeout() {
+			return e
+		}
+	}
+	speaksHTTP2 := e == nil && string(got) == http2ClientPreface
+	if !speaksHTTP2 {
+		buffered := c.sniffReader.Buffered()
+		if buffered > 0 {
+			prefix := make([]byte, buffered)
+			if _, readErr := io.ReadFull(c.sniffReader, prefix); readErr != nil {
+				return readErr
+			}
+			c.pendingBytes = prefix
+		}
+	}
+	c.speaksHTTP2 = speaksHTTP2
+	c.sniffed = true
+	return nil
 }
 
 func (c *framingConn) handshakeTLS() error {
@@ -176,9 +281,21 @@ func (c *framingConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
 
 func (c *framingConn) Close() error {
 	pipeErr := c.pipeServer.Close()
+	var rejectErr error
+	if c.rejectPending.Swap(false) {
+		if _, e := c.raw.Write(framingRejection()); e != nil {
+			slog.Debug("writing framing rejection failed", "error", e)
+			if !errors.Is(e, net.ErrClosed) && !errors.Is(e, io.ErrClosedPipe) {
+				rejectErr = e
+			}
+		}
+	}
 	rawErr := c.raw.Close()
 	if pipeErr != nil && !errors.Is(pipeErr, io.ErrClosedPipe) {
 		return pipeErr
+	}
+	if rejectErr != nil {
+		return rejectErr
 	}
 	if rawErr != nil && !errors.Is(rawErr, net.ErrClosed) {
 		return rawErr
@@ -208,9 +325,16 @@ func (c *framingConn) SetWriteDeadline(t time.Time) error {
 }
 
 func (c *framingConn) startPump() {
+	c.sniffMu.Lock()
+	prefix := c.pendingBytes
+	c.pendingBytes = nil
+	c.sniffMu.Unlock()
 	go func() {
-		source := &retryDeadlineReader{conn: c.raw}
-		pump := &framingPump{r: bufio.NewReaderSize(source, framingReadBuffer), out: c.pipePump, buf: make([]byte, framingReadBuffer)}
+		var source io.Reader = &retryDeadlineReader{conn: c.raw}
+		if len(prefix) > 0 {
+			source = io.MultiReader(bytes.NewReader(prefix), source)
+		}
+		pump := &framingPump{r: bufio.NewReaderSize(source, framingReadBuffer), out: c.pipePump, buf: make([]byte, framingReadBuffer), headerLimit: c.headerLimit}
 		c.finish(pump.run())
 	}()
 }
@@ -239,17 +363,12 @@ func (r *retryDeadlineReader) Read(p []byte) (int, error) {
 }
 
 // finish signals the server side of the pipe that no more bytes will arrive.
-// A rejected request also receives the fixed 400 response and has its
-// connection closed; every other ending (client EOF, server close) leaves the
-// server to close the connection.
+// A rejected request is answered with the fixed 400 response when the server
+// closes the connection, so a response already being served on the same
+// connection is flushed before the rejection is written.
 func (c *framingConn) finish(runErr error) {
 	if errors.Is(runErr, errFramingRejected) {
-		if _, e := c.raw.Write(framingRejection()); e != nil {
-			slog.Debug("writing framing rejection failed", "error", e)
-		}
-		if e := c.raw.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
-			slog.Debug("closing rejected connection failed", "error", e)
-		}
+		c.rejectPending.Store(true)
 	}
 	if e := c.pipePump.Close(); e != nil && !errors.Is(e, io.ErrClosedPipe) {
 		slog.Debug("closing framing pipe failed", "error", e)
@@ -283,9 +402,10 @@ type parsedHeaders struct {
 }
 
 type framingPump struct {
-	r   *bufio.Reader
-	out io.Writer
-	buf []byte
+	r           *bufio.Reader
+	out         io.Writer
+	buf         []byte
+	headerLimit int
 }
 
 func (p *framingPump) run() error {
@@ -325,7 +445,7 @@ func (p *framingPump) run() error {
 func (p *framingPump) readHead(previousMethod string) ([]byte, requestFraming, error) {
 	var head []byte
 	var plan requestFraming
-	line, e := p.readLine(framingHeaderLimit)
+	line, e := p.readLine(p.headerLimit)
 	head = append(head, line...)
 	if e != nil {
 		return head, plan, headReadError(e)
@@ -335,7 +455,7 @@ func (p *framingPump) readHead(previousMethod string) ([]byte, requestFraming, e
 	skipped := 0
 	for previousMethod == "POST" && isBlankLine(line) && skipped+len(line) <= 4 {
 		skipped += len(line)
-		line, e = p.readLine(framingHeaderLimit - len(head))
+		line, e = p.readLine(p.headerLimit - len(head))
 		head = append(head, line...)
 		if e != nil {
 			return head, plan, headReadError(e)
@@ -367,15 +487,15 @@ func headReadError(e error) error {
 func (p *framingPump) readHeaders(head *[]byte) (parsedHeaders, error) {
 	var parsed parsedHeaders
 	for {
-		if len(*head) >= framingHeaderLimit {
+		if len(*head) >= p.headerLimit {
 			return parsed, errFramingPassthrough
 		}
-		line, e := p.readLine(framingHeaderLimit - len(*head))
+		line, e := p.readLine(p.headerLimit - len(*head))
 		*head = append(*head, line...)
 		if e != nil {
 			return parsed, headReadError(e)
 		}
-		if len(*head) > framingHeaderLimit {
+		if len(*head) > p.headerLimit {
 			return parsed, errFramingPassthrough
 		}
 		if isBlankLine(line) {
@@ -588,7 +708,7 @@ func (p *framingPump) copyChunkEnd() error {
 }
 
 func (p *framingPump) copyTrailers() error {
-	remaining := framingHeaderLimit
+	remaining := p.headerLimit
 	for {
 		line, e := p.readLine(framingChunkLineMax)
 		if len(line) > 0 {

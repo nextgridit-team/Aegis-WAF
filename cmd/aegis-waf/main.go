@@ -174,15 +174,15 @@ func run() error {
 			listeners[i] = app.NewFingerprintListener(l)
 			s.TLSConfig = a.TLSConfig()
 			s.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
-			listeners[i] = app.NewTLSRequestFramingListener(listeners[i], s.TLSConfig)
+			listeners[i] = app.NewTLSRequestFramingListener(listeners[i], s.TLSConfig, app.WithFramingMaxHeaderBytes(s.MaxHeaderBytes))
 			s.Protocols = negotiatedProtocols()
 		case i == 2 && cfg.ManagementTLS:
 			s.TLSConfig = a.ManagementTLSConfig()
 			s.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
-			listeners[i] = app.NewTLSRequestFramingListener(l, s.TLSConfig)
+			listeners[i] = app.NewTLSRequestFramingListener(l, s.TLSConfig, app.WithFramingMaxHeaderBytes(s.MaxHeaderBytes))
 			s.Protocols = negotiatedProtocols()
 		default:
-			listeners[i] = app.NewRequestFramingListener(l)
+			listeners[i] = app.NewRequestFramingListener(l, app.WithFramingMaxHeaderBytes(s.MaxHeaderBytes))
 		}
 		servers = append(servers, s)
 	}

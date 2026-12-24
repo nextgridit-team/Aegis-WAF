@@ -10,9 +10,11 @@ harness checks those guarantees.
 
 The gateways wrap every HTTP and HTTPS listener in a request framing guard
 (`internal/app/request_framing.go`). For TLS the guard runs above the TLS
-handshake on the decrypted HTTP/1.1 stream; HTTP/2 connections negotiated
-through ALPN pass unchanged to the HTTP/2 implementation, which applies its own
-framing checks.
+handshake on the decrypted HTTP/1.1 stream. A connection that negotiates h2
+through ALPN passes unchanged only while it opens with the HTTP/2 client
+preface; an HTTP/1.1 fallback on the same connection still goes through the
+guard. HTTP/2 connections pass to the HTTP/2 implementation, which applies its
+own framing checks.
 
 A request is answered with `400 Bad Request` (`ambiguous request framing
 declined`) and the connection is closed without forwarding when it carries:
@@ -26,16 +28,21 @@ declined`) and the connection is closed without forwarding when it carries:
 
 Requests rejected by the guard reach neither the application nor the access
 log: the decision happens at the listener, before `net/http` parses the
-request. The guard forwards every byte it accepts.
+request. The guard forwards every byte it accepts. When a rejected request is
+pipelined behind an accepted request on the same connection, the accepted
+request's response is completed and flushed before the rejection is written,
+then the connection closes.
 
 Other malformed framing is delegated to `net/http`, which rejects it without
 forwarding the request. Under the included baseline policy this includes a
 `Content-Length` list (`5, 5`), a non-numeric or negative length, an unsupported
 or repeated `Transfer-Encoding` value (501), a bare LF in a chunk-size line, an
 oversized chunk size, a malformed chunk terminator, and whitespace before a
-header colon. A header block larger than the 1 MiB listener limit is left to
-`net/http`, which answers 431. Chunk-size lines are bounded at 4096 bytes,
-matching `net/http`.
+header colon. The guard's header-block limit is derived from the listener's
+configured `MaxHeaderBytes` and sits above the `MaxHeaderBytes + 4096` read
+limit `net/http` accepts before it answers 431, so ambiguous framing is refused
+throughout the range `net/http` would otherwise serve. Chunk-size lines are
+bounded at 4096 bytes, matching `net/http`.
 
 The HTTP/2 implementation rejects `content-length` with `transfer-encoding`,
 any `transfer-encoding` value (`chunked`, `trailers` and other values), a
