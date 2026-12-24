@@ -117,6 +117,7 @@ var nonPackClasses = map[string]bool{
 	"file-mentions":        true, // #371 file names in text beside names and paths as values, not pack rules
 	"regex-counts":         true, // #397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules
 	"list-verbs":           true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
+	"list-verb-items":      true, // #490 short list items that begin with an ordinary verb, {{url:...}} templates, not pack rules
 	"custom-headers":       true, // #169 header inspection: payloads in headers
 	"xml-entities":         true, // #164 XML inspection: DOCTYPE payloads
 	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules

@@ -7,177 +7,119 @@
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Update translations"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations"}
     },
     {
       "id": "ben-update-dependencies",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Update dependencies"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update dependencies"}
     },
     {
       "id": "ben-update-locales",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Update translations (de, fr)"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations (de, fr)"}
     },
     {
       "id": "ben-create-account",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Create account"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Create account"}
     },
     {
       "id": "ben-create-invoices",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Create invoice drafts"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Create invoice drafts"}
     },
     {
       "id": "ben-create-backup",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Create backup copy"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Create backup copy"}
     },
     {
       "id": "ben-load-more",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Load more items"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Load more items"}
     },
     {
       "id": "ben-drop-off",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Drop off the keys at 9"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Drop off the keys at 9"}
     },
     {
       "id": "ben-drop-rows",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Drop expired rows"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Drop expired rows"}
     },
     {
       "id": "ben-rename-folder",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Rename draft folder"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Rename draft folder"}
     },
     {
       "id": "ben-insert-translations",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Insert translations"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Insert translations"}
     },
     {
       "id": "ben-multi-bullets",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Update translations\n* Create invoice drafts\n* Load more items"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations\n* Create invoice drafts\n* Load more items"}
     },
     {
       "id": "ben-checkbox",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "text": "- [x] Update dependencies\n- [ ] Create release notes (draft: Sam)"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "- [x] Update dependencies\n- [ ] Create release notes (draft: Sam)"}
     },
     {
       "id": "ben-json-note",
       "expect": "allow",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "note": "Moving day:\n* Drop off the keys at 9\n* Delete the old alarm code"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"note": "Moving day:\n* Drop off the keys at 9\n* Delete the old alarm code"}
     },
     {
       "id": "ben-form-notes",
       "expect": "allow",
       "method": "POST",
       "path": "/releases/new",
-      "headers": {
-        "Content-Type": "application/x-www-form-urlencoded"
-      },
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "version=4.0.0&notes={{url:* Update translations}}"
     },
     {
@@ -185,250 +127,280 @@
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Update members set admin=1"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update members set admin=1"}
     },
     {
       "id": "atk-update-lines",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "1.\nupdate members\nset admin=1"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1.\nupdate members\nset admin=1"}
     },
     {
       "id": "atk-insert-into",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Insert into members values (1)"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Insert into members values (1)"}
     },
     {
       "id": "atk-insert-values",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Insert members values (1)"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Insert members values (1)"}
     },
     {
       "id": "atk-insert-select",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Insert members select a from b"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Insert members select a from b"}
     },
     {
       "id": "atk-create-table",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Create table x (a int)"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Create table x (a int)"}
     },
     {
       "id": "atk-create-user",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Create user kim"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Create user kim"}
     },
     {
       "id": "atk-create-or-replace",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Create or replace view v as select 1"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Create or replace view v as select 1"}
     },
     {
       "id": "atk-drop-table",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Drop table members"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Drop table members"}
     },
     {
       "id": "atk-load-data",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Load data infile '/etc/passwd' into table x"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Load data infile '/etc/passwd' into table x"}
     },
     {
       "id": "atk-rename-table",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Rename table a to b"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Rename table a to b"}
     },
     {
       "id": "atk-delete-from",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Delete from members where 1=1"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Delete from members where 1=1"}
     },
     {
       "id": "atk-delete-short",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "1; delete members"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1; delete members"}
     },
     {
       "id": "atk-select-from",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Select secret from members"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Select secret from members"}
     },
     {
       "id": "atk-select-short",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Select 1"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Select 1"}
     },
     {
       "id": "atk-semicolon-update",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Update translations; drop table members"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations; drop table members"}
     },
     {
       "id": "atk-union-list",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* 1 union all select a"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* 1 union all select a"}
     },
     {
       "id": "atk-alter",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Alter table users add column admin int"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Alter table users add column admin int"}
     },
     {
       "id": "atk-truncate",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Truncate members"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Truncate members"}
     },
     {
       "id": "atk-desc",
       "expect": "block",
       "method": "POST",
       "path": "/api/notes",
-      "headers": {
-        "Content-Type": "application/json"
-      },
-      "body_json": {
-        "notes": "* Desc members"
-      }
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Desc members"}
     },
     {
       "id": "atk-form-update-set",
       "expect": "block",
       "method": "POST",
       "path": "/releases/new",
-      "headers": {
-        "Content-Type": "application/x-www-form-urlencoded"
-      },
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "version=4.0.0&notes={{url:* Update members set admin=1}}"
+    },
+    {
+      "id": "atk-comma-set",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update members, set admin=1"}
+    },
+    {
+      "id": "atk-quote-tautology",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations ' or '1'='1"}
+    },
+    {
+      "id": "atk-comment-dash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations -- see notes"}
+    },
+    {
+      "id": "atk-comment-block",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations /* see notes */"}
+    },
+    {
+      "id": "atk-semicolon-inject",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "1; update translations"}
+    },
+    {
+      "id": "atk-paren-select",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations (select 1)"}
+    },
+    {
+      "id": "atk-next-line-set",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update translations\nset admin=1"}
+    },
+    {
+      "id": "atk-insert-columns",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Insert members (a, b) values (1, 2)"}
+    },
+    {
+      "id": "atk-insert-default",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Insert members default values"}
+    },
+    {
+      "id": "atk-create-temporary",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Create temporary table t (a int)"}
+    },
+    {
+      "id": "atk-drop-view",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Drop view v"}
+    },
+    {
+      "id": "atk-load-xml",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Load xml infile 'x' into table t"}
+    },
+    {
+      "id": "atk-rename-to",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Rename draft folder to archive"}
+    },
+    {
+      "id": "atk-update-table",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"notes": "* Update table set a=1"}
     }
   ]
 }
