@@ -112,6 +112,28 @@
       "note": "Deep authority through userinfo: a 250-character userinfo prefix before a homoglyph host; the authority span includes the userinfo part, so a fixed window cannot cover it."
     },
     {
+      "id": "hg-a12",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "body": "url=HTTP://ⓔⓧⓐⓜⓟⓛⓔ.com/fetch",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Uppercase scheme: schemes are case-insensitive, so the host must match without relying on lowercase input."
+    },
+    {
+      "id": "hg-a13",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "body": "url=WWW.ｗｉｎｄｏｗｓ.com%2Fhook",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "note": "Uppercase www prefix with a fullwidth label and an ASCII TLD: the scheme/www alternative must be case-insensitive."
+    },
+    {
       "id": "hg-b1",
       "expect": "allow",
       "method": "POST",

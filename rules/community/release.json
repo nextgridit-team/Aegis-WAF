@@ -1,12 +1,12 @@
 {
   "schema_version": 4,
   "name": "Aegis community mitigation rules",
-  "revision": 27,
+  "revision": 30,
   "package": {
     "path": "community-rules.zip",
-    "sha256": "9f67853351954cf26bcac5b23b908943beccb563c3c1e28e143c83dc06bcfad6",
+    "sha256": "fd4a0cafb249a0599069b193ba9a88ee68ff6d61861b34493ca9103a798ce7c1",
     "rule_count": 100,
-    "size_bytes": 150662,
+    "size_bytes": 150799,
     "detections": {
       "file_count": 13
     }
