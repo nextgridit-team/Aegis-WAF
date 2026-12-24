@@ -1,0 +1,8 @@
+---
+category: Changed
+title: Trimmed investigation responses: snapshot opt-in and history summaries
+---
+
+- **The frozen policy snapshot no longer dominates request investigation responses.** `GET /api/access-logs/{id}` and the MCP `get_request_details` tool omitted nothing from the recorded policy spec, so a single investigation response could be megabytes with ~97% of it the snapshot. The response now omits `policy_snapshot` by default — the `event` field still names the policy and its revision, and the matched custom rules keep their recorded definitions, so drafting an exception needs nothing more. Pass `?include_policy_snapshot=true` (REST) or `include_policy_snapshot:true` (MCP tool input) for the full snapshot; the dashboard passes the flag where it renders the recorded definition.
+- **Revision histories gained a summary form and a limit.** `GET /api/policies/{id}/history` and `GET /api/rules/{id}/history` accept `limit` (1–100, default 20; malformed values return 400) and `summary=true`, which omits full specs and reports each revision's top-level fields that changed relative to the previous one (`changed`; `null` for the oldest recorded revision). Policy summaries return `{revision,actor,at,changed}`; rule summaries return `{id,enabled,expires_at,at,actor,changed}`. The default full-spec form is unchanged.
+- **Upgrade note.** Read-only behavior change: agents that parsed `policy_snapshot` from the default `get_request_details` response must pass the new option (or read the revision from the event and fetch the policy); everything else in the response is unchanged, and no detector, threshold or protection setting is affected.

@@ -193,7 +193,12 @@ func (s *sharedRateState) acquire() (*redis.Client, func()) {
 		defer s.mu.Unlock()
 		s.users--
 		if s.retired && s.users == 0 && s.client != nil {
-			s.client.Close()
+			// A close failure cannot be retried usefully — the client is
+			// discarded either way — but it can signal a leaked
+			// connection, so it is surfaced instead of dropped.
+			if e := s.client.Close(); e != nil {
+				slog.Warn("closing a retired shared rate-state client failed", "error", e)
+			}
 			s.client = nil
 		}
 	}
@@ -206,7 +211,10 @@ func (s *sharedRateState) retire() {
 	defer s.mu.Unlock()
 	s.retired = true
 	if s.users == 0 && s.client != nil {
-		s.client.Close()
+		// Same as the release path: nothing actionable, but worth seeing.
+		if e := s.client.Close(); e != nil {
+			slog.Warn("closing a retired shared rate-state client failed", "error", e)
+		}
 		s.client = nil
 	}
 }

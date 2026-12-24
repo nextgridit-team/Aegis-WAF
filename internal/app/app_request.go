@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -133,8 +134,12 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	f.evaluateRequestRules()
 	f.evaluateMethodPolicy()
 	f.evaluateTrapPolicy()
-	if cleanup := f.beginManagedInspection(f.r); cleanup != nil {
+	cleanup, proceed := f.beginManagedInspection(f.r)
+	if cleanup != nil {
 		defer cleanup()
+	}
+	if !proceed {
+		return
 	}
 	a.prom.observeInspection("request", time.Since(f.start))
 	f.evaluateClientRisk()
@@ -183,7 +188,6 @@ type requestFlow struct {
 	policy           *protectionPolicy
 	selected         *compiledPolicyBinding
 	activeRules      []compiledRule
-	managed          *managedSignatureRuntime
 	clientIP         netip.Addr
 	reliableIdentity bool
 	exemptions       []string
@@ -343,5 +347,9 @@ func (a *App) challenge(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprint(w, response)
+	if _, e := fmt.Fprint(w, response); e != nil {
+		// The challenge body failed mid-write; the connection is the
+		// visitor's and nothing recoverable remains to send.
+		slog.Warn("writing the ACME challenge response failed", "error", e)
+	}
 }

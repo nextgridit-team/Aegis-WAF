@@ -35,19 +35,19 @@ func TestJSONSQLPatternIsCurrent(t *testing.T) {
 
 func TestQuotedPlaceholdersPassWithEvidence(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
-	off, offRuntime := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	a, runtime, options := proseRuntime(t, "block", nil)
+	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
 	for _, text := range []string{
 		`<a href="{{url}}">Order</a>`, `<p>Hi</p><br/><a class='b' href='{{ page.url | escape }}'>x</a>`,
 		`Could not open "{0}".`, `File '{name}' was not found.`, "Write `{name}` here.", `"{a}" and "{b}" (beta)`, `(new) "{a}"`,
 		`{"title":"{{$name}}","href":"{{{user.home-page}}}"}`, `Hi {{ name | upper }}, "{{x}}"`, `100% of "{x}" at %20`,
 	} {
 		body := "text=" + url.QueryEscape(text)
-		result, blocked := inspectForm(a, runtime, body)
+		result, blocked := inspectForm(a, runtime, options, body)
 		if blocked || !slices.Equal(result.PlaceholderWaived, []int{jsonSQLRule}) || !slices.Contains(result.RuleIDs, jsonSQLRule) {
 			t.Errorf("%s: blocked=%v waived=%v ids=%v", text, blocked, result.PlaceholderWaived, result.RuleIDs)
 		}
-		if result, blocked := inspectForm(off, offRuntime, body); !blocked || len(result.PlaceholderWaived) != 0 {
+		if result, blocked := inspectForm(off, offRuntime, offOptions, body); !blocked || len(result.PlaceholderWaived) != 0 {
 			t.Errorf("off: %s: blocked=%v waived=%v", text, blocked, result.PlaceholderWaived)
 		}
 	}
@@ -105,19 +105,19 @@ func TestArrayConstantsStayBlocked(t *testing.T) {
 // count.
 func TestPlaceholdersOnlyInArguments(t *testing.T) {
 	t.Parallel()
-	a, runtime := proseRuntime(t, "block", nil)
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, body := range map[string]string{
 		"name": url.QueryEscape(`"{a}"`) + "=1", "other field": "a=" + url.QueryEscape(`"{a}"`) + "&b=" + url.QueryEscape(`7 or tags @> '{a}'`),
 		"other rule": "a=" + url.QueryEscape(`"{a}"<script>alert(1)</script>`),
 	} {
-		if result, blocked := inspectForm(a, runtime, body); !blocked {
+		if result, blocked := inspectForm(a, runtime, options, body); !blocked {
 			t.Errorf("%s passed: %v", name, result.RuleIDs)
 		}
 	}
 	for header, value := range map[string]string{"X-Text": `"{a}"`, "Cookie": `a='{a}'`} {
 		r := proseRequest("POST", "/profile", "a=b")
 		r.Header.Set(header, value)
-		result, blocked, _ := a.inspectManaged(runtime, r, netip.MustParseAddr("203.0.113.4"))
+		result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 		_ = r.Body.Close()
 		if !blocked || len(result.PlaceholderWaived) != 0 {
 			t.Errorf("%s: blocked=%v ids=%v", header, blocked, result.RuleIDs)

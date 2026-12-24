@@ -70,7 +70,7 @@ Run `BROWSER_EXECUTABLE=/path/to/chromium node tests/local-flow-ui.cjs` after in
 
 ## Community catalogue validation
 
-Run `python3 scripts/build-rule-feed.py --check` and `go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'` after editing individual rule files. The authoring guide is in [rules/community](../rules/community/README.md). Real-PostgreSQL tests cover atomic sync, conflicting revisions, pinned policy updates, multiple replicas and persistent removal of the default subscription. The browser suite exercises policy-owned all/individual/off selection and search, preserves an existing policy, and verifies enforcement on two replicas. See [rule contribution checks and review](rule-contributions.md).
+Run `python3 scripts/build-rule-feed.py --check --sources` and `go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'` after editing individual rule files; the committed release artifacts are refreshed centrally by the community feed rebuild PR after merges. The authoring guide is in [rules/community](../rules/community/README.md). Real-PostgreSQL tests cover atomic sync, conflicting revisions, pinned policy updates, multiple replicas and persistent removal of the default subscription. The browser suite exercises policy-owned all/individual/off selection and search, preserves an existing policy, and verifies enforcement on two replicas. See [rule contribution checks and review](rule-contributions.md).
 
 ## Dashboard contextual help
 
