@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/corazawaf/coraza/v3/collection"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 )
@@ -74,7 +75,8 @@ func ruleInFamily(id, family int) bool {
 // arguments, and a json declaration covers JSON body paths, whose argument
 // names the engine reports with a json. prefix. A name declared in one
 // placement is not waived in another: that is the application-level precision
-// the move from policies bought (#301).
+// the move from policies bought (#301). A match is left out only when every
+// placement that carries the name is declared for the matched rule.
 type declarationWaivers struct {
 	form, query, json map[string][]fieldDeclaration
 }
@@ -132,12 +134,15 @@ func requestDeclarationWaivers(r *http.Request) declarationWaivers {
 }
 
 // declarationArgument finds the declaration that waives one matched rule on a
-// request argument, and reports whether one does. The placement is taken from
-// the argument collections, because a rule matching the ARGS union does not
-// say where the value came from: a name is body-sourced when the body
-// argument collection carries it and query-sourced when the query collection
-// does. Header inspection arguments (header.<name>) and URL path segments
-// (path.<n>) are not request arguments a declaration can name.
+// request argument, and reports whether one does. A declaration names one
+// placement (query string, form body or JSON body path), but the ARGS union a
+// rule matches does not say where the matched value came from. A match is left
+// out only when every placement the request carries the argument name in is
+// covered by a declaration whose content type leaves out the rule; a name that
+// also occurs in an undeclared placement keeps its weight (fail closed).
+// Several values under one name in a declared placement still pass. Header
+// inspection arguments (header.<name>) and URL path segments (path.<n>) are
+// not request arguments a declaration can name.
 func declarationArgument(state plugintypes.TransactionState, waivers declarationWaivers, id int, data types.MatchData) (fieldDeclaration, bool) {
 	if waivers.empty() {
 		return fieldDeclaration{}, false
@@ -147,35 +152,97 @@ func declarationArgument(state plugintypes.TransactionState, waivers declaration
 		return fieldDeclaration{}, false
 	}
 	key := data.Key()
-	var candidates []fieldDeclaration
-	if strings.HasPrefix(key, jsonPrefix) {
-		candidates = waivers.json[strings.TrimPrefix(key, jsonPrefix)]
-	} else {
-		if bodyArgument(state, key) {
-			candidates = append(candidates, waivers.form[key]...)
-		}
-		if queryArgument(state, key) {
-			candidates = append(candidates, waivers.query[key]...)
-		}
+	places := argumentPlaces(state, key)
+	if places == 0 {
+		return fieldDeclaration{}, false
 	}
-	for _, declaration := range candidates {
+	return waiverForPlaces(waivers, id, key, places)
+}
+
+// argumentPlace is one of the request placements a field declaration names,
+// as a bit so an argument name carried in several placements holds several.
+type argumentPlace uint8
+
+const (
+	queryPlace argumentPlace = 1 << iota
+	formPlace
+	jsonPlace
+)
+
+// argumentPlaces returns the placements of one request that carry an argument
+// name. The JSON body processor reports body paths under the json. namespace
+// and a form body reports plain names, so the body processor tells a JSON body
+// path from a form field named json.<path>; a JSON placement counts only when
+// the body was parsed as JSON.
+func argumentPlaces(state plugintypes.TransactionState, key string) argumentPlace {
+	variables := state.Variables()
+	var places argumentPlace
+	if collectionCarries(variables.ArgsGet(), key) {
+		places |= queryPlace
+	}
+	post := variables.ArgsPost()
+	if !strings.EqualFold(variables.RequestBodyProcessor().Get(), jsonProcessor) {
+		if collectionCarries(post, key) {
+			places |= formPlace
+		}
+		return places
+	}
+	if strings.HasPrefix(key, jsonPrefix) && collectionCarries(post, key) {
+		places |= jsonPlace
+	}
+	return places
+}
+
+// collectionCarries reports whether an argument collection holds a value
+// under a name.
+func collectionCarries(arguments collection.Map, key string) bool {
+	return arguments != nil && len(arguments.Get(key)) > 0
+}
+
+// waiverForPlaces reports the declaration that covers every placement carrying
+// the key, and fails closed when any of them has no declaration that leaves
+// out the matched rule.
+func waiverForPlaces(waivers declarationWaivers, id int, key string, places argumentPlace) (fieldDeclaration, bool) {
+	var chosen fieldDeclaration
+	for _, place := range [...]argumentPlace{queryPlace, formPlace, jsonPlace} {
+		if places&place == 0 {
+			continue
+		}
+		declaration, ok := waiverAtPlace(waivers, id, key, places, place)
+		if !ok {
+			return fieldDeclaration{}, false
+		}
+		chosen = declaration
+	}
+	return chosen, true
+}
+
+// waiverAtPlace reports the declaration that covers one placement of an
+// argument name for the matched rule.
+func waiverAtPlace(waivers declarationWaivers, id int, key string, places, place argumentPlace) (fieldDeclaration, bool) {
+	switch place {
+	case queryPlace:
+		return declarationCovering(waivers.query[key], id)
+	case formPlace:
+		return declarationCovering(waivers.form[key], id)
+	case jsonPlace:
+		// A JSON declaration applies only when the body was parsed as JSON
+		// and neither the query nor a form carries the prefixed name.
+		if places&(queryPlace|formPlace) != 0 {
+			return fieldDeclaration{}, false
+		}
+		return declarationCovering(waivers.json[strings.TrimPrefix(key, jsonPrefix)], id)
+	}
+	return fieldDeclaration{}, false
+}
+
+// declarationCovering returns the first declaration whose content type leaves
+// out the matched rule.
+func declarationCovering(declarations []fieldDeclaration, id int) (fieldDeclaration, bool) {
+	for _, declaration := range declarations {
 		if declarationWaivesRule(declaration.ContentType, id) {
 			return declaration, true
 		}
 	}
 	return fieldDeclaration{}, false
-}
-
-// bodyArgument reports whether the body argument collection carries the
-// name: a form, multipart or JSON value.
-func bodyArgument(state plugintypes.TransactionState, key string) bool {
-	post := state.Variables().ArgsPost()
-	return post != nil && len(post.Get(key)) > 0
-}
-
-// queryArgument reports whether the query-string argument collection
-// carries the name.
-func queryArgument(state plugintypes.TransactionState, key string) bool {
-	get := state.Variables().ArgsGet()
-	return get != nil && len(get.Get(key)) > 0
 }
