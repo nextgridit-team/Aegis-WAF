@@ -276,11 +276,9 @@ func canaryCacheTestApp(t *testing.T) *App {
 	return &App{cfg: Config{Key: make([]byte, 32), KeyID: "primary", DatabaseURL: "postgres://canary-cache-test", SnapshotCacheFile: filepath.Join(t.TempDir(), "snapshot"), SnapshotCacheMaxAge: time.Hour}}
 }
 
-// canaryCacheSnapshot seals a cached snapshot that carries one open canary,
-// with the given engine key, and returns the ciphertext.
-func canaryCacheSnapshot(t *testing.T, a *App, now time.Time, set signatureSet, options managedSignatureOptions, key string) []byte {
+// canaryCacheSnapshot seals a cached snapshot so a replica can restore from it.
+func canaryCacheSnapshot(t *testing.T, a *App, cache cachedSnapshot) []byte {
 	t.Helper()
-	cache := cachedSnapshot{Format: snapshotCacheFormat, At: now, Version: 2, ManagedSets: map[string]signatureSet{set.ID: set}, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Canaries: map[int64]cachedCanary{7: {PriorRevision: 1, PendingRevision: 2, WindowEnd: now.Add(time.Hour), AutoPromote: true, ManagedOptions: options, ManagedSetID: set.ID, ManagedKey: key}}}
 	raw, e := json.Marshal(cache)
 	if e != nil {
 		t.Fatal(e)
@@ -290,6 +288,12 @@ func canaryCacheSnapshot(t *testing.T, a *App, now time.Time, set signatureSet, 
 		t.Fatal(e)
 	}
 	return sealed
+}
+
+// canaryCacheWith builds a cached snapshot holding one open canary for policy
+// 7 with the given engine key.
+func canaryCacheWith(now time.Time, set signatureSet, options managedSignatureOptions, key string) cachedSnapshot {
+	return cachedSnapshot{Format: snapshotCacheFormat, At: now, Version: 2, ManagedSets: map[string]signatureSet{set.ID: set}, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Canaries: map[int64]cachedCanary{7: {PriorRevision: 1, PendingRevision: 2, WindowEnd: now.Add(time.Hour), AutoPromote: true, ManagedOptions: options, ManagedSetID: set.ID, ManagedKey: key}}}
 }
 
 // TestPolicyCanarySnapshotCacheRestore proves the canary section survives the
@@ -310,7 +314,7 @@ func TestPolicyCanarySnapshotCacheRestore(t *testing.T) {
 		t.Fatal(e)
 	}
 	key := managedEngineKey(validated)
-	restored, e := a.decodeSnapshot(canaryCacheSnapshot(t, a, now, set, options, key), now)
+	restored, e := a.decodeSnapshot(canaryCacheSnapshot(t, a, canaryCacheWith(now, set, options, key)), now)
 	if e != nil {
 		t.Fatalf("a cached canary must restore: %s", e)
 	}
@@ -324,7 +328,7 @@ func TestPolicyCanarySnapshotCacheRestore(t *testing.T) {
 	if shadow.ManagedOptions.Mode != validated.Mode || shadow.ManagedOptions.Threshold != validated.Threshold {
 		t.Fatalf("restored canary options were not validated: %+v", shadow.ManagedOptions)
 	}
-	if _, e = a.decodeSnapshot(canaryCacheSnapshot(t, a, now, set, options, key+"-wrong"), now); e == nil {
+	if _, e = a.decodeSnapshot(canaryCacheSnapshot(t, a, canaryCacheWith(now, set, options, key+"-wrong")), now); e == nil {
 		t.Fatal("a cached canary key that drifted from its options must be rejected")
 	}
 }

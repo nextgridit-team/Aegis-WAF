@@ -113,19 +113,7 @@ type primaryDecision struct {
 // wrapper at this point; the shadow replays its prefix. Flood, bot and
 // network decisions are not re-evaluated: they consume shared state.
 func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP netip.Addr, reliable bool, primary primaryDecision) {
-	if shadow == nil || shadow.ManagedKey == "" || shadow.ManagedSet == nil {
-		return
-	}
-	// The shadow runs on the shared engine cache: when the pending revision
-	// matches the active policy's managed configuration this is the engine
-	// the primary inspection just used. A compile failure or an engine still
-	// compiling degrades the shadow to no sample; the response is already
-	// decided on the active policy and is never affected.
-	managed, e := a.acquireManagedEngine(shadow.ManagedSet, shadow.ManagedKey, shadow.ManagedOptions)
-	if e != nil {
-		slog.Warn("canary shadow engine unavailable", "policy_id", shadow.PolicyID, "error", e)
-		return
-	}
+	managed := a.canaryShadowEngine(shadow)
 	if managed == nil {
 		return
 	}
@@ -147,10 +135,31 @@ func (a *App) evaluateCanary(shadow *canaryShadow, r *http.Request, clientIP net
 	if blocked == primary.blocked && sameRuleIDs(result.RuleIDs, primary.result.RuleIDs) {
 		return
 	}
-	recorded := a.canaryRecorder.record(canaryRecord{policyID: shadow.PolicyID, method: shadowReq.Method, path: shadowReq.URL.Path, currentBlocked: primary.blocked, canaryBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), canaryRuleIDs: int64s(result.RuleIDs)})
+	a.recordCanarySample(shadow, shadowReq, primary, blocked, result)
+}
+
+// canaryShadowEngine resolves the shared engine the pending revision inspects
+// with: when its managed configuration matches the active policy's this is
+// the engine the primary inspection just used. A compile failure or an engine
+// still compiling degrades the shadow to no sample; the response is already
+// decided on the active policy and is never affected.
+func (a *App) canaryShadowEngine(shadow *canaryShadow) *managedSignatureRuntime {
+	if shadow == nil || shadow.ManagedKey == "" || shadow.ManagedSet == nil {
+		return nil
+	}
+	managed, e := a.acquireManagedEngine(shadow.ManagedSet, shadow.ManagedKey, shadow.ManagedOptions)
+	if e != nil {
+		slog.Warn("canary shadow engine unavailable", "policy_id", shadow.PolicyID, "error", e)
+	}
+	return managed
+}
+
+// recordCanarySample offers one decision difference to the recorder. A full
+// buffer drops the sample and counts the drop on the shadow; the gateway
+// never waits on the database to answer a request.
+func (a *App) recordCanarySample(shadow *canaryShadow, request *http.Request, primary primaryDecision, blocked bool, result managedSignatureResult) {
+	recorded := a.canaryRecorder.record(canaryRecord{policyID: shadow.PolicyID, method: request.Method, path: request.URL.Path, currentBlocked: primary.blocked, canaryBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), canaryRuleIDs: int64s(result.RuleIDs)})
 	if !recorded {
-		// The buffer is full: this is the degraded mode, not a lost decision.
-		// The counter below keeps the comparison visible in the state.
 		shadow.dropped.Add(1)
 	}
 }

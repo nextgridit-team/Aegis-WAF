@@ -84,45 +84,53 @@ func (a *App) attachCanaryEngines(ctx context.Context, tx pgx.Tx, next *snapshot
 		if options.Mode == "off" || options.Mode == "" {
 			continue
 		}
-		set, e := canarySignatureSet(ctx, tx, next, options.SetID)
+		set, suffix, e := canaryResolvedSet(ctx, tx, next, pack, options)
 		if e != nil {
 			return e
-		}
-		key := ""
-		if options.DetectionPack {
-			if pack == nil {
-				loaded, e := loadDetectionPack(ctx, tx)
-				if e != nil {
-					return e
-				}
-				pack = &loaded
-			}
-			if len(pack.Files) > 0 {
-				merged, ok := next.managedSets[set.ID+"+pack:"+pack.Digest]
-				if !ok {
-					merged, e = mergedDetectionSet(set, *pack)
-					if e != nil {
-						return e
-					}
-					next.managedSets[merged.ID] = merged
-				}
-				set = merged
-				key = "+" + pack.Digest
-			}
 		}
 		// Validate against the resolved set exactly as a refresh resolves
 		// an active binding: an unknown exclusion or scoped-exception rule
 		// ID fails the refresh here, the same failure point the compile-time
-		// check owns for bindings.
+		// validation owns for bindings.
 		validated, e := validateManagedOptions(set, options)
 		if e != nil {
 			return e
 		}
 		shadow.ManagedOptions = validated
-		shadow.ManagedKey = managedEngineKey(validated) + key
+		shadow.ManagedKey = managedEngineKey(validated) + suffix
 		shadow.ManagedSet = &set
 	}
 	return nil
+}
+
+// canaryResolvedSet returns the signature set the pending revision's options
+// validate against, with the key suffix that keeps pack revisions apart: the
+// merged detection pack set when DetectionPack is on and the pack carries
+// files.
+func canaryResolvedSet(ctx context.Context, tx pgx.Tx, next *snapshot, pack *detectionPack, options managedSignatureOptions) (signatureSet, string, error) {
+	set, e := canarySignatureSet(ctx, tx, next, options.SetID)
+	if e != nil || !options.DetectionPack {
+		return set, "", e
+	}
+	if pack == nil {
+		loaded, e := loadDetectionPack(ctx, tx)
+		if e != nil {
+			return set, "", e
+		}
+		pack = &loaded
+	}
+	if len(pack.Files) == 0 {
+		return set, "", nil
+	}
+	merged, ok := next.managedSets[set.ID+"+pack:"+pack.Digest]
+	if !ok {
+		merged, e = mergedDetectionSet(set, *pack)
+		if e != nil {
+			return set, "", e
+		}
+		next.managedSets[merged.ID] = merged
+	}
+	return merged, "+" + pack.Digest, nil
 }
 
 // canarySignatureSet returns the named signature set, reading and caching it
