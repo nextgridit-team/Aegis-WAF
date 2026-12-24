@@ -170,6 +170,7 @@ func TestFieldLearningGateArms(t *testing.T) {
 		{"network blocked", &requestFlow{network: networkAccessResult{Blocked: true}}},
 		{"bot scored", &requestFlow{botDecision: botResult{Score: 1}}},
 		{"managed rule hit", &requestFlow{managedResult: managedSignatureResult{RuleIDs: []int{942100}}}},
+		{"custom rule result", &requestFlow{results: []RuleResult{{RuleID: 7, Action: "observe", Result: "matched"}}}},
 	}
 	for _, arm := range arms {
 		if !arm.flow.requestTeachesNothing() {
@@ -314,8 +315,9 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 
 // TestFieldLearningGateEndToEnd drives the poisoning gate through the real
 // request path: an allowed request teaches, a request the managed engine
-// flags in Observe mode teaches nothing, a managed-blocked request teaches
-// nothing, and a bot-flagged request teaches nothing.
+// flags in Observe mode teaches nothing, a custom rule observing a match
+// teaches nothing, a managed-blocked request teaches nothing, and a
+// bot-flagged request teaches nothing.
 func TestFieldLearningGateEndToEnd(t *testing.T) {
 	a, api, upstreamURL := fieldLearningAPI(t)
 	ctx := context.Background()
@@ -364,6 +366,20 @@ func TestFieldLearningGateEndToEnd(t *testing.T) {
 	}
 	if got := snapshotJSON(); got != baseline {
 		t.Fatalf("a rule-flagged request taught: %s", got)
+	}
+	// Custom rule observe match: allowed, recorded on the access row, and
+	// excluded from learning.
+	rule := probeRule("query", "q", "contains", "custom-marker")
+	rule.Scope.SiteID, rule.Action = site, "observe"
+	ruleID := mustID(t, api.call("POST", "/api/rules", rule, 200))
+	input.Spec.Groups = []policyGroupInput{{Name: "Custom observe", RuleIDs: []int64{ruleID}}}
+	update()
+	code, event = send("?q="+url.QueryEscape("custom-marker value"), "Mozilla/5.0")
+	if code != 200 || len(event.results) == 0 || len(event.managed.RuleIDs) != 0 {
+		t.Fatalf("a custom observe match must forward and be recorded, got %d results %+v rules %v", code, event.results, event.managed.RuleIDs)
+	}
+	if got := snapshotJSON(); got != baseline {
+		t.Fatalf("a custom-rule-flagged request taught: %s", got)
 	}
 	// Managed block: denied, and excluded from learning. The policy mode
 	// must be block too, or the compiled options downgrade to observe.
