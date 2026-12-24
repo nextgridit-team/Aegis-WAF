@@ -20,6 +20,7 @@ func TestPercentages(t *testing.T) {
 		"Completion 75% (on track)", "Survey 72% (of respondents)", "Sales rose 12% (see chart)",
 		"Progress 45% (3 of 7 steps)", "Fee 1.5% (per transaction)",
 		"Revenue  12% (vs. Q1 2025)", "Q1 revenue +12% (vs. Q1 2025)", "Costs 12% (of the total), 4% (per unit)",
+		"50% of users 20% (see chart)", "12% revenue 12% (see chart)",
 	} {
 		if !onlyPercentages([]string{value}) {
 			t.Errorf("not confirmed: %q", value)
@@ -177,6 +178,7 @@ func BenchmarkPercentages(b *testing.B) {
 		"slide": percentageSlide, "long remark": "Revenue 12% (long remark " + strings.Repeat("a", percentageRemarkBytes-14) + ")",
 		"brackets": strings.Repeat("Revenue 12% (x y) ", percentageGroups), "words": fill("Usage ", "words ", "12% (x y)"),
 		"spaces": fill("Usage ", " ", "12% (x y)"), "reject": fill("Usage ", "(", "12% (x y)"),
+		"percents": fill("Revenue 12% (x y) ", "1%", ""), "stray percents": strings.Repeat("1%", percentageMaxBytes/2),
 	} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {

@@ -31,8 +31,8 @@ import (
 //     word, and a percent sign in a remark is accepted only behind the number it
 //     belongs to at the very end, where SQL expects another operand.
 //   - Every percent sign belongs to a number, and a word of two or more
-//     letters stands in front of the first one, so the value is text and not
-//     an expression of its own.
+//     letters stands in front of the first bracketed percentage, so the value
+//     is text and not an expression of its own.
 //   - No word can begin a statement, change data, call a function with an
 //     effect or form an operator or clause in SQL.
 //
@@ -50,6 +50,11 @@ const (
 	percentageRemarkBytes = 200
 	// percentageGroups bounds the bracketed remarks in one value.
 	percentageGroups = 16
+	// percentageTailBytes bounds the number before a percent sign: at most nine
+	// digits, a decimal separator and nine more digits, and a space or tab, at
+	// most 20 bytes. Matching percentageTail inside this window keeps the scan
+	// of a value linear in its length.
+	percentageTailBytes = 24
 )
 
 var (
@@ -155,7 +160,10 @@ func percentageNumbers(value string) bool {
 		return false
 	}
 	for i := 0; i < len(value); i++ {
-		if value[i] == '%' && !percentageTail.MatchString(value[:i]) {
+		if value[i] != '%' {
+			continue
+		}
+		if !percentageTail.MatchString(value[max(0, i-percentageTailBytes):i]) {
 			return false
 		}
 	}
