@@ -196,7 +196,7 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 		t.Fatalf("a policy without field_learning must override the site's value, got %+v", binding)
 	}
 	probe := func(path string) int {
-		r := httptest.NewRequest("POST", "http://fields.test"+path, strings.NewReader("note=thanks+that+helps"))
+		r := httptest.NewRequestWithContext(ctx, "POST", "http://fields.test"+path, strings.NewReader("note=thanks+that+helps"))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.RemoteAddr = "198.51.100.7:3000"
 		w := httptest.NewRecorder()
@@ -210,9 +210,9 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 		t.Fatalf("learning must stay off while no policy observes, got %+v", stored)
 	}
 	// An invalid mode is refused, never silently dropped.
-	invalid := fieldLearningPolicyInput(t, "No learning", site, &fieldLearningSettings{Mode: "on"})
-	invalid.Revision = 1
-	api.call("PUT", fmt.Sprintf("/api/policies/%d", policy), invalid, 400)
+	rejected := fieldLearningPolicyInput(t, "No learning", site, &fieldLearningSettings{Mode: "on"})
+	rejected.Revision = 1
+	api.call("PUT", fmt.Sprintf("/api/policies/%d", policy), rejected, 400)
 	// Saving the documented key stores it and arms the observer.
 	enabled := fieldLearningPolicyInput(t, "No learning", site, &fieldLearningSettings{Mode: "observe"})
 	enabled.Revision = 1
