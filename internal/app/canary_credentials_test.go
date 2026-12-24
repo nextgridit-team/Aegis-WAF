@@ -104,6 +104,45 @@ func TestCanaryCandidateExtraction(t *testing.T) {
 	}
 }
 
+// One request carrying the same canary value in several locations trips its
+// credential once: one signal and one client-risk trip, not one per copy.
+// Two different canaries in the same request still trip separately.
+func TestCanaryTripOncePerCredentialPerRequest(t *testing.T) {
+	value, hash, e := mintCanaryValue(canaryKindBearer)
+	if e != nil {
+		t.Fatal(e)
+	}
+	other, otherHash, e := mintCanaryValue(canaryKindBearer)
+	if e != nil {
+		t.Fatal(e)
+	}
+	set := map[[32]byte]canaryRef{
+		hash:      {id: 11, placement: "decoy .env on the backup share"},
+		otherHash: {id: 12, placement: "trap-path response"},
+	}
+	body, e := json.Marshal(map[string]string{"password": value, "probe": other})
+	if e != nil {
+		t.Fatal(e)
+	}
+	r := httptest.NewRequestWithContext(context.Background(), "POST", "http://site.test/login", strings.NewReader(string(body)))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+value)
+	r.Header.Set("X-Api-Key", value)
+	r.Header.Add("Cookie", "session="+value+"; other="+other)
+	f := &requestFlow{selected: &compiledPolicyBinding{canaries: set}, r: r}
+	f.checkCanaryCredentials()
+	first, second := "canary_trip:11", "canary_trip:12"
+	if !slices.Contains(f.signals, first) || !slices.Contains(f.signals, second) {
+		t.Fatal("a tripped credential was not signalled:", f.signals)
+	}
+	if len(f.signals) != 2 {
+		t.Fatal("one credential repeated across locations tripped more than once:", f.signals)
+	}
+	if counts := (clientRiskEvidence{signals: f.signals}).counts(); counts[riskSignalCanaryTrips] != 2 {
+		t.Fatal("canary trips not counted once per tripped credential:", counts)
+	}
+}
+
 // The full lifecycle: mint through the API, never see the value or hash in
 // the listing again, trip from the Authorization header and a JSON body
 // field with no client-visible change, stop matching after expiry or

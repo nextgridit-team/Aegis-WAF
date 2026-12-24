@@ -120,21 +120,32 @@ func attachScopeCanaries(binding *compiledPolicyBinding, scope *policyScope, can
 }
 
 // checkCanaryCredentials is the request-path stage: it extracts the bounded
-// candidate strings, hashes each and records a signal per canary matched.
-// It runs after runProtection, which replaces the signal list wholesale, and
-// never answers the request itself — a harvested canary is answered with an
-// ordinary response so the attacker learns nothing. It reads the body only
-// when the selected policy carries canaries at all.
+// candidate strings, hashes each and records one signal per tripped
+// credential — a value repeated across locations (a header and a cookie, say)
+// trips its credential once per request, matching the client-risk rule of
+// one trip per tripped credential. It runs after runProtection, which
+// replaces the signal list wholesale, and never answers the request itself —
+// a harvested canary is answered with an ordinary response so the attacker
+// learns nothing. It reads the body only when the selected policy carries
+// canaries at all.
 func (f *requestFlow) checkCanaryCredentials() {
 	if f.selected == nil || len(f.selected.canaries) == 0 {
 		return
 	}
 
 	now := time.Now()
+	var tripped map[int64]struct{}
 	for _, ref := range canaryMatches(f.selected.canaries, f.r) {
 		if !ref.expires.IsZero() && !now.Before(ref.expires) {
 			continue
 		}
+		if _, duplicate := tripped[ref.id]; duplicate {
+			continue
+		}
+		if tripped == nil {
+			tripped = make(map[int64]struct{}, 1)
+		}
+		tripped[ref.id] = struct{}{}
 		f.signals = append(f.signals, canaryTripPrefix+strconv.FormatInt(ref.id, 10))
 	}
 }
