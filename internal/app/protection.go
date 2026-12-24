@@ -86,10 +86,8 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 	if s.ClientRisk, err = normalizeClientRisk(s.ClientRisk); err != nil {
 		return nil, err
 	}
-	if s.FieldLearning != nil {
-		if err = s.FieldLearning.normalize(); err != nil {
-			return nil, err
-		}
+	if s.FieldLearning, err = normalizeFieldLearning(s.FieldLearning); err != nil {
+		return nil, err
 	}
 	p := &protectionPolicy{ProtectionSettings: s}
 	raw, _ := json.Marshal(s)
