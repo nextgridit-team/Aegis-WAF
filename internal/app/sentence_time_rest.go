@@ -42,31 +42,49 @@ func sentenceCommandNames(pattern *regexp.Regexp, files signatureFS) *sentenceTi
 	if pattern == nil {
 		return nil
 	}
-	if cached, ok := sentencePatternNames.Load(pattern); ok {
-		set, ok := cached.(*sentenceTimeNameSet)
-		if !ok {
-			return nil
-		}
+	if set, ok := cachedSentenceNames(pattern); ok {
 		return set
 	}
-	set := &sentenceTimeNameSet{names: map[string]struct{}{}}
-	for name := range sentenceTimeShellNames(files) {
-		if pattern.MatchString("time "+name+" x") || pattern.MatchString("time "+name+")") {
-			set.names[name] = struct{}{}
-			if len(name) > set.longest {
-				set.longest = len(name)
-			}
-		}
-	}
-	if len(set.names) == 0 {
+	set := newSentenceTimeNameSet(pattern, files)
+	if set == nil {
 		return nil
 	}
-	if stored, ok := sentencePatternNames.LoadOrStore(pattern, set); ok {
+	if stored, loaded := sentencePatternNames.LoadOrStore(pattern, set); loaded {
 		cached, ok := stored.(*sentenceTimeNameSet)
 		if !ok {
 			return nil
 		}
 		return cached
+	}
+	return set
+}
+
+// cachedSentenceNames returns the command names kept for a pattern.
+func cachedSentenceNames(pattern *regexp.Regexp) (*sentenceTimeNameSet, bool) {
+	cached, ok := sentencePatternNames.Load(pattern)
+	if !ok {
+		return nil, false
+	}
+	set, ok := cached.(*sentenceTimeNameSet)
+	return set, ok
+}
+
+// newSentenceTimeNameSet reads the names of the rule set's shell lists that
+// the pattern reads after "time". A pattern that reads none keeps the weight
+// of every word after "time".
+func newSentenceTimeNameSet(pattern *regexp.Regexp, files signatureFS) *sentenceTimeNameSet {
+	set := &sentenceTimeNameSet{names: map[string]struct{}{}}
+	for name := range sentenceTimeShellNames(files) {
+		if !pattern.MatchString("time "+name+" x") && !pattern.MatchString("time "+name+")") {
+			continue
+		}
+		set.names[name] = struct{}{}
+		if len(name) > set.longest {
+			set.longest = len(name)
+		}
+	}
+	if len(set.names) == 0 {
+		return nil
 	}
 	return set
 }

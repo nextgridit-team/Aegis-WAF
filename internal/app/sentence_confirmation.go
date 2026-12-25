@@ -64,7 +64,7 @@ var (
 	}
 	// sentenceTime is "time" where no command can stand: behind a word that
 	// is not a command itself, or as the end of a longer word.
-	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>.,])(?:` + strings.Join(sentenceTimeWords, "|") + `)[ \t]+|\p{L})time\b`)
+	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>.,])(?:` + strings.Join(sentenceTimeWords, "|") + `)[ 	]+|\p{L})time\b`)
 
 	// unixCommandSource finds the patterns of the command rules in the rule
 	// set.
