@@ -51,7 +51,7 @@ func multipartField(boundary, disposition, content string) *http.Request {
 }
 
 // TestCorazaV390MultipartAdvisories covers the multipart parsing advisories
-// fixed in v3.9.0: a filename*-only part, the argument limit, ambiguous
+// fixed in v3.9.0: a filename*-only part, the upload file limit, ambiguous
 // boundaries, quoted names with a backslash, unquoted names with braces or an
 // asterisk, and a backslash in a quoted filename.
 func TestCorazaV390MultipartAdvisories(t *testing.T) {
@@ -62,15 +62,26 @@ func TestCorazaV390MultipartAdvisories(t *testing.T) {
 			t.Error("multipart filename*-only part with SQL injection passed")
 		}
 	})
-	t.Run("argument limit covers multipart fields", func(t *testing.T) {
-		parts := make([]string, 0, 1001)
-		for i := range 1001 {
-			parts = append(parts, fmt.Sprintf("Content-Disposition: form-data; name=\"f%d\"\r\n\r\n1", i))
+	t.Run("upload file limit covers file parts", func(t *testing.T) {
+		// GHSA-jgq8-436j-7rvc: a flood with a filename on every part was not
+		// counted against any limit in v3.8.2. The recommended configuration
+		// caps file parts with SecUploadFileLimit (100) and rule 200003
+		// refuses the request past it; a body at the limit still passes.
+		fileParts := func(n int) string {
+			parts := make([]string, 0, n)
+			for i := range n {
+				parts = append(parts, fmt.Sprintf("Content-Disposition: form-data; name=\"u%d\"; filename=\"%d.txt\"\r\n\r\n1", i, i))
+			}
+			return multipartBody("b", parts...)
 		}
-		r := advisoryRequest(http.MethodPost, "/upload", "multipart/form-data; boundary=b",
-			multipartBody("b", parts...))
-		if _, blocked := inspectAdvisory(t, a, runtime, options, r); !blocked {
-			t.Error("multipart body past SecArgumentsLimit passed")
+		atLimit := advisoryRequest(http.MethodPost, "/upload", "multipart/form-data; boundary=b", fileParts(100))
+		if _, blocked := inspectAdvisory(t, a, runtime, options, atLimit); blocked {
+			t.Error("multipart body at the upload file limit was refused")
+		}
+		overLimit := advisoryRequest(http.MethodPost, "/upload", "multipart/form-data; boundary=b", fileParts(101))
+		result, blocked := inspectAdvisory(t, a, runtime, options, overLimit)
+		if !blocked || !slices.Contains(result.RuleIDs, 200003) {
+			t.Errorf("multipart body past the upload file limit: blocked=%v ids=%v", blocked, result.RuleIDs)
 		}
 	})
 	t.Run("boundary with apostrophe", func(t *testing.T) {
@@ -82,9 +93,12 @@ func TestCorazaV390MultipartAdvisories(t *testing.T) {
 		}
 	})
 	t.Run("backslash in quoted part name", func(t *testing.T) {
-		r := multipartField("b", `form-data; name="i\d"`, "x' OR '1'='1' -- -")
-		if _, blocked := inspectAdvisory(t, a, runtime, options, r); !blocked {
-			t.Error("quoted multipart part name with a backslash passed")
+		// Inert content, so the strict parse error of the malformed quoted
+		// name (MULTIPART_STRICT_ERROR, rule 200003) is the only refusal.
+		r := multipartField("b", `form-data; name="i\d"`, "x")
+		result, blocked := inspectAdvisory(t, a, runtime, options, r)
+		if !blocked || !slices.Contains(result.RuleIDs, 200003) {
+			t.Errorf("quoted multipart part name with a backslash: blocked=%v ids=%v", blocked, result.RuleIDs)
 		}
 	})
 	t.Run("braces or asterisk in unquoted name", func(t *testing.T) {
@@ -99,23 +113,30 @@ func TestCorazaV390MultipartAdvisories(t *testing.T) {
 		}
 	})
 	t.Run("backslash in quoted filename", func(t *testing.T) {
-		r := multipartField("b", `form-data; name="f"; filename="shell.p\hp"`, "<?php echo 1; ?>")
+		// Inert content: the advisory is that the backslash hid the stored
+		// extension, so the test requires the PHP upload rule (933110) to
+		// match the unescaped file name.
+		r := multipartField("b", `form-data; name="f"; filename="shell.p\hp"`, "x")
 		result, blocked := inspectAdvisory(t, a, runtime, options, r)
-		if !blocked {
-			t.Errorf("quoted filename with backslash passed: ids=%v", result.RuleIDs)
+		if !blocked || !slices.Contains(result.RuleIDs, 933110) {
+			t.Errorf("quoted filename with backslash did not reach rule 933110: blocked=%v ids=%v", blocked, result.RuleIDs)
 		}
 	})
 }
 
 // TestCorazaV390KeyedUploadTarget checks the uploaded-file collections are
-// keyed by form field name. No bundled rule uses a keyed target, so the test
-// adds one over the bundled set.
+// keyed by form field name (GHSA-5vmv-4mmm-v8qh). No bundled rule uses a keyed
+// target, so the test adds one over the bundled set. The rule id 958001 lies
+// in the CRS range the result reports (bundled CRS 4.30.0 has no such rule),
+// so the match is visible in RuleIDs, and the part content is inert so only
+// the seeded rule can raise the score.
 func TestCorazaV390KeyedUploadTarget(t *testing.T) {
-	rule := `SecRule FILES:upload "@rx \.php$" "id:990101,phase:2,pass,t:none,severity:'CRITICAL',msg:'test keyed upload target',tag:'attack-class/test',setvar:tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}"`
+	rule := advisoryScoreRule(958001, "FILES:upload", `@rx \.txt$`, "", "test keyed upload target")
 	a, runtime, options := advisoryRuntime(t, map[string]string{"REQUEST-905-ADVISORY.conf": rule})
-	r := multipartField("b", `form-data; name="upload"; filename="shell.php"`, "<?php echo 1; ?>")
-	if _, blocked := inspectAdvisory(t, a, runtime, options, r); !blocked {
-		t.Error("keyed FILES:upload target did not match the uploaded file")
+	r := multipartField("b", `form-data; name="upload"; filename="notes.txt"`, "x")
+	result, blocked := inspectAdvisory(t, a, runtime, options, r)
+	if !blocked || !slices.Contains(result.RuleIDs, 958001) {
+		t.Errorf("keyed FILES:upload target did not match the uploaded file: blocked=%v ids=%v", blocked, result.RuleIDs)
 	}
 }
 
@@ -190,9 +211,14 @@ func TestCorazaV390OperatorAndTransformAdvisories(t *testing.T) {
 	pm := advisoryScoreRule(990201, "ARGS", "@pmFromFile advisory-hex.data", "", "hex phrase")
 	strmatch := advisoryScoreRule(990202, "ARGS", "@strmatch |3c|sm", "", "hex strmatch")
 	base64Ext := advisoryScoreRule(990203, "ARGS", "@rx alert", "t:base64DecodeExt", "base64DecodeExt stray equals")
-	base64 := advisoryScoreRule(990204, "ARGS", "@rx alert", "t:base64Decode", "base64Decode stray byte")
+	// The marker qz7mark is inert: no bundled rule reads it, so only the
+	// stray-byte decode decides the outcome.
+	base64 := advisoryScoreRule(990204, "ARGS", "@rx qz7mark", "t:base64Decode", "base64Decode stray byte")
 	js := advisoryScoreRule(990205, "ARGS", "@rx alert", "t:jsDecode", "jsDecode escapes")
-	entity := advisoryScoreRule(990206, "ARGS", "@rx <script", "t:htmlEntityDecode,multiMatch", "htmlEntityDecode multiMatch")
+	// &acE; decodes to U+223E U+0333, which is text no rule reads and the same
+	// byte length as the raw value; v3.8.2 compared lengths and skipped the
+	// decoded candidate under multiMatch.
+	entity := advisoryScoreRule(990206, "ARGS", `@rx \x{223e}`, "t:htmlEntityDecode,multiMatch", "htmlEntityDecode multiMatch")
 	a, runtime, options := advisoryRuntime(t, map[string]string{
 		"REQUEST-905-ADVISORY.conf": strings.Join([]string{pm, strmatch, base64Ext, base64, js, entity}, "\n"),
 		"advisory-hex.data":         "|3c|pm\n",
@@ -201,10 +227,10 @@ func TestCorazaV390OperatorAndTransformAdvisories(t *testing.T) {
 		"hex phrase":             "q=" + url.QueryEscape("<pm"),
 		"hex strmatch":           "q=" + url.QueryEscape("<sm"),
 		"base64DecodeExt equal":  "q=" + url.QueryEscape("="+b64("alert(1)")),
-		"base64Decode stray":     "q=" + url.QueryEscape("!"+b64("alert(1)")),
+		"base64Decode stray":     "q=" + url.QueryEscape("!"+b64("qz7mark")),
 		"jsDecode long escape":   "q=" + url.QueryEscape(`\u{00000061}lert`),
 		"jsDecode backslash a":   "q=" + url.QueryEscape(`\alert`),
-		"htmlEntityDecode equal": "q=" + url.QueryEscape("&lt;script>&nGt;&nGt;&nGt;"),
+		"htmlEntityDecode equal": "q=" + url.QueryEscape("&acE;"),
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
