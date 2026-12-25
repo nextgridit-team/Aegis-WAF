@@ -1,7 +1,11 @@
 package app
 
 import (
+	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -135,6 +139,14 @@ var incompleteStatements = []string{
 	"Rev 3 update docs set for v2",
 	"Room 3 select chairs (4), tables (2)",
 	"Lot 7 select oak, ash and pine",
+	"Note 2 truncate @mentions in the archive",
+	"Row 9 truncate @temp before saving",
+	"List 5 truncate *stale entries here",
+	"Line 3 truncate *all rows",
+	"1 truncate @foo",
+	"1 desc @foo",
+	"x\n2 desc @notes here",
+	"foo 1 select *",
 }
 
 // TestStatementsAfterWordsRefused: a statement behind a number that follows
@@ -373,6 +385,146 @@ func TestUpdateSentenceStaysProse(t *testing.T) {
 			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
 			if blocked {
 				t.Errorf("%s %q: blocked: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+}
+
+// TestEveryStatementVerbWithSignWord: every verb of rules 600150 and 600151
+// is judged the same way when its first word begins with @ or *: the shared
+// check reads the verb and the complete-statement rule decides. Only a
+// complete statement is refused, in form, JSON and query values.
+func TestEveryStatementVerbWithSignWord(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	verbs := []string{
+		"create", "drop", "alter", "truncate", "delete", "insert", "update",
+		"select", "union", "load", "rename", "grant", "exec", "execute",
+		"merge", "backup", "use", "shutdown",
+	}
+	placements := []string{"x 1 %s %s", "1 %s %s", "x\n2 %s %s"}
+	for _, verb := range verbs {
+		for _, word := range []string{"@chairs", "*chairs"} {
+			complete := completeStatement(verb + " " + word)
+			for _, placement := range placements {
+				value := fmt.Sprintf(placement, verb, word)
+				for _, kind := range []string{"form", "json", "query"} {
+					result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+					if complete && !blocked {
+						t.Errorf("%s %q: complete statement passed: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+					}
+					if !complete && blocked {
+						t.Errorf("%s %q: incomplete text refused: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestSelectStarWithoutFromStaysProse: a select list without FROM whose only
+// item is * is not a complete statement, so a value ending at the star stays
+// accepted in form, JSON and query values.
+func TestSelectStarWithoutFromStaysProse(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{"foo 1 select *", "Room 5 select * and more", "Menu 2 select * of the day"} {
+		if !onlyTaskVerbs(value) || !onlyVerbItems(value) {
+			t.Errorf("%q: confirmed as a statement", value)
+		}
+		for _, kind := range []string{"form", "json", "query"} {
+			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+			if blocked {
+				t.Errorf("%s %q: blocked: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+}
+
+// bundledStatementRulePatterns reads the patterns of the three statement pack
+// rules from the bundled detection pack.
+func bundledStatementRulePatterns(t *testing.T) map[int]*regexp.Regexp {
+	t.Helper()
+	pack, _ := bundledDetectionPack(t)
+	patterns := map[int]*regexp.Regexp{}
+	idLine := regexp.MustCompile(`^"id:(\d+),`)
+	for name, content := range pack.Files {
+		if !strings.HasSuffix(name, ".conf") {
+			continue
+		}
+		lines := strings.Split(string(content), "\n")
+		for i, line := range lines {
+			if !strings.HasPrefix(line, "SecRule ") || i+1 >= len(lines) {
+				continue
+			}
+			at := strings.Index(line, `"@rx `)
+			end := strings.LastIndex(line, `" \`)
+			if at < 0 || end <= at+len(`"@rx `) {
+				continue
+			}
+			match := idLine.FindStringSubmatch(strings.TrimSpace(lines[i+1]))
+			if match == nil {
+				continue
+			}
+			id, e := strconv.Atoi(match[1])
+			if e != nil {
+				continue
+			}
+			if id != statementLineRule && id != statementAfterWordsRule && id != statementLevelOneRule {
+				continue
+			}
+			pattern, e := regexp.Compile(line[at+len(`"@rx `) : end])
+			if e != nil {
+				t.Fatalf("rule %d pattern: %v", id, e)
+			}
+			patterns[id] = pattern
+		}
+	}
+	if len(patterns) != 3 {
+		t.Fatalf("bundled pack carries %d statement rules, want 3", len(patterns))
+	}
+	return patterns
+}
+
+// sharedStatementVerbAt reports whether the shared statement match reads the
+// verb at its position in value.
+func sharedStatementVerbAt(value, verb string) bool {
+	at := strings.Index(value, verb)
+	if at < 0 {
+		return false
+	}
+	for _, match := range statementVerb.FindAllStringSubmatchIndex(value, -1) {
+		start, _ := statementVerbSpan(match)
+		if start == at {
+			return true
+		}
+	}
+	return false
+}
+
+// TestStatementRulesShareEveryFirstWordCharacter reads the three statement
+// pack rule patterns from the bundled pack. For every verb of those rules and
+// every printable ASCII first character of the first word behind it, at the
+// start of a value, on a later line and behind words, whenever a pack rule
+// matches, the shared statement match must read the verb too.
+func TestStatementRulesShareEveryFirstWordCharacter(t *testing.T) {
+	rules := bundledStatementRulePatterns(t)
+	verbs := []string{
+		"create", "drop", "alter", "truncate", "delete", "insert", "update",
+		"select", "union", "load", "rename", "desc", "grant", "exec", "execute",
+		"merge", "backup", "use", "shutdown",
+	}
+	placements := []string{"1 %s %s", "x\n2 %s %s", "x 1 %s %s"}
+	for _, verb := range verbs {
+		for c := byte(0x20); c <= 0x7e; c++ {
+			for _, suffix := range []string{"a", ".a", "sp_a"} {
+				word := string(c) + suffix
+				for _, placement := range placements {
+					value := fmt.Sprintf(placement, verb, word)
+					for id, rule := range rules {
+						if rule.MatchString(value) && !sharedStatementVerbAt(value, verb) {
+							t.Errorf("rule %d matches %q but the shared statement match reads no %q", id, value, verb)
+						}
+					}
+				}
 			}
 		}
 	}

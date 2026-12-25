@@ -742,7 +742,7 @@ func selectNoFromItemMarked(item []stmtToken) bool {
 		case stmtNumber, stmtString:
 			return true
 		case stmtPunct:
-			return t.text == "*"
+			return false
 		case stmtWord:
 			return isVariable(t) || selectLiteralWords[t.lower]
 		}

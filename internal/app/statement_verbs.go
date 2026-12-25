@@ -51,7 +51,7 @@ var (
 	// first group holds verbs that always count. The exception reads every line
 	// 600140 matches; CRS 942360 itself reads the branch only at the start of
 	// the value since Coraza v3.9.0.
-	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?[0-9]+[.)]?[\s\x0b]+)(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|((?:create|delete|drop|insert|load|rename|select|update|union|grant|merge|backup|use)[\s\x0b]+[@0-9a-z_*]|exec(?:ute)?\b[\s\x0b]*(?:['"@(]|[0-9a-z_])|shutdown\b))`)
+	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?[0-9]+[.)]?[\s\x0b]+)(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[@0-9a-z_*])|((?:create|delete|drop|insert|load|rename|select|update|union|grant|merge|backup|use)[\s\x0b]+[@0-9a-z_*]|exec(?:ute)?\b[\s\x0b]*(?:['"@(]|[0-9a-z_])|shutdown\b))`)
 	// statementOther covers the other parts of the rule, and encoded characters,
 	// which the rule decodes before it looks at the text.
 	statementOther = regexp.MustCompile(`(?is)%(?:[0-9a-f]{2}|u)|load_file|group_concat|regexp|(?:alter|create|truncate|update|rename|delete|desc|insert|select|load)[\s\x0b]+char|end[\s\x0b]*\)|["'0-9A-Z_-z][\s\x0b]+as\b[\s\x0b]*["'0-9A-Z_-z]+[\s\x0b]*\bfrom`)
@@ -99,10 +99,17 @@ func onlyTaskVerbs(value string) bool {
 			}
 			return false
 		}
+		at, _ := statementVerbSpan(verb)
+		text := value[at:]
+		if lineStartSignWord(text) {
+			if completeStatement(text) {
+				return false
+			}
+			continue
+		}
 		if verb[2] >= 0 {
 			return false
 		}
-		text := value[verb[4]:]
 		if isLevelOneStatementText(text) {
 			if completeStatement(text) {
 				return false
@@ -114,6 +121,19 @@ func onlyTaskVerbs(value string) bool {
 		}
 	}
 	return len(verbs) > 0
+}
+
+// lineStartSignWord reports whether the first word behind the verb at the
+// start of text begins with a variable sign, which the line rules read as the
+// first character behind a statement verb. Such a value is judged by whether
+// the text behind the verb is a complete statement.
+func lineStartSignWord(text string) bool {
+	verb := nextWord.FindString(text)
+	if verb == "" {
+		return false
+	}
+	rest := strings.TrimLeft(text[len(verb):], " 	\r\n\x0b")
+	return strings.HasPrefix(rest, "@")
 }
 
 // statementVerbSpan returns the bounds of the verb token in a statementVerb

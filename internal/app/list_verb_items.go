@@ -233,19 +233,27 @@ func onlyVerbItems(value string) bool {
 			}
 			return false
 		}
-		if verb[2] >= 0 {
-			return false
-		}
-		if isLevelOneStatementText(value[verb[4]:]) {
-			if completeStatement(value[verb[4]:]) {
+		at, _ := statementVerbSpan(verb)
+		text := value[at:]
+		if lineStartSignWord(text) {
+			if completeStatement(text) {
 				return false
 			}
 			continue
 		}
-		if isTask(value[verb[4]:]) {
+		if verb[2] >= 0 {
+			return false
+		}
+		if isLevelOneStatementText(text) {
+			if completeStatement(text) {
+				return false
+			}
 			continue
 		}
-		if !items || !listItemVerb(raw, value, verb[4]) {
+		if isTask(text) {
+			continue
+		}
+		if !items || !listItemVerb(raw, value, at) {
 			return false
 		}
 	}
