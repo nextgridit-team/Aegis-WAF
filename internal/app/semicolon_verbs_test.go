@@ -85,7 +85,7 @@ func stackedPattern(t testing.TB) *regexp.Regexp {
 	if !found || start < 0 {
 		t.Fatal("rule 942350 not found")
 	}
-	return regexp.MustCompile("(?sm)" + before[start+len(`"@rx `):strings.LastIndex(before, `"`)])
+	return regexp.MustCompile("(?s)" + before[start+len(`"@rx `):strings.LastIndex(before, `"`)])
 }
 
 // FuzzSentenceVerbs: in a confirmed text, the shipped rule finds nothing but the
