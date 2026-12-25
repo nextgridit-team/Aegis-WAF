@@ -114,10 +114,71 @@ const script = `<script src="/flow.js"></script><script>
 const DEFAULT_SITES = ${JSON.stringify(SITES)};
 const DEFAULT_TOTALS = ${JSON.stringify(TOTALS)};
 const DEFAULT_STATUSES = ${JSON.stringify(STATUSES)};
-window.flow = { sites: DEFAULT_SITES, totals: DEFAULT_TOTALS, statuses: DEFAULT_STATUSES, selected: "", calls: [], hideLan: false, paused: false };
+const DETAIL_AT = "2026-12-24T22:00:00Z";
+const wikiDetail = {
+  site_id: 1,
+  at: DETAIL_AT,
+  window_seconds: 60,
+  blocked: 71,
+  stopped: 71,
+  lan_blocked: 0,
+  internet_blocked: 71,
+  types: [
+    { name: "Login guessing", count: 44 },
+    { name: "SQL injection", count: 18 },
+    { name: "Scanner probes", count: 9 },
+  ],
+  sources: [
+    { address: "203.0.113.42", count: 50 },
+    { address: "198.51.100.17", count: 15 },
+    { other: true, count: 6 },
+  ],
+  recent: [
+    { at: "2026-12-24T21:59:56Z", address: "203.0.113.42", method: "POST", path_class: "/login", type: "Login guessing" },
+    { at: "2026-12-24T21:59:49Z", address: "203.0.113.42", method: "POST", path_class: "/login", type: "Login guessing" },
+    { at: "2026-12-24T21:59:41Z", address: "198.51.100.17", method: "GET", path_class: "/search", type: "SQL injection" },
+    { at: "2026-12-24T21:59:33Z", address: "203.0.113.42", method: "POST", path_class: "/login", type: "Login guessing" },
+    { at: "2026-12-24T21:59:23Z", address: "203.0.113.42", method: "GET", path_class: "/.env", type: "Scanner probes" },
+  ],
+};
+const emptyDetail = (id) => ({
+  site_id: id, at: DETAIL_AT, window_seconds: 60,
+  blocked: 0, stopped: 0, lan_blocked: 0, internet_blocked: 0,
+  types: [], sources: [], recent: [],
+});
+const DEFAULT_DETAILS = {
+  "1|": wikiDetail,
+  "1|internet": { ...wikiDetail, source: "internet" },
+  "1|lan": emptyDetail(1),
+  "3|": {
+    site_id: 3, at: DETAIL_AT, window_seconds: 60,
+    blocked: 2, stopped: 2, lan_blocked: 2, internet_blocked: 0,
+    types: [{ name: "Unusual request format", count: 2 }],
+    sources: [{ address: "192.168.1.54", lan: true, count: 2 }],
+    recent: [
+      { at: "2026-12-24T21:59:58Z", address: "192.168.1.54", lan: true, method: "POST", path_class: "/Sessions/Playing", type: "Unusual request format" },
+      { at: "2026-12-24T21:59:46Z", address: "192.168.1.54", lan: true, method: "POST", path_class: "/Sessions/Playing", type: "Unusual request format" },
+    ],
+  },
+  "3|lan": {
+    site_id: 3, at: DETAIL_AT, window_seconds: 60, source: "lan",
+    blocked: 2, stopped: 2, lan_blocked: 2, internet_blocked: 0,
+    types: [{ name: "Unusual request format", count: 2 }],
+    sources: [{ address: "192.168.1.54", lan: true, count: 2 }],
+    recent: [
+      { at: "2026-12-24T21:59:58Z", address: "192.168.1.54", lan: true, method: "POST", path_class: "/Sessions/Playing", type: "Unusual request format" },
+      { at: "2026-12-24T21:59:46Z", address: "192.168.1.54", lan: true, method: "POST", path_class: "/Sessions/Playing", type: "Unusual request format" },
+    ],
+  },
+  "3|internet": emptyDetail(3),
+};
+window.flow = { sites: DEFAULT_SITES, totals: DEFAULT_TOTALS, statuses: DEFAULT_STATUSES, selected: "", calls: [], detailCalls: [], details: DEFAULT_DETAILS, hideLan: false, paused: false };
+window.setDetail = (key, value) => { window.flow.details[key] = value; };
+window.resetDetails = () => { window.flow.details = JSON.parse(JSON.stringify(DEFAULT_DETAILS)); };
 window.mountFlow = (sites) => {
   if (window.flow.handle) window.flow.handle.dispose();
   window.flow.calls = [];
+  window.flow.detailCalls = [];
   window.flow.selected = "";
   window.flow.handle = Flow.mountLocalFlow(
     document.querySelector("[data-local-flow]"),
@@ -128,6 +189,12 @@ window.mountFlow = (sites) => {
       paused: window.flow.paused,
       onHideLan: (v) => { window.flow.hideLan = v; window.flow.handle.setControls(v, window.flow.paused); },
       onPause: (v) => { window.flow.paused = v; window.flow.handle.setControls(window.flow.hideLan, v); },
+      loadDetail: (id, source) => {
+        window.flow.detailCalls.push([String(id), source]);
+        const key = String(id) + "|" + source;
+        const value = window.flow.details[key] || window.flow.details[String(id) + "|"] || emptyDetail(Number(id));
+        return Promise.resolve(JSON.parse(JSON.stringify(value)));
+      },
     },
   );
   return window.flow.handle;
@@ -201,8 +268,37 @@ function inspect() {
       grid: getComputedStyle(head).gridTemplateColumns.split(" ").length,
       whyHidden: why.hidden,
       usual: text(why.querySelector("[data-flow-usual]")),
-      chart: text(why.querySelector("h4")),
+      chart: text(why.querySelector(".local-flow-chart h4")),
       axis: [...why.querySelectorAll(".local-flow-axis span")].map((s) => s.textContent),
+      headline: text(why.querySelector("[data-flow-headline]")),
+      sentence: text(why.querySelector("[data-flow-sentence]")),
+      breakdown: [...why.querySelectorAll(".local-flow-bargroup")].map((group) => ({
+        title: text(group.querySelector("h4")),
+        bars: [...group.querySelectorAll(".local-flow-bar")].map((bar) => {
+          const spans = bar.querySelectorAll("span");
+          return {
+            label: text(spans[0]),
+            count: text(spans[1]),
+            width: bar.querySelector("i").style.getPropertyValue("--w"),
+          };
+        }),
+      })),
+      logButtonHidden: why.querySelector("[data-flow-log]").hidden,
+      logButtonText: why.querySelector("[data-flow-log]").textContent,
+      logExpanded: why.querySelector("[data-flow-log]").getAttribute("aria-expanded"),
+      logPanelHidden: why.querySelector("[data-flow-log-panel]").hidden,
+      logRows: [...why.querySelectorAll(".local-flow-log-list li")].map((li) => {
+        const spans = li.querySelectorAll("span");
+        return {
+          time: text(spans[0]),
+          address: text(li.querySelector("b")),
+          request: text(li.querySelector("code")),
+          type: text(spans[spans.length - 1]),
+        };
+      }),
+      logLinkText: why.querySelector("[data-flow-log-all]").textContent,
+      logLinkHref: why.querySelector("[data-flow-log-all]").getAttribute("href"),
+      actsLeft: Math.round(why.querySelector(".local-flow-acts").getBoundingClientRect().left),
       linkText: link.hidden ? "" : link.textContent,
       linkHref: link.hidden ? "" : link.getAttribute("href"),
       linkDecoration: link.hidden ? "" : getComputedStyle(link).textDecorationLine,
@@ -455,7 +551,8 @@ let running;
   assert.equal(openWiki.linkText, "Open wiki.example.com");
   assert.equal(openWiki.linkHref, "https://wiki.example.com");
   assert.match(openWiki.linkDecoration, /underline/, "the application link is underlined at rest");
-  assert.equal(openWiki.linkLeft, openWiki.chartLeft, "the application link aligns with the chart above it");
+  assert.equal(openWiki.actsLeft, openWiki.chartLeft, "the open-row actions align with the chart above them");
+  assert.ok(openWiki.linkLeft > openWiki.actsLeft, "View blocked requests comes before the application link");
   assert.equal(view.hub.percent, "92%");
   assert.equal(view.hub.note, "of Wiki traffic blocked");
   assert.equal(view.stop.count, "71 blocked");
@@ -835,6 +932,267 @@ let running;
   assert.equal(view.rows[0].attack, false);
   await page.locator("[data-flow-search] input").fill("");
 
+  // 13b. An open row explains blocked requests: fixed headline and sentence,
+  // type and source bars, newest five with a full-list link, polling only
+  // while open, text-safe recorded values, and every headline case.
+  const detailAt = "2026-12-24T22:00:00Z";
+  const detailWith = (over) => ({
+    site_id: 1, at: detailAt, window_seconds: 60,
+    blocked: 10, stopped: 10, lan_blocked: 0, internet_blocked: 10,
+    types: [{ name: "Login guessing", count: 10 }],
+    sources: [{ address: "203.0.113.42", count: 10 }],
+    recent: [],
+    ...over,
+  });
+  const waitHeadline = async (id, headline) => {
+    await page.waitForFunction(
+      ([rowId, text]) => {
+        const li = [...document.querySelectorAll(".local-flow-app")].find((el) => el.dataset.flowApp === String(rowId));
+        return !!li && li.classList.contains("is-on") && li.querySelector("[data-flow-headline]").textContent === text;
+      },
+      [id, headline],
+    );
+  };
+  const openWith = async (id, headline) => {
+    await page.locator(`[data-flow-filter="${id}"]`).click();
+    await waitHeadline(id, headline);
+  };
+  const closeRow = async (id) => {
+    await page.locator(`[data-flow-filter="${id}"]`).click();
+    await page.waitForFunction((rowId) => {
+      const li = [...document.querySelectorAll(".local-flow-app")].find((el) => el.dataset.flowApp === String(rowId));
+      return !!li && !li.classList.contains("is-on");
+    }, id);
+  };
+  const baseFlow = async () => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await page.evaluate(() => { window.resetDetails(); window.flow.hideLan = false; window.flow.paused = false; });
+    await remount(SITES);
+    await page.evaluate(([t, s]) => window.setData(t, s), [TOTALS, STATUSES]);
+    await page.waitForTimeout(60);
+  };
+
+  await baseFlow();
+  await page.locator('[data-flow-filter="1"]').focus();
+  await page.keyboard.press("Enter");
+  await waitHeadline("1", "Someone is guessing passwords");
+  view = await measure();
+  let openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.headline, "Someone is guessing passwords");
+  assert.equal(openRow.sentence, "Most of it comes from one address. Everything shown was stopped. Consider a longer block on 203.0.113.42.");
+  assert.deepEqual(openRow.breakdown.map((group) => group.title), ["What was tried", "Where it came from"]);
+  assert.deepEqual(openRow.breakdown[0].bars.map((bar) => [bar.label, bar.count]), [
+    ["Login guessing", "44"], ["SQL injection", "18"], ["Scanner probes", "9"],
+  ]);
+  assert.ok(Math.abs(parseFloat(openRow.breakdown[0].bars[0].width) - (44 / 71) * 100) < 0.01);
+  assert.deepEqual(openRow.breakdown[1].bars.map((bar) => [bar.label, bar.count]), [
+    ["203.0.113.42", "50"], ["198.51.100.17", "15"], ["Other addresses", "6"],
+  ]);
+  assert.equal(openRow.logButtonHidden, false);
+  assert.equal(openRow.logButtonText, "View blocked requests");
+  assert.equal(openRow.logExpanded, "false");
+  assert.equal(openRow.logPanelHidden, true);
+  assert.equal(openRow.logLinkText, "View all blocked requests");
+  assert.equal(openRow.logLinkHref, "#activity?site_id=1&blocked=true");
+  assert.deepEqual(await page.evaluate(() => window.flow.detailCalls.at(-1)), ["1", ""]);
+
+  const logButton = page.locator(".local-flow-app.is-on [data-flow-log]");
+  await logButton.focus();
+  await page.keyboard.press("Enter");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.logExpanded, "true");
+  assert.equal(openRow.logButtonText, "Hide blocked requests");
+  assert.equal(openRow.logPanelHidden, false);
+  assert.equal(openRow.logRows.length, 5);
+  assert.deepEqual(openRow.logRows[0], {
+    time: "4s ago", address: "203.0.113.42", request: "POST /login", type: "Login guessing",
+  });
+  assert.equal(openRow.logRows[2].time, "19s ago");
+  assert.equal(openRow.logRows[2].request, "GET /search");
+  assert.equal(openRow.logRows[2].type, "SQL injection");
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector(".local-flow-app.is-on [data-flow-log]")), true);
+
+  await page.evaluate(() => window.scrollTo(0, 110));
+  const scrollBefore = await page.evaluate(() => window.scrollY);
+  await update({ totals: TOTALS, statuses: STATUSES }, "1", []);
+  await page.waitForTimeout(40);
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.logExpanded, "true", "an update does not close the blocked-request list");
+  assert.equal(openRow.logPanelHidden, false);
+  assert.equal(openRow.logRows.length, 5);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector(".local-flow-app.is-on [data-flow-log]")), true, "an update keeps focus");
+  assert.equal(await page.evaluate(() => window.scrollY), scrollBefore, "an update does not scroll the page");
+
+  await page.evaluate(() => window.flow.handle.setControls(false, true));
+  const pausedCalls = await page.evaluate(() => window.flow.detailCalls.length);
+  await page.waitForTimeout(3200);
+  assert.equal(await page.evaluate(() => window.flow.detailCalls.length), pausedCalls, "paused updates read no blocked details");
+  await page.evaluate(() => window.flow.handle.setControls(false, false));
+  await page.waitForFunction((count) => window.flow.detailCalls.length > count, pausedCalls);
+  const resumedCalls = await page.evaluate(() => window.flow.detailCalls.length);
+  await closeRow("1");
+  await page.waitForTimeout(3200);
+  assert.equal(await page.evaluate(() => window.flow.detailCalls.length), resumedCalls, "a closed row reads no blocked details");
+
+  // Every block type has a fixed headline; no clear majority uses the generic one.
+  const headlineCases = [
+    ["Login guessing", "Someone is guessing passwords"],
+    ["SQL injection", "Someone is trying to break into a database"],
+    ["Script injection", "Someone is trying to inject scripts"],
+    ["Command injection", "Someone is trying to run commands"],
+    ["File access", "Someone is looking for files"],
+    ["Scanner probes", "Automated scanners are looking for weak spots"],
+    ["Unusual request format", "Requests are arriving in an unusual format"],
+    ["Rate limit", "Traffic is arriving faster than allowed"],
+    ["Bad bots", "Automated bots are being blocked"],
+    ["Country", "Requests are blocked from a selected country"],
+    ["Access rule", "Requests are blocked by an access rule"],
+    ["Client risk", "A repeat client is being blocked"],
+    ["API contract", "Requests do not match the API contract"],
+    ["Custom rule", "A custom rule is blocking requests"],
+    ["Other", "More requests are blocked than usual"],
+  ];
+  for (const [type, headline] of headlineCases) {
+    await page.evaluate(([value]) => window.setDetail("1|", value), [detailWith({
+      types: [{ name: type, count: 10 }],
+    })]);
+    await openWith("1", headline);
+    await closeRow("1");
+  }
+  await page.evaluate(([value]) => window.setDetail("1|", value), [detailWith({
+    types: [{ name: "SQL injection", count: 4 }, { name: "Script injection", count: 3 }, { name: "Rate limit", count: 3 }],
+    sources: [{ address: "203.0.113.42", count: 4 }, { address: "198.51.100.17", count: 3 }, { other: true, count: 3 }],
+  })]);
+  await openWith("1", "More requests are blocked than usual");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.match(openRow.sentence, /No single kind of request stands out/);
+  await closeRow("1");
+
+  // Normal rows, stopped vs only recorded, LAN majority, shared private hint.
+  await page.evaluate(([value]) => window.setDetail("4|", value), [detailWith({
+    site_id: 4, types: [{ name: "Scanner probes", count: 5 }],
+    blocked: 5, stopped: 5, internet_blocked: 5,
+    sources: [{ address: "203.0.113.42", count: 5 }],
+  })]);
+  await openWith("4", "Nothing unusual here");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "4");
+  assert.equal(openRow.sentence, "A little background noise, all of it stopped.");
+  assert.equal(openRow.breakdown.length, 2);
+  await closeRow("4");
+  await page.evaluate(([value]) => window.setDetail("4|", value), [detailWith({
+    site_id: 4, types: [], sources: [], recent: [],
+    blocked: 0, stopped: 0, internet_blocked: 0,
+  })]);
+  await openWith("4", "Nothing unusual here");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "4");
+  assert.equal(openRow.sentence, "No blocked requests in the last minute.");
+  assert.equal(openRow.breakdown.length, 0);
+  assert.equal(openRow.logButtonHidden, true);
+  await closeRow("4");
+
+  await page.evaluate(([value]) => window.setDetail("1|", value), [detailWith({ stopped: 5 })]);
+  await openWith("1", "Someone is guessing passwords");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.match(openRow.sentence, /Some of it was only recorded\./);
+  assert.doesNotMatch(openRow.sentence, /Everything shown was stopped/);
+  await closeRow("1");
+  await page.evaluate(([value]) => window.setDetail("1|", value), [detailWith({ stopped: 0 })]);
+  await openWith("1", "Someone is guessing passwords");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.match(openRow.sentence, /None of it was stopped\./);
+  await closeRow("1");
+
+  await page.evaluate(([value]) => window.setDetail("1|", value), [detailWith({
+    sources: [{ address: "172.17.0.1", count: 10 }],
+  })]);
+  await openWith("1", "Someone is guessing passwords");
+  await update({ shared: "172.17.0.1" }, "1");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.sentence, "Most of it comes from one address. Everything shown was stopped.");
+  assert.doesNotMatch(openRow.sentence, /Consider a longer block/);
+  await closeRow("1");
+  await update({ shared: "" }, "");
+  await openWith("1", "Someone is guessing passwords");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.match(openRow.sentence, /Consider a longer block on 172\.17\.0\.1\./);
+  await closeRow("1");
+
+  await openWith("3", "A device on your own network is being blocked");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "3");
+  assert.equal(openRow.sentence, "Often a rule that is too strict, sometimes a compromised device. Check what 192.168.1.54 is.");
+  assert.equal(openRow.breakdown[1].bars[0].label, "192.168.1.54 (LAN)");
+  await page.locator(".local-flow-app.is-on [data-flow-log]").click();
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "3");
+  assert.equal(openRow.logRows[0].address, "192.168.1.54 (LAN)");
+  await closeRow("3");
+
+  // Source selection limits the detail request; changing Hide LAN refreshes it.
+  await page.locator('[data-flow-source="lan"]').click();
+  await update({ totals: TOTALS, statuses: STATUSES }, "");
+  await openWith("1", "Nothing unusual here");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.sentence, "No blocked requests in the last minute.");
+  assert.deepEqual(await page.evaluate(() => window.flow.detailCalls.at(-1)), ["1", "lan"]);
+  await closeRow("1");
+  await page.locator("[data-flow-show-all]").click();
+  await update({ totals: TOTALS, statuses: STATUSES }, "");
+  await openWith("1", "Someone is guessing passwords");
+  await page.locator("[data-flow-hide]").check();
+  await page.waitForFunction(() => window.flow.detailCalls.at(-1)?.[1] === "internet");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.expanded, "true", "changing Hide LAN keeps the row open");
+  await page.locator("[data-flow-hide]").uncheck();
+  await closeRow("1");
+
+  // Markup-like and long recorded values stay text and inside the panel.
+  const recordedHost = '"><img src=x onerror="window.__xss=1">.example.test';
+  const recordedAddress = '<img src=x onerror="window.__xss=2">';
+  const recordedName = "<script>window.__xss=3</script>";
+  const recordedMethod = "<svg/onload=window.__xss=4>";
+  const recordedPath = "<img src=x onerror=window.__xss=5>" + "x".repeat(160);
+  const recordedSites = JSON.parse(JSON.stringify(SITES));
+  recordedSites[0].hostnames = [recordedHost];
+  await page.evaluate(([value]) => window.setDetail("1|", value), [detailWith({
+    types: [{ name: "Custom rule", count: 10 }],
+    sources: [{ address: recordedAddress, names: [recordedName], count: 10 }],
+    recent: [{
+      at: "2026-12-24T21:59:56Z", address: recordedAddress, names: [recordedName],
+      method: recordedMethod, path_class: recordedPath, type: "Custom rule",
+    }],
+  })]);
+  await remount(recordedSites);
+  await page.evaluate(([t, s]) => window.setData(t, s), [TOTALS, STATUSES]);
+  await openWith("1", "A custom rule is blocking requests");
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.linkText, "Open " + recordedHost);
+  assert.equal(openRow.linkHref, "https://" + recordedHost);
+  assert.match(openRow.sentence, /Consider a longer block on <img src=x/);
+  assert.equal(openRow.breakdown[1].bars[0].label, `${recordedAddress} · ${recordedName}`);
+  await page.locator(".local-flow-app.is-on [data-flow-log]").click();
+  view = await measure();
+  openRow = view.rows.find((row) => row.id === "1");
+  assert.equal(openRow.logRows[0].request, `${recordedMethod} ${recordedPath}`);
+  assert.equal(openRow.logRows[0].address, `${recordedAddress} · ${recordedName}`);
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
+  assert.equal(await page.locator(".local-flow-app.is-on img, .local-flow-app.is-on script, .local-flow-app.is-on [onerror], .local-flow-app.is-on [onload]").count(), 0);
+  assert.ok(view.overflow <= 1 && view.panelOverflow <= 1, "recorded values stay inside the panel");
+  await closeRow("1");
+  await page.evaluate(() => window.resetDetails());
+
   // 14. Narrow layouts at 1024, 820 and 390 px, closed and open, both themes.
   await page.evaluate(
     ([sites, totals, statuses]) => {
@@ -872,10 +1230,20 @@ let running;
       await shot(`live-traffic-flow-${width}-${name}-closed.png`);
       await page.locator('[data-flow-filter="1"]').click();
       await chevronSettled();
+      await page.waitForFunction(() => {
+        const row = document.querySelector(".local-flow-app.is-on");
+        return !!row && row.querySelector("[data-flow-headline]").textContent === "Someone is guessing passwords";
+      });
+      await page.locator(".local-flow-app.is-on [data-flow-log]").click();
       view = await measure();
-      assert.equal(view.rows[0].expanded, "true");
-      assert.equal(view.rows[0].whyHidden, false);
-      assert.ok(view.overflow <= 1, `open row stays inside at ${width} ${name}`);
+      openRow = view.rows.find((row) => row.id === "1");
+      assert.equal(openRow.expanded, "true");
+      assert.equal(openRow.whyHidden, false);
+      assert.equal(openRow.logExpanded, "true");
+      assert.equal(openRow.logPanelHidden, false);
+      assert.equal(openRow.logRows.length, 5);
+      assert.deepEqual(view.violations, [], `open explanation text and contrast at ${width} ${name}`);
+      assert.ok(view.overflow <= 1 && view.panelOverflow <= 1, `open row stays inside at ${width} ${name}`);
       await shot(`live-traffic-flow-${width}-${name}-open.png`);
       await page.locator('[data-flow-filter="1"]').click();
       await chevronSettled();
@@ -906,7 +1274,7 @@ let running;
 
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: Live traffic flow matches the mockup at 1440/1024/820/390 px in both themes with closed and open rows, summary figures, status limits with 15-second fall, pause, Hide LAN traffic, shared-client hint, order and focus, search and paging for 0/1/5/60 applications, line widths, moving dots and reduced motion.",
+    "PASS: Live traffic flow matches the mockup at 1440/1024/820/390 px in both themes with closed and open rows, summary figures, status limits with 15-second fall, pause, Hide LAN traffic, shared-client hint, order and focus, search and paging for 0/1/5/60 applications, line widths, moving dots, reduced motion, open-row blocked explanation with type/source bars and newest five, every headline, Observe-only wording, LAN and shared-private advice, markup-like and long recorded values kept as text, and polling only while open.",
   );
   await browser.close();
   server.close();

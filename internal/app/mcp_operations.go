@@ -107,6 +107,7 @@ func agentOperations() []agentOperation {
 		"PUT /api/geolocation/local",
 		"POST /api/geolocation/local/detect",
 		"GET /api/live-traffic",
+		"GET /api/live-traffic/applications/{id}",
 		"GET /api/policy-capacity",
 		"GET /api/policies",
 		"GET /api/policies/{id}/canary-credentials",
