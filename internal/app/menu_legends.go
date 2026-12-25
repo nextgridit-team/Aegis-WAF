@@ -19,13 +19,13 @@ import (
 // fish", and a menu legend never has that form.
 //
 // The whole field value is checked as a menu: blank lines, a weekday footnote,
-// capitalised menu item lines that carry an allergen code or a price, and legend
-// lines of upper-case letter keys and plain words. No shell separator,
-// redirection, quote, substitution, path or lower-case line start is accepted,
-// so a command line cannot hide beside the legend. Every value of the matched
-// argument must be such a menu; when one is not, nothing is replaced and the
-// rule keeps its weight. Only ordinary words that are also command names are
-// replaced, by the neutral word; whatever else the pattern finds still counts.
+// capitalised menu item lines that carry an allergen code, and legend lines of
+// upper-case letter keys and plain words. No shell separator, redirection,
+// quote, substitution, path or lower-case line start is accepted, so a command
+// line cannot hide beside the legend. Every value of the matched argument must
+// be such a menu; when one is not, nothing is replaced and the rule keeps its
+// weight. Only ordinary words that are also command names are replaced, by the
+// neutral word; whatever else the pattern finds still counts.
 
 var (
 	// menuEqualsWord is an equals sign with optional blanks and a listed word.
@@ -38,10 +38,9 @@ var (
 	menuBullet = regexp.MustCompile(`^\*[ 	]+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)s?[ 	]+only$`)
 	// menuItem is a menu line: it begins with a word of at least three letters
 	// and holds only letters, digits, blanks and ordinary menu punctuation.
-	menuItem = regexp.MustCompile(`^[A-Z][A-Za-z]{2,}[A-Za-z0-9 \t.,()*+%€£-]*$`)
-	// menuPrice is a decimal price; menuAllergen is a group of capital letters.
-	menuPrice    = regexp.MustCompile(`[0-9]+[.,][0-9]{2}`)
-	menuAllergen = regexp.MustCompile(`\([A-Z](?:,[ \t]*[A-Z])*\)`)
+	menuItem = regexp.MustCompile(`^[A-Z][A-Za-z]{2,}[A-Za-z0-9 	.,()*+%€£-]*$`)
+	// menuAllergen is a group of capital letters such as (A, G) or (D).
+	menuAllergen = regexp.MustCompile(`\([A-Z](?:,[ 	]*[A-Z])*\)`)
 )
 
 // neutralMenus returns every value neutralised as a menu document, when all
@@ -124,7 +123,7 @@ func menuLine(line string) (string, bool, bool) {
 	if menuBullet.MatchString(trimmed) {
 		return line, true, false
 	}
-	if menuItem.MatchString(trimmed) && (menuPrice.MatchString(trimmed) || menuAllergen.MatchString(trimmed)) {
+	if menuItem.MatchString(trimmed) && menuAllergen.MatchString(trimmed) {
 		return line, true, false
 	}
 	return "", false, false
