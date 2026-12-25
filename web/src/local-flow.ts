@@ -1,4 +1,3 @@
-import { esc } from "./ui";
 import type { Site } from "./types";
 
 type FlowEvent = {
@@ -331,6 +330,12 @@ export function mountLocalFlow(
     return app.trend.map((value) => value);
   }
 
+  // The usual value is the median of blocked internet requests, so it is only
+  // drawn against a trend that includes them.
+  function usualFor(app: AppView) {
+    return source === "lan" ? null : app.usual;
+  }
+
   function quiet(app: AppView) {
     if (!source) return false;
     const counts = viewCounts(app);
@@ -520,17 +525,18 @@ export function mountLocalFlow(
     row.allowed.textContent = n0(counts.ok);
     row.blocked.textContent = n0(counts.bad);
     row.blocked.parentElement!.classList.toggle("is-bad", counts.bad > 0);
-    const spark = trendPaths(trendFor(app), app.usual);
+    const spark = trendPaths(trendFor(app), usualFor(app));
     row.sparkLine.setAttribute("d", spark.line);
     row.sparkFill.setAttribute("d", spark.fill);
     row.why.hidden = !open;
     if (open) {
-      const big = trendPaths(trendFor(app), app.usual);
+      const big = trendPaths(trendFor(app), usualFor(app));
       row.chartLine.setAttribute("d", big.line);
       row.chartFill.setAttribute("d", big.fill);
       if (big.usualY === null) {
         row.chartUsual.removeAttribute("d");
-        row.usualText.textContent = "Dashed: usual, not known yet";
+        row.usualText.textContent =
+          source === "lan" ? "" : "Dashed: usual, not known yet";
       } else {
         row.chartUsual.setAttribute("d", `M0,${big.usualY}H100`);
         row.usualText.textContent = `Dashed: usual, about ${Math.round(app.usual ?? 0)}`;
