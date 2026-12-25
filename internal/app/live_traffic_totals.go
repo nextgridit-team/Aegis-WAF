@@ -13,11 +13,22 @@ type liveSourceCounts struct {
 
 type liveAppTotal struct {
 	SiteID   int64            `json:"site_id"`
+	SiteName string           `json:"site_name,omitempty"`
 	Allowed  int64            `json:"allowed"`
 	Blocked  int64            `json:"blocked"`
 	Internet liveSourceCounts `json:"internet"`
 	LAN      liveSourceCounts `json:"lan"`
 }
+
+// liveUnmatchedSiteID and liveUnmatchedSiteName name the access rows of
+// requests that matched no application (unknown hostname, SNI/Host mismatch,
+// ACME challenge, configuration unavailable and other pre-application rows).
+// The live traffic totals include them once as this separate entry, and the
+// event tail labels the same rows with the same name.
+const (
+	liveUnmatchedSiteID   int64 = 0
+	liveUnmatchedSiteName       = "No matching application"
+)
 
 // liveLANRowSQL is the fast LAN test used on stored rows: the source_network
 // column written at log time, falling back to the classification expression
@@ -90,6 +101,9 @@ func (a *App) liveTrafficTotals(ctx context.Context, localFilter string) ([]live
 		total := bySite[site]
 		if total == nil {
 			total = &liveAppTotal{SiteID: site}
+			if site == liveUnmatchedSiteID {
+				total.SiteName = liveUnmatchedSiteName
+			}
 			bySite[site] = total
 		}
 		source := &total.Internet

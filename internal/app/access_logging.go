@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -20,12 +19,7 @@ func (a *App) assignAccessSequence(event *accessEvent) {
 }
 
 func (a *App) logEarlyRequest(r *http.Request, started time.Time, status int, source, signal, requestID string) {
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	event := accessEvent{at: time.Now(), host: hostField(r.Host), method: r.Method, status: status, duration: time.Since(started).Milliseconds(), peer: peer, responseSource: source, blocked: signal != "", requestID: requestID}
-	if signal != "" {
-		event.signals = []string{signal}
-	}
-	a.assignAccessSequence(&event)
+	event := a.earlyAccessEvent(earlyRequest{r: r, started: started, status: status, source: source, signal: signal, requestID: requestID})
 	select {
 	case a.access <- event:
 	default:
