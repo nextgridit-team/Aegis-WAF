@@ -24,7 +24,7 @@ One person reads the README and every guide in `docs/` from start to end as one 
    node web/scripts/build-help.mjs --check
    ```
 
-4. Refresh dated measurements only from a fresh run on the release commit: name the commit, date, workload conditions and any goal that is not met. Do not refresh a number from a stale report or a different branch. Keep older dated reports linked as history.
+4. Refresh dated measurements only from a fresh run on the release commit: name the commit, date, workload conditions and any goal that is not met. Do not refresh a number from a stale report or a different branch. Keep older dated reports linked as history. The README's results picture, its alternative text and the accuracy and speed tables must always show the same figures; change them together, and regenerate the picture with `docs/graphics/source/readme-graphics.py` after editing its numbers.
 5. Confirm `docs/README.md` still lists every guide, separates current guides from history or proposals, and that every picture under `docs/` is linked from a documentation page.
 
 ## Editorial basis
