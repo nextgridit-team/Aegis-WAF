@@ -20,7 +20,7 @@ Replicas check configuration versions every **2 seconds**; compilation/loading c
 
 ## Investigate and tune
 
-Open **Dashboard → Live traffic map** for incoming traffic and the Aegis-to-proxy-host flow. Use **Hide local traffic** to focus the map views on external traffic after marking your [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
+Open **Dashboard → Live traffic map** for incoming traffic and the **Live traffic flow** panel. Use **Hide LAN traffic** to focus the panel, map and log on internet traffic; LAN means private, loopback or link-local client addresses after trusted proxies, or networks marked as [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
 
 In **Applications → Open → Recent traffic**, Dashboard or Activity, choose **View details** on any listed request to inspect its recorded outcome, policy and signature matches. Request-content evidence is opt-in and cannot reconstruct traffic that was not captured. See [request investigation](request-investigation.md), [policy tuning](policies.md) and [evidence privacy](evidence-privacy.md).
 
