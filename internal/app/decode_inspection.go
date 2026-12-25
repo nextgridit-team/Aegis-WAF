@@ -337,8 +337,9 @@ func (d *managedInspection) newDecodeTransaction(engine coraza.WAF) (types.Trans
 	return tx, nil
 }
 
-// closeDecodeTransaction closes a transaction whose setup failed; the setup
-// error is the reported one, so a close failure is only logged.
+// closeDecodeTransaction closes a decode transaction on every path: after a
+// failed setup, after a failed envelope and after each inspected batch. A
+// close failure is only logged; it is never the reported error.
 func closeDecodeTransaction(tx types.Transaction) {
 	if e := tx.Close(); e != nil {
 		slog.Debug("decode transaction close", "error", e)
