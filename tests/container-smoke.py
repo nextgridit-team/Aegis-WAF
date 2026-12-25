@@ -324,7 +324,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         print("PASS: direct management HTTPS, stored certificate trust/hostname validation, arbitrary UID, native HTTPS healthcheck, Secure cookie login/session/logout",flush=True)
 
     except BaseException:
-        print(dc("logs", "--no-color", "--tail", "30", "app", "app_alt", "app_fresh", check=False).stdout, file=sys.stderr)
+        print(dc("logs", "--no-color", "--tail", "30", "app", "app_alt", "app_fresh", "app_cached", check=False).stdout, file=sys.stderr)
         raise
     finally:
         dc("--profile", "fresh", "--profile", "tls", "--profile", "cache", "--profile", "reference", "down", "--volumes", "--remove-orphans", check=False)
