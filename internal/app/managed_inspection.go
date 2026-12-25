@@ -414,6 +414,11 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 		// non-text bodies. Phase 2 still runs for every other collection.
 		return prefix, inspected, false, 0
 	}
+	if isURLEncodedForm(d.request) && unparseableFormBody(inspected) {
+		if reject, code := d.noteUnparseableForm(); reject {
+			return prefix, nil, true, code
+		}
+	}
 	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
 		return d.rejectMultipartLimit(prefix)
 	}

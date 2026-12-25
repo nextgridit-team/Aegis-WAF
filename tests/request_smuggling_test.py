@@ -48,6 +48,12 @@ class CatalogueTest(unittest.TestCase):
                 self.assertTrue(case.get("finding"), f"{case['id']} has no follow-up issue")
                 self.assertTrue(case.get("severity"), f"{case['id']} has no severity")
 
+    def test_unparseable_form_cases_are_rejected(self):
+        by_id = {case["id"]: case for case in cases.all_cases()}
+        for case_id in ("field-form-semicolon", "field-form-invalid-percent"):
+            self.assertEqual(by_id[case_id]["expected"], "rejected", case_id)
+            self.assertIsNone(by_id[case_id].get("finding"), case_id)
+
     def test_required_framing_cases_present(self):
         ids = {case["id"] for case in cases.all_cases()}
         for required in ("frame-cl-te", "frame-dup-cl-same", "frame-dup-cl-conflict", "h2-content-length-te-conflict"):
