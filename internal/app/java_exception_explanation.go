@@ -11,8 +11,9 @@ func (c javaMessageClass) classCast() bool {
 // javaStripCastExplanation removes the module and loader explanation that the
 // JVM writes at the end of a ClassCastException message, and reports whether
 // the message may continue through the other checks. A bracketed remainder
-// that does not have one of the fixed JVM forms refuses the report.
-func javaStripCastExplanation(class javaMessageClass, message string) (string, bool) {
+// that does not have one of the fixed JVM forms refuses the report. A module
+// or loader name that as a whole is on the rule's list also refuses it.
+func javaStripCastExplanation(names javaClassIndex, class javaMessageClass, message string) (string, bool) {
 	if !class.classCast() {
 		return message, true
 	}
@@ -28,7 +29,7 @@ func javaStripCastExplanation(class javaMessageClass, message string) (string, b
 		return "", false
 	}
 	inner, ok := javaParenthesized(strings.TrimLeft(rest, " \t"))
-	if !ok || strings.ContainsAny(inner, "()") || !javaCastExplanationMatches(inner, first, second) {
+	if !ok || strings.ContainsAny(inner, "()") || !javaCastExplanationMatches(names, inner, first, second) {
 		return "", false
 	}
 	return message[:end], true
@@ -65,9 +66,10 @@ func javaCastPrefix(message string) (string, string, int, bool) {
 
 // javaCastExplanationMatches reports whether text is one of the module and
 // loader explanations the JVM writes after a ClassCastException, with the two
-// cast classes at the fixed class positions in either order.
-func javaCastExplanationMatches(text, first, second string) bool {
-	scan := &javaExplanationScan{text: text}
+// cast classes at the fixed class positions in either order, and no module or
+// loader name that as a whole is on the rule's list.
+func javaCastExplanationMatches(names javaClassIndex, text, first, second string) bool {
+	scan := &javaExplanationScan{text: text, names: names}
 	x, ok := scan.typeName()
 	if !ok {
 		return false
@@ -116,10 +118,12 @@ func javaCastClassesMatch(first, second, x, y string) bool {
 	return x == first && y == second || x == second && y == first
 }
 
-// javaExplanationScan reads the fixed pieces of a JVM explanation.
+// javaExplanationScan reads the fixed pieces of a JVM explanation. names is
+// the rule's list, compared with whole module and loader names.
 type javaExplanationScan struct {
-	text string
-	pos  int
+	text  string
+	pos   int
+	names javaClassIndex
 }
 
 // take consumes prefix when it stands at the current position.
@@ -213,9 +217,14 @@ func (s *javaExplanationScan) modulePart() bool {
 	return false
 }
 
-// moduleName parses a module name with its optional version.
+// moduleName parses a module name with its optional version. A module name
+// that as a whole is one of the listed names is refused.
 func (s *javaExplanationScan) moduleName() bool {
+	moduleStart := s.pos
 	if !s.dottedName() {
+		return false
+	}
+	if s.names.exact(asciiLower(s.text[moduleStart:s.pos])) {
 		return false
 	}
 	if s.peek() != '@' {
@@ -236,10 +245,14 @@ func (s *javaExplanationScan) loader() bool {
 			return true
 		}
 	}
+	start := s.pos
 	if _, ok := s.typeName(); !ok {
 		return false
 	}
-	for s.peek() == ' ' || s.peek() == '\t' {
+	if s.names.exact(asciiLower(s.text[start:s.pos])) {
+		return false
+	}
+	for s.peek() == ' ' || s.peek() == '	' {
 		s.pos++
 	}
 	if !s.take("@") {
@@ -298,17 +311,19 @@ func javaMessageHasClassBracket(names javaClassIndex, view string) bool {
 	return false
 }
 
-// javaLooksLikeClassName reports whether a dotted token is a listed class name
-// or ends in a capitalised Java segment.
+// javaLooksLikeClassName reports whether a token is a listed class name or a
+// dotted package.Class token whose last segment is capitalised. A single
+// capitalised word is ordinary prose.
 func javaLooksLikeClassName(names javaClassIndex, token string) bool {
-	last := token
-	if dot := strings.LastIndexByte(last, '.'); dot >= 0 {
-		last = last[dot+1:]
-	}
-	if last != "" && last[0] >= 'A' && last[0] <= 'Z' {
+	if names.exact(asciiLower(token)) {
 		return true
 	}
-	return names.exact(asciiLower(token))
+	dot := strings.LastIndexByte(token, '.')
+	if dot < 0 {
+		return false
+	}
+	last := token[dot+1:]
+	return last != "" && last[0] >= 'A' && last[0] <= 'Z'
 }
 
 // exact reports whether a lower-case text is one of the listed names.

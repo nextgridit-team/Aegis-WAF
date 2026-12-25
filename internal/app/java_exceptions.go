@@ -356,7 +356,7 @@ func javaHeaderLineAllowed(names javaClassIndex, line string, match []int) bool 
 	}) {
 		return false
 	}
-	message, ok := javaStripCastExplanation(javaMessageClass(class), line[match[4]:match[5]])
+	message, ok := javaStripCastExplanation(names, javaMessageClass(class), line[match[4]:match[5]])
 	if !ok {
 		return false
 	}
