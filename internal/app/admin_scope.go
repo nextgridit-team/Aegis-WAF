@@ -153,6 +153,19 @@ func scopeCovers(scope, targets []int64) bool {
 	return true
 }
 
+// scopeSiteSet builds the membership set of an application scope for
+// per-application reporting; nil means every application and yields nil.
+func scopeSiteSet(scope []int64) map[int64]bool {
+	if scope == nil {
+		return nil
+	}
+	set := make(map[int64]bool, len(scope))
+	for _, id := range scope {
+		set[id] = true
+	}
+	return set
+}
+
 // authorizeAdminScope enforces an administrator's application scope for one
 // request. Unscoped administrators (nil) always pass; agent invocations carry
 // no scope. Every non-self route must resolve to in-scope applications.
