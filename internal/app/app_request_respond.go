@@ -162,6 +162,9 @@ func (f *requestFlow) forward(r *http.Request) {
 // connection limits, the proxy identity stamp, response source labelling and
 // upstream service-time accounting.
 func (f *requestFlow) forwardVia(r *http.Request, proxy *httputil.ReverseProxy, source string) {
+	if f.rejectUnparseableQuery() {
+		return
+	}
 	if !f.network.BypassWAF {
 		var allowed bool
 		r, f.connectionState, allowed = f.app.beginConnectionLimits(r, f.policy, f.rt.site.ID, f.clientIP, f.rec.ResponseWriter)
