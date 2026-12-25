@@ -106,7 +106,8 @@ func neutralSentences(pattern *regexp.Regexp, files signatureFS, value string) s
 }
 
 // onlySentences reports whether the pattern finds nothing in the values once
-// the ordinary words in sentences, links, tags and names are replaced.
+// the ordinary words in sentences, links, tags, names and menu legends are
+// replaced.
 func onlySentences(pattern *regexp.Regexp, files signatureFS, values []string) bool {
 	total := 0
 	for _, value := range values {
@@ -114,6 +115,11 @@ func onlySentences(pattern *regexp.Regexp, files signatureFS, values []string) b
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
+	}
+	if neutral, ok := neutralMenus(values); ok {
+		values = neutral
+	}
+	for _, value := range values {
 		if pattern.MatchString(neutralSentences(pattern, files, neutralClauses(neutralEntities(neutralLinks(value))))) {
 			return false
 		}
