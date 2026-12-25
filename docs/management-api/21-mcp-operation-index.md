@@ -55,6 +55,7 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/identity-providers/presets` | read |
 | `GET /api/identity-providers` | read |
 | `GET /api/live-traffic` | read |
+| `GET /api/live-traffic/applications/{id}` | read |
 | `GET /api/log-settings` | read |
 | `GET /api/metrics` | read |
 | `GET /api/notification-channels` | read |

@@ -1,5 +1,6 @@
 import { hideLocalTraffic, saveHideLocalTraffic } from "./map-preferences";
 import { mountLocalFlow } from "./local-flow";
+import type { FlowDetail } from "./local-flow";
 import type { Site } from "./types";
 import { localLocationNote } from "./location";
 import { world } from "./world";
@@ -147,6 +148,11 @@ export function makeLiveMap(c: C) {
         paused,
         onHideLan: setHideLan,
         onPause: setPaused,
+        loadDetail: (siteId, source) =>
+          c.api<FlowDetail>(
+            `/live-traffic/applications/${siteId}` +
+              (source ? `?source=${source}` : ""),
+          ),
       },
     );
     let snapshot: FlowSnapshot = { events: [] };
