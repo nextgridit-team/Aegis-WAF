@@ -89,6 +89,9 @@ func (a *App) upload(w http.ResponseWriter, r *http.Request, i identity) error {
 		if e != nil {
 			return e
 		}
+		if e = reconcileSitesUsingCertificate(r.Context(), tx, id); e != nil {
+			return e
+		}
 		return audit(r.Context(), tx, i.Username, "certificate.replaced", strconv.FormatInt(id, 10))
 	})
 	if e != nil {

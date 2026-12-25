@@ -9,11 +9,12 @@ import {
   icon,
   table,
 } from "./ui";
-import type { State, Site, Certificate } from "./types";
+import type { State, Site, Certificate, RecoveryDependency } from "./types";
 import type { Policy, PolicySummary } from "./policy-page";
 import type { Report } from "./dashboard";
 import { defaultProtection } from "./dashboard";
 import { APIError } from "./api-error";
+import { recoveryLabel } from "./config-backup";
 
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
@@ -51,8 +52,16 @@ const modeBadge = (value?: string) =>
   );
 const selectionCount = (s?: { object_ids: number[]; group_ids: number[] }) =>
   (s?.object_ids?.length || 0) + (s?.group_ids?.length || 0);
+const recoveryDeps = (s: Site): RecoveryDependency[] =>
+  s.recovery_dependencies || [];
 
 function certificateStatus(site: Site, cert?: Certificate): Status {
+  if (recoveryDeps(site).some((d) => d.kind === "certificate_key"))
+    return {
+      label: "TLS key missing",
+      tone: "warning",
+      note: "Certificate private key not restored",
+    };
   if (site.certificate_id === null)
     return {
       label: "HTTP only",
@@ -174,7 +183,25 @@ export function makeApplications(c: Context) {
       const result: Issue[] = [],
         tls = certificateStatus(s, certFor(s)),
         assigned = bindings(s);
-      if (tls.tone === "warning" || tls.tone === "danger")
+      if (s.recovery_pending)
+        result.push({
+          title: "Recovery pending",
+          note: `Restored disabled. Missing: ${
+            recoveryDeps(s)
+              .map((d) => recoveryLabel(d.kind).toLowerCase())
+              .join(", ") || "security dependency"
+          }.`,
+          action: button(
+            "waive-recovery",
+            "Review recovery",
+            "secondary compact",
+            s.id,
+          ),
+        });
+      if (
+        (tls.tone === "warning" || tls.tone === "danger") &&
+        !(s.recovery_pending && tls.label === "TLS key missing")
+      )
         result.push({
           title: tls.label,
           note: tls.note,
@@ -265,7 +292,7 @@ export function makeApplications(c: Context) {
       }
       if (!view.isConnected) return;
       const tls = certificateStatus(site, certFor(site)),
-        attention = issues(site),
+        attention = issues(site).filter((i) => i.title !== "Recovery pending"),
         assigned = bindings(site);
       const local = site.protection || defaultProtection;
       const exemptionCount =
@@ -273,6 +300,10 @@ export function makeApplications(c: Context) {
         (local.bot_exempt_cidrs?.length || 0) +
         selectionCount(local.flood_exempt_addresses) +
         selectionCount(local.bot_exempt_addresses);
+      const recovery = recoveryDeps(site);
+      const recoveryPanel = site.recovery_pending
+        ? `<section class="application-attention" aria-label="Recovery pending"><h2>Recovery pending</h2><p class="muted">Restore each item, then enable this application — or waive it to serve without it.</p>${recovery.map((dep) => `<div class="application-issue"><div><h3>${esc(recoveryLabel(dep.kind))}</h3><p>${esc(dep.detail)}</p><p class="muted">${esc(dep.action)}</p></div></div>`).join("")}<div class="application-issue"><div><p class="muted">Waiving is recorded in the audit log with your name and reason.</p></div>${button("waive-recovery", "Waive missing dependencies", "secondary compact", site.id)}</div></section>`
+        : "";
       view.innerHTML =
         `<div class="application-back">${link("#applications", "All applications")}</div>` +
         heading(
@@ -281,10 +312,11 @@ export function makeApplications(c: Context) {
           button("refresh", `${icon("refresh")}Refresh`, "secondary") +
             button("edit-site", "Edit application", "primary", site.id),
         ) +
-        `<div class="application-status-strip">${badge(site.enabled ? "Routing enabled" : "Routing paused", site.enabled ? "info" : "neutral")}${badge(tls.label, tls.tone)}<span>${site.traffic_profile === "api" ? "API" : site.traffic_profile === "streaming" ? "SSE / streaming API" : "Website"}</span></div>
+        `<div class="application-status-strip">${site.recovery_pending ? badge("Recovery pending", "warning") : ""}${badge(site.enabled ? "Routing enabled" : "Routing paused", site.enabled ? "info" : "neutral")}${badge(tls.label, tls.tone)}<span>${site.traffic_profile === "api" ? "API" : site.traffic_profile === "streaming" ? "SSE / streaming API" : "Website"}</span></div>
         <div id="application-activity-summary" class="application-activity-summary" role="status">Loading recorded traffic…</div>
         <nav class="application-sections" aria-label="Application sections"><button type="button" class="text-button" data-application-section="application-routing">Connection</button><button type="button" class="text-button" data-application-section="application-declarations">Field declarations</button><button type="button" class="text-button" data-application-section="application-protection">Protection</button><button type="button" class="text-button" data-application-section="application-traffic">Recent traffic</button></nav>
-        ${!site.enabled ? '<div class="notice">Routing is paused. The protection settings below are saved but this application is not accepting routed traffic.</div>' : ""}
+        ${recoveryPanel}
+        ${site.recovery_pending ? "" : !site.enabled ? '<div class="notice">Routing is paused. The protection settings below are saved but this application is not accepting routed traffic.</div>' : ""}
         ${attention.length ? `<section class="application-attention" aria-label="Needs attention"><h2>Needs attention <span class="count">${attention.length}</span></h2>${attention.map((i) => `<div class="application-issue"><div><h3>${esc(i.title)}</h3><p>${esc(i.note)}</p></div>${i.action}</div>`).join("")}</section>` : ""}
         <div class="application-detail-grid"><section class="application-panel" id="application-routing" tabindex="-1"><div class="section-heading"><h2>Routing &amp; TLS</h2>${button("edit-site", "Edit routing", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Public domains</dt><dd>${site.hostnames.map(esc).join("<br>")}</dd></div><div><dt>Upstream</dt><dd class="domain">${esc(site.upstream)}</dd></div><div><dt>Certificate</dt><dd>${esc(certFor(site)?.name || "None assigned")}<small>${esc(tls.note)}</small></dd></div><div><dt>Application access</dt><dd>${site.access_required ? "Sign-in required" : "Public"}<small>${link(`#application-access?site_id=${site.id}`, "Configure access")}</small></dd></div><div><dt>HTTP behavior</dt><dd>${site.redirect_https ? "Redirect to HTTPS" : "HTTP allowed"}</dd></div></dl><p class="muted">Routing enabled describes saved configuration. Use Test upstream in Edit routing to check connectivity; it does not verify public DNS.</p></section>
         <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; exemptions</h2>${button("edit-site", "Review settings", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bot / flood exemptions</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Exempt clients can bypass individual components. CIDR policy selection requires a reliable client identity.</p></section></div>
@@ -504,5 +536,29 @@ export function makeApplications(c: Context) {
       c.notice("Field declarations saved.");
     });
   }
-  return { mount, declarationsForm };
+  async function recoveryForm(site: Site) {
+    const deps = recoveryDeps(site);
+    if (!deps.length) {
+      c.notice("This application has no recovery-pending dependencies.");
+      return;
+    }
+    c.openEditor(
+      `Recovery · ${site.name}`,
+      `<p class="form-intro">Waiving a missing item lets this application serve traffic without it. Each waiver is recorded in the audit log with your name and reason.</p><form id="recovery-form">${deps.map((dep) => `<label class="check"><input type="checkbox" name="kind" value="${esc(dep.kind)}" checked><span><strong>${esc(recoveryLabel(dep.kind))}</strong> — ${esc(dep.action)}</span></label>`).join("")}<label class="field">Reason<input name="reason" required maxlength="500" placeholder="Why traffic may be served without it"></label><small>Waiving every item clears recovery; an application the bundle restored enabled starts routing. A waived certificate key turns off HTTPS redirect.</small>${actions("Record waiver")}</form>`,
+    );
+    c.formHandler("recovery-form", async (f) => {
+      const kinds = f.getAll("kind").map(String);
+      if (!kinds.length) throw new Error("Select at least one item to waive.");
+      await c.api(`/sites/${site.id}/recovery/waive`, "POST", {
+        reason: String(f.get("reason") || ""),
+        kinds,
+      });
+      c.closeEditor();
+      await c.refresh();
+      c.notice(
+        "Waiver recorded. Changes reach replicas during their next configuration refresh.",
+      );
+    });
+  }
+  return { mount, declarationsForm, recoveryForm };
 }
