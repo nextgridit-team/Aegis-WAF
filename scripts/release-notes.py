@@ -89,7 +89,7 @@ def render(tag: str, image: str, schema: int, snapshot: int) -> str:
 
 ### Upgrade order
 
-Back up PostgreSQL and the external encryption key, then update every serving replica following [docs/updating.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/updating.md) before adopting new features. Pin the version tag or its digest for production; `latest` moves nightly and is not a version. Merge the `release/{tag}` branch so the official community feed serves this signature-verified release descriptor.
+Back up PostgreSQL and the external encryption key, then update every serving replica following [docs/updating.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/updating.md) before adopting new features. Pin the version tag or its digest for production (version tags start with `v1.0.0`); `latest` follows main and is rebuilt every night. Merge the `release/{tag}` branch so the official community feed serves this signature-verified release descriptor.
 
 ### Verify this release
 
