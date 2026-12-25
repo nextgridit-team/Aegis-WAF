@@ -13,7 +13,7 @@ rules may share a submission when that makes review clearer.
 
 **License of contributions.** Community rules and agent skill changes are contributed under the MIT license.
 For everything else, you contribute under the [AGPL v3.0](LICENSE) with the terms in [NOTICE.md](NOTICE.md), and you
-also give NextGridIT Systems LLC a permanent, worldwide, royalty-free right to use, change and distribute your contribution under
+also give NextGridIT LLC a permanent, worldwide, royalty-free right to use, change and distribute your contribution under
 other licenses, including commercial ones. You keep your copyright. Only submit work you have the right to
 contribute on these terms.
 

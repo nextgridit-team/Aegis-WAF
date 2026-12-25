@@ -1,6 +1,6 @@
 # Aegis WAF copyright and licensing notice
 
-Copyright (C) 2026 NextGridIT Systems LLC ("NextGridIT") and the Aegis WAF contributors
+Copyright (C) 2026 NextGridIT LLC ("NextGridIT") and the Aegis WAF contributors
 Source: https://github.com/nextgridit-team/Aegis-WAF
 
 Aegis WAF is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License, version 3 only, as published by the Free Software Foundation. It comes WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The full text is in [LICENSE](LICENSE).

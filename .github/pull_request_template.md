@@ -25,4 +25,4 @@ Closes #
 
 ## License
 
-- [ ] I contribute this under the terms in [CONTRIBUTING.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/CONTRIBUTING.md), including the right for NextGridIT Systems LLC to license it commercially.
+- [ ] I contribute this under the terms in [CONTRIBUTING.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/CONTRIBUTING.md), including the right for NextGridIT LLC to license it commercially.
