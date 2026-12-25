@@ -254,7 +254,7 @@ func TestClientRiskZeroWeightsUpgradeLeavesPoliciesUnchanged(t *testing.T) {
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM policy_revisions").Scan(&revisionsBefore); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := a.db.Exec(ctx, "DROP TABLE policy_notice_decisions; DELETE FROM schema_version WHERE version=48"); e != nil {
+	if _, e := a.db.Exec(ctx, "DROP TABLE policy_notice_decisions; DELETE FROM schema_version WHERE version=49"); e != nil {
 		t.Fatal(e)
 	}
 	if e := a.initialize(ctx); e != nil {
@@ -276,7 +276,7 @@ func TestClientRiskZeroWeightsUpgradeLeavesPoliciesUnchanged(t *testing.T) {
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM policy_revisions").Scan(&revisionsAfter); e != nil || revisionsAfter != revisionsBefore {
 		t.Fatalf("upgrade changed policy history: %d -> %d, err %v", revisionsBefore, revisionsAfter, e)
 	}
-	if e := a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 48 {
+	if e := a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 49 {
 		t.Fatalf("schema version = %d, err %v", version, e)
 	}
 	if row := readClientRiskNoticePolicy(t, owner, id); !row.ClientRiskNotice {
