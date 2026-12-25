@@ -7,24 +7,101 @@ touching a real tag, registry or release:
 
 * the resolver is exercised against disposable git repositories carrying
   synthetic refs (lightweight tag, annotated tag, branch, wrong commit, missing
-  and malformed tags), and
+  and malformed tags, release candidate tags), and
 * the workflow files are asserted to keep the bindings that make the resolved
   commit authoritative - no manual-dispatch publication path, the image built
   from `inputs.release_sha`, the release job checked out at
   `needs.resolve.outputs.sha`, and the descriptor branch created at
-  `$SOURCE_SHA` rather than the triggering `$GITHUB_SHA`.
+  `$SOURCE_SHA` rather than the triggering `$GITHUB_SHA` - and to keep the
+  release kind (`prerelease=true|false`) decided once by the resolver, with
+  candidates published as pre-releases that skip the branch, the changelog and
+  any image tag move, and no release run moving `latest`.
+* the shell of the publishing steps is run with stand-ins for `gh` and
+  `docker`, for one candidate and one final tag, and the exact calls checked.
 """
+import contextlib
+import importlib.util
+import io
 import json
-from pathlib import Path
-import shutil
+import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOLVER = ROOT / "scripts/release-manifest.py"
+NOTES = ROOT / "scripts/release-notes.py"
+CHANGELOG_TOOL = ROOT / "scripts/changelog.py"
 RELEASE = ROOT / ".github/workflows/release.yml"
 IMAGE = ROOT / ".github/workflows/image.yml"
+
+IMAGE_NAME = "ghcr.io/nextgridit-team/aegis-waf"
+FAKE_DIGEST = "sha256:" + "b" * 64
+RELEASE_ASSETS = [
+    "release-assets/release.json",
+    "release-assets/community-rules.zip",
+    "release-assets/community-rules.zip.bundle",
+    "release-assets/release.json.bundle",
+    "release-assets/release-evidence.json",
+]
+
+
+def parse_steps(workflow_text):
+    """Return every named step of a workflow as {name, if, run, env}.
+
+    A small block reader keeps the test stdlib-only: steps start at `- name:`,
+    their keys sit two spaces deeper, and a `run: |` body is dedented.
+    """
+    steps = []
+    lines = workflow_text.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip().startswith("- name: "):
+            continue
+        indent = len(line) - len(line.lstrip())
+        step = {"name": line.strip()[len("- name: "):].strip(), "if": "", "run": "", "env": {}}
+        body = []
+        for follow in lines[index + 1:]:
+            if follow.strip() and (len(follow) - len(follow.lstrip())) <= indent:
+                break
+            body.append(follow)
+        key_indent = indent + 2
+        current = ""
+        run_lines = []
+        for row in body:
+            if not row.strip():
+                continue
+            row_indent = len(row) - len(row.lstrip())
+            if row_indent == key_indent:
+                key, _, value = row.strip().partition(":")
+                current = key
+                if key == "if":
+                    step["if"] = value.strip()
+                elif key == "run" and value.strip() not in ("|", "|-", ">"):
+                    step["run"] = value.strip()
+            elif current == "run":
+                run_lines.append(row)
+            elif current == "env":
+                key, _, value = row.strip().partition(":")
+                step["env"][key.strip()] = value.strip()
+        if run_lines:
+            step["run"] = textwrap.dedent("\n".join(run_lines))
+        steps.append(step)
+    return steps
+
+
+def find_step(workflow_text, name):
+    """Return the named workflow step, or fail loudly."""
+    for step in parse_steps(workflow_text):
+        if step["name"] == name:
+            return step
+    raise AssertionError(f"workflow has no step named {name!r}")
+
+
+def non_comment_lines(workflow_text):
+    """Return the workflow lines that are not YAML comments."""
+    return [line for line in workflow_text.splitlines() if not line.strip().startswith("#")]
 
 
 class TagResolverTests(unittest.TestCase):
@@ -66,8 +143,9 @@ class TagResolverTests(unittest.TestCase):
         self.git("tag", "v1.2.3")
         result = self.resolve("--tag", "v1.2.3", "--expect-head")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"tag=v1.2.3", result.stdout)
+        self.assertIn("tag=v1.2.3", result.stdout)
         self.assertIn(f"sha={self.base}", result.stdout)
+        self.assertIn("prerelease=false", result.stdout)
 
     def test_annotated_tag_resolves_to_the_tagged_commit(self):
         """An annotated tag names a tag object; the release binds to its commit."""
@@ -79,6 +157,7 @@ class TagResolverTests(unittest.TestCase):
         self.assertEqual(record["commit_sha"], self.base)
         self.assertEqual(record["tag_object_type"], "tag")
         self.assertNotEqual(record["tag_object_sha"], self.base)
+        self.assertFalse(record["prerelease"])
         self.assertIn("annotated", result.stdout)
 
     def test_resolution_writes_outputs_and_evidence(self):
@@ -89,13 +168,38 @@ class TagResolverTests(unittest.TestCase):
             "--tag", "v0.1.0", "--expect-head", "--write-output", str(output), "--write-evidence", str(evidence)
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output.read_text(), f"tag=v0.1.0\nsha={self.base}\n")
+        self.assertEqual(output.read_text(), f"tag=v0.1.0\nsha={self.base}\nprerelease=false\n")
         record = json.loads(evidence.read_text())
         self.assertEqual(record["tag"], "v0.1.0")
         self.assertEqual(record["commit_sha"], self.base)
         self.assertEqual(record["tag_object_type"], "commit")
         self.assertIsNone(record["tag_object_sha"])
         self.assertTrue(record["expected_head"])
+        self.assertFalse(record["prerelease"])
+
+    def test_lightweight_candidate_tag_writes_prerelease_true(self):
+        self.git("tag", "v1.0.0-rc1")
+        output = self.root / "github_output"
+        evidence = self.root / "tag.json"
+        result = self.resolve(
+            "--tag", "v1.0.0-rc1", "--expect-head", "--write-output", str(output), "--write-evidence", str(evidence)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_text(), f"tag=v1.0.0-rc1\nsha={self.base}\nprerelease=true\n")
+        record = json.loads(evidence.read_text())
+        self.assertTrue(record["prerelease"])
+        self.assertEqual(record["tag_object_type"], "commit")
+        self.assertIn("release candidate", result.stdout)
+
+    def test_annotated_candidate_tag_resolves_to_the_tagged_commit(self):
+        self.git("tag", "-a", "v1.0.0-rc2", "-m", "Release candidate 2")
+        evidence = self.root / "tag.json"
+        result = self.resolve("--tag", "v1.0.0-rc2", "--expect-head", "--write-evidence", str(evidence))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(evidence.read_text())
+        self.assertEqual(record["commit_sha"], self.base)
+        self.assertEqual(record["tag_object_type"], "tag")
+        self.assertTrue(record["prerelease"])
 
     def test_tag_on_another_commit_is_refused(self):
         """A run whose ref is not the tag commit must publish nothing."""
@@ -133,7 +237,14 @@ class TagResolverTests(unittest.TestCase):
             "v01.2.3",
             "v1.02.3",
             "v1.2.03",
-            "v1.2.3-rc1",
+            "v1.2.3-rc",
+            "v1.2.3-rc0",
+            "v1.2.3-rc01",
+            "v1.2.3-RC1",
+            "v1.2.3-rc.1",
+            "v1.2.3-rc1.2",
+            "v1.2.3-beta1",
+            "v1.2.3-rc1+build",
             "v1.2.3+build",
             "release-v1.2.3",
             "release/v1.2.3",
@@ -153,17 +264,28 @@ class TagResolverTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, f"{tag!r} was accepted")
                 self.assertIn("release-manifest:", result.stderr)
 
-    def test_supported_tags_are_accepted(self):
-        for tag in ("v0.0.1", "v1.2.3", "v10.20.30"):
+    def test_supported_tags_are_accepted_with_the_right_kind(self):
+        for tag, kind in (
+            ("v0.0.1", "false"),
+            ("v1.2.3", "false"),
+            ("v10.20.30", "false"),
+            ("v0.0.1-rc1", "true"),
+            ("v1.0.0-rc1", "true"),
+            ("v10.20.30-rc12", "true"),
+        ):
             with self.subTest(tag=tag):
                 self.git("tag", tag)
                 result = self.resolve("--tag", tag)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"prerelease={kind}", result.stdout)
 
     def test_trailing_newline_is_refused(self):
         """A trailing newline must not slip past the tag pattern."""
         self.git("tag", "v1.2.3")
         result = self.resolve("--tag", "v1.2.3\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a supported release tag", result.stderr)
+        result = self.resolve("--tag", "v1.2.3-rc1\n")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not a supported release tag", result.stderr)
 
@@ -259,17 +381,30 @@ class EvidenceTests(unittest.TestCase):
             text=True,
         )
 
+    def base(self, *extra, tag="v1.2.3", prerelease="false"):
+        return [
+            "--tag", tag,
+            "--prerelease", prerelease,
+            "--source-sha", self.sha,
+            "--digest", self.digest,
+            *extra,
+        ]
+
     def artifacts(self):
         return [
             "--artifact", str(self.root / "release.json"),
             "--artifact", str(self.root / "community-rules.zip"),
         ]
 
+    def record(self):
+        return json.loads((self.root / "evidence.json").read_text())
+
     def test_record_binds_tag_commit_digest_and_fingerprints(self):
-        result = self.evidence("--tag", "v1.2.3", "--source-sha", self.sha, "--digest", self.digest, *self.artifacts())
+        result = self.evidence(*self.base(), *self.artifacts())
         self.assertEqual(result.returncode, 0, result.stderr)
-        record = json.loads((self.root / "evidence.json").read_text())
+        record = self.record()
         self.assertEqual(record["tag"], "v1.2.3")
+        self.assertIs(record["prerelease"], False)
         self.assertEqual(record["source_sha"], self.sha)
         self.assertEqual(record["image"], f"ghcr.io/nextgridit-team/aegis-waf@{self.digest}")
         self.assertEqual(record["image_digest"], self.digest)
@@ -277,25 +412,63 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(record["artifacts"]["release.json"]["bytes"], len(b"release.json bytes"))
         self.assertEqual(len(record["artifacts"]["release.json"]["sha256"]), 64)
 
+    def test_candidate_record_says_it_is_a_candidate(self):
+        result = self.evidence(*self.base(tag="v1.2.3-rc1", prerelease="true"), *self.artifacts())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = self.record()
+        self.assertEqual(record["tag"], "v1.2.3-rc1")
+        self.assertIs(record["prerelease"], True)
+        self.assertEqual(
+            record["signature_identity"],
+            "https://github.com/nextgridit-team/Aegis-WAF/.github/workflows/release.yml@refs/tags/v1.2.3-rc1",
+        )
+
     def test_malformed_inputs_are_refused(self):
         for args in (
-            ("--tag", "v1.2.3", "--source-sha", "abc", "--digest", self.digest),
-            ("--tag", "v1.2.3-rc1", "--source-sha", self.sha, "--digest", self.digest),
-            ("--tag", "v1.2.3", "--source-sha", self.sha, "--digest", "sha256:xyz"),
-            ("--tag", "v1.2.3", "--source-sha", self.sha, "--digest", "latest"),
+            ("--tag", "v1.2.3", "--prerelease", "false", "--source-sha", "abc", "--digest", self.digest),
+            ("--tag", "v1.2.3", "--prerelease", "false", "--source-sha", self.sha, "--digest", "sha256:xyz"),
+            ("--tag", "v1.2.3", "--prerelease", "false", "--source-sha", self.sha, "--digest", "latest"),
+            ("--tag", "v1.2.3-rc", "--prerelease", "true", "--source-sha", self.sha, "--digest", self.digest),
+            ("--tag", "v1.2.3-rc0", "--prerelease", "true", "--source-sha", self.sha, "--digest", self.digest),
+            ("--tag", "v1.2.3-rc01", "--prerelease", "true", "--source-sha", self.sha, "--digest", self.digest),
+            ("--tag", "v1.2.3-beta1", "--prerelease", "true", "--source-sha", self.sha, "--digest", self.digest),
+            ("--tag", "v1.2.3-rc1+build", "--prerelease", "true", "--source-sha", self.sha, "--digest", self.digest),
         ):
             with self.subTest(args=args):
                 result = self.evidence(*args, *self.artifacts())
                 self.assertNotEqual(result.returncode, 0)
 
+    def test_release_kind_must_be_exactly_true_or_false(self):
+        """The evidence step reads the resolver output, never the tag text."""
+        for extra in (
+            (),
+            ("--prerelease", ""),
+            ("--prerelease", "True"),
+            ("--prerelease", "FALSE"),
+            ("--prerelease", "1"),
+            ("--prerelease", "0"),
+            ("--prerelease", "candidate"),
+        ):
+            with self.subTest(extra=extra):
+                args = [
+                    "--tag", "v1.2.3",
+                    "--source-sha", self.sha,
+                    "--digest", self.digest,
+                    *extra,
+                ]
+                result = self.evidence(*args, *self.artifacts())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--prerelease", result.stderr)
+
     def test_trailing_newlines_are_refused(self):
         """A trailing newline must not slip past the tag, SHA or digest pattern."""
         for args in (
-            ("--tag", "v1.2.3\n", "--source-sha", self.sha, "--digest", self.digest),
-            ("--tag", "v1.2.3", "--source-sha", self.sha + "\n", "--digest", self.digest),
-            ("--tag", "v1.2.3", "--source-sha", self.sha, "--digest", self.digest + "\n"),
+            ("--tag", "v1.2.3\n", "--prerelease", "false", "--source-sha", self.sha, "--digest", self.digest),
+            ("--tag", "v1.2.3", "--prerelease", "false", "--source-sha", self.sha + "\n", "--digest", self.digest),
+            ("--tag", "v1.2.3", "--prerelease", "false", "--source-sha", self.sha, "--digest", self.digest + "\n"),
             (
                 "--tag", "v1.2.3",
+                "--prerelease", "false",
                 "--source-sha", self.sha,
                 "--digest", self.digest,
                 "--image", "ghcr.io/nextgridit-team/aegis-waf\n",
@@ -307,10 +480,71 @@ class EvidenceTests(unittest.TestCase):
 
     def test_missing_artifact_is_refused(self):
         result = self.evidence(
-            "--tag", "v1.2.3", "--source-sha", self.sha, "--digest", self.digest, "--artifact", str(self.root / "absent.zip")
+            *self.base(), "--artifact", str(self.root / "absent.zip")
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing from the workspace", result.stderr)
+
+
+class ReleaseNotesTests(unittest.TestCase):
+    """The notes a candidate publishes say what it is and what it is not."""
+
+    def notes(self, *args):
+        return subprocess.run(
+            ["python3", str(NOTES), *args],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_candidate_notes_say_testing_not_production(self):
+        result = self.notes("--tag", "v1.0.0-rc1", "--prerelease", "true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("## Aegis-WAF v1.0.0-rc1", result.stdout)
+        self.assertIn("release candidate for testing, not for production", result.stdout)
+        self.assertIn("published as a GitHub pre-release", result.stdout)
+        self.assertIn("does not assemble the changelog", result.stdout)
+        self.assertIn(f"{IMAGE_NAME}:v1.0.0-rc1", result.stdout)
+        self.assertNotIn("### Upgrade order", result.stdout)
+        self.assertNotIn("Merge the `release/", result.stdout)
+
+    def test_final_notes_keep_the_upgrade_order(self):
+        result = self.notes("--tag", "v1.0.0", "--prerelease", "false")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("## Aegis-WAF v1.0.0", result.stdout)
+        self.assertIn("### Upgrade order", result.stdout)
+        self.assertIn("Merge the `release/v1.0.0` branch", result.stdout)
+        self.assertNotIn("not for production", result.stdout)
+
+    def test_release_kind_must_be_exactly_true_or_false(self):
+        for extra in ((), ("--prerelease", "True"), ("--prerelease", "1"), ("--prerelease", "")):
+            with self.subTest(extra=extra):
+                result = self.notes("--tag", "v1.0.0", *extra)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--prerelease", result.stderr)
+
+
+class CandidateChangelogRefusalTests(unittest.TestCase):
+    """Changelog assembly keeps refusing a candidate version, leaving fragments."""
+
+    def test_assemble_refuses_a_candidate_version(self):
+        spec = importlib.util.spec_from_file_location("aegis_changelog_under_test", CHANGELOG_TOOL)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory(prefix="aegis-release-changelog-") as temp:
+            root = Path(temp)
+            (root / "changelog.d").mkdir()
+            fragment = root / "changelog.d" / "92-release.md"
+            fragment.write_text("---\ncategory: Security\ntitle: Release\n---\n- Entry.\n")
+            changelog = root / "CHANGELOG.md"
+            original = "# Change history\n\nIntro.\n\n## Unreleased\n\nPointer.\n"
+            changelog.write_text(original)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = module.cmd_assemble(root, "v1.0.0-rc1", "2026-12-24")
+            self.assertEqual(code, 1)
+            self.assertIn("must look like", err.getvalue())
+            self.assertTrue(fragment.is_file(), "a refused assembly must keep the fragments")
+            self.assertEqual(changelog.read_text(), original)
 
 
 class WorkflowBindingTests(unittest.TestCase):
@@ -336,6 +570,33 @@ class WorkflowBindingTests(unittest.TestCase):
         self.assertContains(self.release, "needs: [resolve, build]", "release depending on both")
         self.assertContains(self.release, "scripts/release-manifest.py resolve", "the resolver call")
         self.assertContains(self.release, "--expect-head", "the tag-push binding")
+
+    def test_release_kind_is_decided_once_by_the_resolver(self):
+        self.assertContains(
+            self.release, "prerelease: ${{ steps.tag.outputs.prerelease }}", "the prerelease job output"
+        )
+        self.assertContains(
+            self.release, "PRERELEASE: ${{ needs.resolve.outputs.prerelease }}", "the release job env from the output"
+        )
+        self.assertContains(
+            self.release,
+            "release_prerelease: ${{ needs.resolve.outputs.prerelease }}",
+            "the image build input from the output",
+        )
+        for name in ("Refuse an unknown release kind from the resolver", "Refuse to publish an unknown release kind"):
+            step = find_step(self.release, name)
+            self.assertIn("true|false", step["run"], f"{name} must accept only true or false")
+            self.assertIn("exit 1", step["run"], f"{name} must refuse anything else")
+        self.assertNotIn("-rc", "\n".join(non_comment_lines(self.release)),
+                         "no release step may decide the kind from the tag text")
+
+    def test_image_build_takes_the_release_kind_and_refuses_a_tag_without_it(self):
+        self.assertContains(self.image, "release_prerelease:", "image.yml declaring release_prerelease")
+        step = find_step(self.image, "Refuse a release tag without its release kind")
+        self.assertContains(step["run"], "true|false", "the kind refusal")
+        self.assertIn("RELEASE_PRERELEASE", step["env"], "the guard reads the input")
+        self.assertNotIn("-rc", "\n".join(non_comment_lines(self.image)),
+                         "image.yml may not decide the kind from the tag text")
 
     def test_image_is_built_from_the_resolved_commit(self):
         self.assertContains(self.release, "release_sha: ${{ needs.resolve.outputs.sha }}", "the image build input")
@@ -363,9 +624,29 @@ class WorkflowBindingTests(unittest.TestCase):
 
     def test_candidate_evidence_is_recorded_and_published(self):
         self.assertContains(self.release, "scripts/release-manifest.py evidence", "the evidence step")
-        self.assertContains(self.release, "--source-sha \"$SOURCE_SHA\"", "the evidence source SHA")
-        self.assertContains(self.release, "--digest \"$DIGEST\"", "the evidence digest")
+        self.assertContains(self.release, '--prerelease "$PRERELEASE"', "the evidence release kind")
+        self.assertContains(self.release, '--source-sha "$SOURCE_SHA"', "the evidence source SHA")
+        self.assertContains(self.release, '--digest "$DIGEST"', "the evidence digest")
         self.assertContains(self.release, "release-assets/release-evidence.json", "the evidence asset")
+        notes = find_step(self.release, "Render the release notes")
+        self.assertContains(
+            notes["run"], '--prerelease "$PRERELEASE"', "the notes read the resolver output"
+        )
+
+    def test_candidate_skips_the_changelog_and_the_release_branch(self):
+        for name in ("Assemble the changelog for this release", "Publish the signed descriptor branch for merge"):
+            step = find_step(self.release, name)
+            self.assertEqual(
+                step["if"],
+                "needs.resolve.outputs.prerelease == 'false'",
+                f"{name} must run only for a final release from the one output",
+            )
+        gated = {step["name"] for step in parse_steps(self.release) if "prerelease" in step["if"]}
+        self.assertEqual(
+            gated,
+            {"Assemble the changelog for this release", "Publish the signed descriptor branch for merge"},
+            "only the final-release steps may be conditioned on the release kind",
+        )
 
     def test_remote_tag_is_re_verified_before_the_release_is_created(self):
         step = "Re-verify the remote tag still names the release commit"
@@ -373,6 +654,159 @@ class WorkflowBindingTests(unittest.TestCase):
         self.assertLess(self.release.index(step), self.release.index("gh release create"),
                         "the remote tag must be re-verified before the release is created")
         self.assertContains(self.release, 'if [ "$verified" != "$SOURCE_SHA" ]; then', "the moved-tag refusal")
+        recheck = find_step(self.release, step)
+        self.assertEqual(recheck["if"], "", "the moved-tag re-check must run for candidates and final releases")
+
+
+class PublishShellTests(unittest.TestCase):
+    """Run the publishing steps' shell with stand-ins for gh and docker."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="aegis-release-shell-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.stubs = self.root / "stubs"
+        self.stubs.mkdir()
+        self.log = self.root / "calls.log"
+        self.write_stub("gh", "")
+        self.write_stub(
+            "docker",
+            'if [ "${1:-}" = "inspect" ]; then printf \'%s@%s\\n\' "$STUB_IMAGE" "$STUB_DIGEST"; fi\n',
+        )
+
+    def write_stub(self, name, extra):
+        body = (
+            "#!/usr/bin/env bash\n"
+            "set -eu\n"
+            'printf \'%s\' "' + name + '" >> "$STUB_LOG"\n'
+            'for arg in "$@"; do printf \'\\t%s\' "$arg" >> "$STUB_LOG"; done\n'
+            'printf \'\\n\' >> "$STUB_LOG"\n'
+            + extra
+        )
+        path = self.stubs / name
+        path.write_text(body)
+        path.chmod(0o755)
+
+    def run_step(self, step, env_extra):
+        """Execute one step's run block with the stub path first."""
+        env = {
+            "PATH": f"{self.stubs}{os.pathsep}/usr/bin{os.pathsep}/bin",
+            "HOME": str(self.root),
+            "STUB_LOG": str(self.log),
+            "STUB_IMAGE": IMAGE_NAME,
+            "STUB_DIGEST": FAKE_DIGEST,
+            "GITHUB_OUTPUT": str(self.root / "github_output"),
+            "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
+            **env_extra,
+        }
+        return subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=str(self.root),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [line.split("\t") for line in self.log.read_text().splitlines()]
+
+    def release_create(self, tag, prerelease):
+        step = find_step(RELEASE.read_text(), "Create the GitHub release")
+        result = self.run_step(step, {"TAG": tag, "PRERELEASE": prerelease})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 1)
+        return calls[0]
+
+    def test_candidate_release_is_a_prerelease_and_never_latest(self):
+        call = self.release_create("v1.0.0-rc1", "true")
+        self.assertEqual(
+            call,
+            [
+                "gh", "release", "create", "v1.0.0-rc1",
+                "--title", "v1.0.0-rc1",
+                "--notes-file", "release-notes.md",
+                "--verify-tag",
+                "--prerelease",
+                "--latest=false",
+                *RELEASE_ASSETS,
+            ],
+        )
+
+    def test_final_release_keeps_the_plain_github_release(self):
+        call = self.release_create("v1.0.0", "false")
+        self.assertEqual(
+            call,
+            [
+                "gh", "release", "create", "v1.0.0",
+                "--title", "v1.0.0",
+                "--notes-file", "release-notes.md",
+                "--verify-tag",
+                *RELEASE_ASSETS,
+            ],
+        )
+        self.assertNotIn("--prerelease", call)
+        self.assertNotIn("--latest=false", call)
+
+    def image_publish(self, release_tag, release_prerelease):
+        step = find_step(IMAGE.read_text(), "Publish the immutable build tag and this build's moving tag")
+        result = self.run_step(
+            step,
+            {
+                "IMAGE": IMAGE_NAME,
+                "BUILD_TAG": "sha-abc123-1-1",
+                "RELEASE_TAG": release_tag,
+                "RELEASE_PRERELEASE": release_prerelease,
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.calls()
+
+    def pushed_tags(self, calls):
+        return [call[2].split(":", 1)[1] for call in calls if call[:2] == ["docker", "push"]]
+
+    def test_candidate_release_pushes_only_its_version_and_immutable_tags(self):
+        calls = self.image_publish("v1.0.0-rc1", "true")
+        self.assertEqual(self.pushed_tags(calls), ["sha-abc123-1-1", "v1.0.0-rc1"])
+        self.assertFalse(any(":latest" in " ".join(call) for call in calls))
+        output = (self.root / "github_output").read_text()
+        self.assertIn(f"digest={FAKE_DIGEST}\n", output)
+
+    def test_final_release_pushes_only_its_version_and_immutable_tags(self):
+        calls = self.image_publish("v1.0.0", "false")
+        self.assertEqual(self.pushed_tags(calls), ["sha-abc123-1-1", "v1.0.0"])
+        self.assertFalse(any(":latest" in " ".join(call) for call in calls))
+        output = (self.root / "github_output").read_text()
+        self.assertIn(f"digest={FAKE_DIGEST}\n", output)
+
+    def test_main_build_moves_latest(self):
+        calls = self.image_publish("", "")
+        self.assertEqual(self.pushed_tags(calls), ["sha-abc123-1-1", "latest"])
+
+    def test_image_guard_refuses_a_release_tag_without_its_kind(self):
+        step = find_step(IMAGE.read_text(), "Refuse a release tag without its release kind")
+        for release_tag, kind, accepted in (
+            ("", "", True),
+            ("", "true", False),
+            ("v1.0.0-rc1", "true", True),
+            ("v1.0.0", "false", True),
+            ("v1.0.0-rc1", "", False),
+            ("v1.0.0", "", False),
+            ("v1.0.0", "maybe", False),
+        ):
+            with self.subTest(release_tag=release_tag, kind=kind):
+                result = self.run_step(step, {"RELEASE_TAG": release_tag, "RELEASE_PRERELEASE": kind})
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_release_kind_guards_refuse_anything_but_true_or_false(self):
+        for name in ("Refuse an unknown release kind from the resolver", "Refuse to publish an unknown release kind"):
+            step = find_step(RELEASE.read_text(), name)
+            for kind, accepted in (("true", True), ("false", True), ("", False), ("True", False), ("maybe", False)):
+                with self.subTest(step=name, kind=kind):
+                    result = self.run_step(step, {"PRERELEASE": kind})
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
 
 if __name__ == "__main__":

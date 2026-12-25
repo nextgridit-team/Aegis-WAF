@@ -1,9 +1,14 @@
 name: Tagged release
 # A named release is published from one tag commit and nothing else. Pushing a
-# v<major>.<minor>.<patch> tag is the only way to start this workflow: a manual
-# dispatch would check out a branch, and cosign's keyless identity would then
-# name that branch instead of the tag the release advertises. Re-running a
-# release means re-running its tag.
+# v<major>.<minor>.<patch> tag, or a v<major>.<minor>.<patch>-rc<N> release
+# candidate tag, is the only way to start this workflow: a manual dispatch would
+# check out a branch, and cosign's keyless identity would then name that branch
+# instead of the tag the release advertises. Re-running a release means
+# re-running its tag. The resolver decides once whether the tag is a candidate
+# and writes prerelease=true|false; every later job and step reads that output
+# and none decides the kind again from the tag text. A candidate is published
+# as a GitHub pre-release, gets no release branch, assembles no changelog and
+# moves no image tag; only builds of main move latest, never a release run.
 on:
   push:
     tags: ['v*']
@@ -18,6 +23,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       sha: ${{ steps.tag.outputs.sha }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +54,17 @@ jobs:
             --write-output "$GITHUB_OUTPUT" \
             --write-evidence release-evidence/resolved-tag.json
           cat release-evidence/resolved-tag.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Refuse an unknown release kind from the resolver
+        env:
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+        run: |
+          case "$PRERELEASE" in
+            true|false) echo "Release kind from the resolver: prerelease=$PRERELEASE" ;;
+            *)
+              echo "::error::the resolver reported release kind '$PRERELEASE'; expected exactly true or false"
+              exit 1
+              ;;
+          esac
       - name: Check the release pipeline bindings
         run: python3 tests/release-integrity.py
   build:
@@ -59,6 +76,7 @@ jobs:
     with:
       release_tag: ${{ needs.resolve.outputs.tag }}
       release_sha: ${{ needs.resolve.outputs.sha }}
+      release_prerelease: ${{ needs.resolve.outputs.prerelease }}
   release:
     needs: [resolve, build]
     runs-on: ubuntu-latest
@@ -71,8 +89,18 @@ jobs:
       IMAGE: ghcr.io/nextgridit-team/aegis-waf
       TAG: ${{ needs.resolve.outputs.tag }}
       SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+      PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
       DIGEST: ${{ needs.build.outputs.digest }}
     steps:
+      - name: Refuse to publish an unknown release kind
+        run: |
+          case "$PRERELEASE" in
+            true|false) ;;
+            *)
+              echo "::error::release kind '$PRERELEASE' is neither true nor false; refusing to publish"
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The resolved commit, not the triggering ref: the packaged rules and
@@ -138,10 +166,11 @@ jobs:
         env:
           AEGIS_SIGNED_RELEASE_FILE: ${{ github.workspace }}/release-assets/release.json
           AEGIS_SIGNED_PACKAGE_FILE: ${{ github.workspace }}/release-assets/community-rules.zip
-      - name: Record the release candidate evidence
+      - name: Record the release evidence
         run: |
           python3 scripts/release-manifest.py evidence \
             --tag "$TAG" \
+            --prerelease "$PRERELEASE" \
             --source-sha "$SOURCE_SHA" \
             --digest "$DIGEST" \
             --artifact release-assets/release.json \
@@ -153,8 +182,9 @@ jobs:
           cat release-assets/release-evidence.json >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
       - name: Render the release notes
-        run: python3 scripts/release-notes.py --tag "$TAG" > release-notes.md
+        run: python3 scripts/release-notes.py --tag "$TAG" --prerelease "$PRERELEASE" > release-notes.md
       - name: Assemble the changelog for this release
+        if: needs.resolve.outputs.prerelease == 'false'
         run: python3 scripts/changelog.py assemble "$TAG"
       - name: Re-verify the remote tag still names the release commit
         run: |
@@ -172,16 +202,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A release candidate is a pre-release and never becomes the latest
+          # release; a final release keeps the plain GitHub release.
+          release_args=(--title "$TAG" --notes-file release-notes.md --verify-tag)
+          if [ "$PRERELEASE" = "true" ]; then
+            release_args+=(--prerelease --latest=false)
+          fi
           gh release create "$TAG" \
-            --title "$TAG" \
-            --notes-file release-notes.md \
-            --verify-tag \
+            "${release_args[@]}" \
             release-assets/release.json \
             release-assets/community-rules.zip \
             release-assets/community-rules.zip.bundle \
             release-assets/release.json.bundle \
             release-assets/release-evidence.json
       - name: Publish the signed descriptor branch for merge
+        if: needs.resolve.outputs.prerelease == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -15,34 +15,69 @@ refreshes base images and uses official actions pinned to immutable commits.
 
 Pushing a `v<major>.<minor>.<patch>` tag runs the same formatting, race and
 browser gates through the **Tagged release** workflow and publishes the image
-with that version tag in addition to the immutable build tag. Pin a version
-tag (or its digest) for production deployments; `latest` moves with every
-nightly build and is not a version. The release notes state the database
-schema version, the sealed recovery-cache format and the required upgrade
-order, and link [updates](updating.md).
+with that version tag in addition to the immutable build tag. A release run
+never moves `latest`: only builds of main (merge, nightly and manual) publish
+it. Pin a version tag (or its digest) for production deployments; `latest`
+follows main and is not a version. The release notes state the database schema
+version, the sealed recovery-cache format and the required upgrade order, and
+link [updates](updating.md).
 
 A named release is one commit. A tag push is the only way to start the release
-workflow: it resolves the tag once, refuses anything that is not exactly a
-`v<major>.<minor>.<patch>` tag naming the checked-out commit, and then hands that
-commit to every later job. The image is built from the tag commit rather than
-from the ref that triggered the run, the packaged rules and the signed
-descriptor are checked out at the same commit, and the `release/vX.Y.Z` branch is
-created at it, so the image, the rule package, the descriptor and the branch
-cannot come from different revisions. The workflow also refuses a release tag
-that arrives without its commit, and a release run publishes with the
-tag-bound cosign identity only. Re-running a release means re-running its tag;
-there is no manual-dispatch release path, because a dispatch identity names a
-branch rather than the tag. Pre-release and build suffixes are not release tags.
-The release job re-reads the tag from the remote right before it creates the
-GitHub release and refuses to publish if the tag no longer names the resolved
-commit. GitHub Actions runs the workflow file from the tagged commit itself, so
-push the tag on a commit that already contains the current release workflow; a
-tag on an older commit publishes through the release workflow as it stood then.
+workflow: it resolves the tag once, refuses anything that is not a
+`v<major>.<minor>.<patch>` tag (or a release candidate tag, below) naming the
+checked-out commit, and then hands that commit to every later job. The image is
+built from the tag commit rather than from the ref that triggered the run, the
+packaged rules and the signed descriptor are checked out at the same commit, and
+the `release/vX.Y.Z` branch is created at it, so the image, the rule package, the
+descriptor and the branch cannot come from different revisions. The workflow
+also refuses a release tag that arrives without its commit, and a release run
+publishes with the tag-bound cosign identity only. Re-running a release means
+re-running its tag; there is no manual-dispatch release path, because a dispatch
+identity names a branch rather than the tag. Build suffixes and suffixes other
+than `-rc<N>` are not release tags. The release job re-reads the tag from the
+remote right before it creates the GitHub release and refuses to publish if the
+tag no longer names the resolved commit. GitHub Actions runs the workflow file
+from the tagged commit itself, so push the tag on a commit that already
+contains the current release workflow; a tag on an older commit publishes
+through the release workflow as it stood then.
+
+### Release candidates
+
+A tag of the form `v<major>.<minor>.<patch>-rc<N>`, for example `v1.0.0-rc1`, is
+a release candidate. `N` is a whole number from 1 with no leading zeros. Every
+other suffix is refused: `-rc`, `-rc0`, `-rc01`, `-RC1`, `-rc.1`, `-rc1.2`,
+`-beta1`, `-rc1+build`, `+build`, and a trailing newline.
+
+`scripts/release-manifest.py resolve` decides once whether the pushed tag is a
+candidate and writes `prerelease=true|false` as a job output. Every later job and
+step reads that one output; none decides the kind again from the text of the
+tag. A run whose release kind is missing or anything other than exactly `true`
+or `false` stops before it publishes, and `image.yml` refuses a release tag
+that arrives without its kind. `release-evidence.json` records the kind.
+
+A candidate runs everything a final release runs — the full gate stack, the
+image build, signing, cosign and feed-client verification, the evidence record
+and the check that the remote tag has not moved — and differs in these ways:
+
+- It is published as a GitHub pre-release (`gh release create` with
+  `--prerelease` and `--latest=false`), and its release notes say it is a
+  candidate for testing, not for production.
+- It gets no `release/vX.Y.Z` branch: the descriptor branch step, including its
+  deletion of an existing branch, is skipped.
+- It does not assemble the changelog: `scripts/changelog.py assemble` refuses a
+  `-rc` version and the fragments stay for the final release. The release notes
+  say so.
+- No release run moves `latest`, candidate or final: it publishes only its
+  version tag and the immutable build tag.
+
+The practice run therefore does not cover the changelog assembly and the
+`release/` branch. A final release keeps its behaviour unchanged.
 
 Each release publishes `release-evidence.json` alongside the other assets. It
-records the tag, the expected source commit, the signed image digest and the
-SHA-256 of every artifact, and the same record appears in the run summary, so a
-candidate can be checked against the image and rules before the tag is adopted.
+records the tag, whether the release is a candidate, the expected source commit,
+the signed image digest and the SHA-256 of every artifact, and the same record
+appears in the run summary, so a release can be checked against the image and
+rules before the tag is adopted.
 
 The release workflow signs with cosign keyless OIDC, so no signing key is
 stored as a repository secret. The image digest, the community rule package and
@@ -59,13 +94,14 @@ cosign verify \
 
 Release assets carry the rule package, the signed descriptor and their cosign
 bundles; the [rule feed distribution guide](rule-feed-distribution.md) has the
-verification commands and the feed-client trust model. Each release also pushes
-a `release/vX.Y.Z` branch containing the signed community release descriptor
-and the assembled changelog — `scripts/changelog.py assemble` folds every
-`changelog.d/` fragment into a dated `CHANGELOG.md` section and removes the
-consumed fragments, all on that branch, so merging it lands the release on
-main. A tag with no fragments fails assembly: a release must carry at least
-one changelog entry.
+verification commands and the feed-client trust model. Each final release also
+pushes a `release/vX.Y.Z` branch containing the signed community release
+descriptor and the assembled changelog — `scripts/changelog.py assemble` folds
+every `changelog.d/` fragment into a dated `CHANGELOG.md` section and removes
+the consumed fragments, all on that branch, so merging it lands the release on
+main. A tag with no fragments fails assembly: a final release must carry at
+least one changelog entry. A release candidate gets no such branch and assembles
+no changelog.
 
 Publishing uses the repository's GITHUB_TOKEN with packages:write; no registry
 password needs to be stored as a repository secret. GitHub creates new GHCR

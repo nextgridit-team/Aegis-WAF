@@ -19,6 +19,11 @@ on:
         required: false
         type: string
         default: ''
+      release_prerelease:
+        description: "Release kind from the resolver output: 'true' for a release candidate, 'false' for a final release; empty only for a main build"
+        required: false
+        type: string
+        default: ''
     outputs:
       digest:
         description: "Digest of the published image"
@@ -122,6 +127,25 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_SHA: ${{ inputs.release_sha }}
+      - name: Refuse a release tag without its release kind
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            if [ -n "$RELEASE_PRERELEASE" ]; then
+              echo "::error::a release kind was given without a release tag; refusing"
+              exit 1
+            fi
+            exit 0
+          fi
+          case "$RELEASE_PRERELEASE" in
+            true|false) echo "Release $RELEASE_TAG has release kind prerelease=$RELEASE_PRERELEASE" ;;
+            *)
+              echo "::error::release tag '$RELEASE_TAG' arrived without its release kind (true or false, got '$RELEASE_PRERELEASE'); refusing to publish"
+              exit 1
+              ;;
+          esac
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_PRERELEASE: ${{ inputs.release_prerelease }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A release builds the commit its tag names, never the branch that
@@ -185,12 +209,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish immutable build, moving latest and release tag
+      - name: Publish the immutable build tag and this build's moving tag
         id: publish
         env:
           BUILD_TAG: ${{ steps.image.outputs.build_tag }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          # Only builds of main move latest. A release run, candidate or
+          # final, pushes its own version tag and the immutable build tag and
+          # never latest: a version tag can name a commit older than main.
           docker push "$IMAGE:$BUILD_TAG"
           if [ -n "$RELEASE_TAG" ]; then
             docker tag "$IMAGE:$BUILD_TAG" "$IMAGE:$RELEASE_TAG"

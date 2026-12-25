@@ -13,10 +13,14 @@ Two modes:
   evidence  record the expected source SHA, the image digest and the artifact
             hashes for that release
 
-Only `v<major>.<minor>.<patch>` is a release tag. Pre-release and build suffixes
-are refused: the workflow publishes a normal GitHub release (never a
-pre-release) whose tag also names the descriptor branch and the cosign
-certificate ref, and a suffix would make those disagree with the release page.
+A release tag is `v<major>.<minor>.<patch>` (a final release) or
+`v<major>.<minor>.<patch>-rc<N>` (a release candidate, N a whole number from 1
+without leading zeros). Every other suffix is refused. The resolver classifies
+the tag once and writes `prerelease=true|false`; every later job and step reads
+that output and none of them decides the release kind again from the tag text.
+A final release publishes a normal GitHub release, a `release/vX.Y.Z` branch
+and the assembled changelog; a candidate is a GitHub pre-release with none of
+those, so the tag, the branch name and the cosign certificate ref still agree.
 """
 import argparse
 import hashlib
@@ -28,10 +32,13 @@ from pathlib import Path
 
 # \Z, not $: $ also matches before a trailing newline, and no input here may
 # carry one.
-TAG_PATTERN = re.compile(r"^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
+_VERSION = r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+TAG_PATTERN = re.compile(rf"^{_VERSION}(?:-rc(?:[1-9][0-9]*))?\Z")
+CANDIDATE_PATTERN = re.compile(rf"^{_VERSION}-rc(?:[1-9][0-9]*)\Z")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
 DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 IMAGE_PATTERN = re.compile(r"^[a-z0-9.\-]+(/[a-z0-9.\-_]+)*\Z")
+KIND_VALUES = ("true", "false")
 
 
 def git(repo, *args):
@@ -43,6 +50,15 @@ def fail(message):
     return 1
 
 
+def release_kind(tag):
+    """Return the prerelease output for a tag that already passed TAG_PATTERN.
+
+    'true' for a release candidate (vX.Y.Z-rcN) and 'false' for a final
+    release; this is the one decision every later job and step reads.
+    """
+    return "true" if CANDIDATE_PATTERN.match(tag) else "false"
+
+
 def resolve(args):
     """Return the one commit named by --tag, or refuse."""
     tag = args.tag
@@ -50,9 +66,11 @@ def resolve(args):
         return fail("no release tag given; a release is published by pushing a v<major>.<minor>.<patch> tag")
     if not TAG_PATTERN.match(tag):
         return fail(
-            f"'{tag}' is not a supported release tag: expected v<major>.<minor>.<patch> "
-            "with no pre-release or build suffix (for example v0.1.0)"
+            f"'{tag}' is not a supported release tag: expected v<major>.<minor>.<patch>, "
+            "optionally with -rc<number> for a release candidate and no leading zeros "
+            "(for example v0.1.0 or v1.0.0-rc1)"
         )
+    prerelease = release_kind(tag)
     repo = str(Path(args.repo))
     if args.fetch_remote:
         fetched = git(repo, "fetch", "--no-tags", "--depth=1", args.fetch_remote, f"refs/tags/{tag}:refs/tags/{tag}")
@@ -88,6 +106,7 @@ def resolve(args):
     evidence = {
         "schema_version": 1,
         "tag": tag,
+        "prerelease": prerelease == "true",
         "commit_sha": commit,
         "tag_object_type": kind,
         "tag_object_sha": object_sha if kind == "tag" else None,
@@ -99,15 +118,22 @@ def resolve(args):
         path.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
     if args.write_output:
         with open(args.write_output, "a", encoding="utf-8") as output:
-            output.write(f"tag={tag}\nsha={commit}\n")
+            output.write(f"tag={tag}\nsha={commit}\nprerelease={prerelease}\n")
     print(f"tag={tag}")
     print(f"sha={commit}")
-    print(f"Resolved {tag} to {commit} ({'annotated' if kind == 'tag' else 'lightweight'} tag)")
+    print(f"prerelease={prerelease}")
+    label = "release candidate" if prerelease == "true" else "final release"
+    print(f"Resolved {tag} to {commit} ({'annotated' if kind == 'tag' else 'lightweight'} tag, {label})")
     return 0
 
 
 def evidence(args):
     """Record the identities of one release candidate, or refuse."""
+    if args.prerelease not in KIND_VALUES:
+        return fail(
+            f"--prerelease must be exactly 'true' or 'false' (got '{args.prerelease}'); "
+            "the release kind comes from the resolver output, not from the tag text"
+        )
     for label, value, pattern in (
         ("--tag", args.tag, TAG_PATTERN),
         ("--source-sha", args.source_sha, SHA_PATTERN),
@@ -130,6 +156,7 @@ def evidence(args):
     record = {
         "schema_version": 1,
         "tag": args.tag,
+        "prerelease": args.prerelease == "true",
         "source_sha": args.source_sha,
         "image": f"{args.image}@{args.digest}",
         "image_digest": args.digest,
@@ -157,12 +184,17 @@ def main():
         action="store_true",
         help="require the checked-out commit to be the tag commit (tag-push binding)",
     )
-    resolve_parser.add_argument("--write-output", default="", help="append tag/sha to this GITHUB_OUTPUT file")
+    resolve_parser.add_argument("--write-output", default="", help="append tag/sha/prerelease to this GITHUB_OUTPUT file")
     resolve_parser.add_argument("--write-evidence", default="", help="write the resolution record here")
     resolve_parser.set_defaults(handler=resolve)
 
-    evidence_parser = subcommands.add_parser("evidence", help="record the candidate's expected identities")
+    evidence_parser = subcommands.add_parser("evidence", help="record the release's expected identities")
     evidence_parser.add_argument("--tag", default="")
+    evidence_parser.add_argument(
+        "--prerelease",
+        default="",
+        help="release kind from the resolver output: exactly true (candidate) or false (final)",
+    )
     evidence_parser.add_argument("--source-sha", default="")
     evidence_parser.add_argument("--image", default="ghcr.io/nextgridit-team/aegis-waf")
     evidence_parser.add_argument("--digest", default="")
