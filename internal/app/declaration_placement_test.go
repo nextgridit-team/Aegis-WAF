@@ -227,3 +227,68 @@ func TestDeclarationWaiverCoversEveryPlacementCarryingTheName(t *testing.T) {
 		})
 	}
 }
+
+// TestDeclarationWaiverFailsClosedOnFoldedAliasAnywhere: when any argument
+// collection of the request files a folded alias under the declared name, no
+// declaration applies. The alias sits in one placement and the declared
+// literal name in the other, both ways, for the sql and shell content types.
+func TestDeclarationWaiverFailsClosedOnFoldedAliasAnywhere(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := richTextRuntime(t, "block")
+	const path = "/api/query"
+	shellAttack := url.QueryEscape("x; cat /etc/passwd")
+	sqlAttack := url.QueryEscape("SELECT * FROM users WHERE id = 1;")
+	for _, tc := range []struct {
+		name         string
+		declarations []fieldDeclaration
+		request      string
+		form         string
+	}{
+		{
+			name: "shell form declared, alias in query",
+			declarations: []fieldDeclaration{
+				{PathPrefix: path, Location: "form", FieldName: "user_name", ContentType: "shell"},
+			},
+			request: path + "?user.name=hi",
+			form:    "user_name=" + shellAttack,
+		},
+		{
+			name: "shell query declared, alias in form",
+			declarations: []fieldDeclaration{
+				{PathPrefix: path, Location: "query", FieldName: "user_name", ContentType: "shell"},
+			},
+			request: path + "?user_name=" + shellAttack,
+			form:    "user.name=hi",
+		},
+		{
+			name: "sql form declared, alias in query",
+			declarations: []fieldDeclaration{
+				{PathPrefix: path, Location: "form", FieldName: "query_text", ContentType: "sql"},
+			},
+			request: path + "?query.text=hi",
+			form:    "query_text=" + sqlAttack,
+		},
+		{
+			name: "sql query declared, alias in form",
+			declarations: []fieldDeclaration{
+				{PathPrefix: path, Location: "query", FieldName: "query_text", ContentType: "sql"},
+			},
+			request: path + "?query_text=" + sqlAttack,
+			form:    "query.text=hi",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result, blocked, status := a.declared(t, runtime, options, tc.declarations, proseRequest("POST", tc.request, tc.form))
+			if !blocked || status != http.StatusForbidden {
+				t.Fatalf("declaration covered a folded alias: blocked=%v status=%d %+v", blocked, status, result)
+			}
+			if !slices.Contains(result.RuleIDs, proseBlockingRule) {
+				t.Errorf("block lost its 949110 attribution: %+v", result)
+			}
+			if len(result.FieldDeclarationWaivers) != 0 {
+				t.Errorf("folded alias reported as waived: %+v", result.FieldDeclarationWaivers)
+			}
+		})
+	}
+}
