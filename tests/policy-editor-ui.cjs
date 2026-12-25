@@ -84,6 +84,8 @@ const path = require("node:path");
           upstream_4xx: 1,
           challenge_failure: 9,
           rate_denial: 3,
+          trap_path: 6,
+          canary_trip: 95,
         },
         half_life_s: 3600,
         thresholds: { log: 12, challenge: 30, block: 60, long_block: 120 },
@@ -331,6 +333,42 @@ const path = require("node:path");
       "saved weight must be restored",
     );
     assert.equal(
+      await form().locator("[name=client_risk_weight_trap_path]").inputValue(),
+      "6",
+      "saved trap-path weight must be restored",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_weight_canary_trip]").inputValue(),
+      "95",
+      "saved canary-trip weight must be restored",
+    );
+    assert.equal(
+      await form().locator("[data-client-risk] input[type=number]").count(),
+      7,
+      "the scorer accumulates seven signals, so seven weight fields are offered",
+    );
+    for (const name of [
+      "client_risk_weight_trap_path",
+      "client_risk_weight_canary_trip",
+    ]) {
+      const field = form().locator(`[name=${name}]`);
+      assert.equal(await field.getAttribute("min"), "0", `${name} minimum`);
+      assert.equal(await field.getAttribute("max"), "100", `${name} maximum`);
+    }
+    assert.match(
+      await form()
+        .locator("details")
+        .filter({
+          has: page.locator(":scope > summary", {
+            hasText: "Client risk scoring",
+          }),
+        })
+        .locator("p.muted")
+        .innerText(),
+      /trap paths and canary-credential trips/,
+      "help text must name all seven signal classes",
+    );
+    assert.equal(
       await form().locator("[name=client_risk_threshold_log]").inputValue(),
       "12",
       "saved threshold must be restored",
@@ -352,6 +390,36 @@ const path = require("node:path");
     );
     await open();
     await expand("Client risk scoring");
+    // A zero weight is the documented way to disable a signal's contribution;
+    // a custom weight on the two newest signals must survive the save.
+    await form().locator("[name=client_risk_weight_trap_path]").fill("0");
+    await form().locator("[name=client_risk_weight_canary_trip]").fill("55");
+    await page
+      .getByRole("button", { name: "Save policy", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(
+      saved.spec.client_risk.weights.trap_path,
+      0,
+      "a zero trap-path weight must round-trip through the spec",
+    );
+    assert.equal(
+      saved.spec.client_risk.weights.canary_trip,
+      55,
+      "an edited canary-trip weight must land in the saved spec",
+    );
+    await open();
+    await expand("Client risk scoring");
+    assert.equal(
+      await form().locator("[name=client_risk_weight_trap_path]").inputValue(),
+      "0",
+      "a saved zero trap-path weight must be shown on reload",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_weight_canary_trip]").inputValue(),
+      "55",
+      "a saved custom canary-trip weight must be shown on reload",
+    );
     await form().locator("[name=client_risk_mode]").selectOption("off");
     await page
       .getByRole("button", { name: "Save policy", exact: true })
@@ -710,6 +778,17 @@ const path = require("node:path");
       .getByRole("heading", { name: "Create policy", exact: true })
       .waitFor();
     assert.equal(await form().locator("[name=mode]").inputValue(), "observe");
+    await expand("Client risk scoring");
+    assert.equal(
+      await form().locator("[name=client_risk_weight_trap_path]").inputValue(),
+      "8",
+      "new policies must offer the trap-path default weight of 8",
+    );
+    assert.equal(
+      await form().locator("[name=client_risk_weight_canary_trip]").inputValue(),
+      "100",
+      "new policies must offer the canary-trip default weight of 100",
+    );
     assert.equal(
       await form().locator("[name=signature_threshold]").inputValue(),
       "5",
@@ -788,6 +867,9 @@ const path = require("node:path");
     await form()
       .locator("[name=signature_declarations]")
       .selectOption("off");
+    await form()
+      .locator("[name=signature_declaration_content_types]")
+      .fill("rich-text, sql");
     await section("Bot & flood protection");
     await expand("Connection and stream limits");
     await form()
@@ -816,6 +898,10 @@ const path = require("node:path");
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
     assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
     assert.equal(saved.spec.managed_signatures.declarations, "off");
+    assert.deepEqual(saved.spec.managed_signatures.declaration_content_types, [
+      "rich-text",
+      "sql",
+    ]);
     assert.deepEqual(saved.spec.connection_limits, {
       enabled: true,
       max_concurrent: 5,

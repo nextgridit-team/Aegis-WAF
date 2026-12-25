@@ -7,6 +7,12 @@ cannot drift), point at the documented upgrade order, and carry the
 copy-pasteable cosign verification commands for the release image and the
 rule-feed assets. The release workflow writes this output to the GitHub
 Release body.
+
+`--prerelease` carries the release kind from the resolver output, exactly
+`true` (release candidate) or `false` (final release); the notes never decide
+it from the tag text. A candidate's notes say it is for testing, not for
+production, and that it publishes no `release/` branch and no assembled
+changelog.
 """
 import argparse
 import re
@@ -16,6 +22,17 @@ from typing import NamedTuple, NoReturn
 
 # D1: stdlib only.
 DEPENDENCIES = []
+PRERELEASE_VALUES = ("true", "false")
+
+
+class ReleaseIdentity(NamedTuple):
+    """F4: the validated values the notes render from."""
+
+    tag: str
+    image: str
+    schema: int
+    snapshot: int
+    prerelease: str
 
 
 class Result(NamedTuple):
@@ -42,13 +59,15 @@ def build_parser() -> FullHelpArgumentParser:
         description="Render markdown release notes for one Aegis-WAF version tag.",
         epilog=(
             "Examples:\n"
-            "  %(prog)s --tag v0.1.0\n"
-            "  %(prog)s --tag v0.1.0 --image ghcr.io/nextgridit-team/aegis-waf\n"
+            "  %(prog)s --tag v0.1.0 --prerelease false\n"
+            "  %(prog)s --tag v1.0.0-rc1 --prerelease true\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--tag", required=True,
-                        help="Version tag being released, for example v0.1.0")
+                        help="Version tag being released, for example v0.1.0 or v1.0.0-rc1")
+    parser.add_argument("--prerelease", default="",
+                        help="Release kind from the resolver output: exactly true (candidate) or false (final)")
     parser.add_argument("--image", default="ghcr.io/nextgridit-team/aegis-waf",
                         help="Container image reference the release publishes (default: %(default)s)")
     return parser
@@ -78,23 +97,12 @@ def extract_snapshot_format(root: Path) -> Result:
     return Result(True, int(match.group(1)), None)
 
 
-def render(tag: str, image: str, schema: int, snapshot: int) -> str:
-    """Compose the release-notes markdown."""
-    identity = r"^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/"
-    issuer = "https://token.actions.githubusercontent.com"
-    return f"""## Aegis-WAF {tag}
-
-- Database schema version: **{schema}**; sealed recovery-cache format: **{snapshot}**
-- Image: `{image}:{tag}` (this build also publishes an immutable `sha-<commit>-<run-id>-<attempt>` tag)
-
-### Upgrade order
-
-Back up PostgreSQL and the external encryption key, then update every serving replica following [docs/updating.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/updating.md) before adopting new features. Pin the version tag or its digest for production; `latest` moves nightly and is not a version. Merge the `release/{tag}` branch so the official community feed serves this signature-verified release descriptor.
-
-### Verify this release
+def verify_block(identity: str, issuer: str, image_tag: str) -> str:
+    """Compose the shared verification section for one release image tag."""
+    return f"""### Verify this release
 
 ```sh
-cosign verify --certificate-identity-regexp '{identity}' --certificate-oidc-issuer '{issuer}' {image}:{tag}
+cosign verify --certificate-identity-regexp '{identity}' --certificate-oidc-issuer '{issuer}' {image_tag}
 ```
 
 Download `community-rules.zip` and `community-rules.zip.bundle` from this release's assets, then:
@@ -107,6 +115,49 @@ The official community rule feed verifies the `signature` object inside `release
 """
 
 
+def render(release: ReleaseIdentity) -> str:
+    """Compose the release-notes markdown for a final release or a candidate."""
+    identity = r"^https://github\.com/nextgridit-team/Aegis-WAF/\.github/workflows/release\.yml@refs/tags/"
+    issuer = "https://token.actions.githubusercontent.com"
+    facts = (
+        f"## Aegis-WAF {release.tag}\n\n"
+        f"- Database schema version: **{release.schema}**; sealed recovery-cache format: **{release.snapshot}**\n"
+        f"- Image: `{release.image}:{release.tag}` (this build also publishes an immutable "
+        "`sha-<commit>-<run-id>-<attempt>` tag)\n\n"
+    )
+    verify = verify_block(identity, issuer, f"{release.image}:{release.tag}")
+    if release.prerelease == "true":
+        return facts + CANDIDATE_NOTICE.format(tag=release.tag) + "\n" + verify
+    return facts + FINAL_UPGRADE.format(tag=release.tag) + "\n" + verify
+
+
+CANDIDATE_NOTICE = """**This is a release candidate for testing, not for production.**
+
+A release candidate runs the whole release pipeline as a practice run: the same
+gates, image build, signing, verification and evidence as a final release. It is
+published as a GitHub pre-release. It does not assemble the changelog, publishes
+no `release/{tag}` branch and does not move the image tag `latest`; those come
+with the final release.
+"""
+
+FINAL_UPGRADE = """### Upgrade order
+
+Back up PostgreSQL and the external encryption key, then update every serving replica following [docs/updating.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/docs/updating.md) before adopting new features. Pin the version tag or its digest for production (version tags start with `v1.0.0`); `latest` follows main, is rebuilt every night and is not a version. Merge the `release/{tag}` branch so the official community feed serves this signature-verified release descriptor.
+"""
+
+
+def parse_prerelease(value: str) -> Result:
+    """Accept only the resolver's exact output: 'true' or 'false'."""
+    if value not in PRERELEASE_VALUES:
+        return Result(
+            False,
+            None,
+            f"--prerelease must be exactly 'true' or 'false' (got {value!r}); "
+            "the release kind comes from the resolver output, not from the tag text",
+        )
+    return Result(True, value, None)
+
+
 def main(argv: list | None = None) -> int:
     """Run the tool; returns the process exit code."""
     parser = build_parser()
@@ -114,6 +165,10 @@ def main(argv: list | None = None) -> int:
         parser.print_help()
         return 2
     args = parser.parse_args(argv)
+    kind = parse_prerelease(args.prerelease)
+    if not kind.status:
+        print(f"error: {kind.error}", file=sys.stderr)
+        return 1
     root = Path(__file__).resolve().parents[1]
     schema = extract_schema_version(root)
     if not schema.status:
@@ -123,7 +178,10 @@ def main(argv: list | None = None) -> int:
     if not snapshot.status:
         print(f"error: {snapshot.error}", file=sys.stderr)
         return 1
-    print(render(args.tag, args.image, schema.output, snapshot.output))  # type: ignore[arg-type]
+    release = ReleaseIdentity(
+        args.tag, args.image, schema.output, snapshot.output, kind.output  # type: ignore[arg-type]
+    )
+    print(render(release))
     return 0
 
 

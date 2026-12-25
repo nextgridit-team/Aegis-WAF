@@ -4,7 +4,7 @@ Start with the [README quick start](../README.md#deploy-with-docker-compose). Th
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The publishing workflow currently builds Linux/amd64 images. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The publishing workflow currently builds Linux/amd64 images. Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
@@ -25,9 +25,15 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 
 ## Production deployment with a pinned digest
 
-The quickstart above runs the moving `latest` image; treat it as an evaluation setup. For production, the deployed image must be a deliberate, reviewable decision: schema changes and rollback compatibility make every image change an operator action, not something a nightly push decides.
+The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. For production, use a version tag instead: it changes only when you choose another version (version tags start with `v1.0.0`), and a pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
 
-Use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
+To use a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+
+```dotenv
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+```
+
+For the strictest form, use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
 
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git
@@ -35,10 +41,10 @@ cd Aegis-WAF
 python3 scripts/bootstrap-secrets.py
 ```
 
-Find the release digest to pin from the [GitHub release](https://github.com/nextgridit-team/Aegis-WAF/releases) notes or the registry:
+Find the version tag and its digest to pin from the [GitHub release](https://github.com/nextgridit-team/Aegis-WAF/releases) notes or the registry:
 
 ```sh
-docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:v0.1.0-rc1
+docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:<version>
 ```
 
 Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest:
@@ -59,7 +65,14 @@ AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<digest> \
 
 ### Record, upgrade and roll back
 
-Before an upgrade, record the digest that is running so you can return to it (run from the deployment directory; the default Compose file provides the service without needing `AEGIS_IMAGE`):
+Before you change the image, back up the PostgreSQL database and keep the external encryption key with the backup: an update can change the database schema, and going back to an older image needs the backup ([backups and recovery](#backups-and-recovery)). From the deployment directory:
+
+```sh
+umask 077
+docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
+```
+
+Then record the digest that is running so you can return to it (run from the deployment directory; the default Compose file provides the service without needing `AEGIS_IMAGE`):
 
 ```sh
 docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q app)"
@@ -72,7 +85,7 @@ AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<new-digest> \
   scripts/deploy-production.sh --force-recreate
 ```
 
-Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md): back up PostgreSQL and retain the external encryption key before changing the image, and check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
+Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md) and [backups and recovery](#backups-and-recovery): check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
 
 ## Bootstrap secrets
 
@@ -189,6 +202,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
 | `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
 | `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate                                             |
+| `PROXY_PROTOCOL`                              | `false`; when set, the public HTTP and HTTPS listeners require a PROXY protocol v1/v2 header on every connection (see [headers and CIDRs](headers-and-cidrs.md)) |
 | `MANAGED_ENGINE_MEMORY`                       | `4294967296`; memory budget for compiled managed-signature engines, 67108864–68719476736 bytes (see below)          |
 | `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
 | `COMMUNITY_RULE_BUDGET`                       | `2000`; total stored catalogue rules workspace-wide, 1–20000 (see below)                                            |
@@ -243,15 +257,15 @@ ACME workers poll every five seconds, coordinate using per-certificate session a
 
 ## Health and database outages
 
-`/livez` and `/readyz` exist only on the management listener. The image's built-in healthcheck supports its HTTP and native HTTPS modes. Authenticated `/api/status` reports refresh health, loaded version, log drops, worker panic counts and optional cache state.
+`/livez` and `/readyz` exist only on the management listener. `/livez` reports that the process is alive. `/readyz` answers 200 once an active configuration is loaded and, when any enabled application's policy binding or open canary resolves a managed-signature engine, every distinct engine key has been loaded once since startup; a start from the sealed recovery cache follows the same rule, and a configuration change that becomes active while the load is still running is included before `/readyz` answers 200. A failed engine build is logged and counts as attempted, so one broken policy does not hold readiness back. Once a replica has reported ready, later configuration changes do not make `/readyz` fail again. Replicas with no enabled applications, or none using managed signatures, are ready as before. The image's built-in healthcheck supports its HTTP and native HTTPS modes. Authenticated `/api/status` reports refresh health, loaded version, log drops, worker panic counts and optional cache state.
 
 | Condition                                           | Behavior                                                                                                                                                                |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Initial startup with PostgreSQL available           | Embedded additive schema initialization runs under a database lock; readiness succeeds after a complete snapshot loads.                                                 |
+| Initial startup with PostgreSQL available           | Embedded additive schema initialization runs under a database lock; readiness succeeds after a complete snapshot loads and the managed-signature engines its enabled applications and open canaries reference have loaded. |
 | Database loss after configuration loads             | Cached routes, TLS certificates and rules continue; failed refreshes preserve the complete last snapshot. Readiness remains available.                                  |
 | Administration/sign-in/HTTP-01 during database loss | These still depend on PostgreSQL and report failures; they cannot be served from a proxy snapshot.                                                                      |
 | New/restarted default replica during an outage      | Remains unready until PostgreSQL becomes available.                                                                                                                     |
-| Explicitly enabled sealed recovery cache            | May restore a valid, recent encrypted snapshot and become ready before database recovery; stale/invalid files are ignored. See [cache requirements](snapshot-cache.md). |
+| Explicitly enabled sealed recovery cache            | May restore a valid, recent encrypted snapshot and become ready before database recovery once its cached engines load; stale/invalid files are ignored. See [cache requirements](snapshot-cache.md). |
 
 Replicas poll configuration versions every two seconds. Loading/compiling a changed snapshot can add time, particularly for a new managed signature configuration. Expired certificates are rejected and standalone rule expiry is checked on the request path even if refresh is unavailable.
 
@@ -272,19 +286,30 @@ Use your normal PostgreSQL backup/restore process and test restoration into an i
 
 ### Configuration bundles (export/import)
 
-`GET /api/config-export` on the management listener downloads a versioned, secret-free JSON bundle of the deployment's configuration: sites and hostnames, public certificate chains, policies with revisions and assignments, custom rules, curated managed-set references, rule-feed selections, address objects and groups, per-site header/protection/traffic settings, alert rules and the non-secret global settings. Private keys, ACME account keys, DNS and provider credentials, notification channel payloads, rate-state passwords, agent key material and administrator rows are never exported; the bundle states this in its `secrets` field. Treat bundle files as restricted artifacts even without secrets — they contain hostnames, policy shapes and address objects. The routes require an administrator session and are not available to MCP agent keys.
+`GET /api/config-export` on the management listener downloads a versioned, secret-free JSON bundle of the deployment's configuration: sites and hostnames (including whether each application required an access gate), public certificate chains, policies with revisions and assignments, custom rules, curated managed-set references, rule-feed selections, address objects and groups, per-site header/protection/traffic settings, alert rules and the non-secret global settings. Private keys, ACME account keys, DNS and provider credentials, notification channel payloads, rate-state passwords, agent key material and administrator rows are never exported; the bundle states this in its `secrets` field. Treat bundle files as restricted artifacts even without secrets — they contain hostnames, policy shapes and address objects. The routes require an administrator session and are not available to MCP agent keys.
 
-`POST /api/config-import` with `{bundle, dry_run}` validates and applies a bundle in one transaction, using the same validation the dashboard APIs apply — including the checks that only appear on write paths: the audit-retention forensic floor, the address inventory caps and the typed re-marshal of per-site traffic settings. Certificates in the bundle must be currently valid at import time; an expired certificate is rejected by name (renew on the source deployment and export again). A site whose restored certificate carries no key material has its HTTPS redirect forced off — the import report says so — because the redirect would send visitors to an SNI that cannot complete a handshake. Run `dry_run:true` first: it reports the create/update/skip diff per section and mutates nothing. Unknown or newer bundle versions (and bundles from a newer database schema) are rejected with a clear error — re-export from a matching release rather than hand-editing the `bundle_version` field. The bundle format is version 1; a future format change ships with an upgrade note in the release notes and this section. Entities merge by natural identity: importing never deletes configuration that the bundle does not mention.
+`POST /api/config-import` with `{bundle, dry_run}` validates and applies a bundle in one transaction, using the same validation the dashboard APIs apply — including the checks that only appear on write paths: the audit-retention forensic floor, the address inventory caps and the typed re-marshal of per-site traffic settings. Certificates in the bundle must be currently valid at import time; an expired certificate is rejected by name (renew on the source deployment and export again). A site whose restored certificate carries no key material has its HTTPS redirect forced off — the import report says so — because the redirect would send visitors to an SNI that cannot complete a handshake. Run `dry_run:true` first: it reports the create/update/skip diff per section, the per-application recovery checklist and mutates nothing. Unknown or newer bundle versions (and bundles from a newer database schema) are rejected with a clear error — re-export from a matching release rather than hand-editing the `bundle_version` field. The bundle format is version 2: version 2 records each application's required access gate (`access_required`), and version 1 bundles still import (they carry no access-gate marker, so an import cannot detect a missing gate from them; re-export from the source deployment on a release that writes version 2 before restoring). Entities merge by natural identity: importing never deletes configuration that the bundle does not mention.
 
-Restore drill (reproducible, and run as a regression test in the Go suite — `TestConfigExportImportRestoreDrill`): export a configured deployment, import the bundle into an isolated empty deployment, then verify that the restored deployment loads its configuration, proxies the same requests, enforces the same block decisions, and compiles the same rule counts. A bundle complements the PostgreSQL dump for moving or reconstructing a deployment; it does not replace it, because runtime data and sealed secrets are out of scope.
+Restore drill (reproducible, and run as a regression test in the Go suite — `TestConfigExportImportRestoreDrill`): export a configured deployment, import the bundle into an isolated empty deployment, verify that the restored application is disabled and recovery pending with nothing routed, then restore the certificate private key, enable the application, and verify that the restored deployment loads its configuration, proxies the same requests, enforces the same block decisions and compiles the same rule counts. A bundle complements the PostgreSQL dump for moving or reconstructing a deployment; it does not replace it, because runtime data and sealed secrets are out of scope.
 
-After a bundle restore: re-upload private keys (or trigger ACME renewal) for every certificate you want to serve TLS with — restored certificates carry the public chain only, and their sites keep serving plain HTTP until then (a restored site with HTTPS redirect enabled has the redirect forced off at import for exactly this reason, with a line in the import report); custom header values travel in the bundle in cleartext — keep bundle files restricted; re-enter notification destination payloads, provider credentials and rate-state credentials, which are sealed per deployment; re-link alert-rule destinations by channel name if you create the channels first; and let rule feeds re-sync their catalogues from their source URLs. Identity provider (OIDC/LDAP) and application-access settings are not part of bundle version 1; reconfigure them after restore.
+### Restored applications in recovery
+
+A secret-free bundle cannot carry the parts of an application that make its traffic safe: certificate private keys, and the identity-provider and application-access settings behind its login gate. An application whose restore is missing a security dependency is therefore restored **disabled, with a recovery-pending state**, and serves no application traffic on HTTP or HTTPS:
+
+- A certificate private key is missing when the restored application references a certificate whose row on this deployment has no sealed private key (restored certificates carry the public chain only). A restored application that had an access gate is missing it until an enabled identity provider and enabled application-access gate are configured on this deployment.
+- `recovery_pending` and `recovery_dependencies` on each site (`GET /api/sites`) hold the state and a per-dependency checklist of what is missing, why and how to restore it. The import result (`POST /api/config-import`, in `dry_run` and apply) carries the same checklist under `recovery`, one entry per application; the dashboard shows it under **System → Configuration backup** and on the application page.
+- Restoring the item clears it: uploading the private key (or ACME renewal) clears the certificate dependency, and saving an enabled access gate with an enabled provider clears the access-gate dependency. When no dependency remains, the application can be enabled normally.
+- Serving without a missing item is a separate, explicit action: `POST /api/sites/{id}/recovery/waive` with `{"reason":"...","kinds":["certificate_key","access_gate"]}` waives the named pending dependencies, audits each as `site.recovery_waived` with the administrator and the reason, enables the application once nothing remains pending (an application the bundle exported disabled stays disabled), and turns off HTTPS redirect when a keyless certificate is waived so plain HTTP serves. Without a waiver, enabling a recovery-pending application is refused with 409.
+
+A complete PostgreSQL backup restored together with its original encryption key is unaffected by this state: private keys and access settings are in the database, so applications load enabled with nothing pending. The full recovery path stays the recommended method.
+
+After a bundle restore: re-upload private keys (or trigger ACME renewal) for every certificate you want to serve TLS with — restored certificates carry the public chain only; custom header values travel in the bundle in cleartext — keep bundle files restricted; re-enter notification destination payloads, provider credentials and rate-state credentials, which are sealed per deployment; re-link alert-rule destinations by channel name if you create the channels first; and let rule feeds re-sync their catalogues from their source URLs. Identity provider (OIDC/LDAP) and application-access settings are not carried in the bundle; reconfigure them after restore and enable each recovery-pending application as its checklist clears.
 
 Aegis has no external backup integration: it does not schedule, upload or verify backups of the database or of configuration bundles, and it does not track last-backup age. Whatever backup cadence you run (cron, PostgreSQL tooling, or the export above), verify it externally — the tested restore drill above is the supported way to prove a backup restores a serving deployment.
 
 Use **System → Logs & retention** for the two retention windows: traffic logs and captured samples keep six hours by default (1–8,760 hours configurable), while administrative audits keep a separate forensic window of 720 hours by default that is never allowed below the traffic window. Existing access/audit records are exported to stdout before cleanup. Outages/backlogs can delay deletion; backups have independent retention. The supplied Compose app logging driver rotates at 100 MB × five files by default (`AEGIS_DOCKER_LOG_MAX_SIZE`, `AEGIS_DOCKER_LOG_MAX_FILES`); this size limit is independent of database hours. Docker does not automatically archive rotated logs. Configure your collector/SIEM for longer history, and recreate the app after driver-setting changes. See [logging](logging.md), [privacy](evidence-privacy.md) and [encryption](encryption-at-rest.md).
 
-For updates, pull/recreate only the app while retaining the database and secrets. Pin a unique build tag/digest for reproducible rollback, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
+For updates, pull/recreate only the app while retaining the database and secrets. Pin a version tag or digest for reproducible rollback, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
 
 ## Troubleshooting
 

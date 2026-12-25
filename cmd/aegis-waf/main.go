@@ -157,6 +157,12 @@ func run() error {
 			}
 			return fmt.Errorf("listen on %s: %w", addr, e)
 		}
+		// The PROXY protocol layer sits below TLS and the fingerprint capture so
+		// its header is consumed before either reads: only the public listeners
+		// take it, the management listener stays direct.
+		if i != 2 && cfg.ProxyProtocol {
+			l = app.NewProxyProtocolListener(l)
+		}
 		listeners = append(listeners, l)
 		handler := app.WithTLSState(http.HandlerFunc(a.Public))
 		if i == 2 {
@@ -195,10 +201,11 @@ func run() error {
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "geolocation-sync", a.GeoSyncWorker) }()
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "region-cache", a.RegionCacheWorker) }()
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "bot-challenge-cleanup", a.BotChallengeWorker) }()
-	wg.Add(3)
+	wg.Add(4)
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "alert-evaluation", a.AlertWorker) }()
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "notification-delivery", a.NotificationWorker) }()
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "log-maintenance", a.LogMaintenanceWorker) }()
+	go func() { defer wg.Done(); a.RunWorker(workerCtx, "traffic-minutes", a.TrafficMinuteWorker) }()
 	errs := make(chan error, 3)
 	for i, s := range servers {
 		go func(i int, s *http.Server) {

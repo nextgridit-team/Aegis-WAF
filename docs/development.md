@@ -64,13 +64,17 @@ The runner cleans up its own containers/network. These are test-only services, n
 
 The browser/Pebble flow also checks System settings, authenticated metrics, Web/SSE selection and selective CAPTCHA with cross-replica clearance. Its CAPTCHA answer access reads only the isolated test database/key; no production bypass endpoint is built into Aegis. Prometheus tests validate exposition, bounded labels, authentication, queue-independent counting and secret-free MCP success/error/panic events.
 
-## Local traffic flow UX fixture
+## Live traffic flow fixture
 
-Run `BROWSER_EXECUTABLE=/path/to/chromium node tests/local-flow-ui.cjs` after installing the web/test dependencies. This serves the production local-flow component and CSS with explicitly synthetic host/event fixtures; it does not contact a real Aegis deployment. It verifies 0/4/60/500-host inventories, search/paging, keyboard focus, scoped-count semantics, disabled/wildcard/long-name handling, themes, 320–1440px widths, 200% zoom, moving pulses, reduced motion and cleanup. Screenshots default to `/tmp/aegis-local-flow-ux`; set `BROWSER_ARTIFACT_DIR` to override. The full browser/Pebble fixture separately verifies actual feed integration.
+Run `BROWSER_EXECUTABLE=/path/to/chromium node tests/local-flow-ui.cjs` after installing the web/test dependencies. This serves the production local-flow component and stylesheet with explicitly synthetic applications, last-minute totals, 30-minute trends and statuses; it does not contact a real Aegis deployment. It checks the layout at 1440, 1024, 820 and 390 px in both themes with closed and open rows, the summary figures, status limits including the 15-second fall, row order and focus, pause, Hide LAN traffic, the shared-client hint, search and paging for 0/1/5/60 applications, disabled, wildcard and long names, line widths from 0 to 1,000,000 requests, moving dots and reduced motion. Screenshots default to `/tmp/aegis-live-flow-ux`; set `BROWSER_ARTIFACT_DIR` to override. The full browser/Pebble fixture separately verifies the feed, map and log integration.
 
 ## Community catalogue validation
 
 Run `python3 scripts/build-rule-feed.py --check --sources` and `go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'` after editing individual rule files; the committed release artifacts are refreshed centrally by the community feed rebuild PR after merges. The authoring guide is in [rules/community](../rules/community/README.md). Real-PostgreSQL tests cover atomic sync, conflicting revisions, pinned policy updates, multiple replicas and persistent removal of the default subscription. The browser suite exercises policy-owned all/individual/off selection and search, preserves an existing policy, and verifies enforcement on two replicas. See [rule contribution checks and review](rule-contributions.md).
+
+## Adversarial resource exhaustion
+
+`python3 tests/resource-exhaustion.py --short` builds the local image, starts an isolated Compose stack (PostgreSQL, an echo upstream, one default replica and one replica with a 128 MiB compiled-engine budget) on random localhost ports, and runs connection-, parser-, detection- and state-level attacks while sampling memory, CPU, goroutines, file descriptors and concurrent legitimate-client latency. It records one result row per attack with the limit that stopped it and whether it failed closed or reached the upstream; anything canary-marked that reaches the upstream is a finding. The short mode takes about three minutes; the default long mode waits long enough to observe the 60 s read and 90 s idle timeouts and the 100,000-entry rate and risk caps. `make resource-test` runs the short mode, and the [resource limits](resource-limits.md) page is the default reference for what each row should hit.
 
 ## Dashboard contextual help
 

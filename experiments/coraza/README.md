@@ -1,6 +1,6 @@
 # Coraza / CRS evaluation
 
-This separate Go module is an executable compatibility experiment. It is not imported into Aegis or copied into its application image. Versions/checksums are pinned in this module: Coraza v3.8.1, embedded CRS v4.30.0 and recommended configuration v3.8.1. Current upstream bundles use separate `crs/v4` and `coraza/v3` modules combined with mergefs; the old monolithic module is frozen.
+This separate Go module is an executable compatibility experiment. It is not imported into Aegis or copied into its application image. Versions/checksums are pinned in this module: Coraza v3.8.2, embedded CRS v4.30.0 and recommended configuration v3.8.1. Current upstream bundles use separate `crs/v4` and `coraza/v3` modules combined with mergefs; the old monolithic module is frozen.
 
 Run `go test -v ./...` and `go test -run '^$' -bench . -benchmem -count=3` here. The fixture loads the recommended configuration and embedded CRS, explicitly disables audit output and response-body inspection, caps request inspection at 64 KiB and rejects over-limit bodies. Benign GET/JSON forwarding, unchanged upstream body bytes, SQL injection and XSS blocking, and DetectionOnly allowing the same attack fixtures passed. These four cases are a smoke test, not a CRS coverage or false-positive certification.
 

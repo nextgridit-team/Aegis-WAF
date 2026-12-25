@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal production-test fmt lint management-api-check
+.PHONY: build dashboard test integration container-test browser-test rehearsal production-test fmt lint management-api-check resource-test
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -6,6 +6,7 @@ dashboard:
 	cd web && npm ci && npm run build
 test:
 	go test -race ./...
+	python3 tests/release-integrity.py
 integration:
 	@test -n "$(TEST_DATABASE_URL)" || (echo 'TEST_DATABASE_URL is required' && exit 1)
 	go test -race -count=1 ./...
@@ -15,6 +16,9 @@ container-test:
 production-test:
 	docker build -t aegis-waf:verification .
 	python3 tests/production-deploy.py --image aegis-waf:verification
+resource-test:
+	docker build -t aegis-waf:exhaustion .
+	python3 tests/resource-exhaustion.py --short --no-build --out /tmp/aegis-resource-exhaustion
 browser-test:
 	docker build -t aegis-waf:ui-verification .
 	python3 tests/acme-browser.py

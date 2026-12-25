@@ -14,6 +14,16 @@ on:
         required: false
         type: string
         default: ''
+      release_sha:
+        description: 'Commit the release_tag names; the image is built from this commit, not from the triggering ref'
+        required: false
+        type: string
+        default: ''
+      release_prerelease:
+        description: "Release kind from the resolver output: 'true' for a release candidate, 'false' for a final release; empty only for a main build"
+        required: false
+        type: string
+        default: ''
     outputs:
       digest:
         description: "Digest of the published image"
@@ -110,9 +120,49 @@ jobs:
           --health-cmd "pg_isready -U aegis_ci -d aegis_ci"
           --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
+      - name: Refuse a release tag without its commit
+        run: |
+          if [ -n "$RELEASE_TAG" ] && [ -z "$RELEASE_SHA" ]; then
+            echo "::error::release tag '$RELEASE_TAG' was requested without the commit it names; refusing to publish an image from the triggering ref"
+            exit 1
+          fi
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+      - name: Refuse a release tag without its release kind
+        run: |
+          if [ -z "$RELEASE_TAG" ]; then
+            if [ -n "$RELEASE_PRERELEASE" ]; then
+              echo "::error::a release kind was given without a release tag; refusing"
+              exit 1
+            fi
+            exit 0
+          fi
+          case "$RELEASE_PRERELEASE" in
+            true|false) echo "Release $RELEASE_TAG has release kind prerelease=$RELEASE_PRERELEASE" ;;
+            *)
+              echo "::error::release tag '$RELEASE_TAG' arrived without its release kind (true or false, got '$RELEASE_PRERELEASE'); refusing to publish"
+              exit 1
+              ;;
+          esac
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_PRERELEASE: ${{ inputs.release_prerelease }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A release builds the commit its tag names, never the branch that
+          # happened to start the run.
+          ref: ${{ inputs.release_sha || github.sha }}
           persist-credentials: false
+      - name: Confirm the checked-out commit is the release commit
+        if: inputs.release_sha != ''
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]; then
+            echo "::error::checked out $(git rev-parse HEAD) but the release tag names $RELEASE_SHA"
+            exit 1
+          fi
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -150,7 +200,7 @@ jobs:
             ${{ env.IMAGE }}:${{ steps.image.outputs.build_tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}
             org.opencontainers.image.licenses=MIT
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -163,12 +213,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish immutable build, moving latest and release tag
+      - name: Publish the immutable build tag and this build's moving tag
         id: publish
         env:
           BUILD_TAG: ${{ steps.image.outputs.build_tag }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          # Only builds of main move latest. A release run, candidate or
+          # final, pushes its own version tag and the immutable build tag and
+          # never latest: a version tag can name a commit older than main.
           docker push "$IMAGE:$BUILD_TAG"
           if [ -n "$RELEASE_TAG" ]; then
             docker tag "$IMAGE:$BUILD_TAG" "$IMAGE:$RELEASE_TAG"

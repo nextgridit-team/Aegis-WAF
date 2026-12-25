@@ -138,6 +138,9 @@ func (a *App) saveIdentityProvider(w http.ResponseWriter, r *http.Request, actor
 		if _, err := tx.Exec(ctx, "DELETE FROM application_sessions WHERE provider_id=$1", id); err != nil {
 			return err
 		}
+		if err := reconcileSitesUsingProvider(ctx, tx, id); err != nil {
+			return err
+		}
 		return audit(ctx, tx, actor.Username, "identity_provider.saved", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
@@ -205,6 +208,9 @@ func (a *App) saveApplicationAccess(w http.ResponseWriter, r *http.Request, acto
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM application_sessions WHERE site_id=$1", id); err != nil {
+			return err
+		}
+		if err := reconcileSiteRecovery(ctx, tx, id); err != nil {
 			return err
 		}
 		return audit(ctx, tx, actor.Username, "application_access.saved", strconv.FormatInt(id, 10))

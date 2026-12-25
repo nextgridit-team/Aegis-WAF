@@ -550,3 +550,44 @@ INSERT INTO schema_version VALUES (43) ON CONFLICT DO NOTHING;
 -- carry the earlier numbers on main.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS api_contract_violations jsonb NOT NULL DEFAULT '[]';
 INSERT INTO schema_version VALUES (44) ON CONFLICT DO NOTHING;
+
+-- Version 45: an application restored from a configuration bundle without a
+-- security dependency (certificate private key, access gate) stays disabled
+-- in a recovery-pending state until each dependency is restored or explicitly
+-- waived (#410). recovery_dependencies holds the missing items as
+-- [{kind,detail,action}] and recovery_enable remembers that the bundle
+-- exported the application enabled; pre-existing rows are not pending.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS recovery_pending boolean NOT NULL DEFAULT false;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS recovery_dependencies jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS recovery_enable boolean NOT NULL DEFAULT false;
+INSERT INTO schema_version VALUES (45) ON CONFLICT DO NOTHING;
+
+-- Version 46: last-minute Live traffic flow totals (#520). The live feed
+-- shows the newest 200 requests, which a flood on one application can crowd
+-- out. Each recorded row carries its LAN/internet source (written at log time,
+-- empty on rows from before this version and classified in SQL then), and the
+-- covering index keeps the every-second last-minute aggregate a cheap
+-- index-only scan. Numbered 46 because restored applications (45) already
+-- carries that number on main.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS source_network text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS access_logs_live_totals ON access_logs(at) INCLUDE (site_id, blocked, source_network);
+INSERT INTO schema_version VALUES (46) ON CONFLICT DO NOTHING;
+
+-- Version 47: per-minute traffic totals (#520). One compact row per minute and
+-- application keeps seven days of allowed and blocked counts per source for
+-- the Traffic flow trends and the usual baseline. One replica fills complete
+-- minutes from the durable access log, a minute without requests as zeroes; a
+-- missed minute is filled in later and the primary key keeps a minute from
+-- being counted twice.
+CREATE TABLE IF NOT EXISTS access_minute_totals (
+  minute timestamptz NOT NULL,
+  site_id bigint NOT NULL,
+  internet_allowed bigint NOT NULL DEFAULT 0,
+  internet_blocked bigint NOT NULL DEFAULT 0,
+  lan_allowed bigint NOT NULL DEFAULT 0,
+  lan_blocked bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (minute, site_id)
+);
+CREATE INDEX IF NOT EXISTS access_minute_totals_minute ON access_minute_totals(minute);
+CREATE INDEX IF NOT EXISTS access_minute_totals_site_minute ON access_minute_totals(site_id, minute);
+INSERT INTO schema_version VALUES (47) ON CONFLICT DO NOTHING;

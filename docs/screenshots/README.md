@@ -54,7 +54,7 @@ Update the source revision/date above when refreshing them. Older screenshots in
 
 `response-status.png` and `live-traffic-map.png` come from the isolated final browser fixture (`aegis-waf:status-labels-test`, local image `9b2291f45ad3`, `/tmp/aegis-live-release`). The table includes real fixture upstream/WAF responses; the map animates actual allowed/blocked requests sent through the fixture. Private fixture clients use an explicitly logical unknown-location marker, not invented geographic positions. IP-object names and hostnames are synthetic. The live view also passed application filtering, pause/resume, reduced-motion behavior and four responsive widths.
 
-`local-traffic-flow.png` is the `animated-local-flow.png` component capture from `tests/browser.cjs`, using isolated proxy hosts and observed test requests. It shows the host-only live diagram; no production traffic or credentials are used.
+`local-traffic-flow.png` was the `animated-local-flow.png` component capture from `tests/browser.cjs`, using isolated proxy hosts and observed test requests; it showed the host-only live diagram. It was removed with the Live traffic flow rebuild of 2026-12-24 (see the Live traffic flow section below); no production traffic or credentials are used.
 
 ## System, metrics and selective CAPTCHA — 2026-10-25
 
@@ -64,10 +64,9 @@ Update the source revision/date above when refreshing them. Older screenshots in
 
 `alerts.png` is `alerts-1440.png` from `/tmp/aegis-alerts-browser-final`, the passing isolated browser/Pebble fixture for the configurable-alerting change. It shows a real recorded fixture CRS block producing an application-scoped alert and an administrator acknowledgement. The fixture also created a signed automation destination, sent its explicit test and verified 390px/1440px layouts. Receiver URLs, signing secrets and production traffic are not shown. This verifies the Aegis workflow against an isolated HTTP receiver, not delivery to live Slack/Discord/other third-party accounts or execution by an external AI agent.
 
-## Compact local traffic flow — 2026-10-26
+## Live traffic flow — 2026-12-24
 
-`local-traffic-flow.png` was refreshed from `animated-local-flow.png` in `/tmp/aegis-local-flow-browser`, the passing isolated browser/Pebble fixture using `aegis-waf:local-flow-ux`. It shows the compact proxy-host pills and real fixture allowed/blocked pulses, replacing the earlier large-card capture. Search, pagination and 0/1/4/60/500-host extremes are separately tested with explicitly synthetic fixtures in `tests/local-flow-ui.cjs`, including light/dark themes, 320–1440px widths and 200% zoom. The published screenshot uses disposable example hosts and traffic, not production data.
-
+`live-traffic-flow/` holds unedited screenshots of the Live traffic flow redesign for #520, captured from the passing `tests/local-flow-ui.cjs` fixture at 1440, 1024, 820 and 390 px in light and dark themes, each with the rows closed and with one row open (`1440-light-closed.png`, `1440-light-open.png`, and so on). They use synthetic example applications, domains and traffic (RFC 2606/5737 patterns only), not production data. The fixture also checks the summary figures, status limits with the 15-second fall, row order and focus, pause, Hide LAN traffic, search and paging for 0, 1, 5 and 60 applications, line widths, moving dots and reduced motion.
 ## Policy-owned community mitigations — 2026-10-26
 
 `rule-catalogue.png` is the unedited artifact from the passing `/tmp/aegis-policy-community-browser` acceptance run, captured on the policy-owned control implementation based on `68304f0`. It shows enable/disable, all/individual selection and per-rule coverage/compatibility in the actual policy editor with synthetic test data. The suite verifies selection persistence, existing groups/assignments and independent on/off enforcement on two replicas. It does not demonstrate complete CVE coverage or exploit prevention.

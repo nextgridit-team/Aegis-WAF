@@ -1,13 +1,40 @@
 # Update and recover
 
-Back up PostgreSQL and retain the external encryption key before updating. From your deployment directory:
+Nothing updates itself. `latest` follows every change on main as soon as it is merged and its build has passed; a version tag changes only when you choose another version. [compose.yaml](../compose.yaml) uses `latest` when `AEGIS_IMAGE` is not set; the nightly rebuild of `latest` also refreshes the base image.
+
+| Tag | What you get |
+| --- | --- |
+| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
+| A version tag | Changes only when you choose another version. The choice for production. Version tags start with `v1.0.0`. |
+| A pinned digest | The strictest form of a version. |
+
+For a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+
+```dotenv
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+```
+
+## Back up first
+
+Back up the PostgreSQL database and keep the external encryption key with the backup before you update. An update can change the database schema, and going back to an older image needs the backup. From your deployment directory:
+
+```sh
+umask 077
+docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
+```
+
+Keep `secrets/encryption_key` and the other secret files with the dump. The [backup steps](deployment.md#backups-and-recovery) cover restoring, the encryption key and configuration bundles.
+
+## Update
+
+Use the same Compose overlays and environment overrides you used for deployment. For `latest`, pull and start again:
 
 ```sh
 docker compose pull app
 docker compose up -d --no-deps --wait app
 ```
 
-Use the same Compose overlays and environment overrides you used for deployment. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC**, and on manual runs; publishing does not restart your installation.
+For a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. In Dockge, use its update/pull-and-recreate action. CI publishes on main pushes that change application/build inputs, nightly at **07:17 UTC** (the nightly rebuild also refreshes the base image), and on manual runs; publishing does not restart your installation.
 
 For reproducible deployment or rollback, pin `AEGIS_IMAGE` to a unique build tag or digest. Preserve the database and secret files, and check schema/feature compatibility before downgrading. See [image publishing](image-builds.md) and [backups](deployment.md#backups-and-recovery). To rehearse an install, restore, upgrade and rollback of a specific published digest on disposable fixtures, follow the [release gate rehearsal](operator-verification.md). Loaded CRS sets stay pinned until you explicitly select a different stored version.
 
@@ -15,7 +42,9 @@ For database, encryption-key and storage recovery details, see [deployment and o
 
 ## Versioned releases and signed feeds
 
-Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production; `latest` moves nightly and is not a version. [Image publishing](image-builds.md#version-tags-and-signed-releases).
+Releases are cut by pushing a `v<major>.<minor>.<patch>` tag. The release workflow runs the full gate stack, publishes the image with that version tag, signs the image digest, the community rule package and the release descriptor with cosign keyless OIDC, verifies everything it just signed, and opens a GitHub Release with the artifacts and notes stating the schema version and sealed recovery-cache format. Pin the version tag or its digest for production: version tags start with `v1.0.0`, a version tag is the steady choice because it changes only when you choose another version, and pinning its digest is the strictest form of that choice. `latest` follows main, is rebuilt every night and is not a version, and a release run never moves it. [Image publishing](image-builds.md#version-tags-and-signed-releases).
+
+A release candidate is pushed as `v<major>.<minor>.<patch>-rc<N>` (for example `v1.0.0-rc1`). It runs the same pipeline as a practice run and publishes a GitHub pre-release, but it does not assemble the changelog, publishes no `release/vX.Y.Z` branch and does not move `latest`; the [release candidate notes](image-builds.md#release-candidates) list what the practice run covers. The fragments stay for the final release.
 
 The official community feed now requires a valid release signature. Upgrade order: deploy an image with this verification first, then merge the `release/vX.Y.Z` branch the workflow publishes so main serves the signed descriptor — after that, official feed syncs verify it and custom sources keep working. Until the first signed descriptor is merged, official feed syncs report a signature error and keep the last synced catalogue; protection is unchanged. Older binaries cannot parse a signed descriptor, so do not merge a release branch before every replica runs a verifying image. Custom catalogue URLs are unaffected and are surfaced as untrusted sources. [Feed signing and source trust](rule-feed-distribution.md#release-signing-and-source-trust).
 
@@ -82,3 +111,7 @@ Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-cred
 ## API contract validation (schema 44)
 
 Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode API contract validation; the column defaults to an empty list and requires no operator action. Sealed recovery caches move to format 10 (compiled per-application contracts): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Restore recovery state (schema 45)
+
+Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).

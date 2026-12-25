@@ -23,6 +23,8 @@ All operations use the ordinary authenticated API and are discoverable through M
 
 Provider configuration is separate from application authorization. A provider has `name`, `type`, `enabled`, `oidc` or `ldap` settings, optional `ca_pem`, a write-only `secret` and `revision` on update. Omitted/empty secrets preserve the stored value. Changing credential destinations requires supplying the secret again. Provider secrets are encrypted with the deployment key.
 
+A configuration-bundle restore does not carry identity-provider or application-access settings. An application that required access is restored disabled with an access-gate recovery dependency until an enabled provider and access gate are configured again on this deployment, or until an administrator explicitly waives the dependency with a reason (see [restored applications in recovery](deployment.md#restored-applications-in-recovery)).
+
 Application settings include `enabled`, `provider_id`, `public_origin`, `allowed_groups`, `allow_any_authenticated`, `session_minutes`, and `revision`. An enabled restriction must explicitly select groups or allow all authenticated identities. `public_origin` must be HTTPS and match an application hostname. Group values are exact OIDC claim values or LDAP distinguished names. Custom OIDC group claims can use `roles` for Entra application roles. Google login does not supply Workspace group membership; use a group-capable broker or explicitly allow authenticated identities from a configured provider.
 
 ## Enforcement and operations
