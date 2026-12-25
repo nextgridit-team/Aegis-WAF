@@ -149,9 +149,16 @@ type aegisXMLDecoder struct {
 	sawRoot     bool
 	textOutside bool
 	subsetErr   error
+	guard       *aegisXMLStartTagGuard
 }
 
 func (d *aegisXMLDecoder) run(reader io.Reader) error {
+	// A value limit also bounds the attribute list the decoder builds for one
+	// start tag, before the tag is returned to be counted.
+	if d.limits.valueLimit > 0 {
+		d.guard = &aegisXMLStartTagGuard{r: reader}
+		reader = d.guard
+	}
 	dec := xml.NewDecoder(reader)
 	dec.Strict = false
 	// No AutoClose: HTML auto-close rejects balanced XML such as an RSS
@@ -161,7 +168,10 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 		if d.truncated {
 			return nil
 		}
-		token, err := dec.Token()
+		token, err := d.nextToken(dec)
+		if d.truncated {
+			return nil
+		}
 		if aegisXMLTokenError(err, d.limits) {
 			return err
 		}
@@ -174,6 +184,22 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 	}
 	d.flushText()
 	return nil
+}
+
+// nextToken reads one token from the decoder, telling the start-tag guard how
+// many values can still be kept. A guard that ended the input inside a start
+// tag marks the read truncated: whatever the decoder makes of that end, the
+// body holds more values than the limit.
+func (d *aegisXMLDecoder) nextToken(dec *xml.Decoder) (xml.Token, error) {
+	if d.guard != nil {
+		d.guard.begin(dec.InputOffset(), d.limits.valueLimit-len(d.attrs)-len(d.content))
+	}
+	token, err := dec.Token()
+	if token == nil && d.guard != nil && d.guard.cut {
+		d.truncated = true
+		return nil, nil
+	}
+	return token, err
 }
 
 // aegisXMLTokenError reports a decoder error that ends the read: an early end
