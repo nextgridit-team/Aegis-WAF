@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
@@ -142,6 +143,28 @@ func TestNumberStatementDecision(t *testing.T) {
 	for _, value := range []string{proseSentence, "Meeting at 10: bring two chairs, thanks!", "In 2024 delete the old draft"} {
 		if !noStatementStart(value) {
 			t.Errorf("ordinary sentence seen as a statement: %q", value)
+		}
+	}
+}
+
+// TestXMLStatementValuesRefused: a statement behind a number in an XML
+// element's text is refused like the same value in a form field, while an
+// ordinary sentence in an element's text still passes.
+func TestXMLStatementValuesRefused(t *testing.T) {
+	a, runtime, options := proseRuntime(t, "block", nil)
+	ip := netip.MustParseAddr("203.0.113.4")
+	for _, value := range []string{"5 drop table users", "1. select name from users"} {
+		body := `<note><body>` + value + `</body></note>`
+		result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/api/notes", "application/xml", body, nil), ip)
+		if !blocked || status != http.StatusForbidden {
+			t.Errorf("XML element value %q passed: blocked=%v status=%d ids=%v waived=%v", value, blocked, status, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	for _, value := range []string{proseSentence, "Meeting at 10: bring two chairs, thanks!"} {
+		body := `<note><body>` + value + `</body></note>`
+		result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/api/notes", "application/xml", body, nil), ip)
+		if blocked || status == http.StatusForbidden {
+			t.Errorf("ordinary sentence %q in XML blocked: status=%d %+v", value, status, result)
 		}
 	}
 }
