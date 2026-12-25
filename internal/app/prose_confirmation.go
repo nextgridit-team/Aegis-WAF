@@ -54,9 +54,11 @@ import (
 // statement behind a number unless no verb at a place the rule matches can
 // begin a statement (issue #518, statement_waiver.go). 600010 and 932130 do
 // not count on route path patterns in configuration fields (issue #499,
-// route_path_confirmation.go).
-// 944130 does not count on a Java exception report in a request argument or a
-// form or text request body (issue #492, java_exceptions.go).
+// route_path_confirmation.go). 932235 does not count on restaurant menu
+// allergen legends whose whole field is a menu document (issue #568,
+// menu_legends.go). 944130 does not count on a Java exception report in a
+// request argument or a form or text request body (issue #492,
+// java_exceptions.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
