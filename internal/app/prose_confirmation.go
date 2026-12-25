@@ -52,7 +52,9 @@ import (
 // 942151 does not count on a well-known-text geometry literal (issue #485,
 // geometry_confirmation.go). No SQLi rule of the family is left out on a
 // statement behind a number unless no verb at a place the rule matches can
-// begin a statement (issue #518, statement_waiver.go).
+// begin a statement (issue #518, statement_waiver.go). 600010 and 932130 do
+// not count on route path patterns in configuration fields (issue #499,
+// route_path_confirmation.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -299,6 +301,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	case w.expressionArgument(state, id, data):
 		return true
 	case id == sqlDetectorRule && w.percentages.confirmed(state, data):
+		return true
+	case (id == filterRule || id == shellExpressionRule) && onlyRoutePathPatterns(argumentValues(state, data)):
 		return true
 	case id == shellExpressionRule && w.modes.unixCommands != nil:
 		check = func() bool {
