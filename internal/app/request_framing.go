@@ -148,6 +148,11 @@ type framingConn struct {
 	speaksHTTP2   bool
 	pendingBytes  []byte
 	rejectPending atomic.Bool
+	pipeMu        sync.Mutex
+	delivered     int
+	handled       int
+	rejected      bool
+	pumpClosed    bool
 }
 
 func newFramingConn(c net.Conn, secured *tls.Conn, headerLimit int) *framingConn {
@@ -277,6 +282,24 @@ func (c *framingConn) handshakeTLS() error {
 	return c.hsErr
 }
 
+// withFramingRequestDone notifies the framing connection when a request
+// handler returns, so a pending rejection is written only after the accepted
+// request's response has been served and the connection can close promptly.
+func withFramingRequestDone(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if conn, ok := r.Context().Value(connectionKey{}).(framingRequestTracker); ok {
+				conn.framingRequestDone()
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+type framingRequestTracker interface {
+	framingRequestDone()
+}
+
 func (c *framingConn) Write(p []byte) (int, error) { return c.raw.Write(p) }
 
 func (c *framingConn) LocalAddr() net.Addr { return c.raw.LocalAddr() }
@@ -285,6 +308,7 @@ func (c *framingConn) RemoteAddr() net.Addr { return c.raw.RemoteAddr() }
 
 func (c *framingConn) Close() error {
 	pipeErr := c.pipeServer.Close()
+	c.closePumpOnce()
 	var rejectErr error
 	if c.rejectPending.Swap(false) {
 		if _, e := c.raw.Write(framingRejection()); e != nil {
@@ -338,9 +362,44 @@ func (c *framingConn) startPump() {
 		if len(prefix) > 0 {
 			source = io.MultiReader(bytes.NewReader(prefix), source)
 		}
-		pump := &framingPump{r: bufio.NewReaderSize(source, framingReadBuffer), out: c.pipePump, buf: make([]byte, framingReadBuffer), headerLimit: c.headerLimit}
+		pump := &framingPump{r: bufio.NewReaderSize(source, framingReadBuffer), out: c.pipePump, buf: make([]byte, framingReadBuffer), headerLimit: c.headerLimit, onAccepted: c.noteAcceptedRequest}
 		c.finish(pump.run())
 	}()
+}
+
+// noteAcceptedRequest records that the pump delivered an accepted request to
+// the server side of the pipe.
+func (c *framingConn) noteAcceptedRequest() {
+	c.pipeMu.Lock()
+	c.delivered++
+	c.pipeMu.Unlock()
+}
+
+// framingRequestDone is called when a request handler returns. Closing the
+// pump side of the pipe then lets the server read EOF after the request
+// instead of waiting on an idle read, while the accepted request keeps its
+// context until the handler has returned.
+func (c *framingConn) framingRequestDone() {
+	c.pipeMu.Lock()
+	c.handled++
+	closeNow := c.rejected && c.handled >= c.delivered
+	c.pipeMu.Unlock()
+	if closeNow {
+		c.closePumpOnce()
+	}
+}
+
+func (c *framingConn) closePumpOnce() {
+	c.pipeMu.Lock()
+	if c.pumpClosed {
+		c.pipeMu.Unlock()
+		return
+	}
+	c.pumpClosed = true
+	c.pipeMu.Unlock()
+	if e := c.pipePump.Close(); e != nil && !errors.Is(e, io.ErrClosedPipe) {
+		slog.Debug("closing framing pipe failed", "error", e)
+	}
 }
 
 // retryDeadlineReader keeps the pump reading when net/http moves the
@@ -367,15 +426,22 @@ func (r *retryDeadlineReader) Read(p []byte) (int, error) {
 }
 
 // finish signals the server side of the pipe that no more bytes will arrive.
-// A rejected request is answered with the fixed 400 response when the server
-// closes the connection, so a response already being served on the same
-// connection is flushed before the rejection is written.
+// A rejection pipelined behind accepted requests keeps the pipe open until
+// their handlers return, so their contexts stay alive; with nothing in flight
+// the pipe closes at once. A rejected request is answered with the fixed 400
+// response when the server closes the connection, so a response already being
+// served on the same connection is flushed before the rejection is written.
 func (c *framingConn) finish(runErr error) {
-	if errors.Is(runErr, errFramingRejected) {
+	rejected := errors.Is(runErr, errFramingRejected)
+	c.pipeMu.Lock()
+	if rejected {
+		c.rejected = true
 		c.rejectPending.Store(true)
 	}
-	if e := c.pipePump.Close(); e != nil && !errors.Is(e, io.ErrClosedPipe) {
-		slog.Debug("closing framing pipe failed", "error", e)
+	closeNow := !rejected || c.handled >= c.delivered
+	c.pipeMu.Unlock()
+	if closeNow {
+		c.closePumpOnce()
 	}
 }
 
@@ -410,6 +476,7 @@ type framingPump struct {
 	out         io.Writer
 	buf         []byte
 	headerLimit int
+	onAccepted  func()
 }
 
 func (p *framingPump) run() error {
@@ -431,6 +498,7 @@ func (p *framingPump) run() error {
 		if e != nil {
 			return e
 		}
+		p.accepted()
 		previousMethod = plan.method
 		if plan.upgrade {
 			_, cerr := io.Copy(p.out, p.r)
@@ -443,6 +511,12 @@ func (p *framingPump) run() error {
 			}
 			return e
 		}
+	}
+}
+
+func (p *framingPump) accepted() {
+	if p.onAccepted != nil {
+		p.onAccepted()
 	}
 }
 

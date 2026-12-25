@@ -36,7 +36,7 @@ func framingTestServerWithMaxHeaderBytes(t *testing.T, handler http.Handler, tls
 	if tlsConfig != nil {
 		listener = NewTLSRequestFramingListener(raw, tlsConfig, options...)
 	}
-	srv := &http.Server{Handler: WithTLSState(handler), ReadHeaderTimeout: 5 * time.Second, TLSConfig: tlsConfig, ConnContext: (&App{}).ConnectionContext, MaxHeaderBytes: maxHeaderBytes}
+	srv := &http.Server{Handler: withFramingRequestDone(WithTLSState(handler)), ReadHeaderTimeout: 5 * time.Second, TLSConfig: tlsConfig, ConnContext: (&App{}).ConnectionContext, MaxHeaderBytes: maxHeaderBytes}
 	if tlsConfig != nil {
 		protocols := new(http.Protocols)
 		protocols.SetHTTP1(true)

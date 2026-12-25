@@ -29,9 +29,11 @@ declined`) and the connection is closed without forwarding when it carries:
 Requests rejected by the guard reach neither the application nor the access
 log: the decision happens at the listener, before `net/http` parses the
 request. The guard forwards every byte it accepts. When a rejected request is
-pipelined behind an accepted request on the same connection, the accepted
-request's response is completed and flushed before the rejection is written,
-then the connection closes.
+pipelined behind accepted requests on the same connection, the accepted
+requests complete normally with their request contexts intact, and their
+responses are completed and flushed before the rejection is written. The
+rejection follows promptly after the last accepted response and the connection
+then closes.
 
 Other malformed framing is delegated to `net/http`, which rejects it without
 forwarding the request. Under the included baseline policy this includes a

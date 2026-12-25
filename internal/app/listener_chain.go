@@ -55,7 +55,7 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 	handler := http.HandlerFunc(a.Public)
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           WithTLSState(handler),
+		Handler:           withFramingRequestDone(WithTLSState(handler)),
 		ReadHeaderTimeout: serverReadHeaderTimeout,
 		ReadTimeout:       serverReadTimeout,
 		IdleTimeout:       serverIdleTimeout,
@@ -63,7 +63,7 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 		ConnContext:       a.ConnectionContext,
 	}
 	if cfg.Role == RoleManagement {
-		srv.Handler = WithTLSState(a.Management())
+		srv.Handler = withFramingRequestDone(WithTLSState(a.Management()))
 	} else {
 		srv.ConnState = a.ConnectionState
 	}

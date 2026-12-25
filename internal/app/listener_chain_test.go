@@ -32,15 +32,22 @@ type chainFixture struct {
 
 func newChainFixture(t *testing.T, trusted []string) *chainFixture {
 	t.Helper()
-	var hits atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
+	return newChainFixtureWithUpstream(t, trusted, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Seen-Forwarded-For", r.Header.Get("X-Forwarded-For"))
 		w.Header().Set("X-Seen-Forwarded-Proto", r.Header.Get("X-Forwarded-Proto"))
 		w.WriteHeader(http.StatusOK)
 		if _, e := io.WriteString(w, "ok"); e != nil {
 			t.Errorf("write upstream response: %v", e)
 		}
+	})
+}
+
+func newChainFixtureWithUpstream(t *testing.T, trusted []string, handler http.HandlerFunc) *chainFixture {
+	t.Helper()
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		handler(w, r)
 	}))
 	t.Cleanup(upstream.Close)
 	settings := defaultProtection()
