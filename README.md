@@ -4,7 +4,7 @@
 
 [![Build and publish](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml/badge.svg?branch=main)](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml)
 [![Release](https://img.shields.io/github/v/release/nextgridit-team/Aegis-WAF)](https://github.com/nextgridit-team/Aegis-WAF/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-167565)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-167565)](LICENSE)
 [![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8)](go.mod)
 [![Docs](https://img.shields.io/badge/docs-index-167565)](docs/README.md)
 
@@ -224,7 +224,7 @@ Aegis is under active development. Body inspection is bounded and response inspe
 
 Maintained by [nextgridit-team](https://github.com/nextgridit-team), best effort. Use [GitHub Issues](https://github.com/nextgridit-team/Aegis-WAF/issues) for bugs and feature requests; include your image tag/digest, reproduction steps and sanitized logs. Omit passwords, tokens, private keys and captured request secrets.
 
-For deployment planning, network placement or policy tuning, NextGridIT offers that work as a consulting engagement — see the [Aegis WAF product page](https://www.nextgridit.com/products/aegis-waf/) or [contact NextGridIT](https://www.nextgridit.com/contact/). The software itself stays free and MIT licensed: there is no paid tier, no support plan and no upsell.
+For deployment planning, network placement or policy tuning, NextGridIT offers that work as a consulting engagement — see the [Aegis WAF product page](https://www.nextgridit.com/products/aegis-waf/) or [contact NextGridIT](https://www.nextgridit.com/contact/). The software itself stays free and open source, with every feature included. Companies that need other license terms can buy a [commercial license](#license).
 
 Report suspected vulnerabilities privately as described in [SECURITY.md](SECURITY.md) rather than in a public issue.
 
@@ -232,4 +232,11 @@ Anyone can [submit a community rule](CONTRIBUTING.md) through a reviewed pull re
 
 ## License
 
-Aegis application code is [MIT licensed](LICENSE). Dependencies retain their own licenses; [third-party notices](third_party_licenses/) ship in the image under `/usr/share/licenses/aegis`.
+Aegis is free and open source under the [GNU Affero General Public License v3.0](LICENSE).
+
+- **Use it freely**, at home or at work, for as many applications as you like. Running it in front of your applications does not affect their license.
+- **Keep the credit.** Copies and modified versions keep the [copyright and credit notice](NOTICE.md).
+- **Share your changes.** If you distribute a modified version, or let others use one over a network, offer them its source code under the same license.
+- **Need other terms**, for example to put Aegis into a closed product? [Contact NextGridIT](https://www.nextgridit.com/contact/) about a commercial license.
+
+This is a summary; the license and the notice are what count. The [community rules](rules/community/LICENSE) and the [agent skill](skills/aegis-waf/LICENSE) are MIT licensed, and earlier versions that were published under MIT stay available under it. Dependencies retain their own licenses; [third-party notices](third_party_licenses/) ship in the image under `/usr/share/licenses/aegis`.

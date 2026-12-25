@@ -66,7 +66,7 @@ if rule_count > per_policy_selection_cap:
         f'per policy ({rule_count - per_policy_selection_cap} over). Retire '
         'rules before publishing a larger release.'
     )
-files['LICENSE'] = (root / 'LICENSE').read_bytes()
+files['LICENSE'] = (root / 'rules/community/LICENSE').read_bytes()
 files['LICENSES/nuclei-templates.txt'] = (root / 'third_party_licenses/nuclei-templates.txt').read_bytes()
 if sum(map(len, files.values())) > 8 * 1024 * 1024:
     raise SystemExit('Expanded package exceeds 8 MiB')

@@ -13,7 +13,7 @@ The client must support administrator-provisioned bearer credentials. OAuth disc
 
 ## Import or adapt the bundled skill
 
-Select **Download agent skill** on Agent access to download `aegis-waf.zip` using your dashboard session. The archive contains `aegis-waf/SKILL.md`, permissions/connection notes, playbook examples and the MIT license. Extract/import it using your agent's skill installation flow. Client-specific import support varies; MCP itself does not automatically install skills.
+Select **Download agent skill** on Agent access to download `aegis-waf.zip` using your dashboard session. The archive contains `aegis-waf/SKILL.md`, permissions/connection notes, playbook examples and its MIT license. Extract/import it using your agent's skill installation flow. Client-specific import support varies; MCP itself does not automatically install skills.
 
 After connecting, an agent can call `get_agent_skill` to read the same files and adapt them to its own instructions/playbook. Source files are available in [skills/aegis-waf](../skills/aegis-waf/SKILL.md). The package follows the [Agent Skills format](https://agentskills.io/specification); it contains documentation only, no credentials or executable scripts.
 

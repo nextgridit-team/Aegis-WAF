@@ -22,3 +22,7 @@ Closes #
 ## Risk and rollback
 
 <!-- Migrations, config/env changes, behaviour changes visible to operators, how to revert. -->
+
+## License
+
+- [ ] I contribute this under the terms in [CONTRIBUTING.md](https://github.com/nextgridit-team/Aegis-WAF/blob/main/CONTRIBUTING.md), including the right for NextGridIT to license it commercially.
