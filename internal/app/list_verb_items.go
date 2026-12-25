@@ -226,6 +226,13 @@ func onlyVerbItems(value string) bool {
 	verbs := statementVerb.FindAllStringSubmatchIndex(value, -1)
 	items := listItemBounded(raw)
 	for _, verb := range verbs {
+		if midlinePlacement(value, verb[0]) {
+			at, _ := statementVerbSpan(verb)
+			if !midlineStatementShape(value[at:]) {
+				continue // ordinary prose behind a word and a number
+			}
+			return false
+		}
 		if verb[2] >= 0 {
 			return false
 		}

@@ -44,11 +44,13 @@ var (
 	// statementVerb is the branch of rule 942360 and of detection pack rules
 	// 600140 and 600150 for a verb behind the start of a line and signs, or
 	// behind a number that follows words on the same line. It also names the
-	// level-1 verbs of rule 600151 so that a task such as "Use the form" is
-	// judged the same way. The exception reads every line 600140 matches; CRS
-	// 942360 itself reads the branch only at the start of the value since
-	// Coraza v3.9.0. The first group holds verbs that always count.
-	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?[0-9]+[.)]?[\s\x0b]+)(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|(create|delete|drop|insert|load|rename|select|update|grant|exec(?:ute)?|merge|backup|use|shutdown)[\s\x0b]+[0-9a-z_])`)
+	// level-1 verbs of rule 600151 so that a task is judged the same way. A
+	// verb behind words on the same line counts only when it shows its
+	// statement shape (midlineStatementShape); at the start of a value the
+	// first group holds verbs that always count. The exception reads every line
+	// 600140 matches; CRS 942360 itself reads the branch only at the start of
+	// the value since Coraza v3.9.0.
+	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?[0-9]+[.)]?[\s\x0b]+)(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|((?:create|delete|drop|insert|load|rename|select|update|grant|exec(?:ute)?|merge|backup|use)[\s\x0b]+[0-9a-z_]|shutdown\b))`)
 	// statementOther covers the other parts of the rule, and encoded characters,
 	// which the rule decodes before it looks at the text.
 	statementOther = regexp.MustCompile(`(?is)%(?:[0-9a-f]{2}|u)|load_file|group_concat|regexp|(?:alter|create|truncate|update|rename|delete|desc|insert|select|load)[\s\x0b]+char|end[\s\x0b]*\)|["'0-9A-Z_-z][\s\x0b]+as\b[\s\x0b]*["'0-9A-Z_-z]+[\s\x0b]*\bfrom`)
@@ -89,11 +91,45 @@ func onlyTaskVerbs(value string) bool {
 	}
 	verbs := statementVerb.FindAllStringSubmatchIndex(value, -1)
 	for _, verb := range verbs {
+		if midlinePlacement(value, verb[0]) {
+			at, _ := statementVerbSpan(verb)
+			if !midlineStatementShape(value[at:]) {
+				continue // ordinary prose behind a word and a number
+			}
+			return false
+		}
 		if verb[2] >= 0 || !isTask(value[verb[4]:]) {
 			return false
 		}
 	}
 	return len(verbs) > 0
+}
+
+// statementVerbSpan returns the bounds of the verb token in a statementVerb
+// match, whether the first or the second verb group matched.
+func statementVerbSpan(match []int) (int, int) {
+	if match[4] >= 0 {
+		return match[4], match[5]
+	}
+	return match[2], match[3]
+}
+
+// midlinePlacement reports whether a statementVerb match starts with words and
+// a number on the same line rather than with signs at the start of a line. The
+// line-start branch starts with a non-letter or with "json."; the mid-line
+// branch starts with a letter.
+func midlinePlacement(value string, at int) bool {
+	if at >= len(value) {
+		return false
+	}
+	b := value[at]
+	if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z') {
+		return false
+	}
+	if at == 0 || value[at-1] == '\n' {
+		return !strings.HasPrefix(strings.ToLower(value[at:]), "json.")
+	}
+	return true
 }
 
 // isTask reports whether a text that begins with a verb cannot be a statement.
