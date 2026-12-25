@@ -55,7 +55,7 @@ def hpack_string(raw: bytes) -> bytes:
 def hpack_literal(name: bytes, value: bytes, index: int = 0) -> bytes:
     """Encode a literal header field: 0=no indexing, 1=without, 2=incremental."""
     if index == 2:
-        return hpack_int(0x40, 6, 0x40) + hpack_string(name) + hpack_string(value)
+        return b"\x40" + hpack_string(name) + hpack_string(value)
     if index == 1:
         return b"\x10" + hpack_string(name) + hpack_string(value)
     return b"\x00" + hpack_string(name) + hpack_string(value)
@@ -244,4 +244,8 @@ def hpack_bomb(port: int, host: str, repeats: int) -> dict:
     finally:
         conn.close()
     expanded = len(setup) + repeats * (len(b"x-bomb") + len(value) + 32)
-    return summarize_frames(collected, repeats, {"wire_bytes": len(block), "expanded_bytes": expanded})
+    responses = sum(1 for item in collected if item["type"] == FRAME_HEADERS)
+    response_bytes = sum(len(item["payload"]) for item in collected if item["type"] == FRAME_DATA)
+    return summarize_frames(collected, repeats, {
+        "wire_bytes": len(block), "expanded_bytes": expanded,
+        "response_headers": responses, "response_data_bytes": response_bytes})

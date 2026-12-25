@@ -20,6 +20,10 @@ from resource_exhaustion_lib import (
 )
 import resource_exhaustion_h2 as h2
 
+# One HTTP/2 connection opening and resetting streams with no per-connection budget
+# burns CPU on every cycle; above this measured average the case is a finding.
+RAPID_RESET_CPU_CEILING_CORES = 0.5
+
 
 class Case:
     """One attack: identity, category and the callable that runs it."""
@@ -216,15 +220,40 @@ def _h2_stream_flood_attack(ctx: CaseContext, case_id: str) -> dict:
             "observation": {"rst_stream": result["rst_stream"], "goaway": result["goaway"], "refused": refused}}
 
 
+def _cpu_cost_since(api, service: str, before: dict, started: float) -> dict:
+    """Return elapsed seconds, CPU seconds and average cores the replica used since before."""
+    after = api.metrics(service)
+    elapsed = max(time.monotonic() - started, 0.001)
+    seconds = max(0.0, float(after.get("process_cpu_seconds_total", 0.0))
+                  - float(before.get("process_cpu_seconds_total", 0.0)))
+    return {"elapsed_s": round(elapsed, 2), "cpu_seconds": round(seconds, 3),
+            "cpu_cores": round(seconds / elapsed, 3)}
+
+
 def _h2_rapid_reset_attack(ctx: CaseContext, case_id: str) -> dict:
-    """Open and immediately reset HTTP/2 streams until the server stops accepting."""
+    """Open and immediately reset HTTP/2 streams; a finding when the reset cost is unbounded."""
     cycles = ctx.count(2000, 50000)
+    before = ctx.api.metrics(ctx.app.service)
+    started = time.monotonic()
     result = h2.rapid_reset(ctx.app.https_port, SITE_HOST, cycles)
-    detail = (f"{result['sent']} open+reset cycles sent; server answers "
-              f"RST_STREAM {result['rst_stream']} GOAWAY {result['goaway']} closed_early {result['closed_early']}")
-    return {"limit": "none: Go http2 keeps no per-connection stream-reset budget; each reset stream is released (see follow-up issue)",
-            "fail_mode": "closed (no request completed)", "detail": detail, "verdict": "pass",
-            "observation": {"rst_stream": result["rst_stream"], "goaway": result["goaway"]}}
+    cost = _cpu_cost_since(ctx.api, ctx.app.service, before, started)
+    refused = result["closed_early"] or result["goaway"] != "none" or bool(result["rst_stream"])
+    if refused:
+        limit = (f"server refused the reset stream flood (GOAWAY {result['goaway']}, "
+                 f"RST_STREAM {result['rst_stream']})")
+    else:
+        limit = ("none: Go http2 keeps no per-connection stream-reset budget; "
+                 "each reset stream is released")
+    detail = (f"{result['sent']} open+reset cycles in {cost['elapsed_s']}s cost "
+              f"{cost['cpu_seconds']} CPU-seconds ({cost['cpu_cores']} cores; ceiling "
+              f"{RAPID_RESET_CPU_CEILING_CORES} cores); server answers RST_STREAM "
+              f"{result['rst_stream']} GOAWAY {result['goaway']} closed_early {result['closed_early']}")
+    return {"limit": limit, "fail_mode": "closed (no request completed)", "detail": detail,
+            "verdict": "pass" if cost["cpu_cores"] <= RAPID_RESET_CPU_CEILING_CORES else "finding",
+            "observation": {"rst_stream": result["rst_stream"], "goaway": result["goaway"],
+                            "cycles": result["sent"], "cpu_seconds": cost["cpu_seconds"],
+                            "cpu_cores": cost["cpu_cores"],
+                            "cpu_ceiling_cores": RAPID_RESET_CPU_CEILING_CORES}}
 
 
 def _h2_continuation_attack(ctx: CaseContext, case_id: str) -> dict:
@@ -244,11 +273,16 @@ def _h2_hpack_bomb_attack(ctx: CaseContext, case_id: str) -> dict:
     repeats = ctx.count(400, 4000)
     result = h2.hpack_bomb(ctx.app.https_port, SITE_HOST, repeats)
     detail = (f"HPACK block {result['wire_bytes']} bytes expanding to {result['expanded_bytes']} bytes: "
-              f"RST_STREAM {result['rst_stream']} GOAWAY {result['goaway']}")
+              f"response HEADERS {result['response_headers']} ({result['response_data_bytes']} response "
+              f"bytes) RST_STREAM {result['rst_stream']} GOAWAY {result['goaway']}")
+    refused = result["goaway"] != "none" or bool(result["rst_stream"]) or result["response_headers"] > 0
+    encoder_valid = result["goaway"] != "COMPRESSION_ERROR"
     return {"limit": "MaxHeaderBytes 1 MiB header-list budget (Go http2 MaxHeaderListSize)",
-            "fail_mode": "closed (no request completed)", "detail": detail, "verdict": "pass",
+            "fail_mode": "closed (no request completed)", "detail": detail,
+            "verdict": "pass" if refused and encoder_valid else "finding",
             "observation": {"rst_stream": result["rst_stream"], "goaway": result["goaway"],
-                            "wire_bytes": result["wire_bytes"], "expanded_bytes": result["expanded_bytes"]}}
+                            "wire_bytes": result["wire_bytes"], "expanded_bytes": result["expanded_bytes"],
+                            "response_headers": result["response_headers"]}}
 
 
 def _raw_request_head(ctx: CaseContext, head: bytes, timeout: float = 12.0) -> tuple[int, str]:

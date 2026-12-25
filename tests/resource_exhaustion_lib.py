@@ -202,16 +202,29 @@ class Stack:
         return run_command(args, timeout=120)
 
     def count_log_needle(self, service: str, needle: str, since: str = "") -> int:
-        """Count occurrences of a substring in a log stream without keeping it in memory."""
+        """Count occurrences of a substring in a log stream without keeping it in memory.
+
+        Raises RuntimeError when docker logs exits nonzero, so a failed log read is
+        a harness error and never a count of zero.
+        """
         args = ["docker", "logs", self.container(service)]
         if since:
             args += ["--since", since]
         total = 0
-        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        with tempfile.TemporaryFile() as errors, \
+                subprocess.Popen(args, stdout=subprocess.PIPE, stderr=errors) as process:
             assert process.stdout is not None
             for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
                 total += chunk.count(needle.encode())
-            process.wait(timeout=60)
+            try:
+                returncode = process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise RuntimeError(f"docker logs timed out after 60s for {service}") from None
+            if returncode != 0:
+                errors.seek(0)
+                detail = errors.read(2000).decode("utf-8", "replace").strip()
+                raise RuntimeError(f"docker logs failed ({returncode}): {detail}")
         return total
 
     def upstream_requests(self, since: str = "") -> list[dict]:
