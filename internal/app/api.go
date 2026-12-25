@@ -265,7 +265,7 @@ func (a *App) Management() http.Handler {
 	catalogueAPI(a, m)
 	m.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]bool{"alive": true}) })
 	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if a.active.Load() == nil {
+		if !a.ready() {
 			respond(w, 503, map[string]bool{"ready": false})
 			return
 		}
