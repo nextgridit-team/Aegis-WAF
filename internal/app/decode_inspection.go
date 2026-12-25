@@ -265,29 +265,53 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, 
 	return d.inspectCandidates(d.runtime.DecodeWAF, candidates)
 }
 
+// literalEnvelopeBatches bounds how many envelope transactions one candidate
+// pass may open. Each batch stays under the policy's argument limit because
+// the engine caps the argument collection there; a pass that would need more
+// batches than this is refused rather than run with candidates silently
+// dropped past the limit.
+const literalEnvelopeBatches = 16
+
 // inspectCandidates runs values through the decode engine (the CRS attack
 // detectors with their own threshold) on a neutral envelope, recording the
-// field, chain and rule ids of every match in result.Decoded.
+// field, chain and rule ids of every match in result.Decoded. The candidates
+// are inspected in batches that each stay under the policy's argument limit —
+// one envelope past that limit would silently drop every argument beyond it —
+// and a pass past the hard batch bound is refused instead of truncated.
 func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []decodeCandidate) (bool, int) {
 	if len(candidates) == 0 {
 		return false, 0
 	}
-	tx, e := d.newDecodeTransaction(engine)
-	if e != nil {
-		d.result.Inspection = "error"
-		return true, http.StatusServiceUnavailable
+	batch := max(d.options.ArgumentLimit, 1)
+	if len(candidates) > literalEnvelopeBatches*batch {
+		d.result.Inspection = "literal_limit"
+		if d.options.Mode == "block" {
+			return true, http.StatusForbidden
+		}
+		return false, 0
 	}
-	defer tx.Close()
-	if !d.runDecodeEnvelope(tx, candidates) {
-		return true, http.StatusServiceUnavailable
-	}
-	d.collectDecodeMatches(tx, candidates)
-	// The shared engine is DetectionOnly: the inbound blocking evaluation's
-	// match against the per-transaction threshold above replaces the deny
-	// interruption the per-config engine took here (plain deny = 403, only
-	// under Block -- Observe records the decoded matches without blocking).
-	if matchedInboundThreshold(tx) && d.options.Mode == "block" {
-		return true, http.StatusForbidden
+	for start := 0; start < len(candidates); start += batch {
+		end := min(start+batch, len(candidates))
+		tx, e := d.newDecodeTransaction(engine)
+		if e != nil {
+			d.result.Inspection = "error"
+			return true, http.StatusServiceUnavailable
+		}
+		if !d.runDecodeEnvelope(tx, candidates[start:end]) {
+			closeDecodeTransaction(tx)
+			return true, http.StatusServiceUnavailable
+		}
+		d.collectDecodeMatches(tx, candidates[start:end])
+		// The shared engine is DetectionOnly: the inbound blocking
+		// evaluation's match against the per-transaction threshold above
+		// replaces the deny interruption the per-config engine took here
+		// (plain deny = 403, only under Block -- Observe records the decoded
+		// matches without blocking).
+		matched := matchedInboundThreshold(tx)
+		closeDecodeTransaction(tx)
+		if matched && d.options.Mode == "block" {
+			return true, http.StatusForbidden
+		}
 	}
 	return false, 0
 }
