@@ -77,7 +77,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.licenses=AGPL-3.0-only
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Verify exact runtime image
@@ -201,7 +201,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
             org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}
-            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.licenses=AGPL-3.0-only
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Verify exact runtime image before publishing

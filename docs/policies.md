@@ -82,6 +82,7 @@ Composition happens **at compile time**: the snapshot build merges the stacked p
 | Application presets | **Union** — preset selections stack like exclusions |
 | Streaming window | Smallest non-zero member value |
 | Flood budgets, bot thresholds and risk budgets, connection limits | Most restrictive (minimum) among members enabling the control |
+| Client risk mode | The tier ladder enforces only when a Block-mode member enforces it; a member in Observe or Off mode contributes its scoring settings like every enabling member but never raises the scope to enforcing |
 | Bot, flood and empty-UA switches | Any member enabling the control enables it |
 | Network block lists and block-selected countries | Union — block if any member blocks; block-selected countries union across the members enforcing Geo, since a member whose Geo is off contributes no countries |
 | Unknown-country rule | Composes across the members enforcing Geo only, like the country lists — a member whose Geo is off contributes no unknown_country decision, so its saved setting is inert |
