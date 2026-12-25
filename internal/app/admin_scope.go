@@ -52,6 +52,7 @@ var adminPathSiteRoutes = map[string]bool{
 	"GET /api/sites/{id}/api-contract":           true,
 	"POST /api/sites/{id}/api-contract":          true,
 	"GET /api/sites/{id}/api-contract/endpoints": true,
+	"GET /api/live-traffic/applications/{id}":    true,
 }
 
 // adminObjectSiteRoutes resolve their path id to the applications an object
