@@ -1,0 +1,194 @@
+import type { AddressGroup, AddressObject } from "../address-objects";
+import type { BotChallenge } from "../bot-challenge";
+import type { NetworkAccess } from "../network-access";
+import type { ClientRisk } from "../policy-client-risk";
+import type { CommunityRule, CommunitySelection } from "../policy-community";
+import type { ManagedSignatures, SignatureSet } from "../signature-sets";
+
+export type ApplicationPresetView = {
+  id: string;
+  name: string;
+  description: string;
+};
+export type PolicySummary = {
+  id: number;
+  name: string;
+  mode: string;
+  revision: number;
+  source_cidrs: string[];
+  priority: number;
+};
+export type CapacityReport = {
+  memory_budget: number;
+  estimated_bytes: number;
+  distinct: number;
+  engines: number;
+  evictions: number;
+  recompiles: number;
+  community_rules: {
+    limit: number;
+    stored: number;
+    remaining: number;
+    per_source_limit: number;
+    sources: number;
+  };
+  configurations: {
+    id: string;
+    options: ManagedSignatures;
+    policies: { id: number; name: string; mode: string }[];
+  }[];
+};
+export type CapacityCheck = {
+  memory_budget: number;
+  estimated_bytes: number;
+  candidate_bytes: number;
+  distinct: number;
+  distinct_after: number;
+  would_create_new: boolean;
+  blocked: boolean;
+  nearest_policy_id: number;
+  nearest_policy: string;
+  differing_fields: string[];
+};
+export type Rule = {
+  id: number;
+  spec: { name: string; [key: string]: unknown };
+  revision?: number;
+  pack?: string;
+  cves?: string[];
+};
+export type Group = {
+  name: string;
+  path_prefix: string;
+  methods: string[];
+  rules: {
+    rule_id: number;
+    spec: Rule["spec"];
+    feed?: { revision: number; digest: string; pack: string };
+  }[];
+};
+export type ConnectionLimits = {
+  enabled: boolean;
+  max_concurrent: number;
+  max_per_client: number;
+  max_duration_seconds: number;
+  idle_timeout_seconds: number;
+};
+export type Spec = {
+  connection_limits?: ConnectionLimits;
+  community_mitigations?: CommunitySelection;
+  bot_challenge?: BotChallenge;
+  network_access?: NetworkAccess;
+  client_risk?: ClientRisk;
+  managed_signatures?: ManagedSignatures;
+  name: string;
+  description: string;
+  mode: string;
+  flood_enabled: boolean;
+  bot_enabled: boolean;
+  block_empty_user_agent: boolean;
+  requests_per_second: number;
+  burst: number;
+  site_requests_per_second: number;
+  site_burst: number;
+  endpoint_rates?: EndpointRateOverride[];
+  deception?: DeceptionSettings;
+  groups: Group[];
+};
+export type DeceptionSettings = {
+  traps?: TrapRule[];
+  decoy_response?: string;
+  decoy_content?: string;
+};
+export type TrapRule = {
+  method?: string;
+  path_pattern: string;
+  match?: string;
+};
+export type EndpointRateOverride = {
+  path_pattern: string;
+  match?: string;
+  requests_per_second: number;
+  burst: number;
+  scope?: string;
+};
+export type Assignment = {
+  site_id: number;
+  source_cidrs: string[];
+  priority: number;
+};
+export type ExceptionDraft = {
+  ruleID: number;
+  requestID: number;
+  setID: string;
+};
+export type Policy = {
+  built_in?: boolean;
+  id: number;
+  revision: number;
+  spec: Spec;
+  applications: Assignment[];
+};
+export type Site = {
+  id: number;
+  name: string;
+  policies?: PolicySummary[];
+};
+
+export type PolicyGroup = {
+  id: string;
+  title: string;
+  description: string;
+};
+
+export type PolicyFormContext = {
+  api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
+  esc: (value: unknown) => string;
+  sites: () => Site[];
+  notice: (message: string, error?: boolean) => void;
+  policy?: Policy;
+  spec: Spec;
+  sets: SignatureSet[];
+  catalogue: CommunityRule[];
+  capacity: CapacityReport;
+  applicationPresets: ApplicationPresetView[];
+  objects: AddressObject[];
+  addressGroups: AddressGroup[];
+  community: CommunitySelection;
+  managed: ManagedSignatures;
+  rules: Rule[];
+  assignmentFocus: boolean;
+  exceptionDraft?: ExceptionDraft;
+};
+
+export type PolicySectionContribution = {
+  spec?: Record<string, unknown>;
+  managed?: Record<string, unknown>;
+  request?: Record<string, unknown>;
+};
+
+export type PolicySectionRead = (data: FormData) => PolicySectionContribution;
+
+export type PolicySectionShared = {
+  layout: { update: () => void; jump: (id: string) => void };
+  controls: { enhanceAssignment: (root: HTMLElement) => void };
+  pickers: { enhanceGroup: (group: HTMLElement) => void };
+};
+
+export type PolicySection = {
+  id: string;
+  group: PolicyGroup;
+  markup: (context: PolicyFormContext) => string;
+  mount: (
+    form: HTMLFormElement,
+    context: PolicyFormContext,
+    shared: PolicySectionShared,
+  ) => PolicySectionRead | void;
+  finalize?: (form: HTMLFormElement, context: PolicyFormContext) => void;
+};
+
+export type PolicyFormRead = {
+  spec: Record<string, unknown>;
+  managed: Record<string, unknown>;
+  request: Record<string, unknown>;
+};
