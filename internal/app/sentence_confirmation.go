@@ -78,7 +78,7 @@ func unixCommandPattern(set signatureSet) *regexp.Regexp {
 	if found == nil {
 		return nil
 	}
-	source := "(?sm)" + strings.ReplaceAll(string(found[1]), `\"`, `"`)
+	source := "(?s)" + strings.ReplaceAll(string(found[1]), `\"`, `"`)
 	unixCommands.Lock()
 	defer unixCommands.Unlock()
 	if unixCommands.source != source {

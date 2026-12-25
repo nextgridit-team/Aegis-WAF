@@ -107,7 +107,7 @@ func TestWindowsCommandPatternsFailClosed(t *testing.T) {
 	}
 	rules := "SecRule ARGS \"@rx (a\" \\\n \"id:932125,\\\nSecRule ARGS \"@rx a\\\"b.c$\" \\\n \"id:932370,\\\nSecRule ARGS \"@rx a\" \\\n \"id:932371,\\"
 	got := read(rules)
-	if len(got) != 1 || got[windowsCommandRule] == nil || !got[windowsCommandRule].MatchString("a\"b\nc\nd") {
+	if len(got) != 1 || got[windowsCommandRule] == nil || !got[windowsCommandRule].MatchString("a\"b\nc") || got[windowsCommandRule].MatchString("a\"b\nc\nd") {
 		t.Errorf("the patterns must be read and compiled as the engine does: %v", got)
 	}
 	if len(read("")) != 0 {
