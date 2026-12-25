@@ -28,22 +28,24 @@ type channelInput struct {
 	Config *notificationConfig `json:"config,omitempty"`
 }
 type alertRule struct {
-	ID              int64   `json:"id"`
-	Revision        int64   `json:"revision"`
-	Name            string  `json:"name"`
-	Enabled         bool    `json:"enabled"`
-	Kind            string  `json:"kind"`
-	SiteID          int64   `json:"site_id"`
-	Threshold       int     `json:"threshold"`
-	WindowMinutes   int     `json:"window_minutes"`
-	CooldownMinutes int     `json:"cooldown_minutes"`
-	ChannelIDs      []int64 `json:"channel_ids"`
+	ID                int64   `json:"id"`
+	Revision          int64   `json:"revision"`
+	Name              string  `json:"name"`
+	Enabled           bool    `json:"enabled"`
+	Kind              string  `json:"kind"`
+	SiteID            int64   `json:"site_id"`
+	Threshold         int     `json:"threshold"`
+	CriticalThreshold int     `json:"critical_threshold,omitempty"`
+	WindowMinutes     int     `json:"window_minutes"`
+	CooldownMinutes   int     `json:"cooldown_minutes"`
+	ChannelIDs        []int64 `json:"channel_ids"`
 }
 type alertEvent struct {
 	ID             int64      `json:"id"`
 	RuleID         int64      `json:"rule_id"`
 	At             time.Time  `json:"at"`
 	Kind           string     `json:"kind"`
+	Severity       string     `json:"severity,omitempty"`
 	SiteID         int64      `json:"site_id"`
 	Title          string     `json:"title"`
 	Details        string     `json:"details,omitempty"`
@@ -52,6 +54,7 @@ type alertEvent struct {
 	WindowEnd      time.Time  `json:"window_end"`
 	AcknowledgedAt *time.Time `json:"acknowledged_at"`
 	AcknowledgedBy string     `json:"acknowledged_by"`
+	ClearedAt      *time.Time `json:"cleared_at"`
 }
 
 func alertAPI(a *App, m *http.ServeMux) {
@@ -246,30 +249,11 @@ func (a *App) testNotificationChannel(w http.ResponseWriter, r *http.Request, wh
 }
 func normalizeAlertRule(in *alertRule) error {
 	in.Name = strings.TrimSpace(in.Name)
-	if len(in.Name) < 1 || len(in.Name) > 120 || in.SiteID < 0 || in.Threshold < 1 || in.Threshold > 1000000 || in.WindowMinutes < 1 || in.WindowMinutes > 60 || in.CooldownMinutes < 1 || in.CooldownMinutes > 10080 || len(in.ChannelIDs) > 32 {
-		return invalid("provide name, threshold 1–1000000, window 1–60 minutes and cooldown 1–10080 minutes")
+	if len(in.Name) < 1 || len(in.Name) > 120 || in.SiteID < 0 || in.WindowMinutes < 1 || in.WindowMinutes > 60 || in.CooldownMinutes < 1 || in.CooldownMinutes > 10080 || len(in.ChannelIDs) > 32 {
+		return invalid("provide name, threshold, window 1–60 minutes and cooldown 1–10080 minutes")
 	}
-	switch in.Kind {
-	case "blocked_volume", "upstream_errors", "certificate_expiry", "acme_failure", "inspection_saturation", "feed_stale", "flood_capacity_exceeded", "management_plaintext_non_loopback", "access_log_loss", "canary_trip":
-	default:
-		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback, access_log_loss or canary_trip")
-	}
-	if in.Kind == "certificate_expiry" && in.Threshold > 90 {
-		return invalid("certificate expiry threshold is days (1–90)")
-	}
-	if in.Kind == "feed_stale" {
-		if in.Threshold > 2160 {
-			return invalid("feed staleness threshold is hours (1–2160)")
-		}
-		if in.SiteID != 0 {
-			return invalid("feed staleness applies to every rule feed; do not scope it to an application")
-		}
-	}
-	if in.Kind == "management_plaintext_non_loopback" && in.SiteID != 0 {
-		return invalid("management plaintext applies to this replica's management listener; do not scope it to an application")
-	}
-	if in.Kind == "access_log_loss" && in.SiteID != 0 {
-		return invalid("access log loss is per replica, not per application; do not scope it to an application")
+	if err := normalizeAlertKind(in); err != nil {
+		return err
 	}
 	seen := map[int64]bool{}
 	for _, id := range in.ChannelIDs {
@@ -280,6 +264,120 @@ func normalizeAlertRule(in *alertRule) error {
 	}
 	if in.ChannelIDs == nil {
 		in.ChannelIDs = []int64{}
+	}
+	return nil
+}
+
+// alertKindValidators validates each trigger's threshold and scope. Count
+// triggers use 1–1,000,000; unit-specific triggers validate their own range,
+// and the storage triggers accept percentages (1–99) and hours.
+var alertKindValidators = map[string]func(*alertRule) error{
+	"blocked_volume":                    normalizeCountAlertRule,
+	"upstream_errors":                   normalizeCountAlertRule,
+	"acme_failure":                      normalizeCountAlertRule,
+	"inspection_saturation":             normalizeCountAlertRule,
+	"flood_capacity_exceeded":           normalizeCountAlertRule,
+	"canary_trip":                       normalizeCountAlertRule,
+	"certificate_expiry":                normalizeCertificateExpiryRule,
+	"feed_stale":                        normalizeFeedStaleRule,
+	"management_plaintext_non_loopback": normalizeManagementPlaintextAlertRule,
+	"access_log_loss":                   normalizeAccessLossAlertRule,
+	"storage_pressure":                  normalizeStoragePressureRule,
+	"storage_growth":                    normalizeStorageGrowthRule,
+}
+
+func normalizeAlertKind(in *alertRule) error {
+	validator, ok := alertKindValidators[in.Kind]
+	if !ok {
+		return invalid("unsupported alert trigger; use blocked_volume, upstream_errors, certificate_expiry, acme_failure, inspection_saturation, feed_stale, flood_capacity_exceeded, management_plaintext_non_loopback, access_log_loss, canary_trip, storage_pressure or storage_growth")
+	}
+	return validator(in)
+}
+
+func normalizeCountAlertRule(in *alertRule) error {
+	if in.CriticalThreshold != 0 {
+		return invalid("critical_threshold applies only to storage_pressure")
+	}
+	if in.Threshold < 1 || in.Threshold > 1000000 {
+		return invalid("threshold must be 1–1000000")
+	}
+	return nil
+}
+
+func normalizeCertificateExpiryRule(in *alertRule) error {
+	if in.CriticalThreshold != 0 {
+		return invalid("critical_threshold applies only to storage_pressure")
+	}
+	if in.Threshold < 1 || in.Threshold > 90 {
+		return invalid("certificate expiry threshold is days (1–90)")
+	}
+	return nil
+}
+
+func normalizeFeedStaleRule(in *alertRule) error {
+	if err := normalizeCountAlertRule(in); err != nil {
+		return err
+	}
+	if in.Threshold > 2160 {
+		return invalid("feed staleness threshold is hours (1–2160)")
+	}
+	if in.SiteID != 0 {
+		return invalid("feed staleness applies to every rule feed; do not scope it to an application")
+	}
+	return nil
+}
+
+func normalizeManagementPlaintextAlertRule(in *alertRule) error {
+	if err := normalizeCountAlertRule(in); err != nil {
+		return err
+	}
+	if in.SiteID != 0 {
+		return invalid("management plaintext applies to this replica's management listener; do not scope it to an application")
+	}
+	return nil
+}
+
+func normalizeAccessLossAlertRule(in *alertRule) error {
+	if err := normalizeCountAlertRule(in); err != nil {
+		return err
+	}
+	if in.SiteID != 0 {
+		return invalid("access log loss is per replica, not per application; do not scope it to an application")
+	}
+	return nil
+}
+
+func normalizeStoragePressureRule(in *alertRule) error {
+	if in.SiteID != 0 {
+		return invalid("storage pressure applies to the database volume; do not scope it to an application")
+	}
+	if in.Threshold == 0 {
+		in.Threshold = storageDefaultWarningPercent
+	}
+	if in.CriticalThreshold == 0 {
+		in.CriticalThreshold = storageDefaultCriticalPercent
+	}
+	if in.Threshold < 1 || in.Threshold > 99 {
+		return invalid("storage pressure threshold is percent of the disk in use (1–99)")
+	}
+	if in.CriticalThreshold < 1 || in.CriticalThreshold > 99 {
+		return invalid("storage critical_threshold is percent of the disk in use (1–99)")
+	}
+	if in.CriticalThreshold <= in.Threshold {
+		return invalid("storage critical_threshold must be greater than threshold")
+	}
+	return nil
+}
+
+func normalizeStorageGrowthRule(in *alertRule) error {
+	if in.SiteID != 0 {
+		return invalid("storage growth applies to the database volume; do not scope it to an application")
+	}
+	if in.CriticalThreshold != 0 {
+		return invalid("critical_threshold applies only to storage_pressure")
+	}
+	if in.Threshold < 1 || in.Threshold > 8760 {
+		return invalid("storage growth threshold is hours to fill (1–8760)")
 	}
 	return nil
 }
@@ -363,6 +461,9 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "alert rule changed; reload before saving"}
 			}
+			if e := clearActiveStorageAlerts(r.Context(), tx, id); e != nil {
+				return e
+			}
 		}
 		return audit(r.Context(), tx, who.Username, "alert_rule.saved", itoa(id))
 	})
@@ -385,6 +486,9 @@ func (a *App) deleteAlertRule(w http.ResponseWriter, r *http.Request, who identi
 		if tag.RowsAffected() != 1 {
 			return apiError{404, "alert rule not found"}
 		}
+		if e := clearActiveStorageAlerts(r.Context(), tx, id); e != nil {
+			return e
+		}
 		return audit(r.Context(), tx, who.Username, "alert_rule.deleted", itoa(id))
 	})
 	if err != nil {
@@ -404,7 +508,7 @@ func (a *App) listAlerts(w http.ResponseWriter, r *http.Request, _ identity) err
 			return err
 		}
 	}
-	rows, err := a.db.Query(r.Context(), "SELECT id,data,acknowledged_at,acknowledged_by FROM alerts WHERE id>$1 AND ($2=false OR acknowledged_at IS NULL) ORDER BY CASE WHEN $3 THEN id END ASC,id DESC LIMIT 200", after, r.URL.Query().Get("unacknowledged") == "true", r.URL.Query().Has("after_id"))
+	rows, err := a.db.Query(r.Context(), "SELECT id,data,acknowledged_at,acknowledged_by,cleared_at FROM alerts WHERE id>$1 AND ($2=false OR acknowledged_at IS NULL) ORDER BY CASE WHEN $3 THEN id END ASC,id DESC LIMIT 200", after, r.URL.Query().Get("unacknowledged") == "true", r.URL.Query().Has("after_id"))
 	if err != nil {
 		return err
 	}
@@ -414,9 +518,9 @@ func (a *App) listAlerts(w http.ResponseWriter, r *http.Request, _ identity) err
 		var event alertEvent
 		var raw []byte
 		var id int64
-		var ack *time.Time
+		var ack, cleared *time.Time
 		var by string
-		if err = rows.Scan(&id, &raw, &ack, &by); err != nil {
+		if err = rows.Scan(&id, &raw, &ack, &by, &cleared); err != nil {
 			return err
 		}
 		if err = json.Unmarshal(raw, &event); err != nil {
@@ -425,6 +529,7 @@ func (a *App) listAlerts(w http.ResponseWriter, r *http.Request, _ identity) err
 		event.ID = id
 		event.AcknowledgedAt = ack
 		event.AcknowledgedBy = by
+		event.ClearedAt = cleared
 		result = append(result, event)
 	}
 	if err = rows.Err(); err != nil {
@@ -485,9 +590,9 @@ func (a *App) getAlert(w http.ResponseWriter, r *http.Request, _ identity) error
 	}
 	var event alertEvent
 	var raw []byte
-	var ack *time.Time
+	var ack, cleared *time.Time
 	var by string
-	err = a.db.QueryRow(r.Context(), "SELECT data,acknowledged_at,acknowledged_by FROM alerts WHERE id=$1", id).Scan(&raw, &ack, &by)
+	err = a.db.QueryRow(r.Context(), "SELECT data,acknowledged_at,acknowledged_by,cleared_at FROM alerts WHERE id=$1", id).Scan(&raw, &ack, &by, &cleared)
 	if err == pgx.ErrNoRows {
 		return apiError{404, "alert not found"}
 	}
@@ -500,8 +605,17 @@ func (a *App) getAlert(w http.ResponseWriter, r *http.Request, _ identity) error
 	event.ID = id
 	event.AcknowledgedAt = ack
 	event.AcknowledgedBy = by
+	event.ClearedAt = cleared
 	respond(w, 200, event)
 	return nil
+}
+
+// clearActiveStorageAlerts ends any active storage alert of a rule that is
+// being edited or removed: the rule no longer tracks that condition, and a
+// later rule starts a fresh alert instead of adopting the old one.
+func clearActiveStorageAlerts(ctx context.Context, tx pgx.Tx, ruleID int64) error {
+	_, err := tx.Exec(ctx, "UPDATE alerts SET cleared_at=now() WHERE cleared_at IS NULL AND (data->>'rule_id')::bigint=$1 AND data->>'kind' IN ('storage_pressure','storage_growth')", ruleID)
+	return err
 }
 
 // Notification administration is independent of live WAF configuration. Reading

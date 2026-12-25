@@ -136,6 +136,7 @@ with attacker-chosen cardinality.
 | Configuration propagation | every 2 s | fixed |
 | ACME worker | 5 s poll, 5-minute attempt bound, 2-minute DNS propagation wait | fixed |
 | Log maintenance | cleanup batches of 1,000 rows, 10 batches per pass, 8 catch-up passes, 5 s interval when caught up | fixed |
+| Storage samples | one shared sample a minute, newest 1,440 rows (24 hours); failures leave gauges at their last value | fixed |
 | Key-rotation re-seal | batches of 100 rows with 50 ms pauses, 30 s idle exit | fixed |
 | Administrator sign-in throttling | 20 attempts per peer per 10 minutes, 200 globally per minute | fixed |
 | Administrator password hashing | bcrypt cost 12; MFA ticket 5 minutes, 5 attempts; 10 recovery codes; sessions 12 h | fixed |

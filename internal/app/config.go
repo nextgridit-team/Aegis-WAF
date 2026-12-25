@@ -35,6 +35,11 @@ type Config struct {
 	AccessSpoolDir                                                           string
 	AccessSpoolMaxBytes                                                      int64
 	AccessSpoolMaxAge                                                        time.Duration
+	// DatabaseVolumePath is an optional folder on the database volume. When
+	// set and readable, its filesystem's total and free space are sampled for
+	// the storage-pressure metrics and alerts; otherwise free space stays
+	// unavailable and only the database size is reported.
+	DatabaseVolumePath string
 
 	// BcryptCost overrides the administrator password-hash cost; zero means
 	// the production default (12). Tests set a cheaper cost because a
@@ -130,6 +135,10 @@ func LoadConfig() (Config, error) {
 	}
 	if c.AccessSpoolDir != "" && !filepath.IsAbs(c.AccessSpoolDir) {
 		return c, errors.New("ACCESS_SPOOL_DIR must be an absolute path")
+	}
+	c.DatabaseVolumePath = env("DATABASE_VOLUME_PATH", "")
+	if c.DatabaseVolumePath != "" && !filepath.IsAbs(c.DatabaseVolumePath) {
+		return c, errors.New("DATABASE_VOLUME_PATH must be an absolute path")
 	}
 	c.SnapshotCacheFile = env("SNAPSHOT_CACHE_FILE", "")
 	c.SnapshotCacheMaxAge, e = time.ParseDuration(env("SNAPSHOT_CACHE_MAX_AGE", "24h"))

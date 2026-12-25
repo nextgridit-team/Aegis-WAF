@@ -80,6 +80,8 @@ Cleanup uses database coordination, bounded transactions and catch-up passes whe
 
 **System → Logs & retention** shows both retention windows, export backlog, last checks, cleanup totals/errors, table size and current-replica drop counters. The management API exposes the same state at `GET /api/log-settings`; revision-checked changes use `PUT /api/log-settings`. [API contract](management-api/18-log-retention.md#global-log-retention).
 
+Storage pressure watches the database disk without changing retention. `DATABASE_VOLUME_PATH` names a folder on the database volume for free-space sampling; the shared, bounded `storage_samples` table (newest 1,440 rows, one sample a minute) feeds the storage metrics, the `storage` section of `GET /api/status` and the `storage_pressure` and `storage_growth` alert rules. Nothing is deleted automatically and retention is never shortened.
+
 ## Delivery and failure behavior
 
 The access intake queue holds 8,192 events; the database queue holds eight batches of at most 1,000 events (64 batches with the spool below). At most 64 optional evidence captures can be pending per replica. Saturation drops records or samples instead of waiting in forwarding or starting unbounded goroutines. Without the spool, a database outage can lose dashboard history while already emitted stdout records remain available to collectors, and process crashes can lose queued records.
