@@ -83,9 +83,11 @@ func (f tightenFixture) policyViewOf(t *testing.T, id int64) policyView {
 // policySaveInput is one policy save request body: the spec, the
 // application assignments and the revision the save builds on.
 type policySaveInput struct {
-	Spec         policySpec         `json:"spec"`
-	Applications []policyAssignment `json:"applications"`
-	Revision     int64              `json:"revision"`
+	Spec           policySpec         `json:"spec"`
+	Applications   []policyAssignment `json:"applications"`
+	Revision       int64              `json:"revision"`
+	RefreshRules   bool               `json:"refresh_rules,omitempty"`
+	RefreshRuleIDs []int64            `json:"refresh_rule_ids,omitempty"`
 }
 
 // echoSave builds an unchanged-save input for a policy from its current view.

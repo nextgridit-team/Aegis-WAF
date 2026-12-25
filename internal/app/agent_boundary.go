@@ -659,7 +659,9 @@ func (a *App) tightenPolicySave(ctx context.Context, tx pgx.Tx, check tightenPol
 // normalization an incoming save passes, so the tighten-only delta compares
 // like for like: whatever normalization materializes on one side it
 // materializes on the other, and only a real difference in the saved spec
-// remains. The stored snapshots in frozen keep rule resolution stable.
+// remains. The stored snapshots in frozen keep rule resolution stable, and
+// must come from the policy's own stored groups (see
+// storedPolicyRuleSnapshots), never from a map refresh input has edited.
 // Stored scoped exclusions the engine no longer honors are dropped first:
 // they must not fail the comparison, and their scopes count as new
 // exclusions for the next save instead of carried ones.
@@ -670,6 +672,20 @@ func (a *App) canonicalPolicySpec(ctx context.Context, tx pgx.Tx, raw []byte, fr
 	}
 	input.ManagedSignatures.ScopedExclusions = dropUnhonoredExclusions(input.ManagedSignatures.ScopedExclusions)
 	return a.normalizePolicy(ctx, tx, input, frozen)
+}
+
+// storedPolicyRuleSnapshots indexes the rule snapshots a stored policy
+// carries in its groups and community selections, enabled or not. The stored
+// side of a tighten-only comparison resolves its rules only from here, so
+// refresh input cannot change how the stored policy reads.
+func storedPolicyRuleSnapshots(s policySpec) map[int64]policyRule {
+	snapshots := map[int64]policyRule{}
+	for _, group := range storedPolicyGroups(s) {
+		for _, rule := range group.Rules {
+			snapshots[rule.RuleID] = rule
+		}
+	}
+	return snapshots
 }
 
 // dropUnhonoredExclusions removes scoped exclusions whose expiry has

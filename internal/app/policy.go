@@ -553,6 +553,7 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		frozen := map[int64]policyRule{}
+		var priorFrozen map[int64]policyRule
 		var priorSpec policySpec
 		var priorRaw []byte
 		hasPrior := false
@@ -590,12 +591,12 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if input.Spec.Community != nil && input.Spec.Community.Technologies == nil && prior.Community != nil {
 				input.Spec.Community.Technologies = prior.Community.Technologies
 			}
+			// The stored side always resolves from the policy's own
+			// snapshots; the incoming side may drop entries from its map
+			// through refresh input, so the two maps stay separate.
+			priorFrozen = storedPolicyRuleSnapshots(prior)
 			if !input.RefreshRules {
-				for _, g := range storedPolicyGroups(prior) {
-					for _, rule := range g.Rules {
-						frozen[rule.RuleID] = rule
-					}
-				}
+				frozen = storedPolicyRuleSnapshots(prior)
 			}
 		}
 		if len(input.RefreshRuleIDs) > 100 {
@@ -616,10 +617,11 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			// protection — the delta classifier runs inside this
 			// transaction, against the spec and assignments the key
 			// actually sees. The stored spec is re-resolved through
-			// the same normalization the incoming spec passes, so the
-			// comparison sees the policy's settings, not the shape
-			// either spec was stored in.
-			priorCanon, e := a.canonicalPolicySpec(ctx, tx, priorRaw, frozen)
+			// the same normalization the incoming spec passes, from
+			// the policy's own stored rule snapshots, so the comparison
+			// sees the policy's settings, not the shape either spec was
+			// stored in.
+			priorCanon, e := a.canonicalPolicySpec(ctx, tx, priorRaw, priorFrozen)
 			if e != nil {
 				return e
 			}
