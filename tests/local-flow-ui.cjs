@@ -1036,6 +1036,12 @@ let running;
   await page.waitForTimeout(3200);
   assert.equal(await page.evaluate(() => window.flow.detailCalls.length), resumedCalls, "a closed row reads no blocked details");
 
+  await openWith("1", "Someone is guessing passwords");
+  const paceStart = await page.evaluate(() => window.flow.detailCalls.length);
+  await page.waitForTimeout(3200);
+  assert.equal(await page.evaluate(() => window.flow.detailCalls.length), paceStart + 1, "an open row reads blocked details no faster than every three seconds");
+  await closeRow("1");
+
   // Every block type has a fixed headline; no clear majority uses the generic one.
   const headlineCases = [
     ["Login guessing", "Someone is guessing passwords"],
