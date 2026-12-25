@@ -60,6 +60,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |
 | Use the management API                                         | [API reference](management-api/README.md)                                      |
 | Build, test and inspect verification results                   | [Development](development.md) · [Verification](verification.md)                |
+| List every resource limit, its default and how to change it    | [Resource limits](resource-limits.md)                                          |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
