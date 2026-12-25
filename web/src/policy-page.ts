@@ -114,6 +114,13 @@ export function makePoliciesPage(c: C) {
           : '<span class="muted">Local application settings</span>',
       ];
     });
+    const clientRiskNotices = policies
+      .filter((p) => p.client_risk_zero_weights_notice)
+      .map(
+        (p) =>
+          `<div class="notice warning client-risk-notice" role="status" data-client-risk-zero-notice="${p.id}"><div><strong>${esc(p.spec.name)} · deception client-risk signals are off</strong><p>Trap-path weight scores requests to decoy routes that legitimate clients never ask for; canary-trip weight scores requests carrying a planted decoy credential. Both weights are 0 now, so these signals add nothing to a client's risk score. Restoring sets them to 8 and 100. The earlier policy editor saved these zeros silently.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="client-risk-restore-defaults" data-id="${p.id}">Restore defaults</button><button type="button" class="secondary compact" data-action="client-risk-keep-off" data-id="${p.id}">Keep them off</button></div></div></div>`,
+      )
+      .join("");
     return (
       c.heading(
         "Policies",
@@ -121,6 +128,7 @@ export function makePoliciesPage(c: C) {
         btn("new-policy", "Create policy"),
       ) +
       `<div class="info-panel"><h3>Match the client, then choose its policy</h3><p>Assign an External default policy first, then add Internal or trusted-office CIDRs at a higher priority. Smaller numbers match first. A CIDR assignment selects a policy; it does not automatically allow all traffic.</p></div>` +
+      clientRiskNotices +
       (policies.length
         ? c.table(
             ["Policy", "Mode", "Groups / rules", "Applications", ""],
@@ -353,6 +361,36 @@ export function makePoliciesPage(c: C) {
       case "policy-history":
         await history(id);
         return true;
+      case "client-risk-restore-defaults": {
+        const weights = p?.spec.client_risk?.weights;
+        if (!p || !weights) return true;
+        const spec = structuredClone(p.spec);
+        if (spec.client_risk)
+          spec.client_risk.weights = {
+            ...weights,
+            trap_path: 8,
+            canary_trip: 100,
+          };
+        await api(`/policies/${id}`, "PUT", {
+          revision: p.revision,
+          spec,
+          applications: p.applications,
+        });
+        await c.refresh();
+        c.notice(
+          "Trap-path and canary-trip defaults restored. The policy was saved with a new revision.",
+        );
+        return true;
+      }
+      case "client-risk-keep-off": {
+        if (!p) return true;
+        await api(`/policies/${id}/client-risk-zero-weights/keep-off`, "POST", {
+          revision: p.revision,
+        });
+        await c.refresh();
+        c.notice("Trap-path and canary-trip weights kept off for this policy.");
+        return true;
+      }
       case "rollback-policy":
         if (
           p &&
