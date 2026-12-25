@@ -75,7 +75,9 @@ Authoring constraints, enforced at parse time on every load:
 - No disruptive actions (`deny`, `drop`, `redirect`, …). Pack rules only carry
   `setvar:tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}` — the
   policy's mode, paranoia level and thresholds keep deciding.
-- Regexes are Go RE2 (coraza): no lookaheads and no backreferences.
+- Regexes are Go RE2 (coraza): no lookaheads and no backreferences. `^` and `$`
+  match the start and end of the whole value, as ModSecurity v2 and OWASP CRS
+  expect; a pattern that needs them at each line break writes `(?m)` itself.
 - The file's rules apply to every policy with
   `managed_signatures.detection_pack` enabled; operators can exclude a pack
   rule ID like any CRS rule.
