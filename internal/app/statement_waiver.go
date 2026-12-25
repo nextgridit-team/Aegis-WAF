@@ -38,11 +38,12 @@ func statementFamilyRule(id int) bool {
 	return id >= 942000 && id < 943000 && proseConfirmable(id)
 }
 
-// statementDecisionRule reports whether a rule is the 942360 statement rule
-// or its multiline detection pack companion. Both are waived only when every
-// verb they read is a task or a short list item.
+// statementDecisionRule reports whether a rule reads a statement verb at a
+// place a number, list marker, line sign or words before a number can put it:
+// 942360 and the detection pack rules 600140, 600150 and 600151. They are
+// waived only when every verb they read is a task or a short list item.
 func statementDecisionRule(id int) bool {
-	return id == statementRule || id == statementLineRule
+	return id == statementRule || id == statementLineRule || id == statementAfterWordsRule || id == statementLevelOneRule
 }
 
 // statementWaivable reports whether an exception may leave out the weight of
@@ -51,7 +52,7 @@ func statementDecisionRule(id int) bool {
 // can waive this rule differently again. Values of the argument are checked
 // as a whole, like the prose and task checks.
 func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id int, data types.MatchData) bool {
-	if !w.modes.prose || !statementFamilyRule(id) && id != statementLineRule {
+	if !w.modes.prose || !statementFamilyRule(id) && !statementDecisionRule(id) {
 		return true
 	}
 	name := data.Variable().Name()

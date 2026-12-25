@@ -28,17 +28,27 @@ const (
 	// branch of 942360 with multiline anchors, so a statement on a later line
 	// is still noticed since Coraza v3.9.0 anchors ^ to the whole value.
 	statementLineRule = 600140
+	// statementAfterWordsRule is the detection pack rule for the statement
+	// branch behind a number that follows ordinary words on the same line
+	// (issue #524).
+	statementAfterWordsRule = 600150
+	// statementLevelOneRule is the detection pack rule for GRANT, EXEC, MERGE,
+	// BACKUP, USE and SHUTDOWN behind a number, which no rule reads at
+	// paranoia level 1 (issue #524).
+	statementLevelOneRule = 600151
 	// statementMaxBytes bounds the values considered; longer ones always count.
 	statementMaxBytes = 4 << 10
 )
 
 var (
-	// statementVerb is the branch of rule 942360 and of detection pack rule
-	// 600140 for a verb behind the start of a line and signs. The exception
-	// reads every line 600140 matches; CRS 942360 itself reads the branch only
-	// at the start of the value since Coraza v3.9.0. The first group holds
-	// verbs that always count.
-	statementVerb = regexp.MustCompile(`(?ism)^(?:json\.)?[^a-z_]+(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|(create|delete|drop|insert|load|rename|select|update)[\s\x0b]+[0-9a-z_])`)
+	// statementVerb is the branch of rule 942360 and of detection pack rules
+	// 600140 and 600150 for a verb behind the start of a line and signs, or
+	// behind a number that follows words on the same line. It also names the
+	// level-1 verbs of rule 600151 so that a task such as "Use the form" is
+	// judged the same way. The exception reads every line 600140 matches; CRS
+	// 942360 itself reads the branch only at the start of the value since
+	// Coraza v3.9.0. The first group holds verbs that always count.
+	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?[0-9]+[.)]?[\s\x0b]+)(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|(create|delete|drop|insert|load|rename|select|update|grant|exec(?:ute)?|merge|backup|use|shutdown)[\s\x0b]+[0-9a-z_])`)
 	// statementOther covers the other parts of the rule, and encoded characters,
 	// which the rule decodes before it looks at the text.
 	statementOther = regexp.MustCompile(`(?is)%(?:[0-9a-f]{2}|u)|load_file|group_concat|regexp|(?:alter|create|truncate|update|rename|delete|desc|insert|select|load)[\s\x0b]+char|end[\s\x0b]*\)|["'0-9A-Z_-z][\s\x0b]+as\b[\s\x0b]*["'0-9A-Z_-z]+[\s\x0b]*\bfrom`)
@@ -54,6 +64,12 @@ var taskObjects = wordSet(`a an and another her his its my new old our the their
 
 // taskReserved lists the keywords, in addition to searchReserved, that can stand
 // behind a name in a statement or begin the next statement.
+//
+// Numbered steps whose object word is one of these keywords, such as "1.
+// Select the second option", "1. Update the table of contents" or "1. Delete
+// the row from the list", stay refused (issue #524): learning such words as
+// task objects would also accept a form such as "1. Update table set admin=1"
+// that can continue a statement.
 var taskReserved = wordSet(`
 	backup bulk checkpoint close containing contains dbcc deallocate declare deny
 	disable enable force go goto is kill member multiset open openquery
