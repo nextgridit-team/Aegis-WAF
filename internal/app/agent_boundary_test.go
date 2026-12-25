@@ -27,10 +27,13 @@ type boundaryClient struct {
 	ctx     context.Context
 }
 
-// boundaryKeySession starts an MCP client session for one key secret.
+// boundaryKeySession starts an MCP client session for one key secret. The
+// session budget covers whole workflows of engine-compiling calls; under the
+// race detector on a loaded host a single simulation can take seconds, so
+// the budget is minutes, not a tight per-call bound.
 func boundaryKeySession(t *testing.T, srv *httptest.Server, secret string) boundaryClient {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	mc := mcp.NewClient(&mcp.Implementation{Name: "boundary-test", Version: "1"}, nil)
 	session, e := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, secret}}}, nil)
