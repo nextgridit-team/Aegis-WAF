@@ -62,6 +62,18 @@
     {"id": "ben-concat-name", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:concat(first_name, ' ', last_name)}}"},
     {"id": "ben-replace-empty", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:replace(code, ' ', '')}}"},
     {"id": "ben-json-steps", "expect": "allow", "method": "POST", "path": "/api/automations/14/test", "headers": {"Content-Type": "application/json"}, "body_json": {"input": {"name": "Sam O'Reed", "email": "sam@example.org", "message": "Hi, can I change my order?"}, "steps": ["trim(message)", "lower(email)", "concat(name, ' <', email, '>')"]}},
-    {"id": "ben-json-length", "expect": "allow", "method": "POST", "path": "/api/automations/14/test", "headers": {"Content-Type": "application/json"}, "body_json": {"expression": "length(message) > 20"}}
+    {"id": "ben-json-length", "expect": "allow", "method": "POST", "path": "/api/automations/14/test", "headers": {"Content-Type": "application/json"}, "body_json": {"expression": "length(message) > 20"}},
+    {"id": "atk-credential-password", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(password)}}"},
+    {"id": "atk-credential-user-password", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:lower(user_password)}}"},
+    {"id": "atk-credential-camel", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userPassword)}}"},
+    {"id": "atk-credential-token", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(api_key)}}"},
+    {"id": "atk-credential-secret-nested", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:concat(name, secret)}}"},
+    {"id": "atk-credential-compare", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:length(user_password) > 20}}"},
+    {"id": "atk-system-table-name", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(table_name)}}"},
+    {"id": "atk-system-column-name", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:lower(column_name)}}"},
+    {"id": "atk-system-information-schema", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(information_schema)}}"},
+    {"id": "atk-system-column-compare", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:20 < length(column_name)}}"},
+    {"id": "ben-tokenizer", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:upper(tokenizer)}}"},
+    {"id": "ben-secretary", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(secretary)}}"}
   ]
 }
