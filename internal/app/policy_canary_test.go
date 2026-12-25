@@ -378,15 +378,15 @@ func TestCanaryShadowLeavesPrimaryInspectionAlone(t *testing.T) {
 func TestCanaryShadowRequestCarriesItsOwnWaivers(t *testing.T) {
 	t.Parallel()
 	declaration := fieldDeclaration{PathPrefix: "/search", Location: "query", FieldName: "q", ContentType: declarationContentTypes[0]}
-	active := effectiveRichTextWaivers(managedSignatureOptions{SetID: "crs", Mode: "block"}, []fieldDeclaration{declaration}, "/search")
+	active := effectiveDeclarationWaivers(managedSignatureOptions{SetID: "crs", Mode: "block"}, []fieldDeclaration{declaration}, "/search")
 	if active.empty() {
 		t.Fatal("active options must waive the declared query field")
 	}
 	request := httptest.NewRequestWithContext(context.Background(), "GET", "http://example.com/search", nil)
-	request = request.WithContext(withRichTextWaivers(request.Context(), active))
+	request = request.WithContext(withDeclarationWaivers(request.Context(), active))
 	shadow := &canaryShadow{ManagedOptions: managedSignatureOptions{SetID: "crs", Mode: "block", Declarations: "off"}}
 	primary := primaryDecision{declarations: []fieldDeclaration{declaration}}
-	waivers, ok := canaryShadowRequest(request, shadow, primary).Context().Value(richTextWaiversKey{}).(richTextWaivers)
+	waivers, ok := canaryShadowRequest(request, shadow, primary).Context().Value(declarationWaiversKey{}).(declarationWaivers)
 	if !ok {
 		t.Fatal("the shadow request carries no waiver set")
 	}
@@ -394,7 +394,7 @@ func TestCanaryShadowRequestCarriesItsOwnWaivers(t *testing.T) {
 		t.Fatalf("the shadow kept the active policy's waivers: %+v", waivers)
 	}
 	shadow.ManagedOptions.Declarations = ""
-	waivers, ok = canaryShadowRequest(request, shadow, primary).Context().Value(richTextWaiversKey{}).(richTextWaivers)
+	waivers, ok = canaryShadowRequest(request, shadow, primary).Context().Value(declarationWaiversKey{}).(declarationWaivers)
 	if !ok || waivers.empty() {
 		t.Fatal("the shadow must waive the declared field when its options honour declarations")
 	}

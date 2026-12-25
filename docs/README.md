@@ -12,7 +12,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Protect your first application                                               | [Guided setup](getting-started.md)                                                        |
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
-| Deploy production traffic on a pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
+| Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |
 | Set up TLS and renew certificates                                            | [Certificate lifecycle and storage](certificates.md) · [Cloudflare DNS-01](cloudflare.md) |
@@ -60,6 +60,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |
 | Use the management API                                         | [API reference](management-api/README.md)                                      |
 | Build, test and inspect verification results                   | [Development](development.md) · [Verification](verification.md)                |
+| List every resource limit, its default and how to change it    | [Resource limits](resource-limits.md)                                          |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
