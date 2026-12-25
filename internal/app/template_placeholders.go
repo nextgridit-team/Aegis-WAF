@@ -118,8 +118,12 @@ func (p *templateArguments) confirmed(state plugintypes.TransactionState, data t
 	verdict, known := p.verdicts[key]
 	if !known {
 		keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
-		verdict = ok && len(keyed.Get(key)) > 0
-		for _, value := range keyed.Get(key) {
+		var values []string
+		if ok {
+			values = literalArgumentValues(keyed, key)
+		}
+		verdict = len(values) > 0
+		for _, value := range values {
 			verdict = templateValue(value) && verdict
 		}
 		p.verdicts[key] = verdict
