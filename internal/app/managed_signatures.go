@@ -22,7 +22,12 @@ import (
 	"github.com/jcchavezs/mergefs"
 )
 
-const maxSignatureBundleBytes = 8 << 20
+const (
+	maxSignatureBundleBytes = 8 << 20
+	// managedEngineVersion is the Coraza module version reported by the
+	// signature-set catalogue; a test pins it to the built module.
+	managedEngineVersion = "3.9.0"
+)
 
 type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
@@ -612,7 +617,7 @@ func signatureAPI(a *App, m *http.ServeMux) {
 			return e
 		}
 		set.Files = nil
-		respond(w, 200, []any{map[string]any{"set": set, "loaded": loaded, "engine": "Coraza", "engine_version": "3.9.0", "scope": "request inspection and optional bounded response inspection"}})
+		respond(w, 200, []any{map[string]any{"set": set, "loaded": loaded, "engine": "Coraza", "engine_version": managedEngineVersion, "scope": "request inspection and optional bounded response inspection"}})
 		return nil
 	}))
 	m.HandleFunc("POST /api/signature-sets", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
