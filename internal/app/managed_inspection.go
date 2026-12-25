@@ -497,7 +497,8 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	// prose gate main's compile-time runtime fields carried applies here,
 	// per transaction: with prose confirmation off, the sentence and mail
 	// confirmations that lean on those patterns stay off too.
-	var unixCommands, mailHeaders *regexp.Regexp
+	var unixCommands map[int]*regexp.Regexp
+	var mailHeaders *regexp.Regexp
 	var windowsCommands map[int]*regexp.Regexp
 	if proseConfirm {
 		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands

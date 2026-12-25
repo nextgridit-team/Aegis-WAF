@@ -14,10 +14,11 @@ const taggedRemark = "<p>(from 9 am)</p>"
 func remarkCommands(t testing.TB) *regexp.Regexp {
 	t.Helper()
 	_, runtime, _ := proseRuntime(t, "block", nil)
-	if runtime.UnixCommands == nil {
+	commands := runtime.UnixCommands[unixCommandRule]
+	if commands == nil {
 		t.Fatal("no pattern for Unix commands")
 	}
-	return runtime.UnixCommands
+	return commands
 }
 
 func TestTagParentheses(t *testing.T) {

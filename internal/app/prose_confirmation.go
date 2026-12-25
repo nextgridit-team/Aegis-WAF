@@ -159,9 +159,9 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
-	// unixCommands is the pattern of 932235, for sentence confirmation (#334);
-	// nil without prose confirmation.
-	unixCommands *regexp.Regexp
+	// unixCommands are the patterns of 932230, 932235 and 932250, for sentence
+	// confirmation (#334, #500); nil without prose confirmation.
+	unixCommands map[int]*regexp.Regexp
 	// mailHeaders is the pattern of 600020, for mail confirmation (#355); nil
 	// without prose confirmation or without the detection pack.
 	mailHeaders *regexp.Regexp
@@ -283,10 +283,11 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		return true
 	case id == sqlDetectorRule && w.percentages.confirmed(state, data):
 		return true
-	case id == shellExpressionRule && w.modes.unixCommands != nil:
+	case id == shellExpressionRule && w.modes.unixCommands[unixCommandRule] != nil:
+		commands := w.modes.unixCommands[unixCommandRule]
 		check = func() bool {
 			values := argumentValues(state, data)
-			return onlyTagParentheses(w.modes.unixCommands, values) || onlyMathNotation(id, values)
+			return onlyTagParentheses(commands, values) || onlyMathNotation(id, values)
 		}
 	case id == phpVariableCallRule:
 		check = func() bool { return onlyMathNotation(id, argumentValues(state, data)) }

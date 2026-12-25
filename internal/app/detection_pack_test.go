@@ -136,6 +136,7 @@ var nonPackClasses = map[string]bool{
 	"math-notation":        true, // #434 formulas in LaTeX notation beside shell and PHP expressions, {{url:...}} templates, not pack rules
 	"ldap-lookalikes":      true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
 	"sentence-lines":       true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
+	"job-ad-sentences":     true, // #500 sentences: ordinary words such as time that 932230, 932235 and 932250 read as commands, not pack rules
 	"windows-lines":        true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"quoted-mail":          true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
 	"url-path":             true, // #195 path inspection: payloads in URL path segments
