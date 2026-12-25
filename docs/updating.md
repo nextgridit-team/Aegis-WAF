@@ -115,3 +115,7 @@ Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode
 ## Restore recovery state (schema 45)
 
 Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).
+
+## Client-risk deception weight notice (schema 48)
+
+Schema 48 adds the additive `policy_notice_decisions` table for the per-policy choice between restoring default `trap_path` and `canary_trip` weights and keeping them off. No stored policy, revision or history is changed on upgrade or load; affected policies show a notice on the Policies page until an operator chooses. Only **Restore defaults** writes new weights and does so through the normal policy save; **Keep them off** leaves the policy untouched and remembers the choice. The sealed snapshot cache format is unchanged.

@@ -18,6 +18,11 @@ The upstream probe can return public `certificate:{pem,sha256,subject,issuer,not
 - `POST /api/policies/{id}/rollback`: body `{revision, target_revision}`. `revision` is the current stored revision (stale → 409 `policy changed; reload before rollback`); `target_revision` names the history snapshot to restore (absent → 404 `policy version not found`). The restored spec is re-validated, a community mitigation selection is pinned (`update_mode:"pinned"`) so a later feed sync cannot undo the deliberate rollback, the stored revision is bumped by one, a history row is recorded, assignment composition is re-checked (409) and `policy.rolled_back` is audited. Response: `{"rolled_back":true}`. Requires the MCP `enforce` scope with a simulation receipt.
 - `DELETE /api/policies/{id}`: body `{revision}`; a missing policy or a stale revision returns 409 `policy changed or was removed; reload before deleting`. Deletion re-checks assignment composition and audits `policy.deleted`; the response is `{"deleted":true}`.
 
+## Policy notice decisions
+
+- `GET /api/policies` and MCP `list_policies` include `client_risk_zero_weights_notice`: true while the stored spec carries both `client_risk.weights.trap_path` and `client_risk.weights.canary_trip` at 0 and no operator choice has been recorded for that policy.
+- `POST /api/policies/{id}/client-risk-zero-weights/keep-off`: body `{revision}`. Remembers that an operator chose to keep the zero trap-path and canary-trip weights: stores the per-policy choice, leaves the stored spec and revision unchanged, audits `policy.client_risk_zero_kept` and returns `{"kept_off":true}`. A stale revision returns 409 `policy changed; reload before saving`, a policy without both weights at zero returns 409, and an unknown id returns 404. Restoring defaults is the ordinary `PUT /api/policies/{id}` with `trap_path` 8 and `canary_trip` 100; that save records the choice as `restore_defaults` in the same transaction and produces the usual revision, history row and `policy.saved` audit. This route is administrator-session only.
+
 
 ## Policy canaries
 
