@@ -1,27 +1,27 @@
 package app
 
 import (
-	"runtime/debug"
+	"os"
 	"strings"
 	"testing"
 )
 
 // TestManagedEngineVersionMatchesModule pins the Coraza version reported by the
-// signature-set catalogue to the module the binary is built with, so a module
+// signature-set catalogue to the module version go.mod requires, so a module
 // bump cannot leave the reported engine_version stale.
 func TestManagedEngineVersionMatchesModule(t *testing.T) {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		t.Fatal("build information unavailable")
+	raw, e := os.ReadFile("../../go.mod")
+	if e != nil {
+		t.Fatal(e)
 	}
-	for _, dep := range info.Deps {
-		if dep.Path != "github.com/corazawaf/coraza/v3" {
-			continue
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "github.com/corazawaf/coraza/v3" {
+			if got := strings.TrimPrefix(fields[1], "v"); got != managedEngineVersion {
+				t.Fatalf("managedEngineVersion = %q, go.mod requires coraza/v3 %q", managedEngineVersion, fields[1])
+			}
+			return
 		}
-		if got := strings.TrimPrefix(dep.Version, "v"); got != managedEngineVersion {
-			t.Fatalf("managedEngineVersion = %q, built Coraza module is %q", managedEngineVersion, dep.Version)
-		}
-		return
 	}
-	t.Fatal("github.com/corazawaf/coraza/v3 is not in the build information")
+	t.Fatal("github.com/corazawaf/coraza/v3 is not required in go.mod")
 }
