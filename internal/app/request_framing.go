@@ -153,6 +153,12 @@ type framingConn struct {
 	handled       int
 	rejected      bool
 	pumpClosed    bool
+	writeMu       sync.Mutex
+	h2Reset       *http2ResetGuard
+	h2Active      atomic.Bool
+	outHeader     [http2FrameHeaderLen]byte
+	outHeaderFill int
+	outPayload    uint32
 }
 
 func newFramingConn(c net.Conn, secured *tls.Conn, headerLimit int) *framingConn {
@@ -238,7 +244,11 @@ func (c *framingConn) readHTTP2OrGuard(p []byte) (int, error) {
 		}
 	}
 	if c.speaksHTTP2 {
-		n, e := c.sniffReader.Read(p)
+		if c.h2Reset == nil {
+			c.h2Reset = newHTTP2ResetGuard(c.sniffReader, c.refuseHTTP2Resets)
+		}
+		c.h2Active.Store(true)
+		n, e := c.h2Reset.Read(p)
 		c.sniffMu.Unlock()
 		return n, e
 	}
@@ -300,7 +310,57 @@ type framingRequestTracker interface {
 	framingRequestDone()
 }
 
-func (c *framingConn) Write(p []byte) (int, error) { return c.raw.Write(p) }
+func (c *framingConn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	n, e := c.raw.Write(p)
+	if n > 0 && c.h2Active.Load() {
+		c.trackHTTP2Outbound(p[:n])
+	}
+	return n, e
+}
+
+// refuseHTTP2Resets answers the connection that exceeded the HTTP/2 reset
+// budget with GOAWAY ENHANCE_YOUR_CALM and closes it. The write shares the
+// connection's write lock and happens only between complete server frames, so
+// it cannot interleave with a response the HTTP/2 server writes concurrently.
+func (c *framingConn) refuseHTTP2Resets(lastStream uint32) {
+	c.writeMu.Lock()
+	if c.outboundFrameBoundary() {
+		if e := c.raw.SetWriteDeadline(time.Now().Add(http2GoAwayWriteTimeout)); e != nil {
+			slog.Debug("setting http/2 GOAWAY write deadline failed", "error", e)
+		}
+		if _, e := c.raw.Write(http2GoAwayFrame(lastStream)); e != nil {
+			slog.Debug("writing http/2 reset-budget GOAWAY failed", "error", e)
+		}
+	}
+	c.writeMu.Unlock()
+	if e := c.raw.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
+		slog.Debug("closing connection after http/2 reset budget failed", "error", e)
+	}
+}
+
+// trackHTTP2Outbound advances the server-to-client frame boundary tracker.
+func (c *framingConn) trackHTTP2Outbound(data []byte) {
+	for _, b := range data {
+		if c.outPayload > 0 {
+			c.outPayload--
+			continue
+		}
+		c.outHeader[c.outHeaderFill] = b
+		c.outHeaderFill++
+		if c.outHeaderFill < http2FrameHeaderLen {
+			continue
+		}
+		c.outHeaderFill = 0
+		c.outPayload = uint32(c.outHeader[0])<<16 | uint32(c.outHeader[1])<<8 | uint32(c.outHeader[2])
+	}
+}
+
+// outboundFrameBoundary reports whether the server has no frame partly written.
+func (c *framingConn) outboundFrameBoundary() bool {
+	return c.outHeaderFill == 0 && c.outPayload == 0
+}
 
 func (c *framingConn) LocalAddr() net.Addr { return c.raw.LocalAddr() }
 
