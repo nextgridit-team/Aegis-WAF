@@ -93,10 +93,19 @@ func TestJobAdvertisementsKeepShellCommandsBlocked(t *testing.T) {
 		"assignment":              "time A=1 sh /etc/passwd",
 		"short command option":    "time ls -la",
 		"perk command":            "free && echo hi",
+		"later word":              "the time now sh x",
+		"word after a word":       "the time is sh x",
+		"marked name":             "the time s)h x",
+		"mark after the name":     "the time sed) x",
+		"mark inside the name":    "the time s)ed x",
+		"file-like value":         "the time config.fish x",
+		"dot value":               "the time .dockerenv x",
 		"option beside a job ad":  "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. time sh -c id",
 		"pipe beside a job ad":    "Part time, free tools, work outdoors. time sh | id",
 		"command beside a job ad": "The ad says full time, free meals, training provided. time sh && id",
 		"perk beside a job ad":    "Time off, free meals, training provided. free && echo hi",
+		"later word beside an ad": "Full time or part time, free meals, tips shared. the time now sh x",
+		"file value beside an ad": "Time off, free meals, training provided. the time config.fish x",
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, blocked, _ := a.inspectManaged(runtime, options, jobAdRequest(text), netip.MustParseAddr("203.0.113.4"))
@@ -283,6 +292,90 @@ func TestJobAdSentencesMatchMain(t *testing.T) {
 	}
 }
 
+// jobAdShape is one way a command name can stand after "time" in a value.
+type jobAdShape struct {
+	name string
+	form func(word, name, sep string) string
+}
+
+// jobAdShapes returns the ways a command name can follow "time" on the line:
+// right behind it, behind another word of the line, with a character the
+// rules skip between the letters of the name or after it, and as the end of a
+// file-like value.
+func jobAdShapes() []jobAdShape {
+	shapes := []jobAdShape{
+		{"next word", func(word, name, sep string) string { return word + " time " + name + sep + "id" }},
+		{"later word", func(word, name, sep string) string { return word + " time now " + name + sep + "id" }},
+		{"further word", func(word, name, sep string) string { return word + " time is a " + name + sep + "id" }},
+		{"file-like value", func(word, name, _ string) string { return word + " time config." + name + " x" }},
+		{"dot value", func(word, name, _ string) string { return word + " time .app" + name + " x" }},
+	}
+	for _, mark := range []string{`"`, `'`, `)`, `[`, `\`} {
+		mark := mark
+		shapes = append(shapes, jobAdShape{
+			name: "name with mark " + mark,
+			form: func(word, name, sep string) string {
+				return word + " time " + jobAdMarked(name, mark) + sep + "id"
+			},
+		}, jobAdShape{
+			name: "mark after name " + mark,
+			form: func(word, name, _ string) string {
+				return word + " time " + name + mark + " x"
+			},
+		})
+	}
+	return shapes
+}
+
+// jobAdMarked puts a character the rules skip into the middle of a name.
+func jobAdMarked(name, mark string) string {
+	if len(name) < 2 {
+		return name + mark
+	}
+	at := len(name) / 2
+	return name[:at] + mark + name[at:]
+}
+
+// TestJobAdTimeShapesMatchMain extends the generated shapes of the systematic
+// comparison: the command stands in a later word of the line, in a name with a
+// character the rules skip inside or after it, and at the end of a file-like
+// value. Everything the default branch refuses stays refused, alone and beside
+// a valid job advertisement.
+func TestJobAdTimeShapesMatchMain(t *testing.T) {
+	t.Parallel()
+	patterns := bundledUnixCommandPatterns(t)
+	names := loadUnixShellNames()
+	if len(names) < 100 {
+		t.Fatalf("the command name lists are incomplete: %d names", len(names))
+	}
+	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n"}
+	for _, shape := range jobAdShapes() {
+		t.Run(shape.name, func(t *testing.T) {
+			t.Parallel()
+			refused, index := 0, 0
+			for name := range names {
+				for _, sep := range separators {
+					word := sentenceTimeWords[index%len(sentenceTimeWords)]
+					index++
+					attack := shape.form(word, name, sep)
+					if !patternRefuses(patterns, attack, true) {
+						continue
+					}
+					refused++
+					for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
+						if !patternRefuses(patterns, value, false) {
+							t.Fatalf("main refused but the branch confirmed %q", value)
+						}
+					}
+				}
+			}
+			if refused == 0 {
+				t.Fatalf("no generated value was refused on main")
+			}
+		})
+	}
+}
+
 func jobAdRequestIn(t *testing.T, encoding, value string) *http.Request {
 	t.Helper()
 	switch encoding {
@@ -352,13 +445,32 @@ func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 			}
 		}
 	}
+	// The command after "time" in every other generated shape, in every
+	// request encoding.
+	for ei, encoding := range encodings {
+		for index, rest := range []string{
+			" time now sh x",
+			" time is sh x",
+			" time please sh x",
+			" time a sh x",
+			" time s)h x",
+			" time sed) x",
+			" time s)ed x",
+			" time config.fish x",
+			" time .dockerenv x",
+		} {
+			check(encoding, words[(ei+index)%len(words)]+rest)
+			check(encoding, "the"+rest)
+		}
+	}
 	all := loadUnixShellNames()
+	shapes := jobAdShapes()
 	index := 0
 	for _, encoding := range encodings {
 		for name := range all {
 			word := words[index%len(words)]
 			sep := separators[index%len(separators)]
-			check(encoding, word+" time "+name+sep+"id")
+			check(encoding, shapes[index%len(shapes)].form(word, name, sep))
 			index++
 		}
 	}
@@ -373,7 +485,11 @@ func FuzzJobAdSentences(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
-		for _, attack := range []string{"\ntime sh -c id", " time sh | id", " time sh && id", "; time ls -la", "\nfind / -name a", " free && echo hi"} {
+		for _, attack := range []string{
+			"\ntime sh -c id", " time sh | id", " time sh && id", "; time ls -la",
+			"\nfind / -name a", " free && echo hi",
+			" time now sh x", " time s)h x", " time sed) x", " time config.fish x", " time .dockerenv x",
+		} {
 			combined := value + attack
 			matched, refused := false, false
 			for id, pattern := range patterns {

@@ -73,7 +73,16 @@ var (
 	// separators, brackets and assignments.
 	sentenceTimeCommand = regexp.MustCompile(`(?:^|[ 	])(?:-{1,2}[A-Za-z]|\?)|[/\\$` + "`" + `|;&<>*~^({}\[\]=]`)
 	// sentenceTimePunctuation ends a sentence or a word before the next one.
-	sentenceTimePunctuation = ",.:!?)(" + `"'`
+	sentenceTimePunctuation = ",.:!?)(;" + `"'`
+)
+
+const (
+	// sentenceTimeGarbage are the characters the patterns of the command rules
+	// allow between the letters of a name, or before the character that ends
+	// it: a quote, a close parenthesis, an open bracket and a backslash.
+	sentenceTimeGarbage = "\"')[\\"
+	// sentenceTimeNameMarks are the marks a command name can hold.
+	sentenceTimeNameMarks = "+._-"
 )
 
 // unixShellNames are the names in the lists the command rules are built from,
@@ -84,14 +93,11 @@ var unixShellNames struct {
 	names map[string]struct{}
 }
 
-// sentenceName reports whether name is the name of a shell or a command.
-func sentenceName(name string) bool {
+// sentenceShellNames returns the names in the lists the command rules are
+// built from. An empty set keeps the weight of every word after "time".
+func sentenceShellNames() map[string]struct{} {
 	unixShellNames.Do(func() { unixShellNames.names = loadUnixShellNames() })
-	if len(unixShellNames.names) == 0 {
-		return true
-	}
-	_, ok := unixShellNames.names[strings.ToLower(name)]
-	return ok
+	return unixShellNames.names
 }
 
 // loadUnixShellNames reads the command lists of the rule set. An empty set
@@ -131,24 +137,6 @@ func loadUnixShellNames() map[string]struct{} {
 	return names
 }
 
-// sentenceTimeWord returns the first word after "time", without quotes. Every
-// Unicode space separates words here.
-func sentenceTimeWord(rest string) string {
-	rest = strings.TrimLeftFunc(rest, func(r rune) bool {
-		return unicode.IsSpace(r) || strings.ContainsRune(sentenceTimePunctuation, r)
-	})
-	if at := strings.IndexFunc(rest, unicode.IsSpace); at >= 0 {
-		rest = rest[:at]
-	}
-	rest = strings.Trim(rest, "\"'")
-	return strings.Map(func(r rune) rune {
-		if r == '\'' || r == '"' {
-			return -1
-		}
-		return r
-	}, rest)
-}
-
 // sentenceTimeSpaced turns every Unicode space into an ordinary space, so the
 // checks after "time" judge the words that follow it as the rules do.
 func sentenceTimeSpaced(text string) string {
@@ -172,16 +160,170 @@ func sentenceTimeRedirected(prefix string) bool {
 	return strings.ContainsAny(sentenceTag.ReplaceAllString(prefix, ""), "<>")
 }
 
+// sentenceTimeNames keeps, per compiled pattern, the names of the shells and
+// commands the pattern reads after "time".
+var sentenceTimeNames sync.Map
+
+// sentenceCommandNames returns the names of the shells and commands of the
+// rule set's lists that the pattern of a rule reads after "time": the pattern
+// reads "time" as the start of a command, and a command name can follow it on
+// the line. An empty set keeps the weight of every word after "time".
+func sentenceCommandNames(pattern *regexp.Regexp) map[string]struct{} {
+	if names, ok := cachedCommandNames(pattern); ok {
+		return names
+	}
+	names := map[string]struct{}{}
+	for name := range sentenceShellNames() {
+		if pattern.MatchString("time "+name+" x") || pattern.MatchString("time "+name+")") {
+			names[name] = struct{}{}
+		}
+	}
+	if stored, ok := sentenceTimeNames.LoadOrStore(pattern, names); ok {
+		if cached, ok := stored.(map[string]struct{}); ok {
+			return cached
+		}
+	}
+	return names
+}
+
+// cachedCommandNames returns the command names kept for a pattern.
+func cachedCommandNames(pattern *regexp.Regexp) (map[string]struct{}, bool) {
+	cached, ok := sentenceTimeNames.Load(pattern)
+	if !ok {
+		return nil, false
+	}
+	names, ok := cached.(map[string]struct{})
+	return names, ok
+}
+
 // sentenceTimeSafe reports whether no command can follow "time" on the line:
-// no separator, substitution, redirection, path or option, and not the name
-// of a shell or command.
-func sentenceTimeSafe(rest string) bool {
+// no separator, substitution, redirection, path or option, and no word on the
+// line holds the name of a shell or command in a spelling the pattern reads.
+func sentenceTimeSafe(pattern *regexp.Regexp, rest string) bool {
 	rest = sentenceTimeSpaced(rest)
 	if sentenceTimeCommand.MatchString(rest) {
 		return false
 	}
-	word := sentenceTimeWord(rest)
-	return word == "" || !sentenceName(word)
+	names := sentenceCommandNames(pattern)
+	if len(names) == 0 {
+		return false
+	}
+	for _, field := range strings.Fields(rest) {
+		if sentenceTimeFieldCommand(strings.ToLower(field), names) {
+			return false
+		}
+	}
+	return true
+}
+
+// sentenceTimeFieldCommand reports whether a word of the line holds the name
+// of a shell or command. The patterns allow the garbage characters of
+// sentenceTimeGarbage between the letters of a name and before the character
+// that ends it, and read a file-name-like value as a name, so the word is
+// checked as it is, with its garbage characters removed, in its parts, and on
+// the endings a garbage character touches.
+func sentenceTimeFieldCommand(word string, names map[string]struct{}) bool {
+	joined := sentenceTimeBare(word)
+	if sentenceTimeName(joined, names) || sentenceTimeFileName(joined, names) {
+		return true
+	}
+	for _, part := range sentenceTimeParts(word) {
+		if sentenceTimeName(part.text, names) || sentenceTimeFileName(part.text, names) {
+			return true
+		}
+		if part.garbage && sentenceTimeEndsWithName(part.text, names) {
+			return true
+		}
+	}
+	return false
+}
+
+// sentenceTimeBare removes the garbage characters the patterns allow in a word
+// from it.
+func sentenceTimeBare(word string) string {
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(sentenceTimeGarbage, r) {
+			return -1
+		}
+		return r
+	}, word)
+}
+
+// sentenceTimePart is a run of letters, digits and name marks in a word that
+// can hold a command name.
+type sentenceTimePart struct {
+	text    string
+	garbage bool
+}
+
+// sentenceTimeParts splits a word into its runs of letters, digits and the
+// marks a command name can hold. Each part says whether a garbage character
+// touches it.
+func sentenceTimeParts(word string) []sentenceTimePart {
+	runes := []rune(word)
+	parts := []sentenceTimePart{}
+	for at := 0; at < len(runes); {
+		if !sentenceTimeNameRune(runes[at]) {
+			at++
+			continue
+		}
+		start := at
+		for at < len(runes) && sentenceTimeNameRune(runes[at]) {
+			at++
+		}
+		parts = append(parts, sentenceTimePart{
+			text:    string(runes[start:at]),
+			garbage: sentenceTimeTouchesGarbage(runes, start, at),
+		})
+	}
+	return parts
+}
+
+// sentenceTimeTouchesGarbage reports whether a garbage character stands at
+// either end of a run of a word.
+func sentenceTimeTouchesGarbage(runes []rune, start, end int) bool {
+	if start > 0 && strings.ContainsRune(sentenceTimeGarbage, runes[start-1]) {
+		return true
+	}
+	return end < len(runes) && strings.ContainsRune(sentenceTimeGarbage, runes[end])
+}
+
+// sentenceTimeNameRune reports whether r can stand in a command name.
+func sentenceTimeNameRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(sentenceTimeNameMarks, r)
+}
+
+// sentenceTimeName reports whether a word, without the punctuation around it,
+// is the name of a shell or command.
+func sentenceTimeName(word string, names map[string]struct{}) bool {
+	_, ok := names[strings.Trim(word, sentenceTimePunctuation)]
+	return ok
+}
+
+// sentenceTimeEndsWithName reports whether a word ends with the name of a
+// shell or command.
+func sentenceTimeEndsWithName(word string, names map[string]struct{}) bool {
+	for at := range word {
+		if _, ok := names[word[at:]]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// sentenceTimeFileName reports whether a word with a dot in it ends, in the
+// part after a dot, with the name of a shell or command: the patterns read
+// file-name-like values after "time" as a command name.
+func sentenceTimeFileName(word string, names map[string]struct{}) bool {
+	if !strings.Contains(word, ".") {
+		return false
+	}
+	for _, part := range strings.Split(word, ".") {
+		if sentenceTimeEndsWithName(part, names) {
+			return true
+		}
+	}
+	return false
 }
 
 // unixCommands keeps the patterns compiled last. Policies nearly always share
@@ -215,6 +357,9 @@ func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 		}
 		patterns[id] = pattern
 	}
+	for _, pattern := range unixCommands.patterns {
+		sentenceTimeNames.Delete(pattern)
+	}
 	unixCommands.source, unixCommands.patterns = source.String(), patterns
 	return patterns
 }
@@ -228,7 +373,7 @@ func unixCommandPattern(set signatureSet) *regexp.Regexp {
 
 // neutralSentences replaces the ordinary words that begin a sentence on a new
 // line, and "time" inside a sentence, for one of the command rules.
-func neutralSentences(value string, rule int) string {
+func neutralSentences(value string, rule int, pattern *regexp.Regexp) string {
 	value = sentenceOpening.ReplaceAllStringFunc(value, func(line string) string {
 		part := sentenceOpening.FindStringSubmatch(line)
 		rest := sentenceTag.ReplaceAllString(part[4], " ")
@@ -237,13 +382,13 @@ func neutralSentences(value string, rule int) string {
 		}
 		return part[1] + part[2] + sentenceWord + part[4]
 	})
-	return neutralTimes(value, rule)
+	return neutralTimes(value, rule, pattern)
 }
 
 // neutralTimes replaces "time" in a value for rule. Rules 932230 and 932250,
 // and any line with an angle bracket before "time", replace it only where no
 // command can follow; 932235 replaces it as before on its other lines.
-func neutralTimes(value string, rule int) string {
+func neutralTimes(value string, rule int, pattern *regexp.Regexp) string {
 	found := sentenceTime.FindAllStringSubmatchIndex(value, -1)
 	if len(found) == 0 {
 		return value
@@ -258,7 +403,7 @@ func neutralTimes(value string, rule int) string {
 			rest = rest[:line]
 		}
 		if rule != unixCommandRule || sentenceTimeRedirected(value[:at[3]]) {
-			if (line >= 0 && strings.TrimSpace(rest) == "") || !sentenceTimeSafe(rest) {
+			if (line >= 0 && strings.TrimSpace(rest) == "") || !sentenceTimeSafe(pattern, rest) {
 				continue
 			}
 		}
@@ -279,7 +424,7 @@ func onlySentences(rule int, pattern *regexp.Regexp, values []string) bool {
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
-		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))), rule)) {
+		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))), rule, pattern)) {
 			return false
 		}
 	}

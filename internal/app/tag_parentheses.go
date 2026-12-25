@@ -97,7 +97,7 @@ func onlyTagParentheses(commands *regexp.Regexp, values []string) bool {
 		if leavesShellExpression(rest) {
 			return false
 		}
-		if remarks != "" && commands.MatchString(neutralSentences(remarks, unixCommandRule)) {
+		if remarks != "" && commands.MatchString(neutralSentences(remarks, unixCommandRule, commands)) {
 			return false
 		}
 		found = found || remarks != ""

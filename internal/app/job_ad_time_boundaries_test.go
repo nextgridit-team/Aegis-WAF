@@ -171,17 +171,27 @@ func unicodeSpaceRunes() []rune {
 }
 
 // TestJobAdTimeUnicodeSpaces checks that every Unicode space after "time" is
-// treated as a space before the first word is compared with command names.
+// treated as a space before the words after it are compared with the command
+// names each rule reads.
 func TestJobAdTimeUnicodeSpaces(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	patterns := bundledUnixCommandPatterns(t)
 	ip := netip.MustParseAddr("203.0.113.4")
 	names := loadUnixShellNames()
+	read := 0
+	for _, rule := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule} {
+		read += len(sentenceCommandNames(patterns[rule]))
+	}
+	if read < 100 {
+		t.Fatalf("the command names the patterns read are incomplete: %d names", read)
+	}
 	for _, space := range unicodeSpaceRunes() {
-		for name := range names {
-			if sentenceTimeSafe(string(space) + name + " x") {
-				t.Fatalf("space %U before %q was taken as safe", space, name)
+		for _, rule := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule} {
+			for name := range sentenceCommandNames(patterns[rule]) {
+				if sentenceTimeSafe(patterns[rule], string(space)+name+" x") {
+					t.Fatalf("space %U before %q was taken as safe for rule %d", space, name, rule)
+				}
 			}
 		}
 	}
