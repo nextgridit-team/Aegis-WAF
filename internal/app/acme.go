@@ -590,6 +590,9 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 		if _, e = tx.Exec(ctx, "UPDATE certificates SET chain_pem=$2,key_cipher=$3,key_id=$4,domains=$5,issuer=$6,not_before=$7,not_after=$8,updated_at=now() WHERE id=$1", cert, chain.String(), encrypted, a.cfg.KeyID, leaf.DNSNames, leaf.Issuer.String(), leaf.NotBefore, leaf.NotAfter); e != nil {
 			return e
 		}
+		if e = reconcileSitesUsingCertificate(ctx, tx, cert); e != nil {
+			return e
+		}
 		if _, e = tx.Exec(ctx, "UPDATE jobs SET status='succeeded',error='',updated_at=now() WHERE id=$1 AND owner=$2", job, owner); e != nil {
 			return e
 		}

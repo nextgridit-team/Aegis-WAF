@@ -48,10 +48,13 @@ import (
 // count on calculations (issue #432, calculation_confirmation.go), 942100
 // not on a percentage in front of a bracket (issue #483,
 // percentage_confirmation.go), and 942100 and 942151 not on ordinary function
-// calls in automation expressions (issue #484,
-// function_call_confirmation.go). No SQLi rule of the family is left out on a
+// calls in automation expressions (issue #484, function_call_confirmation.go).
+// 942151 does not count on a well-known-text geometry literal (issue #485,
+// geometry_confirmation.go). No SQLi rule of the family is left out on a
 // statement behind a number unless no verb at a place the rule matches can
-// begin a statement (issue #518, statement_waiver.go).
+// begin a statement (issue #518, statement_waiver.go). 600010 and 932130 do
+// not count on route path patterns in configuration fields (issue #499,
+// route_path_confirmation.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -127,6 +130,14 @@ func allProse(values []string, modes waiverModes) bool {
 	return true
 }
 
+// xmlMatchVariable reports the variable names a parsed XML match can carry.
+// Coraza reports a match through XML as "XML" since v3.8.2 (GHSA-27h8-q3p9-wx4g),
+// where it used the REQUEST_XML collection's name; a rule that targets
+// REQUEST_XML directly still reports that name, so both are recognised.
+func xmlMatchVariable(name string) bool {
+	return name == "XML" || name == "REQUEST_XML"
+}
+
 // proseArgument reports whether a matched variable is a request argument whose
 // raw values (before CRS transformations) are all prose (or, with
 // modes.decoded, prose after one percent-decoding), or an XML element
@@ -137,7 +148,7 @@ func allProse(values []string, modes waiverModes) bool {
 // waived.
 func proseArgument(state plugintypes.TransactionState, data types.MatchData, modes waiverModes) bool {
 	name := data.Variable().Name()
-	if name == "REQUEST_XML" {
+	if xmlMatchVariable(name) {
 		// Element content only: the matched value itself must be plain
 		// prose. isProse includes the libinjection checks, so a
 		// transformation that happens to reveal prose-looking text from a
@@ -151,7 +162,7 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 	if !ok {
 		return false
 	}
-	return allProse(keyed.Get(data.Key()), modes)
+	return allProse(literalArgumentValues(keyed, data.Key()), modes)
 }
 
 // waiverModes is the set of waiver families the operator enabled: prose
@@ -285,9 +296,13 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	switch {
 	case w.calculationArgument(state, id, data):
 		return true
+	case w.geometryArgument(state, id, data):
+		return true
 	case w.expressionArgument(state, id, data):
 		return true
 	case id == sqlDetectorRule && w.percentages.confirmed(state, data):
+		return true
+	case (id == filterRule || id == shellExpressionRule) && onlyRoutePathPatterns(argumentValues(state, data)):
 		return true
 	case id == shellExpressionRule && w.modes.unixCommands[unixCommandRule] != nil:
 		commands := w.modes.unixCommands[unixCommandRule]
@@ -314,7 +329,7 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
 	case !proseConfirmable(id):
 		return false
-	case data.Variable().Name() == "REQUEST_XML":
+	case xmlMatchVariable(data.Variable().Name()):
 		// XML values share one key and are judged one by one.
 		return check()
 	case (id == conditionalRule || id == sqlFunctionRule) && w.formulaArgument(state, data):

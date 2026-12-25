@@ -14,6 +14,23 @@ The empty inventory links to certificate issuance and PEM upload. **Add applicat
 
 After saving, open the application by name or choose **Open**. Review its public domains, upstream, certificate, client-IP source and component exemptions. Configure client DNS and listener ports, send a request, then choose **Refresh** to inspect recorded traffic. An empty request window does not establish whether the application is reachable.
 
+## Declare field content types
+
+The application detail page has **Field declarations** for request fields whose content type you know. Choose **Edit declarations** to save a JSON list of at most 32 entries, each with a `path_prefix` starting with `/`, a `location` (`form`, `query` or `json`), a `field_name` and a `content_type` (`rich-text`, `markdown`, `shell`, `code` or `sql`). Each content type sets aside only its fixed rule families on that field: `sql` covers CRS 942 (SQL injection); `shell` and `code` cover CRS 930 and 932 (file access and command injection, and `code` never waives XSS); `markdown` covers CRS 930 and 932 plus 941100 and 941160; `rich-text` covers 941100, 941160, 932235 and 932370. Every other rule still counts, and the waived hits stay in the request's rule IDs and appear in `field_declaration_waivers` with the `field_declaration_waived` signal.
+
+Filter and query expressions are a common `sql` example: a saved-view filter, an alert condition, a field mask or an issue-tracker search sends a value that is valid SQL grammar and is refused at the default threshold by libinjection (942100). Declare the field instead of exempting the rule for the whole policy:
+
+```json
+[
+  { "path_prefix": "/api/views", "location": "json", "field_name": "filter", "content_type": "sql" },
+  { "path_prefix": "/api/alerts", "location": "json", "field_name": "condition", "content_type": "sql" },
+  { "path_prefix": "/tickets", "location": "query", "field_name": "jql", "content_type": "sql" },
+  { "path_prefix": "/v1/projects/example/locations/-/jobs", "location": "query", "field_name": "filter", "content_type": "sql" }
+]
+```
+
+A declaration covers only the named field, location and path prefix. No field is declared until you save one, so the default result does not change. Without a declaration these requests stay refused at the default threshold; SQL injection in every other field, placement or path stays blocked, and `sql` sets aside only CRS 942 on the declared field, so script markup or shell commands there still block. The assigned policy honours declarations unless `managed_signatures.declarations` is `off`, and `managed_signatures.declaration_content_types` narrows which content types are honoured. See [application field declarations](management-api/19-application-declarations.md) for the API, validation and the full mapping.
+
 ## Understand protection
 
 **Protection by client scope** lists CIDR overrides in priority order and the default for all other clients. It shows effective modes for request signatures, response inspection, flood controls, bots, community mitigations, custom groups, CIDR/Geo blocking and connection limits. Policy Off disables components; Observe caps their blocking modes. The view also exposes signature exception counts, allow-range bypass scope and the number of applications sharing each policy.

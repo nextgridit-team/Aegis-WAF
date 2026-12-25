@@ -139,10 +139,12 @@ func requestDeclarationWaivers(r *http.Request) declarationWaivers {
 // rule matches does not say where the matched value came from. A match is left
 // out only when every placement the request carries the argument name in is
 // covered by a declaration whose content type leaves out the rule; a name that
-// also occurs in an undeclared placement keeps its weight (fail closed).
-// Several values under one name in a declared placement still pass. Header
-// inspection arguments (header.<name>) and URL path segments (path.<n>) are
-// not request arguments a declaration can name.
+// also occurs in an undeclared placement keeps its weight (fail closed), and
+// so does a name under which any argument collection of the request files a
+// folded alias, whatever the placement. Several values under one name in a
+// declared placement still pass. Header inspection arguments (header.<name>)
+// and URL path segments (path.<n>) are not request arguments a declaration can
+// name.
 func declarationArgument(state plugintypes.TransactionState, waivers declarationWaivers, id int, data types.MatchData) (fieldDeclaration, bool) {
 	if waivers.empty() {
 		return fieldDeclaration{}, false
@@ -174,13 +176,20 @@ const (
 // and a form body reports plain names, so the body processor tells a JSON body
 // path from a form field named json.<path>; a JSON placement counts only when
 // the body was parsed as JSON.
+//
+// When any argument collection of the request files a folded alias under the
+// name, no placement is returned: no declaration applies, whatever placement
+// carries the alias and whichever placement a declaration names (fail closed).
 func argumentPlaces(state plugintypes.TransactionState, key string) argumentPlace {
 	variables := state.Variables()
+	get, post := variables.ArgsGet(), variables.ArgsPost()
+	if foldedAliasFiled(get, key) || foldedAliasFiled(post, key) {
+		return 0
+	}
 	var places argumentPlace
-	if collectionCarries(variables.ArgsGet(), key) {
+	if collectionCarries(get, key) {
 		places |= queryPlace
 	}
-	post := variables.ArgsPost()
 	if !strings.EqualFold(variables.RequestBodyProcessor().Get(), jsonProcessor) {
 		if collectionCarries(post, key) {
 			places |= formPlace
@@ -193,10 +202,29 @@ func argumentPlaces(state plugintypes.TransactionState, key string) argumentPlac
 	return places
 }
 
+// foldedAliasFiled reports whether an argument collection files a folded
+// alias under the name: a spelling the engine folds to the same PHP argument
+// name (dots, spaces, brackets, NUL). Get returns only the values stored under
+// the literal name while FindString also returns the aliases, so differing
+// counts mean an alias is filed under the key.
+func foldedAliasFiled(arguments collection.Map, key string) bool {
+	if arguments == nil || key == "" {
+		return false
+	}
+	keyed, ok := arguments.(collection.Keyed)
+	return ok && len(keyed.FindString(key)) != len(keyed.Get(key))
+}
+
 // collectionCarries reports whether an argument collection holds a value
-// under a name.
+// under a name literally, rejecting names that only match an alias Coraza
+// v3.8.2 folds to the same PHP name. A match the engine reports under a
+// folded spelling must never be waived as the declared name.
 func collectionCarries(arguments collection.Map, key string) bool {
-	return arguments != nil && len(arguments.Get(key)) > 0
+	if arguments == nil {
+		return false
+	}
+	keyed, ok := arguments.(collection.Keyed)
+	return ok && len(literalArgumentValues(keyed, key)) > 0
 }
 
 // waiverForPlaces reports the declaration that covers every placement carrying

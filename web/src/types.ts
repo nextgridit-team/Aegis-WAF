@@ -4,8 +4,15 @@ import type { ManagedSignatureResult } from "./signature-sets";
 import type { PolicySummary } from "./policy-page";
 import type { HeaderSettings } from "./headers";
 import type { Protection } from "./dashboard";
+export type RecoveryDependency = {
+  kind: string;
+  detail: string;
+  action: string;
+};
 export type Site = {
   access_required?: boolean;
+  recovery_pending?: boolean;
+  recovery_dependencies?: RecoveryDependency[];
   upstream_tls?: import("./upstream-check").UpstreamTLS;
   traffic_profile?: "web" | "api" | "streaming";
   stream_window_bytes?: number;
