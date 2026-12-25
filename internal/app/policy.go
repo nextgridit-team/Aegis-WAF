@@ -32,6 +32,7 @@ type policySpec struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
+	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
 	Deception             *deceptionSettings       `json:"deception,omitempty"`
 	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
@@ -65,6 +66,7 @@ type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
+	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
 	Deception             *deceptionSettingsInput  `json:"deception,omitempty"`
 	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
@@ -114,6 +116,10 @@ type compiledPolicyBinding struct {
 	// built from the site's forwarding machinery. Nil when the policy
 	// configures no deception actions.
 	DeceptionActions *compiledDeceptionActions
+	// canaries is the binding's canary hash set: SHA-256 of each minted
+	// canonical value to the credential it names. Nil when the scope's
+	// policies carry none, which skips the stage entirely.
+	canaries map[[32]byte]canaryRef
 	// Contributors lists every policy stacked in this binding's scope, in
 	// composition order; ID, Revision and Name mirror the lead (first)
 	// contributor. Single-policy scopes carry one contributor.
@@ -155,6 +161,9 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 	p.BlockEmptyUA = s.BlockEmptyUA
 	p.BotChallenge = s.BotChallenge
 	p.ClientRisk = s.ClientRisk
+	// Field learning (#326, stage 1): the policy spec carries the option, so
+	// it overrides the site-protection base like every other overlaid field.
+	p.FieldLearning = s.FieldLearning
 	compiled, e := compileProtection(p)
 	if e == nil {
 		compiled.connectionLimits, e = normalizeConnectionLimits(s.ConnectionLimits)
@@ -320,6 +329,10 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
+	learning, e := normalizeFieldLearning(in.FieldLearning)
+	if e != nil {
+		return policySpec{}, e
+	}
 	rates, e := normalizeEndpointRates(in.EndpointRates)
 	if e != nil {
 		return policySpec{}, e
@@ -328,7 +341,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if in.DeceptionActions != nil {
 		actions := *in.DeceptionActions
 		s.DeceptionActions = &actions
@@ -499,21 +512,25 @@ func checkPolicyComposition(site int64, siteScopes []policyScope) error {
 	}
 	return nil
 }
+
+// rejectUnknownPolicyKeys runs every raw-body key check a policy edit accepts,
+// in one place so a policy save and a canary submit reject the same unknown
+// keys.
+func rejectUnknownPolicyKeys(body []byte) error {
+	for _, reject := range []func([]byte) error{rejectUnknownScopedExclusionKeys, rejectPolicyRichTextFieldKeys, rejectUnknownEndpointRateKeys, rejectUnknownDeceptionKeys} {
+		if e := reject(body); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) error {
 	body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if readErr != nil {
 		return invalid("the policy request body could not be read")
 	}
-	if e := rejectUnknownScopedExclusionKeys(body); e != nil {
-		return e
-	}
-	if e := rejectPolicyRichTextFieldKeys(body); e != nil {
-		return e
-	}
-	if e := rejectUnknownEndpointRateKeys(body); e != nil {
-		return e
-	}
-	if e := rejectUnknownDeceptionKeys(body); e != nil {
+	if e := rejectUnknownPolicyKeys(body); e != nil {
 		return e
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -689,6 +706,7 @@ func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot)
 			if e != nil {
 				return e
 			}
+			attachScopeCanaries(binding, scope, next.canaryCredentials)
 			bindings = append(bindings, *binding)
 		}
 		if assignments > 10 || (defaults == 0 && assignments > 0) {
@@ -800,6 +818,10 @@ func policyAPI(a *App, m *http.ServeMux) {
 	}))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
+	m.HandleFunc("POST /api/policies/{id}/canary", a.wrap(true, a.submitCanary))
+	m.HandleFunc("GET /api/policies/{id}/canary", a.wrap(true, a.canaryStateEndpoint))
+	m.HandleFunc("POST /api/policies/{id}/canary/promote", a.wrap(true, a.promoteCanaryEndpoint))
+	m.HandleFunc("POST /api/policies/{id}/canary/cancel", a.wrap(true, a.cancelCanary))
 	m.HandleFunc("GET /api/policies/{id}/history", a.wrap(true, a.listPolicyHistory))
 	m.HandleFunc("POST /api/policies/{id}/rollback", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
 		id, e := resourceID(r)

@@ -153,6 +153,7 @@ const signalNames: Record<string, string> = {
   bot_challenge_passed: "Bot verification passed",
   bot_challenge_failed: "Bot verification failed",
   bot_would_challenge: "Bot verification recommended (Observe)",
+  canary_trip: "Harvested canary credential",
 };
 const format = (n: number) =>
   new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(n);
@@ -419,7 +420,7 @@ export function makeDashboardUI(d: Deps) {
    <section class="dashboard-panel"><h2>Bot & flood signals</h2>${rowList(
      r.signals.map(
        (s) =>
-         `<div class="dashboard-row"><span>${esc(signalNames[s.signal] || s.signal)}</span><strong>${format(s.requests)}</strong></div>`,
+         `<div class="dashboard-row"><span>${esc(signalNames[s.signal.replace(/:[0-9]+$/, "")] || s.signal)}</span><strong>${format(s.requests)}</strong></div>`,
      ),
      "No bot or flood signals in this time range.",
    )}<p class="muted">Signals indicate suspicious requests. User-agent signals can be spoofed and do not prove a visitor is a bot.</p></section>

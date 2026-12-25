@@ -32,6 +32,13 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 		f.network = f.policy.network.evaluate(f.clientIP, f.reliableIdentity, func() string { return countryFor(f.s.geo, f.clientIP) })
 	}
 	f.applyClientFingerprint(f.r)
+	// Field learning (#326, stage 1): arm the inspection's field capture
+	// when the effective policy observes. The capture itself is bounded and
+	// the store is fed only from the deferred access closure, for allowed
+	// requests only.
+	if f.policy != nil && f.policy.FieldLearning != nil && f.policy.FieldLearning.Mode == "observe" {
+		f.r = f.r.WithContext(context.WithValue(f.r.Context(), fieldLearningKey{}, true))
+	}
 }
 
 // applyClientFingerprint stamps the per-site client fingerprint onto the
@@ -361,6 +368,12 @@ func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, opt
 	cleanup.inspected = r
 	cleanup.originalBody = r.Body
 	f.managedResult, f.managedBlocked, f.managedStatus = f.app.inspectManaged(managed, options, r, f.clientIP, f.reliableIdentity)
+	// A canary on this policy compares the pending revision's
+	// managed decision on the same request and records where they
+	// differ; the response keeps the active policy's decision.
+	if shadow := f.s.canaries[f.policyID]; shadow != nil {
+		f.app.evaluateCanary(shadow, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
+	}
 	return cleanup.run
 }
 

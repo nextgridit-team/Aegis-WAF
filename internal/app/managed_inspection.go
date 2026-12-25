@@ -22,8 +22,11 @@ import (
 // its inspected prefix is forwarded, or when the request is closed. WebSocket
 // lifetime and response streaming never hold an inspection slot.
 type bufferedSignatureBody struct {
-	mu         sync.Mutex
-	prefix     *bytes.Reader
+	mu     sync.Mutex
+	prefix *bytes.Reader
+	// raw is the same backing array the prefix reader serves; the canary
+	// dual evaluation replays it without consuming the reader.
+	raw        []byte
 	original   io.ReadCloser
 	release    func()
 	closeOnce  sync.Once
@@ -118,6 +121,13 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 	defer closeManagedTransaction(d.transaction, d.responseState)
 	defer func() { collectManagedMatches(d.transaction, options, runtime, &result) }()
 	defer d.runCollectors()
+	defer func() {
+		// Field learning (#326, stage 1): the capture is bounded and only
+		// armed when the application's learning mode asked for it.
+		if r.Context().Value(fieldLearningKey{}) != nil {
+			captureLearningFields(d.transaction, &result)
+		}
+	}()
 	d.transaction.ProcessConnection(ip.String(), remotePort(r.RemoteAddr), "", 0)
 	profile := contextValue[string](r.Context(), endpointProfileKey{})
 	prefix, inspected, reject, code := d.inspectRequest(profile)
@@ -213,7 +223,7 @@ func (d *managedInspection) retain(prefix []byte) bool {
 		if d.responseState != nil {
 			bodyRelease = func() {}
 		}
-		d.request.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), original: d.originalBody, release: bodyRelease}
+		d.request.Body = &bufferedSignatureBody{prefix: bytes.NewReader(prefix), raw: prefix, original: d.originalBody, release: bodyRelease}
 		d.retained = true
 	}
 	if d.responseState != nil {

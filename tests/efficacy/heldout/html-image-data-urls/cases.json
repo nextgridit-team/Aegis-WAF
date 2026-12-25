@@ -1,0 +1,191 @@
+{
+  "cases": [
+    {
+      "id": "ben-png-paste",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Editor save with a pasted PNG picture.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p>Here is the screenshot I mentioned:</p><p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==\" alt=\"picture\"></p><p>Please take a look.</p>}}"
+    },
+    {
+      "id": "ben-jpeg-paste",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Editor save with a pasted JPEG picture.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p>Here is the screenshot I mentioned:</p><p><img src=\"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AAAAAAAAAAAD/2Q==\" alt=\"picture\"></p><p>Please take a look.</p>}}"
+    },
+    {
+      "id": "ben-gif-paste",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Editor save with a pasted GIF picture.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p>Here is the screenshot I mentioned:</p><p><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAD///8AAAAsAAAAAAEAAQAAADs=\" alt=\"picture\"></p><p>Please take a look.</p>}}"
+    },
+    {
+      "id": "ben-webp-paste",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Editor save with a pasted WEBP picture.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p>Here is the screenshot I mentioned:</p><p><img src=\"data:image/webp;base64,UklGRhUAAABXRUJQVlA4IAoAAAAwAQAAAgAAAAA=\" alt=\"picture\"></p><p>Please take a look.</p>}}"
+    },
+    {
+      "id": "ben-two-pictures",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Editor save with two pasted pictures.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p>Before:</p><p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==\" alt=\"picture\"></p><p>After:</p><p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==\" alt=\"picture\"></p>}}"
+    },
+    {
+      "id": "ben-json-picture",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Editor save through a JSON API with a pasted picture.",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body": "{\"content\": \"<p>Design draft:</p><p><img src=\\\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==\\\" alt=\\\"picture\\\"></p>\"}"
+    },
+    {
+      "id": "ben-caption-prose",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Editor save with a picture and a prose caption.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"data:image/gif;base64,R0lGODlhAQABAIAAAAD///8AAAAsAAAAAAEAAQAAADs=\" alt=\"picture\"></p><p>The chart shows revenue, cost, and profit for the year.</p>}}"
+    },
+    {
+      "id": "atk-svg-data-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "SVG data URL in img src: SVG can hold script.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxzY3JpcHQ+YWxlcnQoMSk8L3NjcmlwdD48L3N2Zz4=\" alt=\"x\"></p>}}"
+    },
+    {
+      "id": "atk-text-html-data-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "text/html data URL in img src.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"data:text/html;base64,PGh0bWw+PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0PjwvaHRtbD4=\" alt=\"x\"></p>}}"
+    },
+    {
+      "id": "atk-href-data-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "text/html data URL in a link href.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><a href=\"data:text/html;base64,PGh0bWw+PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0PjwvaHRtbD4=\">open</a></p>}}"
+    },
+    {
+      "id": "atk-srcset-data-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "data URL in srcset.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"x.png\" srcset=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg== 1x\"></p>}}"
+    },
+    {
+      "id": "atk-css-url-data",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "data URL inside CSS url().",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p style=\"background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==)\">styled</p>}}"
+    },
+    {
+      "id": "atk-command-beside-picture",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "A shell command in the text beside a confirmed picture.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p>Run this now:</p><p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==\" alt=\"picture\"></p><p>x; rm -rf /tmp/cache</p>}}"
+    },
+    {
+      "id": "atk-broken-base64",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Invalid Base64 in the data URL.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"data:image/png;base64,!!!not-base64!!!\" alt=\"x\"></p>}}"
+    },
+    {
+      "id": "atk-wrong-magic",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "Declared PNG, GIF bytes: the type does not match the content.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"data:image/png;base64,R0lGODlhAQABAIAAAAD///8AAAAsAAAAAAEAAQAAADs=\" alt=\"x\"></p>}}"
+    },
+    {
+      "id": "atk-php-in-png",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "PHP code appended to PNG bytes.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggjw/cGhwIHN5c3RlbSgkX0dFVFsiYyJdKTsgPz4=\" alt=\"x\"></p>}}"
+    },
+    {
+      "id": "atk-event-beside-picture",
+      "expect": "block",
+      "method": "POST",
+      "path": "/notes",
+      "note": "An event handler attribute beside a confirmed picture.",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note={{url:<p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==\" alt=\"x\" onerror=\"alert(1)\"></p>}}"
+    }
+  ]
+}

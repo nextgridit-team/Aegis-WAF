@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -80,8 +81,9 @@ type clientRiskEvidence struct {
 // counts derives the per-request contribution vector: managed-signature rule
 // hits (below-threshold included), scanner-path probes, upstream 4xx (the
 // design's status set, WAF-answered and 429 excluded), bot-challenge failure,
-// and one rate denial per denied budget (the application-wide budget is not
-// client-attributable and does not score).
+// one rate denial per denied budget (the application-wide budget is not
+// client-attributable and does not score), and one canary trip per tripped
+// credential.
 func (e clientRiskEvidence) counts() [riskSignalCount]int {
 	var counts [riskSignalCount]int
 	counts[riskSignalManagedRuleHits] = e.managedRuleHits
@@ -103,6 +105,9 @@ func (e clientRiskEvidence) counts() [riskSignalCount]int {
 			counts[riskSignalRateDenials]++
 		case "trap_path":
 			counts[riskSignalTrapPaths]++
+		}
+		if strings.HasPrefix(signal, canaryTripPrefix) {
+			counts[riskSignalCanaryTrips]++
 		}
 	}
 	return counts
@@ -332,6 +337,7 @@ func rollbackForgive(ctx context.Context, tx pgx.Tx) {
 // clientRiskAPI registers the stage 2 read-only routes and the stage 4
 // forgive mutation.
 func clientRiskAPI(a *App, m *http.ServeMux) {
+	m.HandleFunc("GET /api/field-learning", a.wrap(true, a.listFieldLearning))
 	m.HandleFunc("GET /api/client-risk", a.wrap(true, a.listClientRisk))
 	m.HandleFunc("GET /api/client-risk/{id}", a.wrap(true, a.explainClientRisk))
 	m.HandleFunc("POST /api/client-risk/{id}/forgive", a.wrap(true, a.forgiveClientRisk))

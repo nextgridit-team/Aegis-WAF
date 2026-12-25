@@ -42,7 +42,8 @@ Request records use [security-events.schema.json](security-events.schema.json), 
 | `rule_triggered` | Deduplicated identifiers such as `custom:<id>`, `crs:<id>`, `signal:<name>`, `network:<decision>` and `inspection:<state>`. Matches are context, not a claim that every match independently caused the action. |
 | `matched_payload` | Nullable opt-in redacted request context, limited to 2 KiB; not a guaranteed exact matched-byte string. |
 | `matched_payload_source` / `payload_truncated` | `disabled`, `unavailable` or `redacted_request_context`, and whether the text was shortened. Treat it as text, not necessarily complete embedded JSON. |
-| `rule_ids`, `signature_ids`, `signals` | Stable arrays, including empty arrays. |
+| `rule_ids`, `signature_ids`, `signals` | Stable arrays, including empty arrays. API contract validation adds `api_contract_violation` and, on a fail-closed anomaly, `api_contract_anomaly`. |
+| `api_contract_violations` | Present when an imported API contract recorded mismatches: endpoint, field, rule and optional fixed detail. Request values are not included. |
 | `response_source`, `status`, `duration_ms` | Response origin, HTTP status and duration. A terminated stream can retain the status already sent. |
 
 Audit records have `schema_version:1`, `event_id:"audit:<database ID>"`, `audit_id`, `timestamp`, `actor`, `action` and `resource`. Use deployment identity plus `event_id`/`request_id` for deduplication across replicas; IDs alone do not identify independent installations.

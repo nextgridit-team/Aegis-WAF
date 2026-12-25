@@ -61,11 +61,14 @@ type sitePolicySummary struct {
 type snapshot struct {
 	applicationAccess map[int64]applicationAccessSnapshot
 	siteDeclarations  map[int64][]fieldDeclaration
+	contracts         map[int64]*apiContractValidator
 	rateState         *sharedRateState
 	localGeo          *localGeoPolicy
 	managedSets       map[string]signatureSet
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
+	canaryCredentials map[int64][]canaryCredentialRecord
+	canaries          map[int64]*canaryShadow
 	certificates      map[int64]*tls.Certificate
 	version           int64
 	routes            map[string]*route
@@ -104,6 +107,7 @@ type accessEvent struct {
 	peer                                                 string
 	pathClass                                            string
 	results                                              []RuleResult
+	violations                                           []contractViolation
 	evidence                                             *evidenceEvent
 	country                                              string
 	blocked                                              bool
@@ -111,6 +115,7 @@ type accessEvent struct {
 	exemptions                                           []string
 }
 type App struct {
+	canaryRecorder                canaryRecorder
 	crawlers                      *crawlerVerifier
 	crawlersOnce                  sync.Once
 	identityHTTP                  http.RoundTripper
@@ -144,6 +149,8 @@ type App struct {
 	metrics                       liveMetrics
 	pathClasses                   pathClassTracker
 	deception                     deceptionRuntime
+	fieldLearning                 *fieldLearningStore
+	learningOnce                  sync.Once
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
@@ -182,7 +189,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192)}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.AccessSpoolDir != "" {
 		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
@@ -256,6 +263,7 @@ func (a *App) Background(ctx context.Context) {
 	rotCtx, cancelRot := context.WithCancel(ctx)
 	go func() { defer close(rotDone); a.RunWorker(rotCtx, "key-rotation", a.runKeyRotation) }()
 	defer func() { cancelRot(); <-rotDone }()
+	a.startCanaryRecorder(ctx)
 	ticker := time.NewTicker(a.cfg.Refresh)
 	defer ticker.Stop()
 	for {
@@ -265,6 +273,7 @@ func (a *App) Background(ctx context.Context) {
 			e = a.initialize(c)
 		}
 		if e == nil {
+			a.promoteDueCanaries(c)
 			e = a.refresh(c)
 		}
 		a.dbOK.Store(e == nil)
@@ -435,7 +444,13 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e = a.loadProtection(ctx, tx, next); e != nil {
 		return nil, e
 	}
+	if e = loadCanaryCredentials(ctx, tx, next); e != nil {
+		return nil, e
+	}
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = a.loadCanaries(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	wireDeceptionActions(next)
@@ -452,6 +467,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = loadApplicationDeclarations(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadAPIContracts(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	return next, nil
