@@ -27,6 +27,22 @@ const { execFileSync } = require("node:child_process");
   });
   const exceptions = [];
   page.on("pageerror", (e) => exceptions.push(e.message));
+  const dialogs = [];
+  const unexpectedDialogs = [];
+  page.on("dialog", (d) => {
+    const text = d.message();
+    if (
+      d.type() === "confirm" &&
+      (/^Activate HTTP 403 blocking for /.test(text) ||
+        /^This policy starts managed-signature configuration \d+/.test(text))
+    ) {
+      dialogs.push(text);
+      d.accept();
+    } else {
+      unexpectedDialogs.push(`${d.type()}: ${text}`);
+      d.dismiss();
+    }
+  });
   const screenshot = async (name) =>
     page.screenshot({
       path: path.join(out, name + ".png"),
@@ -568,7 +584,6 @@ const { execFileSync } = require("node:child_process");
     await ruleRow()
       .getByRole("button", { name: "Details", exact: true })
       .click();
-    page.once("dialog", (d) => d.accept());
     await dialog()
       .getByRole("button", { name: "Enforce blocking", exact: true })
       .click();
@@ -1513,13 +1528,14 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("button",{name:"Add alert rule",exact:true}).click();
     await dialog().getByLabel("Name",{exact:true}).fill("Investigate fixture blocks");
     await dialog().getByLabel("Application",{exact:true}).selectOption({label:"Baseline-protected app"});
-    await dialog().getByLabel("Threshold (count; days for certificate expiration)",{exact:true}).fill("1");
+    await dialog().getByLabel("Threshold (count; days for certificate expiration, hours for feed staleness)",{exact:true}).fill("1");
     await dialog().getByLabel("Fixture agent receiver",{exact:true}).check();
     await dialog().getByRole("button",{name:"Save alert rule",exact:true}).click();
     await dialog().waitFor({state:"detached"});
     await page.request.get(process.env.BROWSER_PROXY_URL+"/search?q="+encodeURIComponent("1' UNION SELECT password FROM users --"),{headers:{Host:"baseline.example.test","User-Agent":"browser",Accept:"application/json"}});
     await page.getByRole("button",{name:/^Inbox/}).click();
-    await eventually(async()=>{await page.getByRole("button",{name:"Refresh",exact:true}).click();assert.equal(await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).count(),1)});
+    await page.getByRole("heading",{name:"Alert inbox",exact:true}).waitFor();
+    await eventually(async()=>{await page.getByRole("button",{name:"Refresh",exact:true}).click();assert.equal(await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("button",{name:"Acknowledge",exact:true}).count(),1)});
     await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("button",{name:"Acknowledge",exact:true}).click();
     await page.locator("tbody tr").filter({hasText:"Investigate fixture blocks"}).getByRole("cell",{name:/^Acknowledged/}).waitFor();
     for(const width of [390,1440]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.screenshot({path:path.join(out,`alerts-${width}.png`)});}
@@ -1669,6 +1685,17 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByRole("heading", { name: "Welcome back" }).waitFor();
+    assert.ok(
+      dialogs.some((text) => /^Activate HTTP 403 blocking for /.test(text)),
+      "expected the rule activation confirmation",
+    );
+    assert.ok(
+      dialogs.some((text) =>
+        /^This policy starts managed-signature configuration \d+/.test(text),
+      ),
+      "expected the managed-signature capacity confirmation",
+    );
+    assert.deepEqual(unexpectedDialogs, []);
     assert.deepEqual(exceptions, []);
     console.log(
       (process.env.BROWSER_ACME_DIRECTORY

@@ -105,17 +105,17 @@ function components(policy: Policy) {
     m = s.managed_signatures;
   const signatures = effective(s.mode, m?.set_id ? m.mode : "off");
   const community = s.community_mitigations;
-  const communityCount = community?.enabled ? community.rules.length : 0;
-  const customCount = s.groups.reduce(
-    (n, g) => n + g.rules.filter((r) => !community || !r.feed).length,
+  const communityCount = community?.enabled ? community.rules?.length || 0 : 0;
+  const customCount = (s.groups || []).reduce(
+    (n, g) => n + (g.rules || []).filter((r) => !community || !r.feed).length,
     0,
   );
   const network = s.network_access;
   const cidrs =
-    (network?.block_cidrs.length || 0) +
+    (network?.block_cidrs?.length || 0) +
     selectionCount(network?.block_addresses);
   const exceptions =
-    (m?.excluded_rule_ids.length || 0) + (m?.scoped_exclusions?.length || 0);
+    (m?.excluded_rule_ids?.length || 0) + (m?.scoped_exclusions?.length || 0);
   return [
     {
       label: "Request signatures",
@@ -161,7 +161,7 @@ function components(policy: Policy) {
     {
       label: "Geo blocking",
       mode: effective(s.mode, network?.geo_mode),
-      note: `${network?.countries.length || 0} countries selected`,
+      note: `${network?.countries?.length || 0} countries selected`,
     },
     {
       label: "Connection limits",
@@ -328,7 +328,7 @@ export function makeApplications(c: Context) {
                       return `<div class="simple-empty">${esc(b.name)} changed while loading. Refresh for its current protection.</div>`;
                     const network = p.spec.network_access;
                     const allowCount =
-                      (network?.allow_cidrs.length || 0) +
+                      (network?.allow_cidrs?.length || 0) +
                       selectionCount(network?.allow_addresses);
                     const shared = new Set(p.applications.map((a) => a.site_id))
                       .size;
