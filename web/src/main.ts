@@ -649,12 +649,13 @@ async function protectionFix(
   const watching = (site.protection_status?.scopes || []).filter(
     (scope) => scope.level === "watching",
   );
+  const scopedClients = watching
+    .filter((scope) => scope.addresses.length)
+    .map((scope) => scope.addresses.join(", "));
   const scopeText =
-    watching
-      .map((scope) =>
-        scope.addresses.length ? scope.addresses.join(", ") : "all other clients",
-      )
-      .join(" and ") || "the watching client scope";
+    watching.some((scope) => !scope.addresses.length) || !scopedClients.length
+      ? "every client"
+      : `clients in ${scopedClients.join(" and ")}`;
   const sharedNotes: string[] = [];
   for (const scope of watching) {
     for (const policy of scope.policies) {

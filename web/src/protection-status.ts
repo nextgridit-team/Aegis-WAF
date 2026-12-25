@@ -78,7 +78,7 @@ const stateIcons: Record<ProtectionState, string> = {
     "M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M12 7v6 M12 16v.5",
   unprotected:
     "M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M9 9l6 6 M15 9l-6 6",
-  off: "M4 12h16 M7 8a7 7 0 0 0 0 8 M17 8a7 7 0 0 1 0 8",
+  off: "M12 3v9 M6.3 6.8a8 8 0 1 0 11.4 0",
 };
 
 function statusIcon(state: ProtectionState) {

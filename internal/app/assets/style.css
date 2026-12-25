@@ -2341,7 +2341,9 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 }
 .protection-totals {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
+  justify-content: flex-start;
   gap: 12px;
   align-items: center;
 }
@@ -2447,6 +2449,68 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   align-items: center;
   gap: 12px;
   margin-left: auto;
+}
+.protection-all {
+  margin: 12px 0 0;
+}
+@media (max-width: 700px) {
+  #application-list .table-wrap {
+    overflow-x: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #application-list table,
+  #application-list tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  #application-list thead {
+    display: none;
+  }
+  #application-list tbody {
+    display: grid;
+    gap: 12px;
+  }
+  #application-list tr {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  #application-list td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  #application-list td:nth-child(n) {
+    min-width: 0;
+    max-width: none;
+  }
+  #application-list td:nth-child(1) {
+    order: 1;
+    overflow-wrap: anywhere;
+  }
+  #application-list td:nth-child(3) {
+    order: 2;
+  }
+  #application-list td:nth-child(2) {
+    order: 3;
+  }
+  #application-list td:nth-child(4) {
+    display: none;
+  }
+  #application-list td:nth-child(5) {
+    order: 5;
+  }
+  #application-list .row-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
 }
 @media (max-width: 600px) {
   .protection-row { flex-wrap: wrap; }

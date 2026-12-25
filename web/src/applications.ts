@@ -184,6 +184,14 @@ export function makeApplications(c: Context) {
     const issues = (s: Site): Issue[] => {
       const result: Issue[] = [],
         tls = certificateStatus(s, certFor(s));
+      if (s.enabled && s.protection_status?.state === "unprotected")
+        result.push({
+          title: "Not protected",
+          note:
+            s.protection_status.reason ||
+            "No client scope has active request inspection.",
+          action: "",
+        });
       if (tls.tone === "warning" || tls.tone === "danger")
         result.push({
           title: tls.label,

@@ -813,6 +813,245 @@ const path = require("node:path");
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     await statusShot("dashboard-all-states-390-light");
+    // Protection layout: totals stay one left-aligned wrapping row, the
+    // dashboard panel follows the figures with needs-first ordering and a
+    // bounded list, mobile cards expose status and fix, and attention names
+    // unprotected applications first.
+    const totalsLayout = async (selector) =>
+      page.evaluate((sel) => {
+        const nav = document.querySelector(sel);
+        if (!nav) return null;
+        const bounds = nav.getBoundingClientRect();
+        const links = [...nav.querySelectorAll("a")].map((a) => {
+          const r = a.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top };
+        });
+        return { left: bounds.left, right: bounds.right, links, width: innerWidth };
+      }, selector);
+    const assertTotalsLayout = async (selector, width, singleRow) => {
+      const info = await totalsLayout(selector);
+      assert.ok(info, `${selector} missing at ${width}`);
+      assert.equal(info.links.length, 5, `${selector} links at ${width}`);
+      assert.ok(info.right <= info.width + 1, `${selector} overflows at ${width}`);
+      const rows = [];
+      for (const box of info.links) {
+        assert.ok(box.left >= info.left - 1, `${selector} starts left at ${width}`);
+        assert.ok(box.right <= info.right + 1, `${selector} stays inside at ${width}`);
+        const row = rows.find((r) => Math.abs(r.top - box.top) <= 2);
+        if (row) row.boxes.push(box);
+        else rows.push({ top: box.top, boxes: [box] });
+      }
+      for (const row of rows) {
+        row.boxes.sort((a, b) => a.left - b.left);
+        assert.ok(
+          Math.abs(row.boxes[0].left - info.left) <= 1.5,
+          `${selector} row left aligned at ${width}`,
+        );
+        for (let i = 1; i < row.boxes.length; i++)
+          assert.ok(
+            row.boxes[i].left >= row.boxes[i - 1].right,
+            `${selector} no overlap at ${width}`,
+          );
+      }
+      if (singleRow) assert.equal(rows.length, 1, `${selector} one row at ${width}`);
+      return rows.length;
+    };
+    for (const width of [1440, 1024, 820]) {
+      await page.setViewportSize({ width, height: 1050 });
+      await go("applications");
+      await page.locator("#application-list tbody tr").first().waitFor();
+      await assertTotalsLayout(
+        ".application-protection-totals .protection-totals",
+        width,
+        width >= 1024,
+      );
+      await go("dashboard");
+      await page.locator("#dashboard-data .dashboard-protection").waitFor();
+      await assertTotalsLayout(
+        ".dashboard-protection .protection-totals",
+        width,
+        width >= 1024,
+      );
+    }
+    await page.setViewportSize({ width: 820, height: 1050 });
+    await go("applications");
+    await page.locator("#application-list tbody tr").first().waitFor();
+    await statusShot("applications-all-states-820-light");
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    await statusShot("dashboard-all-states-820-light");
+    // Dashboard: panel directly below the figures; needs-first order; at most
+    // eight rows with a link to all; totals still count every application.
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    const dashLayout = await page.evaluate(() => ({
+      next: document.querySelector("#dashboard-data")?.children[1]?.className || "",
+      rows: [
+        ...document.querySelectorAll(
+          ".dashboard-protection .protection-row strong",
+        ),
+      ].map((el) => el.textContent),
+      all: document
+        .querySelector(".dashboard-protection .protection-all a")
+        ?.getAttribute("href"),
+      total: [
+        ...document.querySelectorAll(
+          ".dashboard-protection .protection-totals a strong",
+        ),
+      ].reduce((n, el) => n + Number(el.textContent), 0),
+    }));
+    assert.match(dashLayout.next, /dashboard-protection/);
+    assert.deepEqual(dashLayout.rows, [
+      "New application",
+      "Customer portal",
+      "Legacy console",
+      "Billing API",
+      "Paused workspace",
+    ]);
+    assert.equal(dashLayout.all, "#applications");
+    assert.equal(dashLayout.total, 5);
+    const extras = Array.from({ length: 6 }, (_, i) =>
+      app(
+        20 + i,
+        `Extra protected ${i + 1}`,
+        protectionStatus(
+          "protected",
+          "Request inspection blocks attacks for every client.",
+        ),
+      ),
+    );
+    sites.push(...extras);
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    const limited = await page.evaluate(() => ({
+      rows: [
+        ...document.querySelectorAll(
+          ".dashboard-protection .protection-row strong",
+        ),
+      ].map((el) => el.textContent),
+      total: [
+        ...document.querySelectorAll(
+          ".dashboard-protection .protection-totals a strong",
+        ),
+      ].reduce((n, el) => n + Number(el.textContent), 0),
+    }));
+    assert.equal(limited.rows.length, 8);
+    assert.deepEqual(limited.rows.slice(0, 4), [
+      "New application",
+      "Customer portal",
+      "Legacy console",
+      "Billing API",
+    ]);
+    assert.equal(limited.total, 11);
+    await page.getByLabel("Application", { exact: true }).selectOption("1");
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(".dashboard-protection .protection-row")
+          .length === 1,
+    );
+    const filteredTotal = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          ".dashboard-protection .protection-totals a strong",
+        ),
+      ].reduce((n, el) => n + Number(el.textContent), 0),
+    );
+    assert.equal(filteredTotal, 11, "totals count all applications in scope");
+    sites = sites.filter((s) => !extras.includes(s));
+    // Mobile cards up to 700px: name, protection with reason and fix, routing
+    // and certificate badges, then actions, with no sideways scrolling.
+    for (const width of [700, 390]) {
+      await page.setViewportSize({ width, height: 950 });
+      await page.goto(url + "#applications");
+      await page.reload();
+      await page.locator("#view h1").waitFor();
+      await page.locator("#application-list tbody tr").first().waitFor();
+      const cards = await page.evaluate(() => {
+        const wrap = document.querySelector("#application-list .table-wrap");
+        const row = [...wrap.querySelectorAll("tbody tr")].find((tr) =>
+          tr.innerText.includes("Customer portal"),
+        );
+        const box = (el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+        };
+        const cells = [...row.children];
+        return {
+          table: getComputedStyle(wrap.querySelector("table")).display,
+          head: getComputedStyle(wrap.querySelector("thead")).display,
+          scrollWidth: wrap.scrollWidth,
+          clientWidth: wrap.clientWidth,
+          viewport: innerWidth,
+          documentWidth: document.documentElement.scrollWidth,
+          name: box(row.querySelector(".application-name")),
+          protection: box(row.querySelector(".protection-status")),
+          reason: box(row.querySelector(".application-protection-cell small")),
+          fix: box(row.querySelector('[data-action="protection-fix"]')),
+          routing: box(cells[1].querySelector(".badge")),
+          actions: box(cells[4]),
+        };
+      });
+      assert.equal(cards.table, "block", `card table at ${width}`);
+      assert.equal(cards.head, "none", `card heading hidden at ${width}`);
+      assert.ok(
+        cards.scrollWidth <= cards.clientWidth + 1,
+        `no card sideways scroll at ${width}`,
+      );
+      assert.ok(cards.documentWidth <= width + 1, `no page scroll at ${width}`);
+      for (const key of ["name", "protection", "reason", "fix", "routing", "actions"]) {
+        assert.ok(cards[key].width > 0, `${key} visible at ${width}`);
+        assert.ok(
+          cards[key].left >= 0 && cards[key].right <= cards.viewport + 1,
+          `${key} inside viewport at ${width}`,
+        );
+      }
+      assert.ok(cards.name.bottom <= cards.protection.top + 1);
+      assert.ok(cards.protection.bottom <= cards.reason.top + 1);
+      assert.ok(cards.reason.bottom <= cards.fix.top + 1);
+      assert.ok(cards.fix.bottom <= cards.routing.top + 1);
+      assert.ok(cards.routing.bottom <= cards.actions.top + 1);
+    }
+    // Attention names enabled unprotected applications first.
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await page.goto(url + "#applications");
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    assert.equal(
+      await page.locator(".application-overview-stats > div:nth-child(3) strong").innerText(),
+      "2",
+    );
+    const newAppRow = page.locator("#application-list tr").filter({ hasText: "New application" });
+    assert.match(await newAppRow.locator("td").nth(3).innerText(), /^Not protected/);
+    assert.match(await newAppRow.locator("td").nth(3).innerText(), /\+1 more to review/);
+    const gapSite = app(
+      21,
+      "Valid TLS gap",
+      protectionStatus("unprotected", "No policy is assigned."),
+    );
+    gapSite.certificate_id = 2;
+    sites.push(gapSite);
+    await page.goto(url + "#applications");
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    assert.equal(
+      await page.locator(".application-overview-stats > div:nth-child(3) strong").innerText(),
+      "3",
+    );
+    const gapRow = page.locator("#application-list tr").filter({ hasText: "Valid TLS gap" });
+    assert.match(await gapRow.locator("td").nth(3).innerText(), /^Not protected/);
+    await page.getByLabel("Filter applications", { exact: true }).selectOption("attention");
+    assert.equal(await page.locator("#application-list tbody tr").count(), 3);
+    await page.getByLabel("Filter applications", { exact: true }).selectOption("all");
+    sites.pop();
+    await page.goto(url + "#applications");
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    const offIcon = await page
+      .locator('#application-list [data-protection-state="off"] svg path')
+      .getAttribute("d");
+    assert.match(offIcon, /M12 3v9/);
+    assert.doesNotMatch(offIcon, /M4 12h16/);
     await page.setViewportSize({ width: 1440, height: 1050 });
     await page.getByRole("button", { name: "Switch color theme" }).click();
     await page.waitForTimeout(200);
@@ -827,24 +1066,42 @@ const path = require("node:path");
     await go("dashboard");
     await page.locator("#dashboard-data .dashboard-protection").waitFor();
     await statusShot("dashboard-all-states-390-dark");
+    await page.setViewportSize({ width: 820, height: 1050 });
+    await go("applications");
+    await page.locator("#application-list tbody tr").first().waitFor();
+    await statusShot("applications-all-states-820-dark");
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    await statusShot("dashboard-all-states-820-dark");
     await page.setViewportSize({ width: 1440, height: 1050 });
     // Creation form preselects the Observe baseline.
     await go("applications");
     await page.getByRole("button", { name: /Add application/ }).first().click();
     await page.locator("#site-form").waitFor();
     assert.equal(await page.getByLabel("Initial protection policy").inputValue(), "3");
-    await statusShot("application-create-1440-dark");
+    await page.evaluate(() => scrollTo(0, 0));
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    await statusShot("application-create-1440-dark", { fullPage: false });
+    await page.setViewportSize({ width: 820, height: 1050 });
+    await page.evaluate(() => scrollTo(0, 0));
+    await statusShot("application-create-820-dark", { fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
-    await statusShot("application-create-390-dark");
+    await page.evaluate(() => scrollTo(0, 0));
+    await statusShot("application-create-390-dark", { fullPage: false });
     await page.getByRole("button", { name: "Close dialog", exact: true }).click();
     await page.getByRole("button", { name: "Switch color theme" }).click();
     await page.waitForTimeout(200);
     await page.setViewportSize({ width: 1440, height: 1050 });
     await page.getByRole("button", { name: /Add application/ }).first().click();
     await page.locator("#site-form").waitFor();
-    await statusShot("application-create-1440-light");
+    await page.evaluate(() => scrollTo(0, 0));
+    await statusShot("application-create-1440-light", { fullPage: false });
+    await page.setViewportSize({ width: 820, height: 1050 });
+    await page.evaluate(() => scrollTo(0, 0));
+    await statusShot("application-create-820-light", { fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
-    await statusShot("application-create-390-light");
+    await page.evaluate(() => scrollTo(0, 0));
+    await statusShot("application-create-390-light", { fullPage: false });
     await page.getByRole("button", { name: "Close dialog", exact: true }).click();
     await page.setViewportSize({ width: 1440, height: 1050 });
     // Start watching one click on the unprotected application.
@@ -860,10 +1117,30 @@ const path = require("node:path");
     const fixedRow = page.locator("#application-list tr").filter({ hasText: "New application" });
     await fixedRow.getByRole("button", { name: "Start blocking", exact: true }).click();
     await page.getByRole("dialog").getByRole("heading", { name: "Start blocking" }).waitFor();
-    assert.match(await page.getByRole("dialog").innerText(), /New application/);
-    await statusShot("application-block-confirmation-1440-light");
+    const unscopedConfirm = await page.getByRole("dialog").innerText();
+    assert.match(unscopedConfirm, /New application/);
+    assert.match(unscopedConfirm, /for every client/);
+    assert.doesNotMatch(unscopedConfirm, /all other clients/);
+    await page.evaluate(() => scrollTo(0, 0));
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    const dialogCenter = await page.evaluate(() => {
+      const r = document
+        .querySelector("dialog[open]")
+        .getBoundingClientRect();
+      return { middle: (r.top + r.bottom) / 2, viewport: innerHeight };
+    });
+    assert.ok(
+      Math.abs(dialogCenter.middle - dialogCenter.viewport / 2) <
+        dialogCenter.viewport * 0.25,
+      "confirmation opens centered in the unscrolled viewport",
+    );
+    await statusShot("application-block-confirmation-1440-light", { fullPage: false });
+    await page.setViewportSize({ width: 820, height: 1050 });
+    await page.evaluate(() => scrollTo(0, 0));
+    await statusShot("application-block-confirmation-820-light", { fullPage: false });
     await page.setViewportSize({ width: 390, height: 844 });
-    await statusShot("application-block-confirmation-390-light");
+    await page.evaluate(() => scrollTo(0, 0));
+    await statusShot("application-block-confirmation-390-light", { fullPage: false });
     await page.setViewportSize({ width: 1440, height: 1050 });
     await page.getByRole("dialog").getByRole("button", { name: "Start blocking", exact: true }).click();
     await page.getByRole("dialog").waitFor({ state: "detached" });
@@ -875,6 +1152,43 @@ const path = require("node:path");
     assert.match(confirmText, /Public baseline is shared/);
     assert.match(confirmText, /Customer portal/);
     await page.getByRole("dialog").getByRole("button", { name: "Close dialog", exact: true }).click();
+    // A scoped watching policy names its client ranges in the confirmation.
+    const scopedSite = app(
+      30,
+      "Scoped watching",
+      protectionStatus(
+        "watching",
+        "Request inspection records matches and allows traffic for office clients.",
+        [
+          {
+            addresses: ["10.0.0.0/8"],
+            level: "watching",
+            reason: "Request inspection is in Observe mode.",
+            policies: [
+              { id: 1, name: "Public baseline", revision: 3, mode: "observe", priority: 100 },
+            ],
+          },
+        ],
+      ),
+    );
+    sites.push(scopedSite);
+    await page.goto(url + "#applications");
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    await page
+      .locator("#application-list tr")
+      .filter({ hasText: "Scoped watching" })
+      .getByRole("button", { name: "Start blocking", exact: true })
+      .click();
+    await page.getByRole("dialog").getByRole("heading", { name: "Start blocking" }).waitFor();
+    const scopedConfirm = await page.getByRole("dialog").innerText();
+    assert.match(scopedConfirm, /clients in 10\.0\.0\.0\/8/);
+    assert.doesNotMatch(scopedConfirm, /for every client/);
+    await page.getByRole("dialog").getByRole("button", { name: "Close dialog", exact: true }).click();
+    sites.pop();
+    await page.goto(url + "#applications");
+    await page.reload();
+    await page.locator("#view h1").waitFor();
     // Read-only viewers see no fix action.
     meRole = "read_only";
     await page.reload();
