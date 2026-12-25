@@ -57,9 +57,42 @@ var sentenceTimeOrdinarySentences = []string{
 	"Long time post the notice.",
 	"Short time ping the server.",
 	"Real time view the status.",
+	"See you (this time sort the boxes).",
+	"Don't worry, the first time sort the boxes.",
+	"Don't worry\nat the same time sort the boxes.",
 	"<p>At the same time split the order.</p>",
 	"<b>The first time find the button</b>, then click.",
 	"<i>Last time she kill the plant</i>; so sad.",
+}
+
+// sentenceTimeContinuationPrefixes put command syntax before the ordinary
+// word across a line break that a shell continues.
+var sentenceTimeContinuationPrefixes = []string{
+	"5;>\\\n",
+	"5;x=\\\n",
+	"5;<b>\\\n",
+	"5;>\\\r\n",
+	"5;x=\\\r\n",
+	"5;<b>\\\r\n",
+	"5;>'\n'",
+	"5;x='\n'",
+	"5;>'\r\n'",
+	"5;x='\r\n'",
+	"5;>\"\n\"",
+	"5;x=\"\n\"",
+	"5;>\"\r\n\"",
+	"5;x=$'\n'",
+	"5;>$'\n'",
+	"5;x=$'\r\n'",
+	"5;x='a\nb'",
+	"5;>'a\r\nb'",
+	"5;x=\"a\nb\"",
+	"5;x=$'a\nb'",
+	"5;x=$'a\r\nb'",
+	"5;>\\\n\\\n",
+	"5;x=\\\n\\\r\n",
+	"5;x='\n\n'",
+	"5;>'\n\n'",
 }
 
 func sentenceTimeRequests(t *testing.T, payload string) map[string]*http.Request {
@@ -108,14 +141,11 @@ func TestSentenceTimeKeepsCommandWeight(t *testing.T) {
 		"x; V=''overtime curl example.com",
 		"x; ''a time curl example.com",
 		`x; ""the time split x`,
-		"x; (a time curl example.com",
-		"x; (the time split x",
-		"x;(at time nice id",
-		"x; ((a time curl example.com",
-		"x; (a time curl example.com)",
+		"x; (V=,a time curl example.com",
+		"x; (''a time curl example.com",
+		`x; (""the time split x`,
 		"x; V=,overtime curl example.com",
 		"x; ''overtime curl example.com",
-		"x; (overtime curl example.com",
 	}
 	for _, value := range cases {
 		if !matches(value) {
@@ -124,6 +154,45 @@ func TestSentenceTimeKeepsCommandWeight(t *testing.T) {
 		}
 		if sentences(value) {
 			t.Errorf("confirmed %.80q", value)
+		}
+	}
+}
+
+func TestSentenceTimeAcrossLineBreaks(t *testing.T) {
+	t.Parallel()
+	_, matches, sentences := bundledUnixCommands(t)
+	for _, prefix := range sentenceTimeContinuationPrefixes {
+		for _, tail := range []string{"a time curl example.com", "the time split x", "overtime curl example.com"} {
+			value := prefix + tail
+			if !matches(value) {
+				t.Errorf("the rule does not match %.80q", value)
+				continue
+			}
+			if sentences(value) {
+				t.Errorf("confirmed %.80q", value)
+			}
+		}
+	}
+}
+
+func TestSentenceTimeGroupBeforeWord(t *testing.T) {
+	t.Parallel()
+	_, matches, sentences := bundledUnixCommands(t)
+	for _, value := range []string{
+		"x; (a time curl example.com",
+		"x; (the time split x",
+		"x;(at time nice id",
+		"x; ((a time curl example.com",
+		"x; (a time curl example.com)",
+		"x; (overtime curl example.com",
+		"See you (this time sort the boxes).",
+	} {
+		if !matches(value) {
+			t.Errorf("the rule does not match %q", value)
+			continue
+		}
+		if !sentences(value) {
+			t.Errorf("not a sentence: %q", value)
 		}
 	}
 }
@@ -237,13 +306,20 @@ func TestSentenceTimeCommandSyntaxThroughRequests(t *testing.T) {
 		"x; V=,a time curl example.com",
 		`x; V=""the time split x`,
 		"x; ''a time curl example.com",
-		"x; (a time curl example.com",
+		"x; (V=,a time curl example.com",
 	}
 	for _, form := range sentenceTimeRedirectionForms {
 		cases = append(cases,
 			"x;"+form+"a time curl example.com",
 			"x;"+form+"the time split x",
 			"x;"+form+"overtime curl example.com",
+		)
+	}
+	for _, prefix := range sentenceTimeContinuationPrefixes {
+		cases = append(cases,
+			prefix+"a time curl example.com",
+			prefix+"the time split x",
+			prefix+"overtime curl example.com",
 		)
 	}
 	for _, payload := range cases {
