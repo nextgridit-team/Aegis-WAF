@@ -186,6 +186,7 @@ function inspect() {
       allowed: li.querySelector(".local-flow-allowed strong").textContent,
       blocked: li.querySelector(".local-flow-blocked strong").textContent,
       blockedBad: li.querySelector(".local-flow-blocked").classList.contains("is-bad"),
+      allowedColor: getComputedStyle(li.querySelector(".local-flow-allowed strong")).color,
       blockedColor: getComputedStyle(li.querySelector(".local-flow-blocked strong")).color,
       statusColor: getComputedStyle(li.querySelector("[data-flow-status-text]")).color,
       expanded: head.getAttribute("aria-expanded"),
@@ -204,6 +205,10 @@ function inspect() {
       axis: [...why.querySelectorAll(".local-flow-axis span")].map((s) => s.textContent),
       linkText: link.hidden ? "" : link.textContent,
       linkHref: link.hidden ? "" : link.getAttribute("href"),
+      linkDecoration: link.hidden ? "" : getComputedStyle(link).textDecorationLine,
+      chartLeft: Math.round(why.querySelector(".local-flow-chart-svg").getBoundingClientRect().left),
+      linkLeft: link.hidden ? null : Math.round(link.getBoundingClientRect().left),
+      usualLine: why.querySelector(".local-flow-chart-usual").getAttribute("d") || "",
       box: box(head),
     };
   });
@@ -215,6 +220,7 @@ function inspect() {
       off: button.classList.contains("is-off"),
       dim: button.classList.contains("is-dim"),
       box: box(button.querySelector(".local-flow-src-icon")),
+      icon: box(button.querySelector(".local-flow-src-icon svg")),
     };
   };
   const lines = [...panel.querySelectorAll(".local-flow-route")].map((p) => ({
@@ -254,7 +260,7 @@ function inspect() {
     net: src("internet"),
     lan: src("lan"),
     hub: { percent: text(panel.querySelector("[data-flow-percent]")), note: text(panel.querySelector("[data-flow-hub-note]")), box: box(panel.querySelector(".local-flow-hub")) },
-    stop: { count: text(panel.querySelector("[data-flow-stop-count]")), zero: panel.querySelector(".local-flow-stop").classList.contains("is-zero"), box: box(panel.querySelector(".local-flow-stop-icon")) },
+    stop: { count: text(panel.querySelector("[data-flow-stop-count]")), zero: panel.querySelector(".local-flow-stop").classList.contains("is-zero"), color: getComputedStyle(panel.querySelector(".local-flow-stop b")).color, box: box(panel.querySelector(".local-flow-stop-icon")) },
     rows,
     lines,
     dots: [...panel.querySelectorAll(".local-flow-dot")].map((d) => ({ cls: d.getAttribute("class"), x: +d.getAttribute("cx"), y: +d.getAttribute("cy") })),
@@ -336,6 +342,19 @@ let running;
       window.updateFlow({ totals: [], statuses: [] }, "", []);
     }, sites);
   const shot = (name) => page.screenshot({ path: path.join(out, name), fullPage: true });
+  // Screenshots are taken once the chevron has finished turning, so an open
+  // row shows its arrow straight rather than part way through the transition.
+  const chevronSettled = () =>
+    page.waitForFunction(() => {
+      const chevrons = [...document.querySelectorAll(".local-flow-chev")];
+      return chevrons.every((chevron) => {
+        const transform = getComputedStyle(chevron).transform;
+        if (!chevron.closest(".is-on")) return transform === "none";
+        if (transform === "none") return false;
+        const matrix = new DOMMatrixReadOnly(transform);
+        return Math.abs(matrix.a + 1) < 0.001 && Math.abs(matrix.b) < 0.001;
+      });
+    }, null, { timeout: 3000 });
   const overlaps = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
 
   // 1. Mockup figures and layout at 1440 px, light.
@@ -350,6 +369,15 @@ let running;
   assert.equal(view.summary[3].small, "Live");
   assert.equal(view.net.counts, "510 requests 95 blocked");
   assert.equal(view.lan.counts, "714 requests 2 blocked");
+  assert.equal(view.net.icon.width, 26, "Internet icon is 26 px inside its circle");
+  assert.equal(view.net.icon.height, 26, "Internet icon is 26 px high");
+  assert.equal(view.lan.icon.width, 26, "LAN icon is 26 px inside its circle");
+  assert.equal(view.lan.icon.height, 26, "LAN icon is 26 px high");
+  assert.equal(view.rows[0].blockedBad, true);
+  assert.equal(view.rows[0].blockedColor, view.stop.color, "a blocked count above zero uses the danger colour in light theme");
+  assert.notEqual(view.rows[0].blockedColor, view.rows[0].allowedColor, "blocked and allowed counts differ in light theme");
+  assert.equal(view.rows[3].blockedBad, false);
+  assert.equal(view.rows[3].blockedColor, view.rows[3].allowedColor, "a blocked count of zero stays in ink in light theme");
   assert.equal(view.hub.percent, "8%");
   assert.equal(view.hub.note, "of traffic blocked");
   assert.equal(view.stop.count, "97 blocked");
@@ -398,6 +426,13 @@ let running;
   await theme("dark");
   view = await measure();
   assert.deepEqual(view.violations, [], "text is at least 13 px with 4.5:1 contrast in dark theme");
+  assert.equal(view.net.icon.width, 26, "Internet icon keeps its size in dark theme");
+  assert.equal(view.lan.icon.width, 26, "LAN icon keeps its size in dark theme");
+  assert.equal(view.rows[0].blockedBad, true);
+  assert.equal(view.rows[0].blockedColor, view.stop.color, "a blocked count above zero uses the danger colour in dark theme");
+  assert.notEqual(view.rows[0].blockedColor, view.rows[0].allowedColor, "blocked and allowed counts differ in dark theme");
+  assert.equal(view.rows[3].blockedBad, false);
+  assert.equal(view.rows[3].blockedColor, view.rows[3].allowedColor, "a blocked count of zero stays in ink in dark theme");
   const colours = new Set(view.rows.slice(0, 4).map((r) => r.statusColor));
   assert.equal(colours.size, 4, "status colours differ in dark theme");
   const lightColours = view.rows.slice(0, 4).map((r) => r.statusColor);
@@ -419,6 +454,8 @@ let running;
   assert.deepEqual(openWiki.axis, ["30 min ago", "Dashed: usual, about 3", "Now"]);
   assert.equal(openWiki.linkText, "Open wiki.example.com");
   assert.equal(openWiki.linkHref, "https://wiki.example.com");
+  assert.match(openWiki.linkDecoration, /underline/, "the application link is underlined at rest");
+  assert.equal(openWiki.linkLeft, openWiki.chartLeft, "the application link aligns with the chart above it");
   assert.equal(view.hub.percent, "92%");
   assert.equal(view.hub.note, "of Wiki traffic blocked");
   assert.equal(view.stop.count, "71 blocked");
@@ -480,6 +517,25 @@ let running;
   assert.equal(view.net.pressed, "false");
   assert.equal(view.showAllHidden, true);
   assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute("data-flow-pause")), true, "Show all returns focus to Pause updates");
+
+  // The usual value is the median of blocked internet requests, so a LAN trend has none.
+  await page.locator('[data-flow-source="lan"]').click();
+  await page.locator('[data-flow-filter="1"]').click();
+  view = await measure();
+  const lanRow = view.rows.find((r) => r.id === "1");
+  assert.equal(lanRow.expanded, "true");
+  assert.equal(lanRow.usual, "", "a LAN trend shows no usual caption");
+  assert.equal(lanRow.usualLine, "", "a LAN trend draws no usual line");
+  await page.locator('[data-flow-source="internet"]').click();
+  await page.locator('[data-flow-filter="1"]').click();
+  view = await measure();
+  const netRow = view.rows.find((r) => r.id === "1");
+  assert.equal(netRow.usual, "Dashed: usual, about 3", "the internet trend keeps its usual caption");
+  assert.notEqual(netRow.usualLine, "", "the internet trend draws the usual line");
+  await page.locator('[data-flow-filter="1"]').click();
+  await page.locator("[data-flow-show-all]").click();
+  view = await measure();
+  assert.equal(view.net.pressed, "false");
 
   // 5. Hide LAN traffic changes the whole panel and clears a LAN selection.
   await page.locator('[data-flow-source="lan"]').click();
@@ -613,15 +669,22 @@ let running;
   await page.locator("[data-flow-dots]").focus();
   await update({ statuses: attackRequests }, "", [{ site_id: 1, blocked: true, source_network: "internet" }]);
   let maxX = -1;
-  for (let step = 0; step < 12; step++) {
+  let sawStart = false;
+  let sawRedLeg = false;
+  // Sample across both legs of the animation (source to Aegis, Aegis to the
+  // stop sign) so the check does not depend on when the first leg starts.
+  for (let step = 0; step < 15; step++) {
     await page.waitForTimeout(100);
     view = await measure();
     for (const dot of view.dots) maxX = Math.max(maxX, dot.x);
-    if (step === 1) assert.ok(view.dots.some((dot) => dot.cls.includes("local-flow-dot-no")), "a blocked dot starts at the source");
-    if (step === 7) assert.ok(view.dots.some((dot) => dot.cls.includes("local-flow-dot-no") && dot.y > view.hub.box.bottom && dot.y < view.stop.box.top + 5), "a blocked dot continues on the red line to the stop sign");
+    const noDots = view.dots.filter((dot) => dot.cls.includes("local-flow-dot-no"));
+    if (noDots.length) sawStart = true;
+    if (noDots.some((dot) => dot.y > view.hub.box.bottom && dot.y < view.stop.box.top + 5)) sawRedLeg = true;
   }
+  assert.ok(sawStart, "a blocked dot starts at the source");
+  assert.ok(sawRedLeg, "a blocked dot continues on the red line to the stop sign");
   assert.ok(maxX <= view.rows[0].box.left - 20, "a blocked dot never travels towards an application");
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(600);
   assert.equal((await measure()).dots.length, 0, "dots are removed afterwards");
   await update({ statuses: attackRequests }, "", [{ site_id: 4, blocked: false, source_network: "internet" }]);
   await page.waitForTimeout(900);
@@ -805,16 +868,17 @@ let running;
       } else {
         assert.ok(view.rows[0].box.left > view.hub.box.right, `rows sit right of Aegis at ${width}`);
       }
+      await chevronSettled();
       await shot(`live-traffic-flow-${width}-${name}-closed.png`);
       await page.locator('[data-flow-filter="1"]').click();
-      await page.waitForTimeout(80);
+      await chevronSettled();
       view = await measure();
       assert.equal(view.rows[0].expanded, "true");
       assert.equal(view.rows[0].whyHidden, false);
       assert.ok(view.overflow <= 1, `open row stays inside at ${width} ${name}`);
       await shot(`live-traffic-flow-${width}-${name}-open.png`);
       await page.locator('[data-flow-filter="1"]').click();
-      await page.waitForTimeout(60);
+      await chevronSettled();
     }
   }
 
