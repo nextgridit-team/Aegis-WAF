@@ -29,10 +29,8 @@ import (
 // a statement behind a number is never waived.
 
 // statementStart is a verb that can begin an SQL statement behind a number,
-// a list marker or an empty line at the start of the value. Coraza v3.9.0
-// anchors ^ to the whole value, so the CRS SQLi rules of the family read a
-// statement on a later line after words only through statementLineRule.
-var statementStart = regexp.MustCompile(`(?is)^(?:json\.)?[^a-z_]+(?:alter|backup|call|create|delete|desc|drop|exec(?:ute)?|grant|insert|load|merge|rename|replace|restore|revoke|select|shutdown|truncate|union|update|use)\b`)
+// a list marker or an empty line, on one value or on a later line.
+var statementStart = regexp.MustCompile(`(?ism)^(?:json\.)?[^a-z_]+(?:alter|backup|call|create|delete|desc|drop|exec(?:ute)?|grant|insert|load|merge|rename|replace|restore|revoke|select|shutdown|truncate|union|update|use)\b`)
 
 // statementFamilyRule reports whether a rule is one of the SQLi rules of the
 // family that the prose and list exceptions leave out.
