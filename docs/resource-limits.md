@@ -48,6 +48,8 @@ is in [body inspection controls](body-inspection.md).
 | --- | --- | --- |
 | Inspected request-body limit | 64 KiB for custom policies, 1 MiB for the included baseline; range 4 KiB–1 MiB | policy `managed_signatures.body_limit_bytes` (UI: Signature protection → Body inspection) |
 | Request body argument limit | 1,000 values (1–10,000); rule 200005 bodies, 200004 query strings | policy `managed_signatures.argument_limit` |
+| Multipart body part limit | Policy argument limit: 1,000 parts by default, fields and file parts counted together; a streaming count past the limit is rejected with rule 200005 before the engine parses the body | policy `managed_signatures.argument_limit` |
+| Multipart pre-scan allocation | Bounded by the part limit: a sub-1 MiB body with 12,000 parts stays under 32 MiB per request (measured about 3 MiB in Block and 6 MiB in Observe); guard test `internal/app/multipart_limit_test.go` | fixed |
 | Oversized request action | Reject with 413 in Block; `process_partial` inspects the prefix and forwards the full body | policy `managed_signatures.body_limit_action` |
 | CRS paranoia level | 1 (range 1–4) | policy `managed_signatures.paranoia_level` |
 | Inbound / outbound anomaly threshold | 5 / 4 (range 1–100) | policy `managed_signatures.inbound_threshold`, `managed_signatures.outbound_threshold` |
@@ -141,10 +143,9 @@ with attacker-chosen cardinality.
 
 ## Known gaps found by the harness
 
-The first adversarial runs recorded three gaps that are tracked as separate fixes, not relaxed here:
+Two gaps from the adversarial runs are tracked as separate fixes, not relaxed here:
 
 - Slow request bodies hold the shared 64 inspection reservations, so one client issuing 64+ slow streams returns 503 to concurrent legitimate requests (#515).
-- A multipart body under 1 MiB with thousands of parts drove process RSS to about 2066 MiB on a 2 GiB-limited replica (#516): the body limit bounds bytes read, not multipart parser allocation.
 - HTTP/2 rapid reset has no per-connection reset budget (#517): 50,000 opened-and-reset streams cost about 13 CPU-seconds and are not refused, so the harness records the case as a finding while the measured average stays above 0.5 CPU cores.
 
 ## Measuring the bounds

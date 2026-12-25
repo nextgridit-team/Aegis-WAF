@@ -414,6 +414,9 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 		// non-text bodies. Phase 2 still runs for every other collection.
 		return prefix, inspected, false, 0
 	}
+	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
+		return d.rejectMultipartLimit(prefix)
+	}
 	interruption, _, e := tx.WriteRequestBody(inspected)
 	if e != nil {
 		d.result.Inspection = "invalid_request"
@@ -423,6 +426,22 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 		return prefix, nil, true, code
 	}
 	return prefix, inspected, false, 0
+}
+
+// rejectMultipartLimit handles a multipart body with more parts than the
+// policy's argument limit: the engine never parses it. Block rejects with the
+// argument-limit setup denial; Observe records the denial and forwards the
+// unparsed body without the collections the engine parser would allocate.
+func (d *managedInspection) rejectMultipartLimit(prefix []byte) ([]byte, []byte, bool, int) {
+	if d.result.Inspection == "complete" {
+		d.result.Inspection = "multipart_limit"
+	}
+	d.result.RequestBodyError = engineRuleReason(multipartLimitRule, d.options.ArgumentLimit)
+	d.result.RuleIDs = append(d.result.RuleIDs, multipartLimitRule)
+	if d.options.Mode == "block" {
+		return prefix, nil, true, http.StatusBadRequest
+	}
+	return prefix, nil, false, 0
 }
 
 // readInspectedBody reads up to the policy's body limit plus one byte: the
