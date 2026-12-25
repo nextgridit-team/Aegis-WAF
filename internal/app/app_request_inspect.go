@@ -317,35 +317,42 @@ func (f *requestFlow) skipManagedInspection() bool {
 	return f.botEndpoint || f.trapHit || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked
 }
 
-// answerCompilingEngine answers a request whose engine is still compiling
-// under Block (a 503 with the compiling inspection result) and reports
-// whether it answered; Observe records the inspection and lets the flow
+// answerCompilingEngine answers a request whose engine is not ready yet
+// under Block (a 503 with the inspection result) and reports whether it
+// answered; otherwise it records the inspection state and lets the flow
 // continue.
-func (f *requestFlow) answerCompilingEngine(options managedSignatureOptions) bool {
-	result, serve := managedCompilingResult(options, f.rt.site, f.w, f.r)
+func (f *requestFlow) answerCompilingEngine(options managedSignatureOptions, state managedEngineState) bool {
+	result, answered := managedCompilingResult(options, state, f.rt.site, f.rec, f.r)
 	f.managedResult = result
-	return serve
+	if answered {
+		f.managedBlocked, f.managedStatus = true, http.StatusServiceUnavailable
+	}
+	return answered
 }
 
 // beginManagedInspection resolves the shared managed-signature engine the
 // selected policy compiles to (issue #236: the engine cache compiles it on
 // demand) and runs request inspection, arming the response state the proxy
 // reads when response inspection is also on. It returns the cleanup Public
-// defers and whether the request continues: a compile failure or a
-// still-compiling engine under Block is answered here and stops the flow,
-// while Observe records a "compiling" inspection and continues.
+// defers and whether the request continues: a still-building or failed engine
+// under Block is answered here and stops the flow, while Observe records the
+// engine state and continues.
 func (f *requestFlow) beginManagedInspection(r *http.Request) (func(), bool) {
 	if f.skipManagedInspection() {
 		return nil, true
 	}
-	managed, options, engineCompiling, engineReady := f.app.managedRequestEngine(f.rt.site, f.selected, f.w, r)
-	if !engineReady {
-		return nil, false
+	managed, options, state := f.app.managedRequestEngine(f.selected)
+	switch state {
+	case managedEngineAbsent:
+		return nil, true
+	case managedEngineReady:
+		return f.armManagedInspection(managed, options, r), true
+	case managedEngineCompiling, managedEngineFailed:
+		if f.answerCompilingEngine(options, state) {
+			return nil, false
+		}
 	}
-	if managed == nil {
-		return nil, !engineCompiling || !f.answerCompilingEngine(options)
-	}
-	return f.armManagedInspection(managed, options, r), true
+	return nil, true
 }
 
 // armManagedInspection arms the response state the proxy reads when response
