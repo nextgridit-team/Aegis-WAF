@@ -1,0 +1,100 @@
+package app
+
+import (
+	"context"
+	"sort"
+	"strings"
+)
+
+type liveSourceCounts struct {
+	Allowed int64 `json:"allowed"`
+	Blocked int64 `json:"blocked"`
+}
+
+type liveAppTotal struct {
+	SiteID   int64            `json:"site_id"`
+	Allowed  int64            `json:"allowed"`
+	Blocked  int64            `json:"blocked"`
+	Internet liveSourceCounts `json:"internet"`
+	LAN      liveSourceCounts `json:"lan"`
+}
+
+// liveLANRowSQL is the fast LAN test used on stored rows: the source_network
+// column written at log time, falling back to the classification expression
+// for rows recorded before the column existed.
+func liveLANRowSQL(peer, source, stored string) string {
+	return "(" + stored + " = 'lan' OR (" + stored + " = '' AND (" +
+		liveLocalSQLPredicate(peer, source) + ")))"
+}
+
+// liveLANExcludeSQL filters out LAN traffic for the view-only Hide LAN
+// traffic switch, using the same classification as source_network.
+func liveLANExcludeSQL(alias string) string {
+	return " AND NOT (" + liveLANRowSQL(alias+".peer", alias+".location_source", alias+".source_network") + ")"
+}
+
+// liveLocalSQLPredicate repeats localPeerNetworks in SQL so a grouped
+// aggregate can classify clients without loading every row.
+func liveLocalSQLPredicate(peer, source string) string {
+	host := "split_part(" + peer + ", '%', 1)"
+	checks := make([]string, 0, len(localPeerNetworks))
+	for _, network := range localPeerNetworks {
+		checks = append(checks, host+"::inet <<= '"+network+"'::inet")
+	}
+	return source + " IN ('local_reference','local_unlocated') OR (pg_input_is_valid(" +
+		host + ", 'inet') AND (" + strings.Join(checks, " OR ") + "))"
+}
+
+// liveTotalsQuery counts every recorded request of the last minute per
+// application and source, so a flood on one application cannot push another
+// application's numbers out of the 200-event feed.
+func liveTotalsQuery(localFilter string) string {
+	return `SELECT site_id, lan, blocked, count(*) FROM (SELECT l.site_id, l.blocked, ` +
+		liveLANRowSQL("l.peer", "l.location_source", "l.source_network") +
+		` AS lan FROM access_logs l WHERE l.at >= now() - interval '1 minute'` + localFilter +
+		`) recent GROUP BY site_id, lan, blocked ORDER BY site_id, lan, blocked`
+}
+
+// liveTrafficTotals returns per-application last-minute totals for every
+// application, ignoring any selected application and following the view's
+// local-traffic filter.
+func (a *App) liveTrafficTotals(ctx context.Context, localFilter string) ([]liveAppTotal, error) {
+	rows, e := a.db.Query(ctx, liveTotalsQuery(localFilter))
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	bySite := map[int64]*liveAppTotal{}
+	for rows.Next() {
+		var site, count int64
+		var lan, blocked bool
+		if e = rows.Scan(&site, &lan, &blocked, &count); e != nil {
+			return nil, e
+		}
+		total := bySite[site]
+		if total == nil {
+			total = &liveAppTotal{SiteID: site}
+			bySite[site] = total
+		}
+		source := &total.Internet
+		if lan {
+			source = &total.LAN
+		}
+		if blocked {
+			total.Blocked += count
+			source.Blocked += count
+		} else {
+			total.Allowed += count
+			source.Allowed += count
+		}
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	totals := make([]liveAppTotal, 0, len(bySite))
+	for _, total := range bySite {
+		totals = append(totals, *total)
+	}
+	sort.Slice(totals, func(i, j int) bool { return totals[i].SiteID < totals[j].SiteID })
+	return totals, nil
+}
