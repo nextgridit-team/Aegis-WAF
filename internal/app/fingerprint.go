@@ -67,6 +67,10 @@ type fingerprintConn struct {
 	ja4Value string
 }
 
+// NetConn exposes the wrapped connection so the client-address lookup can
+// reach a PROXY protocol layer beneath this capture wrapper.
+func (c *fingerprintConn) NetConn() net.Conn { return c.Conn }
+
 func (c *fingerprintConn) ja4() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
