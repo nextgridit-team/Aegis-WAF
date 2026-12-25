@@ -55,6 +55,22 @@ func liveTotalsQuery(localFilter string) string {
 		`) recent GROUP BY site_id, lan, blocked ORDER BY site_id, lan, blocked`
 }
 
+// liveTotalsForScope keeps the totals of the applications inside a caller's
+// application scope. A nil scope names every application.
+func liveTotalsForScope(totals []liveAppTotal, scope []int64) []liveAppTotal {
+	if scope == nil {
+		return totals
+	}
+	inScope := scopeSiteSet(scope)
+	kept := make([]liveAppTotal, 0, len(totals))
+	for _, total := range totals {
+		if inScope[total.SiteID] {
+			kept = append(kept, total)
+		}
+	}
+	return kept
+}
+
 // liveTrafficTotals returns per-application last-minute totals for every
 // application, ignoring any selected application and following the view's
 // local-traffic filter.

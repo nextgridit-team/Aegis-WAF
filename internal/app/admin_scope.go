@@ -43,6 +43,7 @@ var adminSelfRoutes = map[string]bool{
 // adminPathSiteRoutes take an application id directly in the path.
 var adminPathSiteRoutes = map[string]bool{
 	"PUT /api/sites/{id}": true, "DELETE /api/sites/{id}": true,
+	"POST /api/sites/{id}/protection/fix": true,
 	"POST /api/sites/{id}/recovery/waive": true,
 	"PUT /api/protection-settings/{id}":   true, "PUT /api/traffic-settings/{id}": true,
 	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
@@ -59,22 +60,23 @@ var adminPathSiteRoutes = map[string]bool{
 // ids. A missing object yields no rows, which fails closed for a scoped
 // administrator (and 404s for everyone else).
 var adminObjectSiteRoutes = map[string]string{
-	"PUT /api/rules/{id}":                   "SELECT site_id FROM rules WHERE id=$1",
-	"DELETE /api/rules/{id}":                "SELECT site_id FROM rules WHERE id=$1",
-	"GET /api/rules/{id}/history":           "SELECT site_id FROM rules WHERE id=$1",
-	"POST /api/rules/{id}/activate":         "SELECT site_id FROM rules WHERE id=$1",
-	"POST /api/rules/{id}/disable":          "SELECT site_id FROM rules WHERE id=$1",
-	"POST /api/rules/{id}/rollback":         "SELECT site_id FROM rules WHERE id=$1",
-	"PUT /api/policies/{id}":                "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
-	"DELETE /api/policies/{id}":             "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
-	"GET /api/policies/{id}/history":        "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
-	"POST /api/policies/{id}/rollback":      "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
-	"GET /api/rule-feeds/{id}/items":        "SELECT site_id FROM rule_feeds WHERE id=$1",
-	"POST /api/rule-feeds/{id}/import":      "SELECT site_id FROM rule_feeds WHERE id=$1",
-	"POST /api/rule-feeds/{id}/sync":        "SELECT site_id FROM rule_feeds WHERE id=$1",
-	"DELETE /api/rule-feeds/{id}":           "SELECT site_id FROM rule_feeds WHERE id=$1",
-	"GET /api/access-logs/{id}":             "SELECT site_id FROM access_logs WHERE id=$1",
-	"DELETE /api/application-sessions/{id}": "SELECT site_id FROM application_sessions WHERE id=$1",
+	"PUT /api/rules/{id}":                                       "SELECT site_id FROM rules WHERE id=$1",
+	"DELETE /api/rules/{id}":                                    "SELECT site_id FROM rules WHERE id=$1",
+	"GET /api/rules/{id}/history":                               "SELECT site_id FROM rules WHERE id=$1",
+	"POST /api/rules/{id}/activate":                             "SELECT site_id FROM rules WHERE id=$1",
+	"POST /api/rules/{id}/disable":                              "SELECT site_id FROM rules WHERE id=$1",
+	"POST /api/rules/{id}/rollback":                             "SELECT site_id FROM rules WHERE id=$1",
+	"PUT /api/policies/{id}":                                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/client-risk-zero-weights/keep-off": "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"DELETE /api/policies/{id}":                                 "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"GET /api/policies/{id}/history":                            "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/rollback":                          "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"GET /api/rule-feeds/{id}/items":                            "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"POST /api/rule-feeds/{id}/import":                          "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"POST /api/rule-feeds/{id}/sync":                            "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"DELETE /api/rule-feeds/{id}":                               "SELECT site_id FROM rule_feeds WHERE id=$1",
+	"GET /api/access-logs/{id}":                                 "SELECT site_id FROM access_logs WHERE id=$1",
+	"DELETE /api/application-sessions/{id}":                     "SELECT site_id FROM application_sessions WHERE id=$1",
 }
 
 // adminBodySiteRoutes name applications in their JSON body. The peek is
@@ -151,6 +153,19 @@ func scopeCovers(scope, targets []int64) bool {
 		}
 	}
 	return true
+}
+
+// scopeSiteSet builds the membership set of an application scope for
+// per-application reporting; nil means every application and yields nil.
+func scopeSiteSet(scope []int64) map[int64]bool {
+	if scope == nil {
+		return nil
+	}
+	set := make(map[int64]bool, len(scope))
+	for _, id := range scope {
+		set[id] = true
+	}
+	return set
 }
 
 // authorizeAdminScope enforces an administrator's application scope for one

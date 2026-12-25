@@ -80,7 +80,7 @@ func TestBlockPageSiteSettingsRoundTripIntegration(t *testing.T) {
 	var login map[string]string
 	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "block page settings password"}, 200), &login)
 	c.csrf = login["csrf"]
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Block page settings", "hostnames": []string{"settings.example.com"}, "upstream": "http://127.0.0.1:1", "enabled": true, "traffic_profile": "web", "block_title": "Example service — access denied", "block_contact": "security@example.com", "block_reference": "ref-42"}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Block page settings", "hostnames": []string{"settings.example.com"}, "upstream": "http://127.0.0.1:1", "enabled": true, "traffic_profile": "web", "block_title": "Example service — access denied", "block_contact": "security@example.com", "block_reference": "ref-42"}, 200))
 	var listed []Site
 	json.Unmarshal(c.call("GET", "/api/sites", nil, 200), &listed)
 	found := false

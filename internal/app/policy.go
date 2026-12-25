@@ -667,6 +667,11 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) SELECT id,revision,spec,$2 FROM policies WHERE id=$1", id, i.Username); e != nil {
 			return e
 		}
+		if hasPrior && clientRiskZeroWeights(priorSpec) && !clientRiskZeroWeights(spec) {
+			if e := recordPolicyNoticeDecision(ctx, tx, id, "restore_defaults", i.Username); e != nil {
+				return e
+			}
+		}
 		if e := validateAddressConsumers(ctx, tx); e != nil {
 			return e
 		}
@@ -814,8 +819,9 @@ func policyAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/policy-capacity", a.wrap(true, a.policyCapacityReport))
 	m.HandleFunc("POST /api/policy-capacity/check", a.wrap(true, a.policyCapacityCheck))
 	m.HandleFunc("GET /api/policies", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT p.id,p.revision,p.spec,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
+		return a.list(w, r, "SELECT "+policyListColumns()+`,(SELECT key FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in_key,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
 	}))
+	m.HandleFunc("POST /api/policies/{id}/client-risk-zero-weights/keep-off", a.wrap(true, a.keepClientRiskZeroWeightsOff))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
 	m.HandleFunc("POST /api/policies/{id}/canary", a.wrap(true, a.submitCanary))

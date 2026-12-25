@@ -35,8 +35,8 @@ func TestRulesIntegration(t *testing.T) {
 		io.Copy(w, r.Body)
 	}))
 	defer upstream.Close()
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Rules app", "hostnames": []string{"rules.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
-	otherSite := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Other app", "hostnames": []string{"other.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Rules app", "hostnames": []string{"rules.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
+	otherSite := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Other app", "hostnames": []string{"other.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
 	s := defaultTrafficSettings()
 	s.Enabled = true
 	s.CapturePath = true
@@ -244,7 +244,7 @@ func TestRulesSchemaUpgrade(t *testing.T) {
 	if e = a.db.QueryRow(ctx, "SELECT renew_before_days FROM certificates WHERE name='Existing ACME'").Scan(&renewalDays); e != nil || renewalDays != nil {
 		t.Fatal("existing certificate lost automatic renewal default", renewalDays, e)
 	}
-	if e = a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 47 {
+	if e = a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 49 {
 		t.Fatal(version, e)
 	}
 }

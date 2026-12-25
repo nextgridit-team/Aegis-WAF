@@ -57,7 +57,7 @@ func TestManagedEngineScaleMeasurement(t *testing.T) {
 			// the signature set and the engine body limits stay constant, so
 			// the whole fleet must resolve to one engine key.
 			for i := 0; i < apps; i++ {
-				site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": fmt.Sprintf("App %d", i), "hostnames": []string{fmt.Sprintf("app%d.test", i)}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+				site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": fmt.Sprintf("App %d", i), "hostnames": []string{fmt.Sprintf("app%d.test", i)}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 				policy := capacityPolicy(fmt.Sprintf("Tuning %d", i), set.ID, site, 1+i%100, true)
 				policy.Spec.Mode = "block"
 				policy.Spec.ManagedSignatures.Mode = "block"

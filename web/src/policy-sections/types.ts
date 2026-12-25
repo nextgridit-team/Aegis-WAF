@@ -124,10 +124,12 @@ export type ExceptionDraft = {
 };
 export type Policy = {
   built_in?: boolean;
+  built_in_key?: string;
   id: number;
   revision: number;
   spec: Spec;
   applications: Assignment[];
+  client_risk_zero_weights_notice?: boolean;
 };
 export type Site = {
   id: number;

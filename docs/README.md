@@ -56,6 +56,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Goal                                                           | Guide                                                                          |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | Understand protection boundaries and operator responsibilities | [Security model](security.md) · [Encryption at rest](encryption-at-rest.md)    |
+| Understand request framing, normalisation and parser differentials | [Request framing and normalisation](request-framing.md)                       |
 | Sign administrators in locally or through one OIDC provider  | [Security model](security.md)                                                 |
 | Report a vulnerability privately                               | [Security policy](../SECURITY.md)                                              |
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |

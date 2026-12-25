@@ -99,10 +99,39 @@ func usualMedian(buckets []usualBucket) float64 {
 	return float64(at(low)+at(high)) / 2
 }
 
+// liveStatusHistory carries the per-application history the status rows are
+// built from: each application's oldest stored minute, its 30-minute blocked
+// trend and its usual-value buckets.
+type liveStatusHistory struct {
+	now    time.Time
+	starts map[int64]time.Time
+	trend  map[int64]minuteSeries
+	usuals map[int64][]usualBucket
+}
+
+// liveStatusLoad reads the status rows' history in one pass.
+func (a *App) liveStatusLoad(ctx context.Context) (liveStatusHistory, error) {
+	now, starts, e := a.minuteHistoryStarts(ctx)
+	if e != nil {
+		return liveStatusHistory{}, e
+	}
+	trend, e := a.blockedTrend(ctx, now)
+	if e != nil {
+		return liveStatusHistory{}, e
+	}
+	usuals, e := a.usualValues(ctx, now)
+	if e != nil {
+		return liveStatusHistory{}, e
+	}
+	return liveStatusHistory{now: now, starts: starts, trend: trend, usuals: usuals}, nil
+}
+
 // liveTrafficStatuses builds the per-application status, the last 30 minutes
 // of blocked requests and the usual value. The current last minute comes from
 // the caller's live totals; the rest is read from access_minute_totals.
-func (a *App) liveTrafficStatuses(ctx context.Context, totals []liveAppTotal, sharedPrivate string) ([]trafficStatus, error) {
+// Applications outside the caller's application scope (nil names every
+// application) are not reported.
+func (a *App) liveTrafficStatuses(ctx context.Context, totals []liveAppTotal, sharedPrivate string, scope []int64) ([]trafficStatus, error) {
 	bySite := map[int64]liveAppTotal{}
 	for _, total := range totals {
 		bySite[total.SiteID] = total
@@ -111,29 +140,25 @@ func (a *App) liveTrafficStatuses(ctx context.Context, totals []liveAppTotal, sh
 	if e != nil {
 		return nil, e
 	}
-	now, starts, e := a.minuteHistoryStarts(ctx)
-	if e != nil {
-		return nil, e
-	}
-	trend, e := a.blockedTrend(ctx, now)
-	if e != nil {
-		return nil, e
-	}
-	usuals, e := a.usualValues(ctx, now)
+	inScope := scopeSiteSet(scope)
+	history, e := a.liveStatusLoad(ctx)
 	if e != nil {
 		return nil, e
 	}
 	lanFlagged := sharedPrivate == ""
 	statuses := make([]trafficStatus, 0, len(sites))
 	for _, site := range sites {
+		if inScope != nil && !inScope[site.id] {
+			continue
+		}
 		total := bySite[site.id]
-		series := trend[site.id]
+		series := history.trend[site.id]
 		if series.blocked == nil {
 			series = minuteSeries{blocked: make([]int64, trendMinutes), lan: make([]int64, trendMinutes)}
 		}
 		series.blocked[trendMinutes-1] = total.Internet.Blocked + total.LAN.Blocked
 		series.lan[trendMinutes-1] = total.LAN.Blocked
-		usual := usualMedian(usuals[site.id])
+		usual := usualMedian(history.usuals[site.id])
 		status := trafficStatusFor(statusInput{
 			blockedInternet: total.Internet.Blocked,
 			blockedLAN:      total.LAN.Blocked,
@@ -142,8 +167,8 @@ func (a *App) liveTrafficStatuses(ctx context.Context, totals []liveAppTotal, sh
 			lanFlagged:      lanFlagged,
 		})
 		entry := trafficStatus{SiteID: site.id, Status: status, TrendBlocked: series.blocked, TrendLAN: series.lan}
-		first, hasHistory := starts[site.id]
-		if hasHistory && now.Sub(first) >= usualKnownMinutes*time.Minute {
+		first, hasHistory := history.starts[site.id]
+		if hasHistory && history.now.Sub(first) >= usualKnownMinutes*time.Minute {
 			value := usual
 			entry.Usual = &value
 		}

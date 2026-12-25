@@ -53,10 +53,12 @@ import (
 // geometry_confirmation.go). No SQLi rule of the family is left out on a
 // statement behind a number unless no verb at a place the rule matches can
 // begin a statement (issue #518, statement_waiver.go). 600010 and 932130 do
-// route path patterns in configuration fields (issue #499,
+// not count on route path patterns in configuration fields (issue #499,
 // route_path_confirmation.go). 932235 does not count on restaurant menu
 // allergen legends whose whole field is a menu document (issue #568,
-// menu_legends.go).
+// menu_legends.go). 944130 does not count on a Java exception report in a
+// request argument or a form or text request body (issue #492,
+// java_exceptions.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -174,9 +176,9 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
-	// unixCommands is the pattern of 932235, for sentence confirmation (#334);
-	// nil without prose confirmation.
-	unixCommands *regexp.Regexp
+	// unixCommands are the patterns of 932230, 932235 and 932250, for sentence
+	// confirmation (#334, #500); nil without prose confirmation.
+	unixCommands map[int]*regexp.Regexp
 	// mailHeaders is the pattern of 600020, for mail confirmation (#355); nil
 	// without prose confirmation or without the detection pack.
 	mailHeaders *regexp.Regexp
@@ -280,8 +282,10 @@ type waiverContext struct {
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
 	sentences  sentenceArguments
-	image      waiverFamily
-	images     imageArguments
+	// javaExceptions is the per-argument memo of java_exceptions.go.
+	javaExceptions javaArguments
+	image          waiverFamily
+	images         imageArguments
 	// template: the ${name} text waiver's rule ids (#305).
 	template   waiverFamily
 	templates  templateArguments
@@ -306,10 +310,11 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		return true
 	case (id == filterRule || id == shellExpressionRule) && onlyRoutePathPatterns(argumentValues(state, data)):
 		return true
-	case id == shellExpressionRule && w.modes.unixCommands != nil:
+	case id == shellExpressionRule && w.modes.unixCommands[unixCommandRule] != nil:
+		commands := w.modes.unixCommands[unixCommandRule]
 		check = func() bool {
 			values := argumentValues(state, data)
-			return onlyTagParentheses(w.modes.unixCommands, values) || onlyMathNotation(id, values)
+			return onlyTagParenthesesFiles(commands, w.modes.files, values) || onlyMathNotation(id, values)
 		}
 	case id == phpVariableCallRule:
 		check = func() bool { return onlyMathNotation(id, argumentValues(state, data)) }
@@ -438,7 +443,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 			if !w.statementWaivable(state, id, data) {
 				continue
 			}
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -481,26 +486,27 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	ctx := waiverContext{
 		proseVerdicts: map[proseVerdict]bool{},
 
-		modes:       modes,
-		prose:       waiverFamily{seen: map[int]bool{}},
-		graphql:     waiverFamily{seen: map[int]bool{}},
-		richText:    waiverFamily{seen: map[int]bool{}},
-		search:      waiverFamily{seen: map[int]bool{}},
-		structured:  structuredArguments{},
-		percentages: percentageArguments{},
-		expressions: expressionArguments{},
-		quoted:      waiverFamily{seen: map[int]bool{}},
-		quotedArgs:  placeholderArguments{},
-		sentences:   sentenceArguments{},
-		arguments:   markupArguments{},
-		markup:      waiverFamily{seen: map[int]bool{}},
-		image:       waiverFamily{seen: map[int]bool{}},
-		images:      imageArguments{},
-		odata:       odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
-		odataRules:  waiverFamily{seen: map[int]bool{}},
-		domain:      waiverFamily{seen: map[int]bool{}},
-		template:    waiverFamily{seen: map[int]bool{}},
-		templates:   templateArguments{},
+		modes:          modes,
+		prose:          waiverFamily{seen: map[int]bool{}},
+		graphql:        waiverFamily{seen: map[int]bool{}},
+		richText:       waiverFamily{seen: map[int]bool{}},
+		search:         waiverFamily{seen: map[int]bool{}},
+		structured:     structuredArguments{},
+		percentages:    percentageArguments{},
+		expressions:    expressionArguments{},
+		quoted:         waiverFamily{seen: map[int]bool{}},
+		quotedArgs:     placeholderArguments{},
+		sentences:      sentenceArguments{},
+		javaExceptions: javaArguments{},
+		arguments:      markupArguments{},
+		markup:         waiverFamily{seen: map[int]bool{}},
+		image:          waiverFamily{seen: map[int]bool{}},
+		images:         imageArguments{},
+		odata:          odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
+		odataRules:     waiverFamily{seen: map[int]bool{}},
+		domain:         waiverFamily{seen: map[int]bool{}},
+		template:       waiverFamily{seen: map[int]bool{}},
+		templates:      templateArguments{},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)

@@ -272,7 +272,7 @@ func TestSiteFeedStagedRulesCapped(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	api := growthAdmin(t, cfg, a)
 	ctx := context.Background()
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Growth app", "hostnames": []string{"growth.test"}, "upstream": "http://127.0.0.1:8000", "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Growth app", "hostnames": []string{"growth.test"}, "upstream": "http://127.0.0.1:8000", "enabled": true, "redirect_https": false}, 200))
 	id := mustID(t, api.call("POST", "/api/rule-feeds", map[string]any{"name": "Rotating source", "url": "https://example.com/site.json", "site_id": site}, 201))
 	feedDoc := func(prefix string, count int) []byte {
 		rules := []feedCandidate{}

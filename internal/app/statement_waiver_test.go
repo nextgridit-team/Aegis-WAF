@@ -42,13 +42,13 @@ var numberStatements = map[string]struct {
 	"alter":    {"alter table members", true},
 	"truncate": {"truncate table members", true},
 	"delete":   {"delete from members", true},
-	"update":   {"update members set admin 1", true},
+	"update":   {"update members set admin=1", true},
 	"insert":   {"insert members values 1", true},
 	"select":   {"select secret from members", true},
 	"exec":     {"exec master..xp_cmdshell", false},
-	"merge":    {"merge members using (select 1)", false},
-	"grant":    {"grant all on members; drop table members", false},
-	"backup":   {"backup database members; drop table members", false},
+	"merge":    {"merge members using (select 1) on a=b", false},
+	"grant":    {"grant all on members to public; drop table members", false},
+	"backup":   {"backup database members to disk; drop table members", false},
 	"use":      {"use master; drop table members", false},
 	"shutdown": {"shutdown; drop table members", false},
 }
@@ -221,7 +221,7 @@ func TestNumberStatementHeldOutSet(t *testing.T) {
 			t.Errorf("%s: a benign numbered step or task was blocked (rules %v)", id, verdict.ruleIDs)
 		}
 	}
-	if attacks != 287 || benign < 16 {
+	if attacks != 403 || benign < 16 {
 		t.Errorf("held-out set changed: %d attacks, %d benign", attacks, benign)
 	}
 }

@@ -93,7 +93,7 @@ func investigationReplica(t *testing.T) (*App, *testAPI) {
 
 func investigationSite(t *testing.T, c *testAPI, name, hostname string) int64 {
 	t.Helper()
-	return mustID(t, c.call("POST", "/api/sites", map[string]any{"name": name, "hostnames": []string{hostname}, "upstream": "http://127.0.0.1:1", "enabled": false}, 200))
+	return mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": name, "hostnames": []string{hostname}, "upstream": "http://127.0.0.1:1", "enabled": false}, 200))
 }
 
 // The headline red case: on main the query parameters are ignored and the

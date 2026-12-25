@@ -50,6 +50,7 @@ is in [body inspection controls](body-inspection.md).
 | Request body argument limit | 1,000 values (1–10,000); rule 200005 bodies, 200004 query strings | policy `managed_signatures.argument_limit` |
 | Multipart body part limit | Policy argument limit: 1,000 parts by default, fields and file parts counted together; a streaming count past the limit is rejected with rule 200005 before the engine parses the body | policy `managed_signatures.argument_limit` |
 | Multipart pre-scan allocation | Bounded by the part limit: a sub-1 MiB body with 12,000 parts stays under 32 MiB per request (measured about 3 MiB in Block and 6 MiB in Observe); guard test `internal/app/multipart_limit_test.go` | fixed |
+| Literal-envelope batch bound | Confirmed literals, upload names and decoded values are inspected in batches that each stay under the policy's argument limit; a pass needing more than sixteen batches records inspection `literal_limit` and rejects in Block. The largest documented batch (16 GraphQL documents, 4,096 literals) needs five batches under the default limit (measured in `BenchmarkGraphQLLiteralBatch`) | batch size: policy `managed_signatures.argument_limit`; batch count: fixed |
 | Oversized request action | Reject with 413 in Block; `process_partial` inspects the prefix and forwards the full body | policy `managed_signatures.body_limit_action` |
 | CRS paranoia level | 1 (range 1–4) | policy `managed_signatures.paranoia_level` |
 | Inbound / outbound anomaly threshold | 5 / 4 (range 1–100) | policy `managed_signatures.inbound_threshold`, `managed_signatures.outbound_threshold` |
@@ -127,7 +128,7 @@ with attacker-chosen cardinality.
 | --- | --- | --- |
 | Access intake queue / database queue | 8,192 events / 8 batches of 1,000 events (64 batches with the spool) | fixed |
 | Optional evidence captures pending | 64 per replica | fixed |
-| Traffic-log retention / audit retention | 6 h (1–8,760) / 720 h default, never below the traffic window | UI: System → Logs & retention (`PUT /api/log-settings`) |
+| Traffic-log retention / audit retention | 24 h default on new installations, existing values kept (1–8,760) / 720 h default, never below the traffic window | UI: System → Logs & retention (`PUT /api/log-settings`) |
 | Access spool | `ACCESS_SPOOL_MAX_BYTES` 64 MiB (1 MiB–1 GiB), `ACCESS_SPOOL_MAX_AGE` 24 h (1 m–168 h) | env vars, spool enabled by `ACCESS_SPOOL_DIR` |
 | Sealed snapshot cache | 64 MiB file limit; `SNAPSHOT_CACHE_MAX_AGE` 24 h (positive, ≤168 h) | env vars |
 | Prometheus scrape handling | 4 concurrent scrapes, 5 s per scrape | fixed |

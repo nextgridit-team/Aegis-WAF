@@ -2,6 +2,7 @@ package app
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -10,20 +11,27 @@ import (
 	"github.com/corazawaf/coraza/v3/types"
 )
 
-// Sentence confirmation (issue #334), part of prose confirmation. CRS 932235
-// looks for the names of Unix commands after a line break or a separator and
-// ignores case. Many names are ordinary words, so a message was refused when a
-// line began with "Look at the numbers" or "Install the shelf". The rule also
-// reads "time" anywhere in a text as the command that starts another one.
+// Sentence confirmation (issues #334, #500), part of prose confirmation. CRS
+// 932235 looks for the names of Unix commands after a line break or a
+// separator and ignores case. Many names are ordinary words, so a message was
+// refused when a line began with "Look at the numbers" or "Install the shelf".
+// The rule also reads "time" anywhere in a text as the command that starts
+// another one. Rules 932230 and 932250 read "time" the same way, so job
+// advertisements that mention working time and a free perk were refused.
 //
 // Unix command names are case-sensitive, and "time" starts a command only
 // where a command can stand. Such words are therefore replaced by a neutral
-// one, and the rule's own pattern is run again on the result. Its weight on an
+// one, and each rule's own pattern is run again on the result. Its weight on an
 // argument is not counted when the pattern then matches none of the values.
 // Whatever else the pattern finds in them still counts. windows_sentences.go
 // does the same for the rules for Windows commands.
 
 const (
+	// unixShortCommandRule and unixDirectCommandRule are CRS's rules for 2-3
+	// character Unix commands and direct Unix command execution (issues #334,
+	// #500). Like 932235 they read "time" as the start of a command.
+	unixShortCommandRule  = 932230
+	unixDirectCommandRule = 932250
 	// unixCommandRule is CRS's rule for Unix commands without evasion.
 	unixCommandRule = 932235
 	unixCommandFile = "@owasp_crs/REQUEST-932-APPLICATION-ATTACK-RCE.conf"
@@ -46,46 +54,77 @@ var (
 	// options, paths, wildcards, variables, pipes and redirections.
 	sentenceCommand = regexp.MustCompile("(?:^|\\s)(?:-{1,2}[A-Za-z]|[.~]{0,2}/)|[$`\\\\|*<>~^]")
 	sentenceTag     = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9]*>`)
+	// sentenceTimeWords are the ordinary words that can stand before "time".
+	sentenceTimeWords = []string{
+		"a", "all", "any", "at", "closing", "delivery", "each", "enough", "every", "first", "full", "good",
+		"half", "have", "in", "last", "lead", "less", "long", "more", "much", "my", "next", "no", "of", "on",
+		"one", "opening", "our", "part", "real", "same", "save", "second", "short", "some", "spare", "spend",
+		"spent", "take", "takes", "that", "the", "their", "third", "this", "to", "took", "waiting", "what",
+		"which", "your",
+	}
 	// sentenceTime is "time" where no command can stand: behind a word that
 	// is not a command itself, or as the end of a longer word.
-	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:a|all|any|at|closing|delivery|each|enough|every|first|full|good|half|have|in|last|lead|less|long|more|much|my|next|no|of|on|one|opening|our|part|real|same|save|second|short|some|spare|spend|spent|take|takes|that|the|their|third|this|to|took|waiting|what|which|your)[ \t]+|\p{L})time\b`)
+	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>.,])(?:` + strings.Join(sentenceTimeWords, "|") + `)[ 	]+|\p{L})time\b`)
 
-	// unixCommandSource finds the pattern of the rule in the rule set.
-	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:932235,`)
+	// unixCommandSource finds the patterns of the command rules in the rule
+	// set.
+	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:(932230|932235|932250),`)
 )
 
-// unixCommands keeps the pattern compiled last. Policies nearly always share
-// one rule set, and the pattern is large.
+// unixCommands keeps the patterns compiled last. Policies nearly always share
+// one rule set, and the patterns are large.
 var unixCommands struct {
 	sync.Mutex
-	source  string
-	pattern *regexp.Regexp
+	source   string
+	patterns map[int]*regexp.Regexp
+}
+
+// unixCommandPatterns returns the patterns of 932230, 932235 and 932250 in a
+// rule set by rule id, compiled as the engine compiles them. A rule that cannot
+// be read or compiled is left out, and nothing is confirmed for it.
+func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
+	found := unixCommandSource.FindAllSubmatch(set.Files[unixCommandFile], -1)
+	var source strings.Builder
+	for _, rule := range found {
+		source.Write(rule[0])
+	}
+	unixCommands.Lock()
+	defer unixCommands.Unlock()
+	if unixCommands.patterns != nil && unixCommands.source == source.String() {
+		return unixCommands.patterns
+	}
+	patterns := make(map[int]*regexp.Regexp, len(found))
+	for _, rule := range found {
+		pattern, e := regexp.Compile("(?s)" + strings.ReplaceAll(string(rule[1]), `\"`, `"`))
+		id, idError := strconv.Atoi(string(rule[2]))
+		if e != nil || idError != nil {
+			continue
+		}
+		patterns[id] = pattern
+	}
+	for _, pattern := range unixCommands.patterns {
+		sentencePatternNames.Delete(pattern)
+	}
+	unixCommands.source, unixCommands.patterns = source.String(), patterns
+	return patterns
 }
 
 // unixCommandPattern returns the pattern of 932235 in a rule set, compiled as
 // the engine compiles it, or nil when it cannot be read. Without a pattern
 // nothing is confirmed.
 func unixCommandPattern(set signatureSet) *regexp.Regexp {
-	found := unixCommandSource.FindSubmatch(set.Files[unixCommandFile])
-	if found == nil {
-		return nil
-	}
-	source := "(?s)" + strings.ReplaceAll(string(found[1]), `\"`, `"`)
-	unixCommands.Lock()
-	defer unixCommands.Unlock()
-	if unixCommands.source != source {
-		pattern, e := regexp.Compile(source)
-		if e != nil {
-			return nil
-		}
-		unixCommands.source, unixCommands.pattern = source, pattern
-	}
-	return unixCommands.pattern
+	return unixCommandPatterns(set)[unixCommandRule]
 }
 
 // neutralSentences replaces the ordinary words that begin a sentence on a new
-// line, and "time" inside a sentence.
-func neutralSentences(value string) string {
+// line, and "time" inside a sentence, for the pattern of rule 932235.
+func neutralSentences(pattern *regexp.Regexp, files signatureFS, value string) string {
+	return neutralSentencesFor(unixCommandRule, pattern, files, value)
+}
+
+// neutralSentencesFor is neutralSentences for the pattern of one of the
+// command rules.
+func neutralSentencesFor(rule int, pattern *regexp.Regexp, files signatureFS, value string) string {
 	value = sentenceOpening.ReplaceAllStringFunc(value, func(line string) string {
 		part := sentenceOpening.FindStringSubmatch(line)
 		rest := sentenceTag.ReplaceAllString(part[4], " ")
@@ -94,13 +133,23 @@ func neutralSentences(value string) string {
 		}
 		return part[1] + part[2] + sentenceWord + part[4]
 	})
-	return sentenceTime.ReplaceAllString(value, "${1}"+sentenceWord)
+	if rule != unixCommandRule {
+		return neutralTimeStrict(pattern, files, value)
+	}
+	return neutralTime(pattern, files, value)
 }
 
-// onlySentences reports whether the pattern finds nothing in the values once
-// the ordinary words in sentences, links, tags, names and menu legends are
-// replaced.
-func onlySentences(pattern *regexp.Regexp, values []string) bool {
+// onlySentences reports whether the pattern of 932235 finds nothing in the
+// values once the ordinary words in sentences, links, tags, names and menu
+// legends are replaced.
+func onlySentences(pattern *regexp.Regexp, files signatureFS, values []string) bool {
+	return onlySentencesFor(unixCommandRule, pattern, files, values)
+}
+
+// onlySentencesFor reports whether the pattern of rule finds nothing in the
+// values once the ordinary words in sentences, links, tags, names and menu
+// legends are replaced.
+func onlySentencesFor(rule int, pattern *regexp.Regexp, files signatureFS, values []string) bool {
 	total := 0
 	for _, value := range values {
 		total += len(value)
@@ -112,7 +161,7 @@ func onlySentences(pattern *regexp.Regexp, values []string) bool {
 		values = neutral
 	}
 	for _, value := range values {
-		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))))) {
+		if pattern.MatchString(neutralSentencesFor(rule, pattern, files, neutralClauses(neutralEntities(neutralLinks(value))))) {
 			return false
 		}
 	}
@@ -127,8 +176,11 @@ type sentenceArguments map[proseVerdict]bool
 // its argument holds only sentences, and reports whether it did.
 func (w *waiverContext) waiveSentence(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
 	pattern, check := w.modes.windowsCommands[id], onlyWindowsSentences
-	if id == unixCommandRule {
-		pattern, check = w.modes.unixCommands, onlySentences
+	if unix := w.modes.unixCommands[id]; unix != nil {
+		pattern = unix
+		check = func(pattern *regexp.Regexp, values []string) bool {
+			return onlySentencesFor(id, pattern, w.modes.files, values)
+		}
 	}
 	if pattern == nil {
 		return false

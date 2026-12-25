@@ -15,11 +15,13 @@ import (
 // The rule's weight on an argument is not counted when no verb in such a place
 // can begin a statement. That is the case for "update the opening hours": the
 // first word behind the verb would have to be the name of a table or column, and
-// words such as "the" are not. An attacker can still introduce such a name as an
-// alias (delete a from members a), so the next word must not be a keyword. In a
-// SELECT it could be an alias itself, so the word after it must not continue the
-// statement either. All other forms that the rule matches keep their weight, and
-// so does every other rule.
+// words such as "the" are not. Behind a number that follows words on the same
+// line, the text behind the number counts only when it is a complete statement
+// that a database would accept (statement_midline_shape.go). An attacker can
+// still introduce such a name as an alias (delete a from members a), so the
+// next word must not be a keyword. In a SELECT it could be an alias itself, so
+// the word after it must not continue the statement either. All other forms
+// that the rule matches keep their weight, and so does every other rule.
 
 const (
 	// statementRule is CRS's rule for concatenated SQL statements.
@@ -28,17 +30,28 @@ const (
 	// branch of 942360 with multiline anchors, so a statement on a later line
 	// is still noticed since Coraza v3.9.0 anchors ^ to the whole value.
 	statementLineRule = 600140
+	// statementAfterWordsRule is the detection pack rule for the statement
+	// branch behind a number that follows ordinary words on the same line
+	// (issue #524).
+	statementAfterWordsRule = 600150
+	// statementLevelOneRule is the detection pack rule for GRANT, EXEC, MERGE,
+	// BACKUP, USE and SHUTDOWN behind a number, which no rule reads at
+	// paranoia level 1 (issue #524).
+	statementLevelOneRule = 600151
 	// statementMaxBytes bounds the values considered; longer ones always count.
 	statementMaxBytes = 4 << 10
 )
 
 var (
-	// statementVerb is the branch of rule 942360 and of detection pack rule
-	// 600140 for a verb behind the start of a line and signs. The exception
-	// reads every line 600140 matches; CRS 942360 itself reads the branch only
-	// at the start of the value since Coraza v3.9.0. The first group holds
-	// verbs that always count.
-	statementVerb = regexp.MustCompile(`(?ism)^(?:json\.)?[^a-z_]+(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|(create|delete|drop|insert|load|rename|select|update)[\s\x0b]+[0-9a-z_])`)
+	// statementVerb is the branch of rule 942360 and of detection pack rules
+	// 600140 and 600150 for a verb behind the start of a line and signs, or
+	// behind a number that follows words on the same line. It also names the
+	// level-1 verbs of rule 600151 so that a task is judged the same way. A
+	// statement shape (midlineCompleteStatement); at the start of a value the
+	// first group holds verbs that always count. The exception reads every line
+	// 600140 matches; CRS 942360 itself reads the branch only at the start of
+	// the value since Coraza v3.9.0.
+	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?[0-9]+[.)]?[\s\x0b]+)(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[@0-9a-z_*])|((?:create|delete|drop|insert|load|rename|select|update|union|grant|merge|backup|use)[\s\x0b]+[@0-9a-z_*]|exec(?:ute)?\b[\s\x0b]*(?:['"@(]|[0-9a-z_])|shutdown\b))`)
 	// statementOther covers the other parts of the rule, and encoded characters,
 	// which the rule decodes before it looks at the text.
 	statementOther = regexp.MustCompile(`(?is)%(?:[0-9a-f]{2}|u)|load_file|group_concat|regexp|(?:alter|create|truncate|update|rename|delete|desc|insert|select|load)[\s\x0b]+char|end[\s\x0b]*\)|["'0-9A-Z_-z][\s\x0b]+as\b[\s\x0b]*["'0-9A-Z_-z]+[\s\x0b]*\bfrom`)
@@ -54,6 +67,12 @@ var taskObjects = wordSet(`a an and another her his its my new old our the their
 
 // taskReserved lists the keywords, in addition to searchReserved, that can stand
 // behind a name in a statement or begin the next statement.
+//
+// Numbered steps whose object word is one of these keywords, such as "1.
+// Select the second option", "1. Update the table of contents" or "1. Delete
+// the row from the list", stay refused (issue #524): learning such words as
+// task objects would also accept a form such as "1. Update table set admin=1"
+// that can continue a statement.
 var taskReserved = wordSet(`
 	backup bulk checkpoint close containing contains dbcc deallocate declare deny
 	disable enable force go goto is kill member multiset open openquery
@@ -73,11 +92,80 @@ func onlyTaskVerbs(value string) bool {
 	}
 	verbs := statementVerb.FindAllStringSubmatchIndex(value, -1)
 	for _, verb := range verbs {
-		if verb[2] >= 0 || !isTask(value[verb[4]:]) {
+		if midlinePlacement(value, verb[0]) {
+			at, _ := statementVerbSpan(verb)
+			if !midlineCompleteStatement(value[at:]) {
+				continue // ordinary prose behind a word and a number
+			}
+			return false
+		}
+		at, _ := statementVerbSpan(verb)
+		text := value[at:]
+		if lineStartSignWord(text) {
+			if completeStatement(text) {
+				return false
+			}
+			continue
+		}
+		if verb[2] >= 0 {
+			return false
+		}
+		if isLevelOneStatementText(text) {
+			if completeStatement(text) {
+				return false
+			}
+			continue
+		}
+		if !isTask(text) {
 			return false
 		}
 	}
 	return len(verbs) > 0
+}
+
+// lineStartSignWord reports whether the first word behind the verb at the
+// start of text begins with a variable sign, which the line rules read as the
+// first character behind a statement verb. Such a value is judged by whether
+// the text behind the verb is a complete statement.
+func lineStartSignWord(text string) bool {
+	verb := nextWord.FindString(text)
+	if verb == "" {
+		return false
+	}
+	rest := strings.TrimLeft(text[len(verb):], " 	\r\n\x0b")
+	return strings.HasPrefix(rest, "@")
+}
+
+// statementVerbSpan returns the bounds of the verb token in a statementVerb
+// match, whether the first or the second verb group matched.
+func statementVerbSpan(match []int) (int, int) {
+	if match[4] >= 0 {
+		return match[4], match[5]
+	}
+	return match[2], match[3]
+}
+
+// midlinePlacement reports whether a statementVerb match starts with words and
+// a number on the same line rather than with signs at the start of a line. The
+// line-start branch starts with a non-letter or with "json."; the mid-line
+// branch starts with a letter.
+func midlinePlacement(value string, at int) bool {
+	if at < 0 || at >= len(value) {
+		return false
+	}
+	b := value[at]
+	if !asciiLetter(b) {
+		return false
+	}
+	if at == 0 || value[at-1] == '\n' {
+		return !strings.HasPrefix(strings.ToLower(value[at:]), "json.")
+	}
+	return true
+}
+
+// asciiLetter reports whether b is an ASCII letter in either case.
+func asciiLetter(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // isTask reports whether a text that begins with a verb cannot be a statement.

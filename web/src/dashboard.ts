@@ -29,7 +29,21 @@ import {
 import { policySummary, type PolicySummary } from "./policy-page";
 import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { world } from "./world";
-type Site = { id: number; name: string; policies?: PolicySummary[] };
+import {
+  countProtectionTotals,
+  protectionFixButtons,
+  protectionStatusBadge,
+  protectionTotalsMarkup,
+  type ProtectionApplication,
+  type ProtectionStatus,
+  type ProtectionTotals,
+} from "./protection-status";
+type Site = {
+  id: number;
+  name: string;
+  policies?: PolicySummary[];
+  protection_status?: ProtectionStatus;
+};
 export type Protection = {
   bot_challenge?: BotChallenge;
   trusted_addresses?: AddressSelection;
@@ -81,6 +95,8 @@ export type Report = {
   statuses: { status: number; requests: number }[];
   response_statuses: ResponseStatus[];
   signals: { signal: string; requests: number }[];
+  protection_totals?: ProtectionTotals;
+  application_statuses?: ProtectionApplication[];
   recent: {
     id: number;
     at: string;
@@ -217,14 +233,17 @@ export function makeDashboardUI(d: Deps) {
   let site = "",
     minutes = "15",
     serial = 0,
+    canManageActions = false,
     sites: Site[] = [];
   async function mount(
     view: HTMLElement,
     apps: Site[],
     initialSite?: string,
     managementPlaintextNonLoopback?: boolean,
+    canManage = false,
   ) {
     hideLocal = hideLocalTraffic();
+    canManageActions = canManage;
     sites = apps;
     if (initialSite !== undefined) site = initialSite;
     if (site && !sites.some((s) => String(s.id) === site)) site = "";
@@ -373,10 +392,6 @@ export function makeDashboardUI(d: Deps) {
       const topCountries = r.countries.slice(0, 8);
       const rowList = (rows: string[], empty: string) =>
         rows.length ? rows.join("") : `<p class="muted">${empty}</p>`;
-      const protection = await api<{ site_id: number; settings: Protection }[]>(
-        "/protection-settings",
-      );
-      if (stamp !== serial || !target.isConnected) return;
       const costs = scope
         ? await api<EndpointCostReport>(
             `/endpoint-costs?site_id=${scope}&hours=1`,
@@ -386,6 +401,31 @@ export function makeDashboardUI(d: Deps) {
       const scoped = scope
         ? sites.filter((s) => String(s.id) === scope)
         : sites;
+      const statusBySite = new Map<number, ProtectionStatus | undefined>();
+      for (const s of sites) statusBySite.set(s.id, s.protection_status);
+      for (const a of r.application_statuses || [])
+        statusBySite.set(a.site_id, a.protection_status);
+      const protectionTotals =
+        r.protection_totals ||
+        countProtectionTotals([...statusBySite.values()]);
+      const statusRank: Record<string, number> = {
+        unprotected: 0,
+        partial: 1,
+        watching: 2,
+        protected: 3,
+        off: 4,
+      };
+      const protectionRank = (status?: ProtectionStatus) =>
+        status?.state && status.state in statusRank
+          ? statusRank[status.state]
+          : 0;
+      const protectionRows = scoped
+        .map((site) => ({
+          site,
+          status: statusBySite.get(site.id),
+        }))
+        .sort((a, b) => protectionRank(a.status) - protectionRank(b.status))
+        .slice(0, 8);
       const focused = document.activeElement as HTMLElement | null;
       const focusKeys = [
         "data-map-country",
@@ -403,6 +443,13 @@ export function makeDashboardUI(d: Deps) {
       const statusScroll =
         target.querySelector(".response-status-table")?.scrollTop || 0;
       target.innerHTML = `${r.dropped_logs ? `<div class="notice error">Reporting replicas have dropped ${format(r.dropped_logs)} access logs since starting. Request statistics may be incomplete.</div>` : ""}<div class="metric-grid">${metric("Requests / second", format(t.rps), "Completed requests · trailing 10s")}${metric("Open connections", format(r.connections), `${r.reporting_replicas} reporting replica${r.reporting_replicas === 1 ? "" : "s"} · includes keep-alive`)}${metric("In-flight requests", format(r.inflight), "Currently being processed")}${metric("Total requests", format(t.requests), `Last ${r.minutes} minutes · ${format(t.clients)} clients`)}${metric("Blocked requests", format(t.blocked), `${t.requests ? format((t.blocked / t.requests) * 100) : "0"}% of traffic`)}${metric("Flagged requests", format(t.flagged), `Bot or flood signals · ${format(t.exempt || 0)} requests exempt`)}</div>
+   <section class="dashboard-panel dashboard-protection"><div class="section-heading"><div><h2>Protection status</h2><p class="muted">Computed by the gateway from what each application enforces.</p></div><button class="text-button" data-action="protection">Configure local settings</button></div>${protectionTotalsMarkup(protectionTotals)}${rowList(
+     protectionRows.map(
+       ({ site: app, status }) =>
+         `<div class="dashboard-row protection-row"><div class="protection-row-main"><strong>${esc(app.name)}</strong>${protectionStatusBadge(status)}<small>${esc(status?.reason || "Status unavailable")}</small></div><div class="protection-row-actions">${protectionFixButtons(app.id, status, canManageActions)}<a href="#applications/${app.id}">Open</a></div></div>`,
+     ),
+     "Add a proxy host to see protection status.",
+   )}${protectionRows.length ? '<p class="protection-all"><a class="text-button" href="#applications">View all applications</a></p>' : ""}<p class="muted">Rate limits, bot checks and other local settings stay local to each application and never change this status.</p></section>
    ${resources}<section class="dashboard-panel"><div class="section-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic map</a><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div>${rateChart}${!t.requests ? '<p class="dashboard-empty">No traffic in this time range. Connect a proxy host to start seeing requests.</p>' : ""}</section>
    <div class="dashboard-columns"><section class="dashboard-panel world-panel">${regions ? regions.mapPanel : `<div class="section-heading"><h2>Incoming traffic</h2><small>Select a country for regional detail</small></div><svg class="world-map" viewBox="0 5 360 160" role="group" aria-label="World map of incoming requests by country">${map}</svg>`}<div class="map-caption"><span>Lower <span class="map-scale" aria-hidden="true">▁▃▅▇</span> Higher</span><small>${hideLocal ? "LAN traffic hidden · " : ""}Country estimates, not precise visitor locations</small></div><div class="geo-status">${r.geo_updated_at ? `Country database updated ${esc(new Date(r.geo_updated_at).toLocaleDateString())}.` : "Enable the country database to locate public client IPs."} <button class="text-button" data-action="geo-update">${r.geo_updated_at ? "Update database" : "Enable map locations"}</button></div>${geoSyncStatus(r.geo_sources || [], esc)}<button class="text-button" data-action="geo-sync">Database sync & regions</button><small>IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a> · Map boundaries: Natural Earth</small></section>
    <section class="dashboard-panel"><h2>${regions ? "Regional traffic" : "Traffic origins"}</h2>${
@@ -425,17 +472,6 @@ export function makeDashboardUI(d: Deps) {
      "No bot or flood signals in this time range.",
    )}<p class="muted">Signals indicate suspicious requests. User-agent signals can be spoofed and do not prove a visitor is a bot.</p></section>
    ${costPanel(scope, costs, sites, table, esc, format)}
-   <section class="dashboard-panel"><div class="section-heading"><h2>Application protection</h2><button class="text-button" data-action="protection">Configure protection</button></div>${rowList(
-     scoped.map((s) => {
-       const p =
-         protection.find((p) => p.site_id === s.id)?.settings ||
-         defaultProtection;
-       return s.policies?.length
-         ? `<div class="dashboard-row"><strong>${esc(s.name)}</strong><span>Policies: ${s.policies.map((p) => esc(p.name)).join(", ")}</span><a href="#policies">Manage</a></div>`
-         : `<div class="dashboard-row"><strong>${esc(s.name)}</strong><span>HTTP flood: ${esc(p.mode)}</span><span>Bot signals: ${esc(p.bot_mode)}</span></div>`;
-     }),
-     "Add a proxy host to configure application protection.",
-   )}<p class="muted">Local-mode budgets apply per replica; Redis/Dragonfly shares budgets. Settings reach replicas within the configuration refresh interval.</p></section>
    <section class="dashboard-panel"><div class="section-heading"><h2>Recent requests</h2><span class="muted">Latest 20 in this scope</span></div>${
      r.recent.length
        ? table(
