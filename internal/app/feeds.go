@@ -420,12 +420,18 @@ func (a *App) FeedWorker(ctx context.Context) {
 		}
 	}
 }
+
+// feedCreateInput is the request shape of POST /api/rule-feeds. It is a
+// named type so the application-scope check decodes exactly the request
+// the handler decodes.
+type feedCreateInput struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	SiteID int64  `json:"site_id"`
+}
+
 func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) error {
-	var body struct {
-		Name   string `json:"name"`
-		URL    string `json:"url"`
-		SiteID int64  `json:"site_id"`
-	}
+	var body feedCreateInput
 	if e := decode(w, r, &body); e != nil {
 		return e
 	}
