@@ -84,9 +84,9 @@ type proxyProtocolConn struct {
 }
 
 // proxyProtocolClaim is what a connection's PROXY protocol header said about
-// the client. parsed tells a connection that carried a header from one the
-// listener never wrapped: both leave addr invalid, but a header that named no
-// address (v1 UNKNOWN, v2 LOCAL, v2 AF_UNSPEC) still proves the connection
+// the client. parsed tells apart a connection that carried a header from one
+// the listener never wrapped: both leave addr invalid, but a header that named
+// no address (v1 UNKNOWN, v2 LOCAL, v2 AF_UNSPEC) still proves the connection
 // arrived through the TCP load balancer, which forwards HTTP bytes untouched
 // and so cannot have written any client-address header on the request.
 type proxyProtocolClaim struct {
