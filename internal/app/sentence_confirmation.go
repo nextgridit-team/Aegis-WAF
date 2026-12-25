@@ -201,7 +201,7 @@ func cachedCommandNames(pattern *regexp.Regexp) (map[string]struct{}, bool) {
 // line holds the name of a shell or command in a spelling the pattern reads.
 func sentenceTimeSafe(pattern *regexp.Regexp, rest string) bool {
 	rest = sentenceTimeSpaced(rest)
-	if sentenceTimeCommand.MatchString(rest) {
+	if sentenceTimeCommand.MatchString(rest) || pattern == nil {
 		return false
 	}
 	names := sentenceCommandNames(pattern)
