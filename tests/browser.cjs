@@ -453,7 +453,7 @@ const { execFileSync } = require("node:child_process");
     );
     await nav("Traffic").click();
     await page
-      .getByRole("heading", { name: "Traffic evidence", exact: true })
+      .getByRole("heading", { name: "Traffic", exact: true })
       .waitFor();
     const captureRow = page
       .getByRole("region", { name: "Traffic capture settings", exact: true })
@@ -1354,7 +1354,7 @@ const { execFileSync } = require("node:child_process");
         await nav(label).click();
         await page
           .getByRole("heading", {
-            name: label === "Traffic" ? "Traffic evidence" : (label === "Rule feeds" || label === "Signature sets") ? "Rules" : label,
+            name: (label === "Rule feeds" || label === "Signature sets") ? "Rules" : label,
             exact: true,
           })
           .waitFor();
@@ -1385,7 +1385,7 @@ const { execFileSync } = require("node:child_process");
         await nav(label).click();
         await page
           .getByRole("heading", {
-            name: label === "Traffic" ? "Traffic evidence" : (label === "Rule feeds" || label === "Signature sets") ? "Rules" : label,
+            name: (label === "Rule feeds" || label === "Signature sets") ? "Rules" : label,
             exact: true,
           })
           .waitFor();
