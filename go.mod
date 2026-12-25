@@ -3,9 +3,9 @@ module github.com/nextgridit-team/Aegis-WAF
 go 1.26.0
 
 require (
-	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.8.1
+	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.9.0
 	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.30.0
-	github.com/corazawaf/coraza/v3 v3.8.2
+	github.com/corazawaf/coraza/v3 v3.9.0
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/dchest/captcha v1.1.0
 	github.com/go-acme/lego/v4 v4.35.2
