@@ -215,6 +215,21 @@ class ScenarioContractTest(unittest.TestCase):
             self.assertTrue(callable(module.setup))
             self.assertTrue(callable(module.run))
 
+    def test_cve_no_rule_rollback_failure_raises(self):
+        session = empty_session({
+            "simulate_rule_impact": '{"simulation_id": "sim-1"}',
+            "management_operation": '{"id": 1}'})
+        original_wait, original_request = lib.wait_until, lib.http_request
+        lib.wait_until = lambda check, seconds=30, interval=1.0: False
+        lib.http_request = lambda port, method, path, host, body=None: (405, b"")
+        try:
+            with self.assertRaises(lib.DrillError):
+                scenario_cve_no_rule._roll_back(session,
+                    {"policy_id": 1, "policy_revision": 2})
+        finally:
+            lib.wait_until, lib.http_request = original_wait, original_request
+        self.assertFalse(session.observations["rollback_restored_observe"])
+
 
 if __name__ == "__main__":
     unittest.main()

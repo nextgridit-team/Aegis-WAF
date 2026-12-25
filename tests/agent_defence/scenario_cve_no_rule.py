@@ -236,5 +236,7 @@ def _roll_back(session, context):
     restored = lib.wait_until(lambda: lib.http_request(session.state["public_port"], "POST",
         ATTACK_PATH, HOST)[0] == 405, seconds=20, interval=1.0)
     session.observe("rollback_restored_observe", bool(restored))
+    if not restored:
+        raise lib.DrillError("rollback did not restore the proof-of-concept response to 405")
     session.observe("tool_calls", len(session.steps))
     session.observe("mcp_bytes", sum(step["bytes"] for step in session.steps))
