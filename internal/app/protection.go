@@ -161,14 +161,33 @@ func (p *protectionPolicy) exemptions(ip netip.Addr) []string {
 	}
 	return out
 }
+
+// forwardedProtoTrusted reports whether X-Forwarded-Proto counts on this
+// request. The header is written by the last HTTP-speaking hop toward the
+// client, so it is honoured only when that hop is a trusted proxy: the
+// transport peer when the connection carried no PROXY protocol header, or a
+// PROXY protocol claim whose own address is a trusted proxy (the chained shape,
+// where resolution continues into the client-address header). A claim that
+// supplied the client address, or named none, came through a TCP load balancer
+// that forwards HTTP bytes untouched and cannot write headers, so the client
+// wrote any X-Forwarded-Proto on that connection and it is not read.
+func (p *protectionPolicy) forwardedProtoTrusted(r *http.Request) bool {
+	if !p.trusts(transportPeer(r)) {
+		return false
+	}
+	claim := proxyProtocolClaimOf(r)
+	if !claim.parsed {
+		return true
+	}
+	return claim.addr.IsValid() && p.trusts(claim.addr)
+}
+
 func (p *protectionPolicy) forwardedProto(r *http.Request) string {
 	proto := "http"
 	if r.TLS != nil {
 		proto = "https"
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	peer, _ := netip.ParseAddr(host)
-	if p.trusts(peer.Unmap()) && len(r.Header.Values("X-Forwarded-Proto")) == 1 {
+	if p.forwardedProtoTrusted(r) && len(r.Header.Values("X-Forwarded-Proto")) == 1 {
 		v := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
 		if v == "http" || v == "https" {
 			proto = v
@@ -180,33 +199,70 @@ func (p *protectionPolicy) clientIP(r *http.Request) netip.Addr {
 	ip, _ := p.resolveClientIP(r)
 	return ip
 }
-func (p *protectionPolicy) resolveClientIP(r *http.Request) (netip.Addr, bool) {
+
+// transportPeer is the direct connection peer of a request, never a header.
+func transportPeer(r *http.Request) netip.Addr {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	peer, _ := netip.ParseAddr(host)
-	peer = peer.Unmap()
+	return peer.Unmap()
+}
+
+// resolveClientIP returns the client address and whether it came from a
+// configured trusted source. The transport peer is the client unless it is in
+// the trusted-proxy set; then the next hop toward the client comes from a
+// PROXY protocol header on the connection (when the listener supplied one) and
+// from the one configured client-address header, one hop at a time, stopping
+// at the first untrusted address. A PROXY protocol header that named no client
+// address (v1 UNKNOWN, v2 LOCAL, v2 AF_UNSPEC) also ends at the transport
+// peer: the load balancer forwards HTTP bytes untouched, so a forwarding
+// header on that connection was written by the client and is never read. A
+// missing, malformed or oversized chain, like an addressless PROXY protocol
+// header, resolves to the transport peer with reliable=false, which keeps the
+// request ineligible for CIDR exemptions.
+func (p *protectionPolicy) resolveClientIP(r *http.Request) (netip.Addr, bool) {
+	peer := transportPeer(r)
 	if !p.trusts(peer) {
 		return peer, peer.IsValid()
 	}
-	header := "x-forwarded-for"
+	ip := peer
+	if claim := proxyProtocolClaimOf(r); claim.parsed {
+		if !claim.addr.IsValid() {
+			return peer, false
+		}
+		ip = claim.addr
+	}
+	if !p.trusts(ip) {
+		return ip, true
+	}
+	if p.clientHeader() == "x-forwarded-for" {
+		return p.walkForwardedFor(r, peer, ip)
+	}
+	return p.singleClientHeader(r, peer)
+}
+
+func (p *protectionPolicy) clientHeader() string {
 	if p.ClientIPHeader != "" {
-		header = p.ClientIPHeader
+		return p.ClientIPHeader
 	}
-	if header != "x-forwarded-for" {
-		if len(r.Header.Values(header)) != 1 {
-			return peer, false
+	return "x-forwarded-for"
+}
+
+// walkForwardedFor walks the configured X-Forwarded-For chain right to left
+// from the trusted hop toward the client and stops at the first untrusted
+// address, so a forged prefix can never become the identity.
+func (p *protectionPolicy) walkForwardedFor(r *http.Request, peer, ip netip.Addr) (netip.Addr, bool) {
+	values := r.Header.Values("X-Forwarded-For")
+	if len(values) == 0 {
+		// A trusted PROXY protocol hop still supplied a usable client address.
+		if ip != peer {
+			return ip, true
 		}
-		ip, e := netip.ParseAddr(strings.TrimSpace(r.Header.Get(header)))
-		if e != nil || ip.Zone() != "" {
-			return peer, false
-		}
-		return ip.Unmap(), true
+		return peer, false
 	}
-	// Walk from the transport peer towards the client. Never accept arbitrary leftmost input.
-	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	parts := strings.Split(strings.Join(values, ","), ",")
 	if len(parts) > 32 {
 		return peer, false
 	}
-	ip := peer
 	for n := len(parts) - 1; n >= 0 && p.trusts(ip); n-- {
 		next, e := netip.ParseAddr(strings.TrimSpace(parts[n]))
 		if e != nil || next.Zone() != "" {
@@ -215,6 +271,21 @@ func (p *protectionPolicy) resolveClientIP(r *http.Request) (netip.Addr, bool) {
 		ip = next.Unmap()
 	}
 	return ip, true
+}
+
+// singleClientHeader reads a header that carries exactly one address
+// (x-real-ip, cf-connecting-ip): one value, one valid address, from the
+// trusted peer only.
+func (p *protectionPolicy) singleClientHeader(r *http.Request, peer netip.Addr) (netip.Addr, bool) {
+	values := r.Header.Values(p.clientHeader())
+	if len(values) != 1 {
+		return peer, false
+	}
+	ip, e := netip.ParseAddr(strings.TrimSpace(values[0]))
+	if e != nil || ip.Zone() != "" {
+		return peer, false
+	}
+	return ip.Unmap(), true
 }
 
 type rateKey struct {
