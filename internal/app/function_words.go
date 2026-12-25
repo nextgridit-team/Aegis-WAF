@@ -131,7 +131,7 @@ func sqlRulePattern(files signatureFS, id int) *regexp.Regexp {
 	if sqlFunctionRules.sources[id] == source {
 		return sqlFunctionRules.patterns[id]
 	}
-	pattern, e := regexp.Compile("(?sm)" + strings.ReplaceAll(source, `\"`, `"`))
+	pattern, e := regexp.Compile("(?s)" + strings.ReplaceAll(source, `\"`, `"`))
 	if e != nil {
 		return nil
 	}

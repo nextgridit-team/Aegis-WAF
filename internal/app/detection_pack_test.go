@@ -64,7 +64,7 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 // on their requests the way a binding carries them, or the per-transaction
 // tuning reads unset fields. The pack joins the set only when the options
 // select it, exactly as the snapshot refresh derives the set.
-func compilePackRuntime(t *testing.T, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
+func compilePackRuntime(t testing.TB, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
 	t.Helper()
 	merged := set
 	if options.DetectionPack {

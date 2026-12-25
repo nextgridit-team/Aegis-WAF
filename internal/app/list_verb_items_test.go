@@ -238,13 +238,13 @@ func TestShortListItemsSharedDecision(t *testing.T) {
 		"* Update translations\n1. Create account",
 	} {
 		result, blocked := structuredInspect(t, value, nil)
-		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) || slices.Contains(result.ProseWaived, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
 	for _, value := range []string{"* Update translations", "- Update translations", "+ Update translations", "* Create account\n* Load more items"} {
 		result, blocked := structuredInspect(t, value, nil)
-		if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) {
+		if blocked || !slices.Equal(result.ProseWaived, []int{statementLineRule, statementRule}) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
@@ -254,7 +254,7 @@ func TestShortListItemsNextLineRefused(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"* Update\ndrop table members", "* Create\n+ drop table members", "* Create account\nDrop table members"} {
 		result, blocked := structuredInspect(t, value, nil)
-		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) || slices.Contains(result.ProseWaived, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
@@ -276,7 +276,7 @@ func TestShortListItemsStatementWordRefused(t *testing.T) {
 		"* Create immutable table t1 (a int)", "* Drop blockchain table t1",
 	} {
 		result, blocked := structuredInspect(t, value, nil)
-		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) || slices.Contains(result.ProseWaived, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
@@ -286,7 +286,7 @@ func TestShortListItemsPassWithEvidence(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"* Update translations", "* Create account", "* Load more items"} {
 		result, blocked := structuredInspect(t, value, nil)
-		if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) || !slices.Contains(result.RuleIDs, statementRule) {
+		if blocked || !slices.Equal(result.ProseWaived, []int{statementLineRule, statementRule}) || !slices.Contains(result.RuleIDs, statementRule) || !slices.Contains(result.RuleIDs, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 		if result, blocked := structuredInspect(t, value, func(o *managedSignatureOptions) { o.ProseStructured = "off" }); !blocked || len(result.ProseWaived) > 0 {
@@ -294,7 +294,7 @@ func TestShortListItemsPassWithEvidence(t *testing.T) {
 		}
 	}
 	result, blocked := structuredInspect(t, shortVerbNotes, nil)
-	if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) || !slices.Contains(result.RuleIDs, statementRule) {
+	if blocked || !slices.Equal(result.ProseWaived, []int{statementLineRule}) || !slices.Contains(result.RuleIDs, statementLineRule) {
 		t.Errorf("notes: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
 	valid := "note=" + url.QueryEscape("* Update translations")

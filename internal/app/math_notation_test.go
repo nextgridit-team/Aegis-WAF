@@ -97,7 +97,7 @@ func mathRules(t testing.TB) map[int]*regexp.Regexp {
 			if !found || start < 0 {
 				t.Fatalf("rule %s not found", text)
 			}
-			rules[id] = regexp.MustCompile("(?sm)" + before[start+len(`"@rx `):strings.LastIndex(before, `"`)])
+			rules[id] = regexp.MustCompile("(?s)" + before[start+len(`"@rx `):strings.LastIndex(before, `"`)])
 		}
 	}
 	return rules
