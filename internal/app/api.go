@@ -304,6 +304,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/upstreams/test", a.wrap(true, a.testUpstream))
 	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
 	m.HandleFunc("PUT /api/sites/{id}", a.wrap(true, a.saveSite))
+	m.HandleFunc("POST /api/sites/{id}/protection/fix", a.wrap(true, a.fixProtection))
 	m.HandleFunc("DELETE /api/sites/{id}", a.wrap(true, a.deleteSite))
 	m.HandleFunc("GET /api/sites/{id}/api-contract", a.wrap(true, a.apiContractCurrent))
 	m.HandleFunc("POST /api/sites/{id}/api-contract", a.wrap(true, a.apiContractImport))
@@ -539,8 +540,8 @@ func (a *App) listArgs(w http.ResponseWriter, r *http.Request, sql string, args 
 	respond(w, 200, json.RawMessage(data))
 	return nil
 }
-func (a *App) listSites(w http.ResponseWriter, r *http.Request, _ identity) error {
-	return a.list(w, r, "SELECT s.*,coalesce((SELECT (aa.settings->>'enabled')::bool FROM application_access aa WHERE aa.site_id=s.id),false) AS access_required,p.settings AS protection,h.settings AS headers,coalesce((SELECT jsonb_agg(jsonb_build_object('id',pol.id,'name',pol.spec->>'name','mode',pol.spec->>'mode','revision',pol.revision,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,pol.id) FROM policy_assignments b JOIN policies pol ON pol.id=b.policy_id WHERE b.site_id=s.id),'[]'::jsonb) AS policies FROM sites s LEFT JOIN protection_settings p ON p.site_id=s.id LEFT JOIN proxy_headers h ON h.site_id=s.id ORDER BY s.id")
+func (a *App) listSites(w http.ResponseWriter, r *http.Request, i identity) error {
+	return a.serveSiteList(w, r, i.ApplicationScope)
 }
 func (a *App) listCertificates(w http.ResponseWriter, r *http.Request, _ identity) error {
 	return a.list(w, r, `SELECT c.id,c.name,c.origin,c.domains,c.issuer,c.not_before,c.not_after,c.account_id,c.challenge_type,c.dns_credential_id,c.renew_before_days,CASE WHEN c.origin='acme' THEN c.not_after-(`+certificateRenewalWindowSQL+`) END AS renewal_due_at,c.updated_at,EXISTS(SELECT 1 FROM dns_challenges d JOIN jobs j ON j.id=d.job_id WHERE j.certificate_id=c.id) AS pending_dns_cleanup,CASE WHEN c.not_before IS NULL THEN 'pending' WHEN now()<c.not_before THEN 'not yet valid' WHEN now()>=c.not_after THEN 'expired' ELSE 'valid' END AS validity,coalesce((SELECT jsonb_agg(jsonb_build_object('id',s.id,'name',s.name)) FROM sites s WHERE s.certificate_id=c.id),'[]'::jsonb) AS assigned_sites FROM certificates c ORDER BY c.id`)
@@ -584,10 +585,53 @@ func (a *App) change(ctx context.Context, fn func(pgx.Tx) error) error {
 	}
 	return tx.Commit(ctx)
 }
+
+// resolveInitialPolicyID picks the default Observe baseline when the create
+// request omits initial_policy_id. An explicit 0 keeps the pre-default
+// behaviour and an explicit id is used as given.
+func resolveInitialPolicyID(ctx context.Context, tx pgx.Tx, requested *int64) (int64, error) {
+	if requested != nil {
+		return *requested, nil
+	}
+	var id *int64
+	e := tx.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key=$1", baselineObservePolicyKey).Scan(&id)
+	if errors.Is(e, pgx.ErrNoRows) || (e == nil && id == nil) {
+		return 0, apiError{409, "the baseline Observe policy is unavailable; choose an initial policy or create the application without a policy"}
+	}
+	if e != nil {
+		return 0, e
+	}
+	return *id, nil
+}
+
+// assignInitialPolicy attaches a policy as the application's default scope in
+// the same transaction as its creation.
+func assignInitialPolicy(ctx context.Context, tx pgx.Tx, siteID, policyID int64, actor string) error {
+	var revision int64
+	var raw []byte
+	e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", policyID).Scan(&revision, &raw)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return invalid("selected initial policy no longer exists")
+	}
+	if e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, "INSERT INTO policy_assignments(policy_id,site_id,source_cidrs,priority) VALUES($1,$2,'{}',10000)", policyID, siteID); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, "UPDATE policies SET revision=revision+1 WHERE id=$1", policyID); e != nil {
+		return e
+	}
+	if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) VALUES($1,$2,$3,$4)", policyID, revision+1, raw, actor); e != nil {
+		return e
+	}
+	return audit(ctx, tx, actor, "policy.application_assigned", strconv.FormatInt(policyID, 10))
+}
+
 func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error {
 	var input struct {
 		Site
-		InitialPolicyID int64                `json:"initial_policy_id"`
+		InitialPolicyID *int64               `json:"initial_policy_id"`
 		UpstreamTLS     *upstreamTLSSettings `json:"upstream_tls"`
 	}
 	if e := decode(w, r, &input); e != nil {
@@ -600,7 +644,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 	if e := normalizeSiteTraffic(&s); e != nil {
 		return e
 	}
-	if input.InitialPolicyID < 0 || (r.Method != "POST" && input.InitialPolicyID != 0) {
+	if input.InitialPolicyID != nil && (*input.InitialPolicyID < 0 || (r.Method != "POST" && *input.InitialPolicyID != 0)) {
 		return invalid("initial policy is only supported when creating an application")
 	}
 	if s.Headers != nil {
@@ -736,25 +780,15 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 				return e
 			}
 		}
-		if input.InitialPolicyID != 0 {
-			var revision int64
-			var raw []byte
-			if e := tx.QueryRow(r.Context(), "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", input.InitialPolicyID).Scan(&revision, &raw); e == pgx.ErrNoRows {
-				return invalid("selected initial policy no longer exists")
-			} else if e != nil {
+		if r.Method == "POST" {
+			initialPolicy, e := resolveInitialPolicyID(r.Context(), tx, input.InitialPolicyID)
+			if e != nil {
 				return e
 			}
-			if _, e := tx.Exec(r.Context(), "INSERT INTO policy_assignments(policy_id,site_id,source_cidrs,priority) VALUES($1,$2,'{}',10000)", input.InitialPolicyID, s.ID); e != nil {
-				return e
-			}
-			if _, e := tx.Exec(r.Context(), "UPDATE policies SET revision=revision+1 WHERE id=$1", input.InitialPolicyID); e != nil {
-				return e
-			}
-			if _, e := tx.Exec(r.Context(), "INSERT INTO policy_revisions(policy_id,revision,spec,actor) VALUES($1,$2,$3,$4)", input.InitialPolicyID, revision+1, raw, i.Username); e != nil {
-				return e
-			}
-			if e := audit(r.Context(), tx, i.Username, "policy.application_assigned", strconv.FormatInt(input.InitialPolicyID, 10)); e != nil {
-				return e
+			if initialPolicy != 0 {
+				if e := assignInitialPolicy(r.Context(), tx, s.ID, initialPolicy, i.Username); e != nil {
+					return e
+				}
 			}
 		}
 		// The save path (including PUT) can activate configurations by

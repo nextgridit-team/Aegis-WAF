@@ -138,7 +138,7 @@ func TestPolicySaveRejectsRichTextFieldKeys(t *testing.T) {
 // the read-back returns the application's set.
 func TestApplicationDeclarationsAPI(t *testing.T) {
 	api := exceptionsAPITest(t)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0,
 		"name": "Declarations app", "hostnames": []string{"declarations.test"},
 		"upstream": "http://127.0.0.1:9", "enabled": true,
 	}, 200))

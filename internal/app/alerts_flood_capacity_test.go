@@ -64,7 +64,7 @@ func TestFloodCapacityAlert(t *testing.T) {
 	defer upstream.Close()
 	protection := defaultProtection()
 	protection.Mode = "observe"
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Sprayed app", "hostnames": []string{"sprayed.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Sprayed app", "hostnames": []string{"sprayed.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	input := policyInput{Spec: policySpecInput{Name: "Sprayed policy", Mode: "observe", FloodEnabled: true, RequestsPerSecond: 100000, Burst: 100000, SiteRequestsPerSecond: 100000, SiteBurst: 100000, BotEnabled: true, BotChallenge: botChallengeSettings{Enabled: true, Threshold: 90, ClearanceMinutes: 30, RequestsPerSecond: 25, Burst: 50}, Groups: []policyGroupInput{}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
 	mustID(t, api.call("POST", "/api/policies", input, 200))
 	if e := a.refresh(ctx); e != nil {

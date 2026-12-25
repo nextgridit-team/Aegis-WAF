@@ -86,7 +86,7 @@ func captchaFixture(t *testing.T) (*App, *App, testAPI, int64, *atomic.Int64) {
 	p := defaultProtection()
 	p.BotMode = "block"
 	p.BotChallenge.Enabled = true
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Captcha app", "hostnames": []string{"bot.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Captcha app", "hostnames": []string{"bot.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
 	for _, app := range []*App{a, b} {
 		if e := app.refresh(context.Background()); e != nil {
 			t.Fatal(e)

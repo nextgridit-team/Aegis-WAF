@@ -6,6 +6,12 @@ Request rate (HTTP QPS/RPS) means completed requests over the trailing ten secon
 
 Every replica publishes a small PostgreSQL heartbeat once per second. The dashboard aggregates replicas reporting within ten seconds; a failed replica can remain visible during that interval. Access logs are best effort, so statistics can undercount during queue saturation or database outages. The dashboard warns when reporting replicas have dropped logs since starting. No synthetic traffic is added to product statistics; live-map animations represent recorded requests, and unavailable locations stay explicit.
 
+## Application protection overview
+
+The dashboard shows protection totals for Protected, Watching, Partly protected, Not protected and Off, and lists each application's server-computed protection state. Each total links to Applications filtered to that state, and the same totals and per-application states are available from `GET /api/dashboard` as `protection_totals` and `application_statuses`, using the same read scope as the rest of the dashboard and `list_applications`. See [application protection](applications.md#understand-protection) for the state definitions, reasons, per-scope details and one-click fixes. Certificate and upstream problems stay in separate badges and never alter the protection total.
+
+![Dashboard protection totals and application states using synthetic fixture data](screenshots/protection-status/dashboard-all-states-1440-light.png)
+
 ## Country map
 
 Choose **Enable map locations**, review the DB-IP Lite CC BY 4.0 license, and download the current country database. This is an outbound database download; no visitor IP is sent to a geolocation service. PostgreSQL stores the database, each replica caches it in memory, and configuration version refresh distributes updates. Existing cached data survives database unavailability. A failed download preserves the previous database. Use **Update database** periodically for a new monthly release.

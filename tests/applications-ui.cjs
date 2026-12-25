@@ -7,6 +7,8 @@ const path = require("node:path");
   const artifacts =
     process.env.BROWSER_ARTIFACT_DIR || "/tmp/aegis-applications-ui";
   fs.mkdirSync(artifacts, { recursive: true });
+  const shotDir = process.env.PROTECTION_SCREENSHOT_DIR;
+  if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
   const server = http.createServer((req, res) => {
     const file = path.join(
       __dirname,
@@ -102,7 +104,41 @@ const path = require("node:path");
           { site_id: 1, source_cidrs: ["10.0.0.0/8"], priority: 100 },
         ],
       },
+      {
+        id: 3,
+        revision: 1,
+        built_in: true,
+        built_in_key: "baseline-protection-observe",
+        spec: {
+          ...structuredClone(base),
+          name: "Baseline protection (Observe)",
+          mode: "observe",
+        },
+        applications: [],
+      },
     ];
+    const protectionTotals = () => {
+      const totals = { protected: 0, watching: 0, partial: 0, unprotected: 0, off: 0 };
+      for (const s of sites) if (s.protection_status) totals[s.protection_status.state]++;
+      return totals;
+    };
+    const protectionStatus = (state, reason, scopes) => ({
+      state,
+      reason,
+      scopes: scopes || [
+        {
+          addresses: [],
+          level:
+            state === "off"
+              ? "unprotected"
+              : state === "partial"
+                ? "watching"
+                : state,
+          reason,
+          policies: [],
+        },
+      ],
+    });
     const local = {
       mode: "off",
       bot_mode: "off",
@@ -114,7 +150,7 @@ const path = require("node:path");
       flood_exempt_cidrs: [],
       bot_exempt_cidrs: [],
     };
-    const app = (id, name) => ({
+    const app = (id, name, protection_status) => ({
       id,
       name,
       hostnames: [`app${id}.example.test`],
@@ -126,17 +162,44 @@ const path = require("node:path");
       protection: local,
       traffic_profile: "web",
       policies: [],
+      protection_status: protection_status || protectionStatus("unprotected", "No policy is assigned; rate limits and bot checks do not inspect requests."),
     });
     let sites = [
-      app(1, "Customer portal"),
-      { ...app(2, "Billing API"), traffic_profile: "api" },
+      app(1, "Customer portal", protectionStatus("partial", "Some clients block attacks; others only record matches.", [
+        {
+          addresses: [],
+          level: "watching",
+          reason: "Request inspection is in Observe mode.",
+          policies: [
+            { id: 1, name: "Public baseline", revision: 3, mode: "observe", priority: 10000 },
+          ],
+        },
+        {
+          addresses: ["10.0.0.0/8"],
+          level: "protected",
+          reason: "Request inspection blocks attacks.",
+          policies: [
+            { id: 2, name: "Office policy", revision: 1, mode: "block", priority: 100 },
+          ],
+        },
+      ])),
+      app(2, "Billing API", protectionStatus("protected", "Request inspection blocks attacks for every client.", [
+        { addresses: [], level: "protected", reason: "Request inspection blocks attacks.", policies: [{ id: 2, name: "Office policy", revision: 1, mode: "block", priority: 10000 }] },
+      ])),
       {
         ...app(3, "New application"),
         certificate_id: null,
         redirect_https: false,
       },
-      { ...app(4, "Paused workspace"), enabled: false },
-      { ...app(5, "Legacy console"), certificate_id: 2 },
+      { ...app(4, "Paused workspace"), enabled: false, protection_status: protectionStatus("off", "Application is disabled.") },
+      {
+        ...app(5, "Legacy console"),
+        certificate_id: 2,
+        upstream_problem: "Upstream returned HTTP 502 on the last check.",
+        protection_status: protectionStatus("watching", "Request inspection records matches and allows traffic for every client.", [
+          { addresses: [], level: "watching", reason: "Request inspection is in Observe mode.", policies: [{ id: 1, name: "Public baseline", revision: 3, mode: "observe", priority: 10000 }] },
+        ]),
+      },
     ];
     const certs = [
       {
@@ -229,6 +292,7 @@ const path = require("node:path");
     let failPolicies = false,
       failTraffic = false,
       delayTraffic,
+      meRole = "owner",
       staleRelease;
     await page.route("**/api/**", async (route) => {
       const req = route.request(),
@@ -238,11 +302,11 @@ const path = require("node:path");
         status = 200;
       if (p === "/api/setup") json = { setup_required: false };
       if (p === "/api/me")
-        json = { username: "application-review", csrf: "fixture" };
+        json = { username: "application-review", csrf: "fixture", role: meRole };
       if (p === "/api/status")
         json = { database_available: true, configuration_version: 42 };
-      if (p === "/api/sites")
-        json = sites.map((s) => ({
+      if (p === "/api/sites") {
+        const rows = sites.map((s) => ({
           ...s,
           policies: policies.flatMap((p) =>
             p.applications
@@ -257,6 +321,10 @@ const path = require("node:path");
               })),
           ),
         }));
+        json = url.searchParams.get("include_totals")
+          ? { applications: rows, protection_totals: protectionTotals() }
+          : rows;
+      }
       if (p === "/api/certificates") json = certs;
       if (p === "/api/policies") {
         json = policies;
@@ -285,6 +353,12 @@ const path = require("node:path");
         json = {
           ...report,
           site_id: Number(url.searchParams.get("site_id")),
+          protection_totals: protectionTotals(),
+          application_statuses: sites.map((s) => ({
+            site_id: s.id,
+            name: s.name,
+            protection_status: s.protection_status,
+          })),
           ...(url.searchParams.get("site_id") === "2"
             ? {
                 recent: [],
@@ -355,6 +429,22 @@ const path = require("node:path");
           evidence: null,
           policy_snapshot: { ...base, mode: "block" },
         };
+      if (p.match(/^\/api\/sites\/\d+\/protection\/fix$/) && req.method() === "POST") {
+        const sid = Number(p.split("/")[3]);
+        const site = sites.find((s) => s.id === sid);
+        const b = req.postDataJSON();
+        if (site && b.action === "watch") {
+          site.protection_status = protectionStatus("watching", "Request inspection records matches and allows traffic for every client.", [
+            { addresses: [], level: "watching", reason: "Request inspection is in Observe mode.", policies: [{ id: 3, name: "Baseline protection (Observe)", revision: 1, mode: "observe", priority: 10000 }] },
+          ]);
+        }
+        if (site && b.action === "block") {
+          site.protection_status = protectionStatus("protected", "Request inspection blocks attacks for every client.", [
+            { addresses: [], level: "protected", reason: "Request inspection blocks attacks.", policies: [{ id: 1, name: "Public baseline", revision: 3, mode: "block", priority: 10000 }] },
+          ]);
+        }
+        json = { applied: true };
+      }
       if (req.method() !== "GET" && p !== "/api/policy-capacity/check") {
         // The save-time capacity preflight is expected editor chatter, not a
         // policy write: the editor POSTs /policy-capacity/check before every
@@ -392,9 +482,9 @@ const path = require("node:path");
     const row = page
       .locator("#application-list tr")
       .filter({ hasText: "Customer portal" });
-    assert.match(await row.innerText(), /Observe/);
-    assert.match(await row.innerText(), /Signatures Observe/);
-    assert.match(await row.innerText(), /1 CIDR overrides/);
+    assert.match(await row.innerText(), /Partly protected/);
+    assert.match(await row.innerText(), /Some clients block attacks/);
+    assert.match(await page.locator(".protection-totals").innerText(), /Protected/);
     await page.screenshot({
       path: path.join(artifacts, "applications-overview.png"),
       fullPage: true,
@@ -417,7 +507,7 @@ const path = require("node:path");
     await page
       .getByLabel("Filter applications", { exact: true })
       .selectOption("attention");
-    assert.equal(await page.locator("#application-list tbody tr").count(), 3);
+    assert.equal(await page.locator("#application-list tbody tr").count(), 2);
     await page
       .getByLabel("Filter applications", { exact: true })
       .selectOption("all");
@@ -630,11 +720,12 @@ const path = require("node:path");
     await go("applications");
     assert.match(
       await page.locator("#application-list").innerText(),
-      /Unavailable/,
+      /Partly protected/,
     );
-    assert.doesNotMatch(
-      await page.locator("#application-list").innerText(),
-      /Signatures Observe/,
+    await go("applications/1");
+    assert.match(
+      await page.locator("#application-protection").innerText(),
+      /could not be loaded/,
     );
     failPolicies = false;
     failTraffic = true;
@@ -642,7 +733,7 @@ const path = require("node:path");
     await page.getByRole("heading", { name: "Traffic unavailable" }).waitFor();
     assert.match(
       await page.locator("#view").innerText(),
-      /Protection by client scope/,
+      /Assigned policy details/,
     );
     failTraffic = false;
     delayTraffic = true;
@@ -663,6 +754,133 @@ const path = require("node:path");
       0,
       "late traffic must not overwrite navigation",
     );
+    // Protection status: all five server states, totals, URL filter, fixes
+    // and separate certificate/upstream badges.
+    const statusShot = async (name, options = {}) => {
+      if (!shotDir) return;
+      await page.screenshot({
+        path: path.join(shotDir, name + ".png"),
+        fullPage: true,
+        animations: "disabled",
+        ...options,
+      });
+    };
+    for (const state of ["Protected", "Watching", "Partly protected", "Not protected", "Off"]) {
+      assert.match(await page.locator("#application-list").innerText(), new RegExp(state));
+    }
+    const legacyRow = page.locator("#application-list tr").filter({ hasText: "Legacy console" });
+    assert.match(await legacyRow.innerText(), /Certificate expired/);
+    assert.match(await legacyRow.innerText(), /Upstream problem/);
+    assert.match(await legacyRow.innerText(), /Watching/);
+    const totals = page.locator(".application-protection-totals .protection-totals");
+    assert.match(await totals.locator('[data-protection-total="protected"]').innerText(), /1/);
+    assert.match(await totals.locator('[data-protection-total="partial"]').innerText(), /1/);
+    assert.match(await totals.locator('[data-protection-total="watching"]').innerText(), /1/);
+    assert.match(await totals.locator('[data-protection-total="unprotected"]').innerText(), /1/);
+    assert.match(await totals.locator('[data-protection-total="off"]').innerText(), /1/);
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await statusShot("applications-all-states-1440-light");
+    await page.locator(".protection-totals").first().getByRole("link", { name: /Not protected/ }).click();
+    await page.waitForFunction(() => location.hash.includes("protection=unprotected"));
+    assert.equal(await page.getByLabel("Filter by protection status").inputValue(), "unprotected");
+    assert.equal(await page.locator("#application-list tbody tr").count(), 1);
+    assert.match(await page.locator("#application-list").innerText(), /New application/);
+    await page.getByRole("link", { name: "Clear filter", exact: true }).click();
+    assert.equal(await page.locator("#application-list tbody tr").count(), 5);
+    assert.doesNotMatch(await page.evaluate(() => location.hash), /protection=/);
+    await page.getByLabel("Filter by protection status").focus();
+    await page.getByLabel("Filter by protection status").selectOption("watching");
+    assert.equal(await page.getByLabel("Filter by protection status").inputValue(), "watching");
+    assert.match(await page.evaluate(() => location.hash), /protection=watching/);
+    assert.equal(await page.locator("#application-list tbody tr").count(), 1);
+    await page.getByLabel("Filter by protection status").selectOption("all");
+    // Dashboard totals link and all five states.
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    const dashTotals = page.locator(".dashboard-protection .protection-totals");
+    assert.match(await dashTotals.innerText(), /Protected/);
+    assert.match(await dashTotals.innerText(), /Partly protected/);
+    assert.match(await dashTotals.innerText(), /Not protected/);
+    await statusShot("dashboard-all-states-1440-light");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await go("applications");
+    await statusShot("applications-all-states-390-light");
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    await statusShot("dashboard-all-states-390-light");
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await page.getByRole("button", { name: "Switch color theme" }).click();
+    await page.waitForTimeout(200);
+    await go("applications");
+    await statusShot("applications-all-states-1440-dark");
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    await statusShot("dashboard-all-states-1440-dark");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await go("applications");
+    await statusShot("applications-all-states-390-dark");
+    await go("dashboard");
+    await page.locator("#dashboard-data .dashboard-protection").waitFor();
+    await statusShot("dashboard-all-states-390-dark");
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    // Creation form preselects the Observe baseline.
+    await go("applications");
+    await page.getByRole("button", { name: /Add application/ }).first().click();
+    await page.locator("#site-form").waitFor();
+    assert.equal(await page.getByLabel("Initial protection policy").inputValue(), "3");
+    await statusShot("application-create-1440-dark");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await statusShot("application-create-390-dark");
+    await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+    await page.getByRole("button", { name: "Switch color theme" }).click();
+    await page.waitForTimeout(200);
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await page.getByRole("button", { name: /Add application/ }).first().click();
+    await page.locator("#site-form").waitFor();
+    await statusShot("application-create-1440-light");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await statusShot("application-create-390-light");
+    await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    // Start watching one click on the unprotected application.
+    const newRow = page.locator("#application-list tr").filter({ hasText: "New application" });
+    assert.equal(await newRow.locator('[data-action="protection-fix"]').count(), 1);
+    await newRow.getByRole("button", { name: "Start watching", exact: true }).click();
+    await page.locator("#application-list tr").filter({ hasText: "New application" }).getByText("Watching", { exact: true }).waitFor();
+    assert.equal(
+      writes.filter((w) => w.p === "/api/sites/3/protection/fix").at(-1).body.action,
+      "watch",
+    );
+    // Start blocking needs a short confirmation; a shared policy says so.
+    const fixedRow = page.locator("#application-list tr").filter({ hasText: "New application" });
+    await fixedRow.getByRole("button", { name: "Start blocking", exact: true }).click();
+    await page.getByRole("dialog").getByRole("heading", { name: "Start blocking" }).waitFor();
+    assert.match(await page.getByRole("dialog").innerText(), /New application/);
+    await statusShot("application-block-confirmation-1440-light");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await statusShot("application-block-confirmation-390-light");
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await page.getByRole("dialog").getByRole("button", { name: "Start blocking", exact: true }).click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await page.locator("#application-list tr").filter({ hasText: "New application" }).getByText("Protected", { exact: true }).waitFor();
+    // Shared watching policy: confirmation names the shared policy and others.
+    await page.locator("#application-list tr").filter({ hasText: "Legacy console" }).getByRole("button", { name: "Start blocking", exact: true }).click();
+    await page.getByRole("dialog").getByRole("heading", { name: "Start blocking" }).waitFor();
+    const confirmText = await page.getByRole("dialog").innerText();
+    assert.match(confirmText, /Public baseline is shared/);
+    assert.match(confirmText, /Customer portal/);
+    await page.getByRole("dialog").getByRole("button", { name: "Close dialog", exact: true }).click();
+    // Read-only viewers see no fix action.
+    meRole = "read_only";
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    assert.equal(await page.locator('[data-action="protection-fix"]').count(), 0);
+    meRole = "owner";
+    await page.reload();
+    await page.locator("#view h1").waitFor();
+    assert.ok(await page.locator('[data-action="protection-fix"]').count() > 0);
+    assert.deepEqual(errors, []);
+
     sites.push({
       ...app(6, "Untrusted <img src=x onerror=alert(1)> " + "x".repeat(100)),
       hostnames: ["a".repeat(63) + ".example.test"],

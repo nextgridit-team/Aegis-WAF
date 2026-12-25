@@ -61,8 +61,8 @@ func TestAdministratorApplicationScope(t *testing.T) {
 	owner.csrf = adminScopeCSRF(t, adminLogin(t, owner, "owner-admin", adminOwnerPW))
 
 	// Two applications to scope between.
-	siteA := mustID(t, owner.call("POST", "/api/sites", map[string]any{"name": "Scoped app", "hostnames": []string{"scoped.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
-	siteB := mustID(t, owner.call("POST", "/api/sites", map[string]any{"name": "Other app", "hostnames": []string{"other.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteA := mustID(t, owner.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Scoped app", "hostnames": []string{"scoped.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteB := mustID(t, owner.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Other app", "hostnames": []string{"other.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
 
 	// Creation validates the scope: unknown application ids are rejected.
 	owner.call("POST", "/api/administrators", map[string]any{"username": "ghost-scoped", "password": adminOperatorPW, "role": "operator", "application_scope": []int64{siteB + 1000}}, 400)
@@ -156,8 +156,8 @@ func TestAdministratorApplicationScopeReassignment(t *testing.T) {
 	owner.call("POST", "/api/setup", map[string]string{"username": "owner-admin", "password": adminOwnerPW, "secret": cfg.BootstrapSecret}, 201)
 	owner.csrf = adminScopeCSRF(t, adminLogin(t, owner, "owner-admin", adminOwnerPW))
 
-	siteA := mustID(t, owner.call("POST", "/api/sites", map[string]any{"name": "First", "hostnames": []string{"first.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
-	siteB := mustID(t, owner.call("POST", "/api/sites", map[string]any{"name": "Second", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteA := mustID(t, owner.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "First", "hostnames": []string{"first.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteB := mustID(t, owner.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Second", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
 
 	owner.call("POST", "/api/administrators", map[string]any{"username": "mover", "password": adminOperatorPW, "role": "operator", "application_scope": []int64{siteA}}, 201)
 	var admins []map[string]any

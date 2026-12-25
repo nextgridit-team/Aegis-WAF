@@ -38,7 +38,7 @@ func TestHeadersAndExemptionsIntegration(t *testing.T) {
 	protection.TrustedProxies = []string{"10.0.0.1"}
 	protection.FloodExemptCIDRs = []string{"192.168.1.0/24"}
 	headers := HeaderSettings{RequestSet: map[string]string{"X-App": "saved"}, ResponseSet: map[string]string{"X-Frame-Options": "DENY"}, ResponseRemove: []string{"Server"}}
-	body := map[string]any{"name": "Header app", "hostnames": []string{"headers.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection, "headers": headers}
+	body := map[string]any{"initial_policy_id": 0, "name": "Header app", "hostnames": []string{"headers.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection, "headers": headers}
 	site := mustID(t, c.call("POST", "/api/sites", body, 200))
 	path := fmt.Sprintf("/api/sites/%d", site)
 	for _, r := range []*App{a, b} {

@@ -239,7 +239,7 @@ func TestBlockPageRequestIDPersistenceIntegration(t *testing.T) {
 	var login map[string]string
 	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "block page correlation password"}, 200), &login)
 	c.csrf = login["csrf"]
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Block page", "hostnames": []string{"blocked.example.com"}, "upstream": "http://127.0.0.1:1", "enabled": true, "traffic_profile": "web"}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Block page", "hostnames": []string{"blocked.example.com"}, "upstream": "http://127.0.0.1:1", "enabled": true, "traffic_profile": "web"}, 200))
 	c.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), map[string]any{"mode": "block", "requests_per_second": 1, "burst": 1, "site_requests_per_second": 1000, "site_burst": 2000, "bot_mode": "off"}, 200)
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)

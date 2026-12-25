@@ -66,7 +66,7 @@ func TestTrapPathAnsweredHere(t *testing.T) {
 		}
 	}))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Trap app", "hostnames": []string{"trap.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Trap app", "hostnames": []string{"trap.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
 	api.call("POST", "/api/policies", map[string]any{"spec": trapPolicySpec("Trap policy", map[string]any{"deception": map[string]any{"traps": []any{map[string]any{"path_pattern": "/.env"}}}}, nil), "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{}, "priority": 1000}}}, 200)
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
@@ -103,7 +103,7 @@ func TestTrapDecoyModes(t *testing.T) {
 		}
 	}))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Decoy app", "hostnames": []string{"decoy.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Decoy app", "hostnames": []string{"decoy.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
 	page := "<!doctype html><html><body>decoy</body></html>"
 	api.call("POST", "/api/policies", map[string]any{"spec": trapPolicySpec("Decoy policy", map[string]any{"deception": map[string]any{"decoy_response": "content", "decoy_content": page, "traps": []any{map[string]any{"path_pattern": "/secrets/", "method": "POST"}, map[string]any{"path_pattern": "/gone", "match": "exact"}, map[string]any{"path_pattern": "/healthz", "match": "exact"}}}}, nil), "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{}, "priority": 1000}}}, 200)
 	if e := a.refresh(context.Background()); e != nil {
@@ -160,7 +160,7 @@ func TestTrapDecoyEmptyOK(t *testing.T) {
 		}
 	}))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "OK app", "hostnames": []string{"ok.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "OK app", "hostnames": []string{"ok.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
 	api.call("POST", "/api/policies", map[string]any{"spec": trapPolicySpec("OK policy", map[string]any{"deception": map[string]any{"decoy_response": "ok", "traps": []any{map[string]any{"path_pattern": "/healthz"}}}}, nil), "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{}, "priority": 1000}}}, 200)
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
@@ -189,7 +189,7 @@ func TestTrapScopedByClientCIDR(t *testing.T) {
 		}
 	}))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Scope app", "hostnames": []string{"scope.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Scope app", "hostnames": []string{"scope.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
 	api.call("POST", "/api/policies", map[string]any{"spec": trapPolicySpec("External", map[string]any{"deception": map[string]any{"traps": []any{map[string]any{"path_pattern": "/.git/"}}}}, nil), "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{}, "priority": 1000}}}, 200)
 	api.call("POST", "/api/policies", map[string]any{"spec": trapPolicySpec("Internal", nil, nil), "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{"10.0.0.0/8"}, "priority": 100}}}, 200)
 	if e := a.refresh(context.Background()); e != nil {
@@ -238,7 +238,7 @@ func TestTrapRiskSignal(t *testing.T) {
 		}
 	}))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Risk trap app", "hostnames": []string{"risktrap.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Risk trap app", "hostnames": []string{"risktrap.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false}, 200))
 	risk := map[string]any{"mode": "observe", "thresholds": map[string]any{"log": 8, "challenge": 25, "block": 50, "long_block": 100}}
 	api.call("POST", "/api/policies", map[string]any{"spec": trapPolicySpec("Risk trap policy", map[string]any{"deception": map[string]any{"traps": []any{map[string]any{"path_pattern": "/.aws/"}}}}, risk), "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{}, "priority": 1000}}}, 200)
 	if e := a.refresh(context.Background()); e != nil {
@@ -273,7 +273,7 @@ func TestDeceptionPolicyRoundTrip(t *testing.T) {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	api := clientRiskAdmin(t, a)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "RT app", "hostnames": []string{"rt.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "RT app", "hostnames": []string{"rt.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false}, 200))
 	spec := trapPolicySpec("RT policy", map[string]any{"deception": map[string]any{"traps": []any{map[string]any{"path_pattern": "/.ENV", "method": "GET"}, map[string]any{"path_pattern": "//backup//", "match": "exact"}}}}, nil)
 	policy := mustID(t, api.call("POST", "/api/policies", map[string]any{"spec": spec, "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{}, "priority": 1000}}}, 200))
 	var stored []policyView

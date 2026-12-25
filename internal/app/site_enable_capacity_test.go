@@ -44,7 +44,7 @@ func TestSaveSiteEnableToggleAcceptsNewConfigurations(t *testing.T) {
 		return policyInput{Spec: policySpecInput{Name: name, Mode: "observe", FloodEnabled: true, RequestsPerSecond: 10000, Burst: 10000, SiteRequestsPerSecond: 100000, SiteBurst: 100000, Groups: []policyGroupInput{}, ManagedSignatures: managedSignatureOptions{SetID: catalogue[0].Set.ID, Mode: "observe", Threshold: 10 + paranoia, Paranoia: paranoia, ResponseBodyLimit: 256 << 10}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
 	}
 	newSite := func(name, hostname string, enabled bool) int64 {
-		return mustID(t, api.call("POST", "/api/sites", map[string]any{"name": name, "hostnames": []string{hostname}, "upstream": "http://127.0.0.1:1", "enabled": enabled, "redirect_https": false, "protection": protection}, 200))
+		return mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": name, "hostnames": []string{hostname}, "upstream": "http://127.0.0.1:1", "enabled": enabled, "redirect_https": false, "protection": protection}, 200))
 	}
 	// Eight enabled apps, each with a policy of a distinct engine shape.
 	for n := 0; n < 8; n++ {

@@ -178,7 +178,7 @@ func TestAgentIntegration(t *testing.T) {
 		Secret string `json:"api_key"`
 	}
 	json.Unmarshal(c.call("POST", "/api/agent-keys", keyInput, 201), &draftKey)
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Agent test", "hostnames": []string{"agent.test"}, "upstream": "http://127.0.0.1:18080", "enabled": true}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Agent test", "hostnames": []string{"agent.test"}, "upstream": "http://127.0.0.1:18080", "enabled": true}, 200))
 	rule := probeRule("path", "", "equals", "/.env")
 	rule.Scope.SiteID = site
 	draftSession := connect(draftKey.Secret)
