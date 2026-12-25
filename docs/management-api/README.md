@@ -33,7 +33,7 @@ This directory is the **single source of truth** for the management API referenc
 | `17-policy-api.md` | Policies |
 | `18-log-retention.md` | Log retention |
 | `19-application-access.md` | Application access: OIDC and LDAP |
-| `19-application-declarations.md` | Per-application rich-text field declarations |
+| `19-application-declarations.md` | Per-application field content type declarations |
 | `20-key-rotation.md` | Encryption-key rotation state |
 | `21-mcp-operation-index.md` | The MCP operation index |
 | `22-canary-credentials.md` | Canary credentials: per-policy minted decoy secrets, harvest trips and alerts |

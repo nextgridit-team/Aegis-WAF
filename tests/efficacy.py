@@ -212,7 +212,20 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
     def run_heldout():
         sets = heldout_sets()
         sent = []
+        active_declarations = []
+
+        def apply_declarations(declarations):
+            current = api(f"/api/application-declarations/{site_id}")
+            api(f"/api/application-declarations/{site_id}", "PUT",
+                {"declarations": declarations, "revision": current["revision"]})
+            # The running snapshot refreshes from the database every 2 seconds.
+            time.sleep(3)
+
         for name, held in sets.items():
+            wanted = held.get("declarations") or []
+            if wanted != active_declarations:
+                apply_declarations(wanted)
+                active_declarations = wanted
             for case in held["cases"]:
                 case = heldout_expand(case)
                 body = corpus_request_body(case)
@@ -225,6 +238,9 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 assert request_id, f"held-out {name}/{case['id']}: response carried no X-Request-ID"
                 sent.append({"set": name, "id": case["id"], "expect": case["expect"], "status": status,
                              "aegis_request_id": request_id, "note": case.get("note", "")})
+        if active_declarations:
+            apply_declarations([])
+            active_declarations = []
 
         def collect():
             events = {e["request_id"]: e for e in docker_log_events("app") if "request_id" in e}
@@ -246,6 +262,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
             benign = [r for r in rows if r["expect"] == "allow"]
             summary[name] = {
                 "path": held["path"], "sha256": held["sha256"],
+                "declarations": held.get("declarations") or [],
                 "attack": {"total": counts["attack_total"], "blocked": counts["attack_blocked"]},
                 "benign": {"total": counts["benign_total"], "blocked": counts["benign_blocked"]},
                 "unresolved": counts["unresolved"], "unresolved_ids": counts["unresolved_ids"],
