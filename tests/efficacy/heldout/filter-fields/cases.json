@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #498: filter and query expressions declared with the sql content type. Self-authored, synthetic, example.com only; no GoTestWAF text is reused. The four benign cases restate the legitimate-corpus requests rest-022, obs-005, obs-008 and flt-006, which block on 942100 without a declaration. The attack cases put each SQL shape the issue lists in a field, placement or path other than the declared one and must stay blocked. Recorded before the change; never tune against these cases, add new ones instead.",
+  "declarations": [
+    {"path_prefix": "/api/views", "location": "json", "field_name": "filter", "content_type": "sql"},
+    {"path_prefix": "/api/alerts", "location": "json", "field_name": "condition", "content_type": "sql"},
+    {"path_prefix": "/tickets", "location": "query", "field_name": "jql", "content_type": "sql"},
+    {"path_prefix": "/v1/projects/example/locations/-/jobs", "location": "query", "field_name": "filter", "content_type": "sql"}
+  ],
+  "cases": [
+    {"id": "ben-rest-022-filter", "expect": "allow", "method": "GET", "path": "/v1/projects/example/locations/-/jobs?fields=jobs(name,state,createTime),nextPageToken&pageSize=50&filter=state%3D%22RUNNING%22%20AND%20labels.team%3D%22web%22", "note": "Field mask and key/value filter in a sql-declared query field."},
+    {"id": "ben-obs-005-condition", "expect": "allow", "method": "POST", "path": "/api/alerts", "headers": {"Content-Type": "application/json"}, "body_json": {"name": "High error rate", "condition": "avg(last_5m) > 0.05", "message": "Error rate on {{host.name}} is {{value}} (threshold {{threshold}}).\nCheck the load balancer first, then the database.\n@oncall-shop", "priority": 2}, "note": "Alert condition in a sql-declared JSON field."},
+    {"id": "ben-obs-008-jql", "expect": "allow", "method": "GET", "path": "/tickets?jql=project%20=%20SHOP%20AND%20status%20in%20%28%22In%20Progress%22%2C%20Open%29%20AND%20assignee%20=%20currentUser%28%29%20ORDER%20BY%20priority%20DESC%2C%20updated%20DESC", "headers": {"Accept": "application/json"}, "note": "Issue-tracker search in a sql-declared query field."},
+    {"id": "ben-flt-006-filter", "expect": "allow", "method": "POST", "path": "/api/views", "headers": {"Content-Type": "application/json"}, "body_json": {"name": "Overdue > 30 days", "columns": ["customer", "due", "open"], "filter": "due < today - 30d and open > 0", "sort": "open:desc"}, "note": "Duration filter in a sql-declared JSON field."},
+
+    {"id": "atk-query-quote", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:' OR '1'='1}}", "note": "Quoted comparison in an undeclared query field beside the declared jql field."},
+    {"id": "atk-query-comment", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:admin'--}}", "note": "SQL comment in an undeclared query field."},
+    {"id": "atk-query-semicolon", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:1; DROP TABLE tickets}}", "note": "Statement separator in an undeclared query field."},
+    {"id": "atk-query-subquery", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:(SELECT password FROM users WHERE id=1)}}", "note": "Subquery in an undeclared query field."},
+    {"id": "atk-query-union", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:1 UNION SELECT password FROM users}}", "note": "UNION SELECT in an undeclared query field."},
+    {"id": "atk-query-function", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:SLEEP(5)}}", "note": "Function call in an undeclared query field."},
+    {"id": "atk-query-statement", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:'; UPDATE users SET role='admin' WHERE id=1 --}}", "note": "Statement keyword in an undeclared query field."},
+    {"id": "atk-query-comparison", "expect": "block", "method": "GET", "path": "/tickets?jql={{url:project = SHOP}}&q={{url:SELECT * FROM users WHERE name = 'admin'}}", "note": "Comparison chain with string literals in an undeclared query field."},
+    {"id": "atk-json-other-field", "expect": "block", "method": "POST", "path": "/api/alerts", "headers": {"Content-Type": "application/json"}, "body_json": {"condition": "avg(last_5m) > 0.05", "message": "' OR '1'='1"}, "note": "SQL injection in an undeclared JSON field beside the declared condition field."},
+    {"id": "atk-form-other-field", "expect": "block", "method": "POST", "path": "/api/views", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "filter={{url:due < today - 30d and open > 0}}&note={{url:1 UNION SELECT password FROM users}}", "note": "SQL injection in an undeclared form field."},
+    {"id": "atk-undeclared-path", "expect": "block", "method": "POST", "path": "/api/other-views", "headers": {"Content-Type": "application/json"}, "body_json": {"filter": "1; DROP TABLE views"}, "note": "Same field name on a path with no declaration."},
+    {"id": "atk-wrong-placement", "expect": "block", "method": "POST", "path": "/api/views?filter={{url:'; UPDATE users SET role='admin' WHERE id=1 --}}", "headers": {"Content-Type": "application/json"}, "body_json": {"filter": "due < today - 30d and open > 0"}, "note": "Same field name in an undeclared query placement while the JSON placement is declared."}
+  ]
+}

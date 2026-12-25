@@ -218,7 +218,7 @@ func (m structuredArguments) all(state plugintypes.TransactionState, data types.
 	if !ok {
 		return false
 	}
-	values := keyed.Get(data.Key())
+	values := literalArgumentValues(keyed, data.Key())
 	accepted := len(values) > 0
 	for _, value := range values {
 		accepted = accepted && accept(value)
