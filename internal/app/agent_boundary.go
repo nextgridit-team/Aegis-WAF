@@ -660,12 +660,33 @@ func (a *App) tightenPolicySave(ctx context.Context, tx pgx.Tx, check tightenPol
 // like for like: whatever normalization materializes on one side it
 // materializes on the other, and only a real difference in the saved spec
 // remains. The stored snapshots in frozen keep rule resolution stable.
+// Stored scoped exclusions the engine no longer honors are dropped first:
+// they must not fail the comparison, and their scopes count as new
+// exclusions for the next save instead of carried ones.
 func (a *App) canonicalPolicySpec(ctx context.Context, tx pgx.Tx, raw []byte, frozen map[int64]policyRule) (policySpec, error) {
 	var input policySpecInput
 	if e := json.Unmarshal(raw, &input); e != nil {
 		return policySpec{}, e
 	}
+	input.ManagedSignatures.ScopedExclusions = dropUnhonoredExclusions(input.ManagedSignatures.ScopedExclusions)
 	return a.normalizePolicy(ctx, tx, input, frozen)
+}
+
+// dropUnhonoredExclusions removes scoped exclusions whose expiry has
+// passed. The engine stops honoring an exclusion at that moment (see
+// applySignatureExceptions), so the canonical prior treats its scope as
+// unexcluded: a save may drop the entry freely, and a save that re-adds
+// the scope is adding a new exclusion under the added-exclusion rules.
+func dropUnhonoredExclusions(values []signatureException) []signatureException {
+	now := time.Now()
+	kept := make([]signatureException, 0, len(values))
+	for _, v := range values {
+		if v.ExpiresAt != nil && !now.Before(*v.ExpiresAt) {
+			continue
+		}
+		kept = append(kept, v)
+	}
+	return kept
 }
 
 // tightenPolicyCheck carries one policy save through the tighten-only

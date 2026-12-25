@@ -254,6 +254,120 @@ func TestAgentTightenPolicySaveMustBeComplete(t *testing.T) {
 	})
 }
 
+// The comparison baseline resolves the stored spec the way the engine
+// reads it now, not the way it was stored: a setting the engine no longer
+// honors must not block the comparison, and a save that re-adds it meets the
+// rules for added settings instead of carrying the stored one.
+func TestAgentTightenPolicySaveCanonicalPrior(t *testing.T) {
+	t.Parallel()
+	f := newTightenFixture(t)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	rfc := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
+	exclusion := func(at any) []any {
+		x := map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload"}
+		if at != nil {
+			x["expires_at"] = at
+		}
+		return []any{x}
+	}
+	shape := func(exclusions []any) map[string]any {
+		return map[string]any{"spec": map[string]any{
+			"name": "Tighten policy aged", "mode": "block",
+			"requests_per_second": 20, "burst": 60, "site_requests_per_second": 1000, "site_burst": 2000,
+			"groups":             []any{},
+			"managed_signatures": map[string]any{"set_id": set.ID, "mode": "block", "paranoia_level": 1, "inbound_threshold": 5, "outbound_threshold": 4, "body_limit_bytes": 1048576, "response_body_limit_bytes": 4096, "scoped_exclusions": exclusions},
+		}, "applications": []any{map[string]any{"site_id": f.site, "source_cidrs": []string{}, "priority": 0}}, "revision": 0}
+	}
+	id := mustID(t, f.owner.call("POST", "/api/policies", shape(exclusion(rfc(30*time.Minute))), 200))
+
+	// Age the stored exclusion past its end, as passing time does.
+	age := func() {
+		if _, e := f.a.db.Exec(context.Background(), `UPDATE policies SET spec=jsonb_set(spec,'{managed_signatures,scoped_exclusions,0,expires_at}',to_jsonb($2::text)) WHERE id=$1`, id, rfc(-time.Hour)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	age()
+
+	// Echoing the stored entry as it stands is refused: the save itself
+	// validates what it carries.
+	if text, refused := f.keySave(t, id, echoSave(f.policyViewOf(t, id))); !refused || !strings.Contains(text, "expiry must be in the future") {
+		t.Fatalf("echo of the aged entry: refused=%v %.300s", refused, text)
+	}
+	view := f.policyViewOf(t, id)
+
+	// Re-adding the scope is adding an exclusion: its expiry must sit
+	// inside the key's cap.
+	beyond := echoSave(view)
+	later := time.Now().Add(2 * time.Hour).UTC()
+	beyond.Spec.ManagedSignatures.ScopedExclusions[0].ExpiresAt = &later
+	if text, refused := f.keySave(t, id, beyond); !refused || !strings.Contains(text, "at most 3600 seconds") {
+		t.Fatalf("re-add beyond the cap: refused=%v %.300s", refused, text)
+	}
+
+	// Dropping the stored entry, with nothing else changed, is accepted.
+	removed := echoSave(view)
+	removed.Spec.ManagedSignatures.ScopedExclusions = nil
+	if text, refused := f.keySave(t, id, removed); refused {
+		t.Fatalf("removal refused: %.300s", text)
+	}
+
+	// Re-adding the scope inside the cap is accepted.
+	within := echoSave(f.policyViewOf(t, id))
+	soon := time.Now().Add(20 * time.Minute).UTC()
+	within.Spec.ManagedSignatures.ScopedExclusions = []signatureException{{RuleIDs: []int{920100}, PathPrefix: "/upload", ExpiresAt: &soon}}
+	if text, refused := f.keySave(t, id, within); refused {
+		t.Fatalf("re-add inside the cap refused: %.300s", text)
+	}
+
+	// Dropping it again while tightening is accepted.
+	age()
+	tightened := echoSave(f.policyViewOf(t, id))
+	tightened.Spec.ManagedSignatures.ScopedExclusions = nil
+	tightened.Spec.ManagedSignatures.Threshold = 4
+	if text, refused := f.keySave(t, id, tightened); refused {
+		t.Fatalf("removal with tightening refused: %.300s", text)
+	}
+	if got := f.specString(t, id, "managed_signatures,inbound_threshold"); got != "4" {
+		t.Fatalf("stored threshold = %q, want 4", got)
+	}
+}
+
+// A catalogue rule withdrawn after the policy stored its selection must
+// not block a tighten-only save: the comparison baseline resolves the
+// stored selection the same way the save does, so the withdrawal is not a
+// change made by the key.
+func TestAgentTightenPolicySaveWithdrawnMitigation(t *testing.T) {
+	t.Parallel()
+	f := newTightenFixture(t)
+	assignment := []any{map[string]any{"site_id": f.site, "source_cidrs": []string{}, "priority": 0}}
+	for _, view := range f.policyViews(t) {
+		if view.Spec.Community == nil || len(view.Spec.Community.Rules) < 2 {
+			continue
+		}
+		path := fmt.Sprintf("/api/policies/%d", view.ID)
+		f.owner.call("PUT", path, map[string]any{"spec": view.Spec, "applications": assignment, "revision": view.Revision}, 200)
+
+		withdrawn := f.policyViewOf(t, view.ID).Spec.Community.Rules[0].RuleID
+		if _, e := f.a.db.Exec(context.Background(), "UPDATE rule_catalog SET available=false WHERE id=$1", withdrawn); e != nil {
+			t.Fatal(e)
+		}
+
+		if text, refused := f.keySave(t, view.ID, echoSave(f.policyViewOf(t, view.ID))); refused {
+			t.Fatalf("unchanged save after withdrawal refused: %.300s", text)
+		}
+		tightened := echoSave(f.policyViewOf(t, view.ID))
+		tightened.Spec.ManagedSignatures.Threshold = 4
+		if text, refused := f.keySave(t, view.ID, tightened); refused {
+			t.Fatalf("tightened save after withdrawal refused: %.300s", text)
+		}
+		return
+	}
+	t.Fatal("no built-in policy with at least two community mitigations found")
+}
+
 // The delta classifier refuses a change to every field of policySpec outside
 // the managed signature block, including fields added after this test was
 // written: the walk fails closed on kinds it cannot mutate.
