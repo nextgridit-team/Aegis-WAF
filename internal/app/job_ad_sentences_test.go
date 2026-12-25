@@ -192,7 +192,7 @@ func TestUnixCommandPatternsFailClosed(t *testing.T) {
 	if len(got) != 2 || got[unixCommandRule] == nil || got[unixDirectCommandRule] == nil || got[unixShortCommandRule] != nil {
 		t.Errorf("the patterns must be read and compiled as the engine does: %v", got)
 	}
-	if !got[unixCommandRule].MatchString("a\"b\nc\nd") || !got[unixDirectCommandRule].MatchString("b") {
+	if !got[unixCommandRule].MatchString("a\"b\nc") || got[unixCommandRule].MatchString("a\"b\nc\nd") || !got[unixDirectCommandRule].MatchString("b") {
 		t.Error("a compiled pattern does not match its text")
 	}
 	if len(read("")) != 0 {
