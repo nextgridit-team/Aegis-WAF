@@ -78,15 +78,37 @@ func newSentenceTimeNameSet(pattern *regexp.Regexp, files signatureFS) *sentence
 		if !pattern.MatchString("time "+name+" x") && !pattern.MatchString("time "+name+")") {
 			continue
 		}
-		set.names[name] = struct{}{}
-		if len(name) > set.longest {
-			set.longest = len(name)
+		folded := sentenceTimeFolded(name)
+		set.names[folded] = struct{}{}
+		if len(folded) > set.longest {
+			set.longest = len(folded)
 		}
 	}
 	if len(set.names) == 0 {
 		return nil
 	}
 	return set
+}
+
+// sentenceTimeFolded maps every rune of text to the smallest member of its
+// unicode.SimpleFold orbit and lowercases it. The patterns of 932230 and
+// 932250 read names under that case folding, so both the words after "time"
+// and the names they are compared with are put in this form first.
+func sentenceTimeFolded(text string) string {
+	return strings.Map(sentenceTimeFold, text)
+}
+
+// sentenceTimeFold maps r to the smallest member of its unicode.SimpleFold
+// orbit, lowercased. The orbit is a cycle through unicode.SimpleFold, so the
+// loop runs over its members and ends back at r.
+func sentenceTimeFold(r rune) rune {
+	smallest := r
+	for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+		if next < smallest {
+			smallest = next
+		}
+	}
+	return unicode.ToLower(smallest)
 }
 
 // neutralTimeStrict replaces "time" by the neutral word for the patterns of
@@ -134,7 +156,7 @@ func sentenceTimeStrictSafe(names *sentenceTimeNameSet, rest string) bool {
 		return false
 	}
 	for _, field := range strings.Fields(rest) {
-		if sentenceTimeFieldCommand(strings.ToLower(field), names) {
+		if sentenceTimeFieldCommand(sentenceTimeFolded(field), names) {
 			return false
 		}
 	}

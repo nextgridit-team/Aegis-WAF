@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 const jobAdText = "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. Apply: jobs@example.com"
@@ -500,10 +501,83 @@ func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 	}
 }
 
+// jobAdLetterVariants returns the spellings of a name in which one letter is
+// replaced by another member of its unicode.SimpleFold orbit, apart from its
+// upper and lower case: the spellings the rules read as the same name.
+func jobAdLetterVariants(name string) []string {
+	runes := []rune(name)
+	var out []string
+	for at, r := range runes {
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next == unicode.ToLower(r) || next == unicode.ToUpper(r) {
+				continue
+			}
+			out = append(out, string(runes[:at])+string(next)+string(runes[at+1:]))
+		}
+	}
+	return out
+}
+
+// TestJobAdTimeLetterVariantsMatchMain checks, through the engine, that every
+// command name the short and direct command patterns read, with one letter in
+// another spelling the rules read alike, stays refused in form, query, JSON and
+// multipart requests, alone, beside a valid job advertisement, as the first
+// word after "time" and as a later word: every value the default branch
+// refuses stays refused.
+func TestJobAdTimeLetterVariantsMatchMain(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	patterns := bundledUnixCommandPatterns(t)
+	ip := netip.MustParseAddr("203.0.113.4")
+	encodings := []string{"form", "query", "json", "multipart"}
+	names := bundledUnixShellNames(t)
+	variants, checked := 0, 0
+	commandIDs := []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}
+	for raw := range names {
+		for _, variant := range jobAdLetterVariants(raw) {
+			for _, form := range []string{
+				"the time " + variant + " x",
+				"the time now " + variant + " x",
+			} {
+				if !patterns[unixShortCommandRule].MatchString(form) && !patterns[unixDirectCommandRule].MatchString(form) {
+					continue
+				}
+				variants++
+				for _, value := range []string{form, jobAdText + " " + form, form + " " + jobAdText} {
+					for _, encoding := range encodings {
+						checked++
+						r := jobAdRequestIn(t, encoding, value)
+						result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+						_ = r.Body.Close()
+						if blocked {
+							continue
+						}
+						for _, id := range result.RuleIDs {
+							if slices.Contains(commandIDs, id) {
+								t.Errorf("%s: command rule %d matched and passed: %q waived=%v", encoding, id, value, result.ProseWaived)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if variants == 0 || checked == 0 {
+		t.Fatalf("no value was checked: variants=%d checked=%d", variants, checked)
+	}
+}
+
 func FuzzJobAdSentences(f *testing.F) {
 	patterns := bundledUnixCommandPatterns(f)
 	files := bundledUnixFiles(f)
-	for _, seed := range []string{jobAdText, "Time off, free meals, training provided.", "Part time, free tools, work outdoors."} {
+	for _, seed := range []string{
+		jobAdText,
+		"Time off, free meals, training provided.",
+		"Part time, free tools, work outdoors.",
+		"Time off, free meals, training provided. the time now \u017fh x",
+		"Part time, free tools, work outdoors. the time is \u212Ash x",
+		"At the same time split the order. the time \u017fed x",
+	} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
@@ -511,6 +585,7 @@ func FuzzJobAdSentences(f *testing.F) {
 			"\ntime sh -c id", " time sh | id", " time sh && id", "; time ls -la",
 			"\nfind / -name a", " free && echo hi",
 			" time now sh x", " time text\nsh x", " time s)h x", " time sed) x", " time config.fish x", " time .dockerenv x",
+			" the time now \u017fh x", " the time \u212Ash x",
 		} {
 			combined := value + attack
 			matched, refused := false, false
