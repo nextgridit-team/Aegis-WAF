@@ -161,14 +161,33 @@ func (p *protectionPolicy) exemptions(ip netip.Addr) []string {
 	}
 	return out
 }
+
+// forwardedProtoTrusted reports whether X-Forwarded-Proto counts on this
+// request. The header is written by the last HTTP-speaking hop toward the
+// client, so it is honoured only when that hop is a trusted proxy: the
+// transport peer when the connection carried no PROXY protocol header, or a
+// PROXY protocol claim whose own address is a trusted proxy (the chained shape,
+// where resolution continues into the client-address header). A claim that
+// supplied the client address, or named none, came through a TCP load balancer
+// that forwards HTTP bytes untouched and cannot write headers, so the client
+// wrote any X-Forwarded-Proto on that connection and it is not read.
+func (p *protectionPolicy) forwardedProtoTrusted(r *http.Request) bool {
+	if !p.trusts(transportPeer(r)) {
+		return false
+	}
+	claim := proxyProtocolClaimOf(r)
+	if !claim.parsed {
+		return true
+	}
+	return claim.addr.IsValid() && p.trusts(claim.addr)
+}
+
 func (p *protectionPolicy) forwardedProto(r *http.Request) string {
 	proto := "http"
 	if r.TLS != nil {
 		proto = "https"
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	peer, _ := netip.ParseAddr(host)
-	if p.trusts(peer.Unmap()) && len(r.Header.Values("X-Forwarded-Proto")) == 1 {
+	if p.forwardedProtoTrusted(r) && len(r.Header.Values("X-Forwarded-Proto")) == 1 {
 		v := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
 		if v == "http" || v == "https" {
 			proto = v

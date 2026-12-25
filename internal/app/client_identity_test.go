@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -251,6 +252,44 @@ func TestAddresslessProxyProtocolHeaderStopsAtPeer(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestForwardedProtoIgnoresClientHeaderOnProxyProtocolConnection pins that
+// X-Forwarded-Proto counts only from a trusted HTTP proxy. On a PROXY protocol
+// connection whose claim supplied the client address or named no address, the
+// HTTP bytes came from the client across a TCP load balancer that cannot write
+// headers, so the protocol is taken from Aegis's own TLS state. In the chained
+// shape, where the claimed hop is itself a trusted proxy, the header read
+// stays legitimate.
+func TestForwardedProtoIgnoresClientHeaderOnProxyProtocolConnection(t *testing.T) {
+	p := identityPolicy(t, "", "10.0.0.1/32", "10.0.0.2/32")
+	for _, tc := range []struct {
+		name, peer, header, want string
+		claim                    *proxyProtocolConn
+		tls                      bool
+	}{
+		{"claim supplies the client", "10.0.0.1:1234", "https", "http", claimedProxyProtocolConn("203.0.113.50"), false},
+		{"claim supplies the client over tls", "10.0.0.1:1234", "http", "https", claimedProxyProtocolConn("203.0.113.50"), true},
+		{"addressless header", "10.0.0.1:1234", "https", "http", addresslessProxyProtocolConn(), false},
+		{"addressless header over tls", "10.0.0.1:1234", "http", "https", addresslessProxyProtocolConn(), true},
+		{"chained trusted claim hop honours the header", "10.0.0.1:1234", "https", "https", claimedProxyProtocolConn("10.0.0.2"), false},
+		{"chained trusted claim hop honours the header over tls", "10.0.0.1:1234", "http", "http", claimedProxyProtocolConn("10.0.0.2"), true},
+		{"trusted peer without proxy protocol honours the header", "10.0.0.1:1234", "https", "https", nil, false},
+		{"untrusted peer ignores the header", "198.51.100.5:1234", "https", "http", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := identityRequest(tc.peer, map[string][]string{"X-Forwarded-Proto": {tc.header}})
+			if tc.tls {
+				r.TLS = &tls.ConnectionState{}
+			}
+			if tc.claim != nil {
+				r = r.WithContext(context.WithValue(r.Context(), connectionKey{}, tc.claim))
+			}
+			if got := p.forwardedProto(r); got != tc.want {
+				t.Fatalf("forwardedProto = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

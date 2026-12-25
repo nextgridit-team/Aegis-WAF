@@ -254,12 +254,14 @@ func listenLocalTCP(t *testing.T) net.Listener {
 
 // proxyProtocolPublicRequest starts a public HTTPS listener wrapped in the same
 // layers main uses (PROXY protocol below TLS fingerprint capture), sends one
-// connection through it with the given PROXY protocol header line, and returns
-// the upstream-visible X-Forwarded-For and recorded access event.
-func proxyProtocolPublicRequest(t *testing.T, trusted []string, headerLine string) (string, accessEvent) {
+// connection through it with the given PROXY protocol header line and extra
+// request headers, and returns the upstream-visible X-Forwarded-For,
+// X-Forwarded-Proto and recorded access event.
+func proxyProtocolPublicRequest(t *testing.T, trusted []string, headerLine string, extra map[string]string) (string, string, accessEvent) {
 	t.Helper()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Seen-Forwarded-For", r.Header.Get("X-Forwarded-For"))
+		w.Header().Set("X-Seen-Forwarded-Proto", r.Header.Get("X-Forwarded-Proto"))
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(upstream.Close)
@@ -311,7 +313,13 @@ func proxyProtocolPublicRequest(t *testing.T, trusted []string, headerLine strin
 	if e = client.HandshakeContext(context.Background()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = client.Write([]byte("GET / HTTP/1.1\r\nHost: proxy.test\r\nX-Forwarded-For: 203.0.113.99\r\nConnection: close\r\n\r\n")); e != nil {
+	var request strings.Builder
+	request.WriteString("GET / HTTP/1.1\r\nHost: proxy.test\r\nX-Forwarded-For: 203.0.113.99\r\n")
+	for name, value := range extra {
+		request.WriteString(name + ": " + value + "\r\n")
+	}
+	request.WriteString("Connection: close\r\n\r\n")
+	if _, e = client.Write([]byte(request.String())); e != nil {
 		t.Fatal(e)
 	}
 	response, e := http.ReadResponse(bufio.NewReader(client), nil)
@@ -328,19 +336,19 @@ func proxyProtocolPublicRequest(t *testing.T, trusted []string, headerLine strin
 	}
 	select {
 	case event := <-a.access:
-		return response.Header.Get("X-Seen-Forwarded-For"), event
+		return response.Header.Get("X-Seen-Forwarded-For"), response.Header.Get("X-Seen-Forwarded-Proto"), event
 	case <-time.After(2 * time.Second):
 		t.Fatal("missing access event")
-		return "", accessEvent{}
+		return "", "", accessEvent{}
 	}
 }
 
 func TestProxyProtocolListenerHonoursTrustedProxyOnly(t *testing.T) {
-	seen, event := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"}, "PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n")
+	seen, _, event := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"}, "PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n", nil)
 	if seen != "198.51.100.7" || event.peer != "198.51.100.7" {
 		t.Fatalf("trusted proxy claim not used: forwarded %q peer %q", seen, event.peer)
 	}
-	seen, event = proxyProtocolPublicRequest(t, nil, "PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n")
+	seen, _, event = proxyProtocolPublicRequest(t, nil, "PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n", nil)
 	if seen != "127.0.0.1" || event.peer != "127.0.0.1" {
 		t.Fatalf("untrusted peer claim was honoured: forwarded %q peer %q", seen, event.peer)
 	}
@@ -360,9 +368,33 @@ func TestProxyProtocolAddresslessHeaderIgnoresForwardingHeader(t *testing.T) {
 		{"v2 AF_UNSPEC", proxyProtocolV2Wire(1, 0x00, nil)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			seen, event := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"}, tc.header)
+			seen, _, event := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"}, tc.header, nil)
 			if seen != "127.0.0.1" || event.peer != "127.0.0.1" {
 				t.Fatalf("addressless header let a forwarding header choose the client: forwarded %q peer %q", seen, event.peer)
+			}
+		})
+	}
+}
+
+// TestProxyProtocolListenerIgnoresClientForwardedProto pins end to end that a
+// client-supplied X-Forwarded-Proto on a PROXY protocol connection is not
+// trusted where the claim supplied the client or named no address: the TCP
+// load balancer forwards HTTP bytes untouched and cannot write headers, so the
+// protocol Aegis sends upstream comes from its own TLS state. In the chained
+// shape, where the claimed hop is itself a trusted proxy, the header still
+// counts.
+func TestProxyProtocolListenerIgnoresClientForwardedProto(t *testing.T) {
+	ipv4 := proxyProtocolV2IPv4Payload([4]byte{198, 51, 100, 7}, [4]byte{127, 0, 0, 1}, 54321, 443)
+	for _, tc := range []struct{ name, header, want string }{
+		{"claim supplies the client", "PROXY TCP4 198.51.100.7 127.0.0.1 54321 443\r\n", "https"},
+		{"v1 UNKNOWN", "PROXY UNKNOWN\r\n", "https"},
+		{"v2 LOCAL", proxyProtocolV2Wire(0, 0x11, ipv4), "https"},
+		{"chained trusted claim hop", "PROXY TCP4 127.0.0.1 127.0.0.1 54321 443\r\n", "http"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, proto, _ := proxyProtocolPublicRequest(t, []string{"127.0.0.1/32"}, tc.header, map[string]string{"X-Forwarded-Proto": "http"})
+			if proto != tc.want {
+				t.Fatalf("upstream X-Forwarded-Proto = %q, want %q", proto, tc.want)
 			}
 		})
 	}
