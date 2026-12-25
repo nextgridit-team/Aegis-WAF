@@ -12,7 +12,7 @@ make doc-screenshots          # or: npm --prefix tests run screenshots
 
 `tests/doc-screenshots.cjs` declares each fixed filename and viewport size in its `SIZES` table, writes the files under `docs/screenshots/`, and prints any unknown API endpoint or browser error. Set `BROWSER_EXECUTABLE` to choose a browser; pass `--out <dir>` to write elsewhere for review. Do not edit a screenshot after capture. The current set covers the README hero and guide illustrations, the protection-state captures, the policy editor and signature views, and the live traffic flow panel. Dated evidence captures from earlier acceptance and audit runs (the `redesign-audit/` directory, the full `live-traffic-flow/` matrix, the extra `protection-status/` variants and the dated acceptance images below) stay in place and are linked from this page as history.
 
-The screenshot retake that replaces the committed images with output from this command is scheduled after the remaining v1.0 changes (#605, #618, #619, #622) merge. Then run the command on the merged default branch, review the diff and confirm every image shows that commit's interface.
+The screenshot retake that replaces the committed images with output from this command is scheduled after the remaining v1.0 changes (#605, #618, #619, #622) merge. The final screenshots and the guide text about the Live page also wait for #589, #556 and #590 to merge. Then run the command on the merged default branch, review the diff and confirm every image shows that commit's interface.
 
 ## Dashboard redesign audit — 2026-12-22
 
