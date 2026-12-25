@@ -133,6 +133,12 @@ type App struct {
 	geoHTTP                       http.RoundTripper
 	managedSlots                  chan struct{}
 	engines                       *engineCache
+	enginesWarmDone               atomic.Bool
+	engineWarmMu                  sync.Mutex
+	engineWarmStarted             bool
+	engineWarmAttempted           map[string]bool
+	engineWarmCtx                 context.Context
+	engineWarmCancel              context.CancelFunc
 	cacheMu                       sync.Mutex
 	cacheAt                       time.Time
 	cacheVersion                  int64
@@ -180,6 +186,7 @@ type App struct {
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
 	backlogSampleFailing          atomic.Bool
+	liveTotals                    liveTotalsShare
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -212,10 +219,13 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	return a, nil
 }
 func (a *App) Close() {
+	a.stopEngineWarm()
 	if s := a.active.Load(); s != nil {
 		s.rateState.retire()
 	}
-	a.db.Close()
+	if a.db != nil {
+		a.db.Close()
+	}
 }
 func (a *App) initialize(ctx context.Context) error {
 	tx, e := a.db.Begin(ctx)
@@ -309,6 +319,7 @@ func (a *App) refresh(ctx context.Context) error {
 		}
 		a.cacheRestored.Store(false)
 		a.persistSnapshot(old)
+		a.startEngineWarm(old)
 		return nil
 	}
 	next, e := a.buildSnapshot(ctx, tx, version)
@@ -318,7 +329,7 @@ func (a *App) refresh(ctx context.Context) error {
 	if e = tx.Commit(ctx); e != nil {
 		return e
 	}
-	old := a.active.Swap(next)
+	old := a.activateSnapshot(next)
 	if old != nil && old.rateState != next.rateState {
 		old.rateState.retire()
 	}

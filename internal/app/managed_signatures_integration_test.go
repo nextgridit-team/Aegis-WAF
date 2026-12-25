@@ -203,6 +203,7 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 	if !cached.cacheRestored.Load() {
 		t.Fatal("cache did not restore managed policy")
 	}
+	eventually(t, cached.ready)
 	request(cached, "203.0.113.4", "", 403, id)
 	responseLeak.Store(true)
 	for _, replica := range []*App{a, b, cached} {
