@@ -550,3 +550,14 @@ INSERT INTO schema_version VALUES (43) ON CONFLICT DO NOTHING;
 -- carry the earlier numbers on main.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS api_contract_violations jsonb NOT NULL DEFAULT '[]';
 INSERT INTO schema_version VALUES (44) ON CONFLICT DO NOTHING;
+
+-- Version 45: an application restored from a configuration bundle without a
+-- security dependency (certificate private key, access gate) stays disabled
+-- in a recovery-pending state until each dependency is restored or explicitly
+-- waived (#410). recovery_dependencies holds the missing items as
+-- [{kind,detail,action}] and recovery_enable remembers that the bundle
+-- exported the application enabled; pre-existing rows are not pending.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS recovery_pending boolean NOT NULL DEFAULT false;
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS recovery_dependencies jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS recovery_enable boolean NOT NULL DEFAULT false;
+INSERT INTO schema_version VALUES (45) ON CONFLICT DO NOTHING;
