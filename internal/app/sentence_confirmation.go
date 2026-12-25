@@ -73,7 +73,7 @@ var (
 	// separators, brackets and assignments.
 	sentenceTimeCommand = regexp.MustCompile(`(?:^|[ 	])(?:-{1,2}[A-Za-z]|\?)|[/\\$` + "`" + `|;&<>*~^({}\[\]=]`)
 	// sentenceTimePunctuation ends a sentence or a word before the next one.
-	sentenceTimePunctuation = ",.:!?)(;" + `"'`
+	sentenceTimePunctuation = ",.:!?)(" + `"'`
 )
 
 const (
