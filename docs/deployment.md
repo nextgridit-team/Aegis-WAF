@@ -47,7 +47,7 @@ Find the version tag and its digest to pin from the [GitHub release](https://git
 docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:<version>
 ```
 
-Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest:
+Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest. The check needs cosign 3: the release workflow signs with cosign 3, and cosign 2.x answers `no signatures found` for a signed image because it does not read the signature format cosign 3 writes — that message does not mean the release is unsigned:
 
 ```sh
 cosign verify \
