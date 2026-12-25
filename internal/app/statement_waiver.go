@@ -47,7 +47,7 @@ func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id
 		return true
 	}
 	name := data.Variable().Name()
-	if name == "REQUEST_XML" {
+	if xmlMatchVariable(name) {
 		return statementWaivableValue(id, data.Value())
 	}
 	if name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
