@@ -38,7 +38,7 @@ func contractValidationFixture(t *testing.T) (*App, testAPI, int64, chan string)
 		}
 	}))
 	t.Cleanup(up.Close)
-	site := mustID(t, owner.call("POST", "/api/sites", map[string]any{
+	site := mustID(t, owner.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0,
 		"name": "Contract validation app", "hostnames": []string{"contract.test"},
 		"upstream": up.URL, "enabled": true, "redirect_https": false, "traffic_profile": "api",
 	}, 200))

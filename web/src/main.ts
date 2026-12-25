@@ -6,6 +6,13 @@ import {
 import { makeApplicationAccess } from "./application-access";
 import { makeActivityPage } from "./activity";
 import { makeApplications } from "./applications";
+import {
+  countProtectionTotals,
+  emptyProtectionTotals,
+  protectionFixButtons,
+  type ProtectionStatus,
+  type ProtectionTotals,
+} from "./protection-status";
 import { installContextHelp } from "./context-help";
 import { botChallengeMarkup, readBotChallenge } from "./bot-challenge";
 import { makeLiveMap } from "./live-map";
@@ -71,6 +78,7 @@ const root = document.querySelector<HTMLDivElement>("#app")!;
 let addressInventory: AddressInventory = emptyInventory;
 let state: State = {
   dns: [],
+  protection_totals: emptyProtectionTotals(),
   sites: [],
   certs: [],
   accounts: [],
@@ -130,16 +138,33 @@ async function api<T>(
   return data as T;
 }
 async function fetchState(): Promise<State> {
-  const [sites, certs, accounts, jobs, gateway, dns] = await Promise.all([
-    api<Site[]>("/sites"),
-    api<Certificate[]>("/certificates"),
-    api<Account[]>("/acme/accounts"),
-    api<Job[]>("/acme/jobs"),
-    api<Gateway>("/status"),
-    api<DNSCredential[]>("/dns/credentials"),
-  ]);
+  const [siteResponse, certs, accounts, jobs, gateway, dns] = await Promise.all(
+    [
+      api<Site[] | { applications: Site[]; protection_totals: ProtectionTotals }>(
+        "/sites?include_totals=1",
+      ),
+      api<Certificate[]>("/certificates"),
+      api<Account[]>("/acme/accounts"),
+      api<Job[]>("/acme/jobs"),
+      api<Gateway>("/status"),
+      api<DNSCredential[]>("/dns/credentials"),
+    ],
+  );
+  let sites: Site[];
+  let protection_totals: ProtectionTotals;
+  if (Array.isArray(siteResponse)) {
+    sites = siteResponse;
+    protection_totals = countProtectionTotals(
+      sites.map((site) => site.protection_status),
+    );
+  } else {
+    sites = siteResponse.applications || [];
+    protection_totals =
+      siteResponse.protection_totals ||
+      countProtectionTotals(sites.map((site) => site.protection_status));
+  }
   addressInventory = await addressUI.load();
-  return { sites, certs, accounts, jobs, gateway, dns };
+  return { sites, protection_totals, certs, accounts, jobs, gateway, dns };
 }
 function notice(message: string, error = false) {
   const area =
@@ -309,6 +334,7 @@ async function render() {
       new URLSearchParams(location.hash.split("?")[1]).get("site_id") ??
         undefined,
       state.gateway.management_plaintext_non_loopback,
+      role !== "read_only",
     );
   if (page === "applications") {
     const match = location.hash.match(/^#applications\/(\d+)$/);
@@ -493,9 +519,18 @@ function siteProtectionMarkup(p: Protection, policies: PolicySummary[] = []) {
 async function siteForm(site?: Site, certificate?: Certificate) {
   const initialPolicies = site
     ? []
-    : await api<{ id: number; spec: { name: string; mode: string } }[]>(
-        "/policies",
-      );
+    : await api<
+        {
+          id: number;
+          built_in?: boolean;
+          built_in_key?: string;
+          spec: { name: string; mode: string };
+        }[]
+      >("/policies");
+  const defaultInitialPolicy =
+    initialPolicies.find(
+      (p) => p.built_in_key === "baseline-protection-observe",
+    ) || initialPolicies.find((p) => p.built_in && p.spec.mode === "observe");
   const c = site
     ? state.certs.find((c) => c.id === site.certificate_id)
     : certificate;
@@ -509,7 +544,7 @@ async function siteForm(site?: Site, certificate?: Certificate) {
       )
       .join(
         "",
-      )}</select>${check("redirect_https", "Redirect HTTP to HTTPS", site?.redirect_https ?? Boolean(c), c ? "" : "disabled")}${!site ? `<label class="field">Initial protection policy<select name="initial_policy_id" aria-label="Initial protection policy"><option value="">Local application settings · no policy assignment</option>${initialPolicies.map((p) => `<option value="${p.id}">${esc(p.spec.name)} · ${esc(p.spec.mode)}</option>`).join("")}</select></label><small>Choose Baseline protection for the included CRS policy, or keep local settings. Policy assignment replaces local bot/flood and standalone-rule activation. Manage later assignments in Policies.</small>` : ""}${siteProtectionMarkup(site?.protection || defaultProtection, site?.policies || [])}${headerMarkup(site?.headers)}<details class="advanced"><summary>Advanced settings</summary>${check("preserve_host", "Preserve the original Host header", site?.preserve_host ?? true)}${check("enabled", "Enable routing", site?.enabled ?? true)}<div class="form-divider"></div><label class="field" for="site-block-title">Visitor block page</label><small>Website visitors denied by a security policy see a small page carrying a request ID they can quote for support. Add optional contact details in plain text.</small>${field("block_title", "Page title", site?.block_title || "", "text", 'maxlength="80" placeholder="Access denied — example service"')}${field("block_contact", "Contact line", site?.block_contact || "", "text", 'maxlength="200" placeholder="security@example.com"')}${field("block_reference", "Reference line", site?.block_reference || "", "text", 'maxlength="80" placeholder="Reference to quote when contacting support"')}</details>${actions("Save application")}</form>`,
+      )}</select>${check("redirect_https", "Redirect HTTP to HTTPS", site?.redirect_https ?? Boolean(c), c ? "" : "disabled")}${!site ? `<label class="field">Initial protection policy<select name="initial_policy_id" aria-label="Initial protection policy"><option value="0" ${defaultInitialPolicy ? "" : "selected"}>Local application settings · no policy assignment</option>${initialPolicies.map((p) => `<option value="${p.id}" ${p.id === defaultInitialPolicy?.id ? "selected" : ""}>${esc(p.spec.name)} · ${esc(p.spec.mode)}</option>`).join("")}</select></label><small>New applications start with Baseline protection (Observe), which records matches without blocking. Choose another policy or no policy before saving. Policy assignment replaces local bot/flood and standalone-rule activation. Manage later assignments in Policies.</small>` : ""}${siteProtectionMarkup(site?.protection || defaultProtection, site?.policies || [])}${headerMarkup(site?.headers)}<details class="advanced"><summary>Advanced settings</summary>${check("preserve_host", "Preserve the original Host header", site?.preserve_host ?? true)}${check("enabled", "Enable routing", site?.enabled ?? true)}<div class="form-divider"></div><label class="field" for="site-block-title">Visitor block page</label><small>Website visitors denied by a security policy see a small page carrying a request ID they can quote for support. Add optional contact details in plain text.</small>${field("block_title", "Page title", site?.block_title || "", "text", 'maxlength="80" placeholder="Access denied — example service"')}${field("block_contact", "Contact line", site?.block_contact || "", "text", 'maxlength="200" placeholder="security@example.com"')}${field("block_reference", "Reference line", site?.block_reference || "", "text", 'maxlength="80" placeholder="Reference to quote when contacting support"')}</details>${actions("Save application")}</form>`,
   );
   const select = document.getElementById(
     "site-certificate",
@@ -573,6 +608,79 @@ async function siteForm(site?: Site, certificate?: Certificate) {
       "Application saved. Changes reach replicas during their next configuration refresh.",
     );
   });
+}
+type FixPolicy = {
+  id: number;
+  revision: number;
+  spec: { name: string; mode: string };
+  applications: { site_id: number; source_cidrs: string[] }[];
+};
+async function protectionFix(
+  siteID: number,
+  fix: string,
+  addresses: string[] | null,
+) {
+  const site = state.sites.find((s) => s.id === siteID);
+  if (!site) return;
+  let policies: FixPolicy[] = [];
+  try {
+    policies = await api<FixPolicy[]>("/policies");
+  } catch {
+    policies = [];
+  }
+  const revisions = policies.map((p) => ({ id: p.id, revision: p.revision }));
+  const apply = async () => {
+    await api(`/sites/${siteID}/protection/fix`, "POST", {
+      action: fix,
+      ...(addresses ? { addresses } : {}),
+      revisions,
+    });
+    closeEditor();
+    await refresh();
+    notice(
+      fix === "watch"
+        ? "Started watching. The gateway now reports this application's protection status."
+        : "Started blocking. The gateway now reports this application's protection status.",
+    );
+  };
+  if (fix === "watch") {
+    await apply();
+    return;
+  }
+  const watching = (site.protection_status?.scopes || []).filter(
+    (scope) => scope.level === "watching",
+  );
+  const scopedClients = watching
+    .filter((scope) => scope.addresses.length)
+    .map((scope) => scope.addresses.join(", "));
+  const scopeText =
+    watching.some((scope) => !scope.addresses.length) || !scopedClients.length
+      ? "every client"
+      : `clients in ${scopedClients.join(" and ")}`;
+  const sharedNotes: string[] = [];
+  for (const scope of watching) {
+    for (const policy of scope.policies) {
+      const full = policies.find((p) => p.id === policy.id);
+      if (!full) continue;
+      const others = full.applications
+        .filter((a) => a.site_id !== siteID)
+        .map(
+          (a) =>
+            state.sites.find((s) => s.id === a.site_id)?.name ||
+            `Application ${a.site_id}`,
+        );
+      if (others.length && !sharedNotes.includes(policy.name)) {
+        sharedNotes.push(
+          `<p><strong>${esc(policy.name)} is shared.</strong> This application moves to a matching blocking policy; the shared policy is not switched to Block. Other applications: ${others.map(esc).join(", ")}.</p>`,
+        );
+      }
+    }
+  }
+  openEditor(
+    "Start blocking",
+    `<p>This changes <strong>${esc(site.name)}</strong> only and starts blocking matching attacks for ${esc(scopeText)}. Real visitors may now be blocked.</p>${sharedNotes.join("")}<form id="protection-fix-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Start blocking">Start blocking</button></div></form>`,
+  );
+  formHandler("protection-fix-form", apply);
 }
 root.addEventListener("click", async (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>(
@@ -659,6 +767,13 @@ root.addEventListener("click", async (e) => {
       case "edit-site":
         await siteForm(state.sites.find((s) => s.id === id));
         break;
+      case "protection-fix": {
+        const addresses = b.dataset.addresses
+          ? (JSON.parse(decodeURIComponent(b.dataset.addresses)) as string[])
+          : null;
+        await protectionFix(id, b.dataset.fix || "watch", addresses);
+        break;
+      }
       case "connect": {
         const c = state.certs.find((c) => c.id === id);
         if (page !== "applications") {
@@ -772,6 +887,7 @@ const applicationsUI = makeApplications({
   formHandler,
   notice,
   refresh,
+  canManage: () => role !== "read_only",
 });
 const requestDetails = makeRequestDetails({
   api,

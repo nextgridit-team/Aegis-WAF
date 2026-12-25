@@ -69,7 +69,7 @@ func TestRuleFeedIntegration(t *testing.T) {
 	var login map[string]string
 	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "long password for feed test"}, 200), &login)
 	c.csrf = login["csrf"]
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Feed app", "hostnames": []string{"feed.test"}, "upstream": "http://127.0.0.1:8000", "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Feed app", "hostnames": []string{"feed.test"}, "upstream": "http://127.0.0.1:8000", "enabled": true, "redirect_https": false}, 200))
 	source := map[string]any{"name": "Test feed", "url": "https://example.com/aegis.json", "site_id": site}
 	bad := map[string]any{"name": "bad", "url": "https://127.0.0.1/a", "site_id": site}
 	c.call("POST", "/api/rule-feeds", bad, 400)

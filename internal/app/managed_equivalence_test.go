@@ -377,7 +377,7 @@ func TestManagedEquivalenceMatrix(t *testing.T) {
 			if traffic == "" {
 				traffic = "web"
 			}
-			site := mustID(t, caseAPI.call("POST", "/api/sites", map[string]any{
+			site := mustID(t, caseAPI.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0,
 				"name": "Equivalence " + tc.name, "hostnames": []string{slug + ".test"}, "upstream": upstream.URL,
 				"enabled": true, "redirect_https": false, "traffic_profile": traffic, "stream_window_bytes": 8192,
 				"protection": defaultProtection(),

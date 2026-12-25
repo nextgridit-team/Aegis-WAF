@@ -36,7 +36,7 @@ func TestResponseTrimmingRequestDetailsOptIn(t *testing.T) {
 		t.Fatal(e)
 	}
 	api.csrf = login["csrf"]
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Trim app", "hostnames": []string{"trim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Trim app", "hostnames": []string{"trim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
 	spec := probeRule("path", "", "prefix", "/admin")
 	spec.Scope.SiteID = site
 	spec.Name = "Trim signature"
@@ -101,7 +101,7 @@ func TestResponseTrimmingHistorySummaryAndLimit(t *testing.T) {
 		t.Fatal(e)
 	}
 	api.csrf = login["csrf"]
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "History app", "hostnames": []string{"history.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "History app", "hostnames": []string{"history.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
 	spec := probeRule("path", "", "prefix", "/admin")
 	spec.Scope.SiteID = site
 	spec.Name = "History signature"
@@ -205,7 +205,7 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 		t.Fatal(e)
 	}
 	c.csrf = login["csrf"]
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "MCP trim app", "hostnames": []string{"mcptrim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "MCP trim app", "hostnames": []string{"mcptrim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
 	spec := probeRule("path", "", "prefix", "/admin")
 	spec.Scope.SiteID = site
 	spec.Name = "MCP trim signature"

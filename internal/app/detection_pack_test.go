@@ -50,7 +50,7 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	for _, file := range detections {
 		pack.Files[detectionPackMount+"1-"+file.Name] = file.Content
 	}
-	digest, e := detectionPackDigest(detections)
+	digest, e := mountedDetectionPackDigest(pack.Files)
 	if e != nil {
 		t.Fatal(e)
 	}
