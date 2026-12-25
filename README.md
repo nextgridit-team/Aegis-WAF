@@ -191,9 +191,9 @@ Since the last README update, inspection accepts HTML with a parenthesis behind 
 
 _Actual application screens with isolated test traffic and example domains. [Screenshot provenance](docs/screenshots/README.md)._
 
-![Live flow diagram connecting Aegis directly to protected proxy hosts](docs/screenshots/local-traffic-flow.png)
+![Live traffic flow panel with request totals, the Internet, LAN and Aegis flow, and a status row per application](docs/screenshots/live-traffic-flow/live-traffic-flow-1440-light-closed.png)
 
-Open **Dashboard → Live traffic map** to follow recorded traffic on the world map and the Aegis-to-application diagram. The dashboard supports light and dark themes. See more screens for [certificates](docs/screenshots/certificates-current.png), [signature sets](docs/screenshots/signature-sets.png), [community rule catalogue](docs/screenshots/rule-catalogue.png), [policies](docs/screenshots/policies.png), [agent access](docs/screenshots/agent-access.png), [System and metrics](docs/screenshots/system.png), [self-hosted verification](docs/screenshots/bot-challenge.png), and [alerts](docs/screenshots/alerts.png).
+Open **Dashboard → Live traffic map** to follow recorded traffic on the world map and in the **Live traffic flow** panel, which shows what is reaching your applications and what Aegis is stopping. The dashboard supports light and dark themes. See more screens for [certificates](docs/screenshots/certificates-current.png), [signature sets](docs/screenshots/signature-sets.png), [community rule catalogue](docs/screenshots/rule-catalogue.png), [policies](docs/screenshots/policies.png), [agent access](docs/screenshots/agent-access.png), [System and metrics](docs/screenshots/system.png), [self-hosted verification](docs/screenshots/bot-challenge.png), and [alerts](docs/screenshots/alerts.png).
 
 ![Curated signature set builder with a selected CRS SQL detection rule](docs/screenshots/curated-set-builder.png)
 
