@@ -17,4 +17,4 @@ func localMapFilter(r *http.Request, name string) (bool, error) {
 	return value, nil
 }
 
-const localLogExclusion = " AND location_source NOT IN ('local_reference','local_unlocated')"
+var localLogExclusion = " AND NOT (" + liveLANRowSQL("peer", "location_source", "source_network") + ")"
