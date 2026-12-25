@@ -645,7 +645,7 @@ func (a *App) restoreSnapshotCache() error {
 	if e != nil {
 		return e
 	}
-	a.active.Store(s)
+	a.activateSnapshot(s)
 	a.cacheRestored.Store(true)
 	a.cacheAvailable.Store(true)
 	return nil

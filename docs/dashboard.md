@@ -73,6 +73,8 @@ Use the **Live traffic map** button beside the Dashboard title (the traffic char
 
 The feed shows completed requests after asynchronous logging, usually 1–2 seconds later; active long streams appear upon completion. It reads up to 200 records from the last minute per refresh, deduplicates recent IDs, retains 200 visible log rows and caps simultaneous animations at 30. This is a best-effort visualization, not an exhaustive event-delivery protocol or a TCP connection counter. Activity retains the database records. Pause affects only the view. Reduced-motion preferences disable map animations and initially disable auto-follow; users can control auto-follow explicitly.
 
+<a id="local-traffic-flow"></a>
+
 ### Live traffic flow
 
 Below the live world map, **Live traffic flow** shows what is reaching your applications and what Aegis is stopping. It matches the owner's mockup of 2026-12-24: a summary strip, a controls row, a diagram with Internet above Aegis and LAN to its left, a stop sign below Aegis, and the applications as rows to the right.
