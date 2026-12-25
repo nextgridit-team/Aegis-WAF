@@ -177,7 +177,7 @@ func argumentValues(state plugintypes.TransactionState, data types.MatchData) []
 	if !ok {
 		return nil
 	}
-	return keyed.Get(key)
+	return literalArgumentValues(keyed, key)
 }
 
 // placeholderArguments remembers, per request, whether an argument is
