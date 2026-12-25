@@ -22,14 +22,14 @@ func TestFoldedArgumentNameIsNotConfirmedAsLiteral(t *testing.T) {
 		{PathPrefix: "/pages/", Location: "form", FieldName: "content_body", ContentType: "rich-text"},
 		{PathPrefix: "/pages/", Location: "query", FieldName: "content_body", ContentType: "rich-text"},
 	}
-	waivers := effectiveRichTextWaivers(options, declarations, "/pages/44/save")
-	if !waivers.form["content_body"] || !waivers.query["content_body"] {
+	waivers := effectiveDeclarationWaivers(options, declarations, "/pages/44/save")
+	if len(waivers.form["content_body"]) == 0 || len(waivers.query["content_body"]) == 0 {
 		t.Fatalf("declaration did not reach both placements: %+v", waivers)
 	}
 	for _, test := range []struct {
 		name, folded string
 		add          func(transaction, string, string)
-		waivers      richTextWaivers
+		waivers      declarationWaivers
 	}{
 		{"form dot", "content.body", func(tx transaction, k, v string) { tx.AddPostRequestArgument(k, v) }, waivers},
 		{"form space", "content body", func(tx transaction, k, v string) { tx.AddPostRequestArgument(k, v) }, waivers},
@@ -56,7 +56,7 @@ func TestFoldedArgumentNameIsNotConfirmedAsLiteral(t *testing.T) {
 				t.Fatalf("the folded spelling was not filed as an alias: %+v", matches)
 			}
 			for _, data := range matches {
-				if richTextArgument(state, test.waivers, data) {
+				if _, ok := declarationArgument(state, test.waivers, 941160, data); ok {
 					t.Errorf("declaration confirmed a folded spelling: %+v", data)
 				}
 				if proseArgument(state, data, waiverModes{}) {

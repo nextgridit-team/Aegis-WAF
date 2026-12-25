@@ -8,6 +8,36 @@ Use the [four-command quickstart](../README.md#quickstart) or the [deployment gu
 
 For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management). A browser on your laptop cannot reach the server through the laptop's localhost address.
 
+## Choose an image tag and update
+
+| Tag | What you get |
+| --- | --- |
+| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
+| A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. |
+| A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
+
+`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. For a version, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
+
+```dotenv
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+```
+
+Nothing updates itself. Back up the PostgreSQL database and keep the external encryption key with the backup before updating: an update can change the database schema, and going back to an older image needs the backup ([backup steps](deployment.md#backups-and-recovery)).
+
+```sh
+umask 077
+docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
+```
+
+To update `latest`, pull and start again in the same directory:
+
+```sh
+docker compose pull app
+docker compose up -d --no-deps --wait app
+```
+
+To update to a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. [Update and recover](updating.md) covers rollback and the full sequence.
+
 ## Add certificates, routing and protection
 
 1. **Get a certificate.** Open **Certificates → Request certificate**. For Cloudflare DNS-01, enter domains, email and an API token scoped to the zone with **Zone Read** and **DNS Edit**, then explicitly accept the CA terms. Aegis handles account registration, validation, issuance and renewal. DNS-01 needs no inbound port 80. [Cloudflare setup](cloudflare.md) covers permissions and prerequisites. Use **Advanced options** for staging/custom CAs or HTTP-01, or **Upload PEM** for an existing certificate and key.

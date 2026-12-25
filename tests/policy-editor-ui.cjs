@@ -788,6 +788,9 @@ const path = require("node:path");
     await form()
       .locator("[name=signature_declarations]")
       .selectOption("off");
+    await form()
+      .locator("[name=signature_declaration_content_types]")
+      .fill("rich-text, sql");
     await section("Bot & flood protection");
     await expand("Connection and stream limits");
     await form()
@@ -816,6 +819,10 @@ const path = require("node:path");
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);
     assert.equal(saved.spec.managed_signatures.argument_limit, 1000);
     assert.equal(saved.spec.managed_signatures.declarations, "off");
+    assert.deepEqual(saved.spec.managed_signatures.declaration_content_types, [
+      "rich-text",
+      "sql",
+    ]);
     assert.deepEqual(saved.spec.connection_limits, {
       enabled: true,
       max_concurrent: 5,
