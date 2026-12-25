@@ -101,7 +101,7 @@ def results(p):
         if b is None: bar=''.join(f'<span style="display: block; height: 8px; margin-bottom: 4px; border-radius: 4px; width: {w}%; background: {k}"></span>' for w,k in((70,p['mu']),(100,c)))
         else: bar=f'<span style="display: block; position: relative; height: 12px; margin: 4px 0; border-radius: 6px; background: {p["tr"]}"><span style="position: absolute; left: 0; top: 0; height: 12px; border-radius: 6px; width: {b:.1f}%; background: {c}"></span><span style="position: absolute; left: {m}%; top: -6px; width: 4px; height: 24px; margin-left: -2px; background: {p["ink"]}"></span></span>'
         o+=f'<div style="position: absolute; left: {x}px; top: 122px; width: 264px"><div style="font-size: 58px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; color: {c}">{v}</div><div style="margin-top: 10px; height: 56px; font-size: 21px; font-weight: 600; line-height: 1.3; color: {p["ink"]}">{t}</div><div style="margin: 14px 0; height: 20px">{bar}</div><div style="font-size: 18px; line-height: 1.4; color: {p["mu"]}">{s}<br>{g}</div></div>\n'
-    return o+tx(64,378,1152,18,p['mu'],'Default protection. Accuracy tested December 23, 2026 with GoTestWAF and our own set of everyday requests. Speed tested October 25, 2026.')
+    return o+tx(64,378,1152,18,p['mu'],'Default protection. Accuracy tested December\u00a023,\u00a02026 with GoTestWAF and our own set of everyday requests. Speed tested October\u00a025,\u00a02026.')
 OUT = pathlib.Path(__file__).resolve().parent.parent
 GRAPHICS = [('banner', banner, 400), ('agent-loop', agent, 650), ('request-path', request, 620), ('results', results, 450), ('social-preview', social, 640)]
 HEAD = ('<!doctype html><meta charset="utf-8"><link rel="stylesheet" '

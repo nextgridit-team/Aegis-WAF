@@ -28,7 +28,7 @@ Two properties make that practical:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/agent-loop-dark.png">
-  <img src="docs/graphics/agent-loop-light.png" alt="Your AI agent sees an attack, tests a fix in a dry run, applies it and checks the result. If something is wrong, it goes back to the last version. Untested protection changes are refused, and every change is recorded with who made it." width="100%">
+  <img src="docs/graphics/agent-loop-light.png" alt="Your AI agent sees an attack, tests a fix in a dry run, applies it and checks the result. If something is wrong, it goes back to the last version. Untested protection changes are refused, and every change is recorded with who made it. It works with your own agent, through MCP." width="100%">
 </picture>
 
 _Example with made-up numbers. The agent is your own and connects over MCP; Aegis terminates TLS, screens each request and forwards what it allows._
@@ -149,7 +149,7 @@ See the [guided setup and investigation workflow](docs/getting-started.md) for s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/request-path-dark.png">
-  <img src="docs/graphics/request-path-light.png" alt="A visitor and an attacker both reach Aegis, which checks that the request is valid, that the visitor is allowed in, the request rate, known attack patterns and your own rules. The visitor reaches your application. The attacker is blocked, and the reason is logged." width="100%">
+  <img src="docs/graphics/request-path-light.png" alt="A visitor and an attacker both reach Aegis, which checks that the request is valid, that the visitor is allowed in, the request rate, known attack patterns and your own rules. The visitor reaches your application. The attacker is blocked, and the reason is logged. Both show up in the live view, for you and for your agent." width="100%">
 </picture>
 
 Each replica runs the complete application. PostgreSQL holds authoritative configuration and persistent state; routing and certificate selection use atomically swapped memory snapshots. Local rate budgets are per replica. Optional [Redis/Dragonfly counters](docs/shared-rate-state.md), configured under **System**, share budgets across replicas; the default deployment still needs only Aegis and PostgreSQL. See [architecture and failure behavior](docs/architecture.md) and [inspection limits](docs/body-inspection.md). The graphics illustrate shipped capabilities; [design notes](docs/graphics/README.md) explain their scope.
