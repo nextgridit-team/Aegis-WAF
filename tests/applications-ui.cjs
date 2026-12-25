@@ -1308,12 +1308,13 @@ const path = require("node:path");
     await go("applications");
     assert.match(
       await page.locator("#application-list").innerText(),
-      /Public baseline/,
+      /Customer portal[\s\S]*Partly protected/,
     );
     await go("applications/1");
     await page
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
+    assert.match(await page.locator("#view").innerText(), /Public baseline/);
     policies[0].spec.network_access = savedNetwork;
     policies[0].spec.managed_signatures.excluded_rule_ids = savedExcluded;
     sites = [];
