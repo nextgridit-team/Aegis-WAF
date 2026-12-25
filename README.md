@@ -1,5 +1,10 @@
 # Aegis WAF
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/banner-dark.png">
+  <img src="docs/graphics/banner-light.png" alt="Aegis WAF, the free, self-hosted web firewall your AI agent can run. Attacks stop at the shield while visitors pass through to your applications." width="100%">
+</picture>
+
 **A self-hosted application security gateway: web application firewall, reverse proxy and TLS for the applications you host — operable by your own AI agent.**
 
 [![Build and publish](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml/badge.svg?branch=main)](https://github.com/nextgridit-team/Aegis-WAF/actions/workflows/image.yml)
@@ -21,9 +26,12 @@ Two properties make that practical:
 - **It stays out of the way.** In the published small-request test from 2026-10-25 below, the bundled CRS baseline added roughly 0.45 ms to mean latency over the direct path, in a two-container deployment you own.
 - **Your agent can operate it.** The management MCP endpoint gives an agent scoped, expiring keys, a downloadable skill, and an enforced offline impact simulation before any live protection change. Your agent and model run outside Aegis; there is no built-in inference.
 
-![Requests pass from clients through Aegis — TLS and automatic certificates, OWASP CRS and custom rules, bot, geo and rate controls — to your applications; an AI agent operates Aegis over MCP](docs/graphics/aegis-gateway.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/agent-loop-dark.png">
+  <img src="docs/graphics/agent-loop-light.png" alt="Your AI agent sees an attack, tests a fix in a dry run, applies it and checks the result. If something is wrong, it goes back to the last version. Untested protection changes are refused, and every change is recorded with who made it. It works with your own agent, through MCP." width="100%">
+</picture>
 
-_Aegis terminates TLS with automatic certificates, screens requests with OWASP CRS and your own rules, applies bot, Geo and rate controls, and forwards to your upstreams; your own AI agent operates the gateway over MCP._
+_Example with made-up numbers. The agent is your own and connects over MCP; Aegis terminates TLS, screens each request and forwards what it allows._
 
 [Get started](#quickstart) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Performance and accuracy](#performance-and-protection-at-a-glance) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Project site](https://www.nextgridit.com/products/aegis-waf/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
 
@@ -151,7 +159,10 @@ See the [guided setup and investigation workflow](docs/getting-started.md) for s
 
 ## How it runs
 
-![Request and response flow through Aegis, with policy enforcement before forwarding, optional bounded response inspection, rejected traffic and asynchronous PostgreSQL access logging](docs/graphics/traffic-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/request-path-dark.png">
+  <img src="docs/graphics/request-path-light.png" alt="A visitor and an attacker both reach Aegis, which checks that the request is valid, that the visitor is allowed in, the request rate, known attack patterns and your own rules. The visitor reaches your application. The attacker is blocked, and the reason is logged. Both show up in the live view, for you and for your agent." width="100%">
+</picture>
 
 Each replica runs the complete application. PostgreSQL holds authoritative configuration and persistent state; routing and certificate selection use atomically swapped memory snapshots. Local rate budgets are per replica. Optional [Redis/Dragonfly counters](docs/shared-rate-state.md), configured under **System**, share budgets across replicas; the default deployment still needs only Aegis and PostgreSQL. The [high-availability reference deployment](docs/high-availability.md) puts two replicas behind a TCP load balancer with a database recovery approach and a rehearsed failure runbook. See [architecture and failure behavior](docs/architecture.md) and [inspection limits](docs/body-inspection.md). The graphics illustrate shipped capabilities; [design notes](docs/graphics/README.md) explain their scope.
 
@@ -176,6 +187,11 @@ The [v1.0 milestone](https://github.com/nextgridit-team/Aegis-WAF/milestone/1) h
 Client risk scoring is shipped through enforcement. A policy's `client_risk` setting accumulates a decayed per-client score from managed-rule hits, scanner paths, upstream errors, challenge failures, flood denials, deception trap hits and harvested canary credentials. Observe mode records the `risk_elevated` signal on the access row; Enforce mode acts on the tier ladder — the challenge tier routes through the bot-challenge flow, the block tier answers `429` with `Retry-After` (default 10 minutes, doubling inside the decay window), and the long-block tier holds 24 hours; permanent blocks are never automatic. Agents can list and explain scored clients and forgive a record through the management catalogue, the dashboard policy editor exposes the risk section, and the investigation view carries a Risk column with a tier filter. [Client risk scoring](docs/client-risk-scoring.md).
 
 ## Performance and protection at a glance
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/graphics/results-dark.png">
+  <img src="docs/graphics/results-light.png" alt="97.2% of attack tests blocked, goal 90% or more. 5.0% of harmless test requests blocked, goal 5% or less. 5.6% false alarms on everyday requests, goal 3% or less, not met yet. 0.45 milliseconds added to each request. The tables below have the details." width="100%">
+</picture>
 
 | Workload                    | Requests/sec | Mean latency | p99 latency |
 | --------------------------- | -----------: | -----------: | ----------: |
