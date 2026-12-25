@@ -85,7 +85,7 @@ func (o *odataArguments) confirm(state plugintypes.TransactionState, key string)
 // odataArgument checks all values of an argument. An option must stand in the
 // query string only, and a batch URL in the body only.
 func odataArgument(state plugintypes.TransactionState, key string) (literals []string, valid bool) {
-	query, body := state.Variables().ArgsGet().Get(key), state.Variables().ArgsPost().Get(key)
+	query, body := literalArgumentValues(state.Variables().ArgsGet(), key), literalArgumentValues(state.Variables().ArgsPost(), key)
 	parse := func(value string) ([]string, bool) { return parseODataOption(key, value) }
 	if odataBatchKey.MatchString(key) {
 		query, body, parse = body, query, parseODataURL
