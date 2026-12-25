@@ -168,9 +168,7 @@ func advisoryRuntime(t *testing.T, rules map[string]string) (*App, *managedSigna
 	if e != nil {
 		t.Fatalf("compile advisory rules: %v", e)
 	}
-	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
-		t.Cleanup(func() { _ = closer.Close() })
-	}
+	t.Cleanup(func() { closeManagedRuntime(runtime) })
 	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
 }
 
