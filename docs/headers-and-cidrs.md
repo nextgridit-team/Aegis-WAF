@@ -97,7 +97,7 @@ Protection adds `client_ip_header` (`x-forwarded-for`, `x-real-ip`, `cf-connecti
 
 ## F5 and other upstream proxies
 
-Trust is configured per proxy host, independently of reusable protection policies. Enter the F5's actual source addresses as seen by Aegis, then select a client-IP header that it supplies and sanitizes. For a sanitized X-Forwarded-For chain, Aegis walks right to left from the trusted connection peer and stops at the first untrusted address. Do not put visitor ranges in the proxy-trust field: trusting a proxy authorizes its identity headers and does not allowlist its visitors or bypass protections. A different application can use the same WAF policy with different trusted proxy settings.
+Trust is configured per application, independently of reusable protection policies. Enter the F5's actual source addresses as seen by Aegis, then select a client-IP header that it supplies and sanitizes. For a sanitized X-Forwarded-For chain, Aegis walks right to left from the trusted connection peer and stops at the first untrusted address. Do not put visitor ranges in the proxy-trust field: trusting a proxy authorizes its identity headers and does not allowlist its visitors or bypass protections. A different application can use the same WAF policy with different trusted proxy settings.
 
 ## HSTS and upstream certificate trust
 

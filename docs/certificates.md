@@ -42,6 +42,6 @@ Uploaded certificates do not renew automatically. Use **Details → Replace PEM*
 
 ## Back up the key as well as the database
 
-A PostgreSQL backup contains encrypted private keys; recovery also needs the external encryption key and matching key identifier. Protect a recovery copy of that key separately. The identifier supports future rotation design; automatic online rotation of the external encryption key is not implemented. Renewing a TLS certificate is a different operation from rotating that storage-encryption key.
+A PostgreSQL backup contains encrypted private keys; recovery also needs the external encryption key and matching key identifier. Protect a recovery copy of that key separately. Online rotation is available through a previous-key ring and a background worker that re-seals rows ([procedure](deployment.md#encryption-key-rotation)). Renewing a TLS certificate is a different operation from rotating that storage-encryption key.
 
 Follow the [backup and recovery procedure](deployment.md#backups-and-recovery). No Certbot sidecar, shared certificate directory or persistent application volume is required by the default deployment.

@@ -2,6 +2,31 @@
 
 The root README is the landing page: explain who Aegis helps, what works, what it looks like and how to start. Keep operational reference material in linked guides. Screenshots, measured performance and clear limitations support the product description.
 
+## Before every release: one person reads the whole set and retakes the screenshots
+
+One person reads the README and every guide in `docs/` from start to end as one story, checks each claim, menu name, step, default, command and number against the code or a real run, and retakes every screenshot. Do this on the release commit before tagging.
+
+1. Correct or remove wrong statements and stale screenshots as you go. Follow [Keep claims reviewable](#keep-claims-reviewable) and record what changed in the release pull request.
+2. Retake the screenshots used by the README and current guides with one command:
+
+   ```sh
+   make dashboard
+   npm --prefix tests ci
+   make doc-screenshots        # runs tests/doc-screenshots.cjs
+   ```
+
+   The command serves the built dashboard bundle with made-up data (`example.com` hostnames, documentation addresses and a synthetic operator), captures the fixed filenames and viewport sizes in `tests/doc-screenshots.cjs` (`SIZES`), and reports unknown API endpoints and browser errors. Set `BROWSER_EXECUTABLE` if needed; `--out <dir>` writes elsewhere for review. Never edit a screenshot by hand or copy an older one forward without checking it still shows the interface. The [screenshot provenance](screenshots/README.md) page lists the current set and the dated evidence captures that are kept on purpose.
+
+3. Run the documentation checks:
+
+   ```sh
+   make docs-check              # links, heading anchors and unlinked pictures
+   node web/scripts/build-help.mjs --check
+   ```
+
+4. Refresh dated measurements only from a fresh run on the release commit: name the commit, date, workload conditions and any goal that is not met. Do not refresh a number from a stale report or a different branch. Keep older dated reports linked as history.
+5. Confirm `docs/README.md` still lists every guide, separates current guides from history or proposals, and that every picture under `docs/` is linked from a documentation page.
+
 ## Editorial basis
 
 - [GitHub's README guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes) identifies the reader's main questions: purpose, usefulness, getting started, help and maintainers. It also documents relative links and heading navigation.

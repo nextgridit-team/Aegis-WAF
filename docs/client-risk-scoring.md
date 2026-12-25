@@ -1,5 +1,7 @@
 # Client risk scoring: cross-request reputation with decay and graduated enforcement
 
+> **Design record.** Stages 2–5 are shipped; this page records the design and measurements. Current policy settings are in [Policies](policies.md) and current boundaries in [Current limitations](limitations.md).
+
 Status: **stages 2–5 shipped** (Observe #209, Enforce #210, operator tools
 #211, measured efficacy #212). Written 2026-12-21 for issue #198 (epic #197,
 stage 1). Stage 2 shipped the score accumulation, decay and the
