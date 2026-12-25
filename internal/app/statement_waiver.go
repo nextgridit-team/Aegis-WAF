@@ -20,12 +20,13 @@ import (
 // rules asks statementWaivable, so they cannot differ again. When in doubt the
 // weight counts.
 //
-// The verbs that 942360 itself matches are judged by onlyTaskVerbs
-// (statement_verbs.go): the weight is left out only when every such verb is a
-// task such as "1. Create an account" and none can begin a statement. The
-// other SQLi rules also read verbs that 942360 does not name, such as GRANT or
-// SHUTDOWN; on them a value that begins a statement behind a number is never
-// waived.
+// The verbs that 942360 itself matches are judged by onlyVerbItems
+// (statement_verbs.go for tasks and list_verb_items.go for short list items):
+// the weight is left out only when every such verb is a task such as
+// "1. Create an account" or a short list item such as "* Update translations",
+// and none can begin a statement. The other SQLi rules also read verbs that
+// 942360 does not name, such as GRANT or SHUTDOWN; on them a value that begins
+// a statement behind a number is never waived.
 
 // statementStart is a verb that can begin an SQL statement behind a number,
 // a list marker or an empty line, on one value or on a later line.
@@ -56,17 +57,17 @@ func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id
 	if w.structured == nil {
 		w.structured = structuredArguments{}
 	}
-	if w.structured.all(state, data, "verbs", onlyTaskVerbs) {
+	if w.structured.all(state, data, "verbs", onlyVerbItems) {
 		return true
 	}
 	return id != statementRule && w.structured.all(state, data, "numbers", noStatementStart)
 }
 
 // statementWaivableValue reports whether the weight of rule id may be left out
-// for one value: onlyTaskVerbs for 942360, and for the other SQLi rules no
+// for one value: onlyVerbItems for 942360, and for the other SQLi rules no
 // verb that begins a statement behind a number or at the start of a line.
 func statementWaivableValue(id int, value string) bool {
-	if onlyTaskVerbs(value) {
+	if onlyVerbItems(value) {
 		return true
 	}
 	return id != statementRule && noStatementStart(value)

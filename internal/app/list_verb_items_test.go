@@ -89,13 +89,13 @@ func TestShortListItemsRefused(t *testing.T) {
 		"* Update translations\n1. Create account", "* Update translations\n2) Load more items",
 		"- Create account\n1) Load more items", shortVerbNotes + "\n1. Update dependencies",
 	} {
-		if onlyVerbItems(value) || onlyListItemVerbs(value) {
+		if onlyVerbItems(value) {
 			t.Errorf("numbered marker: confirmed %q", value)
 		}
 	}
 	for _, marker := range shortListItemMarkers {
 		for _, shape := range shortListItemAttacks {
-			if onlyVerbItems(marker+shape) || onlyListItemVerbs(marker+shape) {
+			if onlyVerbItems(marker + shape) {
 				t.Errorf("%q: confirmed %q", marker, marker+shape)
 			}
 		}
@@ -191,7 +191,7 @@ func TestNoShortListItems(t *testing.T) {
 		"/rename-release-savepoint": "* rename release savepoint",
 		"/rename-copy-from":         "* rename copy members from stdin",
 	} {
-		if onlyVerbItems(value) || onlyListItemVerbs(value) {
+		if onlyVerbItems(value) {
 			t.Errorf("%s: confirmed %q", name, value)
 		}
 	}
@@ -206,9 +206,9 @@ func TestNoShortListItems(t *testing.T) {
 	}
 }
 
-// TestShortListItemsFuzzShape checks that onlyListItemVerbs and onlyVerbItems
-// keep a statement beside an item blocked; the fuzz target below widens this
-// to arbitrary texts.
+// TestShortListItemsFuzzShape checks that onlyVerbItems keeps a statement
+// beside an item blocked; the fuzz target below widens this to arbitrary
+// texts.
 func TestShortListItemsFuzzShape(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"* Update translations", "* Create account", "* Load more items", "* Drop off the keys at 9"} {
@@ -223,6 +223,29 @@ func TestShortListItemsFuzzShape(t *testing.T) {
 			if onlyVerbItems(marker + shape) {
 				t.Errorf("confirmed %q", marker+shape)
 			}
+		}
+	}
+}
+
+// TestShortListItemsSharedDecision checks through the engine that a short list
+// item is admitted by the shared statement decision and that a statement
+// behind a marker or a number beside an item keeps its weight.
+func TestShortListItemsSharedDecision(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{
+		"1 update members set a=1\n* Update translations",
+		"1. drop table members\n* Create account",
+		"* Update translations\n1. Create account",
+	} {
+		result, blocked := structuredInspect(t, value, nil)
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
+		}
+	}
+	for _, value := range []string{"* Update translations", "- Update translations", "+ Update translations", "* Create account\n* Load more items"} {
+		result, blocked := structuredInspect(t, value, nil)
+		if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) {
+			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
 }
@@ -243,11 +266,8 @@ func TestShortListItemsNextLineRefused(t *testing.T) {
 func TestShortListItemsStatementWordRefused(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{
-		// A "+" item is not listed here: the single-line prose confirmation,
-		// unchanged by this check, waives rule 942360 on such a text (see
-		// TestNoShortListItems and the held-out set).
-		"* Rename draft folder", "- rename draft folder",
-		"* rename exec sp_who", "* rename drop certificate c1", "* rename shutdown",
+		"* Rename draft folder", "- rename draft folder", "+ rename draft folder",
+		"* rename exec sp_who", "+ rename shutdown", "* rename drop certificate c1", "* rename shutdown",
 		"* rename use master", "* rename call p()", "* rename execute sp_help",
 		"* create exec sp_who", "* drop exec sp_who", "* load exec sp_who",
 		"* update exec sp_who", "* insert exec sp_who",
@@ -292,14 +312,15 @@ func TestShortListItemsPassWithEvidence(t *testing.T) {
 }
 
 // FuzzShortListItems: in a confirmed text, the shipped rule finds nothing
-// beyond the judged verbs, and a statement beside an item is never confirmed.
+// beyond the judged verbs; a following line that starts with no bullet marker,
+// and a verb behind any marker or number beside an item, are never confirmed.
 func FuzzShortListItems(f *testing.F) {
 	rule := statementPattern(f)
-	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1", "* Drop certificate c1", "1) drop assembly a1", "* create clustered index i1 on users (id)", "* Update", "* Create\ndrop table members", "* Create account\nDrop table members", "* Rename draft folder", "* rename exec sp_who", "* rename drop certificate c1", "* rename shutdown", "* Create blockchain table t1 (a int)", "* Create immutable table t1 (a int)", "* create account exec sp_who"} {
+	for _, seed := range []string{shortVerbNotes, "* Update translations", "* Insert members values (1)", "1.\nupdate members\nset admin=1", "* Create or replace view v as select 1", "* Drop certificate c1", "1) drop assembly a1", "* create clustered index i1 on users (id)", "* Update", "* Create\ndrop table members", "* Create account\nDrop table members", "* Rename draft folder", "* rename exec sp_who", "* rename drop certificate c1", "* rename shutdown", "* Create blockchain table t1 (a int)", "* Create immutable table t1 (a int)", "* create account exec sp_who", "+ rename draft folder", "+ Update translations"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
-		if onlyListItemVerbs(value) || onlyVerbItems(value) {
+		if onlyVerbItems(value) {
 			rest := []byte(strings.ReplaceAll(value, "+", " "))
 			for _, verb := range statementVerb.FindAllSubmatchIndex(rest, -1) {
 				copy(rest[verb[4]:verb[5]], "xxxxxx")

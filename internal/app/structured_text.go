@@ -27,7 +27,8 @@ import (
 // (issue #429); see statement_verbs.go. Only 942360 is waived on them.
 //
 // Short list items such as "* Update translations" are in list_verb_items.go
-// (issue #490). Only 942360 is waived on them.
+// (issue #490). Only 942360 is waived on them. Tasks and short list items
+// answer through the shared statement decision of statement_waiver.go (#518).
 //
 // Words such as confirm in front of a remark in parentheses (issue #459) are in
 // script_words.go. Only 941390 is waived on them.

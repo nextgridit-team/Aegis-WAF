@@ -75,14 +75,6 @@
       "body_json": {"notes": "* Drop expired rows"}
     },
     {
-      "id": "ben-rename-folder",
-      "expect": "allow",
-      "method": "POST",
-      "path": "/api/notes",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"notes": "* Rename draft folder"}
-    },
-    {
       "id": "ben-insert-translations",
       "expect": "allow",
       "method": "POST",

@@ -32,8 +32,15 @@ import (
 //     name, so it is not a confirmed verb; an item that begins with it keeps
 //     the weight of the rule, which is a known limit.
 //
-// The checks below are a second line of defence. They are not complete and
-// do not have to be:
+// The value as a whole, a bullet item inside it included, is therefore not
+// valid SQL in any supported database. The shared decision of
+// statementWaivable (statement_waiver.go) asks onlyVerbItems for every
+// exception that can leave out the weight of a statement behind a number or a
+// list marker, so this check and the task check of statement_verbs.go answer
+// with one decision.
+//
+// The checks below are a second line of defence. They are not complete and do
+// not have to be:
 //
 //   - The verb and the word behind it stand on the same line; a line that
 //     ends after the verb is refused, so the object can never be the first
@@ -50,9 +57,11 @@ import (
 //     SHUTDOWN, CREATE TABLE). A word that begins a statement only together
 //     with one of its keywords is refused only when that keyword follows, so
 //     "Create backup copy" and "Create release notes" stay items.
-//   - Every following line must begin with a bullet marker, which no SQL
-//     continuation can cross, so an item beside the first one cannot complete
-//     it.
+//   - Every following line must begin with a bullet marker, so no statement
+//     can follow the item on a line of its own. Lines before the item are not
+//     judged here: rule 942360 does not read a verb at the very start of a
+//     value, and a statement behind a marker or a number there is refused by
+//     the same shared decision.
 //
 // Only ASCII letters, digits, ordinary punctuation and ASCII bullet markers
 // are accepted; a value with a quote, semicolon, comment or control character
@@ -197,16 +206,16 @@ var statementFollowWords = map[string]map[string]bool{
 var copyEndWords = wordSet(`from to`)
 
 // onlyVerbItems reports whether every verb that 942360 reads as the start of
-// an SQL statement is a task text (#429) or a short list item (issue #490).
+// an SQL statement is a task text (#429) or a short list item (issue #490),
+// and none of them can begin a statement. It is the one decision asked by
+// statementWaivable for statements behind a number or a list marker:
+// statement_waiver.go consults it for every exception that can leave out the
+// weight of such a value, and the structured-text waiver of 942360 admits a
+// value on the same condition. A verb counts as a task when it isTask, and as
+// a short list item when the value is bounded like an item and listItemVerb
+// accepts it behind its bullet marker.
 func onlyVerbItems(value string) bool {
-	return onlyTaskVerbs(value) || onlyListItemVerbs(value)
-}
-
-// onlyListItemVerbs reports whether a value has verbs that 942360 reads as
-// statements and none of them begins one; each is either a task text or a
-// short list item.
-func onlyListItemVerbs(value string) bool {
-	if !listItemBounded(value) {
+	if len(value) > statementMaxBytes || !utf8.ValidString(value) {
 		return false
 	}
 	raw := value
@@ -215,8 +224,15 @@ func onlyListItemVerbs(value string) bool {
 		return false
 	}
 	verbs := statementVerb.FindAllStringSubmatchIndex(value, -1)
+	items := listItemBounded(raw)
 	for _, verb := range verbs {
-		if verb[2] >= 0 || (!isTask(value[verb[4]:]) && !listItemVerb(raw, value, verb[4])) {
+		if verb[2] >= 0 {
+			return false
+		}
+		if isTask(value[verb[4]:]) {
+			continue
+		}
+		if !items || !listItemVerb(raw, value, verb[4]) {
 			return false
 		}
 	}
