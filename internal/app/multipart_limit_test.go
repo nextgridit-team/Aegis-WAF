@@ -137,6 +137,31 @@ func TestMultipartPartLimitBoundaryAndTuning(t *testing.T) {
 	}
 }
 
+// TestMultipartPartLimitTruncatedBodyRecordsMarker: a body cut at the body
+// limit whose inspected prefix already has more parts than the argument limit
+// records inspection multipart_limit in both modes, not partial.
+func TestMultipartPartLimitTruncatedBodyRecordsMarker(t *testing.T) {
+	up := multipartOKUpstream(t, nil)
+	defer up.Close()
+	body := multipartPartCountBody(12000, "")
+	for _, mode := range []struct {
+		name string
+		code int
+	}{{"block", http.StatusBadRequest}, {"observe", http.StatusOK}} {
+		a := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: mode.name, BodyLimit: 128 << 10, BodyLimitAction: "process_partial"})
+		response, event := multipartPost(t, a, body)
+		if response.Code != mode.code || event.blocked != (mode.name == "block") {
+			t.Fatalf("%s: status=%d blocked=%v", mode.name, response.Code, event.blocked)
+		}
+		if !hasRuleID(event, 200005) || !hasSignal(event.signals, "request_body_parse_error") || event.managed.RequestBodyError != "argument limit 1000 exceeded" {
+			t.Fatalf("%s: denial missing: rules=%v signals=%v reason=%q", mode.name, event.managed.RuleIDs, event.signals, event.managed.RequestBodyError)
+		}
+		if event.managed.Inspection != "multipart_limit" {
+			t.Fatalf("%s: recorded inspection %q, want multipart_limit", mode.name, event.managed.Inspection)
+		}
+	}
+}
+
 // TestMultipartPartLimitObserveForwardsAndRecords: in Observe the over-limit
 // body is still forwarded unchanged to the upstream, the denial is recorded
 // with inspection multipart_limit, and the request stays within the bound.
