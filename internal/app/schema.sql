@@ -564,8 +564,9 @@ INSERT INTO schema_version VALUES (45) ON CONFLICT DO NOTHING;
 -- Version 46: per-minute traffic totals (#520). One compact row per minute and
 -- application keeps seven days of allowed and blocked counts per source for
 -- the Traffic flow trends and the usual baseline. One replica fills complete
--- minutes from the durable access log; a missed minute is filled in later and
--- the primary key keeps a minute from being counted twice.
+-- minutes from the durable access log, a minute without requests as zeroes; a
+-- missed minute is filled in later and the primary key keeps a minute from
+-- being counted twice.
 CREATE TABLE IF NOT EXISTS access_minute_totals (
   minute timestamptz NOT NULL,
   site_id bigint NOT NULL,
@@ -576,4 +577,5 @@ CREATE TABLE IF NOT EXISTS access_minute_totals (
   PRIMARY KEY (minute, site_id)
 );
 CREATE INDEX IF NOT EXISTS access_minute_totals_minute ON access_minute_totals(minute);
+CREATE INDEX IF NOT EXISTS access_minute_totals_site_minute ON access_minute_totals(site_id, minute);
 INSERT INTO schema_version VALUES (46) ON CONFLICT DO NOTHING;

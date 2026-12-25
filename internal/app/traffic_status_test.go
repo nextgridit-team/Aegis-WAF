@@ -151,8 +151,8 @@ func TestTrafficStatusIntegration(t *testing.T) {
 		t.Fatalf("an attack longer than the excluded window becomes usual: %+v", long)
 	}
 	quietStatus := statuses[quiet]
-	if quietStatus.Status != statusNormal || quietStatus.Usual == nil || *quietStatus.Usual != 0 {
-		t.Fatalf("new application without traffic: %+v", quietStatus)
+	if quietStatus.Status != statusNormal || quietStatus.Usual != nil {
+		t.Fatalf("a new application reports no usual value while others have hours of history: %+v", quietStatus)
 	}
 	if statuses[disabled].Status != statusDisabled {
 		t.Fatalf("disabled application: %+v", statuses[disabled])

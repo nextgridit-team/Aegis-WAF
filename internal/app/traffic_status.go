@@ -111,12 +111,10 @@ func (a *App) liveTrafficStatuses(ctx context.Context, totals []liveAppTotal, sh
 	if e != nil {
 		return nil, e
 	}
-	var now time.Time
-	var earliest *time.Time
-	if e = a.db.QueryRow(ctx, `SELECT now(), min(minute) FROM access_minute_totals`).Scan(&now, &earliest); e != nil {
+	now, starts, e := a.minuteHistoryStarts(ctx)
+	if e != nil {
 		return nil, e
 	}
-	usualKnown := earliest != nil && now.Sub(*earliest) >= usualKnownMinutes*time.Minute
 	trend, e := a.blockedTrend(ctx, now)
 	if e != nil {
 		return nil, e
@@ -144,13 +142,42 @@ func (a *App) liveTrafficStatuses(ctx context.Context, totals []liveAppTotal, sh
 			lanFlagged:      lanFlagged,
 		})
 		entry := trafficStatus{SiteID: site.id, Status: status, TrendBlocked: series.blocked, TrendLAN: series.lan}
-		if usualKnown {
+		first, hasHistory := starts[site.id]
+		if hasHistory && now.Sub(first) >= usualKnownMinutes*time.Minute {
 			value := usual
 			entry.Usual = &value
 		}
 		statuses = append(statuses, entry)
 	}
 	return statuses, nil
+}
+
+// minuteHistoryStarts returns the database time and each application's oldest
+// stored minute. "One hour of history" counts per application, so a new
+// application reports that its usual value is not known yet even when other
+// applications have a long history.
+func (a *App) minuteHistoryStarts(ctx context.Context) (time.Time, map[int64]time.Time, error) {
+	var now time.Time
+	if e := a.db.QueryRow(ctx, `SELECT now()`).Scan(&now); e != nil {
+		return time.Time{}, nil, e
+	}
+	rows, e := a.db.Query(ctx, `SELECT s.id, (SELECT min(t.minute) FROM access_minute_totals t WHERE t.site_id = s.id) FROM sites s`)
+	if e != nil {
+		return time.Time{}, nil, e
+	}
+	defer rows.Close()
+	starts := map[int64]time.Time{}
+	for rows.Next() {
+		var site int64
+		var first *time.Time
+		if e = rows.Scan(&site, &first); e != nil {
+			return time.Time{}, nil, e
+		}
+		if first != nil {
+			starts[site] = *first
+		}
+	}
+	return now, starts, rows.Err()
 }
 
 type siteFlag struct {

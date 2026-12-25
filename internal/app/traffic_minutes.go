@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,7 +39,9 @@ func (a *App) TrafficMinuteWorker(ctx context.Context) {
 // access_minute_totals and drops minutes older than the retention window. One
 // replica takes the advisory lock and the primary key keeps a minute from
 // being counted twice; a missed minute is filled in from the durable log on a
-// later run. A fresh or long-idle table backfills up to minuteBackfillHours.
+// later run. A minute without requests gets a zero row too, so a quiet range
+// is complete once written. A fresh or long-idle table backfills up to
+// minuteBackfillHours.
 func (a *App) AggregateTrafficMinutes(ctx context.Context) error {
 	conn, e := a.db.Acquire(ctx)
 	if e != nil {
@@ -79,61 +82,136 @@ func unlockTrafficMinutes(ctx context.Context, conn *pgxpool.Conn) {
 	}
 }
 
+// minuteGap is one complete minute with no row yet for an application.
+type minuteGap struct {
+	site   int64
+	minute time.Time
+}
+
 func aggregateMissingMinutes(ctx context.Context, conn *pgxpool.Conn) error {
-	var through time.Time
-	if e := conn.QueryRow(ctx, `SELECT date_trunc('minute', now() - make_interval(secs => $1)) - interval '1 minute'`,
-		int(minuteAggregateGrace/time.Second)).Scan(&through); e != nil {
+	through, e := completeMinuteThrough(ctx, conn)
+	if e != nil {
 		return e
 	}
-	first, last, e := missingMinuteRange(ctx, conn, through)
-	if e != nil || first.IsZero() {
+	gaps, e := missingMinutes(ctx, conn, through)
+	if e != nil || len(gaps) == 0 {
 		return e
+	}
+	minutes := make([]time.Time, len(gaps))
+	sites := make([]int64, len(gaps))
+	for i, gap := range gaps {
+		minutes[i] = gap.minute
+		sites[i] = gap.site
 	}
 	lan := liveLANRowSQL("l.peer", "l.location_source", "l.source_network")
 	_, e = conn.Exec(ctx, `INSERT INTO access_minute_totals
 		(minute, site_id, internet_allowed, internet_blocked, lan_allowed, lan_blocked)
-		SELECT date_trunc('minute', l.at), l.site_id,
-		       count(*) FILTER (WHERE NOT l.blocked AND NOT (`+lan+`)),
-		       count(*) FILTER (WHERE l.blocked AND NOT (`+lan+`)),
-		       count(*) FILTER (WHERE NOT l.blocked AND (`+lan+`)),
-		       count(*) FILTER (WHERE l.blocked AND (`+lan+`))
-		FROM access_logs l
-		WHERE l.at >= $1 AND l.at < $2
-		GROUP BY 1, 2
-		ON CONFLICT (minute, site_id) DO NOTHING`, first, last.Add(time.Minute))
+		SELECT gap.minute, gap.site_id,
+		       coalesce(counted.internet_allowed, 0), coalesce(counted.internet_blocked, 0),
+		       coalesce(counted.lan_allowed, 0), coalesce(counted.lan_blocked, 0)
+		FROM unnest($3::timestamptz[], $4::bigint[]) AS gap(minute, site_id)
+		LEFT JOIN (
+			SELECT date_trunc('minute', l.at) AS minute, l.site_id,
+			       count(*) FILTER (WHERE NOT l.blocked AND NOT (`+lan+`)) AS internet_allowed,
+			       count(*) FILTER (WHERE l.blocked AND NOT (`+lan+`)) AS internet_blocked,
+			       count(*) FILTER (WHERE NOT l.blocked AND (`+lan+`)) AS lan_allowed,
+			       count(*) FILTER (WHERE l.blocked AND (`+lan+`)) AS lan_blocked
+			FROM access_logs l
+			WHERE l.at >= $1 AND l.at < $2
+			GROUP BY 1, 2
+		) counted ON counted.minute = gap.minute AND counted.site_id = gap.site_id
+		ON CONFLICT (minute, site_id) DO NOTHING`, gaps[0].minute, gaps[len(gaps)-1].minute.Add(time.Minute), minutes, sites)
 	return e
 }
 
-// missingMinuteRange finds the first and last complete minute in the backfill
-// window that has no row yet.
-func missingMinuteRange(ctx context.Context, conn *pgxpool.Conn, through time.Time) (time.Time, time.Time, error) {
+// completeMinuteThrough is the newest minute the aggregator may write: a
+// minute is complete once the access log has had minuteAggregateGrace to
+// settle.
+func completeMinuteThrough(ctx context.Context, conn *pgxpool.Conn) (time.Time, error) {
+	var through time.Time
+	e := conn.QueryRow(ctx, `SELECT date_trunc('minute', now() - make_interval(secs => $1)) - interval '1 minute'`,
+		int(minuteAggregateGrace/time.Second)).Scan(&through)
+	return through, e
+}
+
+// missingMinutes lists the complete minutes in the backfill window that have
+// no row yet for an application with history, oldest first. An application's
+// minutes are counted from its first activity (its oldest stored minute or its
+// oldest log row in the window). A quiet minute gets a zero row like any
+// other, so it is never reported as missing again and a later run scans the
+// log only for minutes that really are absent.
+func missingMinutes(ctx context.Context, conn *pgxpool.Conn, through time.Time) ([]minuteGap, error) {
 	start := through.Add(-time.Duration(minuteBackfillHours*60-1) * time.Minute)
-	rows, e := conn.Query(ctx, `SELECT minute FROM access_minute_totals WHERE minute >= $1 AND minute <= $2`, start, through)
+	starts, e := minuteStartBySite(ctx, conn, start)
 	if e != nil {
-		return time.Time{}, time.Time{}, e
+		return nil, e
 	}
-	existing := map[int64]bool{}
+	existing, e := storedMinutes(ctx, conn, start, through)
+	if e != nil {
+		return nil, e
+	}
+	gaps := []minuteGap{}
+	for site, first := range starts {
+		for minute := first; !minute.After(through); minute = minute.Add(time.Minute) {
+			if !existing[site][minute.Unix()] {
+				gaps = append(gaps, minuteGap{site: site, minute: minute})
+			}
+		}
+	}
+	sort.Slice(gaps, func(i, j int) bool {
+		if !gaps[i].minute.Equal(gaps[j].minute) {
+			return gaps[i].minute.Before(gaps[j].minute)
+		}
+		return gaps[i].site < gaps[j].site
+	})
+	return gaps, nil
+}
+
+// minuteStartBySite returns the first minute of each application's history at
+// or after start: its oldest stored minute or its oldest access log row in the
+// window, whichever is earlier. Applications with no activity in the window
+// are absent.
+func minuteStartBySite(ctx context.Context, conn sqlQuerier, start time.Time) (map[int64]time.Time, error) {
+	rows, e := conn.Query(ctx, `SELECT s.id, LEAST(
+			(SELECT min(t.minute) FROM access_minute_totals t WHERE t.site_id = s.id AND t.minute >= $1),
+			(SELECT date_trunc('minute', min(l.at)) FROM access_logs l WHERE l.site_id = s.id AND l.at >= $1)
+		) FROM sites s`, start)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	starts := map[int64]time.Time{}
 	for rows.Next() {
+		var site int64
+		var first *time.Time
+		if e = rows.Scan(&site, &first); e != nil {
+			return nil, e
+		}
+		if first != nil {
+			starts[site] = *first
+		}
+	}
+	return starts, rows.Err()
+}
+
+// storedMinutes lists the minutes that already have a row, by application.
+func storedMinutes(ctx context.Context, conn *pgxpool.Conn, start, through time.Time) (map[int64]map[int64]bool, error) {
+	rows, e := conn.Query(ctx, `SELECT site_id, minute FROM access_minute_totals WHERE minute >= $1 AND minute <= $2`, start, through)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	stored := map[int64]map[int64]bool{}
+	for rows.Next() {
+		var site int64
 		var minute time.Time
-		if e = rows.Scan(&minute); e != nil {
-			rows.Close()
-			return time.Time{}, time.Time{}, e
+		if e = rows.Scan(&site, &minute); e != nil {
+			return nil, e
 		}
-		existing[minute.Unix()] = true
-	}
-	rows.Close()
-	if e = rows.Err(); e != nil {
-		return time.Time{}, time.Time{}, e
-	}
-	var first, last time.Time
-	for minute := start; !minute.After(through); minute = minute.Add(time.Minute) {
-		if existing[minute.Unix()] {
-			continue
+		if stored[site] == nil {
+			stored[site] = map[int64]bool{}
 		}
-		if first.IsZero() {
-			first = minute
-		}
-		last = minute
+		stored[site][minute.Unix()] = true
 	}
-	return first, last, nil
+	return stored, rows.Err()
 }
