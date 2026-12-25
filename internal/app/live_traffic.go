@@ -59,7 +59,9 @@ func (a *App) liveTraffic(w http.ResponseWriter, r *http.Request, _ identity) er
 	if e != nil {
 		return e
 	}
-	totals, e := a.liveTrafficTotals(ctx, localFilter)
+	totals, e := a.liveTotals.totals(ctx, localFilter, func(ctx context.Context) ([]liveAppTotal, error) {
+		return a.liveTrafficTotals(ctx, localFilter)
+	})
 	if e != nil {
 		return e
 	}

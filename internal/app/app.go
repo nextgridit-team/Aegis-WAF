@@ -175,6 +175,7 @@ type App struct {
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
 	backlogSampleFailing          atomic.Bool
+	liveTotals                    liveTotalsShare
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
