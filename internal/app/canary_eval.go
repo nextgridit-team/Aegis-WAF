@@ -180,7 +180,7 @@ func canaryShadowRequest(r *http.Request, shadow *canaryShadow, primary primaryD
 	// The waiver switches are policy options: the shadow computes the waivers
 	// the pending revision's options produce over the same declarations and
 	// path, so a pending revision that changes one is compared faithfully.
-	ctx = withRichTextWaivers(ctx, effectiveRichTextWaivers(shadow.ManagedOptions, primary.declarations, r.URL.Path))
+	ctx = withDeclarationWaivers(ctx, effectiveDeclarationWaivers(shadow.ManagedOptions, primary.declarations, r.URL.Path))
 	shadowReq := r.Clone(ctx)
 	shadowReq.Body = io.NopCloser(bytes.NewReader(prefix))
 	shadowReq.ContentLength = int64(len(prefix))

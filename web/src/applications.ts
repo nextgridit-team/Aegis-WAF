@@ -274,8 +274,8 @@ export function makeApplications(c: Context) {
                   ]),
                   `Field declarations for ${site.name}`,
                 )
-              : '<p class="muted">No fields declared. Applications that accept rich text from editors declare those fields here.</p>'
-        }<p class="muted">Declared fields carry rich text from markdown or HTML editors. On those fields only, the weight of 941100, 941160, 932235 and 932370 is not counted toward the threshold; the waived hits stay logged. Script tags, event handlers and javascript: URIs still block. The assigned policy decides whether declarations are honoured.</p></section>
+              : '<p class="muted">No fields declared. Applications that accept rich text, code, shell commands or SQL declare those fields here.</p>'
+        }<p class="muted">Declared fields carry content whose type you know: rich text from editors, shell commands, SQL, source code or markdown. Each content type sets aside only its fixed rule families; every other rule still counts, and the waived hits stay logged. The assigned policy decides whether declarations are honoured.</p></section>
         <section class="application-panel" id="application-protection" tabindex="-1"><div class="section-heading"><div><h2>Assigned policy details</h2><p class="muted">Effective component modes from saved policies. Smaller priorities match first; assignments sharing a scope stack and compose; Observe caps blocking.</p></div>${link("#policies", "Manage assignments")}</div>
         ${
           policies === null
@@ -501,7 +501,7 @@ export function makeApplications(c: Context) {
     }
     c.openEditor(
       `Field declarations · ${site.name}`,
-      `<p class="form-intro">Declare the fields this application's editors submit as rich text, scoped by URL path.</p><form id="declarations-form"><label class="field">Declarations (JSON)<textarea name="declarations" aria-label="Declarations (JSON)" rows="8">${esc(JSON.stringify(current.declarations || [], null, 2))}</textarea></label><small>Example: [{"path_prefix":"/kb/articles","location":"form","field_name":"body","content_type":"rich-text"}]. location is form, query or json; a json field nests by name ("post.content" matches {"post":{"content":…}}). On declared fields only, the weight of 941100, 941160, 932235 and 932370 is not counted toward the threshold; the waived hits stay logged. Script tags, event handlers and javascript: URIs still block. Maximum 64 entries. The assigned policy decides whether declarations are honoured.</small>${actions("Save declarations")}</form>`,
+      `<p class="form-intro">Declare the fields this application submits and the content type each one holds, scoped by URL path.</p><form id="declarations-form"><label class="field">Declarations (JSON)<textarea name="declarations" aria-label="Declarations (JSON)" rows="8">${esc(JSON.stringify(current.declarations || [], null, 2))}</textarea></label><small>Example: [{"path_prefix":"/kb/articles","location":"form","field_name":"body","content_type":"rich-text"}]. location is form, query or json; a json field nests by name ("post.content" matches {"post":{"content":…}}). content_type is rich-text (941100, 941160, 932235, 932370), markdown (CRS 930 and 932 plus 941100 and 941160), shell (CRS 930 and 932), code (CRS 930 and 932; XSS is not waived) or sql (CRS 942). Every other rule still counts, and waived hits stay logged. Maximum 32 entries. The assigned policy decides whether declarations are honoured.</small>${actions("Save declarations")}</form>`,
     );
     c.formHandler("declarations-form", async (f) => {
       let parsed: unknown;
