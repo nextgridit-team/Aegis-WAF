@@ -64,7 +64,7 @@ func TestInspectionSaturationAlert(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
 	defer upstream.Close()
 	protection := defaultProtection()
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Saturated app", "hostnames": []string{"saturated.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Saturated app", "hostnames": []string{"saturated.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	input := policyInput{Spec: policySpecInput{Name: "Saturated managed", Mode: "observe", FloodEnabled: true, RequestsPerSecond: 100000, Burst: 100000, SiteRequestsPerSecond: 100000, SiteBurst: 100000, Groups: []policyGroupInput{}, ManagedSignatures: managedSignatureOptions{SetID: set.ID, Mode: "observe", ResponseMode: "off", ResponseBodyLimit: 128 << 10, BodyLimitAction: "process_partial"}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
 	mustID(t, api.call("POST", "/api/policies", input, 200))
 	if e := a.refresh(ctx); e != nil {

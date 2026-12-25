@@ -508,6 +508,154 @@ func mergedDetectionSet(set signatureSet, pack detectionPack) (signatureSet, err
 	}, nil
 }
 
+// validateCachedSignatureSet checks one cached signature set against its
+// identity. A detection-pack derived set carries mounted pack files beside the
+// curated files and validates both parts separately.
+func validateCachedSignatureSet(id string, set signatureSet) error {
+	if id != set.ID {
+		return errors.New("cached signature set integrity rejected")
+	}
+	if setHasDetectionPack(set) {
+		return validateMergedDetectionSet(set)
+	}
+	digest, count, e := validateSignatureFiles(set.Files)
+	if e != nil {
+		return e
+	}
+	if digest != set.Digest || count != set.RuleCount {
+		return errors.New("cached signature set integrity rejected")
+	}
+	return nil
+}
+
+// validateMergedDetectionSet verifies a detection-pack derived set: the
+// curated files validate as a plain set and the mounted pack files obey the
+// live load path's name, size and count limits before the composite identity
+// is compared.
+func validateMergedDetectionSet(set signatureSet) error {
+	if len(set.Files) > 256 {
+		return errors.New("invalid signature bundle file count")
+	}
+	base, pack := splitSignaturePackFiles(set.Files)
+	if len(pack) == 0 {
+		return errors.New("invalid signature bundle detection pack")
+	}
+	packDigest, e := mountedDetectionPackDigest(pack)
+	if e != nil {
+		return e
+	}
+	baseDigest, baseCount, e := validateSignatureFiles(base)
+	if e != nil {
+		return e
+	}
+	return checkMergedDetectionIdentity(set, baseDigest, baseCount, len(signatureIDs(pack)), packDigest)
+}
+
+func splitSignaturePackFiles(files signatureFS) (signatureFS, signatureFS) {
+	base := signatureFS{}
+	pack := signatureFS{}
+	for name, data := range files {
+		if strings.HasPrefix(name, detectionPackMount) {
+			pack[name] = data
+		} else {
+			base[name] = data
+		}
+	}
+	return base, pack
+}
+
+func checkMergedDetectionIdentity(set signatureSet, baseDigest string, baseCount, packCount int, packDigest string) error {
+	if len(set.ID) <= len("+pack:"+packDigest) || !strings.HasSuffix(set.ID, "+pack:"+packDigest) {
+		return errors.New("cached signature set integrity rejected")
+	}
+	if set.Digest != baseDigest+"+"+packDigest {
+		return errors.New("cached signature set integrity rejected")
+	}
+	if baseCount+packCount != set.RuleCount {
+		return errors.New("cached signature set integrity rejected")
+	}
+	return nil
+}
+
+// mountedDetectionPackDigest reconstructs the pack digest loadDetectionPack
+// derives from the feed ids and original member names carried by the mounted
+// paths, so a cached merged set must match the pack revision it was built from.
+func mountedDetectionPackDigest(pack signatureFS) (string, error) {
+	feeds := map[string]map[string]bool{}
+	for name, data := range pack {
+		feed, file, e := mountedPackFileParts(name)
+		if e != nil {
+			return "", e
+		}
+		if e = validateMountedPackData(data); e != nil {
+			return "", e
+		}
+		if e = recordMountedPackFile(feeds, feed, file); e != nil {
+			return "", e
+		}
+	}
+	return mountedPackContributionsDigest(feeds), nil
+}
+
+func invalidMountedPackPath(name string) error {
+	return fmt.Errorf("invalid signature bundle detection pack path: %s", name)
+}
+
+func mountedPackFileParts(name string) (string, string, error) {
+	if !fs.ValidPath(name) || !strings.HasPrefix(name, detectionPackMount) {
+		return "", "", invalidMountedPackPath(name)
+	}
+	feed, file, found := strings.Cut(strings.TrimPrefix(name, detectionPackMount), "-")
+	if !found || !validMountedPackFeed(feed) || !validMountedPackName(file) {
+		return "", "", invalidMountedPackPath(name)
+	}
+	return feed, file, nil
+}
+
+func validMountedPackFeed(feed string) bool {
+	number, e := strconv.ParseInt(feed, 10, 64)
+	return e == nil && number > 0 && strconv.FormatInt(number, 10) == feed
+}
+
+func validMountedPackName(file string) bool {
+	return len(file) >= 6 && len(file) <= 128 && detectionName.MatchString(file)
+}
+
+func validateMountedPackData(data []byte) error {
+	if len(data) == 0 || len(data) > maxDetectionPackFileBytes {
+		return errors.New("signature bundle detection pack file size exceeded")
+	}
+	return nil
+}
+
+func recordMountedPackFile(feeds map[string]map[string]bool, feed, file string) error {
+	if feeds[feed] == nil {
+		feeds[feed] = map[string]bool{}
+	}
+	if !feeds[feed][file] && len(feeds[feed]) >= maxDetectionPackFiles {
+		return errors.New("invalid signature bundle detection pack file count")
+	}
+	feeds[feed][file] = true
+	return nil
+}
+
+func mountedPackContributionsDigest(feeds map[string]map[string]bool) string {
+	contributions := []string{}
+	for feed, files := range feeds {
+		contributions = append(contributions, feed)
+		for file := range files {
+			contributions = append(contributions, file)
+		}
+	}
+	sort.Strings(contributions)
+	h := sha256.New()
+	for _, part := range contributions {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.managedSets = map[string]signatureSet{}
 	var pack *detectionPack

@@ -2341,6 +2341,251 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .recovery-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin: 10px 0; }
 .recovery-codes code { font-size: 1.05rem; letter-spacing: 2px; padding: 8px 12px; background: rgba(128, 128, 128, 0.12); border-radius: 8px; user-select: all; text-align: center; }
 
+/* Protection status: one shared component for lists, detail and dashboard. */
+.protection-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 4px 12px;
+  border: 1px solid #dce3e6;
+  border-radius: 999px;
+  background: #f6f8f9;
+  color: #56666d;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.protection-status svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+.protection-status--protected {
+  color: #217657;
+  background: #f0f8f2;
+  border-color: #cfe6d5;
+}
+.protection-status--watching,
+.protection-status--partial {
+  color: #956419;
+  background: #fff9ec;
+  border-color: #efdcb3;
+}
+.protection-status--partial {
+  border-style: dashed;
+}
+.protection-status--unprotected {
+  color: #ad3939;
+  background: #fff3f3;
+  border-color: #f2d5d5;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent);
+}
+:root[data-theme="dark"] .protection-status {
+  border-color: #43535c;
+  background: #263e50;
+  color: #d2e8f6;
+}
+:root[data-theme="dark"] .protection-status--protected {
+  color: #b2ebcf;
+  background: #1d3c32;
+  border-color: #3c6652;
+}
+:root[data-theme="dark"] :is(.protection-status--watching, .protection-status--partial) {
+  color: #f5d993;
+  background: #44391f;
+  border-color: #766239;
+}
+:root[data-theme="dark"] .protection-status--unprotected {
+  color: #ffc0bd;
+  background: #442b30;
+  border-color: #79545a;
+}
+@media (forced-colors: active) {
+  .protection-status { border-color: CanvasText; }
+  .protection-status--partial { border-style: dashed; }
+  .protection-status--unprotected { box-shadow: none; }
+}
+.protection-totals {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 12px;
+  align-items: center;
+}
+.protection-totals a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  text-decoration: none;
+}
+.protection-totals a:hover,
+.protection-totals a:focus-visible {
+  border-color: var(--accent);
+}
+.protection-totals a strong {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.protection-totals a svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.protection-totals a[data-protection-total="protected"] svg { color: #217657; }
+.protection-totals a[data-protection-total="watching"] svg { color: #956419; }
+.protection-totals a[data-protection-total="partial"] svg { color: #956419; }
+.protection-totals a[data-protection-total="unprotected"] svg { color: #ad3939; }
+.protection-totals a[data-protection-total="off"] svg { color: var(--muted); }
+.protection-totals a.has-items {
+  border-color: #f2d5d5;
+  color: #ad3939;
+}
+:root[data-theme="dark"] .protection-totals a[data-protection-total="protected"] svg { color: #b2ebcf; }
+:root[data-theme="dark"] .protection-totals a[data-protection-total="watching"] svg,
+:root[data-theme="dark"] .protection-totals a[data-protection-total="partial"] svg { color: #f5d993; }
+:root[data-theme="dark"] .protection-totals a[data-protection-total="unprotected"] svg { color: #ffc0bd; }
+:root[data-theme="dark"] .protection-totals a.has-items { border-color:#79545a; color:#ffc0bd; }
+.protection-fixes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.protection-scopes {
+  display: grid;
+  gap: 12px;
+}
+.protection-scope {
+  display: grid;
+  gap: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.protection-scope-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.protection-scope small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.application-protection-totals {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 24px;
+}
+.application-protection-cell {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.dashboard-protection .protection-totals {
+  margin-bottom: 16px;
+}
+.protection-row {
+  align-items: center;
+  gap: 12px;
+}
+.protection-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.protection-row-main small {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.protection-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.protection-all {
+  margin: 12px 0 0;
+}
+@media (max-width: 700px) {
+  #application-list .table-wrap {
+    overflow-x: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #application-list table,
+  #application-list tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  #application-list thead {
+    display: none;
+  }
+  #application-list tbody {
+    display: grid;
+    gap: 12px;
+  }
+  #application-list tr {
+    display: grid;
+    gap: 10px;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  #application-list td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  #application-list td:nth-child(n) {
+    min-width: 0;
+    max-width: none;
+  }
+  #application-list td:nth-child(1) {
+    order: 1;
+    overflow-wrap: anywhere;
+  }
+  #application-list td:nth-child(3) {
+    order: 2;
+  }
+  #application-list td:nth-child(2) {
+    order: 3;
+  }
+  #application-list td:nth-child(4) {
+    display: none;
+  }
+  #application-list td:nth-child(5) {
+    order: 5;
+  }
+  #application-list .row-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+}
+@media (max-width: 600px) {
+  .protection-row { flex-wrap: wrap; }
+  .protection-row-actions { margin-left: 0; }
+  .protection-totals { gap: 8px; }
+}
+
 /* Configuration bundle restore report and per-application recovery list. */
 .bundle-report {
   margin-top: 20px;

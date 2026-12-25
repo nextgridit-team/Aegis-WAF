@@ -35,8 +35,8 @@ func TestRulesIntegration(t *testing.T) {
 		io.Copy(w, r.Body)
 	}))
 	defer upstream.Close()
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Rules app", "hostnames": []string{"rules.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
-	otherSite := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Other app", "hostnames": []string{"other.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Rules app", "hostnames": []string{"rules.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
+	otherSite := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Other app", "hostnames": []string{"other.example.test"}, "upstream": upstream.URL, "redirect_https": false, "enabled": true}, 200))
 	s := defaultTrafficSettings()
 	s.Enabled = true
 	s.CapturePath = true

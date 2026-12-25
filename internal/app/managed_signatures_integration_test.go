@@ -85,7 +85,7 @@ func TestManagedSignaturesIntegration(t *testing.T) {
 	protection := defaultProtection()
 	protection.TrustedProxies = []string{"10.0.0.1"}
 	protection.FloodExemptCIDRs = []string{"198.51.100.0/24"}
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Managed app", "hostnames": []string{"managed.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Managed app", "hostnames": []string{"managed.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	input := policyInput{Spec: policySpecInput{Name: "External managed", Mode: "block", FloodEnabled: true, RequestsPerSecond: 10000, Burst: 10000, SiteRequestsPerSecond: 100000, SiteBurst: 100000, Groups: []policyGroupInput{}, ManagedSignatures: managedSignatureOptions{SetID: set.ID, Mode: "observe", ResponseMode: "block", ResponseBodyLimit: 128 << 10, BodyLimitAction: "process_partial"}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
 	id := mustID(t, api.call("POST", "/api/policies", input, 200))
 	path := fmt.Sprintf("/api/policies/%d", id)

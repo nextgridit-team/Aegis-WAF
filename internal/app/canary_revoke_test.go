@@ -42,7 +42,7 @@ func TestCanaryRevokeKeepsPlacementHistory(t *testing.T) {
 	defer upstream.Close()
 	protection := defaultProtection()
 	protection.Mode = "observe"
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Revoked decoy app", "hostnames": []string{"revoked.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Revoked decoy app", "hostnames": []string{"revoked.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	input := policyInput{Spec: policySpecInput{Name: "Revoked decoy policy", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
 	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
 	const placement = "decoy config file on the backup share"

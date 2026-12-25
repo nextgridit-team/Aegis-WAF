@@ -43,6 +43,7 @@ var adminSelfRoutes = map[string]bool{
 // adminPathSiteRoutes take an application id directly in the path.
 var adminPathSiteRoutes = map[string]bool{
 	"PUT /api/sites/{id}": true, "DELETE /api/sites/{id}": true,
+	"POST /api/sites/{id}/protection/fix": true,
 	"POST /api/sites/{id}/recovery/waive": true,
 	"PUT /api/protection-settings/{id}":   true, "PUT /api/traffic-settings/{id}": true,
 	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
