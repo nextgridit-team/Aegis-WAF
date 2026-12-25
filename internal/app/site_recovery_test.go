@@ -486,8 +486,175 @@ func TestSiteRecoveryWaiverIsNotInAgentCatalog(t *testing.T) {
 	}
 }
 
-// A dependency on an application the bundle exported disabled is still
-// recorded, but waiving it clears the state without enabling the application.
+// keylessBundle builds a version 2 bundle with one enabled application whose
+// certificate chain carries no private key, so a restore records only the
+// certificate_key dependency.
+func keylessBundle(t *testing.T, name, host, upstream string, serial int64) configBundle {
+	t.Helper()
+	now := time.Now()
+	chain, _ := testCertificate(t, []string{host}, serial, now.Add(-time.Hour), now.Add(90*24*time.Hour))
+	certName := name + " TLS"
+	return configBundle{
+		BundleVersion: configBundleVersion, Secrets: "excluded", SchemaVersion: 1,
+		Certificates: []exportCertificate{{Name: certName, Origin: "upload", Domains: []string{host}, ChainPEM: chain, ChallengeType: "http-01"}},
+		Sites:        []exportSite{{Name: name, Hostnames: []string{host}, Upstream: upstream, Certificate: certName, RedirectHTTPS: true, Enabled: true}},
+	}
+}
+
+// plainResponseUpstream serves a fixed 202 response so probes can tell a
+// proxied application response from a routing refusal.
+func plainResponseUpstream(t *testing.T) *httptest.Server {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(202)
+		if _, e := io.WriteString(w, "application response"); e != nil {
+			return
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	return upstream
+}
+
+// TestSiteRecoveryCertificateUnassignKeepsDependency proves that removing the
+// certificate from a recovery-pending application does not satisfy its
+// certificate_key dependency: only a referenced certificate with a sealed key
+// clears it, and otherwise the explicit audited waiver is the way to serve
+// plain HTTP.
+func TestSiteRecoveryCertificateUnassignKeepsDependency(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	upstream := plainResponseUpstream(t)
+	bundle := keylessBundle(t, "Unassigned app", "unassigned.example.com", upstream.URL, 701)
+	target, d := newRestoreAPI(t, "unassign-admin", "restore unassign fixture password")
+	var report importReport
+	if e := json.Unmarshal(d.call("POST", "/api/config-import", map[string]any{"bundle": bundle, "dry_run": false}, 200), &report); e != nil {
+		t.Fatal(e)
+	}
+	if len(report.Recovery) != 1 || len(report.Recovery[0].Missing) != 1 || report.Recovery[0].Missing[0].Kind != recoveryKindCertificateKey {
+		t.Fatalf("expected one certificate_key dependency: %+v", report.Recovery)
+	}
+	siteID := siteByName(t, target, "Unassigned app")
+
+	// The application list must not expose the internal recovery_enable column.
+	var listed []map[string]any
+	if e := json.Unmarshal(d.call("GET", "/api/sites", nil, 200), &listed); e != nil {
+		t.Fatal(e)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("site list returned %d rows", len(listed))
+	}
+	if _, leaked := listed[0]["recovery_enable"]; leaked {
+		t.Fatal("site list exposed internal recovery_enable")
+	}
+
+	// Unassigning the certificate leaves the application pending on the same
+	// dependency instead of clearing recovery.
+	unassignBody := map[string]any{"name": "Unassigned app", "hostnames": []string{"unassigned.example.com"}, "upstream": upstream.URL, "certificate_id": nil, "redirect_https": false, "preserve_host": false, "enabled": false}
+	d.call("PUT", fmt.Sprintf("/api/sites/%d", siteID), unassignBody, 200)
+	state := readRecoveryState(t, target, siteID)
+	if !state.pending || state.enabled || len(state.deps) != 1 || state.deps[0].Kind != recoveryKindCertificateKey {
+		t.Fatalf("unassigning the certificate cleared recovery: %+v", state)
+	}
+
+	// Enabling without a keyed certificate is still refused with 409.
+	enableBody := map[string]any{"name": "Unassigned app", "hostnames": []string{"unassigned.example.com"}, "upstream": upstream.URL, "certificate_id": nil, "redirect_https": false, "preserve_host": false, "enabled": true}
+	refusal := d.call("PUT", fmt.Sprintf("/api/sites/%d", siteID), enableBody, 409)
+	if !bytes.Contains(refusal, []byte("recovery pending")) {
+		t.Fatalf("enable refusal does not explain recovery state: %s", refusal)
+	}
+	if state := readRecoveryState(t, target, siteID); state.enabled || !state.pending {
+		t.Fatalf("refused enable changed site state: %+v", state)
+	}
+	if e := target.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if code, body, _ := restoreProbe(target, "http", "unassigned.example.com", ""); code == 202 || body == "application response" {
+		t.Fatalf("pending application served traffic: %d %s", code, body)
+	}
+
+	// Only the explicit waiver lets the application serve plain HTTP.
+	var waived struct {
+		Enabled         bool                 `json:"enabled"`
+		RecoveryPending bool                 `json:"recovery_pending"`
+		Missing         []recoveryDependency `json:"missing"`
+	}
+	if e := json.Unmarshal(d.call("POST", fmt.Sprintf("/api/sites/%d/recovery/waive", siteID), map[string]any{"reason": "plain HTTP approved while the certificate is reissued", "kinds": []string{recoveryKindCertificateKey}}, 200), &waived); e != nil {
+		t.Fatal(e)
+	}
+	if !waived.Enabled || waived.RecoveryPending || len(waived.Missing) != 0 {
+		t.Fatalf("waiver response wrong: %+v", waived)
+	}
+	if e := target.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if code, body, _ := restoreProbe(target, "http", "unassigned.example.com", ""); code != 202 || body != "application response" {
+		t.Fatalf("waived application does not serve plain HTTP: %d %s", code, body)
+	}
+}
+
+// TestSiteRecoveryFieldsAreReadOnly proves client-supplied recovery state is
+// refused on both site create and site update.
+func TestSiteRecoveryFieldsAreReadOnly(t *testing.T) {
+	t.Parallel()
+	target, d := newRestoreAPI(t, "readonly-admin", "restore readonly fixture password")
+	dependency := []map[string]string{{"kind": recoveryKindAccessGate, "detail": "access gate missing", "action": "configure the gate"}}
+	base := map[string]any{"name": "Read-only app", "hostnames": []string{"readonly.example.com"}, "upstream": "http://127.0.0.1:9", "enabled": true}
+	for _, extra := range []map[string]any{{"recovery_pending": true}, {"recovery_dependencies": dependency}} {
+		body := map[string]any{}
+		for k, v := range base {
+			body[k] = v
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+		if data := d.call("POST", "/api/sites", body, 400); !bytes.Contains(data, []byte("read-only")) {
+			t.Fatalf("POST accepted client recovery state %v: %s", body, data)
+		}
+	}
+	siteID := mustID(t, d.call("POST", "/api/sites", base, 200))
+	for _, extra := range []map[string]any{{"recovery_pending": true}, {"recovery_dependencies": dependency}} {
+		body := map[string]any{}
+		for k, v := range base {
+			body[k] = v
+		}
+		for k, v := range extra {
+			body[k] = v
+		}
+		if data := d.call("PUT", fmt.Sprintf("/api/sites/%d", siteID), body, 400); !bytes.Contains(data, []byte("read-only")) {
+			t.Fatalf("PUT accepted client recovery state %v: %s", body, data)
+		}
+	}
+	if state := readRecoveryState(t, target, siteID); state.pending || len(state.deps) != 0 {
+		t.Fatalf("refused writes changed recovery state: %+v", state)
+	}
+}
+
+// TestSiteRecoveryWaiverReasonCountsCharacters proves the documented
+// 1–500 character waiver reason limit is counted in characters, not bytes.
+func TestSiteRecoveryWaiverReasonCountsCharacters(t *testing.T) {
+	t.Parallel()
+	bundle := keylessBundle(t, "Character app", "characters.example.com", "http://127.0.0.1:9", 702)
+	target, d := newRestoreAPI(t, "reason-admin", "restore reason fixture password")
+	d.call("POST", "/api/config-import", map[string]any{"bundle": bundle, "dry_run": false}, 200)
+	siteID := siteByName(t, target, "Character app")
+	waive := func(reason string, want int) []byte {
+		return d.call("POST", fmt.Sprintf("/api/sites/%d/recovery/waive", siteID), map[string]any{"reason": reason, "kinds": []string{recoveryKindCertificateKey}}, want)
+	}
+	if data := waive(strings.Repeat("é", 501), 400); !bytes.Contains(data, []byte("waiver reason")) {
+		t.Fatalf("501-character reason accepted: %.200s", data)
+	}
+	// 500 two-byte characters exceed 500 bytes but meet the documented limit.
+	if data := waive(strings.Repeat("é", 500), 200); !bytes.Contains(data, []byte(`"recovery_pending":false`)) {
+		t.Fatalf("500-character reason refused: %.200s", data)
+	}
+	if state := readRecoveryState(t, target, siteID); state.pending || !state.enabled {
+		t.Fatalf("waiver with a 500-character reason did not complete recovery: %+v", state)
+	}
+}
+
+// TestRecoveryWaiverKeepsExportedDisabledSiteDisabled: a dependency on an
+// application the bundle exported disabled is still recorded, but waiving it
+// clears the state without enabling the application.
 func TestRecoveryWaiverKeepsExportedDisabledSiteDisabled(t *testing.T) {
 	t.Parallel()
 	target, d := newRestoreAPI(t, "disabled-admin", "restore disabled site password")

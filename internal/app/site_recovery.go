@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -99,8 +100,12 @@ func siteAccessGateSatisfied(ctx context.Context, q rowQuerier, siteID int64) (b
 func recoveryDependencySatisfied(ctx context.Context, q rowQuerier, siteID int64, kind string) (bool, error) {
 	switch kind {
 	case recoveryKindCertificateKey:
+		// Only a referenced certificate that carries sealed key material
+		// satisfies this dependency. Unassigning the certificate leaves the
+		// join empty, which must stay pending until a keyed certificate is
+		// attached or the dependency is waived.
 		var ok bool
-		e := q.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM sites s JOIN certificates c ON c.id=s.certificate_id WHERE s.id=$1 AND (c.key_cipher IS NULL OR c.key_id IS NULL OR length(c.key_cipher)=0 OR length(c.key_id)=0))`, siteID).Scan(&ok)
+		e := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sites s JOIN certificates c ON c.id=s.certificate_id WHERE s.id=$1 AND c.key_cipher IS NOT NULL AND c.key_id IS NOT NULL AND length(c.key_cipher)>0 AND length(c.key_id)>0)`, siteID).Scan(&ok)
 		return ok, e
 	case recoveryKindAccessGate:
 		return siteAccessGateSatisfied(ctx, q, siteID)
@@ -242,7 +247,7 @@ type recoveryWaiver struct {
 
 func normalizeWaiverReason(raw string) (string, error) {
 	reason := strings.TrimSpace(raw)
-	if reason == "" || len(reason) > 500 || strings.ContainsFunc(reason, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	if reason == "" || utf8.RuneCountInString(reason) > 500 || strings.ContainsFunc(reason, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return "", invalid("provide a one-line waiver reason of 1–500 characters")
 	}
 	return reason, nil
