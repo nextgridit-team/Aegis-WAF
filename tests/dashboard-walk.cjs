@@ -211,7 +211,7 @@ const fixtures = {
   "/api/access-logs/31": detail,
   "/api/audit": auditRows,
   "/api/traffic-events": [],
-  "/api/live-traffic": { events: [] },
+  "/api/live-traffic": { events: [], application_totals: [], application_status: [] },
 };
 
 const apiLog = {};
