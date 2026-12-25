@@ -305,6 +305,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("POST /api/sites", a.wrap(true, a.saveSite))
 	m.HandleFunc("PUT /api/sites/{id}", a.wrap(true, a.saveSite))
 	m.HandleFunc("DELETE /api/sites/{id}", a.wrap(true, a.deleteSite))
+	m.HandleFunc("POST /api/sites/{id}/recovery/waive", a.wrap(true, a.waiveSiteRecovery))
 	m.HandleFunc("GET /api/sites/{id}/api-contract", a.wrap(true, a.apiContractCurrent))
 	m.HandleFunc("POST /api/sites/{id}/api-contract", a.wrap(true, a.apiContractImport))
 	m.HandleFunc("GET /api/sites/{id}/api-contract/endpoints", a.wrap(true, a.apiContractEndpoints))
@@ -594,6 +595,9 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		return e
 	}
 	s := input.Site
+	if s.RecoveryPending || len(s.RecoveryDependencies) > 0 {
+		return invalid("recovery state is read-only; restore the missing dependencies or use the site recovery waiver route")
+	}
 	if input.UpstreamTLS != nil {
 		s.UpstreamTLS = *input.UpstreamTLS
 	}
@@ -651,6 +655,20 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 			if s.UpstreamTLS, e = decodeUpstreamTLS(raw); e != nil {
 				return e
+			}
+		}
+		if s.ID != 0 {
+			if e := reconcileSiteRecovery(r.Context(), tx, s.ID); e != nil {
+				return e
+			}
+			if s.Enabled {
+				pending, deps, e := siteRecoveryState(r.Context(), tx, s.ID)
+				if e != nil {
+					return e
+				}
+				if pending {
+					return apiError{409, "application is recovery pending: missing " + recoverySummary(deps) + "; restore each missing dependency or waive it before enabling"}
+				}
 			}
 		}
 		if s.ID != 0 {

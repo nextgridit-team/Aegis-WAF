@@ -72,8 +72,8 @@ func decodeConfigImport(w http.ResponseWriter, r *http.Request) (configImportInp
 	if e := d.Decode(new(any)); e != io.EOF {
 		return configImportInput{}, invalid("provide one JSON object")
 	}
-	if input.Bundle.BundleVersion != configBundleVersion {
-		return configImportInput{}, invalid(fmt.Sprintf("unsupported bundle version %d; this deployment imports bundle version %d (export again from a matching release)", input.Bundle.BundleVersion, configBundleVersion))
+	if input.Bundle.BundleVersion < configBundleMinVersion || input.Bundle.BundleVersion > configBundleVersion {
+		return configImportInput{}, invalid(fmt.Sprintf("unsupported bundle version %d; this deployment imports bundle versions %d–%d (export again from a matching release)", input.Bundle.BundleVersion, configBundleMinVersion, configBundleVersion))
 	}
 	if input.Bundle.Secrets != configBundleSecrets {
 		return configImportInput{}, invalid("bundle does not declare the expected secrets policy")

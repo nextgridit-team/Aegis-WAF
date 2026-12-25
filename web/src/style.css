@@ -2259,3 +2259,46 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .mfa-secret { font-size: 1.05rem; letter-spacing: 2px; padding: 8px 12px; background: rgba(128, 128, 128, 0.12); border-radius: 8px; user-select: all; }
 .recovery-codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; margin: 10px 0; }
 .recovery-codes code { font-size: 1.05rem; letter-spacing: 2px; padding: 8px 12px; background: rgba(128, 128, 128, 0.12); border-radius: 8px; user-select: all; text-align: center; }
+
+/* Configuration bundle restore report and per-application recovery list. */
+.bundle-report {
+  margin-top: 20px;
+}
+.bundle-report h3 {
+  font-size: 14px;
+  margin: 0 0 10px;
+}
+.bundle-report .table-wrap {
+  margin-bottom: 16px;
+}
+.bundle-recovery {
+  border-left: 3px solid #bd8428;
+  padding: 4px 0 4px 20px;
+  margin-top: 18px;
+}
+.bundle-recovery-site {
+  padding: 10px 0 0;
+}
+.bundle-recovery-site strong {
+  font-size: 14px;
+}
+.bundle-recovery-site ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 10px;
+}
+.bundle-recovery-site li p {
+  margin: 4px 0 2px;
+  color: var(--muted);
+}
+.bundle-recovery-site li small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.bundle-recovery a {
+  display: inline-block;
+  margin-top: 12px;
+}
