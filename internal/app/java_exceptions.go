@@ -263,14 +263,11 @@ func (names javaClassIndex) contains(lower string) bool {
 // with no control character, no execution token, no code in a message, and
 // every listed class name in a place a crash report explains.
 func javaExceptionReport(names javaClassIndex, value string) bool {
-	if value == "" || len(value) > javaExceptionMaxBytes || !utf8.ValidString(value) {
+	text, ok := javaReportText(value)
+	if !ok {
 		return false
 	}
-	value = strings.ReplaceAll(value, "\r\n", "\n")
-	if strings.ContainsRune(value, '\r') || javaControl(value) || javaAttackToken(asciiLower(value)) {
-		return false
-	}
-	lines := strings.Split(strings.Trim(value, " \t\n"), "\n")
+	lines := strings.Split(strings.Trim(text, " 	\n"), "\n")
 	if len(lines) == 0 {
 		return false
 	}
@@ -278,7 +275,26 @@ func javaExceptionReport(names javaClassIndex, value string) bool {
 	if head == nil || !javaHeaderLineAllowed(names, lines[0], head) {
 		return false
 	}
-	for _, line := range lines[1:] {
+	return javaTraceLinesAllowed(names, lines[1:])
+}
+
+// javaReportText normalizes a value and reports whether it is within bounds,
+// valid UTF-8, free of control characters and execution tokens.
+func javaReportText(value string) (string, bool) {
+	if value == "" || len(value) > javaExceptionMaxBytes || !utf8.ValidString(value) {
+		return "", false
+	}
+	value = strings.ReplaceAll(value, "\r\n", "\n")
+	if strings.ContainsRune(value, '\r') || javaControl(value) || javaAttackToken(asciiLower(value)) {
+		return "", false
+	}
+	return value, true
+}
+
+// javaTraceLinesAllowed reports whether every line after the exception line is
+// an explained nested exception, stack frame or frame count.
+func javaTraceLinesAllowed(names javaClassIndex, lines []string) bool {
+	for _, line := range lines {
 		if !javaTraceLineAllowed(names, line) {
 			return false
 		}
@@ -334,19 +350,8 @@ func javaFrameLocation(class, location string) bool {
 	if location == "native method" || location == "unknown source" {
 		return true
 	}
-	file, line, hasLine := strings.Cut(location, ":")
-	if hasLine {
-		if line == "" || len(line) > 6 {
-			return false
-		}
-		for i := 0; i < len(line); i++ {
-			if line[i] < '0' || line[i] > '9' {
-				return false
-			}
-		}
-	}
-	base, ok := strings.CutSuffix(file, ".java")
-	if !ok || base == "" || !javaSimpleName(base) {
+	base, ok := javaSourceFile(location)
+	if !ok {
 		return false
 	}
 	simple := class
@@ -356,10 +361,35 @@ func javaFrameLocation(class, location string) bool {
 	if base == simple {
 		return true
 	}
-	if nested := strings.IndexByte(simple, '$'); nested > 0 {
-		return base == simple[:nested]
+	nested, _, has := strings.Cut(simple, "$")
+	return has && nested != "" && base == nested
+}
+
+// javaSourceFile returns the source file's base name from a frame location
+// "Name.java" or "Name.java:line".
+func javaSourceFile(location string) (string, bool) {
+	file, line, hasLine := strings.Cut(location, ":")
+	if hasLine && !javaLineNumber(line) {
+		return "", false
 	}
-	return false
+	base, ok := strings.CutSuffix(file, ".java")
+	if !ok || !javaSimpleName(base) {
+		return "", false
+	}
+	return base, true
+}
+
+// javaLineNumber reports whether text is a useful source line number.
+func javaLineNumber(line string) bool {
+	if len(line) == 0 || len(line) > 6 {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] < '0' || line[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // javaSimpleName reports whether text can be the name before ".java" of a
@@ -391,6 +421,16 @@ func javaListedAllowed(names javaClassIndex, lower string, allow func(start, end
 // dotted member chain, not followed by a method call with arguments, a member
 // access or a bracket.
 func javaMessageTokenAllowed(lower string, start, end int) bool {
+	tokenStart, tokenEnd := javaTokenSpan(lower, start, end)
+	if !javaSafeMessageToken(lower[tokenStart:tokenEnd]) {
+		return false
+	}
+	return javaMessageTokenFollows(lower, tokenEnd)
+}
+
+// javaTokenSpan returns the dotted token around a span, without a leading or
+// trailing sentence dot.
+func javaTokenSpan(lower string, start, end int) (int, int) {
 	left := start
 	for left > 0 && isJavaTokenByte(lower[left-1]) {
 		left--
@@ -399,38 +439,45 @@ func javaMessageTokenAllowed(lower string, start, end int) bool {
 	for right < len(lower) && isJavaTokenByte(lower[right]) {
 		right++
 	}
-	tokenStart := left
-	for tokenStart < start && lower[tokenStart] == '.' {
-		tokenStart++
+	for left < start && lower[left] == '.' {
+		left++
 	}
-	tokenEnd := right
-	for tokenEnd > end && lower[tokenEnd-1] == '.' {
-		tokenEnd--
+	for right > end && lower[right-1] == '.' {
+		right--
 	}
-	if !javaSafeMessageToken(lower[tokenStart:tokenEnd]) {
-		return false
-	}
-	if tokenEnd >= len(lower) {
+	return left, right
+}
+
+// javaMessageTokenFollows reports whether what follows a common value type in
+// a message is allowed: punctuation, a colon, or at most an empty argument
+// list. A bracket, a member access or a call with arguments is not.
+func javaMessageTokenFollows(lower string, end int) bool {
+	if end >= len(lower) {
 		return true
 	}
-	switch lower[tokenEnd] {
+	switch lower[end] {
 	case '[', '.':
 		return false
 	case '(':
-		close := tokenEnd + 1
-		for close < len(lower) && (lower[close] == ' ' || lower[close] == '	') {
-			close++
+		close := javaClosingParen(lower, end+1)
+		if close < 0 || close+1 >= len(lower) {
+			return close >= 0
 		}
-		if close >= len(lower) || lower[close] != ')' {
-			return false
-		}
-		after := close + 1
-		if after < len(lower) && (lower[after] == '.' || lower[after] == '(' || lower[after] == '[') {
-			return false
-		}
-		return true
+		return !strings.ContainsRune(".([", rune(lower[close+1]))
 	}
 	return true
+}
+
+// javaClosingParen returns the index of the closing parenthesis after only
+// whitespace, or -1 when the parentheses do not close empty.
+func javaClosingParen(lower string, from int) int {
+	for from < len(lower) && (lower[from] == ' ' || lower[from] == '	') {
+		from++
+	}
+	if from >= len(lower) || lower[from] != ')' {
+		return -1
+	}
+	return from
 }
 
 // javaMessageHasCode reports whether an exception message holds code rather
@@ -438,55 +485,97 @@ func javaMessageTokenAllowed(lower string, start, end int) bool {
 // invocation chain, a constructor call, an assignment, a string joined by
 // "+", an expression opener, or a reflective access.
 func javaMessageHasCode(message string) bool {
-	for i := 0; i < len(message); i++ {
-		switch message[i] {
-		case '$', '#', '%', '@':
-			if i+1 < len(message) && (message[i+1] == '{' || message[i+1] == '[') {
-				return true
-			}
-		case ':':
-			if i+1 < len(message) && message[i+1] == ':' {
-				return true
-			}
-		case '+':
-			if javaQuoteNear(message, i) {
-				return true
-			}
-		case '=':
-			if javaAssignmentByte(message, i) {
-				return true
-			}
-		case '.':
-			if javaClassLiteral(message, i) {
-				return true
-			}
-		case '\'', '"':
-			if javaQuoteMember(message, i) {
-				return true
-			}
-		case '(':
-			if javaCallHasArguments(message, i) {
-				return true
-			}
-		}
+	if javaMessageHasOpener(message) || strings.Contains(message, "::") ||
+		javaMessageHasQuoteJoin(message) || javaMessageHasAssignment(message) ||
+		javaMessageHasClassLiteral(message) || javaMessageHasQuoteMember(message) ||
+		javaMessageHasCall(message) {
+		return true
 	}
 	return javaNewCall(message)
 }
 
+// javaMessageHasOpener reports whether a message holds an expression opener:
+// dollar, hash, percent or at sign before a brace or bracket.
+func javaMessageHasOpener(message string) bool {
+	for i := 0; i+1 < len(message); i++ {
+		if !strings.ContainsRune("$#%@", rune(message[i])) {
+			continue
+		}
+		if message[i+1] == '{' || message[i+1] == '[' {
+			return true
+		}
+	}
+	return false
+}
+
+// javaMessageHasQuoteJoin reports whether a message joins a string with "+".
+func javaMessageHasQuoteJoin(message string) bool {
+	for i := 0; i < len(message); i++ {
+		if message[i] == '+' && javaQuoteNear(message, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// javaMessageHasAssignment reports whether a message holds an assignment.
+func javaMessageHasAssignment(message string) bool {
+	for i := 0; i < len(message); i++ {
+		if message[i] == '=' && javaAssignmentByte(message, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// javaMessageHasClassLiteral reports whether a message holds a class literal
+// such as java.lang.String.class.
+func javaMessageHasClassLiteral(message string) bool {
+	for i := 0; i+1 < len(message); i++ {
+		if message[i] == '.' && javaClassLiteral(message, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// javaMessageHasQuoteMember reports whether a quoted literal is followed by a
+// member access or a call.
+func javaMessageHasQuoteMember(message string) bool {
+	for i := 0; i+2 < len(message); i++ {
+		if (message[i] == '\'' || message[i] == '"') && javaQuoteMember(message, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// javaMessageHasCall reports whether a message holds a method call that is
+// refused.
+func javaMessageHasCall(message string) bool {
+	for i := 0; i < len(message); i++ {
+		if message[i] == '(' && javaCallHasArguments(message, i) {
+			return true
+		}
+	}
+	return false
+}
+
 // javaQuoteNear reports whether a "+" at index i joins a quoted string.
 func javaQuoteNear(message string, i int) bool {
-	prev := i - 1
-	for prev >= 0 && (message[prev] == ' ' || message[prev] == '\t') {
-		prev--
+	return javaQuotedAfter(message, i-1, -1) || javaQuotedAfter(message, i+1, 1)
+}
+
+// javaQuotedAfter reports whether a quote stands next after skipping spaces in
+// the given direction.
+func javaQuotedAfter(message string, i, step int) bool {
+	for i >= 0 && i < len(message) && (message[i] == ' ' || message[i] == '	') {
+		i += step
 	}
-	if prev >= 0 && (message[prev] == '\'' || message[prev] == '"') {
-		return true
+	if i < 0 || i >= len(message) {
+		return false
 	}
-	next := i + 1
-	for next < len(message) && (message[next] == ' ' || message[next] == '\t') {
-		next++
-	}
-	return next < len(message) && (message[next] == '\'' || message[next] == '"')
+	return message[i] == '\'' || message[i] == '"'
 }
 
 // javaAssignmentByte reports whether a "=" at index i is an assignment rather
@@ -527,84 +616,138 @@ func javaQuoteMember(message string, i int) bool {
 // arguments, or is followed by an invocation chain. A call with an empty
 // argument list, as in java.lang.String.length(), is allowed.
 func javaCallHasArguments(message string, i int) bool {
+	if !javaCallStart(message, i) {
+		return false
+	}
+	close, closed := javaMatchingParen(message, i)
+	if !closed || strings.TrimSpace(message[i+1:close]) != "" {
+		return true
+	}
+	if close+1 < len(message) && strings.ContainsRune(".([", rune(message[close+1])) {
+		return true
+	}
+	return !javaTypeReferenceReceiver(message, i)
+}
+
+// javaCallStart reports whether a "(" at index i follows a method name or a
+// closing bracket.
+func javaCallStart(message string, i int) bool {
 	if i == 0 {
 		return false
 	}
 	prev := message[i-1]
-	if !isJavaIdentifierByte(prev) && prev != ')' && prev != ']' {
-		return false
-	}
+	return isJavaIdentifierByte(prev) || prev == ')' || prev == ']'
+}
+
+// javaMatchingParen returns the index of the ")" closing the "(" at open.
+func javaMatchingParen(message string, open int) (int, bool) {
 	depth := 1
-	j := i + 1
-	for ; j < len(message) && depth > 0; j++ {
+	for j := open + 1; j < len(message); j++ {
 		switch message[j] {
 		case '(':
 			depth++
 		case ')':
 			depth--
+			if depth == 0 {
+				return j, true
+			}
 		}
 	}
-	if depth != 0 {
-		return true
+	return 0, false
+}
+
+// javaTypeReferenceReceiver reports whether the empty call at index i is a
+// method reference on a type, such as String.length() or
+// java.lang.String.length(). A call with no receiver or on a value is
+// reflective access.
+func javaTypeReferenceReceiver(message string, i int) bool {
+	nameStart := javaIdentifierStart(message, i)
+	if nameStart < 2 || message[nameStart-1] != '.' {
+		return false
 	}
-	if strings.TrimSpace(message[i+1:j-1]) != "" {
-		return true
-	}
-	if j < len(message) && (message[j] == '.' || message[j] == '(' || message[j] == '[') {
-		return true
-	}
-	// An empty call is a method reference on a type, such as String.length()
-	// or java.lang.String.length(); a call with no receiver or on a value is
-	// reflective access.
-	nameStart := i - 1
-	for nameStart > 0 && isJavaIdentifierByte(message[nameStart-1]) {
-		nameStart--
-	}
-	if nameStart == 0 || message[nameStart-1] != '.' {
-		return true
-	}
-	recvEnd := nameStart - 1
-	recvStart := recvEnd
-	for recvStart > 0 && isJavaTokenByte(message[recvStart-1]) {
-		recvStart--
-	}
-	receiver := message[recvStart:recvEnd]
+	receiver := message[javaTokenStart(message, nameStart-1) : nameStart-1]
 	if receiver == "" {
-		return true
+		return false
 	}
-	if strings.Contains(receiver, ".") {
-		return !javaMethodChain(receiver)
+	if strings.ContainsRune(receiver, '.') {
+		return javaMethodChain(receiver)
 	}
-	return receiver[0] < 'A' || receiver[0] > 'Z'
+	return isUpperByte(receiver[0])
+}
+
+// javaIdentifierStart scans left over identifier bytes from end.
+func javaIdentifierStart(text string, end int) int {
+	for end > 0 && isJavaIdentifierByte(text[end-1]) {
+		end--
+	}
+	return end
+}
+
+// javaTokenStart scans left over dotted Java name bytes from end.
+func javaTokenStart(text string, end int) int {
+	for end > 0 && isJavaTokenByte(text[end-1]) {
+		end--
+	}
+	return end
+}
+
+// isUpperByte reports whether a byte is an upper-case ASCII letter.
+func isUpperByte(c byte) bool {
+	return c >= 'A' && c <= 'Z'
 }
 
 // javaNewCall reports whether a message holds a constructor call, "new X(".
 func javaNewCall(message string) bool {
 	lower := asciiLower(message)
 	for i := 0; i+3 <= len(lower); i++ {
-		if !strings.HasPrefix(lower[i:], "new") {
+		if !javaNewWord(lower, i) {
 			continue
 		}
-		if i > 0 && isJavaIdentifierByte(lower[i-1]) || i+3 < len(lower) && isJavaIdentifierByte(lower[i+3]) {
-			continue
-		}
-		j := i + 3
-		for j < len(lower) && (lower[j] == ' ' || lower[j] == '\t') {
-			j++
-		}
-		start := j
-		for j < len(lower) && (isJavaIdentifierByte(lower[j]) || lower[j] == '.') {
-			j++
-		}
-		name := lower[start:j]
-		if name == "" || j >= len(lower) || lower[j] != '(' {
-			continue
-		}
-		if strings.Contains(name, ".") || name[0] < 'a' || name[0] > 'z' {
+		if javaNewTypeCall(lower, i+3) {
 			return true
 		}
 	}
 	return false
+}
+
+// javaNewWord reports whether the word "new" stands at index i.
+func javaNewWord(lower string, i int) bool {
+	if !strings.HasPrefix(lower[i:], "new") {
+		return false
+	}
+	if i > 0 && isJavaIdentifierByte(lower[i-1]) {
+		return false
+	}
+	return i+3 >= len(lower) || !isJavaIdentifierByte(lower[i+3])
+}
+
+// javaNewTypeCall reports whether a "new" word is followed by a type name and
+// an argument list opener.
+func javaNewTypeCall(lower string, from int) bool {
+	from = javaSkipBlanks(lower, from)
+	start := from
+	from = javaNameEnd(lower, from)
+	name := lower[start:from]
+	if name == "" || from >= len(lower) || lower[from] != '(' {
+		return false
+	}
+	return strings.ContainsRune(name, '.') || isUpperByte(name[0])
+}
+
+// javaSkipBlanks skips spaces and tabs from i.
+func javaSkipBlanks(text string, i int) int {
+	for i < len(text) && (text[i] == ' ' || text[i] == '	') {
+		i++
+	}
+	return i
+}
+
+// javaNameEnd returns the end of a dotted name starting at i.
+func javaNameEnd(text string, i int) int {
+	for i < len(text) && (isJavaIdentifierByte(text[i]) || text[i] == '.') {
+		i++
+	}
+	return i
 }
 
 // javaControl reports whether a value holds a control character other than
