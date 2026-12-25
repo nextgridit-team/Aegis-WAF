@@ -152,26 +152,34 @@ func isStatementSpace(b byte) bool {
 }
 
 func skipStatementComment(text string, i int) (int, bool) {
-	if text[i] == '#' {
-		for i < len(text) && text[i] != '\n' {
-			i++
+	switch text[i] {
+	case '#':
+		return skipToLineEnd(text, i), true
+	case '-':
+		if i+1 < len(text) && text[i+1] == '-' {
+			return skipToLineEnd(text, i), true
 		}
-		return i, true
-	}
-	if text[i] == '-' && i+1 < len(text) && text[i+1] == '-' {
-		for i < len(text) && text[i] != '\n' {
-			i++
+	case '/':
+		if i+1 < len(text) && text[i+1] == '*' {
+			return skipBlockComment(text, i), true
 		}
-		return i, true
-	}
-	if text[i] == '/' && i+1 < len(text) && text[i+1] == '*' {
-		end := strings.Index(text[i+2:], "*/")
-		if end < 0 {
-			return len(text) + 1, true
-		}
-		return i + end + 4, true
 	}
 	return i, false
+}
+
+func skipToLineEnd(text string, i int) int {
+	for i < len(text) && text[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func skipBlockComment(text string, i int) int {
+	end := strings.Index(text[i+2:], "*/")
+	if end < 0 {
+		return len(text) + 1
+	}
+	return i + end + 4
 }
 
 func nextStatementToken(text string, i int) (stmtToken, int, bool) {
@@ -288,33 +296,42 @@ func skipParen(tokens []stmtToken, i int) (int, bool) {
 	return i, false
 }
 
+var createParsers = map[string]func([]stmtToken, int) bool{
+	"database": func(tokens []stmtToken, i int) bool { return statementEnds(tokens, i, nil, false) },
+	"table":    createTableComplete,
+	"user":     createAccountComplete,
+	"login":    createAccountComplete,
+	"function": createFunctionComplete,
+	"trigger":  createTriggerComplete,
+}
+
 func createComplete(tokens []stmtToken) bool {
+	i, object, ok := createTarget(tokens)
+	if !ok {
+		return false
+	}
+	if parse := createParsers[object]; parse != nil {
+		return parse(tokens, i)
+	}
+	return createObjectComplete(tokens, i)
+}
+
+// createTarget finds the object word after CREATE and the name behind it,
+// returning the index behind the name.
+func createTarget(tokens []stmtToken) (int, string, bool) {
 	i := 1
 	for i < len(tokens) && tokens[i].kind == stmtWord && !midlineObjectTypes[tokens[i].lower] {
 		i++
 	}
 	if i >= len(tokens) || !midlineObjectTypes[tokens[i].lower] {
-		return false
+		return 0, "", false
 	}
 	object := tokens[i].lower
 	i++
 	if i >= len(tokens) || !isIdent(tokens[i]) {
-		return false
+		return 0, "", false
 	}
-	i++
-	switch object {
-	case "database":
-		return statementEnds(tokens, i, nil, false)
-	case "table":
-		return createTableComplete(tokens, i)
-	case "user", "login":
-		return createAccountComplete(tokens, i)
-	case "function":
-		return createFunctionComplete(tokens, i)
-	case "trigger":
-		return createTriggerComplete(tokens, i)
-	}
-	return createObjectComplete(tokens, i)
+	return i + 1, object, true
 }
 
 func createTableComplete(tokens []stmtToken, i int) bool {
@@ -387,13 +404,21 @@ func createAccountComplete(tokens []stmtToken, i int) bool {
 	if hasWordAt(tokens, i, "identified") || hasWordAt(tokens, i, "password") {
 		return i+1 < len(tokens)
 	}
-	if hasWordAt(tokens, i, "with") || hasWordAt(tokens, i, "from") || hasWordAt(tokens, i, "without") {
-		return i+1 < len(tokens) && tokens[i+1].kind == stmtWord && accountOptionWords[tokens[i+1].lower]
+	if createAccountOption(tokens, i) {
+		return true
 	}
-	if hasWordAt(tokens, i, "for") {
-		return hasWordAt(tokens, i+1, "login") || hasWordAt(tokens, i+1, "logon") || hasWordAt(tokens, i+1, "external")
+	return hasWordAt(tokens, i, "for") && createAccountLogin(tokens, i+1)
+}
+
+func createAccountOption(tokens []stmtToken, i int) bool {
+	if !hasWordAt(tokens, i, "with") && !hasWordAt(tokens, i, "from") && !hasWordAt(tokens, i, "without") {
+		return false
 	}
-	return false
+	return i+1 < len(tokens) && tokens[i+1].kind == stmtWord && accountOptionWords[tokens[i+1].lower]
+}
+
+func createAccountLogin(tokens []stmtToken, i int) bool {
+	return hasWordAt(tokens, i, "login") || hasWordAt(tokens, i, "logon") || hasWordAt(tokens, i, "external")
 }
 
 // createFunctionComplete reports whether a CREATE FUNCTION declares its return
@@ -415,16 +440,25 @@ func createFunctionComplete(tokens []stmtToken, i int) bool {
 // createTriggerComplete reports whether a CREATE TRIGGER names its timing and
 // event, optionally behind ON table.
 func createTriggerComplete(tokens []stmtToken, i int) bool {
-	if hasWordAt(tokens, i, "on") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
-		i += 2
-	}
+	i = triggerTimingIndex(tokens, i)
 	if hasWordAt(tokens, i, "instead") {
-		return hasWordAt(tokens, i+1, "of") && i+2 < len(tokens) && tokens[i+2].kind == stmtWord && triggerEvents[tokens[i+2].lower]
+		return hasWordAt(tokens, i+1, "of") && triggerEventAt(tokens, i+2)
 	}
 	if hasWordAt(tokens, i, "before") || hasWordAt(tokens, i, "after") || hasWordAt(tokens, i, "for") {
-		return i+1 < len(tokens) && tokens[i+1].kind == stmtWord && triggerEvents[tokens[i+1].lower]
+		return triggerEventAt(tokens, i+1)
 	}
 	return false
+}
+
+func triggerTimingIndex(tokens []stmtToken, i int) int {
+	if hasWordAt(tokens, i, "on") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
+		return i + 2
+	}
+	return i
+}
+
+func triggerEventAt(tokens []stmtToken, i int) bool {
+	return i < len(tokens) && tokens[i].kind == stmtWord && triggerEvents[tokens[i].lower]
 }
 
 func createObjectComplete(tokens []stmtToken, i int) bool {
