@@ -4,7 +4,7 @@ Start with the [README quick start](../README.md#deploy-with-docker-compose). Th
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The publishing workflow currently builds Linux/amd64 images. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The publishing workflow currently builds Linux/amd64 images. Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
@@ -25,9 +25,15 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
 
 ## Production deployment with a pinned digest
 
-The quickstart above runs the moving `latest` image; treat it as an evaluation setup. For production, the deployed image must be a deliberate, reviewable decision: schema changes and rollback compatibility make every image change an operator action, not something a nightly push decides.
+The quickstart runs `latest`, which follows every change on main as soon as it is merged and its build has passed. For production, use a version tag instead: it changes only when you choose another version (version tags start with `v1.0.0`), and a pinned digest is the strictest form of a version. Then every image change is a deliberate, reviewable action, because schema changes and rollback compatibility affect every update.
 
-Use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
+To use a version tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+
+```dotenv
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+```
+
+For the strictest form, use `compose.production.yaml` with a digest-pinned image. It has no image default and no `pull_policy: always`, so a recreate or upgrade only ever happens when you change `AEGIS_IMAGE`; `scripts/deploy-production.sh` refuses to start with anything but a digest reference:
 
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git
@@ -35,10 +41,10 @@ cd Aegis-WAF
 python3 scripts/bootstrap-secrets.py
 ```
 
-Find the release digest to pin from the [GitHub release](https://github.com/nextgridit-team/Aegis-WAF/releases) notes or the registry:
+Find the version tag and its digest to pin from the [GitHub release](https://github.com/nextgridit-team/Aegis-WAF/releases) notes or the registry:
 
 ```sh
-docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:v0.1.0-rc1
+docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:<version>
 ```
 
 Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest:
@@ -59,7 +65,14 @@ AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<digest> \
 
 ### Record, upgrade and roll back
 
-Before an upgrade, record the digest that is running so you can return to it (run from the deployment directory; the default Compose file provides the service without needing `AEGIS_IMAGE`):
+Before you change the image, back up the PostgreSQL database and keep the external encryption key with the backup: an update can change the database schema, and going back to an older image needs the backup ([backups and recovery](#backups-and-recovery)). From the deployment directory:
+
+```sh
+umask 077
+docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
+```
+
+Then record the digest that is running so you can return to it (run from the deployment directory; the default Compose file provides the service without needing `AEGIS_IMAGE`):
 
 ```sh
 docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q app)"
@@ -72,7 +85,7 @@ AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<new-digest> \
   scripts/deploy-production.sh --force-recreate
 ```
 
-Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md): back up PostgreSQL and retain the external encryption key before changing the image, and check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
+Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md) and [backups and recovery](#backups-and-recovery): check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
 
 ## Bootstrap secrets
 
@@ -284,7 +297,7 @@ Aegis has no external backup integration: it does not schedule, upload or verify
 
 Use **System → Logs & retention** for the two retention windows: traffic logs and captured samples keep six hours by default (1–8,760 hours configurable), while administrative audits keep a separate forensic window of 720 hours by default that is never allowed below the traffic window. Existing access/audit records are exported to stdout before cleanup. Outages/backlogs can delay deletion; backups have independent retention. The supplied Compose app logging driver rotates at 100 MB × five files by default (`AEGIS_DOCKER_LOG_MAX_SIZE`, `AEGIS_DOCKER_LOG_MAX_FILES`); this size limit is independent of database hours. Docker does not automatically archive rotated logs. Configure your collector/SIEM for longer history, and recreate the app after driver-setting changes. See [logging](logging.md), [privacy](evidence-privacy.md) and [encryption](encryption-at-rest.md).
 
-For updates, pull/recreate only the app while retaining the database and secrets. Pin a unique build tag/digest for reproducible rollback, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
+For updates, pull/recreate only the app while retaining the database and secrets. Pin a version tag or digest for reproducible rollback, check schema/feature compatibility before downgrading, and keep all replicas CRS-capable before enabling a managed set. A build that predates managed signatures cannot enforce those policy settings. [Image builds](image-builds.md) describes the publishing schedule and tags.
 
 ## Troubleshooting
 

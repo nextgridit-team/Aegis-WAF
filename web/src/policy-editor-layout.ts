@@ -2,143 +2,9 @@ type Section = {
   id: string;
   title: string;
   description: string;
-  nodes: Element[];
+  nodes: Node[];
 };
-function organizeSignatureOptions(form: HTMLFormElement) {
-  const tuning = form
-    .querySelector<HTMLSelectElement>('[name="signature_paranoia"]')!
-    .closest("details")!;
-  const children = Array.from(tuning.children);
-  const body = (
-    form.elements.namedItem("signature_body_kib") as HTMLElement
-  ).closest("label")!;
-  const exclusions = (
-    form.elements.namedItem("signature_exclusions") as HTMLElement
-  ).closest("label")!;
-  const panel = (title: string) => {
-    const details = document.createElement("details");
-    details.className = "advanced policy-options-panel";
-    const summary = document.createElement("summary");
-    const text = document.createElement("span");
-    text.textContent = title;
-    const preview = document.createElement("small");
-    summary.append(text, preview);
-    details.append(summary);
-    return details;
-  };
-  const inspection = panel("Body and response inspection");
-  inspection.dataset.policyInspection = "";
-  inspection.append(
-    ...children.slice(children.indexOf(body), children.indexOf(exclusions)),
-  );
-  const exceptions = panel("Signature exceptions");
-  exceptions.dataset.policyExceptions = "";
-  exceptions.append(
-    form.querySelector("[data-policy-browse-signatures]")!,
-    form.querySelector("[data-policy-signature-browser]")!,
-    ...children.slice(children.indexOf(exclusions)),
-  );
-  tuning.before(inspection, exceptions);
-  const update = () => {
-    inspection.querySelector("summary small")!.textContent =
-      `Request ${(form.elements.namedItem("signature_body_kib") as HTMLInputElement).value} KiB · responses ${(form.elements.namedItem("signature_response_mode") as HTMLSelectElement).value}`;
-    let count = 0;
-    try {
-      const parsed = JSON.parse(
-        (
-          form.elements.namedItem(
-            "signature_scoped_exclusions",
-          ) as HTMLTextAreaElement
-        ).value || "[]",
-      );
-      if (Array.isArray(parsed)) count = parsed.length;
-    } catch {
-      count = -1;
-    }
-    exceptions.querySelector("summary small")!.textContent =
-      count < 0
-        ? "Check exception JSON"
-        : `${count} scoped · ${
-            String(
-              (
-                form.elements.namedItem(
-                  "signature_exclusions",
-                ) as HTMLInputElement
-              ).value,
-            )
-              .split(/[\s,]+/)
-              .filter(Boolean).length
-          } global exclusions`;
-  };
-  form.addEventListener("input", update);
-  form.addEventListener("change", update);
-  update();
-}
-export function mountPolicyLayout(form: HTMLFormElement) {
-  organizeSignatureOptions(form);
-  const nodes = Array.from(form.children);
-  const index = (text: string) =>
-    nodes.findIndex((n) => n.tagName === "H3" && n.textContent === text);
-  const network = form
-    .querySelector<HTMLSelectElement>('[name="network_geo_mode"]')!
-    .closest("details")!;
-  const community = form.querySelector<HTMLElement>("[data-community]")!;
-  const communityCapacity = form.querySelector<HTMLElement>(
-    "[data-community-capacity]",
-  )!;
-  const apps = form.querySelector<HTMLElement>("#policy-assignment-section")!;
-  const footer = form.querySelector<HTMLElement>(":scope > .form-actions")!;
-  const managed = index("Managed signatures"),
-    traffic = index("Shared protection"),
-    rules = index("Rule groups");
-  const sections: Section[] = [
-    {
-      id: "basics",
-      title: "Policy basics",
-      description:
-        "Name the policy and decide how it handles matching traffic.",
-      nodes: nodes.slice(0, nodes.indexOf(network)),
-    },
-    {
-      id: "signatures",
-      title: "Signature protection",
-      description:
-        "Choose a detection set and its sensitivity. Start in Observe while tuning.",
-      nodes: nodes.slice(managed + 1, traffic),
-    },
-    {
-      id: "traffic",
-      title: "Bot & flood protection",
-      description:
-        "Control request volume and challenge suspicious browser traffic.",
-      nodes: nodes.slice(traffic + 1, rules),
-    },
-    {
-      id: "access",
-      title: "Access & location",
-      description:
-        "Use trusted address objects, client ranges and country restrictions.",
-      nodes: [network],
-    },
-    {
-      id: "rules",
-      title: "Targeted rules",
-      description:
-        "Choose community mitigations and optional application-specific rule groups.",
-      nodes: [
-        community,
-        communityCapacity,
-        ...nodes.slice(rules, nodes.indexOf(apps)),
-      ],
-    },
-    {
-      id: "applications",
-      title: "Application assignments",
-      description:
-        "Choose where this policy runs and which clients it applies to.",
-      nodes: [apps],
-    },
-  ];
+export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
   const summary = document.createElement("div");
   summary.className = "policy-live-summary";
   summary.setAttribute("aria-label", "Policy preview");
@@ -153,7 +19,12 @@ export function mountPolicyLayout(form: HTMLFormElement) {
   body.className = "policy-editor-content";
   const jump = (id: string) => {
     const section = body.querySelector<HTMLElement>(`#policy-section-${id}`)!;
-    if (id === "access") network.open = true;
+    if (id === "access") {
+      const network = form
+        .querySelector<HTMLSelectElement>('[name="network_geo_mode"]')
+        ?.closest("details");
+      if (network) network.open = true;
+    }
     section.scrollIntoView({ block: "start", behavior: "instant" });
     section.focus({ preventScroll: true });
     nav.querySelectorAll("button").forEach((button) => {
@@ -181,8 +52,11 @@ export function mountPolicyLayout(form: HTMLFormElement) {
     section.append(...s.nodes);
     body.append(section);
   }
-  apps.querySelector(":scope > h3")?.remove();
   workspace.append(nav, body);
+  const footer = document.createElement("div");
+  footer.className = "form-actions";
+  footer.innerHTML =
+    '<button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Save policy">Save policy</button>';
   form.replaceChildren(summary, workspace, footer);
   footer.classList.add("policy-save-bar");
   const draft = document.createElement("small");
