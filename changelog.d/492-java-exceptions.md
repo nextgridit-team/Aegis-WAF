@@ -1,0 +1,10 @@
+---
+category: Changed
+title: Java exceptions in crash reports are no longer refused as Java attacks
+---
+
+- **Crash reports pass by default.** CRS rule 944130 looks for the class names in its `java-classes.data` list anywhere in an argument, and that list names common Java types and exception classes, so a crash report such as `java.lang.NullPointerException: Attempt to invoke virtual method 'int java.lang.String.length()' on a null object reference` was refused. Prose confirmation now leaves the weight of 944130 out when every value of the argument, or the form or crash-report request body, is a Java exception line with its message, optionally followed by nested exception lines and stack frames, and every listed class name in it is explained by an exception class name or a common value type such as `java.lang.String` or `java.lang.Integer`.
+- **Java attacks still block.** Class names in a serialized object stream, a class name beside `Runtime`, `getRuntime`, `exec` or `ProcessBuilder`, a listed class name used as a payload rather than an exception line or common message type, and any of these alone or beside a crash report keep their weight. A value with a listed class name in a message that is not an exception class or common type, and a request whose other field carries an attack class name, are still refused.
+- **Evidence.** The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`.
+- **Measurement.** The new `java-exceptions` held-out set records 14/14 attacks blocked and 9/11 benign crash reports blocked before the change, and 14/14 attacks blocked and 0/11 benign blocked after it; no attack is lost on any held-out set. The default policy blocks 672/675 GoTestWAF attacks and 7/141 GoTestWAF benign probes, both unchanged, and blocks 47/747 legitimate-corpus requests with no request blocked by 944130; the crash-report request `err-007` is now allowed.
+- **Upgrade note.** Part of `managed_signatures.prose_confirmation`, on by default for every policy with managed signatures, including existing ones. Setting the option to `off` restores the previous behavior, together with the rest of prose confirmation.
