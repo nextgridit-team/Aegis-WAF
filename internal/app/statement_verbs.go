@@ -15,11 +15,13 @@ import (
 // The rule's weight on an argument is not counted when no verb in such a place
 // can begin a statement. That is the case for "update the opening hours": the
 // first word behind the verb would have to be the name of a table or column, and
-// words such as "the" are not. An attacker can still introduce such a name as an
-// alias (delete a from members a), so the next word must not be a keyword. In a
-// SELECT it could be an alias itself, so the word after it must not continue the
-// statement either. All other forms that the rule matches keep their weight, and
-// so does every other rule.
+// words such as "the" are not. Behind a number that follows words on the same
+// line, the text behind the number counts only when it is a complete statement
+// that a database would accept (statement_midline_shape.go). An attacker can
+// still introduce such a name as an alias (delete a from members a), so the
+// next word must not be a keyword. In a SELECT it could be an alias itself, so
+// the word after it must not continue the statement either. All other forms
+// that the rule matches keep their weight, and so does every other rule.
 
 const (
 	// statementRule is CRS's rule for concatenated SQL statements.
@@ -45,8 +47,7 @@ var (
 	// 600140 and 600150 for a verb behind the start of a line and signs, or
 	// behind a number that follows words on the same line. It also names the
 	// level-1 verbs of rule 600151 so that a task is judged the same way. A
-	// verb behind words on the same line counts only when it shows its
-	// statement shape (midlineStatementShape); at the start of a value the
+	// statement shape (midlineCompleteStatement); at the start of a value the
 	// first group holds verbs that always count. The exception reads every line
 	// 600140 matches; CRS 942360 itself reads the branch only at the start of
 	// the value since Coraza v3.9.0.
@@ -93,12 +94,22 @@ func onlyTaskVerbs(value string) bool {
 	for _, verb := range verbs {
 		if midlinePlacement(value, verb[0]) {
 			at, _ := statementVerbSpan(verb)
-			if !midlineStatementShape(value[at:]) {
+			if !midlineCompleteStatement(value[at:]) {
 				continue // ordinary prose behind a word and a number
 			}
 			return false
 		}
-		if verb[2] >= 0 || !isTask(value[verb[4]:]) {
+		if verb[2] >= 0 {
+			return false
+		}
+		text := value[verb[4]:]
+		if isLevelOneStatementText(text) {
+			if completeStatement(text) {
+				return false
+			}
+			continue
+		}
+		if !isTask(text) {
 			return false
 		}
 	}

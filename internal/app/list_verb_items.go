@@ -228,13 +228,19 @@ func onlyVerbItems(value string) bool {
 	for _, verb := range verbs {
 		if midlinePlacement(value, verb[0]) {
 			at, _ := statementVerbSpan(verb)
-			if !midlineStatementShape(value[at:]) {
+			if !midlineCompleteStatement(value[at:]) {
 				continue // ordinary prose behind a word and a number
 			}
 			return false
 		}
 		if verb[2] >= 0 {
 			return false
+		}
+		if isLevelOneStatementText(value[verb[4]:]) {
+			if completeStatement(value[verb[4]:]) {
+				return false
+			}
+			continue
 		}
 		if isTask(value[verb[4]:]) {
 			continue

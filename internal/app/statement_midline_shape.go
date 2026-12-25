@@ -1,102 +1,769 @@
 package app
 
 import (
-	"regexp"
 	"strings"
 )
 
-// Statement shapes behind ordinary words and a number on the same line
-// (issue #524). A verb and any following word is normal English, so a
-// statement behind words and a number must show the verb's statement shape
-// before its weight counts. Where the shape cannot tell an ordinary phrase
-// from a statement, such as an object word behind CREATE or DROP, the shared
-// task check treats the value as text.
-var (
-	midlineObjectShape = regexp.MustCompile(`(?is)^(?:create(?:[\s\x0b]+or[\s\x0b]+replace)?|drop|alter|truncate)\b[\s\x0b]+([a-z_][a-z0-9_]*)[\s\x0b]+([a-z0-9_$#]+)`)
-	midlineDeleteShape = regexp.MustCompile(`(?is)^delete\b[\s\x0b]+from[\s\x0b]+([a-z0-9_$#]+)`)
-	midlineInsertInto  = regexp.MustCompile(`(?is)^insert\b[\s\x0b]+into[\s\x0b]+([a-z0-9_$#]+)`)
-	midlineInsertRows  = regexp.MustCompile(`(?is)^insert\b[\s\x0b]+([a-z0-9_$#]+)[\s\x0b]*(?:values|select)\b`)
-	midlineInsertCols  = regexp.MustCompile(`(?is)^insert\b[\s\x0b]+([a-z0-9_$#]+)[ \t]*\(`)
-	midlineUpdateShape = regexp.MustCompile(`(?is)^update\b[\s\x0b]+([a-z0-9_$#.]+)[\s\x0b]+set[\s\x0b]+[a-z0-9_$#.]+(?:[ 	]*=|[\s\x0b]+[^\s])`)
-	midlineSelectFrom  = regexp.MustCompile(`(?is)^select\b.*\bfrom[\s\x0b]+([a-z0-9_$#]+)`)
-	midlineSelectCall  = regexp.MustCompile(`(?is)^select\b[\s\x0b]+(?:[a-z0-9_$#]+[ \t]*\(|@@?[a-z0-9_$#]+)`)
-	midlineUnionShape  = regexp.MustCompile(`(?is)^union\b[\s\x0b]*(?:all|select|distinct)\b`)
-	midlineGrantHead   = regexp.MustCompile(`(?is)^grant\b[\s\x0b]+([a-z0-9_$#]+)\b`)
-	midlineGrantTarget = regexp.MustCompile(`(?is)\b(?:on|to)\b`)
-	midlineMergeShape  = regexp.MustCompile(`(?is)^merge\b[\s\x0b]+(?:into[\s\x0b]+)?([a-z0-9_$#]+)\b.*\busing[\s\x0b]+([a-z0-9_$#]+)\b`)
-	midlineBackupShape = regexp.MustCompile(`(?is)^backup\b[\s\x0b]+(?:database|log)\b`)
-	midlineExecShape   = regexp.MustCompile(`(?is)^exec(?:ute)?\b[\s\x0b]*(?:\([\s\x0b]*)?(?:sp_[a-z0-9_]+|xp_[a-z0-9_]+|[a-z0-9_$#]+\.[a-z0-9_$#.]+|@@?[a-z0-9_$#]+|['"])`)
-	midlineLoadShape   = regexp.MustCompile(`(?is)^load\b[\s\x0b]+data\b`)
-	midlineRenameShape = regexp.MustCompile(`(?is)^rename\b[\s\x0b]+table[\s\x0b]+([a-z0-9_$#]+)`)
+// Complete statements behind a number (issue #524).
+//
+// A word, a number and a verb are ordinary English: "Step 2 create account",
+// "Room 3 drop table by the door", "Reactor 4 shutdown". The text behind the
+// number therefore counts as a statement only when it is a complete statement
+// that a database would accept, and nothing but a further clause of that
+// statement, a semicolon, a comment or the end of the value follows. A verb
+// with an object word alone, as in "create table members", is not complete.
+//
+// The parser is deliberately small and conservative: where it cannot tell an
+// ordinary phrase from a statement, the text stays accepted and the weight
+// does not count. Object words that are also ordinary words follow the same
+// rule.
 
+// stmtToken is one word, number, quoted string or punctuation mark.
+type stmtToken struct {
+	text, lower string
+	kind        stmtTokenKind
+}
+
+type stmtTokenKind uint8
+
+const (
+	stmtWord stmtTokenKind = iota
+	stmtNumber
+	stmtString
+	stmtPunct
+)
+
+var (
 	// midlineObjectTypes are the object words CREATE, DROP, ALTER and TRUNCATE
 	// take before a name.
 	midlineObjectTypes = wordSet(`table database view index user role procedure function trigger schema`)
-	// midlineNotNames are words that cannot be an object name in a statement;
-	// they keep ordinary phrases such as "drop table by the door" and "create
-	// table of contents" text.
-	midlineNotNames = wordSet(`a an the and or but of by for in on at to from with as is are was were be been it this that these those your my our their his her its no not new old`)
-	// midlineGrantPrivileges lists the words GRANT takes before ON or TO.
-	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint connect control create delete drop event exec execute function impersonate index insert lock privileges process receive references reload replication role routine schema select server showplan shutdown table take trigger update usage user view`)
+
+	// createClauses are clause words that can stand behind the name of the
+	// objects other than TABLE and DATABASE.
+	createClauses = wordSet(`as on identified with returns return language begin is using authorization algorithm definer security immutable cluster force depends`)
+	// createTableClauses continue a CREATE TABLE behind its column list.
+	createTableClauses = wordSet(`as like engine default charset character collate comment partition inherits with without tablespace auto_increment row_format check union`)
+	// alterActions can follow ALTER object name.
+	alterActions = wordSet(`add drop modify rename set owner alter enable disable validate compile refresh comment attach detach switch no rebuild reorganize partition remove change convert algorithm lock force order cluster inherit`)
+	// dropClauses can follow a DROP name.
+	dropClauses = wordSet(`cascade restrict`)
+	// deleteClauses can follow a DELETE FROM name.
+	deleteClauses = wordSet(`where order limit using returning`)
+	// updateClauses can follow an UPDATE assignment.
+	updateClauses = wordSet(`where order limit from returning set`)
+	// insertClauses can follow an INSERT name or column list.
+	insertClauses = wordSet(`values select default`)
+	// selectClauses can follow a SELECT source or expression list.
+	selectClauses = wordSet(`where order group having limit offset union intersect except join inner outer left right full cross on using into for with fetch returning window natural straight_join as set`)
+	// systemDatabases are the databases USE is read for at the start of a value.
+	systemDatabases = wordSet(`master msdb model tempdb mysql information_schema performance_schema sys`)
+	// midlineGrantPrivileges lists the privilege words GRANT can start with.
+	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint connect control create delete drop event exec execute function impersonate index insert lock privilege privileges process receive references reload replication role routine schema select server showplan shutdown table take trigger update usage user view`)
+	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
+	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
 )
 
-// midlineStatementShape reports whether a verb behind words and a number on the
-// same line begins a statement of its own, not ordinary prose.
-func midlineStatementShape(text string) bool {
-	return midlineObjectDeleteShape(text) || midlineInsertShape(text) ||
-		midlineRowShape(text) || midlineAccessShape(text) ||
-		midlineAdminShape(text)
+var statementParsers = map[string]func([]stmtToken) bool{
+	"create":   createComplete,
+	"alter":    alterComplete,
+	"drop":     dropComplete,
+	"truncate": truncateComplete,
+	"delete":   deleteComplete,
+	"insert":   insertComplete,
+	"update":   updateComplete,
+	"select":   selectStatementComplete,
+	"union":    unionComplete,
+	"grant":    grantComplete,
+	"exec":     execComplete,
+	"execute":  execComplete,
+	"merge":    mergeComplete,
+	"backup":   backupComplete,
+	"load":     loadComplete,
+	"rename":   renameComplete,
+	"use":      useComplete,
 }
 
-func midlineObjectDeleteShape(text string) bool {
-	if m := midlineObjectShape.FindStringSubmatch(text); m != nil {
-		return midlineObjectTypes[strings.ToLower(m[1])] && !midlineNotNames[strings.ToLower(m[2])]
+// completeStatement reports whether the text that starts with a statement verb
+// is a complete SQL statement.
+func completeStatement(text string) bool {
+	tokens, ok := tokenizeStatement(text)
+	if !ok || len(tokens) == 0 || tokens[0].kind != stmtWord {
+		return false
 	}
-	if m := midlineDeleteShape.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])]
+	word := tokens[0].lower
+	if word == "shutdown" {
+		return shutdownComplete(text, tokens)
 	}
-	return false
+	parse := statementParsers[word]
+	return parse != nil && parse(tokens)
 }
 
-func midlineInsertShape(text string) bool {
-	if m := midlineInsertInto.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])]
+// midlineCompleteStatement reports whether a verb behind words and a number on
+// the same line begins a complete statement. USE, SHUTDOWN and DESC are not
+// read mid-line: they only count at the start of a value.
+func midlineCompleteStatement(text string) bool {
+	word := strings.ToLower(nextWord.FindString(text))
+	if word == "use" || word == "shutdown" || word == "desc" {
+		return false
 	}
-	if m := midlineInsertRows.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])]
-	}
-	if m := midlineInsertCols.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])]
-	}
-	return false
+	return completeStatement(text)
 }
 
-func midlineRowShape(text string) bool {
-	if m := midlineUpdateShape.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])]
+// tokenizeStatement splits text into words, numbers, quoted strings and single
+// punctuation marks, dropping whitespace and SQL comments.
+func tokenizeStatement(text string) ([]stmtToken, bool) {
+	var tokens []stmtToken
+	for i := 0; i < len(text); {
+		if isStatementSpace(text[i]) {
+			i++
+			continue
+		}
+		if end, ok := skipStatementComment(text, i); ok {
+			if end > len(text) {
+				return nil, false
+			}
+			i = end
+			continue
+		}
+		token, end, ok := nextStatementToken(text, i)
+		if !ok {
+			return nil, false
+		}
+		tokens = append(tokens, token)
+		i = end
 	}
-	if m := midlineSelectFrom.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])]
-	}
-	return midlineSelectCall.MatchString(text)
+	return tokens, true
 }
 
-func midlineAccessShape(text string) bool {
-	if midlineUnionShape.MatchString(text) || midlineBackupShape.MatchString(text) || midlineLoadShape.MatchString(text) {
+func isStatementSpace(b byte) bool {
+	return b == ' ' || b == '	' || b == '\n' || b == '\r' || b == '\x0b' || b == '\f'
+}
+
+func skipStatementComment(text string, i int) (int, bool) {
+	if text[i] == '-' && i+1 < len(text) && text[i+1] == '-' {
+		for i < len(text) && text[i] != '\n' {
+			i++
+		}
+		return i, true
+	}
+	if text[i] == '/' && i+1 < len(text) && text[i+1] == '*' {
+		end := strings.Index(text[i+2:], "*/")
+		if end < 0 {
+			return len(text) + 1, true
+		}
+		return i + end + 4, true
+	}
+	return i, false
+}
+
+func nextStatementToken(text string, i int) (stmtToken, int, bool) {
+	c := text[i]
+	switch {
+	case c == '\'' || c == '"' || c == '`':
+		end, ok := scanQuoted(text, i, c)
+		if !ok {
+			return stmtToken{}, i, false
+		}
+		return stmtToken{text: text[i:end], lower: strings.ToLower(text[i:end]), kind: stmtString}, end, true
+	case c >= '0' && c <= '9':
+		return numberToken(text, i), scanNumber(text, i), true
+	case isWordStart(c):
+		end := scanWord(text, i)
+		return stmtToken{text: text[i:end], lower: strings.ToLower(text[i:end]), kind: stmtWord}, end, true
+	default:
+		return stmtToken{text: string(c), lower: string(c), kind: stmtPunct}, i + 1, true
+	}
+}
+
+func numberToken(text string, i int) stmtToken {
+	end := scanNumber(text, i)
+	return stmtToken{text: text[i:end], lower: text[i:end], kind: stmtNumber}
+}
+
+func scanNumber(text string, i int) int {
+	for i < len(text) && (isWordByte(text[i]) || text[i] == '.') {
+		i++
+	}
+	return i
+}
+
+func scanWord(text string, i int) int {
+	for i < len(text) && isWordByte(text[i]) {
+		i++
+	}
+	return i
+}
+
+func scanQuoted(text string, start int, quote byte) (int, bool) {
+	for i := start + 1; i < len(text); i++ {
+		if text[i] == quote {
+			if i+1 < len(text) && text[i+1] == quote {
+				i++
+				continue
+			}
+			return i + 1, true
+		}
+	}
+	return 0, false
+}
+
+func isWordStart(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '@' || b == '#'
+}
+
+func isWordByte(b byte) bool {
+	return isWordStart(b) || b >= '0' && b <= '9' || b == '$'
+}
+
+// isIdent reports whether a token can be a name in a statement. Numbers are
+// never names, so RENAME TABLE 5 TO TABLE 6 is not a statement.
+func isIdent(t stmtToken) bool {
+	if t.kind == stmtString {
 		return true
 	}
-	if m := midlineRenameShape.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])]
+	return t.kind == stmtWord && t.text != "" && t.text[0] != '@'
+}
+
+func isVariable(t stmtToken) bool {
+	return t.kind == stmtWord && strings.HasPrefix(t.text, "@")
+}
+
+// statementEnds reports whether only an allowed clause, a semicolon, a comma
+// when allowed, or the end of the value follows the statement.
+func statementEnds(tokens []stmtToken, i int, clauses map[string]bool, comma bool) bool {
+	if i >= len(tokens) {
+		return true
+	}
+	t := tokens[i]
+	if t.kind == stmtPunct {
+		return t.text == ";" || comma && t.text == ","
+	}
+	return t.kind == stmtWord && clauses[t.lower]
+}
+
+// hasTokenAt reports whether tokens[i] is the given word.
+func hasWordAt(tokens []stmtToken, i int, word string) bool {
+	return i < len(tokens) && tokens[i].kind == stmtWord && tokens[i].lower == word
+}
+
+// skipParen returns the index behind the parenthesis at i, or false when it is
+// missing or unbalanced.
+func skipParen(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || tokens[i].kind != stmtPunct || tokens[i].text != "(" {
+		return i, false
+	}
+	depth := 0
+	for ; i < len(tokens); i++ {
+		if tokens[i].kind != stmtPunct {
+			continue
+		}
+		if tokens[i].text == "(" {
+			depth++
+		}
+		if tokens[i].text == ")" {
+			depth--
+			if depth == 0 {
+				return i + 1, true
+			}
+		}
+	}
+	return i, false
+}
+
+func createComplete(tokens []stmtToken) bool {
+	i := 1
+	for i < len(tokens) && tokens[i].kind == stmtWord && !midlineObjectTypes[tokens[i].lower] {
+		i++
+	}
+	if i >= len(tokens) || !midlineObjectTypes[tokens[i].lower] {
+		return false
+	}
+	object := tokens[i].lower
+	i++
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return false
+	}
+	i++
+	switch object {
+	case "database":
+		return statementEnds(tokens, i, nil, false)
+	case "table":
+		return createTableComplete(tokens, i)
+	}
+	return createObjectComplete(tokens, i)
+}
+
+func createTableComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
+	}
+	if tokens[i].kind == stmtPunct && tokens[i].text == "(" {
+		end, ok := skipParen(tokens, i)
+		if !ok || end <= i+2 {
+			return false
+		}
+		return statementEnds(tokens, end, createTableClauses, false)
+	}
+	if hasWordAt(tokens, i, "as") || hasWordAt(tokens, i, "like") {
+		return i+1 < len(tokens)
 	}
 	return false
 }
 
-func midlineAdminShape(text string) bool {
-	if m := midlineGrantHead.FindStringSubmatch(text); m != nil {
-		return midlineGrantPrivileges[strings.ToLower(m[1])] && midlineGrantTarget.MatchString(text)
+func createObjectComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
 	}
-	if m := midlineMergeShape.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])] && !midlineNotNames[strings.ToLower(m[2])]
+	t := tokens[i]
+	if t.kind == stmtPunct && t.text == "(" {
+		return true
 	}
-	return midlineExecShape.MatchString(text)
+	if t.kind != stmtWord || i+1 >= len(tokens) || !createClauses[t.lower] {
+		return false
+	}
+	if t.lower == "for" {
+		return hasWordAt(tokens, i+1, "login") || hasWordAt(tokens, i+1, "logon") || hasWordAt(tokens, i+1, "external")
+	}
+	return true
+}
+
+func alterComplete(tokens []stmtToken) bool {
+	if len(tokens) < 5 || tokens[1].kind != stmtWord || !midlineObjectTypes[tokens[1].lower] {
+		return false
+	}
+	if !isIdent(tokens[2]) || tokens[3].kind != stmtWord || !alterActions[tokens[3].lower] {
+		return false
+	}
+	return len(tokens) > 4
+}
+
+func dropComplete(tokens []stmtToken) bool {
+	if len(tokens) < 3 || tokens[1].kind != stmtWord {
+		return false
+	}
+	object := tokens[1].lower
+	if !dropObjectAllowed(object) {
+		return false
+	}
+	i := 2
+	if next, ok := dropIfExists(tokens, 2); ok {
+		i = next
+	} else if dropNeedsIfExists(object) {
+		return false
+	}
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return false
+	}
+	return statementEnds(tokens, i+1, dropClauses, true)
+}
+
+func dropObjectAllowed(object string) bool {
+	return midlineObjectTypes[object] || object == "tables"
+}
+
+func dropNeedsIfExists(object string) bool {
+	return object != "table" && object != "tables" && object != "database"
+}
+
+func dropIfExists(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "if") && hasWordAt(tokens, i+1, "exists") {
+		return i + 2, true
+	}
+	return i, false
+}
+
+func truncateComplete(tokens []stmtToken) bool {
+	if len(tokens) < 3 || !hasWordAt(tokens, 1, "table") || !isIdent(tokens[2]) {
+		return false
+	}
+	return statementEnds(tokens, 3, nil, false)
+}
+
+func deleteComplete(tokens []stmtToken) bool {
+	if len(tokens) < 3 || !hasWordAt(tokens, 1, "from") || !isIdent(tokens[2]) {
+		return false
+	}
+	return statementEnds(tokens, 3, deleteClauses, false)
+}
+
+func insertComplete(tokens []stmtToken) bool {
+	i := 1
+	if hasWordAt(tokens, i, "into") {
+		i++
+	}
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return false
+	}
+	i++
+	if i < len(tokens) && tokens[i].kind == stmtPunct && tokens[i].text == "(" {
+		end, ok := skipParen(tokens, i)
+		if !ok {
+			return false
+		}
+		i = end
+	}
+	return i+1 < len(tokens) && tokens[i].kind == stmtWord && insertClauses[tokens[i].lower]
+}
+
+func updateComplete(tokens []stmtToken) bool {
+	if len(tokens) < 5 || !isIdent(tokens[1]) || !hasWordAt(tokens, 2, "set") || !isIdent(tokens[3]) {
+		return false
+	}
+	i, ok := assignmentEnd(tokens, 4)
+	return ok && statementEnds(tokens, i, updateClauses, true)
+}
+
+func assignmentEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) {
+		return i, false
+	}
+	if isPunct(tokens[i], "=") {
+		if i+1 >= len(tokens) || !isValueToken(tokens[i+1]) {
+			return i, false
+		}
+		return i + 2, true
+	}
+	if !isValueToken(tokens[i]) || updateClauses[tokens[i].lower] {
+		return i, false
+	}
+	return i + 1, true
+}
+
+func isValueToken(t stmtToken) bool {
+	switch t.kind {
+	case stmtNumber, stmtString, stmtWord:
+		return t.lower != "where" && t.lower != "order" && t.lower != "limit" && t.lower != "from"
+	case stmtPunct:
+		return t.text == "-" || t.text == "+"
+	}
+	return false
+}
+
+func selectStatementComplete(tokens []stmtToken) bool {
+	if len(tokens) < 2 || !tokens[0].isWord("select") {
+		return false
+	}
+	from := topLevelWord(tokens, 1, "from")
+	if from >= 0 {
+		if from == 1 || !selectListValid(tokens[1:from]) {
+			return false
+		}
+		return selectSourceEnds(tokens, from+1)
+	}
+	return selectNoFromComplete(tokens[1:])
+}
+
+func selectNoFromComplete(list []stmtToken) bool {
+	if len(list) == 0 {
+		return false
+	}
+	if list[0].kind == stmtWord && len(list) >= 3 && list[1].text == "(" {
+		end, ok := skipParen(list, 1)
+		if !ok {
+			return false
+		}
+		return statementEnds(list, end, selectClauses, false)
+	}
+	if isVariable(list[0]) {
+		return statementEnds(list, 1, selectClauses, false)
+	}
+	return selectListValid(list) && selectListHasMarker(list)
+}
+
+func selectSourceEnds(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return false
+	}
+	i++
+	return statementEnds(tokens, i, selectClauses, false)
+}
+
+func selectListValid(list []stmtToken) bool {
+	if len(list) == 0 {
+		return false
+	}
+	for start := 0; start < len(list); {
+		end := topLevelComma(list, start)
+		if !selectItemValid(list[start:end]) {
+			return false
+		}
+		start = end + 1
+	}
+	return true
+}
+
+func topLevelComma(list []stmtToken, from int) int {
+	depth := 0
+	for i := from; i < len(list); i++ {
+		if list[i].kind != stmtPunct {
+			continue
+		}
+		switch list[i].text {
+		case "(":
+			depth++
+		case ")":
+			if depth > 0 {
+				depth--
+			}
+		case ",":
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(list)
+}
+
+func selectItemValid(item []stmtToken) bool {
+	if len(item) == 0 {
+		return false
+	}
+	if len(item) == 1 {
+		return singleSelectToken(item[0])
+	}
+	if hasWordAt(item, 0, "distinct") || hasWordAt(item, 0, "all") {
+		return selectItemValid(item[1:])
+	}
+	if isSelectCall(item) {
+		return true
+	}
+	return isDottedIdent(item)
+}
+
+func singleSelectToken(t stmtToken) bool {
+	switch t.kind {
+	case stmtWord, stmtNumber, stmtString:
+		return true
+	case stmtPunct:
+		return t.text == "*"
+	}
+	return false
+}
+
+func isSelectCall(item []stmtToken) bool {
+	if len(item) < 3 || item[0].kind != stmtWord || !isPunct(item[1], "(") {
+		return false
+	}
+	end, ok := skipParen(item, 1)
+	return ok && end == len(item)
+}
+
+func isDottedIdent(item []stmtToken) bool {
+	if !isIdent(item[0]) {
+		return false
+	}
+	for i := 1; i < len(item); i += 2 {
+		if i+1 >= len(item) || !isPunct(item[i], ".") || !isIdent(item[i+1]) {
+			return false
+		}
+	}
+	return true
+}
+
+func selectListHasMarker(list []stmtToken) bool {
+	for i := range list {
+		if tokenIsSelectMarker(list, i) {
+			return true
+		}
+	}
+	return false
+}
+
+var selectLiteralWords = wordSet(`null true false`)
+
+func tokenIsSelectMarker(list []stmtToken, i int) bool {
+	t := list[i]
+	switch t.kind {
+	case stmtNumber, stmtString:
+		return true
+	case stmtPunct:
+		return t.text == "," || t.text == "*"
+	case stmtWord:
+		if isVariable(t) || selectLiteralWords[t.lower] {
+			return true
+		}
+		return i+1 < len(list) && isPunct(list[i+1], "(")
+	}
+	return false
+}
+
+func unionComplete(tokens []stmtToken) bool {
+	i := 1
+	if hasWordAt(tokens, i, "all") || hasWordAt(tokens, i, "distinct") {
+		i++
+	}
+	if !hasWordAt(tokens, i, "select") {
+		return false
+	}
+	return selectStatementComplete(tokens[i:])
+}
+
+func topLevelWord(tokens []stmtToken, from int, word string) int {
+	depth := 0
+	for i := from; i < len(tokens); i++ {
+		t := tokens[i]
+		if t.kind == stmtPunct {
+			if t.text == "(" {
+				depth++
+			}
+			if t.text == ")" && depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && t.kind == stmtWord && t.lower == word {
+			return i
+		}
+	}
+	return -1
+}
+
+func grantComplete(tokens []stmtToken) bool {
+	if !grantStartValid(tokens) {
+		return false
+	}
+	i := grantPrivilegesEnd(tokens, 1)
+	if hasWordAt(tokens, i, "on") {
+		return grantOnComplete(tokens, i)
+	}
+	if hasWordAt(tokens, i, "to") {
+		return i+2 <= len(tokens) && statementEnds(tokens, i+2, grantClauses, false)
+	}
+	return false
+}
+
+func grantStartValid(tokens []stmtToken) bool {
+	return len(tokens) >= 4 && tokens[1].kind == stmtWord && midlineGrantPrivileges[tokens[1].lower]
+}
+
+func grantPrivilegesEnd(tokens []stmtToken, i int) int {
+	for i < len(tokens) && tokens[i].kind == stmtWord && midlineGrantPrivileges[tokens[i].lower] {
+		i++
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			i++
+		}
+	}
+	return i
+}
+
+func grantOnComplete(tokens []stmtToken, on int) bool {
+	to := topLevelWord(tokens, on+1, "to")
+	if to <= on+1 || to+1 >= len(tokens) {
+		return false
+	}
+	return statementEnds(tokens, to+2, grantClauses, false)
+}
+
+var grantClauses = wordSet(`with`)
+
+func execComplete(tokens []stmtToken) bool {
+	i := 1
+	if i < len(tokens) && isPunct(tokens[i], "(") {
+		i++
+	}
+	if i >= len(tokens) {
+		return false
+	}
+	t := tokens[i]
+	if t.kind == stmtString || isVariable(t) {
+		return true
+	}
+	if t.kind != stmtWord {
+		return false
+	}
+	return execSystemName(t.lower) || execQualified(tokens, i)
+}
+
+func execSystemName(name string) bool {
+	return strings.HasPrefix(name, "sp_") || strings.HasPrefix(name, "xp_")
+}
+
+func execQualified(tokens []stmtToken, i int) bool {
+	j := i + 1
+	for j < len(tokens) && isPunct(tokens[j], ".") {
+		j++
+	}
+	return j > i+1 && j < len(tokens) && tokens[j].kind == stmtWord
+}
+
+func mergeComplete(tokens []stmtToken) bool {
+	i := 1
+	if hasWordAt(tokens, i, "into") {
+		i++
+	}
+	if i >= len(tokens) || !isIdent(tokens[i]) || !hasWordAt(tokens, i+1, "using") {
+		return false
+	}
+	if i+2 >= len(tokens) {
+		return false
+	}
+	on := topLevelWord(tokens, i+3, "on")
+	return on > i+2 && on+1 < len(tokens)
+}
+
+func backupComplete(tokens []stmtToken) bool {
+	if len(tokens) < 5 || !hasWordAt(tokens, 1, "database") && !hasWordAt(tokens, 1, "log") {
+		return false
+	}
+	if !isIdent(tokens[2]) || !hasWordAt(tokens, 3, "to") {
+		return false
+	}
+	return len(tokens) > 4
+}
+
+func loadComplete(tokens []stmtToken) bool {
+	if len(tokens) < 4 || !hasWordAt(tokens, 1, "data") {
+		return false
+	}
+	i := 2
+	if hasWordAt(tokens, i, "low_priority") || hasWordAt(tokens, i, "local") {
+		i++
+	}
+	if hasWordAt(tokens, i, "local") && i > 2 {
+		i++
+	}
+	return hasWordAt(tokens, i, "infile") && i+1 < len(tokens)
+}
+
+func renameComplete(tokens []stmtToken) bool {
+	if len(tokens) < 5 || !hasWordAt(tokens, 1, "table") || !isIdent(tokens[2]) || !hasWordAt(tokens, 3, "to") || !isIdent(tokens[4]) {
+		return false
+	}
+	return statementEnds(tokens, 5, nil, true)
+}
+
+func useComplete(tokens []stmtToken) bool {
+	if len(tokens) < 2 || tokens[1].kind != stmtWord || !systemDatabases[tokens[1].lower] {
+		return false
+	}
+	return statementEnds(tokens, 2, nil, false)
+}
+
+func shutdownComplete(text string, tokens []stmtToken) bool {
+	if len(tokens) == 1 {
+		return true
+	}
+	if hasWordAt(tokens, 1, "with") {
+		return hasWordAt(tokens, 2, "nowait") && statementEnds(tokens, 3, nil, false)
+	}
+	if tokens[1].kind == stmtPunct && tokens[1].text == ";" {
+		return true
+	}
+	rest := text[len(tokens[0].text):]
+	return strings.ContainsAny(rest, "\r\n")
+}
+
+// isLevelOneStatementText reports whether text starts with one of the verbs
+// rule 600151 covers.
+func isLevelOneStatementText(text string) bool {
+	word := strings.ToLower(nextWord.FindString(text))
+	return levelOneVerbs[word]
+}
+
+func (t stmtToken) isWord(word string) bool {
+	return t.kind == stmtWord && t.lower == word
+}
+
+func isPunct(t stmtToken, text string) bool {
+	return t.kind == stmtPunct && t.text == text
 }

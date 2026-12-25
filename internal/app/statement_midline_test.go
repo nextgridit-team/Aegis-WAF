@@ -5,41 +5,91 @@ import (
 	"testing"
 )
 
-// afterWordsStatements are SQL statements behind a plain number that follows
-// ordinary words on the same line (issue #524).
+// afterWordsStatements are complete SQL statements behind a plain number that
+// follows ordinary words on the same line (issue #524).
 var afterWordsStatements = []string{
-	"please 2 create table members",
+	"please 2 create table members (id int)",
 	"please 2 drop table members",
-	"please 2 alter table members",
 	"please 2 truncate table members",
 	"please 2 delete from members",
 	"please 2 insert members values 1",
 	"please 2 update members set admin 1",
 	"please 2 update members set admin=1",
 	"please 2 select secret from members",
-	"see item 2 create table members",
 	"step, 2 truncate table members",
+	"foo 1 drop database prod",
+	"foo 1 drop table if exists users",
+	"foo 1 delete from users where 1=1",
+	"foo 1 insert into users(name) values('x')",
+	"foo 1 update users set role='admin' where id=1",
+	"foo 1 select name from users where id=1",
+	"foo 1 select * from users",
+	"foo 1 select version()",
+	"foo 1 select @@version",
+	"foo 1 union select password from users",
+	"foo 1 union all select 1,2,3",
+	"foo 1 load data infile 'x' into table y",
+	"foo 1 rename table a to b",
+	"foo 1 truncate table users",
+	"foo 1 alter table users drop column x",
+	"foo 1 create user x identified by 'y'",
+	"please 2 create table members (id int);",
+	"please 2 create table members (id int) -- note",
+	"please 2 create table members (id int) /* note */",
+	"foo 1 drop table if exists users;",
+	"foo 1 truncate table users -- done",
+	"foo 1 alter table users drop column x;",
+	"foo 1 select * from users /* all */",
+	"foo 1 update users set role='admin' where id=1;",
+	"foo 1 delete from users where 1=1 -- x",
+	"foo 1 insert into users(name) values('x');",
+	"foo 1 rename table a to b;",
+	"foo 1 load data infile 'x' into table y;",
 }
 
-// levelOneStatements are statements whose verb runs no rule at paranoia level
-// 1, behind a plain number, with or without words before it (issue #524).
+// levelOneStatements are complete statements whose verb runs no rule at
+// paranoia level 1, behind a plain number, with or without words before it
+// (issue #524).
 var levelOneStatements = []string{
 	"1 grant execute on members to public",
 	"1 grant select on members to public",
 	"1 exec sp_who",
 	"1 execute sp_who",
-	"1 merge members using 1",
-	"1 backup database members",
-	"1 backup log members",
+	"1 backup database members to disk='x'",
+	"1 backup log members to disk='x'",
 	"1 use master",
-	"1 use customdb",
 	"1 shutdown",
 	"1 shutdown with nowait",
 	"1 shutdown\nselect 1",
 	"please 2 grant execute on members to public",
 	"please 2 exec sp_who",
+	"foo 1 exec xp_cmdshell 'dir'",
+	"foo 1 exec master..xp_dirtree 'x'",
+	"foo 1 grant all privileges on *.* to x",
+	"foo 1 merge into members using x on (1=1) when matched then delete",
+	"foo 1 backup database m to disk='x'",
+	"1 grant execute on members to public;",
+	"1 exec sp_who -- note",
+	"1 use master;",
+	"1 shutdown;",
+	"1 shutdown with nowait /* x */",
+	"foo 1 merge into members using x on (1=1) when matched then delete;",
+	"foo 1 backup database m to disk='x' /* copy */",
+}
+
+// incompleteStatements are statements behind a number that are not complete
+// statements a database would accept. They read like ordinary text and stay
+// accepted as a documented limit (issue #524).
+var incompleteStatements = []string{
+	"please 2 create table members",
+	"please 2 alter table members",
+	"see item 2 create table members",
 	"please 2 merge members using 1",
 	"please 2 backup database members",
+	"1 merge members using 1",
+	"1 backup database members",
+	"1 backup log members",
+	"1 use customdb",
 }
 
 // TestStatementsAfterWordsRefused: a statement behind a number that follows
@@ -162,9 +212,9 @@ func TestNumberedStepsWithReservedObjectStayRefused(t *testing.T) {
 	}
 }
 
-// TestMidlineStatementDecision: the shared decision sees a verb behind a
-// number that follows words on the same line, refuses every statement and
-// still accepts ordinary text.
+// TestMidlineStatementDecision: the shared decision sees a complete statement
+// behind a number that follows words on the same line, refuses every complete
+// statement and still accepts ordinary text and incomplete phrases.
 func TestMidlineStatementDecision(t *testing.T) {
 	for _, value := range afterWordsStatements {
 		if onlyTaskVerbs(value) || onlyVerbItems(value) {
@@ -176,9 +226,24 @@ func TestMidlineStatementDecision(t *testing.T) {
 			t.Errorf("statement accepted as a task: %q", value)
 		}
 	}
-	for _, value := range []string{"Please 2 update the opening hours", "Please 2 use the form", "Please 2 grant the team access", "Room 3 drop table by the door", "Step 2 create table of contents"} {
+	for _, value := range append([]string{"Please 2 update the opening hours", "Please 2 use the form", "Please 2 grant the team access", "Room 3 drop table by the door", "Step 2 create table of contents"}, incompleteStatements...) {
 		if !onlyTaskVerbs(value) || !onlyVerbItems(value) {
 			t.Errorf("ordinary text refused by the task check: %q", value)
+		}
+	}
+}
+
+// TestIncompleteStatementsStayProse records the documented limit: a verb with
+// an object word alone, or a statement missing the clause that completes it,
+// is not a complete statement and stays accepted.
+func TestIncompleteStatementsStayProse(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	for _, value := range incompleteStatements {
+		for _, kind := range []string{"form", "json", "query"} {
+			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+			if blocked {
+				t.Errorf("%s %q: blocked: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
 		}
 	}
 }
