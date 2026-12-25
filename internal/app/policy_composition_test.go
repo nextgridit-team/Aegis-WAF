@@ -439,6 +439,60 @@ func TestPolicyStackRejectsOversizedExclusionUnion(t *testing.T) {
 	api.call("POST", "/api/policies", second, 409)
 }
 
+// The stacked client-risk ladder acts on traffic: a scope whose Block member
+// enforces the tier ladder blocks a probing client (429) while the second
+// member keeps observing, and the standing block holds on the next request.
+func TestPolicyStackEnforcesClientRiskTierLadder(t *testing.T) {
+	t.Parallel()
+	a, api, site := compositionFixture(t)
+	enforcing := compositionPolicy("Enforcing member", "block", nil, site, nil, 10)
+	enforcing.Spec.ClientRisk = &clientRiskSettings{Mode: "enforce", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 4, Block: 5, LongBlock: 100}, BlockMinutes: 10, EscalationFactor: 2}
+	observing := compositionPolicy("Observing member", "observe", nil, site, nil, 20)
+	observing.Spec.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 4, Block: 5, LongBlock: 100}, BlockMinutes: 10, EscalationFactor: 2}
+	mustID(t, api.call("POST", "/api/policies", enforcing, 200))
+	mustID(t, api.call("POST", "/api/policies", observing, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	// Weight-1 scanner paths with the block tier at 5: the fifth probe is
+	// the boundary-crossing request the ladder acts on.
+	for i := 0; i < 4; i++ {
+		if code := compositionRequest(a, "/.env", "198.51.100.7:4000"); code != 202 {
+			t.Fatalf("probe %d below the block tier must forward, got %d", i+1, code)
+		}
+	}
+	if code := compositionRequest(a, "/.env", "198.51.100.7:4000"); code != 429 {
+		t.Fatalf("the block-tier probe must be refused, got %d", code)
+	}
+	if code := compositionRequest(a, "/.env", "198.51.100.7:4000"); code != 429 {
+		t.Fatalf("a standing block must hold, got %d", code)
+	}
+	// A different client keeps forwarding: the record is per client.
+	if code := compositionRequest(a, "/.env", "198.51.100.8:4000"); code != 202 {
+		t.Fatalf("an unrelated client must keep forwarding, got %d", code)
+	}
+}
+
+// A stacked scope without a Block member enforcing the ladder observes only:
+// the tier is recorded and signalled, but traffic keeps flowing.
+func TestPolicyStackObservesClientRiskWithoutBlockMember(t *testing.T) {
+	t.Parallel()
+	a, api, site := compositionFixture(t)
+	observing := compositionPolicy("Observing lead", "observe", nil, site, nil, 10)
+	observing.Spec.ClientRisk = &clientRiskSettings{Mode: "enforce", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 4, Block: 5, LongBlock: 100}, BlockMinutes: 10, EscalationFactor: 2}
+	second := compositionPolicy("Observing second", "observe", nil, site, nil, 20)
+	mustID(t, api.call("POST", "/api/policies", observing, 200))
+	mustID(t, api.call("POST", "/api/policies", second, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 8; i++ {
+		if code := compositionRequest(a, "/.env", "198.51.100.9:4000"); code != 202 {
+			t.Fatalf("probe %d must keep forwarding without a Block member, got %d", i+1, code)
+		}
+	}
+}
+
 // The snapshot cache format bumps with composition: a cache from the
 // previous format must be rejected and rebuilt from the database.
 func TestSnapshotCacheRejectsPreviousFormat(t *testing.T) {
