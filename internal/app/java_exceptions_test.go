@@ -425,7 +425,7 @@ func TestJavaExceptionKeptMessages(t *testing.T) {
 
 func FuzzJavaExceptions(f *testing.F) {
 	names := bundledJavaClasses(f)
-	for _, seed := range []string{javaCrashNull, javaCrashCast, javaCrashFrames, javaCrashTrace, "java.lang.NullPointerException: ", "java.lang.Runtime", "\xac\xed\x00\x05", "java.lang.String", "java.lang.NullPointerException: java.lang.String ${7}", "java.lang.NullPointerException: T (java.lang.String) ['class']", "java.lang.NullPointerException: java.lang.String *{7}"} {
+	for _, seed := range []string{javaCrashNull, javaCrashCast, javaCrashFrames, javaCrashTrace, "java.lang.NullPointerException: ", "java.lang.Runtime", "\xac\xed\x00\x05", "java.lang.String", "java.lang.NullPointerException: java.lang.String ${7}", "java.lang.NullPointerException: T (java.lang.String) ['class']", "java.lang.NullPointerException: java.lang.String *{7}", "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base of loader 'bootstrap')"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
@@ -462,6 +462,7 @@ func FuzzJavaExceptions(f *testing.F) {
 			value + " !!java.lang.String",
 			value + " @type java.lang.String",
 			value + " ldap:java.lang.String",
+			value + " java.lang.String (see the manual)",
 		} {
 			if onlyJavaExceptions(names, []string{attack}) {
 				t.Fatalf("confirmed %q", attack)

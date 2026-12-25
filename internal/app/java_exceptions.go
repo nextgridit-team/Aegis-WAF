@@ -35,7 +35,9 @@ import (
 //   - inside the message of a NullPointerException, as such a common value
 //     type with one member and an empty argument list, in quotes and after
 //     "invoke", such as "Attempt to invoke virtual method 'int
-//     java.lang.String.length()'".
+//     java.lang.String.length()'";
+//   - inside the fixed module and loader explanation the JVM writes at the end
+//     of a ClassCastException message, naming only the two cast classes.
 //
 // An exception suffix explains nothing by itself: a listed class name with
 // Exception, Error or Throwable appended keeps its weight everywhere, except
@@ -49,8 +51,9 @@ import (
 // ("new X("), an assignment, a string joined by "+", an expression or template
 // opener, an import statement, a reflective access (a class literal, a method
 // reference, "?.", "!.", "!!" before a type, "@type" as a key, a member access
-// on a quoted literal) or a URL scheme beside a class name refuses the report
-// for the whole value. Spacing that Java and the expression languages allow
+// on a quoted literal) or a bracket directly after a class name that is not the
+// fixed cast explanation refuses the report for the whole value. Spacing that
+// Java and the expression languages allow
 // around "(", "[" and ".", after "new" and "T", does not change the
 // comparison; full-width forms, the HTML entity forms of the dollar sign and
 // an invisible character inside an opener are compared as the characters they
@@ -353,10 +356,14 @@ func javaHeaderLineAllowed(names javaClassIndex, line string, match []int) bool 
 	}) {
 		return false
 	}
-	message := line[match[4]:match[5]]
+	message, ok := javaStripCastExplanation(javaMessageClass(class), line[match[4]:match[5]])
+	if !ok {
+		return false
+	}
 	view := javaCodeView(message)
 	low := asciiLower(view)
-	if javaCodeHasCode(names, view, low, javaSquashView(message), javaMessageClass(class)) {
+	if javaMessageHasClassBracket(names, view) ||
+		javaCodeHasCode(names, view, low, javaSquashView(message), javaMessageClass(class)) {
 		return false
 	}
 	return javaListedAllowed(names, low, func(start, end int) bool {
