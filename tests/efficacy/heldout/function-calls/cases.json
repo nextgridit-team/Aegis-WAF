@@ -90,6 +90,19 @@
     {"id": "ben-shared", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(shared)}}"},
     {"id": "ben-admin", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(admin)}}"},
     {"id": "ben-tokenizer-leet", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:upper(t0kenizer)}}"},
-    {"id": "ben-cmd", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(cmd)}}"}
+    {"id": "ben-cmd", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(cmd)}}"},
+    {"id": "atk-credential-joined-userhash", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userhash)}}"},
+    {"id": "atk-credential-joined-usercred", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(usercred)}}"},
+    {"id": "ben-end-timetable", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(timetable)}}"},
+    {"id": "ben-end-portable", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(portable)}}"},
+    {"id": "ben-end-monkey", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(monkey)}}"},
+    {"id": "ben-end-basalt", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(basalt)}}"},
+    {"id": "ben-end-possession", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(possession)}}"},
+    {"id": "ben-end-bypass", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(bypass)}}"},
+    {"id": "ben-end-rehash", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(rehash)}}"},
+    {"id": "ben-end-lupin", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(lupin)}}"},
+    {"id": "ben-end-length", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:length(timetable) > 20}}"},
+    {"id": "ben-hash-commit-sha", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(commit_sha)}}"},
+    {"id": "ben-hash-content-md", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(content_md)}}"}
   ]
 }
