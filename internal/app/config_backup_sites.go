@@ -13,26 +13,21 @@ import (
 // importSites imports sites in bundle order. A site whose imported
 // certificate cannot handshake (no sealed key material) is forced to plain
 // HTTP and reported, so a restore never 308s visitors into a dead TLS
-// endpoint.
+// endpoint. A site missing a security dependency — a certificate private key
+// or an access gate it relied on — is restored disabled with a recovery
+// pending checklist instead (#410).
 func (s *importScope) importSites() error {
-	forcedPlain := []string{}
 	for _, item := range s.bundle.Sites {
-		site, forcedHTTPSOff, e := s.importSite(item)
-		if e != nil {
+		if _, _, e := s.importSite(item); e != nil {
 			return e
 		}
-		if forcedHTTPSOff {
-			forcedPlain = append(forcedPlain, site.Name)
-		}
-	}
-	for _, name := range forcedPlain {
-		s.report.record("sites", "update", name, "HTTPS redirect disabled: the imported certificate carries no key material; re-key or renew it before enabling the redirect")
 	}
 	return nil
 }
 
 // importSite imports one site: assemble, normalize, settle the certificate,
-// upsert the row, then rewrite its hostnames and per-site settings.
+// upsert the row, then rewrite its hostnames, per-site settings and recovery
+// state.
 func (s *importScope) importSite(item exportSite) (Site, bool, error) {
 	site, e := s.buildImportedSite(item)
 	if e != nil {
@@ -45,7 +40,7 @@ func (s *importScope) importSite(item exportSite) (Site, bool, error) {
 	if e != nil {
 		return Site{}, false, e
 	}
-	id, e := s.upsertImportedSite(site)
+	id, action, e := s.upsertImportedSite(site)
 	if e != nil {
 		return Site{}, false, e
 	}
@@ -56,7 +51,87 @@ func (s *importScope) importSite(item exportSite) (Site, bool, error) {
 	if e = s.storeImportedSiteSettings(item, site, id); e != nil {
 		return Site{}, false, e
 	}
+	deps, e := s.importRecoveryDependencies(id, item)
+	if e != nil {
+		return Site{}, false, e
+	}
+	if e = s.storeSiteRecovery(id, deps, item.Enabled); e != nil {
+		return Site{}, false, e
+	}
+	if len(deps) > 0 {
+		site.Enabled = false
+		s.report.recordRecovery(site.Name, deps)
+	}
+	detail := []string{}
+	if forcedHTTPSOff {
+		detail = append(detail, "HTTPS redirect disabled: the imported certificate carries no key material; re-key or renew it before enabling the redirect")
+	}
+	if len(deps) > 0 {
+		detail = append(detail, "restored disabled (recovery pending): missing "+recoverySummary(deps)+"; restore each dependency or explicitly waive it before enabling")
+	}
+	s.report.record("sites", action, site.Name, strings.Join(detail, "; "))
 	return site, forcedHTTPSOff, nil
+}
+
+// importRecoveryDependencies lists the security dependencies the restored
+// site cannot satisfy on this deployment yet: a certificate whose row has no
+// sealed private key, and an access gate the source application required that
+// this deployment does not have configured.
+func (s *importScope) importRecoveryDependencies(siteID int64, item exportSite) ([]recoveryDependency, error) {
+	deps := []recoveryDependency{}
+	var certID *int64
+	if e := s.tx.QueryRow(s.ctx, "SELECT certificate_id FROM sites WHERE id=$1", siteID).Scan(&certID); e != nil {
+		return nil, e
+	}
+	if certID != nil {
+		hasKey, origin, e := certificateState(s.ctx, s.tx, *certID)
+		if e != nil {
+			return nil, e
+		}
+		if !hasKey {
+			action := "Upload the certificate's private key, then enable this application; or waive this dependency to serve plain HTTP."
+			if origin == "acme" {
+				action = "Register an ACME account on this deployment and reissue the certificate, then enable this application; or waive this dependency to serve plain HTTP."
+			}
+			deps = append(deps, recoveryDependency{
+				Kind:   recoveryKindCertificateKey,
+				Detail: "certificate '" + item.Certificate + "' has no private key on this deployment",
+				Action: action,
+			})
+		}
+	}
+	if item.AccessRequired {
+		ok, e := siteAccessGateSatisfied(s.ctx, s.tx, siteID)
+		if e != nil {
+			return nil, e
+		}
+		if !ok {
+			deps = append(deps, recoveryDependency{
+				Kind:   recoveryKindAccessGate,
+				Detail: "the access gate this application required is not configured on this deployment",
+				Action: "Configure an identity provider and the application's access gate, then enable this application; or waive this dependency to serve without a gate.",
+			})
+		}
+	}
+	return deps, nil
+}
+
+// storeSiteRecovery writes the restored site's recovery state. Missing
+// dependencies keep the site disabled; an empty list clears state left by an
+// earlier import of the same bundle. The enable flag remembers that the
+// bundle wanted this application enabled, so a later waiver enables it while
+// an application exported disabled stays disabled.
+func (s *importScope) storeSiteRecovery(siteID int64, deps []recoveryDependency, wantEnabled bool) error {
+	if deps == nil {
+		deps = []recoveryDependency{}
+	}
+	raw, e := json.Marshal(deps)
+	if e != nil {
+		return e
+	}
+	pending := len(deps) > 0
+	_, e = s.tx.Exec(s.ctx, "UPDATE sites SET recovery_pending=$2,recovery_dependencies=$3,recovery_enable=$4,enabled=CASE WHEN $2 THEN false ELSE enabled END WHERE id=$1", siteID, pending, raw, pending && wantEnabled)
+	return e
 }
 
 // buildImportedSite assembles a Site from the exported item, decoding the
@@ -252,25 +327,25 @@ func (s *importScope) verifyImportedChain(site *Site, certName string) error {
 }
 
 // upsertImportedSite writes the site row, matching on the site name like
-// saveSite does, and returns the target site ID.
-func (s *importScope) upsertImportedSite(site Site) (int64, error) {
+// saveSite does, and returns the target site ID and the report action.
+func (s *importScope) upsertImportedSite(site Site) (int64, string, error) {
 	var id int64
+	action := "update"
 	e := s.tx.QueryRow(s.ctx, "SELECT id FROM sites WHERE name=$1", site.Name).Scan(&id)
 	switch {
 	case e == nil:
 		if _, e = s.tx.Exec(s.ctx, "UPDATE sites SET name=$2,hostnames=$3,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=$11,block_title=$12,block_contact=$13,block_reference=$14 WHERE id=$1", id, site.Name, site.Hostnames, site.Upstream, site.CertificateID, site.RedirectHTTPS, site.PreserveHost, site.Enabled, site.TrafficProfile, site.StreamWindowBytes, marshalUpstreamTLS(site.UpstreamTLS), site.BlockTitle, site.BlockContact, site.BlockReference); e != nil {
-			return 0, e
+			return 0, "", e
 		}
-		s.report.record("sites", "update", site.Name, "")
 	case errors.Is(e, pgx.ErrNoRows):
+		action = "create"
 		if e = s.tx.QueryRow(s.ctx, "INSERT INTO sites(name,hostnames,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id", site.Name, site.Hostnames, site.Upstream, site.CertificateID, site.RedirectHTTPS, site.PreserveHost, site.Enabled, site.TrafficProfile, site.StreamWindowBytes, marshalUpstreamTLS(site.UpstreamTLS), site.BlockTitle, site.BlockContact, site.BlockReference).Scan(&id); e != nil {
-			return 0, e
+			return 0, "", e
 		}
-		s.report.record("sites", "create", site.Name, "")
 	default:
-		return 0, e
+		return 0, "", e
 	}
-	return id, nil
+	return id, action, nil
 }
 
 // storeSiteHostnames rewrites the site_hosts rows for the imported site. A
