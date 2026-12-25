@@ -109,7 +109,7 @@ func applicationPage(w http.ResponseWriter, status int, title, message, action, 
 	_ = applicationLoginTemplate.Execute(w, map[string]any{"Title": title, "Message": message, "Action": action, "CSRF": csrf, "Return": returnTo, "Button": button, "Login": login})
 }
 func (a *App) logApplicationAuthRequest(r *http.Request, site Site, start time.Time, status int, requestID string) {
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+	peer := verifiedClientIP(r)
 	event := accessEvent{at: time.Now(), host: hostField(r.Host), site: site.ID, siteName: site.Name, method: r.Method, status: status, duration: time.Since(start).Milliseconds(), peer: peer, responseSource: "application_auth", blocked: status >= 400, requestID: requestID}
 	if status >= 400 {
 		event.signals = []string{"application_auth"}
@@ -130,11 +130,23 @@ func (a *App) applicationAuthAudit(ctx context.Context, site, provider int64, ac
 	_, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,$2,$3)", actor, action, strconv.FormatInt(site, 10))
 	return e
 }
-func (a *App) applicationLoginLimit(r *http.Request, provider int64, username string) error {
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+
+// verifiedClientIP is the client address the request-path stages resolved from
+// the trusted-proxy policy, falling back to the transport peer for paths that
+// never resolved a policy (early responses and sites without protection
+// settings, which never trust a header).
+func verifiedClientIP(r *http.Request) string {
 	if verified, ok := r.Context().Value(applicationClientIPKey{}).(string); ok {
-		peer = verified
+		return verified
 	}
+	peer, _, e := net.SplitHostPort(r.RemoteAddr)
+	if e != nil {
+		return r.RemoteAddr
+	}
+	return peer
+}
+func (a *App) applicationLoginLimit(r *http.Request, provider int64, username string) error {
+	peer := verifiedClientIP(r)
 	if e := a.throttle(r.Context(), "application-auth-peer:"+hash(peer), 30, 5*time.Minute); e != nil {
 		return e
 	}
