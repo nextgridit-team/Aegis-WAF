@@ -18,7 +18,7 @@ The optional sealed recovery cache includes active signature bundles and compile
 
 CRS broadens request and optional response-signature coverage; separate Aegis bot controls provide selective self-hosted CAPTCHA. Neither supplies verified-bot identity, behavioral learning or guaranteed attack/false-positive coverage. Application-specific tuning is still required. Stored corpus versions can be reused by later compatible builds, with replay/testing required when the Coraza implementation itself changes.
 
-Authenticated `GET /api/signature-sets/{id}/rules` returns static corpus metadata for the current available bundle or a stored version. It does not load the bundle, publish a policy or return raw SecLang/matched request values. Inventory metadata is compiled on the management path and cached separately from active enforcement.
+Authenticated `GET /api/signature-sets/{id}/rules` returns static corpus metadata for the current available bundle or a stored version. It accepts the derived `<set>+pack:<digest>` identifier an access row records: while that pack revision is loaded the response carries the combined curated and detection-pack inventory with `managed_pack_metadata: "available"`, and for an older revision it returns the curated inventory with `managed_pack_metadata: "unavailable"`; plain identifiers report `not_recorded`. It does not load the bundle, publish a policy or return raw SecLang/matched request values. Inventory metadata is compiled on the management path and cached separately from active enforcement.
 
 ## Inventory and policy editor
 

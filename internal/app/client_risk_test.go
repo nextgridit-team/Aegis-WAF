@@ -206,6 +206,82 @@ func TestComposeClientRisk(t *testing.T) {
 	}
 }
 
+// riskMember builds one stacked-scope member with the given policy mode and
+// client risk settings, so the composed mode and budgets can be asserted for
+// every combination a stack can hold.
+func riskMember(policyMode, riskMode string, weight, blockThreshold int) scopeMember {
+	risk := &clientRiskSettings{Mode: riskMode, Weights: &clientRiskWeights{ManagedRuleHit: weight}, HalfLifeS: 1800, Thresholds: &clientRiskThresholds{Log: 10, Challenge: 25, Block: blockThreshold, LongBlock: 100}, BlockMinutes: 10, EscalationFactor: 2}
+	if riskMode == "" {
+		risk = nil
+	}
+	return scopeMember{Spec: policySpec{Mode: policyMode, ClientRisk: risk}}
+}
+
+// A block member that enforces the tier ladder keeps the stack enforcing
+// next to every other member configuration: observe, off and absent client
+// risk, in both stacking orders.
+func TestComposeClientRiskKeepsBlockMemberEnforcement(t *testing.T) {
+	enforcing := riskMember("block", "enforce", 2, 50)
+	for _, neighbour := range []scopeMember{
+		riskMember("observe", "observe", 5, 50),
+		riskMember("observe", "off", 5, 50),
+		riskMember("observe", "", 5, 50),
+		riskMember("block", "off", 5, 50),
+		riskMember("block", "", 5, 50),
+	} {
+		for _, stack := range [][]scopeMember{{enforcing, neighbour}, {neighbour, enforcing}} {
+			composed := composeClientRisk(stack)
+			if composed == nil || composed.Mode != "enforce" {
+				t.Fatalf("a block member enforcing the ladder must keep the stack enforcing: %v / %+v", stack, composed)
+			}
+			// An enabling neighbour contributes its budgets whatever its
+			// own mode — the higher weight tightens the merged scoring, as
+			// docs/policies.md composes risk budgets — while a member with
+			// client risk off or absent contributes nothing.
+			wantWeight := 2
+			if neighbour.Spec.ClientRisk != nil && neighbour.Spec.ClientRisk.Mode != "off" {
+				wantWeight = 5
+			}
+			if composed.Weights.ManagedRuleHit != wantWeight {
+				t.Fatalf("composed weight %d, want %d", composed.Weights.ManagedRuleHit, wantWeight)
+			}
+		}
+	}
+}
+
+// The merged budgets take the most protective enabling member's values even
+// when only one member enforces: a tighter threshold from an observing
+// member composes with the enforcing member's ladder.
+func TestComposeClientRiskMergesBudgetsAcrossEnablingMembers(t *testing.T) {
+	enforcing := riskMember("block", "enforce", 2, 50)
+	observing := riskMember("observe", "observe", 9, 5)
+	for _, stack := range [][]scopeMember{{enforcing, observing}, {observing, enforcing}} {
+		composed := composeClientRisk(stack)
+		if composed == nil || composed.Mode != "enforce" {
+			t.Fatalf("expected an enforcing composed ladder, got %+v", composed)
+		}
+		if composed.Weights.ManagedRuleHit != 9 || composed.Thresholds.Block != 5 {
+			t.Fatalf("most protective enabling member's budgets must compose, got %+v", composed)
+		}
+	}
+}
+
+// A member that is not itself in Block mode never raises a stack to
+// enforcing: its client risk settings merge, but the ladder stays observe
+// when no block member enforces it — an Observe policy never blocks.
+func TestComposeClientRiskNonBlockMemberStaysObserving(t *testing.T) {
+	for _, stack := range [][]scopeMember{
+		{riskMember("observe", "enforce", 2, 50), riskMember("observe", "off", 5, 50)},
+		{riskMember("observe", "off", 5, 50), riskMember("observe", "enforce", 2, 50)},
+		{riskMember("observe", "enforce", 2, 50), riskMember("observe", "observe", 5, 50)},
+		{riskMember("off", "enforce", 2, 50), riskMember("block", "observe", 5, 50)},
+	} {
+		if composed := composeClientRisk(stack); composed == nil || composed.Mode != "observe" {
+			t.Fatalf("a non-block member must not raise the stack to enforcing: %v / %+v", stack, composed)
+		}
+	}
+}
+
 func TestClientRiskCursorValidation(t *testing.T) {
 	if _, has, e := decodeRiskCursor(""); has || e != nil {
 		t.Fatal("empty cursor must mean first page")

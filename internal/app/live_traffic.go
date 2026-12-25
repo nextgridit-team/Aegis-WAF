@@ -51,7 +51,7 @@ func (a *App) regionReader() *maxminddb.Reader {
 // shared private client hint, following the view's local-traffic filter.
 func (a *App) liveTrafficEvents(ctx context.Context, site int64, localFilter string) ([]byte, string, error) {
 	var raw []byte
-	e := a.db.QueryRow(ctx, `SELECT coalesce(jsonb_agg(x ORDER BY x.id),'[]') FROM (SELECT l.id,l.at,l.site_id,s.name site_name,l.method,l.status,l.blocked,l.peer,l.country,l.region_code,l.region_name,l.response_source,l.observed_country,l.location_source,l.location_reference_ip FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id WHERE l.at>=now()-interval '1 minute' AND ($1::bigint=0 OR l.site_id=$1) `+localFilter+` ORDER BY l.id DESC LIMIT 200) x`, site).Scan(&raw)
+	e := a.db.QueryRow(ctx, `SELECT coalesce(jsonb_agg(x ORDER BY x.id),'[]') FROM (SELECT l.id,l.at,l.site_id,CASE WHEN l.site_id=0 THEN '`+liveUnmatchedSiteName+`' ELSE s.name END site_name,l.method,l.status,l.blocked,l.peer,l.country,l.region_code,l.region_name,l.response_source,l.observed_country,l.location_source,l.location_reference_ip FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id WHERE l.at>=now()-interval '1 minute' AND ($1::bigint=0 OR l.site_id=$1) `+localFilter+` ORDER BY l.id DESC LIMIT 200) x`, site).Scan(&raw)
 	if e != nil {
 		return nil, "", e
 	}
