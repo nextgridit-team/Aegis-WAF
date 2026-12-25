@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -36,6 +35,7 @@ type protectionScopeStatus struct {
 	Level     string                  `json:"level"`
 	Reason    string                  `json:"reason,omitempty"`
 	Policies  []protectionScopePolicy `json:"policies"`
+	evalError bool
 }
 
 // protectionScopePolicy names one policy stacked in a client scope.
@@ -144,7 +144,8 @@ type managedSetLoad struct {
 }
 
 type localProtectionState struct {
-	rateOrBot bool
+	rateOrBot   bool
+	trustedPeer bool
 }
 
 type protectionEvaluator struct {
@@ -252,7 +253,8 @@ func loadLocalProtectionActive(ctx context.Context, tx pgx.Tx, scope []int64) (m
 		if e = json.Unmarshal(raw, &settings); e != nil {
 			continue
 		}
-		out[site] = localProtectionState{rateOrBot: settings.Mode != "off" || settings.BotMode != "off" || settings.BotChallenge.Enabled}
+		trusted := len(settings.TrustedProxies) > 0 || len(settings.TrustedAddresses.ObjectIDs)+len(settings.TrustedAddresses.GroupIDs) > 0
+		out[site] = localProtectionState{rateOrBot: settings.Mode != "off" || settings.BotMode != "off" || settings.BotChallenge.Enabled, trustedPeer: trusted}
 	}
 	return out, rows.Err()
 }
@@ -266,13 +268,44 @@ func (e *protectionEvaluator) application(site statusSite, inputs []protectionSc
 	if !site.enabled {
 		return protectionStatus{State: protectionStateOff, Reason: "Application is disabled.", Scopes: scopes}
 	}
+	trusted := local.trustedPeer && hasScopedAddresses(scopes)
 	if len(scopes) > 0 && !hasDefaultScope(scopes) {
-		scopes = append(scopes, protectionScopeStatus{Addresses: []string{}, Level: protectionStateUnprotected, Reason: "Clients outside the listed ranges have no policy.", Policies: []protectionScopePolicy{}})
+		reason := "Clients outside the listed ranges have no policy."
+		if trusted {
+			reason = "Clients outside the listed ranges or with an unresolved identity have no policy."
+		}
+		scopes = append(scopes, protectionScopeStatus{Addresses: []string{}, Level: protectionStateUnprotected, Reason: reason, Policies: []protectionScopePolicy{}})
 	}
 	if len(scopes) == 0 {
 		scopes = append(scopes, protectionScopeStatus{Addresses: []string{}, Level: protectionStateUnprotected, Reason: "No policy is assigned.", Policies: []protectionScopePolicy{}})
 	}
+	if trusted {
+		qualifyIdentityScopes(scopes)
+	}
 	return summarizeProtectionStatus(scopes, local)
+}
+
+func hasScopedAddresses(scopes []protectionScopeStatus) bool {
+	for _, scope := range scopes {
+		if len(scope.Addresses) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// qualifyIdentityScopes states that CIDR scopes require a reliable client
+// identity, and which scope serves clients whose identity could not be resolved.
+func qualifyIdentityScopes(scopes []protectionScopeStatus) {
+	for n := range scopes {
+		if len(scopes[n].Addresses) > 0 {
+			scopes[n].Reason += " Applies only to reliably resolved client identities."
+			continue
+		}
+		if len(scopes[n].Policies) > 0 {
+			scopes[n].Reason += " Clients with an unresolved identity also use this scope."
+		}
+	}
 }
 
 func hasDefaultScope(scopes []protectionScopeStatus) bool {
@@ -290,6 +323,7 @@ func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, tot
 	for n := range input.members {
 		if input.members[n].err != nil {
 			status.Reason = input.members[n].err.Error()
+			status.evalError = true
 			return status
 		}
 		scope.Members = append(scope.Members, input.members[n].member)
@@ -297,10 +331,12 @@ func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, tot
 	binding, err := compileScopeBinding(site, &scope, e.catalog, nil, total)
 	if err != nil {
 		status.Reason = "The scope policy could not be evaluated."
+		status.evalError = true
 		return status
 	}
 	if err = e.validateManagedSet(binding); err != nil {
 		status.Reason = "The signature set for this scope could not be evaluated."
+		status.evalError = true
 		return status
 	}
 	status.Level, status.Reason = scopeProtectionLevel(binding)
@@ -370,7 +406,7 @@ func countScopeLevels(scopes []protectionScopeStatus) scopeCounts {
 			counts.inspected++
 			counts.watching++
 		default:
-			if scopeEvalError(scope.Reason) {
+			if scope.evalError {
 				counts.errors++
 				if counts.errReason == "" {
 					counts.errReason = scope.Reason
@@ -395,11 +431,10 @@ func summarizeProtectionStatus(scopes []protectionScopeStatus, local localProtec
 		}
 	}
 	reason := partialReason(counts.inspected, len(scopes), counts.blocking, counts.watching, counts.errReason)
+	if local.trustedPeer && hasScopedAddresses(scopes) {
+		reason += " Scoped policies apply only to reliably resolved client identities."
+	}
 	return protectionStatus{State: protectionStatePartial, Reason: reason, Scopes: scopes}
-}
-
-func scopeEvalError(reason string) bool {
-	return reason != "" && !strings.HasPrefix(reason, "No ") && !strings.HasPrefix(reason, "Clients ")
 }
 
 func partialReason(inspected, total, blocking, watching int, errReason string) string {

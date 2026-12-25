@@ -120,7 +120,7 @@ func (f *protectionFixer) watch() error {
 		return e
 	}
 	for _, gap := range gaps {
-		if scopeEvalError(gap.Reason) {
+		if gap.evalError {
 			return apiError{409, gap.Reason}
 		}
 		if e = f.assignObservePolicy(gap, baselineID); e != nil {
