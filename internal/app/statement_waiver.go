@@ -29,13 +29,22 @@ import (
 // a statement behind a number is never waived.
 
 // statementStart is a verb that can begin an SQL statement behind a number,
-// a list marker or an empty line, on one value or on a later line.
-var statementStart = regexp.MustCompile(`(?ism)^(?:json\.)?[^a-z_]+(?:alter|backup|call|create|delete|desc|drop|exec(?:ute)?|grant|insert|load|merge|rename|replace|restore|revoke|select|shutdown|truncate|union|update|use)\b`)
+// a list marker or an empty line at the start of the value. Coraza v3.9.0
+// anchors ^ to the whole value, so the CRS SQLi rules of the family read a
+// statement on a later line after words only through statementLineRule.
+var statementStart = regexp.MustCompile(`(?is)^(?:json\.)?[^a-z_]+(?:alter|backup|call|create|delete|desc|drop|exec(?:ute)?|grant|insert|load|merge|rename|replace|restore|revoke|select|shutdown|truncate|union|update|use)\b`)
 
 // statementFamilyRule reports whether a rule is one of the SQLi rules of the
 // family that the prose and list exceptions leave out.
 func statementFamilyRule(id int) bool {
 	return id >= 942000 && id < 943000 && proseConfirmable(id)
+}
+
+// statementDecisionRule reports whether a rule is the 942360 statement rule
+// or its multiline detection pack companion. Both are waived only when every
+// verb they read is a task or a short list item.
+func statementDecisionRule(id int) bool {
+	return id == statementRule || id == statementLineRule
 }
 
 // statementWaivable reports whether an exception may leave out the weight of
@@ -44,7 +53,7 @@ func statementFamilyRule(id int) bool {
 // can waive this rule differently again. Values of the argument are checked
 // as a whole, like the prose and task checks.
 func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id int, data types.MatchData) bool {
-	if !w.modes.prose || !statementFamilyRule(id) {
+	if !w.modes.prose || !statementFamilyRule(id) && id != statementLineRule {
 		return true
 	}
 	name := data.Variable().Name()
@@ -60,17 +69,17 @@ func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id
 	if w.structured.all(state, data, "verbs", onlyVerbItems) {
 		return true
 	}
-	return id != statementRule && w.structured.all(state, data, "numbers", noStatementStart)
+	return !statementDecisionRule(id) && w.structured.all(state, data, "numbers", noStatementStart)
 }
 
 // statementWaivableValue reports whether the weight of rule id may be left out
-// for one value: onlyVerbItems for 942360, and for the other SQLi rules no
-// verb that begins a statement behind a number or at the start of a line.
+// for one value: onlyVerbItems for the statement rules, and for the other SQLi
+// rules no verb that begins a statement behind a number or at the start of a line.
 func statementWaivableValue(id int, value string) bool {
 	if onlyVerbItems(value) {
 		return true
 	}
-	return id != statementRule && noStatementStart(value)
+	return !statementDecisionRule(id) && noStatementStart(value)
 }
 
 // noStatementStart reports whether a value holds no verb that can begin an SQL

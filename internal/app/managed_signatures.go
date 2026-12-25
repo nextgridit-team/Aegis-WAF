@@ -612,7 +612,7 @@ func signatureAPI(a *App, m *http.ServeMux) {
 			return e
 		}
 		set.Files = nil
-		respond(w, 200, []any{map[string]any{"set": set, "loaded": loaded, "engine": "Coraza", "engine_version": "3.8.2", "scope": "request inspection and optional bounded response inspection"}})
+		respond(w, 200, []any{map[string]any{"set": set, "loaded": loaded, "engine": "Coraza", "engine_version": "3.9.0", "scope": "request inspection and optional bounded response inspection"}})
 		return nil
 	}))
 	m.HandleFunc("POST /api/signature-sets", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {
