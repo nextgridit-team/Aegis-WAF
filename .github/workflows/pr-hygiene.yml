@@ -30,6 +30,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Documentation links, anchors and linked pictures
+        run: |
+          python3 scripts/check-docs.py --root .
+          python3 tests/check_docs_test.py
       - name: Validate the fragment set and the assembler
         run: |
           python3 scripts/changelog.py check
