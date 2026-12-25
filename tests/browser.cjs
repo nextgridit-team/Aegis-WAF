@@ -1367,7 +1367,7 @@ const { execFileSync } = require("node:child_process");
     for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:900});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'live map overflows at '+width);await screenshot('live-map-'+width);}
     await flow.getByRole('checkbox',{name:'Hide LAN traffic',exact:true}).check();
     await flow.getByText('Hidden',{exact:true}).waitFor();
-    await eventually(async()=>assert.equal(await liveLog.locator('tbody tr:not(:has-text("Manual TLS"))').count(),0));
+    await eventually(async()=>assert.equal(await liveLog.locator('tbody tr').count(),0,'hiding LAN traffic removes the loopback requests from the log'));
     const externalFeed=await (await page.request.get(base+'/api/live-traffic?exclude_local=true')).json();
     assert.ok(externalFeed.events.every(event=>event.source_network!=="lan"));
     const retainedLocal=(await (await page.request.get(base+'/api/access-logs')).json()).rows;
