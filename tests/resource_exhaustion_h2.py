@@ -13,6 +13,7 @@ import struct
 import time
 
 from resource_exhaustion_lib import open_tls
+import resource_exhaustion_hpack as hpack
 
 CLIENT_PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 FRAME_DATA, FRAME_HEADERS, FRAME_RST_STREAM, FRAME_SETTINGS = 0, 1, 3, 4
@@ -157,6 +158,36 @@ def summarize_frames(frames: list[dict], sent: int, extra: dict | None = None) -
     return out
 
 
+def _assemble_header_blocks(frames: list[dict]) -> list[bytes]:
+    """Assemble HEADERS and CONTINUATION payloads into complete header blocks."""
+    blocks: list[bytes] = []
+    stream = 0
+    pending = bytearray()
+    open_block = False
+    for item in frames:
+        if item["type"] == FRAME_HEADERS:
+            if open_block:
+                blocks.append(bytes(pending))
+            pending = bytearray(item["payload"])
+            stream = item["stream"]
+            open_block = not (item["flags"] & FLAG_END_HEADERS)
+            if not open_block:
+                blocks.append(bytes(pending))
+        elif item["type"] == FRAME_CONTINUATION and open_block and item["stream"] == stream:
+            pending.extend(item["payload"])
+            if item["flags"] & FLAG_END_HEADERS:
+                blocks.append(bytes(pending))
+                open_block = False
+    if open_block:
+        blocks.append(bytes(pending))
+    return blocks
+
+
+def response_status(frames: list[dict]) -> int:
+    """Decode the :status from the server's response HEADERS frames, or 0."""
+    return hpack.response_status(_assemble_header_blocks(frames))
+
+
 def stream_flood(port: int, host: str, streams: int, hold_seconds: float) -> dict:
     """Open POST streams without END_STREAM and hold them open."""
     conn = H2Connection(port, host)
@@ -248,4 +279,5 @@ def hpack_bomb(port: int, host: str, repeats: int) -> dict:
     response_bytes = sum(len(item["payload"]) for item in collected if item["type"] == FRAME_DATA)
     return summarize_frames(collected, repeats, {
         "wire_bytes": len(block), "expanded_bytes": expanded,
-        "response_headers": responses, "response_data_bytes": response_bytes})
+        "response_headers": responses, "response_data_bytes": response_bytes,
+        "response_status": response_status(collected)})

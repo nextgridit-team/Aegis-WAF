@@ -272,17 +272,20 @@ def _h2_hpack_bomb_attack(ctx: CaseContext, case_id: str) -> dict:
     """Reference one large indexed header many times in one HPACK block."""
     repeats = ctx.count(400, 4000)
     result = h2.hpack_bomb(ctx.app.https_port, SITE_HOST, repeats)
+    status = result["response_status"]
     detail = (f"HPACK block {result['wire_bytes']} bytes expanding to {result['expanded_bytes']} bytes: "
-              f"response HEADERS {result['response_headers']} ({result['response_data_bytes']} response "
-              f"bytes) RST_STREAM {result['rst_stream']} GOAWAY {result['goaway']}")
-    refused = result["goaway"] != "none" or bool(result["rst_stream"]) or result["response_headers"] > 0
+              f"response :status {status} HEADERS {result['response_headers']} "
+              f"({result['response_data_bytes']} response bytes) "
+              f"RST_STREAM {result['rst_stream']} GOAWAY {result['goaway']}")
+    served = 200 <= status < 300
+    refused = result["goaway"] != "none" or bool(result["rst_stream"]) or status == 431
     encoder_valid = result["goaway"] != "COMPRESSION_ERROR"
     return {"limit": "MaxHeaderBytes 1 MiB header-list budget (Go http2 MaxHeaderListSize)",
             "fail_mode": "closed (no request completed)", "detail": detail,
-            "verdict": "pass" if refused and encoder_valid else "finding",
+            "verdict": "pass" if refused and not served and encoder_valid else "finding",
             "observation": {"rst_stream": result["rst_stream"], "goaway": result["goaway"],
                             "wire_bytes": result["wire_bytes"], "expanded_bytes": result["expanded_bytes"],
-                            "response_headers": result["response_headers"]}}
+                            "response_headers": result["response_headers"], "response_status": status}}
 
 
 def _raw_request_head(ctx: CaseContext, head: bytes, timeout: float = 12.0) -> tuple[int, str]:
