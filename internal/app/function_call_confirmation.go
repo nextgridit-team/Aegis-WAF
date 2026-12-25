@@ -27,6 +27,8 @@ import (
 //   - Every argument is a plain identifier, a safe single-quoted text, a
 //     number or a nested call of the same kind. A text holds no quote,
 //     backslash, escape, comment sign, semicolon, parenthesis or SQL keyword.
+//     An identifier that stands for a credential or names a system table or
+//     column (expression_sensitive_names.go, issue #542) stays counted.
 //   - A comparison is accepted only between a call and a number, such as
 //     length(message) > 20. Comparisons of a call with a field or a text, two
 //     fields, two numbers and any boolean operator stay counted.
@@ -236,7 +238,7 @@ func (p *expressionParser) name() (expressionKind, bool) {
 	if strings.HasPrefix(p.rest, "(") {
 		return expressionCall, p.call(name)
 	}
-	if searchReserved[strings.ToLower(name)] {
+	if searchReserved[strings.ToLower(name)] || expressionSensitiveName(name) {
 		return expressionInvalid, false
 	}
 	return expressionIdentifier, true
