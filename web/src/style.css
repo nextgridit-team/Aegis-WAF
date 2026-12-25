@@ -2286,12 +2286,6 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   width: 16px;
   height: 16px;
 }
-.protection-status--protected,
-.protection-status--watching,
-.protection-status--partial,
-.protection-status--unprotected {
-  /* State colours reuse the badge palette; no new colour values. */
-}
 .protection-status--protected {
   color: #217657;
   background: #f0f8f2;
@@ -2312,6 +2306,11 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   border-color: #f2d5d5;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent);
 }
+:root[data-theme="dark"] .protection-status {
+  border-color: #43535c;
+  background: #263e50;
+  color: #d2e8f6;
+}
 :root[data-theme="dark"] .protection-status--protected {
   color: #b2ebcf;
   background: #1d3c32;
@@ -2327,16 +2326,6 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   background: #442b30;
   border-color: #79545a;
 }
-:root[data-theme="dark"] .protection-status:not([class*="protection-status--"]) ,
-:root[data-theme="dark"] .protection-status {
-  border-color: #43535c;
-  background: #263e50;
-  color: #d2e8f6;
-}
-:root[data-theme="dark"] .protection-status--protected { border-color:#3c6652; background:#1d3c32; color:#b2ebcf; }
-:root[data-theme="dark"] .protection-status--watching,
-:root[data-theme="dark"] .protection-status--partial { border-color:#766239; background:#44391f; color:#f5d993; }
-:root[data-theme="dark"] .protection-status--unprotected { border-color:#79545a; background:#442b30; color:#ffc0bd; }
 @media (forced-colors: active) {
   .protection-status { border-color: CanvasText; }
   .protection-status--partial { border-style: dashed; }

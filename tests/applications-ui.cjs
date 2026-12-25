@@ -1201,7 +1201,28 @@ const path = require("node:path");
     assert.deepEqual(errors, []);
 
     sites.push({
-      ...app(6, "Untrusted <img src=x onerror=alert(1)> " + "x".repeat(100)),
+      ...app(
+        6,
+        "Untrusted <img src=x onerror=alert(1)> " + "x".repeat(100),
+        protectionStatus("partial", "Some client scopes have less protection than others.", [
+          {
+            addresses: ["10.0.0.0/8", "192.0.2.0/24 <img src=x onerror=alert(1)>"],
+            level: "protected",
+            reason: "Request inspection blocks attacks. <img src=x onerror=alert(1)>",
+            policies: [
+              { id: 2, name: "Office <img src=x onerror=alert(1)> policy", revision: 1, mode: "block", priority: 10 },
+            ],
+          },
+          {
+            addresses: [],
+            level: "watching",
+            reason: "Request inspection is in Observe mode. <img src=x onerror=alert(1)>",
+            policies: [
+              { id: 1, name: "Public <img src=x onerror=alert(1)> baseline", revision: 3, mode: "observe", priority: 10000 },
+            ],
+          },
+        ]),
+      ),
       hostnames: ["a".repeat(63) + ".example.test"],
     });
     for (const width of [320, 390, 768, 1440]) {
@@ -1233,7 +1254,15 @@ const path = require("node:path");
     }
     await page.setViewportSize({ width: 320, height: 950 });
     await go("applications/6");
+    await page.locator(".protection-scopes").waitFor();
     assert.equal(await page.locator("#view img").count(), 0);
+    assert.equal(await page.locator(".protection-scopes img").count(), 0);
+    assert.ok(
+      (await page.locator(".protection-scopes").innerText()).includes(
+        "<img src=x onerror=alert(1)>",
+      ),
+      "scope list text must remain escaped",
+    );
     assert(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth + 1,

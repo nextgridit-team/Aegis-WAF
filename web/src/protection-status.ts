@@ -1,3 +1,5 @@
+import { esc } from "./ui";
+
 export type ProtectionState =
   | "protected"
   | "watching"
@@ -115,7 +117,7 @@ export function protectionScopeList(status?: ProtectionStatus | null) {
   return `<div class="protection-scopes">${status.scopes
     .map((scope) => {
       const level = isState(scope.level) ? scope.level : "unprotected";
-      return `<div class="protection-scope"><div class="protection-scope-head"><strong>${scopeLabel(scope.addresses)}</strong><span class="protection-status protection-status--${level}">${statusIcon(level)}<span>${protectionLabels[level]}</span></span></div>${scope.reason ? `<small>${scope.reason}</small>` : ""}<small>${scope.policies.length ? `Policies: ${scope.policies.map((p) => p.name).join(", ")}` : "No policy assigned"}</small></div>`;
+      return `<div class="protection-scope"><div class="protection-scope-head"><strong>${esc(scopeLabel(scope.addresses))}</strong><span class="protection-status protection-status--${level}">${statusIcon(level)}<span>${protectionLabels[level]}</span></span></div>${scope.reason ? `<small>${esc(scope.reason)}</small>` : ""}<small>${scope.policies.length ? `Policies: ${scope.policies.map((p) => esc(p.name)).join(", ")}` : "No policy assigned"}</small></div>`;
     })
     .join("")}</div>`;
 }
