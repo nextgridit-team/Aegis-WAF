@@ -22,7 +22,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | Idle keep-alive timeout | 90 s | fixed |
 | Request line + header bytes (`MaxHeaderBytes`) | 1 MiB | fixed |
 | HTTP/2 concurrent streams (`SETTINGS_MAX_CONCURRENT_STREAMS`) | 250 per connection (Go `http2` default); further streams get `RST_STREAM REFUSED_STREAM` | fixed |
-| HTTP/2 header-list size (HPACK output, CONTINUATION and HPACK bombs) | 1 MiB decoded header-list budget following `MaxHeaderBytes`; an over-budget header block ends with `GOAWAY PROTOCOL_ERROR` or `COMPRESSION_ERROR` | fixed |
+| HTTP/2 header-list size (HPACK output, CONTINUATION and HPACK bombs) | 1 MiB decoded header-list budget following `MaxHeaderBytes`; a header block that decodes past the budget is truncated and answered 431, and encoded frames past it close the connection with `GOAWAY PROTOCOL_ERROR` (a malformed HPACK block gets `GOAWAY COMPRESSION_ERROR`) | fixed |
 | HTTP/2 rapid reset | no per-connection reset budget: each opened-and-reset stream is released (Go `http2`); the harness measures about 0.3 ms CPU per cycle (13.3 CPU-seconds for 50,000 cycles), bounded only by connection and CPU resources (see #517) | fixed |
 | Request `Content-Encoding` decompression | none: Aegis decodes no compressed request bodies; a compressed body is inspected as opaque bytes within the body limit (and rejected by the content-type or parse rules when it does not parse) | fixed |
 | TLS ClientHello peek for opt-in fingerprinting | 64 KiB | fixed |
@@ -145,7 +145,7 @@ The first adversarial runs recorded three gaps that are tracked as separate fixe
 
 - Slow request bodies hold the shared 64 inspection reservations, so one client issuing 64+ slow streams returns 503 to concurrent legitimate requests (#515).
 - A multipart body under 1 MiB with thousands of parts drove process RSS to about 2066 MiB on a 2 GiB-limited replica (#516): the body limit bounds bytes read, not multipart parser allocation.
-- HTTP/2 rapid reset has no per-connection reset budget (#517): 50,000 opened-and-reset streams cost about 13 CPU-seconds and are not refused.
+- HTTP/2 rapid reset has no per-connection reset budget (#517): 50,000 opened-and-reset streams cost about 13 CPU-seconds and are not refused, so the harness records the case as a finding while the measured average stays above 0.5 CPU cores.
 
 ## Measuring the bounds
 
