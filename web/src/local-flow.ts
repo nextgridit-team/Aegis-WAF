@@ -1,333 +1,1092 @@
-import { esc, icon } from "./ui";
+import { esc } from "./ui";
 import type { Site } from "./types";
 
-type FlowEvent = { site_id: number; blocked: boolean };
-type Counts = { allowed: number; blocked: number };
-let instance = 0;
+type FlowEvent = {
+  site_id: number;
+  blocked: boolean;
+  source_network?: string;
+};
+type PairCount = { allowed?: number; blocked?: number };
+type AppTotal = {
+  site_id: number;
+  allowed?: number;
+  blocked?: number;
+  internet?: PairCount;
+  lan?: PairCount;
+};
+type AppStatus = {
+  site_id: number;
+  status?: string;
+  usual?: number | null;
+  trend_blocked?: number[];
+  trend_lan_blocked?: number[];
+};
+export type FlowMeta = {
+  totals?: AppTotal[];
+  statuses?: AppStatus[];
+  sharedPrivateClient?: string;
+  current?: boolean;
+};
+export type FlowControls = {
+  hideLan: boolean;
+  paused: boolean;
+  onHideLan: (hide: boolean) => void;
+  onPause: (paused: boolean) => void;
+};
+export type FlowHandle = {
+  update: (
+    events: FlowEvent[],
+    selected: string,
+    fresh: FlowEvent[],
+    meta: FlowMeta,
+  ) => void;
+  setControls: (hideLan: boolean, paused: boolean) => void;
+  dispose: () => void;
+};
+
+type Counts = { ok: number; bad: number; lanOk: number; lanBad: number };
+type AppView = {
+  id: number;
+  name: string;
+  hostname: string;
+  wildcard: boolean;
+  enabled: boolean;
+  letter: string;
+  total: Counts;
+  trend: number[];
+  trendLan: number[];
+  usual: number | null;
+  status: string;
+};
+type Point = [number, number];
+type Row = {
+  id: number;
+  li: HTMLLIElement;
+  button: HTMLButtonElement;
+  tile: HTMLElement;
+  name: HTMLElement;
+  statusIcon: SVGSVGElement;
+  statusText: HTMLElement;
+  sparkFill: SVGPathElement;
+  sparkLine: SVGPathElement;
+  allowed: HTMLElement;
+  blocked: HTMLElement;
+  why: HTMLElement;
+  chartFill: SVGPathElement;
+  chartLine: SVGPathElement;
+  chartUsual: SVGPathElement;
+  usualText: HTMLElement;
+  openLink: HTMLAnchorElement;
+};
+
+const dotsPreferenceKey = "aegis.traffic-flow-dots";
+const statusFallDelayMs = 15000;
+const maxDots = 16;
+const pulseStaggerMs = 120;
+const svgNS = "http://www.w3.org/2000/svg";
+
+const STATUS_NAMES: Record<string, string> = {
+  under_attack: "Under attack",
+  above_usual: "Above usual",
+  blocked_from_lan: "Blocked from LAN",
+  normal: "Normal",
+  disabled: "Disabled",
+};
+const STATUS_CLASS: Record<string, string> = {
+  under_attack: "attack",
+  above_usual: "raised",
+  blocked_from_lan: "lanhit",
+};
+const STATUS_ORDER: Record<string, number> = {
+  under_attack: 0,
+  above_usual: 1,
+  blocked_from_lan: 2,
+  normal: 3,
+  disabled: 4,
+};
+const STATUS_ICON: Record<string, string> = {
+  under_attack:
+    '<path d="M8 1.5 15 14H1Z"/><path d="M8 6v4M8 12v.2" stroke="var(--surface)" stroke-width="1.6"/>',
+  above_usual: '<path d="M8 2l6 7h-4v5H6V9H2Z"/>',
+  blocked_from_lan: '<path d="M5 1h6v5H9v2h5v6H9v-4H7v4H2V8h5V6H5Z"/>',
+  normal: '<circle cx="8" cy="8" r="3.5"/>',
+};
+
+const numberFormat = new Intl.NumberFormat("en-US");
+function n0(value: number) {
+  return numberFormat.format(value);
+}
+
+function dotsPreference() {
+  try {
+    return localStorage.getItem(dotsPreferenceKey) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function saveDotsPreference(value: boolean) {
+  try {
+    localStorage.setItem(dotsPreferenceKey, String(value));
+  } catch {
+    /* The figures carry the panel when browser storage is off. */
+  }
+}
+
+// A line gets thicker with the requests it carried: 1 px for none, then
+// 0.9 * log2(1 + n) clamped between 1.5 px and 12 px.
+function lineWidth(requests: number) {
+  if (requests <= 0) return 1;
+  return Math.min(12, Math.max(1.5, 0.9 * Math.log2(1 + requests)));
+}
+
+function statusClass(name: string) {
+  return STATUS_CLASS[name] || "";
+}
+function statusName(name: string) {
+  return STATUS_NAMES[name] || "Normal";
+}
+
+function trendPaths(values: number[], usual: number | null) {
+  const max = Math.max(10, ...values) * 1.08;
+  const y = (value: number) => (100 - (value / max) * 96 - 2).toFixed(1);
+  const line = values
+    .map(
+      (value, index) =>
+        `${index ? "L" : "M"}${((index / (values.length - 1)) * 100).toFixed(1)},${y(value)}`,
+    )
+    .join("");
+  return {
+    line,
+    fill: `${line}L100,100L0,100Z`,
+    usualY: usual === null ? null : y(usual),
+  };
+}
+
+// One thin line with rounded corners at its turns; used for the elbow into
+// each application row and for the bus on narrow panels.
+function roundedPath(points: Point[], radius: number) {
+  if (!points.length) return "";
+  const round = (value: number) => Math.round(value * 10) / 10;
+  const unique = points.filter(
+    (point, index) =>
+      index === 0 ||
+      point[0] !== points[index - 1][0] ||
+      point[1] !== points[index - 1][1],
+  );
+  let path = `M${round(unique[0][0])},${round(unique[0][1])}`;
+  for (let index = 1; index < unique.length - 1; index++) {
+    const [px, py] = unique[index];
+    const [ax, ay] = unique[index - 1];
+    const [bx, by] = unique[index + 1];
+    const inLength = Math.hypot(px - ax, py - ay);
+    const outLength = Math.hypot(bx - px, by - py);
+    const cut = Math.min(radius, inLength / 2, outLength / 2);
+    if (cut < 0.5) {
+      path += ` L${round(px)},${round(py)}`;
+      continue;
+    }
+    const sx = px + ((ax - px) / inLength) * cut;
+    const sy = py + ((ay - py) / inLength) * cut;
+    const ex = px + ((bx - px) / outLength) * cut;
+    const ey = py + ((by - py) / outLength) * cut;
+    path += ` L${round(sx)},${round(sy)} Q${round(px)},${round(py)} ${round(ex)},${round(ey)}`;
+  }
+  const last = unique[unique.length - 1];
+  return `${path} L${round(last[0])},${round(last[1])}`;
+}
+
+const iconGlobe =
+  '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/></svg>';
+const iconLan =
+  '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4"/></svg>';
+const iconShield =
+  '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M9 12l2 2 4-4"/></svg>';
+const iconStop =
+  '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></svg>';
+const iconChevron =
+  '<svg class="local-flow-chev" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l5 5 5-5"/></svg>';
 
 export function mountLocalFlow(
   container: HTMLElement,
   sites: Site[],
   filter: (id: string) => void,
-) {
-  const prefix = `local-flow-${++instance}`;
-  const ordered = [...sites].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { numeric: true }),
-  );
-  let pageSize = 12;
-  let page = 0,
-    query = "",
-    selected = "",
-    disposed = false;
-  let totals = new Map<number, Counts>();
-  let geometry = "";
-  const paths = new Map<number, string>();
-  const effects = new Set<ReturnType<typeof setTimeout>>();
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  const number = new Intl.NumberFormat();
-  container.innerHTML = `<details open class="local-flow-panel"><summary>Local traffic flow <span class="local-flow-host-total">${sites.length} proxy ${sites.length === 1 ? "host" : "hosts"}</span></summary><div class="local-flow-toolbar"><div class="local-flow-legend"><span><i class="local-flow-key local-flow-allowed" aria-hidden="true">✓</i> Allowed</span><span><i class="local-flow-key local-flow-blocked" aria-hidden="true">⊘</i> Blocked</span><span class="local-flow-sample" data-flow-total>Waiting for traffic</span></div><label class="local-flow-search">${icon("globe")}<input type="search" aria-label="Find a proxy host" placeholder="Find a host or domain" autocomplete="off"></label></div><div class="local-flow-layout"><svg class="local-flow-overlay" aria-hidden="true"><g data-flow-lines></g><g data-flow-packets></g></svg><div class="local-flow-hub"><button type="button" data-flow-all aria-label="All applications" aria-pressed="true"><span class="local-flow-shield">${icon("shield")}</span><span><strong>Aegis WAF</strong><small>All applications</small></span></button></div><div class="local-flow-branches" aria-label="Proxy hosts"></div></div><div class="local-flow-pagination" hidden><span data-flow-range role="status"></span><div><button type="button" class="secondary compact" data-flow-prev aria-label="Previous hosts">Previous</button><button type="button" class="secondary compact" data-flow-next aria-label="Next hosts">Next</button></div></div><p class="local-flow-caption"><span data-flow-scope>Select a host to filter the map and log.</span> Last-minute request sample, not a health check.</p></details>`;
-  const details = container.querySelector<HTMLDetailsElement>("details")!;
-  const layout = container.querySelector<HTMLElement>(".local-flow-layout")!;
-  const hub = container.querySelector<HTMLElement>(".local-flow-hub")!;
-  const branches = container.querySelector<HTMLElement>(
-    ".local-flow-branches",
-  )!;
-  const search = container.querySelector<HTMLInputElement>("input")!;
-  const all = container.querySelector<HTMLButtonElement>("[data-flow-all]")!;
-  const previous =
-    container.querySelector<HTMLButtonElement>("[data-flow-prev]")!;
-  const next = container.querySelector<HTMLButtonElement>("[data-flow-next]")!;
-  const pagination = container.querySelector<HTMLElement>(
-    ".local-flow-pagination",
-  )!;
-  const svg = container.querySelector<SVGSVGElement>(".local-flow-overlay")!;
-  const lines = svg.querySelector<SVGGElement>("[data-flow-lines]")!;
-  const packets = svg.querySelector<SVGGElement>("[data-flow-packets]")!;
-  function clear() {
-    effects.forEach(clearTimeout);
-    effects.clear();
-    packets.replaceChildren();
+  controls: FlowControls,
+): FlowHandle {
+  const panel = document.createElement("div");
+  panel.className = "local-flow-panel";
+  panel.dataset.flowPanel = "";
+  panel.innerHTML = `<div class="local-flow-head"><h2>Live traffic flow</h2><p class="local-flow-sub">What is reaching your applications, and what Aegis is stopping.</p><p class="local-flow-hint" data-flow-hint hidden><span data-flow-hint-text></span> <a href="/help.html#trusted-proxy" target="_blank" rel="noopener noreferrer">Trusted proxies and client identity</a></p></div>
+<dl class="local-flow-sum">
+<div><dt>Requests per minute</dt><dd data-flow-sum="requests"></dd></div>
+<div><dt>Blocked per minute</dt><dd data-flow-sum="blocked"></dd></div>
+<div><dt>Applications to check</dt><dd data-flow-sum="check"></dd></div>
+<div><dt>Last updated</dt><dd data-flow-sum="updated"></dd></div>
+</dl>
+<div class="local-flow-top"><label class="local-flow-check"><input type="checkbox" data-flow-dots ${dotsPreference() ? "checked" : ""}><span>Moving dots</span></label><label class="local-flow-check"><input type="checkbox" data-flow-hide ${controls.hideLan ? "checked" : ""}><span>Hide LAN traffic</span></label><button type="button" class="local-flow-btn" data-flow-show-all hidden>Show all</button><button type="button" class="local-flow-btn local-flow-pause" data-flow-pause aria-pressed="false">Pause updates</button></div>
+<div class="local-flow-tools" data-flow-tools hidden><label class="local-flow-search" data-flow-search><input type="search" aria-label="Find an application" placeholder="Find an application" autocomplete="off"></label><div class="local-flow-pager" data-flow-pager><span data-flow-range role="status"></span><button type="button" class="local-flow-btn" data-flow-prev aria-label="Previous page">Previous</button><button type="button" class="local-flow-btn" data-flow-next aria-label="Next page">Next</button></div></div>
+<div class="local-flow-flow"><svg class="local-flow-overlay" aria-hidden="true" focusable="false"><g data-flow-lines></g><g data-flow-dot-layer></g></svg>
+<button type="button" class="local-flow-src local-flow-net" data-flow-source="internet" aria-pressed="false"><span class="local-flow-src-icon">${iconGlobe}</span><b>Internet</b><div data-flow-net-counts></div></button>
+<button type="button" class="local-flow-src local-flow-lan" data-flow-source="lan" aria-pressed="false"><span class="local-flow-src-icon">${iconLan}</span><b>LAN</b><div data-flow-lan-counts></div></button>
+<div class="local-flow-hub"><span class="local-flow-shield">${iconShield}</span><b>Aegis WAF</b><strong data-flow-percent></strong><span data-flow-hub-note></span></div>
+<div class="local-flow-stop"><span class="local-flow-stop-icon">${iconStop}</span><b data-flow-stop-count></b><span>stopped here</span></div>
+<ul class="local-flow-apps" aria-label="Applications" data-flow-apps></ul></div>
+<details class="local-flow-help"><summary><i aria-hidden="true">?</i> How to read this</summary><ul><li>Thicker lines carry more requests. After the shield, lines show only what was let through.</li><li>Dots are a sample of traffic, not one per request.</li><li>Status compares blocks with what is usual for that application, so everyday background noise stays quiet.</li><li>Blocks from your LAN are always flagged, because they come from inside your network.</li></ul></details>`;
+  container.replaceChildren(panel);
+
+  const sum = (key: string) =>
+    panel.querySelector<HTMLElement>(`[data-flow-sum="${key}"]`)!;
+  const hint = panel.querySelector<HTMLElement>("[data-flow-hint]")!;
+  const hintText = panel.querySelector<HTMLElement>("[data-flow-hint-text]")!;
+  const dotsBox = panel.querySelector<HTMLInputElement>("[data-flow-dots]")!;
+  const hideBox = panel.querySelector<HTMLInputElement>("[data-flow-hide]")!;
+  const showAll = panel.querySelector<HTMLButtonElement>("[data-flow-show-all]")!;
+  const pauseButton = panel.querySelector<HTMLButtonElement>("[data-flow-pause]")!;
+  const tools = panel.querySelector<HTMLElement>("[data-flow-tools]")!;
+  const search = panel.querySelector<HTMLElement>("[data-flow-search]")!;
+  const searchInput = search.querySelector<HTMLInputElement>("input")!;
+  const pager = panel.querySelector<HTMLElement>("[data-flow-pager]")!;
+  const range = panel.querySelector<HTMLElement>("[data-flow-range]")!;
+  const prev = panel.querySelector<HTMLButtonElement>("[data-flow-prev]")!;
+  const next = panel.querySelector<HTMLButtonElement>("[data-flow-next]")!;
+  const flow = panel.querySelector<HTMLElement>(".local-flow-flow")!;
+  const linesLayer = flow.querySelector<SVGGElement>("[data-flow-lines]")!;
+  const dotsLayer = flow.querySelector<SVGGElement>("[data-flow-dot-layer]")!;
+  const netButton = flow.querySelector<HTMLButtonElement>('[data-flow-source="internet"]')!;
+  const lanButton = flow.querySelector<HTMLButtonElement>('[data-flow-source="lan"]')!;
+  const netIcon = netButton.querySelector<HTMLElement>(".local-flow-src-icon")!;
+  const lanIcon = lanButton.querySelector<HTMLElement>(".local-flow-src-icon")!;
+  const netCounts = netButton.querySelector<HTMLElement>("[data-flow-net-counts]")!;
+  const lanCounts = lanButton.querySelector<HTMLElement>("[data-flow-lan-counts]")!;
+  const hub = flow.querySelector<HTMLElement>(".local-flow-hub")!;
+  const percent = hub.querySelector<HTMLElement>("[data-flow-percent]")!;
+  const hubNote = hub.querySelector<HTMLElement>("[data-flow-hub-note]")!;
+  const stop = flow.querySelector<HTMLElement>(".local-flow-stop")!;
+  const stopIcon = stop.querySelector<HTMLElement>(".local-flow-stop-icon")!;
+  const stopCount = stop.querySelector<HTMLElement>("[data-flow-stop-count]")!;
+  const appsEl = flow.querySelector<HTMLElement>("[data-flow-apps]")!;
+
+  const siteInfo = new Map<
+    number,
+    { name: string; hostname: string; wildcard: boolean; enabled: boolean }
+  >();
+  for (const site of sites) {
+    const hostname = site.hostnames?.[0] || "";
+    siteInfo.set(site.id, {
+      name: site.name,
+      hostname,
+      wildcard: hostname.startsWith("*."),
+      enabled: site.enabled !== false,
+    });
   }
-  function matching() {
-    return ordered.filter(
-      (site) =>
-        !query ||
-        `${site.name} ${site.hostnames.join(" ")}`
-          .toLocaleLowerCase()
-          .includes(query),
-    );
+
+  let disposed = false;
+  let hideLan = controls.hideLan;
+  let paused = controls.paused;
+  let moving = dotsPreference();
+  let selected = "";
+  let source: "" | "internet" | "lan" = "";
+  let query = "";
+  let page = 0;
+  let stamp = new Date();
+  let current = true;
+  let totals = new Map<number, AppTotal>();
+  let statusData = new Map<number, AppStatus>();
+  let sharedPrivate = "";
+  let views: AppView[] = [];
+  let order: number[] = [];
+  let pageIds: number[] = [];
+  const rows = new Map<number, Row>();
+  const statusShown = new Map<
+    number,
+    { name: string; pending?: string; timer?: ReturnType<typeof setTimeout> }
+  >();
+  const paths = { internet: "", lan: "", bad: "" };
+  const appPaths = new Map<number, string>();
+  let pointerInApps = false;
+  let focusInApps = false;
+  let held = false;
+  let activeDots = 0;
+  const animations = new Set<number>();
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  let narrow = container.clientWidth <= 900;
+  let pageSize = narrow ? 6 : 12;
+
+  function viewCounts(app: AppView) {
+    if (source === "lan") return { ok: app.total.lanOk, bad: app.total.lanBad };
+    if (source === "internet" || hideLan)
+      return {
+        ok: Math.max(0, app.total.ok - app.total.lanOk),
+        bad: Math.max(0, app.total.bad - app.total.lanBad),
+      };
+    return { ok: app.total.ok, bad: app.total.bad };
   }
-  function draw() {
-    if (disposed || !details.open || !layout.isConnected) {
-      clear();
-      return;
-    }
-    const area = layout.getBoundingClientRect(),
-      start = hub.getBoundingClientRect();
-    if (!area.width || !area.height) return;
-    svg.setAttribute("viewBox", `0 0 ${area.width} ${area.height}`);
-    const vertical = layout.clientWidth <= 680;
-    const scale = area.width / layout.clientWidth;
-    paths.clear();
-    const x = vertical
-      ? start.left + start.width / 2 - area.left
-      : start.right - area.left;
-    const y = vertical
-      ? start.bottom - area.top
-      : start.top + start.height / 2 - area.top;
-    branches
-      .querySelectorAll<HTMLElement>("[data-flow-site]")
-      .forEach((row) => {
-        const end = row.getBoundingClientRect();
-        const targetX = end.left + end.width / 2 - area.left;
-        const targetY = end.top - area.top;
-        // Dedicated gutters above every row keep connections out of other pills.
-        const railY = targetY - 13 * scale;
-        const spine = vertical ? 9 * scale : x + 20 * scale;
-        const route = vertical
-          ? `M${x},${y} V${y + 12 * scale} H${spine} V${railY} H${targetX} V${targetY}`
-          : `M${x},${y} H${spine} V${railY} H${targetX} V${targetY}`;
-        paths.set(Number(row.dataset.flowSite), route);
-      });
-    const key = JSON.stringify([selected, ...paths]);
-    if (key === geometry) return;
-    geometry = key;
-    clear();
-    lines.replaceChildren();
-    for (const [id, path] of paths) {
-      const line = document.createElementNS(svg.namespaceURI, "path");
-      line.setAttribute("d", path);
-      line.setAttribute(
-        "class",
-        "local-flow-route" + (String(id) === selected ? " is-selected" : ""),
+
+  function trendFor(app: AppView) {
+    if (source === "lan") return app.trendLan.map((value) => value);
+    if (source === "internet" || hideLan)
+      return app.trend.map((value, index) =>
+        Math.max(0, value - (app.trendLan[index] || 0)),
       );
-      lines.append(line);
+    return app.trend.map((value) => value);
+  }
+
+  function quiet(app: AppView) {
+    if (!source) return false;
+    const counts = viewCounts(app);
+    return counts.ok + counts.bad === 0;
+  }
+
+  function resolveStatus(id: number, raw: string) {
+    const entry = statusShown.get(id);
+    if (!entry) {
+      statusShown.set(id, { name: raw });
+      return raw;
+    }
+    if (entry.name === raw) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = undefined;
+      entry.pending = undefined;
+      return entry.name;
+    }
+    const rawOrder = STATUS_ORDER[raw] ?? STATUS_ORDER.normal;
+    const shownOrder = STATUS_ORDER[entry.name] ?? STATUS_ORDER.normal;
+    if (raw === "disabled" || entry.name === "disabled" || rawOrder < shownOrder) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = undefined;
+      entry.pending = undefined;
+      entry.name = raw;
+      return raw;
+    }
+    // A better status waits 15 seconds so that it does not flicker.
+    if (entry.pending !== raw) {
+      entry.pending = raw;
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = setTimeout(() => {
+        entry.timer = undefined;
+        if (disposed || paused) {
+          entry.pending = undefined;
+          return;
+        }
+        if (entry.pending) {
+          entry.name = entry.pending;
+          entry.pending = undefined;
+          render();
+        }
+      }, statusFallDelayMs);
+    }
+    return entry.name;
+  }
+
+  function buildViews() {
+    views = [...siteInfo.entries()].map(([id, info]) => {
+      const total = totals.get(id);
+      const status = statusData.get(id);
+      const ok = Math.max(0, total?.allowed ?? 0);
+      const bad = Math.max(0, total?.blocked ?? 0);
+      const lanOk = Math.max(0, total?.lan?.allowed ?? 0);
+      const lanBad = Math.max(0, total?.lan?.blocked ?? 0);
+      const trend = new Array<number>(30).fill(0);
+      const trendLan = new Array<number>(30).fill(0);
+      const sourceTrend = (status?.trend_blocked || []).slice(-30);
+      const sourceLan = (status?.trend_lan_blocked || []).slice(-30);
+      sourceTrend.forEach((value, index) => {
+        trend[30 - sourceTrend.length + index] = Math.max(0, value);
+      });
+      sourceLan.forEach((value, index) => {
+        trendLan[30 - sourceLan.length + index] = Math.max(0, value);
+      });
+      const raw = info.enabled ? status?.status || "normal" : "disabled";
+      return {
+        id,
+        name: info.name,
+        hostname: info.hostname,
+        wildcard: info.wildcard,
+        enabled: info.enabled,
+        letter: (info.name.trim()[0] || "?").toUpperCase(),
+        total: { ok, bad, lanOk, lanBad },
+        trend,
+        trendLan,
+        usual: status?.usual ?? null,
+        status: resolveStatus(id, raw),
+      };
+    });
+  }
+
+  function sorted(apps: AppView[]) {
+    return [...apps].sort((a, b) => {
+      const diff =
+        (STATUS_ORDER[a.status] ?? STATUS_ORDER.normal) -
+        (STATUS_ORDER[b.status] ?? STATUS_ORDER.normal);
+      if (diff) return diff;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
+  }
+
+  // Rows move only when a status changes, and never while a row is open, has
+  // the focus or is under the pointer, or while updates are paused.
+  function unfilteredOrder(apps: AppView[]) {
+    const wanted = sorted(apps).map((app) => app.id);
+    const existing = new Set(apps.map((app) => app.id));
+    const frozen =
+      !!selected ||
+      paused ||
+      pointerInApps ||
+      focusInApps ||
+      held ||
+      document.hidden;
+    if (!frozen) return wanted;
+    const kept = order.filter((id) => existing.has(id));
+    for (const id of wanted) {
+      if (kept.includes(id)) continue;
+      const wantedIndex = wanted.indexOf(id);
+      let insertAt = kept.length;
+      for (let index = 0; index < kept.length; index++) {
+        if (wanted.indexOf(kept[index]) > wantedIndex) {
+          insertAt = index;
+          break;
+        }
+      }
+      kept.splice(insertAt, 0, id);
+    }
+    return kept;
+  }
+
+  function filteredIds(all: number[]) {
+    if (!query) return all;
+    const needle = query.toLowerCase();
+    return all.filter((id) => {
+      const info = siteInfo.get(id);
+      if (!info) return false;
+      return (
+        info.name.toLowerCase().includes(needle) ||
+        info.hostname.toLowerCase().includes(needle)
+      );
+    });
+  }
+
+  function ensureRow(app: AppView) {
+    let row = rows.get(app.id);
+    if (row) return row;
+    const li = document.createElement("li");
+    li.className = "local-flow-app";
+    li.dataset.flowApp = String(app.id);
+    li.innerHTML = `<button type="button" class="local-flow-row" data-flow-filter="${app.id}" aria-expanded="false"><span class="local-flow-tile" aria-hidden="true"></span><span class="local-flow-name"><b></b><span class="local-flow-status"><svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"></svg><span data-flow-status-text></span></span></span><svg class="local-flow-spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="local-flow-spark-fill" fill="currentColor" opacity=".13"/><path class="local-flow-spark-line" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="local-flow-num local-flow-allowed"><strong></strong>allowed</span><span class="local-flow-num local-flow-blocked"><strong></strong>blocked</span>${iconChevron}</button><div class="local-flow-why" hidden><div class="local-flow-two"><div class="local-flow-details" data-flow-details></div><div class="local-flow-chart"><h4>Blocked per minute</h4><svg class="local-flow-chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="local-flow-chart-fill" fill="currentColor" opacity=".13"/><path class="local-flow-chart-line" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path class="local-flow-chart-usual" fill="none" stroke="var(--muted)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/></svg><div class="local-flow-axis"><span>30 min ago</span><span data-flow-usual></span><span>Now</span></div></div></div><div class="local-flow-acts"><a data-flow-open target="_blank" rel="noopener noreferrer"></a></div></div>`;
+    row = {
+      id: app.id,
+      li,
+      button: li.querySelector<HTMLButtonElement>(".local-flow-row")!,
+      tile: li.querySelector<HTMLElement>(".local-flow-tile")!,
+      name: li.querySelector<HTMLElement>(".local-flow-name b")!,
+      statusIcon: li.querySelector<SVGSVGElement>(".local-flow-status svg")!,
+      statusText: li.querySelector<HTMLElement>("[data-flow-status-text]")!,
+      sparkFill: li.querySelector<SVGPathElement>(".local-flow-spark-fill")!,
+      sparkLine: li.querySelector<SVGPathElement>(".local-flow-spark-line")!,
+      allowed: li.querySelector<HTMLElement>(".local-flow-allowed strong")!,
+      blocked: li.querySelector<HTMLElement>(".local-flow-blocked strong")!,
+      why: li.querySelector<HTMLElement>(".local-flow-why")!,
+      chartFill: li.querySelector<SVGPathElement>(".local-flow-chart-fill")!,
+      chartLine: li.querySelector<SVGPathElement>(".local-flow-chart-line")!,
+      chartUsual: li.querySelector<SVGPathElement>(".local-flow-chart-usual")!,
+      usualText: li.querySelector<HTMLElement>("[data-flow-usual]")!,
+      openLink: li.querySelector<HTMLAnchorElement>("[data-flow-open]")!,
+    };
+    row.button.addEventListener("click", () => {
+      const id = String(row!.id);
+      selected = selected === id ? "" : id;
+      filter(selected);
+      render();
+      rows.get(row!.id)?.button.focus({ preventScroll: true });
+    });
+    rows.set(app.id, row);
+    return row;
+  }
+
+  function updateRow(row: Row, app: AppView) {
+    const status = app.status;
+    const counts = viewCounts(app);
+    const open = selected === String(app.id);
+    const dim =
+      (!!source && quiet(app)) ||
+      (!!selected && !open && status === "normal");
+    row.li.className = `local-flow-app ${statusClass(status)}${open ? " is-on" : ""}${dim ? " is-dim" : ""}`;
+    row.li.dataset.flowStatus = status;
+    row.button.setAttribute("aria-expanded", String(open));
+    row.button.title = `${app.name}${app.hostname ? " — " + app.hostname : ""}`;
+    row.tile.textContent = app.letter;
+    row.name.textContent = app.name;
+    row.statusIcon.innerHTML = STATUS_ICON[status] || STATUS_ICON.normal;
+    row.statusText.textContent = statusName(status);
+    row.allowed.textContent = n0(counts.ok);
+    row.blocked.textContent = n0(counts.bad);
+    row.blocked.parentElement!.classList.toggle("is-bad", counts.bad > 0);
+    const spark = trendPaths(trendFor(app), app.usual);
+    row.sparkLine.setAttribute("d", spark.line);
+    row.sparkFill.setAttribute("d", spark.fill);
+    row.why.hidden = !open;
+    if (open) {
+      const big = trendPaths(trendFor(app), app.usual);
+      row.chartLine.setAttribute("d", big.line);
+      row.chartFill.setAttribute("d", big.fill);
+      if (big.usualY === null) {
+        row.chartUsual.removeAttribute("d");
+        row.usualText.textContent = "Dashed: usual, not known yet";
+      } else {
+        row.chartUsual.setAttribute("d", `M0,${big.usualY}H100`);
+        row.usualText.textContent = `Dashed: usual, about ${Math.round(app.usual ?? 0)}`;
+      }
+      if (app.hostname && !app.wildcard) {
+        row.openLink.hidden = false;
+        row.openLink.href = `https://${app.hostname}`;
+        row.openLink.textContent = `Open ${app.hostname}`;
+      } else {
+        row.openLink.hidden = true;
+        row.openLink.removeAttribute("href");
+        row.openLink.textContent = "";
+      }
     }
   }
-  function updateCounts() {
-    branches
-      .querySelectorAll<HTMLElement>("[data-flow-site]")
-      .forEach((row) => {
-        const id = Number(row.dataset.flowSite),
-          outside = !!selected && String(id) !== selected;
-        const value = totals.get(id) || { allowed: 0, blocked: 0 };
-        row.dataset.selected = String(String(id) === selected);
-        row.dataset.outside = String(outside);
-        row.dataset.blocked = String(!outside && value.blocked > 0);
-        row
-          .querySelector<HTMLButtonElement>("[data-flow-filter]")!
-          .setAttribute("aria-pressed", String(String(id) === selected));
-        for (const kind of ["allowed", "blocked"] as const) {
-          const count = row.querySelector<HTMLElement>(`[data-flow-${kind}]`)!;
-          count.querySelector("b")!.textContent = outside
-            ? "—"
-            : number.format(value[kind]);
-          count.setAttribute(
-            "aria-label",
-            outside
-              ? "Outside the selected traffic filter"
-              : `${value[kind]} ${kind} requests`,
-          );
-        }
-      });
-    all.setAttribute("aria-pressed", String(!selected));
-    all.querySelector("small")!.textContent = selected
-      ? "Show all applications"
-      : "All applications";
-    const selectedSite = sites.find((site) => String(site.id) === selected);
-    const name = selectedSite?.name;
-    const domain = selectedSite?.hostnames[0];
-    container.querySelector<HTMLElement>("[data-flow-scope]")!.textContent =
-      selected
-        ? `Filtered to ${name || "selected host"}${domain ? " · " + domain : ""}. Other host counts are outside this filter.`
-        : "Select a host to filter the map and log.";
+
+  function lineNumbers() {
+    const scoped = selected
+      ? views.filter((app) => app.id === Number(selected))
+      : views;
+    let netAllowed = 0,
+      netBlocked = 0,
+      lanAllowed = 0,
+      lanBlocked = 0,
+      bad = 0,
+      ok = 0;
+    for (const app of scoped) {
+      netAllowed += Math.max(0, app.total.ok - app.total.lanOk);
+      netBlocked += Math.max(0, app.total.bad - app.total.lanBad);
+      lanAllowed += app.total.lanOk;
+      lanBlocked += app.total.lanBad;
+      const view = viewCounts(app);
+      bad += view.bad;
+      ok += view.ok;
+    }
+    return {
+      net: netAllowed + netBlocked,
+      netBlocked,
+      lan: lanAllowed + lanBlocked,
+      lanBlocked,
+      bad,
+      ok,
+    };
   }
-  function renderHosts() {
-    const matches = matching();
-    page = Math.max(
+
+  function draw() {
+    if (disposed || !flow.isConnected) return;
+    const box = flow.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const rel = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left - box.left,
+        top: rect.top - box.top,
+        right: rect.right - box.left,
+        bottom: rect.bottom - box.top,
+        y: rect.top - box.top + rect.height / 2,
+        x: rect.left - box.left + rect.width / 2,
+      };
+    };
+    const hubBox = rel(hub);
+    const netBox = rel(netButton);
+    const lanBox = rel(lanIcon);
+    const stopBox = rel(stopIcon);
+    const appsBox = rel(appsEl);
+    narrow = container.clientWidth <= 900;
+    paths.internet = roundedPath(
+      [
+        [hubBox.x, netBox.bottom + 5],
+        [hubBox.x, hubBox.top],
+      ],
       0,
-      Math.min(page, Math.ceil(matches.length / pageSize) - 1),
     );
-    const visible = matches.slice(page * pageSize, (page + 1) * pageSize);
-    branches.innerHTML =
-      visible
-        .map((site) => {
-          const host = site.hostnames.find((h) => !h.includes("*"));
-          const domain = site.hostnames[0] || "No hostname";
-          const info = `${site.hostnames.join(", ") || "No hostnames"}. ${site.enabled ? "Enabled route" : "Disabled route"}.`;
-          const link = host
-            ? `<a class="local-flow-open" href="${esc((site.certificate_id ? "https://" : "http://") + host)}" target="_blank" rel="noreferrer" aria-label="${esc("Open " + site.name)}" title="${esc("Open " + host)}">↗</a>`
-            : `<span class="local-flow-wildcard" title="Choose a specific hostname to open a wildcard route" aria-label="Wildcard hostname">*</span>`;
-          return `<div class="local-flow-row" data-flow-site="${site.id}" data-disabled="${!site.enabled}"><button type="button" class="local-flow-host" data-flow-filter="${site.id}" aria-label="${esc(site.name)}" aria-describedby="${prefix}-${site.id}" aria-pressed="false" title="${esc(site.name + "\n" + info)}"><span class="local-flow-name"><strong>${esc(site.name)}</strong><small>${site.enabled ? esc(domain) : '<span class="local-flow-disabled">Disabled</span> ' + esc(domain)}</small></span><span class="local-flow-counts" data-flow-counts><span data-flow-allowed class="local-flow-allowed"><i aria-hidden="true">✓</i><b>0</b></span><span data-flow-blocked class="local-flow-blocked"><i aria-hidden="true">⊘</i><b>0</b></span></span></button>${link}<span class="local-flow-description" id="${prefix}-${site.id}">${esc(info)}</span></div>`;
-        })
-        .join("") ||
-      `<div class="local-flow-empty"><span>${sites.length ? "No hosts match your search." : "Add a proxy host to see its traffic here."}</span>${query ? '<button type="button" class="secondary compact" data-flow-clear>Clear search</button>' : ""}</div>`;
-    branches
-      .querySelectorAll<HTMLButtonElement>("[data-flow-filter]")
-      .forEach((button) => {
-        button.onclick = () => filter(button.dataset.flowFilter!);
+    paths.lan = roundedPath(
+      [
+        [lanBox.right + 4, lanBox.y],
+        [hubBox.left, lanBox.y],
+      ],
+      0,
+    );
+    paths.bad = narrow
+      ? roundedPath(
+          [
+            [hubBox.right, stopBox.y],
+            [stopBox.left - 3, stopBox.y],
+          ],
+          0,
+        )
+      : roundedPath(
+          [
+            [hubBox.x, hubBox.bottom],
+            [hubBox.x, stopBox.top - 3],
+          ],
+          0,
+        );
+    appPaths.clear();
+    const pageRows = pageIds
+      .map((id) => rows.get(id))
+      .filter((row): row is Row => !!row);
+    for (const row of pageRows) {
+      const rowBox = rel(row.button);
+      if (narrow) {
+        const x = rowBox.left - 14;
+        appPaths.set(
+          row.id,
+          roundedPath(
+            [
+              [hubBox.x, hubBox.bottom],
+              [hubBox.x, appsBox.top - 16],
+              [x, appsBox.top - 16],
+              [x, rowBox.y],
+              [rowBox.left, rowBox.y],
+            ],
+            10,
+          ),
+        );
+      } else {
+        const mid = (hubBox.right + rowBox.left) / 2;
+        appPaths.set(
+          row.id,
+          roundedPath(
+            [
+              [hubBox.right, hubBox.y],
+              [mid, hubBox.y],
+              [mid, rowBox.y],
+              [rowBox.left, rowBox.y],
+            ],
+            10,
+          ),
+        );
+      }
+    }
+    const numbers = lineNumbers();
+    const one = selected ? views.find((app) => app.id === Number(selected)) : undefined;
+    const any = !!(one || source);
+    const lanRequests = hideLan ? 0 : source === "internet" ? 0 : numbers.lan;
+    const netRequests = source === "lan" ? 0 : numbers.net;
+    const entries: { key: string; d: string; width: number; on: boolean; extra: string }[] = [];
+    entries.push({
+      key: "internet",
+      d: paths.internet,
+      width: lineWidth(netRequests),
+      on:
+        source === "internet" ||
+        (!!one && source !== "lan" && numbers.net > 0),
+      extra: "",
+    });
+    entries.push({
+      key: "lan",
+      d: paths.lan,
+      width: lineWidth(lanRequests),
+      on:
+        !hideLan &&
+        (source === "lan" ||
+          (!!one && source !== "internet" && numbers.lan > 0)),
+      extra: hideLan ? ' stroke-dasharray="3 5"' : "",
+    });
+    for (const row of pageRows) {
+      const app = views.find((view) => view.id === row.id);
+      if (!app) continue;
+      const view = viewCounts(app);
+      entries.push({
+        key: String(row.id),
+        d: appPaths.get(row.id) || "",
+        width: lineWidth(view.ok),
+        on: one ? one.id === app.id : !!source && !quiet(app),
+        extra: "",
       });
-    branches
-      .querySelector<HTMLButtonElement>("[data-flow-clear]")
-      ?.addEventListener("click", () => {
-        search.value = "";
+    }
+    entries.sort((a, b) => Number(a.on) - Number(b.on));
+    let markup = entries
+      .filter((entry) => entry.d)
+      .map(
+        (entry) =>
+          `<path class="local-flow-route${entry.on ? " is-on" : any ? " is-away" : ""}" data-flow-line="${entry.key}" d="${entry.d}" stroke-width="${entry.width.toFixed(1)}"${entry.extra}/>`,
+      )
+      .join("");
+    if (numbers.bad > 0 && paths.bad) {
+      markup += `<path class="local-flow-route local-flow-route-bad" data-flow-line="bad" d="${paths.bad}" stroke-width="${lineWidth(numbers.bad).toFixed(1)}"/>`;
+    }
+    linesLayer.innerHTML = markup;
+  }
+
+  function queuePulses(fresh: FlowEvent[]) {
+    if (!fresh.length || !moving || paused || reduced.matches || document.hidden)
+      return;
+    fresh.slice(0, 4).forEach((event, index) => {
+      setTimeout(() => startPulse(event), index * pulseStaggerMs);
+    });
+  }
+
+  function startPulse(event: FlowEvent) {
+    if (disposed || !moving || paused || reduced.matches || document.hidden)
+      return;
+    const eventSource: "internet" | "lan" =
+      event.source_network === "lan" ? "lan" : "internet";
+    if (hideLan && eventSource === "lan") return;
+    if (source && source !== eventSource) return;
+    if (selected && String(event.site_id) !== selected) return;
+    if (!pageIds.includes(event.site_id)) return;
+    if (activeDots >= maxDots) return;
+    const startPath = eventSource === "lan" ? paths.lan : paths.internet;
+    if (!startPath) return;
+    activeDots++;
+    run(startPath, event.blocked ? "no" : "ok", 650, (point) => {
+      if (event.blocked) {
+        burst(point);
+        if (paths.bad) run(paths.bad, "no", 420, () => undefined);
+      } else {
+        const tail = appPaths.get(event.site_id);
+        if (tail) run(tail, "ok", 850, () => undefined);
+      }
+    }).finally(() => {
+      activeDots = Math.max(0, activeDots - 1);
+    });
+  }
+
+  function run(
+    d: string,
+    kind: "ok" | "no",
+    duration: number,
+    done: (point: Point) => void,
+  ) {
+    return new Promise<void>((resolve) => {
+      if (disposed || !d) {
+        resolve();
+        return;
+      }
+      const probe = document.createElementNS(svgNS, "path");
+      probe.setAttribute("d", d);
+      const length = probe.getTotalLength();
+      const dot = document.createElementNS(svgNS, "circle");
+      dot.setAttribute("r", "5");
+      dot.setAttribute("class", `local-flow-dot local-flow-dot-${kind}`);
+      dotsLayer.append(dot);
+      const started = performance.now();
+      const step = (time: number) => {
+        if (disposed || !dot.isConnected) {
+          resolve();
+          return;
+        }
+        const progress = Math.min(1, Math.max(0, (time - started) / duration));
+        const point = probe.getPointAtLength(length * progress);
+        dot.setAttribute("cx", point.x.toFixed(1));
+        dot.setAttribute("cy", point.y.toFixed(1));
+        if (progress < 1) {
+          animations.add(requestAnimationFrame(step));
+        } else {
+          dot.remove();
+          if (!disposed) done([point.x, point.y]);
+          resolve();
+        }
+      };
+      animations.add(requestAnimationFrame(step));
+    });
+  }
+
+  function burst(point: Point) {
+    if (disposed) return;
+    const ring = document.createElementNS(svgNS, "circle");
+    ring.setAttribute("class", "local-flow-burst");
+    ring.setAttribute("cx", point[0].toFixed(1));
+    ring.setAttribute("cy", point[1].toFixed(1));
+    dotsLayer.append(ring);
+    const started = performance.now();
+    const step = (time: number) => {
+      if (disposed || !ring.isConnected) return;
+      const progress = Math.min(1, Math.max(0, (time - started) / 420));
+      ring.setAttribute("r", (4 + progress * 15).toFixed(1));
+      ring.setAttribute("opacity", (1 - progress).toFixed(2));
+      if (progress < 1) requestAnimationFrame(step);
+      else ring.remove();
+    };
+    requestAnimationFrame(step);
+  }
+
+  function clearDots() {
+    animations.forEach((frame) => cancelAnimationFrame(frame));
+    animations.clear();
+    dotsLayer.replaceChildren();
+    activeDots = 0;
+  }
+
+  function render() {
+    if (disposed) return;
+    buildViews();
+    order = unfilteredOrder(views);
+    const visible = filteredIds(order);
+    if (selected) {
+      let index = visible.indexOf(Number(selected));
+      if (index < 0 && query) {
         query = "";
-        page = 0;
-        renderHosts();
-        search.focus();
+        searchInput.value = "";
+        visible.splice(0, visible.length, ...filteredIds(order));
+        index = visible.indexOf(Number(selected));
+      }
+      if (index >= 0) page = Math.floor(index / pageSize);
+    }
+    const pages = Math.max(1, Math.ceil(visible.length / pageSize));
+    page = Math.min(Math.max(0, page), pages - 1);
+    pageIds = visible.slice(page * pageSize, page * pageSize + pageSize);
+    const pageSet = new Set(pageIds);
+    for (const view of views) {
+      const row = ensureRow(view);
+      updateRow(row, view);
+    }
+    for (const [id, row] of [...rows]) {
+      if (!siteInfo.has(id)) {
+        row.li.remove();
+        rows.delete(id);
+        statusShown.delete(id);
+      } else if (!pageSet.has(id)) {
+        row.li.remove();
+      }
+    }
+    if (!focusInApps) {
+      pageIds.forEach((id, index) => {
+        const row = rows.get(id);
+        if (!row) return;
+        const target = appsEl.children[index] || null;
+        if (target !== row.li) appsEl.insertBefore(row.li, target);
       });
-    pagination.hidden = matches.length <= pageSize;
-    previous.disabled = page === 0;
-    next.disabled = (page + 1) * pageSize >= matches.length;
-    container.querySelector<HTMLElement>("[data-flow-range]")!.textContent =
-      matches.length
-        ? `${page * pageSize + 1}–${Math.min((page + 1) * pageSize, matches.length)} of ${matches.length} hosts`
-        : "No matching hosts";
-    // Announce search results even when pagination is unnecessary.
-    search.setAttribute(
-      "aria-description",
-      `${matches.length} matching hosts. Search changes this diagram only.`,
-    );
-    updateCounts();
+    }
+    updateSummary();
+    updateSources();
+    updateTools(visible.length, pages);
     draw();
   }
-  function pulse(event: FlowEvent) {
-    if (
-      disposed ||
-      motion.matches ||
-      document.hidden ||
-      !details.open ||
-      effects.size >= 16
-    )
-      return;
-    const path = paths.get(event.site_id);
-    if (!path) return;
-    const dot = document.createElementNS(svg.namespaceURI, "circle");
-    dot.setAttribute("r", "3");
-    dot.setAttribute("cy", event.blocked ? "3" : "-3");
-    dot.setAttribute(
-      "class",
-      "local-flow-packet " + (event.blocked ? "live-blocked" : "live-allowed"),
-    );
-    dot.setAttribute("data-outcome", event.blocked ? "blocked" : "allowed");
-    const move = document.createElementNS(
-      svg.namespaceURI,
-      "animateMotion",
-    ) as SVGAnimateMotionElement;
-    move.setAttribute("path", path);
-    move.setAttribute("dur", "1.8s");
-    move.setAttribute("begin", "indefinite");
-    move.setAttribute("fill", "freeze");
-    move.setAttribute("calcMode", "paced");
-    dot.append(move);
-    packets.append(dot);
-    move.beginElement();
-    const timer = setTimeout(() => {
-      dot.remove();
-      effects.delete(timer);
-    }, 1800);
-    effects.add(timer);
+
+  function updateSummary() {
+    let tb = 0,
+      to = 0,
+      usualSum = 0;
+    let usualKnown = true;
+    for (const app of views) {
+      const lanBad = hideLan ? app.total.lanBad : 0;
+      const lanOk = hideLan ? app.total.lanOk : 0;
+      tb += app.total.bad - lanBad;
+      to += app.total.ok - lanOk;
+      if (app.usual === null) usualKnown = false;
+      else usualSum += app.usual;
+    }
+    const statuses = views.map((app) => app.status);
+    const attack = statuses.filter((status) => status === "under_attack").length;
+    const toCheck = statuses.filter(
+      (status) => status !== "normal" && status !== "disabled",
+    ).length;
+    sum("requests").innerHTML = `${n0(tb + to)}<small>${n0(to)} allowed</small>`;
+    sum("blocked").innerHTML = `${n0(tb)}<small>${
+      usualKnown ? `usually about ${Math.round(usualSum)}` : "usually not known yet"
+    }</small>`;
+    sum("check").innerHTML = `${toCheck} of ${views.length}<small>${
+      attack ? `${attack} under attack` : "none under attack"
+    }</small>`;
+    const time = stamp.toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const state = paused
+      ? "Paused, not live"
+      : current
+        ? "Live"
+        : "Not current, data cannot be read";
+    sum("updated").innerHTML = `${time}<small class="${paused || !current ? "is-warn" : ""}">${state}</small>`;
   }
-  all.onclick = () => filter("");
-  search.oninput = () => {
-    query = search.value.trim().toLocaleLowerCase();
-    page = 0;
-    renderHosts();
-  };
-  search.onkeydown = (event) => {
-    if (event.key === "Escape" && search.value) {
-      event.preventDefault();
-      search.value = "";
-      query = "";
-      page = 0;
-      renderHosts();
+
+  function updateSources() {
+    const numbers = lineNumbers();
+    netCounts.innerHTML = `${n0(numbers.net)} requests${numbers.netBlocked ? `<br><i>${numbers.netBlocked} blocked</i>` : ""}`;
+    lanCounts.innerHTML = hideLan
+      ? "Hidden"
+      : `${n0(numbers.lan)} requests${numbers.lanBlocked ? `<br><i>${numbers.lanBlocked} blocked</i>` : ""}`;
+    lanButton.classList.toggle("is-off", hideLan);
+    for (const key of ["internet", "lan"] as const) {
+      const button = key === "internet" ? netButton : lanButton;
+      button.setAttribute("aria-pressed", String(source === key));
+      button.classList.toggle("is-dim", !!source && source !== key);
     }
-  };
-  previous.onclick = () => {
-    page--;
-    renderHosts();
-  };
-  next.onclick = () => {
-    page++;
-    renderHosts();
-  };
-  const resized = new ResizeObserver(() => {
-    if (disposed) return;
-    const size = layout.clientWidth <= 680 ? 6 : 12;
-    if (pageSize !== size) {
-      const matches = matching();
-      const index = matches.findIndex((site) => String(site.id) === selected);
-      const anchor =
-        index >= page * pageSize && index < (page + 1) * pageSize
-          ? index
-          : page * pageSize;
-      pageSize = size;
-      page = Math.floor(anchor / size);
-      renderHosts();
-    } else draw();
+    const scopeAll = numbers.ok + numbers.bad;
+    const share =
+      scopeAll > 0
+        ? numbers.bad > 0 && numbers.bad / scopeAll < 0.01
+          ? "<1"
+          : String(Math.round((numbers.bad / scopeAll) * 100))
+        : "0";
+    percent.textContent = `${share}%`;
+    const one = selected
+      ? views.find((app) => app.id === Number(selected))
+      : undefined;
+    hubNote.textContent = one
+      ? `of ${one.name} traffic blocked`
+      : source
+        ? `of ${source === "lan" ? "LAN" : "internet"} traffic blocked`
+        : "of traffic blocked";
+    stopCount.textContent = `${n0(numbers.bad)} blocked`;
+    stop.classList.toggle("is-zero", numbers.bad === 0);
+    showAll.hidden = !selected && !source;
+    pauseButton.setAttribute("aria-pressed", String(paused));
+    pauseButton.textContent = paused ? "Resume updates" : "Pause updates";
+    hideBox.checked = hideLan;
+    dotsBox.checked = moving;
+    hint.hidden = !sharedPrivate;
+    if (sharedPrivate) {
+      hintText.textContent = `Every request in this sample came from ${sharedPrivate}. A proxy or container network probably hides the real clients.`;
+    }
+  }
+
+  function updateTools(count: number, pages: number) {
+    const needSearch = count > pageSize || !!query;
+    search.hidden = !needSearch;
+    pager.hidden = pages <= 1;
+    tools.hidden = !needSearch && pages <= 1;
+    if (!tools.hidden && count) {
+      const from = page * pageSize + 1;
+      const to = Math.min(count, (page + 1) * pageSize);
+      range.textContent = `${from}–${to} of ${count}`;
+    }
+    prev.disabled = page <= 0;
+    next.disabled = page >= pages - 1;
+  }
+
+  function applyControls() {
+    panel.classList.toggle("is-paused", paused);
+    updateSummary();
+    updateSources();
+    if (paused || !moving || reduced.matches) clearDots();
+  }
+
+  showAll.addEventListener("click", () => {
+    selected = "";
+    source = "";
+    filter("");
+    render();
+    pauseButton.focus({ preventScroll: true });
   });
-  resized.observe(layout);
-  details.addEventListener("toggle", draw);
-  motion.addEventListener("change", clear);
-  renderHosts();
-  const update = (
-    events: FlowEvent[],
-    selection: string,
-    fresh: FlowEvent[] = [],
-  ) => {
-    if (disposed) return;
-    if (!events.length) clear();
-    const changed = selected !== selection;
-    selected = selection;
-    totals = new Map();
-    for (const event of events) {
-      const value = totals.get(event.site_id) || { allowed: 0, blocked: 0 };
-      if (event.blocked) value.blocked++;
-      else value.allowed++;
-      totals.set(event.site_id, value);
-    }
-    container.querySelector<HTMLElement>("[data-flow-total]")!.textContent =
-      `${number.format(events.length)} sampled requests`;
-    if (changed && selected) {
-      const hadQuery = !!query;
-      const priorPage = page;
-      const focused =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement.dataset.flowFilter
-          : undefined;
-      query = "";
-      search.value = "";
-      page = Math.max(
-        0,
-        Math.floor(
-          ordered.findIndex((site) => String(site.id) === selected) / pageSize,
-        ),
-      );
-      if (hadQuery || page !== priorPage) {
-        renderHosts();
-        if (focused === selected)
-          branches
-            .querySelector<HTMLButtonElement>(
-              `[data-flow-filter="${selected}"]`,
-            )
-            ?.focus();
-      } else {
-        updateCounts();
-        draw();
-      }
+  for (const key of ["internet", "lan"] as const) {
+    const button = key === "internet" ? netButton : lanButton;
+    button.addEventListener("click", () => {
+      source = source === key ? "" : key;
+      selected = "";
+      filter("");
+      render();
+    });
+  }
+  dotsBox.addEventListener("change", () => {
+    moving = dotsBox.checked;
+    saveDotsPreference(moving);
+    if (!moving) clearDots();
+  });
+  hideBox.addEventListener("change", () => {
+    controls.onHideLan(hideBox.checked);
+  });
+  pauseButton.addEventListener("click", () => {
+    controls.onPause(!paused);
+  });
+  searchInput.addEventListener("input", () => {
+    query = searchInput.value.trim();
+    page = 0;
+    render();
+  });
+  prev.addEventListener("click", () => {
+    page = Math.max(0, page - 1);
+    render();
+  });
+  next.addEventListener("click", () => {
+    page += 1;
+    render();
+  });
+  appsEl.addEventListener("pointerdown", () => {
+    held = true;
+    pointerInApps = true;
+  });
+  appsEl.addEventListener("pointerenter", () => {
+    pointerInApps = true;
+  });
+  appsEl.addEventListener("pointerleave", () => {
+    pointerInApps = false;
+  });
+  appsEl.addEventListener("focusin", () => {
+    focusInApps = true;
+  });
+  appsEl.addEventListener("focusout", (event) => {
+    if (!appsEl.contains(event.relatedTarget as Node | null)) focusInApps = false;
+  });
+  const releasePointer = () => {
+    held = false;
+  };
+  document.addEventListener("pointerup", releasePointer, true);
+  document.addEventListener("pointercancel", releasePointer, true);
+  const motionListener = () => {
+    if (reduced.matches) clearDots();
+  };
+  reduced.addEventListener("change", motionListener);
+
+  const sizing = new ResizeObserver(() => {
+    const nextNarrow = container.clientWidth <= 900;
+    const nextSize = nextNarrow ? 6 : 12;
+    if (nextNarrow !== narrow || nextSize !== pageSize) {
+      narrow = nextNarrow;
+      pageSize = nextSize;
+      render();
     } else {
-      updateCounts();
       draw();
     }
-    fresh.slice(-16).forEach(pulse);
-  };
-  return Object.assign(update, {
-    dispose: () => {
-      disposed = true;
-      clear();
-      resized.disconnect();
-      details.removeEventListener("toggle", draw);
-      motion.removeEventListener("change", clear);
-    },
   });
+  sizing.observe(container);
+  const flowSizing = new ResizeObserver(() => draw());
+  flowSizing.observe(flow);
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (const entry of statusShown.values())
+      if (entry.timer) clearTimeout(entry.timer);
+    clearDots();
+    document.removeEventListener("pointerup", releasePointer, true);
+    document.removeEventListener("pointercancel", releasePointer, true);
+    reduced.removeEventListener("change", motionListener);
+    sizing.disconnect();
+    flowSizing.disconnect();
+    panel.remove();
+  }
+
+  render();
+
+  return {
+    update(nextEvents, nextSelected, fresh, meta) {
+      if (disposed) return;
+      void nextEvents;
+      selected = nextSelected || "";
+      totals = new Map((meta.totals || []).map((total) => [total.site_id, total]));
+      statusData = new Map(
+        (meta.statuses || []).map((status) => [status.site_id, status]),
+      );
+      sharedPrivate = meta.sharedPrivateClient || "";
+      current = meta.current !== false;
+      if (current) stamp = new Date();
+      render();
+      queuePulses(fresh);
+    },
+    setControls(nextHideLan, nextPaused) {
+      if (disposed) return;
+      if (nextHideLan && source === "lan") source = "";
+      hideLan = nextHideLan;
+      if (nextPaused && !paused) {
+        for (const entry of statusShown.values()) {
+          if (entry.timer) clearTimeout(entry.timer);
+          entry.timer = undefined;
+          entry.pending = undefined;
+        }
+        clearDots();
+      }
+      paused = nextPaused;
+      applyControls();
+    },
+    dispose,
+  };
 }
