@@ -1,0 +1,55 @@
+# Reference high-availability topology (docs/high-availability.md).
+#
+#   docker compose -f compose.yaml -f compose.redis.yaml -f compose.ha.yaml up -d
+#
+# Two Aegis replicas share one PostgreSQL instance and the optional shared
+# counter store. HAProxy is an example TCP pass-through load balancer: any TCP
+# load balancer that health-checks /readyz and sends a PROXY protocol v2 header
+# works the same way (deploy/haproxy.cfg is the example configuration).
+# PostgreSQL here is still a single instance; the reference database recovery
+# approach is in docs/high-availability.md, not in this file.
+services:
+  # The single-replica service from compose.yaml is replaced by the two
+  # replicas below. It keeps its definition for the base compose file but is
+  # parked in a profile so a plain `up` cannot start it beside them.
+  app:
+    profiles: ["single-replica"]
+  app_a:
+    extends:
+      file: compose.yaml
+      service: app
+    environment:
+      PROXY_PROTOCOL: "true"
+    ports: !override
+      - "${AEGIS_A_MANAGEMENT_PUBLISH:-127.0.0.1:9091}:9090"
+  app_b:
+    extends:
+      file: compose.yaml
+      service: app
+    environment:
+      PROXY_PROTOCOL: "true"
+    ports: !override
+      - "${AEGIS_B_MANAGEMENT_PUBLISH:-127.0.0.1:9092}:9090"
+  lb:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    user: "10001:10001"
+    depends_on:
+      app_a:
+        condition: service_started
+      app_b:
+        condition: service_started
+    ports:
+      - "${HTTP_PUBLISH:-0.0.0.0:80}:8080"
+      - "${HTTPS_PUBLISH:-0.0.0.0:443}:8443"
+    configs:
+      - source: haproxy_config
+        target: /usr/local/etc/haproxy/haproxy.cfg
+    read_only: true
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=16m"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+configs:
+  haproxy_config:
+    file: ./deploy/haproxy.cfg

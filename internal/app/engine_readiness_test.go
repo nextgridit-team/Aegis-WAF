@@ -320,6 +320,45 @@ func TestReadyzLoadsEngineAddedWhileLoading(t *testing.T) {
 	a.Close()
 }
 
+func TestReadyzReadyWhenConfigurationChangesToEnginesFree(t *testing.T) {
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	optionsA, keyA := readinessOptions(t, set, 1)
+	optionsB, keyB := readinessOptions(t, set, 2)
+	first := warmBindingSnapshot(t, 1, set, optionsA)
+	a := warmTestApp()
+	a.active.Store(first)
+	release := holdEngineWarm(t, a, keyA)
+	a.startEngineWarm(first)
+	if a.enginesWarmDone.Load() || managementCode(a, "/readyz") != http.StatusServiceUnavailable {
+		t.Fatal("readyz answered ready while the engine was loading")
+	}
+	// The configuration changes to one without engines while the load holds.
+	noEngines := &snapshot{version: 2, routes: map[string]*route{"plain.test": {site: Site{ID: 1}}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "No engine", Priority: 10000}}}}
+	a.activateSnapshot(noEngines)
+	if code := managementCode(a, "/readyz"); code != http.StatusOK || !a.ready() {
+		t.Fatalf("readyz after the change to a configuration without engines: %d", code)
+	}
+	release()
+	waitForCondition(t, "engine load ending on the engines-free configuration", func() bool { return a.enginesWarmDone.Load() })
+	// A later change back to a configuration with engines stays ready: the
+	// finished load does not resume for its keys and readiness is not cleared.
+	third := warmBindingSnapshot(t, 3, set, optionsB)
+	a.activateSnapshot(third)
+	if code := managementCode(a, "/readyz"); code != http.StatusOK || !a.ready() {
+		t.Fatalf("readyz after the change back to engines: %d", code)
+	}
+	if engineWarmAttempted(a, keyB) {
+		t.Fatal("the finished load resumed for the engines of a later snapshot")
+	}
+	if a.engines.lookup(keyB) != nil {
+		t.Fatal("the finished load resumed for the engines of a later snapshot")
+	}
+	a.Close()
+}
+
 func TestReadyzLoadsEnginesAddedAcrossSuccessivePasses(t *testing.T) {
 	set, e := bundledSignatureSet()
 	if e != nil {
