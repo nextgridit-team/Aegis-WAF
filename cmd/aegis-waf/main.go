@@ -181,6 +181,10 @@ func run() error {
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "alert-evaluation", a.AlertWorker) }()
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "notification-delivery", a.NotificationWorker) }()
 	go func() { defer wg.Done(); a.RunWorker(workerCtx, "log-maintenance", a.LogMaintenanceWorker) }()
+	go func() {
+		defer wg.Done()
+		a.RunWorker(workerCtx, "traffic-minutes", a.TrafficMinuteWorker)
+	}()
 	errs := make(chan error, 3)
 	for i, s := range servers {
 		go func(i int, s *http.Server) {

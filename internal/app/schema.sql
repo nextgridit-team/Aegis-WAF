@@ -550,3 +550,30 @@ INSERT INTO schema_version VALUES (43) ON CONFLICT DO NOTHING;
 -- carry the earlier numbers on main.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS api_contract_violations jsonb NOT NULL DEFAULT '[]';
 INSERT INTO schema_version VALUES (44) ON CONFLICT DO NOTHING;
+
+-- Version 45: last-minute Live traffic flow totals (#520). The live feed
+-- shows the newest 200 requests, which a flood on one application can crowd
+-- out. Each recorded row carries its LAN/internet source (written at log time,
+-- empty on rows from before this version and classified in SQL then), and the
+-- covering index keeps the every-second last-minute aggregate a cheap
+-- index-only scan.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS source_network text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS access_logs_live_totals ON access_logs(at) INCLUDE (site_id, blocked, source_network);
+INSERT INTO schema_version VALUES (45) ON CONFLICT DO NOTHING;
+
+-- Version 46: per-minute traffic totals (#520). One compact row per minute and
+-- application keeps seven days of allowed and blocked counts per source for
+-- the Traffic flow trends and the usual baseline. One replica fills complete
+-- minutes from the durable access log; a missed minute is filled in later and
+-- the primary key keeps a minute from being counted twice.
+CREATE TABLE IF NOT EXISTS access_minute_totals (
+  minute timestamptz NOT NULL,
+  site_id bigint NOT NULL,
+  internet_allowed bigint NOT NULL DEFAULT 0,
+  internet_blocked bigint NOT NULL DEFAULT 0,
+  lan_allowed bigint NOT NULL DEFAULT 0,
+  lan_blocked bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (minute, site_id)
+);
+CREATE INDEX IF NOT EXISTS access_minute_totals_minute ON access_minute_totals(minute);
+INSERT INTO schema_version VALUES (46) ON CONFLICT DO NOTHING;

@@ -17,7 +17,7 @@ func (a *App) liveTraffic(w http.ResponseWriter, r *http.Request, _ identity) er
 	}
 	localFilter := ""
 	if excludeLocal {
-		localFilter = " AND l.location_source NOT IN ('local_reference','local_unlocated')"
+		localFilter = liveLANExcludeSQL("l")
 	}
 	site := int64(0)
 	if raw := r.URL.Query().Get("site_id"); raw != "" {
@@ -54,10 +54,27 @@ func (a *App) liveTraffic(w http.ResponseWriter, r *http.Request, _ identity) er
 	if e != nil {
 		return e
 	}
+	var sharedPrivate string
+	raw, sharedPrivate, e = liveClientNetworks(raw)
+	if e != nil {
+		return e
+	}
+	totals, e := a.liveTrafficTotals(ctx, localFilter)
+	if e != nil {
+		return e
+	}
+	statuses, e := a.liveTrafficStatuses(ctx, totals, sharedPrivate)
+	if e != nil {
+		return e
+	}
 	location := map[string]any{"public_ip": gateway["public_ip"], "country": gateway["country"], "region": gateway["region"]}
 	if point := livePointFor(city, gateway["country"], gateway["public_ip"]); point != nil {
 		location["map_point"] = point
 	}
-	respond(w, 200, map[string]any{"exclude_local": excludeLocal, "gateway_location": location, "events": json.RawMessage(raw), "at": time.Now().UTC(), "site_id": site, "limit": 200, "window_seconds": 60, "refresh_seconds": 1})
+	body := map[string]any{"exclude_local": excludeLocal, "gateway_location": location, "events": json.RawMessage(raw), "application_totals": totals, "application_status": statuses, "at": time.Now().UTC(), "site_id": site, "limit": 200, "window_seconds": 60, "refresh_seconds": 1}
+	if sharedPrivate != "" {
+		body["shared_private_client"] = sharedPrivate
+	}
+	respond(w, 200, body)
 	return nil
 }
