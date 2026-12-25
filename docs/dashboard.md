@@ -8,9 +8,11 @@ Every replica publishes a small PostgreSQL heartbeat once per second. The dashbo
 
 ## Application protection overview
 
-The dashboard shows protection totals for Protected, Watching, Partly protected, Not protected and Off, and lists each application's server-computed protection state. Each total links to Applications filtered to that state, and the same totals and per-application states are available from `GET /api/dashboard` as `protection_totals` and `application_statuses`, using the same read scope as the rest of the dashboard and `list_applications`. See [application protection](applications.md#understand-protection) for the state definitions, reasons, per-scope details and one-click fixes. Certificate and upstream problems stay in separate badges and never alter the protection total.
+The dashboard shows protection totals for Protected, Watching, Partly protected, Not protected and Off, and lists each application's server-computed protection state. The panel sits directly below the top traffic figures and lists applications that need work first (Not protected, Partly protected, Watching), at most eight, with a link to all applications; the totals always count every application in the caller's scope. Each total links to Applications filtered to that state, and the same totals and per-application states are available from `GET /api/dashboard` as `protection_totals` and `application_statuses`, using the same read scope as the rest of the dashboard and `list_applications`. See [application protection](applications.md#understand-protection) for the state definitions, reasons, per-scope details and one-click fixes. Certificate and upstream problems stay in separate badges and never alter the protection total.
 
 ![Dashboard protection totals and application states using synthetic fixture data](screenshots/protection-status/dashboard-all-states-1440-light.png)
+
+[820px](screenshots/protection-status/dashboard-all-states-820-light.png) · [390px](screenshots/protection-status/dashboard-all-states-390-light.png)
 
 ## Country map
 
