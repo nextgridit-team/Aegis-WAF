@@ -270,8 +270,13 @@ def field_cases():
     star_body = multipart_body(BASIC_BOUNDARY, [
         (["Content-Disposition: form-data; name=\"upload\"; filename*=UTF-8''caf%C3%A9.txt"], b"filedata"),
     ])
-    cases.append(http_case("field-multipart-filename-star", "field", "multipart filename encoded with RFC 5987", multipart_request(
-        f"{MULTIPART_TYPE}; boundary={BASIC_BOUNDARY}", star_body), "differential", severity="low", finding="#512"))
+    cases.append(http_case("field-multipart-filename-star", "field", "filename* without filename is refused (RFC 7578)", multipart_request(
+        f"{MULTIPART_TYPE}; boundary={BASIC_BOUNDARY}", star_body), "rejected"))
+    both_body = multipart_body(BASIC_BOUNDARY, [
+        (["Content-Disposition: form-data; name=\"upload\"; filename=\"cafe.txt\"; filename*=UTF-8''caf%C3%A9.txt"], b"filedata"),
+    ])
+    cases.append(http_case("field-multipart-filename-both", "field", "multipart filename and RFC 5987 filename* together", multipart_request(
+        f"{MULTIPART_TYPE}; boundary={BASIC_BOUNDARY}", both_body), "differential", severity="low", finding="#512"))
     cases.append(http_case("field-multipart-missing-boundary", "field", "multipart Content-Type without a boundary", multipart_request(
         MULTIPART_TYPE, BASIC_MULTIPART), "rejected"))
     lf_body = multipart_body(BASIC_BOUNDARY, [
