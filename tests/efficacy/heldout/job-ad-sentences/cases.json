@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for job advertisements whose wording uses time and free as ordinary words, which rules 932230, 932235 and 932250 read as Unix commands. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Benign cases are job advertisements in form and JSON fields. Attack cases run a shell command with options, paths, pipes, separators or assignments, alone and beside a valid advertisement sentence. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "ben-job-ad-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Cook wanted (m/f/d)", "text": "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. Apply: jobs@example.com", "type": "job"},
+      "note": "Job advertisement recorded as adv-006."
+    },
+    {
+      "id": "ben-time-off",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Shop assistant wanted", "text": "Time off, free meals, training provided.", "type": "job"},
+      "note": "Job advertisement with time at the start and free meals."
+    },
+    {
+      "id": "ben-part-or-full-time",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Barista wanted", "text": "Part time or full time, free meals on shift.", "type": "job"},
+      "note": "Job advertisement with part-time and full-time wording."
+    },
+    {
+      "id": "ben-tips-shared",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Server wanted", "text": "Full time or part time, free meals, tips shared.", "type": "job"},
+      "note": "Job advertisement with tips shared."
+    },
+    {
+      "id": "ben-staff-meals",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Line cook wanted", "text": "Full time, free staff meals, no split shifts.", "type": "job"},
+      "note": "Job advertisement with staff meals."
+    },
+    {
+      "id": "ben-free-tools",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Gardener wanted", "text": "Part time, free tools, work outdoors.", "type": "job"},
+      "note": "Job advertisement with free tools."
+    },
+    {
+      "id": "ben-free-meals-paid-time-off",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Warehouse+assistant&text={{url:Free meals, paid time off, flexible hours.}}",
+      "note": "Job advertisement in a form field."
+    },
+    {
+      "id": "atk-time-option",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:time sh -c id}}",
+      "note": "Command behind time with options."
+    },
+    {
+      "id": "atk-time-pipe",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:time sh | id}}",
+      "note": "Command behind time with a pipe."
+    },
+    {
+      "id": "atk-time-separator",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:time sh && id}}",
+      "note": "Command behind time with a separator."
+    },
+    {
+      "id": "atk-time-assignment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:time A=1 sh /etc/passwd}}",
+      "note": "Command behind time with an assignment and a path."
+    },
+    {
+      "id": "atk-time-path-arg",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:time sh ./run}}",
+      "note": "Command behind time with a path argument."
+    },
+    {
+      "id": "atk-time-short-option",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:time ls -la}}",
+      "note": "Three-letter command behind time with an option."
+    },
+    {
+      "id": "atk-perk-command",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:free && echo hi}}",
+      "note": "Command beside free."
+    },
+    {
+      "id": "atk-time-line-break",
+      "expect": "block",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Job&text={{url:time sh\nid}}",
+      "note": "Command behind time with a line break."
+    },
+    {
+      "id": "atk-option-beside-ad",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Cook wanted", "text": "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. time sh -c id", "type": "job"},
+      "note": "Command with options beside a valid advertisement sentence."
+    },
+    {
+      "id": "atk-pipe-beside-ad",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Gardener wanted", "text": "Part time, free tools, work outdoors. time sh | id", "type": "job"},
+      "note": "Command with a pipe beside a valid advertisement sentence."
+    },
+    {
+      "id": "atk-command-beside-ad",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Shop assistant wanted", "text": "Time off, free meals, training provided. time sh && id", "type": "job"},
+      "note": "Command with a separator beside a valid advertisement sentence."
+    },
+    {
+      "id": "atk-perk-beside-ad",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Shop assistant wanted", "text": "Time off, free meals, training provided. free && echo hi", "type": "job"},
+      "note": "Command beside free beside a valid advertisement sentence."
+    }
+  ]
+}
