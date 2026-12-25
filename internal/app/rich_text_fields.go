@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/corazawaf/coraza/v3/collection"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 )
@@ -99,12 +100,20 @@ func richTextArgument(state plugintypes.TransactionState, waivers richTextWaiver
 // name: a form, multipart or JSON value.
 func bodyArgument(state plugintypes.TransactionState, key string) bool {
 	post := state.Variables().ArgsPost()
-	return post != nil && len(post.Get(key)) > 0
+	if post == nil {
+		return false
+	}
+	keyed, ok := post.(collection.Keyed)
+	return ok && len(literalArgumentValues(keyed, key)) > 0
 }
 
 // queryArgument reports whether the query-string argument collection
 // carries the name.
 func queryArgument(state plugintypes.TransactionState, key string) bool {
 	get := state.Variables().ArgsGet()
-	return get != nil && len(get.Get(key)) > 0
+	if get == nil {
+		return false
+	}
+	keyed, ok := get.(collection.Keyed)
+	return ok && len(literalArgumentValues(keyed, key)) > 0
 }
