@@ -206,6 +206,22 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 	if report.DryRun {
 		t.Fatal("apply reported as dry run")
 	}
+	// The restored application carries no private key yet, so it is restored
+	// disabled with a recovery-pending checklist naming the missing key (#410).
+	if len(report.Recovery) != 1 || report.Recovery[0].Site != "Drill app" {
+		t.Fatalf("recovery checklist missing: %+v", report.Recovery)
+	}
+	if len(report.Recovery[0].Missing) != 1 || report.Recovery[0].Missing[0].Kind != recoveryKindCertificateKey {
+		t.Fatalf("recovery checklist wrong: %+v", report.Recovery[0].Missing)
+	}
+	var restoredPending, restoredEnabled bool
+	var restoredDeps []byte
+	if e := b.db.QueryRow(ctx, "SELECT recovery_pending,enabled,recovery_dependencies FROM sites WHERE name='Drill app'").Scan(&restoredPending, &restoredEnabled, &restoredDeps); e != nil {
+		t.Fatalf("restored recovery state missing: %v", e)
+	}
+	if !restoredPending || restoredEnabled {
+		t.Fatalf("restored site pending=%v enabled=%v", restoredPending, restoredEnabled)
+	}
 
 	// Round trip: exported semantics exist on the target with local IDs.
 	var restoredChain string
@@ -260,6 +276,25 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 		t.Fatalf("log settings not restored: %d %v", retention, e)
 	}
 
+	// A recovery-pending application serves no traffic at all, then serves
+	// the same protection once its certificate key is restored and it is
+	// enabled (#410).
+	if e := b.refresh(ctx); e != nil {
+		t.Fatalf("restored configuration does not load: %v", e)
+	}
+	if code, body := probe(b, "/safe"); code == 202 || body == "application response" {
+		t.Fatalf("recovery-pending application still serves traffic: %d %s", code, body)
+	}
+	var restoredCertID, restoredSiteID int64
+	if e := b.db.QueryRow(ctx, "SELECT id FROM certificates WHERE name='Drill TLS'").Scan(&restoredCertID); e != nil {
+		t.Fatal(e)
+	}
+	if e := b.db.QueryRow(ctx, "SELECT id FROM sites WHERE name='Drill app'").Scan(&restoredSiteID); e != nil {
+		t.Fatal(e)
+	}
+	d.call("PUT", fmt.Sprintf("/api/certificates/%d", restoredCertID), map[string]string{"name": "Drill TLS", "chain_pem": chain, "private_key_pem": key}, 200)
+	d.call("PUT", fmt.Sprintf("/api/sites/%d", restoredSiteID), map[string]any{"name": "Drill app", "hostnames": []string{"drill.example.com"}, "upstream": upstream.URL, "certificate_id": restoredCertID, "redirect_https": false, "preserve_host": false, "enabled": true}, 200)
+
 	// THE DRILL: policies compile on the fresh deployment (refresh runs the
 	// full load-path validation) and the WAF serves the same protection.
 	if e := b.refresh(ctx); e != nil {
@@ -295,7 +330,7 @@ func TestConfigImportRejectsUnknownVersion(t *testing.T) {
 	drillLogin(t, &c, cfg, "admin", "version guard password")
 	bundle := configBundle{BundleVersion: configBundleVersion + 1, Secrets: "excluded", SchemaVersion: 1}
 	data := c.call("POST", "/api/config-import", map[string]any{"bundle": bundle, "dry_run": true}, 400)
-	if !bytes.Contains(data, []byte("unsupported bundle version 2")) {
+	if !bytes.Contains(data, []byte(fmt.Sprintf("unsupported bundle version %d", configBundleVersion+1))) {
 		t.Fatalf("missing version error: %s", data)
 	}
 	// A newer database schema in the bundle is equally refused.

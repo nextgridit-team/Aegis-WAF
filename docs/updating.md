@@ -110,9 +110,12 @@ Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-cred
 
 Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode API contract validation; the column defaults to an empty list and requires no operator action. Sealed recovery caches move to format 10 (compiled per-application contracts): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
-
 ## Application protection status and Observe defaults
 
 Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.
 
 The protection state is derived from the gateway's own policy selection, stacking and client-address composition. A policy that cannot be loaded or evaluated lowers the state with a reason instead of reporting Protected; local rate limits and bot checks alone never count as inspection. One-click fixes read and write through the normal policy API with revision checks, the caller's permission and audit events. Update every replica before relying on the new fields or fix actions; older builds ignore unknown response fields and cannot display the server state. A changed policy is audited as `policy.protection_blocked`, `site.protection_started_watching` or `site.protection_started_blocking`; a cloned baseline is audited as `policy.created`.
+
+## Restore recovery state (schema 45)
+
+Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).
