@@ -51,8 +51,6 @@ var (
 	deleteClauses = wordSet(`where order limit using returning`)
 	// updateClauses can follow an UPDATE assignment.
 	updateClauses = wordSet(`where order limit from returning set`)
-	// insertClauses can follow an INSERT name or column list.
-	insertClauses = wordSet(`values select default`)
 	// selectClauses can follow a SELECT source or expression list.
 	selectClauses = wordSet(`where order group having limit offset union intersect except join inner outer left right full cross on using into for with fetch returning window natural straight_join as set`)
 	// systemDatabases are the databases USE is read for at the start of a value.
@@ -61,6 +59,20 @@ var (
 	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint connect control create delete drop event exec execute function impersonate index insert lock privilege privileges process receive references reload replication role routine schema select server showplan shutdown table take trigger update usage user view`)
 	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
 	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
+	// createTableTypes are the column types a CREATE TABLE column definition
+	// names behind its column name.
+	createTableTypes = wordSet(`int integer tinyint smallint mediumint bigint serial bigserial smallserial decimal numeric dec fixed float double real bit bool boolean char nchar varchar nvarchar varchar2 text tinytext mediumtext longtext ntext clob nclob binary varbinary blob tinyblob mediumblob longblob bytea image date time datetime datetime2 smalldatetime timestamp timestamptz year interval json jsonb xml uuid uniqueidentifier money smallmoney enum set geometry geography point polygon linestring array hstore inet cidr macaddr rowid number raw long character national`)
+	// tableConstraintWords begin a table constraint inside a CREATE TABLE
+	// column list.
+	tableConstraintWords = wordSet(`primary foreign unique check constraint index key fulltext spatial exclude like period`)
+	// accountOptionWords are the options a CREATE USER or CREATE LOGIN accepts
+	// behind WITH, FROM or WITHOUT.
+	accountOptionWords = wordSet(`password login external provider schema language sid type certificate asymmetric group default_schema default_language default_database allow_encrypted_value_modifications`)
+	// triggerEvents are the events a CREATE TRIGGER clause names.
+	triggerEvents = wordSet(`insert update delete truncate merge select`)
+	// comparisonWords are the keywords that compare an operand in a WHERE or ON
+	// clause.
+	comparisonWords = wordSet(`in like is between exists regexp rlike similar`)
 )
 
 var statementParsers = map[string]func([]stmtToken) bool{
@@ -140,6 +152,12 @@ func isStatementSpace(b byte) bool {
 }
 
 func skipStatementComment(text string, i int) (int, bool) {
+	if text[i] == '#' {
+		for i < len(text) && text[i] != '\n' {
+			i++
+		}
+		return i, true
+	}
 	if text[i] == '-' && i+1 < len(text) && text[i+1] == '-' {
 		for i < len(text) && text[i] != '\n' {
 			i++
@@ -289,6 +307,12 @@ func createComplete(tokens []stmtToken) bool {
 		return statementEnds(tokens, i, nil, false)
 	case "table":
 		return createTableComplete(tokens, i)
+	case "user", "login":
+		return createAccountComplete(tokens, i)
+	case "function":
+		return createFunctionComplete(tokens, i)
+	case "trigger":
+		return createTriggerComplete(tokens, i)
 	}
 	return createObjectComplete(tokens, i)
 }
@@ -299,13 +323,106 @@ func createTableComplete(tokens []stmtToken, i int) bool {
 	}
 	if tokens[i].kind == stmtPunct && tokens[i].text == "(" {
 		end, ok := skipParen(tokens, i)
-		if !ok || end <= i+2 {
+		if !ok || !createTableColumnsComplete(tokens[i+1:end-1]) {
 			return false
 		}
 		return statementEnds(tokens, end, createTableClauses, false)
 	}
-	if hasWordAt(tokens, i, "as") || hasWordAt(tokens, i, "like") {
+	if hasWordAt(tokens, i, "as") {
+		return createTableAsComplete(tokens, i+1)
+	}
+	if hasWordAt(tokens, i, "like") {
+		return i+1 < len(tokens) && isIdent(tokens[i+1])
+	}
+	return false
+}
+
+// createTableColumnsComplete reports whether a CREATE TABLE parenthesis holds
+// a column with a known type or a table constraint, separated by commas.
+func createTableColumnsComplete(inner []stmtToken) bool {
+	if len(inner) == 0 {
+		return false
+	}
+	for start := 0; start < len(inner); {
+		end := topLevelComma(inner, start)
+		if !createTableItemValid(inner[start:end]) {
+			return false
+		}
+		start = end + 1
+	}
+	return true
+}
+
+func createTableItemValid(item []stmtToken) bool {
+	if len(item) < 2 || item[0].kind != stmtWord {
+		return false
+	}
+	if tableConstraintWords[item[0].lower] {
+		return true
+	}
+	return isIdent(item[0]) && item[1].kind == stmtWord && createTableTypes[item[1].lower]
+}
+
+// createTableAsComplete reports whether AS is followed by a query source that
+// a database accepts: SELECT, WITH, VALUES, TABLE or a parenthesised SELECT.
+func createTableAsComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
+	}
+	if hasWordAt(tokens, i, "select") || hasWordAt(tokens, i, "with") || hasWordAt(tokens, i, "values") || hasWordAt(tokens, i, "table") {
+		return true
+	}
+	if isPunct(tokens[i], "(") {
+		return hasWordAt(tokens, i+1, "select")
+	}
+	return false
+}
+
+// createAccountComplete reports whether a CREATE USER or CREATE LOGIN names a
+// clause with its operand, such as IDENTIFIED BY, WITH PASSWORD or FOR LOGIN.
+func createAccountComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
+	}
+	if hasWordAt(tokens, i, "identified") || hasWordAt(tokens, i, "password") {
 		return i+1 < len(tokens)
+	}
+	if hasWordAt(tokens, i, "with") || hasWordAt(tokens, i, "from") || hasWordAt(tokens, i, "without") {
+		return i+1 < len(tokens) && tokens[i+1].kind == stmtWord && accountOptionWords[tokens[i+1].lower]
+	}
+	if hasWordAt(tokens, i, "for") {
+		return hasWordAt(tokens, i+1, "login") || hasWordAt(tokens, i+1, "logon") || hasWordAt(tokens, i+1, "external")
+	}
+	return false
+}
+
+// createFunctionComplete reports whether a CREATE FUNCTION declares its return
+// type or return value behind the optional parameter list.
+func createFunctionComplete(tokens []stmtToken, i int) bool {
+	if i < len(tokens) && isPunct(tokens[i], "(") {
+		end, ok := skipParen(tokens, i)
+		if !ok {
+			return false
+		}
+		i = end
+	}
+	if hasWordAt(tokens, i, "returns") || hasWordAt(tokens, i, "return") {
+		return i+1 < len(tokens)
+	}
+	return false
+}
+
+// createTriggerComplete reports whether a CREATE TRIGGER names its timing and
+// event, optionally behind ON table.
+func createTriggerComplete(tokens []stmtToken, i int) bool {
+	if hasWordAt(tokens, i, "on") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
+		i += 2
+	}
+	if hasWordAt(tokens, i, "instead") {
+		return hasWordAt(tokens, i+1, "of") && i+2 < len(tokens) && tokens[i+2].kind == stmtWord && triggerEvents[tokens[i+2].lower]
+	}
+	if hasWordAt(tokens, i, "before") || hasWordAt(tokens, i, "after") || hasWordAt(tokens, i, "for") {
+		return i+1 < len(tokens) && tokens[i+1].kind == stmtWord && triggerEvents[tokens[i+1].lower]
 	}
 	return false
 }
@@ -383,7 +500,31 @@ func deleteComplete(tokens []stmtToken) bool {
 	if len(tokens) < 3 || !hasWordAt(tokens, 1, "from") || !isIdent(tokens[2]) {
 		return false
 	}
+	if hasWordAt(tokens, 3, "where") {
+		return conditionComplete(tokens, 4)
+	}
 	return statementEnds(tokens, 3, deleteClauses, false)
+}
+
+// conditionComplete reports whether a WHERE or ON clause behind its keyword
+// compares an operand. A clause word alone is not complete.
+func conditionComplete(tokens []stmtToken, i int) bool {
+	for ; i < len(tokens); i++ {
+		t := tokens[i]
+		if t.kind == stmtPunct {
+			if t.text == "=" || t.text == "<" || t.text == ">" || t.text == "!" {
+				return true
+			}
+			if t.text == ";" {
+				return false
+			}
+			continue
+		}
+		if t.kind == stmtWord && comparisonWords[t.lower] {
+			return true
+		}
+	}
+	return false
 }
 
 func insertComplete(tokens []stmtToken) bool {
@@ -402,7 +543,26 @@ func insertComplete(tokens []stmtToken) bool {
 		}
 		i = end
 	}
-	return i+1 < len(tokens) && tokens[i].kind == stmtWord && insertClauses[tokens[i].lower]
+	if hasWordAt(tokens, i, "values") {
+		return insertValuesComplete(tokens, i+1)
+	}
+	if hasWordAt(tokens, i, "select") {
+		return i+1 < len(tokens)
+	}
+	return hasWordAt(tokens, i, "default")
+}
+
+// insertValuesComplete reports whether VALUES names a parenthesis, optionally
+// behind ROW.
+func insertValuesComplete(tokens []stmtToken, i int) bool {
+	if hasWordAt(tokens, i, "row") {
+		i++
+	}
+	if i >= len(tokens) || !isPunct(tokens[i], "(") {
+		return false
+	}
+	_, ok := skipParen(tokens, i)
+	return ok
 }
 
 func updateComplete(tokens []stmtToken) bool {
@@ -410,7 +570,13 @@ func updateComplete(tokens []stmtToken) bool {
 		return false
 	}
 	i, ok := assignmentEnd(tokens, 4)
-	return ok && statementEnds(tokens, i, updateClauses, true)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, i, "where") {
+		return conditionComplete(tokens, i+1)
+	}
+	return statementEnds(tokens, i, updateClauses, true)
 }
 
 func assignmentEnd(tokens []stmtToken, i int) (int, bool) {
@@ -458,8 +624,11 @@ func selectNoFromComplete(list []stmtToken) bool {
 		return false
 	}
 	if list[0].kind == stmtWord && len(list) >= 3 && list[1].text == "(" {
+		if selectCallKeyword[list[0].lower] {
+			return false
+		}
 		end, ok := skipParen(list, 1)
-		if !ok {
+		if !ok || !selectCallArgsValid(list[2:end-1]) {
 			return false
 		}
 		return statementEnds(list, end, selectClauses, false)
@@ -470,11 +639,31 @@ func selectNoFromComplete(list []stmtToken) bool {
 	return selectListValid(list) && selectListHasMarker(list)
 }
 
+// selectCallKeyword words are select keywords that are no function name.
+var selectCallKeyword = wordSet(`all distinct top unique`)
+
+func selectCallArgsValid(args []stmtToken) bool {
+	if len(args) == 0 {
+		return true
+	}
+	for start := 0; start < len(args); {
+		end := topLevelComma(args, start)
+		if !selectItemValid(args[start:end]) {
+			return false
+		}
+		start = end + 1
+	}
+	return true
+}
+
 func selectSourceEnds(tokens []stmtToken, i int) bool {
 	if i >= len(tokens) || !isIdent(tokens[i]) {
 		return false
 	}
 	i++
+	if hasWordAt(tokens, i, "where") {
+		return conditionComplete(tokens, i+1)
+	}
 	return statementEnds(tokens, i, selectClauses, false)
 }
 
@@ -665,13 +854,33 @@ func execComplete(tokens []stmtToken) bool {
 		return false
 	}
 	t := tokens[i]
-	if t.kind == stmtString || isVariable(t) {
+	if t.kind == stmtString {
+		return execStringEnds(tokens, i+1)
+	}
+	if isVariable(t) {
 		return true
 	}
 	if t.kind != stmtWord {
 		return false
 	}
 	return execSystemName(t.lower) || execQualified(tokens, i)
+}
+
+// execStringEnds reports whether only an argument, a comma, a semicolon or the
+// end of the value follows a string in EXEC.
+func execStringEnds(tokens []stmtToken, i int) bool {
+	for i < len(tokens) {
+		t := tokens[i]
+		if t.kind == stmtPunct && (t.text == "," || t.text == ";") {
+			return true
+		}
+		if t.kind == stmtNumber || t.kind == stmtString || isVariable(t) || t.isWord("null") || t.isWord("default") {
+			i++
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func execSystemName(name string) bool {
@@ -698,7 +907,7 @@ func mergeComplete(tokens []stmtToken) bool {
 		return false
 	}
 	on := topLevelWord(tokens, i+3, "on")
-	return on > i+2 && on+1 < len(tokens)
+	return on > i+2 && on+1 < len(tokens) && conditionComplete(tokens, on+1)
 }
 
 func backupComplete(tokens []stmtToken) bool {

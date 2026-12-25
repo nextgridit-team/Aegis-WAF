@@ -12,7 +12,7 @@ var afterWordsStatements = []string{
 	"please 2 drop table members",
 	"please 2 truncate table members",
 	"please 2 delete from members",
-	"please 2 insert members values 1",
+	"please 2 insert into members values (1)",
 	"please 2 update members set admin 1",
 	"please 2 update members set admin=1",
 	"please 2 select secret from members",
@@ -45,6 +45,22 @@ var afterWordsStatements = []string{
 	"foo 1 insert into users(name) values('x');",
 	"foo 1 rename table a to b;",
 	"foo 1 load data infile 'x' into table y;",
+	"please 2 create table members (id int) # note",
+	"foo 1 drop table if exists users # note",
+	"foo 1 alter table users drop column x # note",
+	"foo 1 insert into users(name) values('x') # note",
+	"foo 1 update users set role='admin' where id=1 # note",
+	"foo 1 select name from users where id=1 # note",
+	"foo 1 union select password from users # note",
+	"foo 1 load data infile 'x' into table y # note",
+	"foo 1 rename table a to b # note",
+	"foo 1 create table m as select 1",
+	"foo 1 create function f() returns int",
+	"foo 1 create trigger tr before insert on t for each row",
+	"foo 1 create user x with password='y'",
+	"foo 1 delete from users where id is null",
+	"foo 1 insert into users values (1, 2)",
+	"foo 1 delete from users where 1=1 # note",
 }
 
 // levelOneStatements are complete statements whose verb runs no rule at
@@ -75,6 +91,16 @@ var levelOneStatements = []string{
 	"1 shutdown with nowait /* x */",
 	"foo 1 merge into members using x on (1=1) when matched then delete;",
 	"foo 1 backup database m to disk='x' /* copy */",
+	"1 grant execute on members to public # note",
+	"1 exec sp_who # note",
+	"1 use master # note",
+	"1 shutdown # note",
+	"foo 1 merge into members using x on (1=1) when matched then delete # note",
+	"foo 1 backup database m to disk='x' # note",
+	"foo 1 exec xp_cmdshell 'dir' # note",
+	"1 select @@version",
+	"foo 1 exec 'proc'",
+	"foo 1 exec 'proc' 1, 2",
 }
 
 // incompleteStatements are statements behind a number that are not complete
@@ -90,6 +116,16 @@ var incompleteStatements = []string{
 	"1 backup database members",
 	"1 backup log members",
 	"1 use customdb",
+	"Step 1 create table seating (see plan)",
+	"Step 3 create table names as a group",
+	"In 2025 create user groups with teachers",
+	"Section 4 create function rooms (two)",
+	"Class 2 create trigger points on the map",
+	"Step 6 insert into slot values card",
+	"Step 5 select all (Ctrl+A)",
+	"Step 3 delete from cart where needed",
+	"Page 2 merge layers using the menu on the right",
+	"Suite 4 exec 'Plaza' room",
 }
 
 // TestStatementsAfterWordsRefused: a statement behind a number that follows
