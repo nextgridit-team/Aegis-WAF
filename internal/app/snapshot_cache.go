@@ -615,5 +615,6 @@ func (a *App) restoreSnapshotCache() error {
 	a.active.Store(s)
 	a.cacheRestored.Store(true)
 	a.cacheAvailable.Store(true)
+	a.startEngineWarm(s)
 	return nil
 }

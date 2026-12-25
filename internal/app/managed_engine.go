@@ -174,7 +174,7 @@ type engineCache struct {
 	mu         sync.Mutex
 	entries    map[string]*engineEntry
 	order      *list.List
-	compiling  map[string]bool
+	compiling  map[string]chan struct{}
 	seen       map[string]bool
 	budget     int64
 	bytes      int64
@@ -191,7 +191,7 @@ func newEngineCache(budget int64) *engineCache {
 	if budget < minManagedEngineMemory || budget > maxManagedEngineMemory {
 		budget = defaultManagedEngineMemory
 	}
-	return &engineCache{entries: map[string]*engineEntry{}, order: list.New(), compiling: map[string]bool{}, seen: map[string]bool{}, budget: budget}
+	return &engineCache{entries: map[string]*engineEntry{}, order: list.New(), compiling: map[string]chan struct{}{}, seen: map[string]bool{}, budget: budget}
 }
 
 // lookup returns the cached engine for a key, refreshing its recency.
@@ -238,6 +238,14 @@ func (c *engineCache) install(key string, runtime *managedSignatureRuntime, esti
 	}
 }
 
+// compileSignal returns the channel closed when the in-flight compile for
+// key settles, or nil when no compile is in flight.
+func (c *engineCache) compileSignal(key string) <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.compiling[key]
+}
+
 // acquire resolves the engine for a binding: the cached engine when present,
 // nil when the engine is currently compiling (the caller fails closed for
 // Block with 503 and allows for Observe — inspection is never skipped), and
@@ -258,17 +266,21 @@ func (a *App) acquireManagedEngine(set *signatureSet, key string, options manage
 		a.engines.mu.Unlock()
 		return runtime, nil
 	}
-	if a.engines.compiling[key] {
+	if a.engines.compiling[key] != nil {
 		a.engines.mu.Unlock()
 		return nil, nil
 	}
-	a.engines.compiling[key] = true
+	a.engines.compiling[key] = make(chan struct{})
 	recompiled := a.engines.seen[key]
 	a.engines.seen[key] = true
 	a.engines.mu.Unlock()
 	defer func() {
 		a.engines.mu.Lock()
+		settled := a.engines.compiling[key]
 		delete(a.engines.compiling, key)
+		if settled != nil {
+			close(settled)
+		}
 		a.engines.mu.Unlock()
 	}()
 	runtime, _, e := compileManagedSignatures(*set, options)
