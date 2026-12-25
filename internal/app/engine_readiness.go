@@ -71,47 +71,108 @@ func (a *App) ready() bool {
 	return a.enginesWarmDone.Load() || !snapshotUsesManagedEngines(s)
 }
 
+// activateSnapshot publishes s as the active configuration and tells the
+// startup engine load about it under the same lock the load's finish check
+// takes. A snapshot therefore cannot become active between the load's last
+// look and the moment it reports ready: either the load sees the snapshot's
+// engines or readiness stays unset until they are loaded. It returns the
+// previous snapshot.
+func (a *App) activateSnapshot(s *snapshot) *snapshot {
+	a.engineWarmMu.Lock()
+	defer a.engineWarmMu.Unlock()
+	old := a.active.Swap(s)
+	a.startEngineWarmLocked(s)
+	return old
+}
+
 // startEngineWarm starts the one-time startup load of the engines the
 // snapshot references and returns immediately. The load compiles each
 // distinct key once; a failed build is logged and does not hold readiness
-// back. Later snapshots do not start another pass.
+// back. Snapshots published later do not start another pass: a running load
+// takes their new keys before it reports ready, and after that readiness
+// stays set.
 func (a *App) startEngineWarm(s *snapshot) {
+	a.engineWarmMu.Lock()
+	defer a.engineWarmMu.Unlock()
+	a.startEngineWarmLocked(s)
+}
+
+// startEngineWarmLocked is the body of startEngineWarm; the caller holds
+// engineWarmMu.
+func (a *App) startEngineWarmLocked(s *snapshot) {
+	if a.enginesWarmDone.Load() || a.engineWarmStarted {
+		return
+	}
 	if s == nil || !snapshotUsesManagedEngines(s) {
 		a.enginesWarmDone.Store(true)
 		return
 	}
-	a.engineWarmMu.Lock()
-	if a.engineWarmStarted || a.enginesWarmDone.Load() {
-		a.engineWarmMu.Unlock()
-		return
-	}
 	jobs := snapshotEngineJobs(s)
 	if len(jobs) == 0 {
-		a.engineWarmMu.Unlock()
+		a.enginesWarmDone.Store(true)
 		return
 	}
 	a.engineWarmStarted = true
+	a.engineWarmAttempted = make(map[string]bool, len(jobs))
+	for _, job := range jobs {
+		a.engineWarmAttempted[job.key] = true
+	}
 	if a.engineWarmCtx == nil {
 		a.engineWarmCtx, a.engineWarmCancel = context.WithCancel(context.Background())
 	}
-	ctx := a.engineWarmCtx
-	a.engineWarmMu.Unlock()
-	go a.loadEngineJobs(ctx, jobs)
+	go a.loadEngineJobs(a.engineWarmCtx, jobs)
 }
 
-// loadEngineJobs compiles each engine in order until ctx is cancelled. Every
-// key is attempted once; failures are logged so one broken policy does not
-// hold readiness back.
+// loadEngineJobs compiles each listed engine, then repeats with the engine
+// keys the active snapshot gained while the load was running, until no key
+// is left unattempted; readiness is set only then. Every key is attempted
+// once across the whole load; failures are logged so one broken policy does
+// not hold readiness back.
 func (a *App) loadEngineJobs(ctx context.Context, jobs []engineWarmJob) {
-	for _, job := range jobs {
-		if ctx.Err() != nil {
-			return
+	for len(jobs) > 0 {
+		for _, job := range jobs {
+			if ctx.Err() != nil {
+				return
+			}
+			if !a.loadEngineJob(ctx, job) {
+				return
+			}
 		}
-		if !a.loadEngineJob(ctx, job) {
+		var more bool
+		jobs, more = a.takeNextEngineWarmJobs(ctx)
+		if !more {
 			return
 		}
 	}
-	a.enginesWarmDone.Store(true)
+}
+
+// takeNextEngineWarmJobs returns the engines the active snapshot references
+// that the running load has not attempted yet and marks them attempted, or
+// reports none remaining. The look at the active snapshot and the readiness
+// flag share one lock with activateSnapshot, so the flag is set only when no
+// snapshot that became active before this look still has a key to load. It
+// reports false when the load was cancelled.
+func (a *App) takeNextEngineWarmJobs(ctx context.Context) ([]engineWarmJob, bool) {
+	a.engineWarmMu.Lock()
+	defer a.engineWarmMu.Unlock()
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	if a.engineWarmAttempted == nil {
+		a.engineWarmAttempted = map[string]bool{}
+	}
+	var jobs []engineWarmJob
+	for _, job := range snapshotEngineJobs(a.active.Load()) {
+		if a.engineWarmAttempted[job.key] {
+			continue
+		}
+		a.engineWarmAttempted[job.key] = true
+		jobs = append(jobs, job)
+	}
+	if len(jobs) == 0 {
+		a.enginesWarmDone.Store(true)
+	}
+	return jobs, true
 }
 
 // loadEngineJob compiles one engine the startup load needs, waiting for a

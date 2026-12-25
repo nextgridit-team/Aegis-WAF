@@ -136,6 +136,7 @@ type App struct {
 	enginesWarmDone               atomic.Bool
 	engineWarmMu                  sync.Mutex
 	engineWarmStarted             bool
+	engineWarmAttempted           map[string]bool
 	engineWarmCtx                 context.Context
 	engineWarmCancel              context.CancelFunc
 	cacheMu                       sync.Mutex
@@ -327,8 +328,7 @@ func (a *App) refresh(ctx context.Context) error {
 	if e = tx.Commit(ctx); e != nil {
 		return e
 	}
-	old := a.active.Swap(next)
-	a.startEngineWarm(next)
+	old := a.activateSnapshot(next)
 	if old != nil && old.rateState != next.rateState {
 		old.rateState.retire()
 	}

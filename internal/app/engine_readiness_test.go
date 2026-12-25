@@ -236,6 +236,226 @@ func TestEngineLoadEndsUnderSmallMemoryBudget(t *testing.T) {
 	a.Close()
 }
 
+// holdEngineWarm marks key as compiling so the startup load waits for its
+// compile signal instead of building the engine. The returned release
+// settles that compile, letting the load move past the key. The test decides
+// when that happens, so the load's position is deterministic without time.
+func holdEngineWarm(t *testing.T, a *App, key string) func() {
+	t.Helper()
+	signal := make(chan struct{})
+	a.engines.mu.Lock()
+	a.engines.compiling[key] = signal
+	a.engines.mu.Unlock()
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		a.engines.mu.Lock()
+		delete(a.engines.compiling, key)
+		a.engines.mu.Unlock()
+		a.engines.install(key, &managedSignatureRuntime{}, 1)
+		close(signal)
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// engineWarmAttempted reports whether the startup load has taken key.
+func engineWarmAttempted(a *App, key string) bool {
+	a.engineWarmMu.Lock()
+	defer a.engineWarmMu.Unlock()
+	return a.engineWarmAttempted[key]
+}
+
+func warmBindingSnapshot(t *testing.T, version int64, set signatureSet, options ...managedSignatureOptions) *snapshot {
+	t.Helper()
+	s := &snapshot{version: version, policyBindings: map[int64][]compiledPolicyBinding{}}
+	for i, o := range options {
+		key := managedEngineKey(o)
+		s.policyBindings[1] = append(s.policyBindings[1], readinessBinding(t, int64(i+1), set, o, key))
+	}
+	return s
+}
+
+func warmTestApp() *App {
+	return &App{engines: newEngineCache(defaultManagedEngineMemory), managedSlots: make(chan struct{}, 64), access: make(chan accessEvent, 16)}
+}
+
+func TestReadyzLoadsEngineAddedWhileLoading(t *testing.T) {
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	optionsA, keyA := readinessOptions(t, set, 1)
+	optionsB, keyB := readinessOptions(t, set, 2)
+	first := warmBindingSnapshot(t, 1, set, optionsA)
+	second := warmBindingSnapshot(t, 2, set, optionsA, optionsB)
+	a := warmTestApp()
+	a.active.Store(first)
+	release := holdEngineWarm(t, a, keyA)
+	a.startEngineWarm(first)
+	if a.enginesWarmDone.Load() || managementCode(a, "/readyz") != http.StatusServiceUnavailable {
+		t.Fatal("readyz answered ready while the first engine was loading")
+	}
+	// The configuration change lands while the first pass is still running.
+	a.activateSnapshot(second)
+	if a.engines.lookup(keyB) != nil || a.enginesWarmDone.Load() || managementCode(a, "/readyz") != http.StatusServiceUnavailable {
+		t.Fatal("engine added while loading was loaded or ready before the first engine finished")
+	}
+	release()
+	waitForCondition(t, "engine added while loading", func() bool { return a.enginesWarmDone.Load() })
+	if code := managementCode(a, "/readyz"); code != http.StatusOK {
+		t.Fatalf("readyz after both engines loaded: %d", code)
+	}
+	for _, key := range []string{keyA, keyB} {
+		if a.engines.lookup(key) == nil {
+			t.Fatalf("engine %q not loaded", key)
+		}
+	}
+	if stats := a.engines.stats(); stats.Compiles != 1 || stats.Recompiles != 0 {
+		t.Fatalf("load did not build only the added engine once: %+v", stats)
+	}
+	a.Close()
+}
+
+func TestReadyzLoadsEnginesAddedAcrossSuccessivePasses(t *testing.T) {
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	optionsA, keyA := readinessOptions(t, set, 1)
+	optionsB, keyB := readinessOptions(t, set, 2)
+	optionsC, keyC := readinessOptions(t, set, 3)
+	first := warmBindingSnapshot(t, 1, set, optionsA)
+	second := warmBindingSnapshot(t, 2, set, optionsA, optionsB)
+	third := warmBindingSnapshot(t, 3, set, optionsA, optionsB, optionsC)
+	a := warmTestApp()
+	a.active.Store(first)
+	releaseA := holdEngineWarm(t, a, keyA)
+	releaseB := holdEngineWarm(t, a, keyB)
+	a.startEngineWarm(first)
+	a.activateSnapshot(second)
+	releaseA()
+	waitForCondition(t, "second snapshot engine taken", func() bool { return engineWarmAttempted(a, keyB) })
+	// The second change lands after the load already took the second
+	// snapshot's engine, so the load has to look again once that one ends.
+	a.activateSnapshot(third)
+	if a.enginesWarmDone.Load() || managementCode(a, "/readyz") != http.StatusServiceUnavailable {
+		t.Fatal("readyz answered ready while the second engine was loading")
+	}
+	releaseB()
+	waitForCondition(t, "engines added across successive passes", func() bool { return a.enginesWarmDone.Load() })
+	if code := managementCode(a, "/readyz"); code != http.StatusOK {
+		t.Fatalf("readyz after all engines loaded: %d", code)
+	}
+	for _, key := range []string{keyA, keyB, keyC} {
+		if a.engines.lookup(key) == nil {
+			t.Fatalf("engine %q not loaded", key)
+		}
+	}
+	if stats := a.engines.stats(); stats.Compiles != 1 || stats.Recompiles != 0 {
+		t.Fatalf("load did not build only the third engine once: %+v", stats)
+	}
+	a.Close()
+}
+
+func TestReadyzCacheStartLoadsEnginesAddedByRefresh(t *testing.T) {
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	optionsA, keyA := readinessOptions(t, set, 1)
+	optionsB, keyB := readinessOptions(t, set, 2)
+	policy, e := compileProtection(defaultProtection())
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy.connectionMode = "block"
+	cfg := Config{Key: make([]byte, 32), KeyID: "primary", DatabaseURL: "postgres://engine-cache-test", SnapshotCacheFile: filepath.Join(t.TempDir(), "snapshot"), SnapshotCacheMaxAge: time.Hour}
+	cached := &snapshot{
+		version: 3,
+		routes:  map[string]*route{"cached.test": {site: Site{ID: 1, Hostnames: []string{"cached.test"}, Upstream: "http://127.0.0.1:9"}}},
+		policyBindings: map[int64][]compiledPolicyBinding{1: {{
+			ID: 1, Revision: 1, Name: "Cached engine", Priority: 10000, Protection: policy,
+			ManagedOptions: optionsA, ManagedKey: keyA, ManagedSet: &set,
+		}}},
+		managedSets: map[string]signatureSet{set.ID: set},
+	}
+	writer := &App{cfg: cfg}
+	if e := writer.writeSnapshotCache(cached); e != nil {
+		t.Fatal(e)
+	}
+	replica := warmTestApp()
+	replica.cfg = cfg
+	release := holdEngineWarm(t, replica, keyA)
+	if e := replica.restoreSnapshotCache(); e != nil {
+		t.Fatal(e)
+	}
+	if replica.active.Load() == nil || !replica.cacheRestored.Load() {
+		t.Fatal("cached snapshot not restored")
+	}
+	if replica.enginesWarmDone.Load() || managementCode(replica, "/readyz") != http.StatusServiceUnavailable {
+		t.Fatal("cached replica reported ready before its engine loaded")
+	}
+	// A database refresh publishes its snapshot through activateSnapshot.
+	refreshed := warmBindingSnapshot(t, 4, set, optionsB)
+	replica.activateSnapshot(refreshed)
+	if replica.engines.lookup(keyB) != nil || replica.enginesWarmDone.Load() || managementCode(replica, "/readyz") != http.StatusServiceUnavailable {
+		t.Fatal("refreshed engine loaded or ready before the cached engine finished")
+	}
+	release()
+	waitForCondition(t, "engines from the refreshed snapshot", func() bool { return replica.enginesWarmDone.Load() })
+	if code := managementCode(replica, "/readyz"); code != http.StatusOK {
+		t.Fatalf("readyz after cached and refreshed engines loaded: %d", code)
+	}
+	for _, key := range []string{keyA, keyB} {
+		if replica.engines.lookup(key) == nil {
+			t.Fatalf("engine %q not loaded", key)
+		}
+	}
+	if stats := replica.engines.stats(); stats.Compiles != 1 || stats.Recompiles != 0 {
+		t.Fatalf("load did not build only the refreshed engine once: %+v", stats)
+	}
+	replica.Close()
+}
+
+func TestEngineLoadStopsDuringSecondPass(t *testing.T) {
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	optionsA, keyA := readinessOptions(t, set, 1)
+	optionsB, keyB := readinessOptions(t, set, 2)
+	first := warmBindingSnapshot(t, 1, set, optionsA)
+	second := warmBindingSnapshot(t, 2, set, optionsA, optionsB)
+	a := warmTestApp()
+	a.active.Store(first)
+	releaseA := holdEngineWarm(t, a, keyA)
+	releaseB := holdEngineWarm(t, a, keyB)
+	a.startEngineWarm(first)
+	a.activateSnapshot(second)
+	releaseA()
+	waitForCondition(t, "second snapshot engine taken", func() bool { return engineWarmAttempted(a, keyB) })
+	a.Close()
+	if a.enginesWarmDone.Load() || a.ready() || managementCode(a, "/readyz") != http.StatusServiceUnavailable {
+		t.Fatal("shutdown during the second pass reported ready")
+	}
+	a.engineWarmMu.Lock()
+	warmCtx := a.engineWarmCtx
+	a.engineWarmMu.Unlock()
+	if warmCtx == nil || warmCtx.Err() == nil {
+		t.Fatal("shutdown did not cancel the engine load")
+	}
+	// Settling the held compile after shutdown must not resume the load.
+	releaseB()
+	time.Sleep(200 * time.Millisecond)
+	if a.enginesWarmDone.Load() || a.ready() {
+		t.Fatal("engine load resumed after shutdown")
+	}
+}
+
 func TestEngineLoadStopsOnShutdown(t *testing.T) {
 	set, e := bundledSignatureSet()
 	if e != nil {
