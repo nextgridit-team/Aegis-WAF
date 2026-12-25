@@ -63,6 +63,7 @@ var sentenceTimeOrdinarySentences = []string{
 	"<p>At the same time split the order.</p>",
 	"<b>The first time find the button</b>, then click.",
 	"<i>Last time she kill the plant</i>; so sad.",
+	"He's here > there.\nThis time sort the boxes.",
 }
 
 // sentenceTimeContinuationPrefixes put command syntax before the ordinary
@@ -93,6 +94,14 @@ var sentenceTimeContinuationPrefixes = []string{
 	"5;x=\\\n\\\r\n",
 	"5;x='\n\n'",
 	"5;>'\n\n'",
+	"x'|>\\\n",
+	"x'|>\\\r\n",
+	"x')\n;>\\\n",
+	"x'>'\n",
+	"x\">\\\n",
+	"it's fine; >\\\n",
+	"x'x=\\\n",
+	"x'|>'\n'",
 }
 
 func sentenceTimeRequests(t *testing.T, payload string) map[string]*http.Request {

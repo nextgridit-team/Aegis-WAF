@@ -35,20 +35,23 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 	if len(found) == 0 {
 		return value
 	}
-	lines := newSentenceTimeLines(value)
+	reads := newSentenceTimeReadings(value)
 	var out strings.Builder
 	copied := 0
 	var names map[string]struct{}
 	namesLoaded := false
 	for _, at := range found {
-		place := lines.advance(at[3])
+		wordStart := sentenceTimeWordStart(value, at)
+		reads.advanceTo(wordStart)
+		risk := reads.riskAt(wordStart)
+		reads.advanceTo(at[1])
 		lineEnd := len(value)
 		moreLines := false
 		if next := strings.IndexAny(value[at[1]:], "\r\n"); next >= 0 {
 			lineEnd = at[1] + next
 			moreLines = true
 		}
-		if sentenceTimeRisk(value, at, place) {
+		if risk {
 			if !namesLoaded {
 				names = sentenceTimeShellNames(files)
 				namesLoaded = true
@@ -66,84 +69,137 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 	return out.String()
 }
 
-// sentenceTimeLines reads a value once, from its start, and keeps the start
-// of the logical shell line at each position. A line break continues the line
-// when a backslash escapes it or when it stands inside an open quote; several
-// line breaks in a row continue it as well. The read is linear.
-type sentenceTimeLines struct {
-	value      string
-	pos        int  // the next byte to read
-	lineStart  int  // the start of the logical line
-	hardStart  int  // the start of the line, continued only over escaped breaks
+// sentenceTimeReadings reads a value once, from its start, carrying three
+// readings side by side: one with no quote open, one inside a single quote and
+// one inside a double quote. Each reading follows its own logical shell line,
+// so quoting alone does not hide command syntax on a line. The read is linear.
+type sentenceTimeReadings struct {
+	value string
+	pos   int
+	reads [3]sentenceTimeReading
+}
+
+// sentenceTimeReading is one reading of the value. Each reading follows its own
+// logical shell line, where a line break continues the line when a backslash
+// escapes it or when it stands inside the open quote.
+type sentenceTimeReading struct {
 	quote      byte // the open quote: 0, '\'' or '"'
 	ansi       bool // the open single quote began with "$'"
-	escaped    bool // the byte at escapedAt is escaped by a backslash
-	escapedAt  int  // the byte a backslash escaped, or -1
-	apostrophe bool // a quote in the line sits inside a word
+	escaped    bool // the byte just read was a backslash
+	prevDollar bool // the byte just read was an unescaped dollar
+	lineStart  int  // the start of the logical line
+	tokenEq    bool // the current shell word holds an unescaped '='
+	redirect   bool // a redirection stands outside quotes on this line
+	skipTagTo  int  // a plain HTML tag runs to here; its brackets are text
 }
 
-// newSentenceTimeLines prepares a read of value from its start.
-func newSentenceTimeLines(value string) *sentenceTimeLines {
-	return &sentenceTimeLines{value: value, escapedAt: -1}
+// newSentenceTimeReadings prepares the three readings of value.
+func newSentenceTimeReadings(value string) *sentenceTimeReadings {
+	reads := &sentenceTimeReadings{value: value}
+	reads.reads[1].quote = '\''
+	reads.reads[2].quote = '"'
+	return reads
 }
 
-// sentenceTimePlace is the start of the logical line that holds a match and
-// whether the quoting before the match is undecided.
-type sentenceTimePlace struct {
-	start     int
-	undecided bool
-}
-
-// advance reads the value up to end and returns where the logical line that
-// holds end starts, with whether the quoting before end is undecided: a quote
-// is still open there, or a quote looks like an apostrophe inside a word.
-func (s *sentenceTimeLines) advance(end int) sentenceTimePlace {
+// advanceTo reads the value up to end with all three readings.
+func (s *sentenceTimeReadings) advanceTo(end int) {
 	for s.pos < end {
-		s.step()
-	}
-	if s.quote != 0 {
-		return sentenceTimePlace{start: s.hardStart, undecided: true}
-	}
-	return sentenceTimePlace{start: s.lineStart, undecided: s.apostrophe}
-}
-
-// step reads one byte of the value.
-func (s *sentenceTimeLines) step() {
-	at := s.pos
-	c := s.value[at]
-	s.pos++
-	switch {
-	case s.escaped:
-		s.escapedByte(at, c)
-	case c == '\\' && s.escapes():
-		s.escaped = true
-	case c == '\r' || c == '\n':
-		s.breakLine(at)
-	case c == '\'' || c == '"':
-		s.toggleQuote(c, at)
+		at := s.pos
+		for i := range s.reads {
+			s.reads[i].step(s.value, at)
+		}
+		s.pos = at + 1 + sentenceTimeLineFeed(s.value, at)
 	}
 }
 
-// escapedByte records the byte at that a backslash escapes, and a line break
-// among them continues the line.
-func (s *sentenceTimeLines) escapedByte(at int, c byte) {
-	s.escaped = false
-	s.escapedAt = at
-	if c == '\r' || c == '\n' {
-		s.pos += sentenceTimeLineFeed(s.value, at)
+// riskAt reports whether any reading finds a redirection, an assignment or a
+// quoted empty word outside quotes on its logical line before wordStart.
+func (s *sentenceTimeReadings) riskAt(wordStart int) bool {
+	for i := range s.reads {
+		if s.reads[i].riskAt(s.value, wordStart) {
+			return true
+		}
+	}
+	return false
+}
+
+// riskAt reports whether the reading finds such syntax before wordStart.
+func (r *sentenceTimeReading) riskAt(value string, wordStart int) bool {
+	if r.redirect || r.tokenEq {
+		return true
+	}
+	if r.quote != 0 || wordStart < 2 || wordStart-2 < r.lineStart {
+		return false
+	}
+	pair := value[wordStart-2 : wordStart]
+	return pair == "''" || pair == `""`
+}
+
+// step reads the byte at at in this reading.
+func (r *sentenceTimeReading) step(value string, at int) {
+	c := value[at]
+	prevDollar := r.prevDollar
+	r.prevDollar = false
+	if r.escaped {
+		r.escaped = false
+		return
+	}
+	if r.quote != 0 {
+		r.quoted(c)
+		return
+	}
+	r.unquoted(value, at, c, prevDollar)
+}
+
+// quoted reads one byte inside the open quote.
+func (r *sentenceTimeReading) quoted(c byte) {
+	if c == '\\' && (r.quote != '\'' || r.ansi) {
+		r.escaped = true
+		return
+	}
+	if c == '\'' || c == '"' {
+		r.toggleQuote(c, false)
 	}
 }
 
-// breakLine records the line break at at. Outside a quote it starts a new
-// logical line; inside a quote the logical line goes on. The hard start moves
-// on either way, so it gives the line when the quoting cannot be decided.
-func (s *sentenceTimeLines) breakLine(at int) {
-	s.pos += sentenceTimeLineFeed(s.value, at)
-	s.hardStart = s.pos
-	if s.quote == 0 {
-		s.lineStart = s.pos
-		s.apostrophe = false
+// unquoted reads one byte outside quotes.
+func (r *sentenceTimeReading) unquoted(value string, at int, c byte, prevDollar bool) {
+	switch c {
+	case '\\':
+		r.escaped = true
+	case '\r', '\n':
+		r.breakLine(value, at)
+	case '\'', '"':
+		r.toggleQuote(c, prevDollar)
+	case '$':
+		r.prevDollar = true
+	default:
+		r.outside(value, at, c)
 	}
+}
+
+// outside reads one byte outside quotes that is not quoting or a line break.
+func (r *sentenceTimeReading) outside(value string, at int, c byte) {
+	if sentenceTimeSeparator(c) {
+		r.tokenEq = false
+	}
+	switch c {
+	case '=':
+		r.tokenEq = true
+	case '<', '>':
+		if at >= r.skipTagTo {
+			r.openAngle(value, at, c)
+		}
+	}
+}
+
+// breakLine records a line break outside quotes, which starts a new logical
+// line.
+func (r *sentenceTimeReading) breakLine(value string, at int) {
+	r.lineStart = at + 1 + sentenceTimeLineFeed(value, at)
+	r.tokenEq = false
+	r.redirect = false
+	r.skipTagTo = 0
 }
 
 // sentenceTimeLineFeed returns one when the line break at at is a CRLF pair,
@@ -155,91 +211,110 @@ func sentenceTimeLineFeed(value string, at int) int {
 	return 0
 }
 
-// escapes reports whether a backslash escapes the next byte: outside quotes,
-// in double quotes and in "$'..." quoting, but not in single quotes.
-func (s *sentenceTimeLines) escapes() bool {
-	return s.quote != '\'' || s.ansi
-}
-
-// toggleQuote opens or closes the quote at at, and notes a quote that sits
-// inside a word, as an apostrophe does.
-func (s *sentenceTimeLines) toggleQuote(c byte, at int) {
-	if sentenceTimeMidWord(s.value, at) {
-		s.apostrophe = true
-	}
+// toggleQuote opens or closes the quote c in this reading.
+func (r *sentenceTimeReading) toggleQuote(c byte, prevDollar bool) {
 	if c == '\'' {
-		s.toggleSingle(at)
+		if r.quote == '"' {
+			return
+		}
+		if r.quote == '\'' {
+			r.quote, r.ansi = 0, false
+			return
+		}
+		r.quote = '\''
+		r.ansi = prevDollar
 		return
 	}
-	s.toggleDouble()
-}
-
-// toggleSingle opens or closes a single quote at at, including the "$'..."
-// form.
-func (s *sentenceTimeLines) toggleSingle(at int) {
-	if s.quote == '"' {
+	if r.quote == '\'' {
 		return
 	}
-	if s.quote == '\'' {
-		s.quote, s.ansi = 0, false
+	if r.quote == '"' {
+		r.quote = 0
 		return
 	}
-	s.quote = '\''
-	s.ansi = at > 0 && s.value[at-1] == '$' && s.escapedAt != at-1
+	r.quote = '"'
 }
 
-// toggleDouble opens or closes a double quote.
-func (s *sentenceTimeLines) toggleDouble() {
-	if s.quote == '\'' {
-		return
-	}
-	if s.quote == '"' {
-		s.quote = 0
-		return
-	}
-	s.quote = '"'
-}
-
-// sentenceTimeMidWord reports whether a quote at at sits between two word
-// bytes.
-func sentenceTimeMidWord(value string, at int) bool {
-	return at > 0 && at+1 < len(value) &&
-		sentenceTimeWordByte(value[at-1]) && sentenceTimeWordByte(value[at+1])
-}
-
-// sentenceTimeWordByte reports whether c can stand inside a word, so that a
-// quote directly beside it is read as an apostrophe.
-func sentenceTimeWordByte(c byte) bool {
-	return sentenceTimeLetter(c) || (c >= '0' && c <= '9') || c >= utf8.RuneSelf
-}
-
-// sentenceTimeRisk reports whether command syntax stands before "time" on the
-// logical line, so that the words before it need not be prose. With quoting
-// that may be an apostrophe, only a redirection or an assignment counts, not
-// the quoting itself.
-func sentenceTimeRisk(value string, at []int, place sentenceTimePlace) bool {
-	if sentenceTimeRedirection(value[place.start:at[3]]) {
-		return true
-	}
-	wordStart := sentenceTimeWordStart(value, at)
-	if !place.undecided && wordStart >= place.start+2 {
-		if quotes := value[wordStart-2 : wordStart]; quotes == "''" || quotes == `""` {
-			return true
+// openAngle records an angle bracket outside quotes, unless it belongs to a
+// plain HTML tag. A tag directly behind command syntax stays in.
+func (r *sentenceTimeReading) openAngle(value string, at int, c byte) {
+	if c == '<' {
+		if end := sentenceTimeTagEnd(value, at); end > 0 && !sentenceTimeTagSyntax(value, at) {
+			r.skipTagTo = end
+			return
 		}
 	}
-	tokenStart := sentenceTimeTokenStart(value, place.start, wordStart)
-	return strings.IndexByte(value[tokenStart:wordStart], '=') >= 0
+	r.redirect = true
+}
+
+// sentenceTimeTagEnd returns the end of the HTML tag that starts at at, or -1
+// when no tag starts there.
+func sentenceTimeTagEnd(value string, at int) int {
+	i := at + 1
+	if i < len(value) && value[i] == '/' {
+		i++
+	}
+	if i >= len(value) || !sentenceTimeLetter(value[i]) {
+		return -1
+	}
+	for i++; i < len(value) && sentenceTimeTagByte(value[i]); i++ {
+	}
+	if i < len(value) && value[i] == '>' {
+		return i + 1
+	}
+	return -1
+}
+
+// sentenceTimeTagByte reports whether c can stand inside a tag name.
+func sentenceTimeTagByte(c byte) bool {
+	return sentenceTimeLetter(c) || c >= '0' && c <= '9'
+}
+
+// sentenceTimeTagSyntax reports whether the tag at tagStart follows command
+// syntax on the logical line.
+func sentenceTimeTagSyntax(value string, tagStart int) bool {
+	for i := tagStart - 1; i >= 0; {
+		c := value[i]
+		if c == ' ' || c == '\t' {
+			i--
+			continue
+		}
+		if c == '\r' || c == '\n' {
+			if before := sentenceTimeEscapedBreak(value, i); before >= 0 {
+				i = before
+				continue
+			}
+		}
+		return strings.IndexByte(sentenceTimeTagLeaders, c) >= 0
+	}
+	return false
+}
+
+// sentenceTimeEscapedBreak returns the index before the backslashes that
+// escape the line break at i, or -1 when the break is not escaped.
+func sentenceTimeEscapedBreak(prefix string, i int) int {
+	if prefix[i] == '\n' && i > 0 && prefix[i-1] == '\r' {
+		i--
+	}
+	j := i - 1
+	for j >= 0 && prefix[j] == '\\' {
+		j--
+	}
+	if (i-1-j)%2 == 0 {
+		return -1
+	}
+	return j
 }
 
 // sentenceTimeWordStart returns the start of the word that stands in front of
 // "time": the listed ordinary word, or the longer word that ends in "time".
 func sentenceTimeWordStart(value string, at []int) int {
 	group := value[at[2]:at[3]]
-	if !strings.HasSuffix(group, " ") && !strings.HasSuffix(group, "	") {
+	if !strings.HasSuffix(group, " ") && !strings.HasSuffix(group, "\t") {
 		return sentenceTimeRuneWordStart(value, at[3])
 	}
 	end := at[3]
-	for end > at[2] && (value[end-1] == ' ' || value[end-1] == '	') {
+	for end > at[2] && (value[end-1] == ' ' || value[end-1] == '\t') {
 		end--
 	}
 	start := end
@@ -268,100 +343,9 @@ func sentenceTimeLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// sentenceTimeTokenStart returns the start of the shell word that contains the
-// text before wordStart. Quotes are skipped so that a space inside one does
-// not end the word, and a backslash also escapes a line break.
-func sentenceTimeTokenStart(value string, lineStart, wordStart int) int {
-	quote := byte(0)
-	tokenStart := lineStart
-	for i := lineStart; i < wordStart; i++ {
-		c := value[i]
-		if c == '\\' {
-			i = sentenceTimeEscapedEnd(value, i, wordStart)
-			continue
-		}
-		if quote != 0 {
-			if c == quote {
-				quote = 0
-			}
-			continue
-		}
-		if sentenceTimeSeparator(c) {
-			tokenStart = i + 1
-			continue
-		}
-		if c == '\'' || c == '"' {
-			quote = c
-		}
-	}
-	return tokenStart
-}
-
-// sentenceTimeEscapedEnd returns the index of the last byte a backslash at i
-// escapes, so that the caller moves past it; a CRLF break counts as one.
-func sentenceTimeEscapedEnd(value string, i, limit int) int {
-	i++
-	if i < limit && value[i] == '\r' && i+1 < limit && value[i+1] == '\n' {
-		return i + 1
-	}
-	return i
-}
-
 // sentenceTimeSeparator reports whether c ends a shell word.
 func sentenceTimeSeparator(c byte) bool {
-	return strings.IndexByte(" 	;|&<>()`\r\n", c) >= 0
-}
-
-// sentenceTimeRedirection reports whether an angle bracket stands in prefix,
-// outside a plain HTML tag. A tag directly behind command syntax stays in.
-func sentenceTimeRedirection(prefix string) bool {
-	var kept strings.Builder
-	last := 0
-	for _, at := range sentenceTag.FindAllStringIndex(prefix, -1) {
-		if sentenceTimeTagSyntax(prefix, at[0]) {
-			continue
-		}
-		kept.WriteString(prefix[last:at[0]])
-		last = at[1]
-	}
-	kept.WriteString(prefix[last:])
-	return strings.ContainsAny(kept.String(), "<>")
-}
-
-// sentenceTimeTagSyntax reports whether the tag at tagStart follows command
-// syntax on the logical line.
-func sentenceTimeTagSyntax(prefix string, tagStart int) bool {
-	for i := tagStart - 1; i >= 0; {
-		c := prefix[i]
-		if c == ' ' || c == '	' {
-			i--
-			continue
-		}
-		if c == '\r' || c == '\n' {
-			if before := sentenceTimeEscapedBreak(prefix, i); before >= 0 {
-				i = before
-				continue
-			}
-		}
-		return strings.IndexByte(sentenceTimeTagLeaders, c) >= 0
-	}
-	return false
-}
-
-// sentenceTimeEscapedBreak returns the index before the backslashes that
-// escape the line break at i, or -1 when the break is not escaped.
-func sentenceTimeEscapedBreak(prefix string, i int) int {
-	if prefix[i] == '\n' && i > 0 && prefix[i-1] == '\r' {
-		i--
-	}
-	j := i - 1
-	for j >= 0 && prefix[j] == '\\' {
-		j--
-	}
-	if (i-1-j)%2 == 0 {
-		return -1
-	}
-	return j
+	return strings.IndexByte(" \t;|&<>()`\r\n", c) >= 0
 }
 
 // sentenceTimeSafe reports whether no command can follow "time" on the rest of
