@@ -73,6 +73,8 @@ Use the **Live traffic map** button beside the Dashboard title (the traffic char
 
 The feed shows completed requests after asynchronous logging, usually 1–2 seconds later; active long streams appear upon completion. It reads up to 200 records from the last minute per refresh, deduplicates recent IDs, retains 200 visible log rows and caps simultaneous animations at 30. This is a best-effort visualization, not an exhaustive event-delivery protocol or a TCP connection counter. Activity retains the database records. Pause affects only the view. Reduced-motion preferences disable map animations and initially disable auto-follow; users can control auto-follow explicitly.
 
+Requests answered before they match an application (`421 unknown hostname`, `421` SNI/Host mismatch, ACME challenge responses and configuration unavailable) are included in the live feed under `site_id` 0 with the name **No matching application**, and the last-minute `application_totals` carry one separate `site_id` 0 entry with the same name, counted once and never folded into a listed application. Callers limited to particular applications do not receive that entry or those events. These rows gain country, region and local-network location like any other row when location data is loaded, with the lookup off the request path and an empty location without loaded configuration or a database; older rows stay without a location and are not backfilled. What is blocked, the response and the client address used for decisions are unchanged, and the current flow panel does not add a row for them.
+
 <a id="local-traffic-flow"></a>
 
 ### Live traffic flow
