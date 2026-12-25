@@ -1,14 +1,20 @@
 # Alerts and notification destinations
 
-Open **Alerts** in the sidebar. The **Inbox** records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts. Nothing is enabled automatically. Aegis runs no AI model or agent.
+Open **Alerts** in the sidebar. The **Inbox** records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts. No destination is enabled automatically; a new installation starts with one cautious trigger rule and an alert without a destination only appears in this inbox — nobody is notified. Aegis runs no AI model or agent.
 
 ![Alert inbox with a recorded WAF block and administrator acknowledgement](screenshots/alerts.png)
+
+## Default rule, new and existing installations
+
+A new installation starts with one enabled trigger rule, **Unusual blocked requests**: at least 4 blocked requests in any 5-minute window across all applications, with a 15-minute cooldown and no destination selected. It puts a live attack in the inbox without any setup, and it notifies nobody until you add a destination and select it on the rule. The threshold is measured against the bundled baseline policy: one ordinary background scanner pass over the documented scanner probe paths (`/admin`, `/phpmyadmin`, `/server-status`, `/wp-login.php`, `/.env`, `/config.json`) blocks 2 requests, below the threshold, while the unattended drill's four blocked requests reach it.
+
+Existing installations are not changed by the upgrade: no rule is added, edited or removed. Their Alerts page shows a one-time offer to create that same rule with one click, or **Dismiss** to hide the offer for good. The choice is remembered across restarts and administrators and is also available through the API (`GET /api/alert-setup`, `POST /api/alert-setup/default-rule`, `POST /api/alert-setup/default-rule/dismiss`; see the [management API](management-api/13-alerts.md)). The offer stays hidden while any alert rule exists and is cleared permanently when a rule is saved or imported.
 
 ## Set up notifications
 
 1. Choose **Destinations → Add destination**, enter a name and select a provider.
 2. Supply the receiver URL and any token/signing secret. Save, then select **Send test**. This explicitly sends a test to the saved destination, even if it is disabled. A successful test means the receiver returned HTTP 2xx; it does not prove a person read it or an agent started.
-3. Under **Trigger rules**, choose **Add alert rule**, select the application or All applications, set the trigger threshold/window/cooldown and select destinations. An empty destination selection retains alerts in the inbox only.
+3. Under **Trigger rules**, edit the rule that should notify you (including the seeded **Unusual blocked requests**) or choose **Add alert rule**, select the application or All applications, set the trigger threshold/window/cooldown and select destinations. A rule with no destination selected retains alerts in the inbox only: no delivery is queued and nobody is notified.
 4. Enable the rule, save and review Inbox and Delivery history. **Acknowledge** records review without changing protection or stopping already queued notifications. Use Refresh to update the page.
 
 | Destination             | URL and credential                                                                                        |
@@ -62,7 +68,7 @@ The inbox retains 30 days and approximately the newest 1,000 alerts; bounded bac
 
 ## Wake any agent, investigate over MCP
 
-Aegis's current MCP server is stateless and exposes tools in response to client requests. It does **not** push unsolicited alerts or cause a model to run. Use the configurable signed automation webhook to wake your agent/orchestrator, then let it use MCP. This keeps the model, platform and playbook under the operator's control. An agent without a webhook receiver can poll the inbox on its own schedule.
+Aegis's current MCP server is stateless and exposes tools in response to client requests. It does **not** push unsolicited alerts or cause a model to run. The signed automation webhook is the way to wake an agent: create an AI / automation destination with your receiver URL and a shared signing secret of at least 32 bytes, then select that destination on the alert rule (including the seeded default rule). An inbox-only rule with no destination notifies nobody. Keep the model, platform and playbook under the operator's control. An agent without a webhook receiver must poll the inbox on its own schedule.
 
 Webhook/automation sends JSON with `schema_version:1`, `event:{id,rule_id,at,kind,site_id,title,count,window_start,window_end,...}` and `traffic_data_is_untrusted:true`. The header `X-Aegis-Alert-ID` is the stable deduplication identifier. Test sends use `kind:test` and alert ID `0`; handle tests separately from operational deduplication. At most two test sends run concurrently per replica. The shared signing secret is separate from the agent's MCP key. Aegis sends no MCP key to the receiver.
 

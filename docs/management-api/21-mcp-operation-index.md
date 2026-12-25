@@ -33,6 +33,7 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/ai/provider` | read |
 | `GET /api/alert-deliveries` | read |
 | `GET /api/alert-rules` | read |
+| `GET /api/alert-setup` | read |
 | `GET /api/alerts/{id}` | read |
 | `GET /api/alerts` | read |
 | `GET /api/application-access/{id}` | read |
@@ -89,6 +90,8 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/address-objects` | configuration |
 | `POST /api/ai/provider/test` | configuration |
 | `POST /api/alert-rules` | configuration |
+| `POST /api/alert-setup/default-rule` | configuration |
+| `POST /api/alert-setup/default-rule/dismiss` | configuration |
 | `POST /api/alerts/{id}/acknowledge` | configuration |
 | `POST /api/application-access/{id}/revoke` | enforce |
 | `POST /api/certificates` | certificates |

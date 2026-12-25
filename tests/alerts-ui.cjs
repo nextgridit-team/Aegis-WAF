@@ -33,15 +33,19 @@ const assert = require("node:assert/strict"),
         viewport: { width: 1440, height: 1000 },
       }),
       errors = [],
-      created = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    const channel = {
-        id: 4,
-        name: "Fixture receiver",
-        provider: "automation",
-        enabled: true,
+      created = [],
+      offer = { open: true, created: 0, dismissed: 0 },
+      defaultRule = {
+        id: 3,
         revision: 0,
-        has_config: true,
+        name: "Unusual blocked requests",
+        enabled: true,
+        kind: "blocked_volume",
+        site_id: 0,
+        threshold: 4,
+        window_minutes: 5,
+        cooldown_minutes: 15,
+        channel_ids: [],
       },
       rules = [
         {
@@ -86,6 +90,15 @@ const assert = require("node:assert/strict"),
           acknowledged_by: "",
         },
       ];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const channel = {
+      id: 4,
+      name: "Fixture receiver",
+      provider: "automation",
+      enabled: true,
+      revision: 0,
+      has_config: true,
+    };
     await page.route("**/api/**", async (route) => {
       const req = route.request(),
         p = new URL(req.url()).pathname;
@@ -115,12 +128,43 @@ const assert = require("node:assert/strict"),
         } else json = rules;
       }
       if (p === "/api/alerts") json = inbox;
+      if (p === "/api/alert-setup")
+        json = { default_rule_offer: offer.open, default_rule: defaultRule };
+      if (p === "/api/alert-setup/default-rule" && req.method() === "POST") {
+        offer.created++;
+        offer.open = false;
+        rules.push({ ...defaultRule, id: 3, revision: 1 });
+        json = { id: 3 };
+      }
+      if (p === "/api/alert-setup/default-rule/dismiss" && req.method() === "POST") {
+        offer.dismissed++;
+        offer.open = false;
+        json = { dismissed: true };
+      }
       if (p === "/api/alert-deliveries") json = [];
       if (p === "/api/sites") json = [];
       await route.fulfill({ json });
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/#alerts`);
     await page.getByRole("heading", { name: "Alerts", exact: true }).waitFor();
+    // The existing-installation offer explains inbox-only alerts, dismisses
+    // for good and can also create the default rule in one click.
+    const banner = page.locator("[data-alert-rule-offer]");
+    await banner.getByText("No alert rule is set up yet").waitFor();
+    await banner
+      .getByText("Without a destination, alerts only appear in this inbox and nobody is notified.")
+      .waitFor();
+    await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await banner.waitFor({ state: "detached" });
+    assert.equal(offer.dismissed, 1);
+    offer.open = true;
+    await page.locator("[data-alert-refresh]").click();
+    await banner.waitFor();
+    await page
+      .getByRole("button", { name: "Create alert rule", exact: true })
+      .click();
+    await banner.waitFor({ state: "detached" });
+    assert.equal(offer.created, 1);
     // The inbox renders the saturation trigger with its human label.
     await page
       .locator("tbody tr")
