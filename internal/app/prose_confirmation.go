@@ -53,8 +53,10 @@ import (
 // geometry_confirmation.go). No SQLi rule of the family is left out on a
 // statement behind a number unless no verb at a place the rule matches can
 // begin a statement (issue #518, statement_waiver.go). 600010 and 932130 do
-// not count on route path patterns in configuration fields (issue #499,
-// route_path_confirmation.go).
+// route path patterns in configuration fields (issue #499,
+// route_path_confirmation.go). 932235 does not count on restaurant menu
+// allergen legends whose whole field is a menu document (issue #568,
+// menu_legends.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
