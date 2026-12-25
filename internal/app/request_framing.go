@@ -170,6 +170,10 @@ type tlsFramingConn struct {
 
 func (c *tlsFramingConn) Unwrap() net.Conn { return c.secured }
 
+// NetConn exposes the wrapped connection so the client-address lookup can
+// reach the PROXY protocol layer beneath the framing guard.
+func (c *framingConn) NetConn() net.Conn { return c.raw }
+
 // connectionTLSKey carries the connection's TLS state provider from
 // ConnContext to WithTLSState.
 type connectionTLSKey struct{}

@@ -118,17 +118,6 @@ func healthcheckClient(insecureTLS bool) *http.Client {
 	return client
 }
 
-// negotiatedProtocols enables HTTP/1.1 and HTTP/2 on a listener that
-// terminates TLS above the request framing guard. Go 1.26 only enters its TLS
-// and HTTP/2 paths for a *tls.Conn, so the decrypted stream arrives as
-// unencrypted HTTP/2 prior knowledge after ALPN selects h2.
-func negotiatedProtocols() *http.Protocols {
-	p := new(http.Protocols)
-	p.SetHTTP1(true)
-	p.SetUnencryptedHTTP2(true)
-	return p
-}
-
 func run() error {
 	cfg, e := app.LoadConfig()
 	if e != nil {
@@ -149,6 +138,7 @@ func run() error {
 	var wg sync.WaitGroup
 	var servers []*http.Server
 	var listeners []net.Listener
+	roles := []app.ListenerRole{app.RolePublicHTTP, app.RolePublicHTTPS, app.RoleManagement}
 	for i, addr := range []string{cfg.HTTPAddr, cfg.HTTPSAddr, cfg.ManagementAddr} {
 		l, e := net.Listen("tcp", addr)
 		if e != nil {
@@ -157,39 +147,17 @@ func run() error {
 			}
 			return fmt.Errorf("listen on %s: %w", addr, e)
 		}
-		// The PROXY protocol layer sits below TLS and the fingerprint capture so
-		// its header is consumed before either reads: only the public listeners
-		// take it, the management listener stays direct.
-		if i != 2 && cfg.ProxyProtocol {
-			l = app.NewProxyProtocolListener(l)
-		}
-		listeners = append(listeners, l)
-		handler := app.WithTLSState(http.HandlerFunc(a.Public))
-		if i == 2 {
-			handler = app.WithTLSState(a.Management())
-		}
-		s := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20, ConnContext: a.ConnectionContext}
-		if i != 2 {
-			s.ConnState = a.ConnectionState
-		}
-		switch {
-		case i == 1:
-			// The public HTTPS listener is wrapped for TLS client
-			// fingerprinting: the ClientHello is captured below the TLS
-			// server so sites that opt in can key shared budgets by it.
-			listeners[i] = app.NewFingerprintListener(l)
-			s.TLSConfig = a.TLSConfig()
-			s.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
-			listeners[i] = app.NewTLSRequestFramingListener(listeners[i], s.TLSConfig, app.WithFramingMaxHeaderBytes(s.MaxHeaderBytes))
-			s.Protocols = negotiatedProtocols()
-		case i == 2 && cfg.ManagementTLS:
-			s.TLSConfig = a.ManagementTLSConfig()
-			s.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
-			listeners[i] = app.NewTLSRequestFramingListener(l, s.TLSConfig, app.WithFramingMaxHeaderBytes(s.MaxHeaderBytes))
-			s.Protocols = negotiatedProtocols()
-		default:
-			listeners[i] = app.NewRequestFramingListener(l, app.WithFramingMaxHeaderBytes(s.MaxHeaderBytes))
-		}
+		// Every listener takes its production chain from one builder: PROXY
+		// protocol only on the public roles, TLS fingerprint capture on HTTPS,
+		// TLS termination above the request framing guard.
+		wrapped, s := app.NewServerListener(l, a, app.ServerListenerConfig{
+			Role:           roles[i],
+			Addr:           addr,
+			ProxyProtocol:  cfg.ProxyProtocol,
+			ManagementTLS:  cfg.ManagementTLS,
+			MaxHeaderBytes: 1 << 20,
+		})
+		listeners = append(listeners, wrapped)
 		servers = append(servers, s)
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
