@@ -145,6 +145,12 @@ func run() error {
 			}
 			return fmt.Errorf("listen on %s: %w", addr, e)
 		}
+		// The PROXY protocol layer sits below TLS and the fingerprint capture so
+		// its header is consumed before either reads: only the public listeners
+		// take it, the management listener stays direct.
+		if i != 2 && cfg.ProxyProtocol {
+			l = app.NewProxyProtocolListener(l)
+		}
 		listeners = append(listeners, l)
 		var handler http.Handler = http.HandlerFunc(a.Public)
 		if i == 2 {

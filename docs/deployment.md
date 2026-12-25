@@ -202,6 +202,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
 | `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
 | `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate                                             |
+| `PROXY_PROTOCOL`                              | `false`; when set, the public HTTP and HTTPS listeners require a PROXY protocol v1/v2 header on every connection (see [headers and CIDRs](headers-and-cidrs.md)) |
 | `MANAGED_ENGINE_MEMORY`                       | `4294967296`; memory budget for compiled managed-signature engines, 67108864–68719476736 bytes (see below)          |
 | `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
 | `COMMUNITY_RULE_BUDGET`                       | `2000`; total stored catalogue rules workspace-wide, 1–20000 (see below)                                            |

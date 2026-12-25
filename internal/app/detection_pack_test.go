@@ -122,6 +122,7 @@ var nonPackClasses = map[string]bool{
 	"xml-entities":         true, // #164 XML inspection: DOCTYPE payloads
 	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
 	"percentages":          true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
+	"function-calls":       true, // #484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules
 	"geometry":             true, // #485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules
 	"graphql-vars":         true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
 	"odata-options":        true, // #297 OData confirmation: query options beside operators, not pack rules

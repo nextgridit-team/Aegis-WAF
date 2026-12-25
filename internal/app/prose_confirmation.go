@@ -45,12 +45,14 @@ import (
 // on inert markup. 930120 does not count on text that mentions a file (issue
 // #371, file_mentions.go), and 932280 not on the counts of regular
 // expressions (issue #397, regex_counts.go). 942100, 942151 and 933160 do not
-// count on calculations (issue #432, calculation_confirmation.go), and 942100
+// count on calculations (issue #432, calculation_confirmation.go), 942100
 // not on a percentage in front of a bracket (issue #483,
-// percentage_confirmation.go). 942151 does not count on a well-known-text
-// geometry literal (issue #485, geometry_confirmation.go). No SQLi rule of the
-// family is left out on a statement behind a number unless no verb at a place
-// the rule matches can begin a statement (issue #518, statement_waiver.go).
+// percentage_confirmation.go), and 942100 and 942151 not on ordinary function
+// calls in automation expressions (issue #484, function_call_confirmation.go).
+// 942151 does not count on a well-known-text geometry literal (issue #485,
+// geometry_confirmation.go). No SQLi rule of the family is left out on a
+// statement behind a number unless no verb at a place the rule matches can
+// begin a statement (issue #518, statement_waiver.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -256,6 +258,8 @@ type waiverContext struct {
 	structured structuredArguments
 	// percentages is the per-argument memo of percentage_confirmation.go.
 	percentages percentageArguments
+	// expressions is the per-argument memo of function_call_confirmation.go.
+	expressions expressionArguments
 	markup      waiverFamily
 	arguments   markupArguments
 	operators   operatorVariables
@@ -283,6 +287,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	case w.calculationArgument(state, id, data):
 		return true
 	case w.geometryArgument(state, id, data):
+		return true
+	case w.expressionArgument(state, id, data):
 		return true
 	case id == sqlDetectorRule && w.percentages.confirmed(state, data):
 		return true
@@ -468,6 +474,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		search:      waiverFamily{seen: map[int]bool{}},
 		structured:  structuredArguments{},
 		percentages: percentageArguments{},
+		expressions: expressionArguments{},
 		quoted:      waiverFamily{seen: map[int]bool{}},
 		quotedArgs:  placeholderArguments{},
 		sentences:   sentenceArguments{},
