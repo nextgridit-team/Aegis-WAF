@@ -45,9 +45,11 @@ var (
 	filterItem = regexp.MustCompile(`\(\s*[&|!]?\s*[\w.;:-]*\s*[~<>:]?=|\(\s*[&|!]\s*\(`)
 	// encodedSign is a value that the rule decodes before it matches.
 	encodedSign = regexp.MustCompile(`%[0-9A-Fa-f]{2}|%[uU]|\x00`)
-	// listMarker is the close of a lettered or numbered list item at the start
-	// of a line, such as "a)" or "2)" on an exercise sheet (#491).
-	filterListMarker = regexp.MustCompile(`(?m)^([A-Za-z]|[0-9]{1,3})\)`)
+	// filterListMarker is the close of a lettered or numbered list item at the
+	// start of a line, such as "a) " or "2) " on an exercise sheet (#491). It
+	// needs the space after it: a close directly before "(" is the sign of a
+	// filter, not a list marker.
+	filterListMarker = regexp.MustCompile(`(?m)^([A-Za-z]|[0-9]{1,3})\) `)
 
 	// filterLookalikes are the accepted forms, with what replaces them: a group
 	// that still ends in an operator, so nothing can call it.

@@ -42,7 +42,10 @@ func TestInjectedFilters(t *testing.T) {
 		"or filter after product": "(x+3)(x-3) (|(cn=a)(cn=b))", "mail filter after product": "(x+3)(x-3) (mail=kim@example.com)",
 		"sheet assertion": "Expand:\na) (x+3)(x-3)\nb) (uid=kim)", "sheet branch": "Expand:\na) (x+3)(x-3)\nb) (&)",
 		"sheet close": "Expand:\na) (x+3)(x-3)\nb) *)", "marker item": "a) (x+3)(x-3)\nb) (uid=*)",
-		"marker branch": "a) (x+3)(x-3)\nb) (|(cn=a)(cn=b))",
+		"marker branch":    "a) (x+3)(x-3)\nb) (|(cn=a)(cn=b))",
+		"line-start close": "a)(b)", "line-start close letter": "x)(y)", "line-start close digit": "1)(x)", "line-start close two digits": "12)(x)",
+		"line-start close with sum": "a)(x+1)(y-2)", "line-start close with product": "a)(x+3)(x-3)", "line-start close with footnote": "a)(*)",
+		"line-start close after marker": "Expand:\na) (x+3)(x-3)\nb)(x-3)",
 	} {
 		if onlyFilterLookalikes([]string{value}) {
 			t.Errorf("%s: confirmed %.80q", name, value)
@@ -118,11 +121,12 @@ func TestBracketedSumsPassWithEvidence(t *testing.T) {
 		}
 	}
 	for name, text := range map[string]string{
-		"assertion":  "(x+3)(x-3) (uid=kim)",
-		"and filter": "(x+3)(x-3) (&(objectClass=person)(uid=*))",
-		"or filter":  "(x+3)(x-3) (|(cn=a)(cn=b))",
-		"mail":       "(x+3)(x-3) (mail=kim@example.com)",
-		"sheet":      "Expand:\na) (x+3)(x-3)\nb) (uid=kim)",
+		"assertion":        "(x+3)(x-3) (uid=kim)",
+		"and filter":       "(x+3)(x-3) (&(objectClass=person)(uid=*))",
+		"or filter":        "(x+3)(x-3) (|(cn=a)(cn=b))",
+		"mail":             "(x+3)(x-3) (mail=kim@example.com)",
+		"sheet":            "Expand:\na) (x+3)(x-3)\nb) (uid=kim)",
+		"line-start close": "a)(b)", "line-start close with product": "a)(x+3)(x-3)",
 	} {
 		field := "text=" + url.QueryEscape(text)
 		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/exercises", field)); !blocked {
@@ -153,7 +157,7 @@ func FuzzFilterLookalikes(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {
-		for _, attack := range []string{value + " *)(uid=*", value + "(&)", "*)(uid=*" + value, value + "%29", value + ")(cn=a))(|(b=c", value + "\nb)(uid=*)", value + "\nb)(&)", value + "\n*)"} {
+		for _, attack := range []string{value + " *)(uid=*", value + "(&)", "*)(uid=*" + value, value + "%29", value + ")(cn=a))(|(b=c", value + "\nb)(uid=*)", value + "\nb)(&)", value + "\n*)", value + "\na)(b)", value + "\na)(x+3)(x-3)"} {
 			if onlyFilterLookalikes([]string{attack}) {
 				t.Errorf("confirmed %q", attack)
 			}
