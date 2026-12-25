@@ -267,12 +267,24 @@ func maxInt(values []int) int {
 // off means absent) enables it, and among enabling members every field takes
 // its most protective value — the higher weight per signal, the longer
 // half-life, the lower threshold, the shorter block, the higher escalation.
-// Stage 2 is observe-only, so the merged mode can only be observe.
+// Every enabling member contributes those budgets, whatever its own mode:
+// docs/policies.md composes risk budgets as the most restrictive value among
+// the members enabling the control. The merged MODE follows the scope's
+// enforcement rule instead: the tier ladder enforces only when a member
+// whose own policy mode is Block enforces it, so a member with policy mode
+// Observe (or Off) and client risk enforce counts as observe when no block
+// member enforces — an Observe policy never raises a stacked scope to
+// enforcing, mirroring how a Block member raises the scope's shared controls.
 func composeClientRisk(members []scopeMember) *clientRiskSettings {
 	enabled := []scopeMember{}
+	enforcing := false
 	for _, member := range members {
-		if member.Spec.ClientRisk != nil && member.Spec.ClientRisk.Mode != "off" {
-			enabled = append(enabled, member)
+		if member.Spec.ClientRisk == nil || member.Spec.ClientRisk.Mode == "off" {
+			continue
+		}
+		enabled = append(enabled, member)
+		if member.Spec.ClientRisk.Mode == "enforce" && member.Spec.Mode == "block" {
+			enforcing = true
 		}
 	}
 	if len(enabled) == 0 {
@@ -280,6 +292,9 @@ func composeClientRisk(members []scopeMember) *clientRiskSettings {
 	}
 	out := *enabled[0].Spec.ClientRisk
 	out.Mode = "observe"
+	if enforcing {
+		out.Mode = "enforce"
+	}
 	out.Weights = &clientRiskWeights{
 		ManagedRuleHit:   maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ManagedRuleHit })),
 		ScannerPath:      maxInt(memberInts(enabled, func(s policySpec) int { return s.ClientRisk.Weights.ScannerPath })),
