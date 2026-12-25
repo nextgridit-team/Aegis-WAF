@@ -24,11 +24,13 @@ import (
 //     cannot be part of a valid SQL statement; see isBooleanSearch.
 //
 // Tasks and steps such as "2. Create an account (free)" are the third shape
-// (issue #429); see statement_verbs.go. Only 942360 is waived on them.
+// (issue #429); see statement_verbs.go. Only 942360 and detection pack rule
+// 600140 are waived on them.
 //
 // Short list items such as "* Update translations" are in list_verb_items.go
-// (issue #490). Only 942360 is waived on them. Tasks and short list items
-// answer through the shared statement decision of statement_waiver.go (#518).
+// (issue #490). Only 942360 and detection pack rule 600140 are waived on
+// them. Tasks and short list items answer through the shared statement
+// decision of statement_waiver.go (#518).
 //
 // Words such as confirm in front of a remark in parentheses (issue #459) are in
 // script_words.go. Only 941390 is waived on them.
@@ -250,7 +252,7 @@ func (w *waiverContext) waiveStructured(state plugintypes.TransactionState, id i
 	case proseConfirmable(id) && w.structured.all(state, data, "list", isListText):
 		w.removed += weight
 		w.prose.add(id)
-	case id == statementRule && w.structured.all(state, data, "verbs", onlyVerbItems):
+	case statementDecisionRule(id) && w.structured.all(state, data, "verbs", onlyVerbItems):
 		w.removed += weight
 		w.prose.add(id)
 	case id == stackedRule && w.structured.all(state, data, "clauses", onlySentenceVerbs):

@@ -38,13 +38,20 @@ func statementFamilyRule(id int) bool {
 	return id >= 942000 && id < 943000 && proseConfirmable(id)
 }
 
+// statementDecisionRule reports whether a rule is the 942360 statement rule
+// or its multiline detection pack companion. Both are waived only when every
+// verb they read is a task or a short list item.
+func statementDecisionRule(id int) bool {
+	return id == statementRule || id == statementLineRule
+}
+
 // statementWaivable reports whether an exception may leave out the weight of
 // rule id on the matched value: only when no verb at a place the rule matches
 // can begin a statement. It is the one decision every exception asks, so none
 // can waive this rule differently again. Values of the argument are checked
 // as a whole, like the prose and task checks.
 func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id int, data types.MatchData) bool {
-	if !w.modes.prose || !statementFamilyRule(id) {
+	if !w.modes.prose || !statementFamilyRule(id) && id != statementLineRule {
 		return true
 	}
 	name := data.Variable().Name()
@@ -60,17 +67,17 @@ func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id
 	if w.structured.all(state, data, "verbs", onlyVerbItems) {
 		return true
 	}
-	return id != statementRule && w.structured.all(state, data, "numbers", noStatementStart)
+	return !statementDecisionRule(id) && w.structured.all(state, data, "numbers", noStatementStart)
 }
 
 // statementWaivableValue reports whether the weight of rule id may be left out
-// for one value: onlyVerbItems for 942360, and for the other SQLi rules no
-// verb that begins a statement behind a number or at the start of a line.
+// for one value: onlyVerbItems for the statement rules, and for the other SQLi
+// rules no verb that begins a statement behind a number or at the start of a line.
 func statementWaivableValue(id int, value string) bool {
 	if onlyVerbItems(value) {
 		return true
 	}
-	return id != statementRule && noStatementStart(value)
+	return !statementDecisionRule(id) && noStatementStart(value)
 }
 
 // noStatementStart reports whether a value holds no verb that can begin an SQL

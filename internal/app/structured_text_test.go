@@ -91,11 +91,24 @@ func TestIsBooleanSearch(t *testing.T) {
 	}
 }
 
-// structuredInspect inspects one form value with the default options changed by
-// mutate.
+// structuredInspect inspects one form value with the default options, including
+// the detection pack as the baseline policy ships it, changed by mutate.
 func structuredInspect(t testing.TB, value string, mutate func(*managedSignatureOptions)) (managedSignatureResult, bool) {
 	t.Helper()
-	a, runtime, options := proseRuntime(t, "block", mutate)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	pack, _ := bundledDetectionPack(t)
+	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
+	if mutate != nil {
+		mutate(&options)
+	}
+	runtime, options, e := compilePackRuntime(t, set, options, pack)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := &App{managedSlots: make(chan struct{}, 64)}
 	r := proseRequest("POST", "/notes", "note="+url.QueryEscape(value))
 	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
@@ -103,7 +116,7 @@ func structuredInspect(t testing.TB, value string, mutate func(*managedSignature
 
 func TestStructuredTextIsWaivedWithEvidence(t *testing.T) {
 	result, blocked := structuredInspect(t, taskList, nil)
-	if blocked || !slices.Contains(result.ProseWaived, 942360) || !slices.Contains(result.RuleIDs, 942360) {
+	if blocked || !slices.Contains(result.ProseWaived, statementLineRule) || !slices.Contains(result.RuleIDs, statementLineRule) {
 		t.Errorf("task list: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
 	result, blocked = structuredInspect(t, exclusionFor, nil)
@@ -141,7 +154,7 @@ func TestStructuredTextNeedsEveryValue(t *testing.T) {
 // TestStructuredTextWithMarkup sends a list, a search and inert markup in one
 // request: each family waives its own hits, and an attack beside them blocks.
 func TestStructuredTextWithMarkup(t *testing.T) {
-	a, runtime, options := proseRuntime(t, "block", nil)
+	a, runtime, options := packRuntime(t)
 	body := "list=" + url.QueryEscape(taskList) + "&search=" + url.QueryEscape(exclusionFor) +
 		"&html=" + url.QueryEscape(`<p style="color:red">Hello</p>`)
 	for suffix, want := range map[string]bool{"": false, "&id=" + url.QueryEscape("1' or 1=1-- -"): true} {

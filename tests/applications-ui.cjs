@@ -728,6 +728,28 @@ const path = require("node:path");
       ),
       "200% layout equivalent",
     );
+    // A seeded baseline policy stores its empty JSON lists as null; both the
+    // overview and the detail must render instead of the workspace error.
+    const savedNetwork = policies[0].spec.network_access;
+    const savedExcluded = policies[0].spec.managed_signatures.excluded_rule_ids;
+    policies[0].spec.network_access = {
+      ...savedNetwork,
+      block_cidrs: null,
+      allow_cidrs: null,
+      countries: null,
+    };
+    policies[0].spec.managed_signatures.excluded_rule_ids = null;
+    await go("applications");
+    assert.match(
+      await page.locator("#application-list").innerText(),
+      /Public baseline/,
+    );
+    await go("applications/1");
+    await page
+      .getByRole("heading", { name: "Recent traffic", exact: true })
+      .waitFor();
+    policies[0].spec.network_access = savedNetwork;
+    policies[0].spec.managed_signatures.excluded_rule_ids = savedExcluded;
     sites = [];
     await go("applications");
     await page
