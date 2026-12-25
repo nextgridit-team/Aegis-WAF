@@ -31,7 +31,7 @@ _Aegis terminates TLS with automatic certificates, screens requests with OWASP C
 
 ## Quickstart
 
-Use a Linux/amd64 Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. This path runs the moving `latest` image and is for evaluation; for production traffic, follow the [pinned-digest deployment](docs/deployment.md#production-deployment-with-a-pinned-digest) instead.
+Use a Linux/amd64 Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The commands below use the `latest` image; [Choose an image tag and update](#choose-an-image-tag-and-update) below explains the choices and how to update. A version tag is the steady choice for production.
 
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git
@@ -76,7 +76,35 @@ HTTP_PUBLISH=127.0.0.1:18080 HTTPS_PUBLISH=127.0.0.1:18443 docker compose up -d 
 
 Keep those variables for later Compose commands, or store them in `.env`. HTTP-to-HTTPS redirects still target public port 443, so reach the alternative HTTPS port explicitly. [Listener mappings](docs/deployment.md#listener-mappings).
 
-**Updating and removing.** `docker compose pull && docker compose up -d --wait` in the same directory updates in place; keep the secret files and the PostgreSQL volume. `docker compose down` removes the containers; adding `-v` also deletes the database volume and its configuration and history.
+### Choose an image tag and update
+
+| Tag | What you get |
+| --- | --- |
+| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
+| A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. |
+| A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
+
+`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. For a version, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
+
+```dotenv
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+```
+
+Nothing updates itself. Before you update, back up the PostgreSQL database and keep the external encryption key with the backup: an update can change the database schema, and going back to an older image needs the backup ([backup steps and the encryption key](docs/deployment.md#backups-and-recovery)).
+
+```sh
+umask 077
+docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
+```
+
+To update `latest`, pull and start again in the same directory:
+
+```sh
+docker compose pull app
+docker compose up -d --no-deps --wait app
+```
+
+To update to a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. Keep the secret files and the PostgreSQL volume. `docker compose down` removes the containers; adding `-v` also deletes the database volume and its configuration and history.
 
 **Common first-run snags.** `localhost:9090` means the Docker host's loopback. If ports 80/443 are taken, set `HTTP_PUBLISH`/`HTTPS_PUBLISH`. An upstream of `localhost` points at the Aegis container, not your host.
 
@@ -127,7 +155,7 @@ Adjacent references: [comparison with HAProxy, NGINX Proxy Manager and SafeLine]
 
 ## Project status and releases
 
-Aegis is an early, actively developed implementation; the first signed release candidate is [v0.1.0-rc1](https://github.com/nextgridit-team/Aegis-WAF/releases) (2026-11-18). Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` moves with the nightly build and is not a version. Check the matching entry in the dated [change history](CHANGELOG.md).
+Aegis is an early, actively developed implementation; the first signed release candidate was [v0.1.0-rc1](https://github.com/nextgridit-team/Aegis-WAF/releases) (2026-11-18), and version tags start with `v1.0.0`. Releases are tagged `v<major>.<minor>.<patch>` and published as GitHub Releases with signed artifacts: the image digest, the community rule package and the release descriptor are signed with cosign keyless OIDC and verified in CI. Pin a version tag or its digest for a production deployment; `latest` follows main and is rebuilt every night, so it changes between updates. Check the matching entry in the dated [change history](CHANGELOG.md).
 
 Some upgrades change the PostgreSQL schema or the sealed cache format and require the published sequence in [updates](docs/updating.md); others need only a pull and recreate. There is no automatic updater, Docker-socket mount or sidecar worker.
 
