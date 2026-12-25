@@ -18,10 +18,12 @@ import (
 // does not count. Object words that are also ordinary words follow the same
 // rule.
 
-// stmtToken is one word, number, quoted string or punctuation mark.
+// stmtToken is one word, number, quoted string or punctuation mark. gap
+// reports whether whitespace or a comment separated it from the token before.
 type stmtToken struct {
 	text, lower string
 	kind        stmtTokenKind
+	gap         bool
 }
 
 type stmtTokenKind uint8
@@ -125,8 +127,10 @@ func midlineCompleteStatement(text string) bool {
 // punctuation marks, dropping whitespace and SQL comments.
 func tokenizeStatement(text string) ([]stmtToken, bool) {
 	var tokens []stmtToken
+	gap := false
 	for i := 0; i < len(text); {
 		if isStatementSpace(text[i]) {
+			gap = true
 			i++
 			continue
 		}
@@ -134,6 +138,7 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 			if end > len(text) {
 				return nil, false
 			}
+			gap = true
 			i = end
 			continue
 		}
@@ -141,6 +146,8 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 		if !ok {
 			return nil, false
 		}
+		token.gap = gap
+		gap = false
 		tokens = append(tokens, token)
 		i = end
 	}
@@ -600,33 +607,15 @@ func insertValuesComplete(tokens []stmtToken, i int) bool {
 }
 
 func updateComplete(tokens []stmtToken) bool {
-	if len(tokens) < 5 || !isIdent(tokens[1]) || !hasWordAt(tokens, 2, "set") || !isIdent(tokens[3]) {
+	if len(tokens) < 6 || !isIdent(tokens[1]) || !hasWordAt(tokens, 2, "set") || !isIdent(tokens[3]) ||
+		!isPunct(tokens[4], "=") || !isValueToken(tokens[5]) {
 		return false
 	}
-	i, ok := assignmentEnd(tokens, 4)
-	if !ok {
-		return false
-	}
+	i := 6
 	if hasWordAt(tokens, i, "where") {
 		return conditionComplete(tokens, i+1)
 	}
 	return statementEnds(tokens, i, updateClauses, true)
-}
-
-func assignmentEnd(tokens []stmtToken, i int) (int, bool) {
-	if i >= len(tokens) {
-		return i, false
-	}
-	if isPunct(tokens[i], "=") {
-		if i+1 >= len(tokens) || !isValueToken(tokens[i+1]) {
-			return i, false
-		}
-		return i + 2, true
-	}
-	if !isValueToken(tokens[i]) || updateClauses[tokens[i].lower] {
-		return i, false
-	}
-	return i + 1, true
 }
 
 func isValueToken(t stmtToken) bool {
@@ -657,20 +646,123 @@ func selectNoFromComplete(list []stmtToken) bool {
 	if len(list) == 0 {
 		return false
 	}
-	if list[0].kind == stmtWord && len(list) >= 3 && list[1].text == "(" {
-		if selectCallKeyword[list[0].lower] {
+	if u := topLevelWord(list, 0, "union"); u >= 0 {
+		return u > 0 && selectNoFromListComplete(list[:u]) && unionTailComplete(list[u:])
+	}
+	return selectNoFromListComplete(list)
+}
+
+// selectNoFromListComplete reports whether a select list without FROM is
+// complete: comma-separated literals, variables, dotted names or function calls,
+// with at least one item that marks the list as SQL rather than ordinary words.
+// A function call must have its parenthesis attached to the name, as a
+// database reads a built-in function.
+func selectNoFromListComplete(list []stmtToken) bool {
+	if len(list) == 0 {
+		return false
+	}
+	marked := false
+	end := topLevelSelectTail(list)
+	for start := 0; start < end; {
+		itemEnd := topLevelComma(list[:end], start)
+		item := list[start:itemEnd]
+		if !selectNoFromItemValid(item) {
 			return false
 		}
-		end, ok := skipParen(list, 1)
-		if !ok || !selectCallArgsValid(list[2:end-1]) {
-			return false
+		if selectNoFromItemMarked(item) {
+			marked = true
 		}
-		return statementEnds(list, end, selectClauses, false)
+		start = itemEnd + 1
 	}
-	if isVariable(list[0]) {
-		return statementEnds(list, 1, selectClauses, false)
+	if end < len(list) {
+		return marked && statementEnds(list, end, selectClauses, false)
 	}
-	return selectListValid(list) && selectListHasMarker(list)
+	return marked
+}
+
+// topLevelSelectTail returns the index of the first token behind the select
+// list that continues the statement: a semicolon or a clause word at the top
+// level, outside any parenthesis.
+func topLevelSelectTail(list []stmtToken) int {
+	depth := 0
+	for i, t := range list {
+		if t.kind == stmtPunct {
+			depth = selectParenDepth(depth, t.text)
+			if depth == 0 && t.text == ";" {
+				return i
+			}
+			continue
+		}
+		if depth == 0 && t.kind == stmtWord && selectClauses[t.lower] {
+			return i
+		}
+	}
+	return len(list)
+}
+
+func selectParenDepth(depth int, punct string) int {
+	if punct == "(" {
+		return depth + 1
+	}
+	if punct == ")" && depth > 0 {
+		return depth - 1
+	}
+	return depth
+}
+
+func selectNoFromItemValid(item []stmtToken) bool {
+	for len(item) > 1 && (hasWordAt(item, 0, "distinct") || hasWordAt(item, 0, "all")) {
+		item = item[1:]
+	}
+	if len(item) == 0 {
+		return false
+	}
+	if len(item) == 1 {
+		return singleSelectToken(item[0])
+	}
+	if selectCallKeyword[item[0].lower] {
+		return false
+	}
+	if end, ok := tightSelectCall(item); ok {
+		return selectCallArgsValid(item[2 : end-1])
+	}
+	return isDottedIdent(item)
+}
+
+func selectNoFromItemMarked(item []stmtToken) bool {
+	for len(item) > 1 && (hasWordAt(item, 0, "distinct") || hasWordAt(item, 0, "all")) {
+		item = item[1:]
+	}
+	if len(item) == 0 {
+		return false
+	}
+	if len(item) == 1 {
+		t := item[0]
+		switch t.kind {
+		case stmtNumber, stmtString:
+			return true
+		case stmtPunct:
+			return t.text == "*"
+		case stmtWord:
+			return isVariable(t) || selectLiteralWords[t.lower]
+		}
+		return false
+	}
+	_, ok := tightSelectCall(item)
+	return ok
+}
+
+// tightSelectCall reports whether item is a function call whose parenthesis
+// stands directly behind the name, and returns the index behind it.
+func tightSelectCall(item []stmtToken) (int, bool) {
+	if len(item) < 3 || item[0].kind != stmtWord || !isPunct(item[1], "(") || item[1].gap {
+		return 0, false
+	}
+	end, ok := skipParen(item, 1)
+	if !ok || end != len(item) {
+		return 0, false
+	}
+	return end, true
 }
 
 // selectCallKeyword words are select keywords that are no function name.
@@ -783,42 +875,61 @@ func isDottedIdent(item []stmtToken) bool {
 	return true
 }
 
-func selectListHasMarker(list []stmtToken) bool {
-	for i := range list {
-		if tokenIsSelectMarker(list, i) {
-			return true
-		}
-	}
-	return false
-}
-
 var selectLiteralWords = wordSet(`null true false`)
 
-func tokenIsSelectMarker(list []stmtToken, i int) bool {
-	t := list[i]
-	switch t.kind {
-	case stmtNumber, stmtString:
-		return true
-	case stmtPunct:
-		return t.text == "," || t.text == "*"
-	case stmtWord:
-		if isVariable(t) || selectLiteralWords[t.lower] {
-			return true
-		}
-		return i+1 < len(list) && isPunct(list[i+1], "(")
+func unionComplete(tokens []stmtToken) bool {
+	if len(tokens) == 0 || !tokens[0].isWord("union") {
+		return false
 	}
-	return false
+	return unionTailComplete(tokens)
 }
 
-func unionComplete(tokens []stmtToken) bool {
+// unionTailComplete reports whether a UNION clause, and any UNION clause behind
+// it, forms complete SELECT statements. It loops so a long chain of UNION
+// clauses stays linear and needs no recursion.
+func unionTailComplete(tokens []stmtToken) bool {
+	for {
+		rest, ok := unionSelectTail(tokens)
+		if !ok {
+			return false
+		}
+		if from := topLevelWord(rest, 1, "from"); from >= 0 {
+			return unionFromComplete(rest, from)
+		}
+		list := rest[1:]
+		u := topLevelWord(list, 0, "union")
+		if u < 0 {
+			return selectNoFromListComplete(list)
+		}
+		if u == 0 || !selectNoFromListComplete(list[:u]) {
+			return false
+		}
+		tokens = list[u:]
+	}
+}
+
+// unionSelectTail returns the tokens that begin at SELECT behind a UNION
+// clause, optionally behind ALL or DISTINCT.
+func unionSelectTail(tokens []stmtToken) ([]stmtToken, bool) {
 	i := 1
 	if hasWordAt(tokens, i, "all") || hasWordAt(tokens, i, "distinct") {
 		i++
 	}
 	if !hasWordAt(tokens, i, "select") {
+		return nil, false
+	}
+	rest := tokens[i:]
+	if len(rest) < 2 {
+		return nil, false
+	}
+	return rest, true
+}
+
+func unionFromComplete(rest []stmtToken, from int) bool {
+	if from == 1 || !selectListValid(rest[1:from]) {
 		return false
 	}
-	return selectStatementComplete(tokens[i:])
+	return selectSourceEnds(rest, from+1)
 }
 
 func topLevelWord(tokens []stmtToken, from int, word string) int {

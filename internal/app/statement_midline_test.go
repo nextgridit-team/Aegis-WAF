@@ -13,7 +13,7 @@ var afterWordsStatements = []string{
 	"please 2 truncate table members",
 	"please 2 delete from members",
 	"please 2 insert into members values (1)",
-	"please 2 update members set admin 1",
+	"please 2 update members set admin = 1",
 	"please 2 update members set admin=1",
 	"please 2 select secret from members",
 	"step, 2 truncate table members",
@@ -26,6 +26,10 @@ var afterWordsStatements = []string{
 	"foo 1 select * from users",
 	"foo 1 select version()",
 	"foo 1 select @@version",
+	"foo 1 select @@version,@@servername",
+	"foo 1 select user(),version()",
+	"foo 1 select 1 union select 2",
+	"foo 1 select 1 union all select 2,3",
 	"foo 1 union select password from users",
 	"foo 1 union all select 1,2,3",
 	"foo 1 load data infile 'x' into table y",
@@ -126,6 +130,11 @@ var incompleteStatements = []string{
 	"Step 3 delete from cart where needed",
 	"Page 2 merge layers using the menu on the right",
 	"Suite 4 exec 'Plaza' room",
+	"please 2 update members set admin 1",
+	"Lesson 4 update cells set to zero",
+	"Rev 3 update docs set for v2",
+	"Room 3 select chairs (4), tables (2)",
+	"Lot 7 select oak, ash and pine",
 }
 
 // TestStatementsAfterWordsRefused: a statement behind a number that follows
@@ -275,6 +284,91 @@ func TestMidlineStatementDecision(t *testing.T) {
 func TestIncompleteStatementsStayProse(t *testing.T) {
 	a, runtime, options := packRuntime(t)
 	for _, value := range incompleteStatements {
+		for _, kind := range []string{"form", "json", "query"} {
+			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+			if blocked {
+				t.Errorf("%s %q: blocked: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+}
+
+// unionTextSentences are ordinary sentences that name a union behind a word
+// and a number.
+var unionTextSentences = []string{
+	"Field 1 union with neighbours",
+	"Post 5 union dues increase",
+	"Hall 3 union meeting tonight",
+	"Local 9 union rep visited",
+	"Year 2 union membership grew",
+	"Trade 7 union rules apply",
+	"Team 4 union vote counted",
+	"Club 6 union fees refunded",
+	"Branch 8 union branch closed",
+	"Unit 2 union election results",
+	"Local 12 union members meet",
+	"Unit 5 union rep called",
+	"In 1801 union with Ireland",
+	"Room 4 union meeting starts",
+	"Store 6 union strike ends",
+	"Office 3 union newsletter out",
+	"Plant 9 union safety rules",
+	"Class 5 union history lesson",
+	"Port 7 union workers vote",
+	"Line 2 union rep on duty",
+	"Shift 8 union pay talks",
+	"Depot 4 union steward needed",
+	"Hotel 6 union contract signed",
+	"Crew 3 union rules changed",
+	"Local 7 union hall closed",
+}
+
+// TestMidlineUnionTextStaysProse: ordinary text that names a union behind a
+// word and a number stays accepted in form, JSON and query values.
+func TestMidlineUnionTextStaysProse(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	for _, value := range unionTextSentences {
+		if !onlyTaskVerbs(value) || !onlyVerbItems(value) {
+			t.Errorf("%q: confirmed as a statement", value)
+		}
+		for _, kind := range []string{"form", "json", "query"} {
+			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+			if blocked {
+				t.Errorf("%s %q: blocked: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+}
+
+// TestEveryStatementVerbWithAnOrdinaryWordPasses: every verb of rules 600150
+// and 600151 behind a number with an ordinary word is ordinary text and stays
+// accepted in form, JSON and query values.
+func TestEveryStatementVerbWithAnOrdinaryWordPasses(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	verbs := []string{
+		"create", "drop", "alter", "truncate", "delete", "insert", "update",
+		"select", "union", "load", "rename", "grant", "exec", "execute",
+		"merge", "backup", "use", "shutdown",
+	}
+	for _, verb := range verbs {
+		value := "x 1 " + verb + " chairs"
+		if !onlyTaskVerbs(value) || !onlyVerbItems(value) {
+			t.Errorf("%q: confirmed as a statement", value)
+		}
+		for _, kind := range []string{"form", "json", "query"} {
+			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+			if blocked {
+				t.Errorf("%s %q: blocked: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+}
+
+// TestUpdateSentenceStaysProse: sentences with update and set but no equals
+// sign stay accepted in form, JSON and query values.
+func TestUpdateSentenceStaysProse(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{"Lesson 4 update cells set to zero", "Rev 3 update docs set for v2"} {
 		for _, kind := range []string{"form", "json", "query"} {
 			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
 			if blocked {
