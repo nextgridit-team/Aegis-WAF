@@ -33,7 +33,9 @@ const (
 	// regexElement is a dot, a character class or a class such as \d.
 	regexElement = "(?:\\.|\\[\\^?[^\\[\\]\\r\\n\"'`]+\\]|\\\\[dDwWsS])"
 	// formulaTerm is a number, one or two variables, or both, with a power.
-	formulaTerm = `(?:[0-9]+(?:[.,][0-9]+)?[A-Za-z]{0,2}|[A-Za-z]{1,2})(?:[²³]|\^[0-9])?`
+	// A power typed after a space, such as "x 2", keeps a plain variable from
+	// being read as a call target (#491).
+	formulaTerm = `(?:(?:[0-9]+(?:[.,][0-9]+)?[A-Za-z]{0,2}|[A-Za-z]{1,2})(?:[²³]|\^[0-9])?|[A-Za-z]{1,2} [0-9])`
 )
 
 var (
@@ -43,6 +45,9 @@ var (
 	filterItem = regexp.MustCompile(`\(\s*[&|!]?\s*[\w.;:-]*\s*[~<>:]?=|\(\s*[&|!]\s*\(`)
 	// encodedSign is a value that the rule decodes before it matches.
 	encodedSign = regexp.MustCompile(`%[0-9A-Fa-f]{2}|%[uU]|\x00`)
+	// listMarker is the close of a lettered or numbered list item at the start
+	// of a line, such as "a)" or "2)" on an exercise sheet (#491).
+	filterListMarker = regexp.MustCompile(`(?m)^([A-Za-z]|[0-9]{1,3})\)`)
 
 	// filterLookalikes are the accepted forms, with what replaces them: a group
 	// that still ends in an operator, so nothing can call it.
@@ -95,6 +100,7 @@ func onlyFilterLookalikes(values []string) bool {
 // ordinaryGroups reports whether the parentheses balance and nothing but the
 // accepted forms holds a sign of a filter.
 func ordinaryGroups(value string) bool {
+	value = filterListMarker.ReplaceAllString(value, "$1 ")
 	for _, lookalike := range filterLookalikes {
 		value = lookalike.form.ReplaceAllString(value, lookalike.replacement)
 	}
