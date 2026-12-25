@@ -119,17 +119,22 @@ func statementVerbSpan(match []int) (int, int) {
 // line-start branch starts with a non-letter or with "json."; the mid-line
 // branch starts with a letter.
 func midlinePlacement(value string, at int) bool {
-	if at >= len(value) {
+	if at < 0 || at >= len(value) {
 		return false
 	}
 	b := value[at]
-	if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z') {
+	if !asciiLetter(b) {
 		return false
 	}
 	if at == 0 || value[at-1] == '\n' {
 		return !strings.HasPrefix(strings.ToLower(value[at:]), "json.")
 	}
 	return true
+}
+
+// asciiLetter reports whether b is an ASCII letter in either case.
+func asciiLetter(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // isTask reports whether a text that begins with a verb cannot be a statement.

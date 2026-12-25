@@ -43,12 +43,22 @@ var (
 // midlineStatementShape reports whether a verb behind words and a number on the
 // same line begins a statement of its own, not ordinary prose.
 func midlineStatementShape(text string) bool {
+	return midlineObjectDeleteShape(text) || midlineInsertShape(text) ||
+		midlineRowShape(text) || midlineAccessShape(text) ||
+		midlineAdminShape(text)
+}
+
+func midlineObjectDeleteShape(text string) bool {
 	if m := midlineObjectShape.FindStringSubmatch(text); m != nil {
 		return midlineObjectTypes[strings.ToLower(m[1])] && !midlineNotNames[strings.ToLower(m[2])]
 	}
 	if m := midlineDeleteShape.FindStringSubmatch(text); m != nil {
 		return !midlineNotNames[strings.ToLower(m[1])]
 	}
+	return false
+}
+
+func midlineInsertShape(text string) bool {
 	if m := midlineInsertInto.FindStringSubmatch(text); m != nil {
 		return !midlineNotNames[strings.ToLower(m[1])]
 	}
@@ -58,35 +68,35 @@ func midlineStatementShape(text string) bool {
 	if m := midlineInsertCols.FindStringSubmatch(text); m != nil {
 		return !midlineNotNames[strings.ToLower(m[1])]
 	}
+	return false
+}
+
+func midlineRowShape(text string) bool {
 	if m := midlineUpdateShape.FindStringSubmatch(text); m != nil {
 		return !midlineNotNames[strings.ToLower(m[1])]
 	}
 	if m := midlineSelectFrom.FindStringSubmatch(text); m != nil {
 		return !midlineNotNames[strings.ToLower(m[1])]
 	}
-	if midlineSelectCall.MatchString(text) {
-		return true
-	}
-	if midlineUnionShape.MatchString(text) {
-		return true
-	}
-	if m := midlineGrantHead.FindStringSubmatch(text); m != nil {
-		return midlineGrantPrivileges[strings.ToLower(m[1])] && midlineGrantTarget.MatchString(text)
-	}
-	if m := midlineMergeShape.FindStringSubmatch(text); m != nil {
-		return !midlineNotNames[strings.ToLower(m[1])] && !midlineNotNames[strings.ToLower(m[2])]
-	}
-	if midlineBackupShape.MatchString(text) {
-		return true
-	}
-	if midlineExecShape.MatchString(text) {
-		return true
-	}
-	if midlineLoadShape.MatchString(text) {
+	return midlineSelectCall.MatchString(text)
+}
+
+func midlineAccessShape(text string) bool {
+	if midlineUnionShape.MatchString(text) || midlineBackupShape.MatchString(text) || midlineLoadShape.MatchString(text) {
 		return true
 	}
 	if m := midlineRenameShape.FindStringSubmatch(text); m != nil {
 		return !midlineNotNames[strings.ToLower(m[1])]
 	}
 	return false
+}
+
+func midlineAdminShape(text string) bool {
+	if m := midlineGrantHead.FindStringSubmatch(text); m != nil {
+		return midlineGrantPrivileges[strings.ToLower(m[1])] && midlineGrantTarget.MatchString(text)
+	}
+	if m := midlineMergeShape.FindStringSubmatch(text); m != nil {
+		return !midlineNotNames[strings.ToLower(m[1])] && !midlineNotNames[strings.ToLower(m[2])]
+	}
+	return midlineExecShape.MatchString(text)
 }
