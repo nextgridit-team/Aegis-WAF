@@ -77,8 +77,8 @@ func TestUnixCommandPatternFailsClosed(t *testing.T) {
 			t.Errorf("%s: found a pattern", name)
 		}
 	}
-	other := unixCommandPattern(signatureSet{Files: signatureFS{unixCommandFile: []byte("SecRule ARGS \"@rx a\\\"b.c$\" \\\n \"id:932235,\\")}})
-	if other == nil || !other.MatchString("a\"b\nc\nd") {
+	other := unixCommandPattern(signatureSet{Files: signatureFS{unixCommandFile: []byte("SecRule ARGS \"@rx a\\\"b.c$" + "\" \\\n \"id:932235,\"")}})
+	if other == nil || !other.MatchString("a\"b\nc") || other.MatchString("a\"b\nc\nd") {
 		t.Error("the pattern must be read and compiled as the engine does")
 	}
 	if (&waiverContext{}).waiveSentence(nil, unixCommandRule, nil, 5) {

@@ -172,7 +172,7 @@ func TestXMLStatementValuesRefused(t *testing.T) {
 // TestNumberStatementTasksStillPass: ordinary numbered steps and task lists
 // pass with evidence, including the example from the issue.
 func TestNumberStatementTasksStillPass(t *testing.T) {
-	a, runtime, options := proseRuntime(t, "block", nil)
+	a, runtime, options := packRuntime(t)
 	for _, value := range []string{
 		"1. Create an account",
 		"1. Update the opening hours",
@@ -184,8 +184,8 @@ func TestNumberStatementTasksStillPass(t *testing.T) {
 		if blocked {
 			t.Errorf("%q: blocked: ids=%v waived=%v", value, result.RuleIDs, result.ProseWaived)
 		}
-		if !slices.Contains(result.RuleIDs, statementRule) || !slices.Contains(result.ProseWaived, statementRule) {
-			t.Errorf("%q: 942360 not waived with evidence: ids=%v waived=%v", value, result.RuleIDs, result.ProseWaived)
+		if !slices.Contains(result.RuleIDs, statementLineRule) || !slices.Contains(result.ProseWaived, statementLineRule) {
+			t.Errorf("%q: %d not waived with evidence: ids=%v waived=%v", value, statementLineRule, result.RuleIDs, result.ProseWaived)
 		}
 	}
 }

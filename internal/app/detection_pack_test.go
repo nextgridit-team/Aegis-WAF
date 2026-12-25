@@ -64,7 +64,7 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 // on their requests the way a binding carries them, or the per-transaction
 // tuning reads unset fields. The pack joins the set only when the options
 // select it, exactly as the snapshot refresh derives the set.
-func compilePackRuntime(t *testing.T, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
+func compilePackRuntime(t testing.TB, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
 	t.Helper()
 	merged := set
 	if options.DetectionPack {
@@ -118,6 +118,7 @@ var nonPackClasses = map[string]bool{
 	"regex-counts":         true, // #397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules
 	"list-verbs":           true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
 	"list-verb-items":      true, // #490 short list items that begin with an ordinary verb, {{url:...}} templates, not pack rules
+	"menu-legends":         true, // #568 restaurant menu allergen legends that 932235 reads as shell commands, not pack rules
 	"number-statements":    true, // #518 statements behind a plain number beside prose and list text, {{url:...}} templates, not pack rules
 	"custom-headers":       true, // #169 header inspection: payloads in headers
 	"xml-entities":         true, // #164 XML inspection: DOCTYPE payloads

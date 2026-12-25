@@ -435,7 +435,8 @@ func neutralTimes(value string, rule int, pattern *regexp.Regexp) string {
 }
 
 // onlySentences reports whether the rule's pattern finds nothing in the values
-// once the ordinary words in sentences, links, tags and names are replaced.
+// once the ordinary words in sentences, links, tags, names and menu legends
+// are replaced.
 func onlySentences(rule int, pattern *regexp.Regexp, values []string) bool {
 	total := 0
 	for _, value := range values {
@@ -443,6 +444,11 @@ func onlySentences(rule int, pattern *regexp.Regexp, values []string) bool {
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
+	}
+	if neutral, ok := neutralMenus(values); ok {
+		values = neutral
+	}
+	for _, value := range values {
 		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))), rule, pattern)) {
 			return false
 		}
