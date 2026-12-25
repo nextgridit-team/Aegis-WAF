@@ -1,0 +1,7 @@
+---
+category: Added
+title: Rerunnable agent defence drills for real-time CVE and live-attack scenarios
+---
+- **Five MCP-only drill scenarios.** `tests/agent-defence-drills.py` boots an isolated stack per scenario and drives it as a scripted reference agent using only the documented MCP tools and bundled agent skill: a new CVE with no rule, a new CVE with a community rule, a live scanner and exploitation campaign, a false-positive storm after an agent change, and an unattended attack. Each run records every tool call with its wall time and result bytes, frictions, guesses and failures, and writes JSON plus a summary table.
+- **Measured results and gaps.** `docs/agent-defence-drills.md` records one measured run against `8ec035f` (e.g. `cve-no-rule`: 25 calls, 530,777 bytes, 8.05 s to block; `live-attack`: 16 calls, 164,126 bytes, 10.07 s to notice, 12.37 s to mitigate) and the ranked gaps filed as #551–#559: missing per-application technology labels, an unfiltered 216 KB catalogue with no feed freshness or new-rule notice, the full 100-rule baseline blocking native virtual patches, no temporary per-application block, an observe-to-block two-receipt simulation, no grouped attack/FP view, scattered change attribution, no default alert/wake path, and six-hour traffic retention for an overnight window.
+- **Self-test.** `tests/agent_defence_drills_test.py` (with a Go wrapper) covers the grouping, ledger, subnet and summary helpers without Docker.

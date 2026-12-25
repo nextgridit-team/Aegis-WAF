@@ -104,6 +104,8 @@ python3 tests/ai-operator-trial.py down --state-dir <dir>    # remove everything
 
 The trial uses `example.com` names and documentation fixtures only. Every hostname, address and key exists inside the throwaway stack, and the whole thing is removed by `down`.
 
+The [agent defence drills](agent-defence-drills.md) apply the same harness pattern to five time-pressured scenarios — a new CVE with no rule, a new CVE with a community rule, a live attack campaign, a false-positive storm after an agent change, and an unattended deployment — with the rerunnable drivers checked in at `tests/agent-defence-drills.py`.
+
 ## Configure application identity providers
 
 OIDC and LDAP setup is fully available through the management catalog. Configuration permits provider creation, connectivity tests and LDAP group lookup. Enforce permits provider updates/deletion, per-application access settings and session revocation; access assignment PUTs require exact-candidate simulation. Read exposes redacted configuration, presets and active-session metadata. The dashboard adds no hidden configuration steps. Use the [application access workflow](application-access.md#agent-setup-without-dashboard-interaction) and current `get_management_contract` payloads. These providers secure proxied applications; administrator and MCP authentication stay separate.
