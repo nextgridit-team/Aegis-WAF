@@ -64,7 +64,7 @@ const reportMarkup = (report: ImportReport) => {
         )
       : "") +
     (report.warnings?.length
-      ? `<div class="notice">${report.warnings.map(esc).join("<br>")}</div>`
+      ? `<div class="notice warning">${report.warnings.map(esc).join("<br>")}</div>`
       : "") +
     recoveryMarkup(report.recovery)
   );

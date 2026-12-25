@@ -837,6 +837,11 @@ td small {
   border-color: #efcdcd;
   color: #a13f3f;
 }
+.notice.warning {
+  background: #fff9ec;
+  border-color: #efdcb3;
+  color: #956419;
+}
 .simple-empty {
   padding: 30px;
   border: 1px dashed #dce5e8;
@@ -1746,12 +1751,12 @@ input[type="checkbox"] {
   color: #d2e8f6;
   border-color: #46647a;
 }
-:root[data-theme="dark"] :is(.badge.success, .notice:not(.error)) {
+:root[data-theme="dark"] :is(.badge.success, .notice:not(.error):not(.warning)) {
   background: #1d3c32;
   color: #b2ebcf;
   border-color: #3c6652;
 }
-:root[data-theme="dark"] .badge.warning {
+:root[data-theme="dark"] :is(.badge.warning, .notice.warning) {
   background: #44391f;
   color: #f5d993;
   border-color: #766239;
