@@ -143,7 +143,7 @@ func TestLogRetentionExportAndCoordination(t *testing.T) {
 	a, b, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var settings logSettingsInput
-	if err := json.Unmarshal(api.call("GET", "/api/log-settings", nil, 200), &settings); err != nil || settings.RetentionHours != 6 {
+	if err := json.Unmarshal(api.call("GET", "/api/log-settings", nil, 200), &settings); err != nil || settings.RetentionHours != 24 {
 		t.Fatal(settings, err)
 	}
 	api.call("PUT", "/api/log-settings", logSettingsInput{RetentionHours: 0, Revision: settings.Revision}, 400)
@@ -370,10 +370,10 @@ func TestLogRetentionCleanupCatchup(t *testing.T) {
 			if _, err := a.db.Exec(ctx, "INSERT INTO sites(id,name,hostnames,upstream) VALUES(1,'test','{test.invalid}','http://127.0.0.1')"); err != nil {
 				t.Fatal(err)
 			}
-			// The audit floor (default 720h) would keep the 7-hour-old rows;
-			// align it with the traffic window so every case exercises the
-			// bounded catch-up sweep it asserts on.
-			if _, err := a.db.Exec(ctx, "UPDATE log_settings SET audit_retention_hours=6 WHERE id"); err != nil {
+			// Pin a six-hour window and align the audit floor so every case
+			// exercises the bounded catch-up sweep it asserts on rather than
+			// the installation default.
+			if _, err := a.db.Exec(ctx, "UPDATE log_settings SET retention_hours=6, audit_retention_hours=6 WHERE id"); err != nil {
 				t.Fatal(err)
 			}
 			total := tc.perPass*(cleanupCatchupPasses+1) + 1
