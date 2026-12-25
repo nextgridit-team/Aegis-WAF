@@ -5,20 +5,21 @@
 Status: **stages 2–5 shipped** (Observe #209, Enforce #210, operator tools
 #211, measured efficacy #212). Written 2026-12-21 for issue #198 (epic #197,
 stage 1). Stage 2 shipped the score accumulation, decay and the
-`risk_elevated` signal; stage 3 ships Enforce mode and the tier ladder below
+`risk_elevated` signal; stage 3 shipped Enforce mode and the tier ladder below
 (challenge through the bot-challenge flow, block with `Retry-After`, 24-hour
 long block); stage 4 shipped the MCP catalogue routes, the forgive operation,
-the policy-editor risk section and the investigation risk filter; stage 5
-measured the scoring scenarios and posted the numbers to the Scorecard (#108).
-The design below is the record of what was decided and shipped.
+the policy-editor risk tuning section (Off and Observe; `enforce` is selected
+through the policy API) and the investigation risk filter; stage 5 measured the
+scoring scenarios and posted the numbers to the Scorecard (#108). The design
+below is the record of what was decided and shipped.
 
 Aegis judges every request on its own. CRS anomaly scoring adds up evidence
 *within* one request, the flood budgets judge one instant, and then the request
 is forgotten. A client that sends hundreds of probes each just under the
 blocking threshold, or that walks a list of scanner paths, is never treated
-differently from a first-time visitor. `limitations.md` records the gap:
+differently from a first-time visitor. At design time `limitations.md` recorded the gap:
 "There is no reputation score, decay or reputation-driven enforcement yet."
-This document designs that layer. It follows the precedent of the
+This document designed that layer; the current limitations page now records it as shipped. It follows the precedent of the
 [rule-feed retirement design](rule-feed-retirement.md): every open choice is
 presented as options with a labeled recommendation, and §12 records which
 choices the swarm made under its delegation and which stay with the owner.
@@ -339,8 +340,8 @@ holds. The evidence shape (also the `explain` API response):
 ```
 
 - **Access rows:** tier actions append signals (`risk_elevated`,
-  `risk_challenge`,  `risk_block`, plus `risk_state_unavailable` and
-  `risk_capacity_exceeded`), and the request detail view gains a risk block
+  `risk_challenge`, `risk_block`, `risk_long_block`, plus
+  `risk_state_unavailable` and `risk_capacity_exceeded`), and the request detail view gains a risk block
   (decayed score, tier, the contribution summary) beside the bot decision —
   the same place operators already read suspicion reasons and challenge
   outcomes. The matched-rule detail stays the per-request story; the risk
@@ -386,7 +387,7 @@ Zeroes the record and clears any block in one operation, audited as
 exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
-`client_risk` object — `mode` (`off`/`observe`/`block`), `weights` (the seven
+`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the seven
 signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every

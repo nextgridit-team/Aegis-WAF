@@ -24,8 +24,8 @@ Scores add up to at most 100. Default threshold: 60. Request-frequency signals d
 Set a policy's `bot_challenge.verified_crawler_mode` to verify clients that claim a known crawler's user agent (Googlebot, Bingbot, PetalBot). Verification is bounded and cheapest first: the vendor's published address ranges, then forward-confirmed reverse DNS with a 3-second timeout, four lookups per second per replica and a 6-hour cache of up to 8,192 entries. A failed or timed-out lookup is never treated as verified.
 
 - `off` (default) disables the check.
-- `signal` adds a spoofed-crawler risk contribution (+70, reason `spoofed_crawler`) when a client claims a known crawler but does not verify. A verified client carries `verified_crawler_range` or `verified_crawler_rdns` in the access log.
-- `allow` additionally skips the bot challenge for a verified crawler; the risk rate still shapes it.
+- `signal` adds a spoofed-crawler risk contribution (+70, reason `spoofed_crawler`) when a client claims a known crawler but does not verify.
+- `allow` additionally skips the bot challenge and the bot-frequency score for a verified crawler, and records `verified_crawler_range` or `verified_crawler_rdns` in the access log.
 
 The mode is the operator control for the whole signal; there is no cross-application profiling and nothing is exported.
 
