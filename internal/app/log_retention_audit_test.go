@@ -185,6 +185,9 @@ func TestEvidenceCeilingIsExplicit(t *testing.T) {
 	t.Parallel()
 	a, _, site := auditRetentionFixture(t)
 	ctx := context.Background()
+	if _, err := a.db.Exec(ctx, "UPDATE log_settings SET retention_hours=6 WHERE id"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.db.Exec(ctx, "INSERT INTO traffic_evidence(id,at,site_id,expires_at,data) VALUES('ceiling',now()-interval '10 hours',$1,now()+interval '100 hours','{}'::jsonb)", site); err != nil {
 		t.Fatal(err)
 	}

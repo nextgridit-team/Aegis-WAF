@@ -173,7 +173,7 @@ ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS stdout_emitted boolean NOT NUL
 CREATE INDEX IF NOT EXISTS access_logs_stdout_pending ON access_logs(id) WHERE NOT stdout_emitted;
 CREATE INDEX IF NOT EXISTS audit_events_stdout_pending ON audit_events(id) WHERE NOT stdout_emitted;
 CREATE INDEX IF NOT EXISTS audit_events_at ON audit_events(at);
-CREATE TABLE IF NOT EXISTS log_settings(id boolean PRIMARY KEY DEFAULT true CHECK(id),retention_hours integer NOT NULL DEFAULT 6 CHECK(retention_hours BETWEEN 1 AND 8760),revision bigint NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS log_settings(id boolean PRIMARY KEY DEFAULT true CHECK(id),retention_hours integer NOT NULL DEFAULT 24 CHECK(retention_hours BETWEEN 1 AND 8760),revision bigint NOT NULL DEFAULT 1);
 INSERT INTO log_settings(id) VALUES(true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS log_maintenance(id boolean PRIMARY KEY DEFAULT true CHECK(id),last_cleanup_at timestamptz,last_export_at timestamptz,cleanup_error text NOT NULL DEFAULT '',export_error text NOT NULL DEFAULT '',access_deleted bigint NOT NULL DEFAULT 0,audit_deleted bigint NOT NULL DEFAULT 0,evidence_deleted bigint NOT NULL DEFAULT 0);
 INSERT INTO log_maintenance(id) VALUES(true) ON CONFLICT DO NOTHING;
@@ -591,3 +591,10 @@ CREATE TABLE IF NOT EXISTS access_minute_totals (
 CREATE INDEX IF NOT EXISTS access_minute_totals_minute ON access_minute_totals(minute);
 CREATE INDEX IF NOT EXISTS access_minute_totals_site_minute ON access_minute_totals(site_id, minute);
 INSERT INTO schema_version VALUES (47) ON CONFLICT DO NOTHING;
+
+-- Version 48: keep traffic logs for 24 hours on new installations (#559).
+-- Existing installations keep their stored retention value, including the
+-- former six-hour default: the migration changes only the column default for
+-- future rows and never rewrites the existing log_settings row.
+ALTER TABLE log_settings ALTER COLUMN retention_hours SET DEFAULT 24;
+INSERT INTO schema_version VALUES (48) ON CONFLICT DO NOTHING;

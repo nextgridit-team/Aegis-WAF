@@ -442,7 +442,7 @@ should land first.
 - **Short retention by construction:** score records live only in the
   rate-state backend and TTL out (default 5 hours, bounded 72). No PostgreSQL
   table of scores exists. Access rows carry the tier signals within the
-  existing traffic-log retention (6-hour default window); the only durable
+  existing traffic-log retention (24-hour default window); the only durable
   records are the audited operator actions (`risk.client_forgiven`).
 - **Keyed hashing consistent with fingerprint storage:** the record key is a
   purpose-separated (`aegis-risk-v1:`), site-scoped install-key HMAC — the
