@@ -16,9 +16,14 @@ import (
 )
 
 type Config struct {
-	SnapshotCacheFile                                                        string
-	SnapshotCacheMaxAge                                                      time.Duration
-	ManagementTLS                                                            bool
+	SnapshotCacheFile   string
+	SnapshotCacheMaxAge time.Duration
+	ManagementTLS       bool
+	// ProxyProtocol makes the public HTTP and HTTPS listeners require a PROXY
+	// protocol header on every connection (deployments behind a TCP load
+	// balancer). Off by default: a deployment without such a balancer would
+	// have every connection refused.
+	ProxyProtocol                                                            bool
 	ManagedEngineMemory                                                      int64
 	FeedSourceRuleLimit                                                      int
 	CommunityRuleBudget                                                      int
@@ -97,6 +102,10 @@ func LoadConfig() (Config, error) {
 	c.ManagementTLS, e = strconv.ParseBool(env("MANAGEMENT_TLS", "false"))
 	if e != nil {
 		return c, errors.New("MANAGEMENT_TLS must be true or false")
+	}
+	c.ProxyProtocol, e = strconv.ParseBool(env("PROXY_PROTOCOL", "false"))
+	if e != nil {
+		return c, errors.New("PROXY_PROTOCOL must be true or false")
 	}
 	c.ManagedEngineMemory, e = strconv.ParseInt(env("MANAGED_ENGINE_MEMORY", strconv.FormatInt(defaultManagedEngineMemory, 10)), 10, 64)
 	if e != nil || c.ManagedEngineMemory < minManagedEngineMemory || c.ManagedEngineMemory > maxManagedEngineMemory {
