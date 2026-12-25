@@ -186,6 +186,7 @@ func TestSnapshotCacheRestoresDefaultObserveApplication(t *testing.T) {
 		t.Fatalf("snapshot cache was not written: %v", e)
 	}
 	restored := &App{cfg: cfg}
+	t.Cleanup(restored.stopEngineWarm)
 	if e := restored.restoreSnapshotCache(); e != nil {
 		t.Fatalf("snapshot cache with the default Observe policy did not restore: %v", e)
 	}
@@ -203,12 +204,18 @@ func TestSnapshotCacheRestoresDefaultObserveApplication(t *testing.T) {
 	if !strings.Contains(binding.ManagedKey, "+") || strings.HasSuffix(binding.ManagedKey, "+") {
 		t.Fatalf("restored engine key lost the pack digest: %q", binding.ManagedKey)
 	}
+	// Readiness waits for the startup load of the engines the restored
+	// policy references; the cached replica must become ready by itself.
+	deadline := time.Now().Add(30 * time.Second)
+	for !restored.ready() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	w := httptest.NewRecorder()
 	restored.Management().ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), "GET", "/readyz", nil))
 	if w.Code != 200 {
 		t.Fatalf("restored replica readyz %d", w.Code)
 	}
-	// The restored binding compiles on first use with pack rules selectable.
+	// The restored binding compiles with pack rules selectable.
 	runtime, e := restored.acquireManagedEngine(binding.ManagedSet, binding.ManagedKey, binding.ManagedOptions)
 	if e != nil {
 		t.Fatalf("restored binding did not compile: %v", e)
