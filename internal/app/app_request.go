@@ -140,12 +140,12 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	if cleanup != nil {
 		defer cleanup()
 	}
+	defer f.recordAccessEvent()
 	if !proceed {
 		return
 	}
 	a.prom.observeInspection("request", time.Since(f.start))
 	f.evaluateClientRisk()
-	defer f.recordAccessEvent()
 	if f.rejectEnforced() {
 		return
 	}
