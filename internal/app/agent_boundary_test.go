@@ -147,6 +147,9 @@ func TestAgentKeyApplicationScope(t *testing.T) {
 	if len(rows) != 1 || fmt.Sprint(rows[0]["id"]) != fmt.Sprint(siteA) {
 		t.Fatalf("list_applications returned %d rows, want only %d", len(rows), siteA)
 	}
+	if _, leaked := rows[0]["recovery_enable"]; leaked {
+		t.Fatal("list_applications exposed internal recovery_enable")
+	}
 	if e := json.Unmarshal([]byte(bc.mustCall("list_rules", nil)), &rows); e != nil {
 		t.Fatal(e)
 	}

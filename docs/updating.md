@@ -109,3 +109,7 @@ Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-cred
 ## API contract validation (schema 44)
 
 Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode API contract validation; the column defaults to an empty list and requires no operator action. Sealed recovery caches move to format 10 (compiled per-application contracts): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
+
+## Restore recovery state (schema 45)
+
+Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).

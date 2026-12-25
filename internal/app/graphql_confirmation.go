@@ -83,7 +83,7 @@ func graphqlArguments(tx types.Transaction) map[string]*graphqlDocument {
 		checked[key] = true
 		document := &graphqlDocument{key: key}
 		valid := true
-		for _, value := range keyed.Get(key) {
+		for _, value := range literalArgumentValues(keyed, key) {
 			literals, ok := parseGraphQL(value)
 			if !ok {
 				valid = false

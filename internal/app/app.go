@@ -33,17 +33,22 @@ type Site struct {
 	BlockTitle        string              `json:"block_title"`
 	BlockContact      string              `json:"block_contact"`
 	BlockReference    string              `json:"block_reference"`
-	Policies          []sitePolicySummary `json:"policies,omitempty"`
-	Headers           *HeaderSettings     `json:"headers,omitempty"`
-	Protection        *ProtectionSettings `json:"protection,omitempty"`
-	ID                int64               `json:"id"`
-	Name              string              `json:"name"`
-	Hostnames         []string            `json:"hostnames"`
-	Upstream          string              `json:"upstream"`
-	CertificateID     *int64              `json:"certificate_id"`
-	RedirectHTTPS     bool                `json:"redirect_https"`
-	PreserveHost      bool                `json:"preserve_host"`
-	Enabled           bool                `json:"enabled"`
+	// RecoveryPending and RecoveryDependencies are read-only restore state
+	// (#410). saveSite never writes them; they are omitted from the sealed
+	// snapshot so the cache format is unchanged.
+	RecoveryPending      bool                 `json:"recovery_pending,omitempty"`
+	RecoveryDependencies []recoveryDependency `json:"recovery_dependencies,omitempty"`
+	Policies             []sitePolicySummary  `json:"policies,omitempty"`
+	Headers              *HeaderSettings      `json:"headers,omitempty"`
+	Protection           *ProtectionSettings  `json:"protection,omitempty"`
+	ID                   int64                `json:"id"`
+	Name                 string               `json:"name"`
+	Hostnames            []string             `json:"hostnames"`
+	Upstream             string               `json:"upstream"`
+	CertificateID        *int64               `json:"certificate_id"`
+	RedirectHTTPS        bool                 `json:"redirect_https"`
+	PreserveHost         bool                 `json:"preserve_host"`
+	Enabled              bool                 `json:"enabled"`
 }
 type route struct {
 	site  Site
@@ -175,6 +180,7 @@ type App struct {
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
 	backlogSampleFailing          atomic.Bool
+	liveTotals                    liveTotalsShare
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -334,8 +340,10 @@ func (a *App) refresh(ctx context.Context) error {
 func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*snapshot, error) {
 	// Certificates restored from a configuration bundle carry the public
 	// chain only (private keys are never exported), so rows without sealed
-	// key material provide no TLS here; their sites keep serving plain HTTP
-	// until the key is re-uploaded or ACME renews. See config_backup.go.
+	// key material provide no TLS here. A site restored with such a
+	// dependency is saved disabled and recovery pending (#410), so it serves
+	// no traffic until the key is restored or the dependency is waived; the
+	// skip below still matters for sites enabled before a key was lost.
 	// A certificate that loses its sealed key material any other way (database
 	// corruption, a partial restore) is silently losing TLS here — say so,
 	// loudly, rather than letting the skip mask the damage. The count must run
@@ -343,7 +351,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	// drain is refused with "conn busy", and the warning would never fire.
 	var skippedCerts int64
 	if e := tx.QueryRow(ctx, "SELECT count(*) FROM certificates WHERE chain_pem<>'' AND (key_cipher IS NULL OR key_id IS NULL)").Scan(&skippedCerts); e == nil && skippedCerts > 0 {
-		slog.Warn("config load: skipping certificate(s) without sealed key material; their sites serve plain HTTP until re-keyed", "count", skippedCerts)
+		slog.Warn("config load: skipping certificate(s) without sealed key material; TLS cannot be served until they are re-keyed", "count", skippedCerts)
 	}
 	rows, e := tx.Query(ctx, "SELECT id,chain_pem,key_cipher,key_id FROM certificates WHERE chain_pem<>'' AND key_cipher IS NOT NULL AND key_id IS NOT NULL")
 	if e != nil {
@@ -385,7 +393,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e != nil {
 		return nil, e
 	}
-	rows, e = tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.block_title,s.block_contact,s.block_reference,s.upstream_tls,coalesce(h.settings,'{}'::jsonb) FROM sites s LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.enabled")
+	rows, e = tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.block_title,s.block_contact,s.block_reference,s.upstream_tls,coalesce(h.settings,'{}'::jsonb) FROM sites s LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.enabled AND NOT s.recovery_pending")
 	if e != nil {
 		return nil, e
 	}

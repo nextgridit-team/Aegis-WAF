@@ -117,12 +117,15 @@ var nonPackClasses = map[string]bool{
 	"file-mentions":        true, // #371 file names in text beside names and paths as values, not pack rules
 	"regex-counts":         true, // #397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules
 	"list-verbs":           true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
+	"list-verb-items":      true, // #490 short list items that begin with an ordinary verb, {{url:...}} templates, not pack rules
 	"number-statements":    true, // #518 statements behind a plain number beside prose and list text, {{url:...}} templates, not pack rules
 	"custom-headers":       true, // #169 header inspection: payloads in headers
 	"xml-entities":         true, // #164 XML inspection: DOCTYPE payloads
 	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
 	"percentages":          true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
+	"route-path-patterns":  true, // #499 route path patterns that 600010 and 932130 read as an LDAP filter and a shell expression, not pack rules
 	"function-calls":       true, // #484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules
+	"geometry":             true, // #485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules
 	"graphql-vars":         true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
 	"odata-options":        true, // #297 OData confirmation: query options beside operators, not pack rules
 	"json-lines":           true, // #304 JSON lines as text/plain: body format handling, not pack rules
@@ -136,6 +139,7 @@ var nonPackClasses = map[string]bool{
 	"saml-attributes":      true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"math-notation":        true, // #434 formulas in LaTeX notation beside shell and PHP expressions, {{url:...}} templates, not pack rules
 	"ldap-lookalikes":      true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
+	"bracketed-sums":       true, // #491 products of bracketed sums and exercise-sheet markers that 600010 reads as LDAP filters, {{url:...}} templates
 	"sentence-lines":       true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
 	"windows-lines":        true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"quoted-mail":          true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
