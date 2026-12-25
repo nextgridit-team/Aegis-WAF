@@ -162,6 +162,16 @@ const assert = require("node:assert/strict"),
       noticeBox && tableBox && noticeBox.y + noticeBox.height <= tableBox.y + 1,
       "notice sits apart from the policy table",
     );
+    const infoPanelBox = await page
+      .locator(".info-panel", { hasText: "Match the client" })
+      .first()
+      .boundingBox();
+    assert.ok(
+      infoPanelBox &&
+        noticeBox &&
+        noticeBox.y - (infoPanelBox.y + infoPanelBox.height) >= 20,
+      "notice sits apart from the routing hint panel",
+    );
     const buttonBox = await notice(1).locator("button").first().boundingBox();
     assert.ok(buttonBox && buttonBox.height >= 24, "notice buttons meet the click-target size");
     await page.screenshot({ path: path.join(artifacts, "light-1440.png") });
@@ -170,8 +180,18 @@ const assert = require("node:assert/strict"),
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       for (const theme of ["light", "dark"]) {
-        await page.evaluate((next) => {
+        await page.evaluate(async (next) => {
           document.documentElement.dataset.theme = next;
+          // Let the button colour transition finish before the screenshot.
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          const running = document
+            .getAnimations()
+            .filter((animation) => animation.playState === "running");
+          await Promise.all(
+            running.map((animation) =>
+              animation.finished.catch(() => undefined),
+            ),
+          );
         }, theme);
         assert.equal(
           await notice(1).count(),
