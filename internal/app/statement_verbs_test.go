@@ -85,7 +85,10 @@ func FuzzTaskVerbs(f *testing.F) {
 		if onlyTaskVerbs(value) {
 			rest := []byte(strings.ReplaceAll(value, "+", " "))
 			for _, verb := range statementVerb.FindAllSubmatchIndex(rest, -1) {
-				copy(rest[verb[4]:verb[5]], "xxxxxx")
+				at, end := statementVerbSpan(verb)
+				for i := at; i < end; i++ {
+					rest[i] = 'x'
+				}
 			}
 			if found := rule.Find(rest); found != nil {
 				t.Errorf("the rule also finds %q in %q", found, value)
