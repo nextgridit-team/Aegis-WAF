@@ -1,6 +1,6 @@
 # Shared rate-limit counters
 
-Policies, CIDR lists, address objects and rule versions already share PostgreSQL and refresh into each replica's memory. **System → Rate-limit state** chooses where HTTP flood and CAPTCHA suspicion-frequency counters live. The default is local memory; Redis/Dragonfly is optional and adds no inference worker.
+Policies, CIDR lists, address objects and rule versions already share PostgreSQL and refresh into each replica's memory. **System → Rate-limit state** chooses where HTTP flood and CAPTCHA suspicion-frequency counters live. The default is local memory; Redis/Dragonfly is optional and adds no inference worker. The [high-availability reference deployment](high-availability.md) shows the multi-replica topology with these counters and the measured behavior when the store is unavailable.
 
 ## Choose a backend
 

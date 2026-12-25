@@ -20,6 +20,36 @@ type AppStatus = {
   trend_blocked?: number[];
   trend_lan_blocked?: number[];
 };
+export type FlowDetailType = { name: string; count: number };
+export type FlowDetailSource = {
+  address?: string;
+  names?: string[];
+  lan?: boolean;
+  count: number;
+  other?: boolean;
+};
+export type FlowDetailRequest = {
+  at: string;
+  address?: string;
+  names?: string[];
+  lan?: boolean;
+  method: string;
+  path_class: string;
+  type: string;
+};
+export type FlowDetail = {
+  site_id: number;
+  at: string;
+  window_seconds: number;
+  source?: string;
+  blocked: number;
+  stopped: number;
+  lan_blocked: number;
+  internet_blocked: number;
+  types?: FlowDetailType[];
+  sources?: FlowDetailSource[];
+  recent?: FlowDetailRequest[];
+};
 export type FlowMeta = {
   totals?: AppTotal[];
   statuses?: AppStatus[];
@@ -31,6 +61,10 @@ export type FlowControls = {
   paused: boolean;
   onHideLan: (hide: boolean) => void;
   onPause: (paused: boolean) => void;
+  loadDetail?: (
+    siteId: number,
+    source: "" | "internet" | "lan",
+  ) => Promise<FlowDetail>;
 };
 export type FlowHandle = {
   update: (
@@ -71,11 +105,21 @@ type Row = {
   allowed: HTMLElement;
   blocked: HTMLElement;
   why: HTMLElement;
+  headline: HTMLElement;
+  sentence: HTMLElement;
+  breakdown: HTMLElement;
   chartFill: SVGPathElement;
   chartLine: SVGPathElement;
   chartUsual: SVGPathElement;
   usualText: HTMLElement;
+  logButton: HTMLButtonElement;
+  logPanel: HTMLElement;
+  logList: HTMLUListElement;
+  logLink: HTMLAnchorElement;
   openLink: HTMLAnchorElement;
+  detail?: FlowDetail;
+  detailUnavailable: boolean;
+  logOpen: boolean;
 };
 
 const dotsPreferenceKey = "aegis.traffic-flow-dots";
@@ -111,9 +155,162 @@ const STATUS_ICON: Record<string, string> = {
   normal: '<circle cx="8" cy="8" r="3.5"/>',
 };
 
+const DETAIL_HEADLINES: Record<string, string> = {
+  "Login guessing": "Someone is guessing passwords",
+  "SQL injection": "Someone is trying to break into a database",
+  "Script injection": "Someone is trying to inject scripts",
+  "Command injection": "Someone is trying to run commands",
+  "File access": "Someone is looking for files",
+  "Scanner probes": "Automated scanners are looking for weak spots",
+  "Unusual request format": "Requests are arriving in an unusual format",
+  "Rate limit": "Traffic is arriving faster than allowed",
+  "Bad bots": "Automated bots are being blocked",
+  Country: "Requests are blocked from a selected country",
+  "Access rule": "Requests are blocked by an access rule",
+  "Client risk": "A repeat client is being blocked",
+  "API contract": "Requests do not match the API contract",
+  "Custom rule": "A custom rule is blocking requests",
+  Other: "More requests are blocked than usual",
+};
+const DETAIL_SENTENCES: Record<string, string> = {
+  "SQL injection":
+    "Requests that look like database commands are being blocked.",
+  "Script injection": "Requests carrying script content are being blocked.",
+  "Command injection":
+    "Requests that look like system commands are being blocked.",
+  "File access": "Requests for sensitive files are being blocked.",
+  "Scanner probes": "Spread over many addresses, which is typical of bots.",
+  "Unusual request format":
+    "Requests with an unexpected shape are being blocked.",
+  "Rate limit": "Requests over the configured limit are being blocked.",
+  "Bad bots": "Requests that look like automated tools are being blocked.",
+  Country: "Traffic from a blocked country is being refused.",
+  "Access rule":
+    "Traffic matching a blocked address or network rule is being refused.",
+  "Client risk": "A client with a rising risk score is being blocked.",
+  "API contract": "Requests outside the declared API shape are being rejected.",
+  "Custom rule": "Traffic matching one of your rules is being blocked.",
+  Other: "No single kind of request stands out.",
+};
+
 const numberFormat = new Intl.NumberFormat("en-US");
 function n0(value: number) {
   return numberFormat.format(value);
+}
+
+function clipDisplay(value: string, limit: number) {
+  const runes = [...value];
+  if (runes.length <= limit) return value;
+  return runes.slice(0, Math.max(0, limit - 1)).join("") + "…";
+}
+
+function addressLabel(address?: string, names?: string[], lan?: boolean) {
+  let label = address || "Unknown address";
+  if (names && names.length) label += ` · ${names.join(", ")}`;
+  if (lan) label += " (LAN)";
+  return label;
+}
+
+function sourceLabel(source: FlowDetailSource) {
+  if (source.other) return "Other addresses";
+  return addressLabel(source.address, source.names, source.lan);
+}
+
+function stoppedClause(detail: FlowDetail) {
+  if (detail.blocked <= 0) return "";
+  if (detail.stopped >= detail.blocked) return "Everything shown was stopped.";
+  if (detail.stopped <= 0) return "None of it was stopped.";
+  return "Some of it was only recorded.";
+}
+
+// The advice may name an address only when at least half of the blocked
+// requests come from it, and never an address known to hide all clients.
+function adviceAddress(detail: FlowDetail, sharedPrivate: string) {
+  const top = (detail.sources || [])[0];
+  if (!top || top.other || !top.address) return "";
+  if (top.count * 2 < detail.blocked) return "";
+  if (sharedPrivate && top.address === sharedPrivate) return "";
+  return top.address;
+}
+
+function oneAddressMajority(detail: FlowDetail) {
+  const top = (detail.sources || [])[0];
+  return !!top && !top.other && top.count * 2 >= detail.blocked;
+}
+
+function typedDetailSentence(
+  type: string,
+  oneAddress: boolean,
+  stop: string,
+  advice: string,
+) {
+  if (type === "Login guessing") {
+    let sentence = oneAddress
+      ? "Most of it comes from one address."
+      : "The attempts are spread across several addresses.";
+    if (stop) sentence += ` ${stop}`;
+    if (advice) sentence += ` Consider a longer block on ${advice}.`;
+    return sentence;
+  }
+  let base = DETAIL_SENTENCES[type] || "Requests are being blocked.";
+  if (type === "Scanner probes" && !oneAddress)
+    base = "Spread over many addresses, which is typical of bots.";
+  let sentence = oneAddress
+    ? `Most of it comes from one address. ${base}`
+    : base;
+  if (stop) sentence += ` ${stop}`;
+  if (advice) sentence += ` Consider a longer block on ${advice}.`;
+  return sentence;
+}
+
+function describeDetail(
+  detail: FlowDetail,
+  status: string,
+  sharedPrivate: string,
+) {
+  if (detail.blocked <= 0) {
+    return {
+      headline: "Nothing unusual here",
+      sentence: "No blocked requests in the last minute.",
+    };
+  }
+  if (status === "normal" || status === "disabled") {
+    return {
+      headline: "Nothing unusual here",
+      sentence:
+        detail.stopped >= detail.blocked
+          ? "A little background noise, all of it stopped."
+          : detail.stopped > 0
+            ? "A little background noise, some of it stopped."
+            : "A little background noise, recorded only.",
+    };
+  }
+  const advice = adviceAddress(detail, sharedPrivate);
+  if (detail.lan_blocked * 2 > detail.blocked) {
+    return {
+      headline: "A device on your own network is being blocked",
+      sentence:
+        "Often a rule that is too strict, sometimes a compromised device." +
+        (advice ? ` Check what ${advice} is.` : ""),
+    };
+  }
+  const top = (detail.types || [])[0];
+  const clear = !!top && top.name !== "Other" && top.count * 2 > detail.blocked;
+  const stop = stoppedClause(detail);
+  const oneAddress = oneAddressMajority(detail);
+  if (!clear) {
+    let sentence = oneAddress
+      ? "Most of it comes from one address."
+      : "No single kind of request stands out.";
+    if (stop) sentence += ` ${stop}`;
+    if (advice) sentence += ` Consider a longer block on ${advice}.`;
+    return { headline: "More requests are blocked than usual", sentence };
+  }
+  return {
+    headline:
+      DETAIL_HEADLINES[top.name] || "More requests are blocked than usual",
+    sentence: typedDetailSentence(top.name, oneAddress, stop, advice),
+  };
 }
 
 function dotsPreference() {
@@ -230,7 +427,7 @@ export function mountLocalFlow(
 <div class="local-flow-hub"><span class="local-flow-shield">${iconShield}</span><b>Aegis WAF</b><strong data-flow-percent></strong><span data-flow-hub-note></span></div>
 <div class="local-flow-stop"><span class="local-flow-stop-icon">${iconStop}</span><b data-flow-stop-count></b><span>stopped here</span></div>
 <ul class="local-flow-apps" aria-label="Applications" data-flow-apps></ul></div>
-<details class="local-flow-help"><summary><i aria-hidden="true">?</i> How to read this</summary><ul><li>Thicker lines carry more requests. After the shield, lines show only what was let through.</li><li>Dots are a sample of traffic, not one per request.</li><li>Status compares blocks with what is usual for that application, so everyday background noise stays quiet.</li><li>Blocks from your LAN are always flagged, because they come from inside your network.</li></ul></details>`;
+<details class="local-flow-help"><summary><i aria-hidden="true">?</i> How to read this</summary><ul><li>Thicker lines carry more requests. After the shield, lines show only what was let through.</li><li>Dots are a sample of traffic, not one per request.</li><li>Status compares blocks with what is usual for that application, so everyday background noise stays quiet.</li><li>Open a row to see what was blocked, where it came from and the newest blocked requests.</li><li>Blocks from your LAN are always flagged, because they come from inside your network.</li></ul></details>`;
   container.replaceChildren(panel);
 
   const sum = (key: string) =>
@@ -306,6 +503,10 @@ export function mountLocalFlow(
   let focusInApps = false;
   let held = false;
   let activeDots = 0;
+  let detailTimer: ReturnType<typeof setTimeout> | undefined;
+  let detailSerial = 0;
+  let detailKey = "";
+  let detailBusy = false;
   const animations = new Set<number>();
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let narrow = container.clientWidth <= 900;
@@ -476,7 +677,7 @@ export function mountLocalFlow(
     const li = document.createElement("li");
     li.className = "local-flow-app";
     li.dataset.flowApp = String(app.id);
-    li.innerHTML = `<button type="button" class="local-flow-row" data-flow-filter="${app.id}" aria-expanded="false"><span class="local-flow-tile" aria-hidden="true"></span><span class="local-flow-name"><b></b><span class="local-flow-status"><svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"></svg><span data-flow-status-text></span></span></span><svg class="local-flow-spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="local-flow-spark-fill" fill="currentColor" opacity=".13"/><path class="local-flow-spark-line" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="local-flow-num local-flow-allowed"><strong></strong>allowed</span><span class="local-flow-num local-flow-blocked"><strong></strong>blocked</span>${iconChevron}</button><div class="local-flow-why" hidden><div class="local-flow-two"><div class="local-flow-details" data-flow-details></div><div class="local-flow-chart"><h4>Blocked per minute</h4><svg class="local-flow-chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="local-flow-chart-fill" fill="currentColor" opacity=".13"/><path class="local-flow-chart-line" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path class="local-flow-chart-usual" fill="none" stroke="var(--muted)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/></svg><div class="local-flow-axis"><span>30 min ago</span><span data-flow-usual></span><span>Now</span></div></div></div><div class="local-flow-acts"><a data-flow-open target="_blank" rel="noopener noreferrer"></a></div></div>`;
+    li.innerHTML = `<button type="button" class="local-flow-row" data-flow-filter="${app.id}" aria-expanded="false"><span class="local-flow-tile" aria-hidden="true"></span><span class="local-flow-name"><b></b><span class="local-flow-status"><svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"></svg><span data-flow-status-text></span></span></span><svg class="local-flow-spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="local-flow-spark-fill" fill="currentColor" opacity=".13"/><path class="local-flow-spark-line" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg><span class="local-flow-num local-flow-allowed"><strong></strong>allowed</span><span class="local-flow-num local-flow-blocked"><strong></strong>blocked</span>${iconChevron}</button><div class="local-flow-why" hidden><h3 data-flow-headline></h3><p class="local-flow-say" data-flow-sentence></p><div class="local-flow-two"><div class="local-flow-details" data-flow-details></div><div class="local-flow-chart"><h4>Blocked per minute</h4><svg class="local-flow-chart-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="local-flow-chart-fill" fill="currentColor" opacity=".13"/><path class="local-flow-chart-line" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><path class="local-flow-chart-usual" fill="none" stroke="var(--muted)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/></svg><div class="local-flow-axis"><span>30 min ago</span><span data-flow-usual></span><span>Now</span></div></div></div><div class="local-flow-acts"><button type="button" class="local-flow-btn local-flow-log-btn" data-flow-log hidden aria-expanded="false">View blocked requests</button><a data-flow-open target="_blank" rel="noopener noreferrer"></a></div><div class="local-flow-log" data-flow-log-panel hidden><ul class="local-flow-log-list" data-flow-log-list aria-label="Newest blocked requests"></ul><a class="local-flow-log-all" data-flow-log-all href="#activity">View all blocked requests</a></div></div>`;
     row = {
       id: app.id,
       li,
@@ -490,18 +691,38 @@ export function mountLocalFlow(
       allowed: li.querySelector<HTMLElement>(".local-flow-allowed strong")!,
       blocked: li.querySelector<HTMLElement>(".local-flow-blocked strong")!,
       why: li.querySelector<HTMLElement>(".local-flow-why")!,
+      headline: li.querySelector<HTMLElement>("[data-flow-headline]")!,
+      sentence: li.querySelector<HTMLElement>("[data-flow-sentence]")!,
+      breakdown: li.querySelector<HTMLElement>("[data-flow-details]")!,
       chartFill: li.querySelector<SVGPathElement>(".local-flow-chart-fill")!,
       chartLine: li.querySelector<SVGPathElement>(".local-flow-chart-line")!,
       chartUsual: li.querySelector<SVGPathElement>(".local-flow-chart-usual")!,
       usualText: li.querySelector<HTMLElement>("[data-flow-usual]")!,
+      logButton: li.querySelector<HTMLButtonElement>("[data-flow-log]")!,
+      logPanel: li.querySelector<HTMLElement>("[data-flow-log-panel]")!,
+      logList: li.querySelector<HTMLUListElement>("[data-flow-log-list]")!,
+      logLink: li.querySelector<HTMLAnchorElement>("[data-flow-log-all]")!,
       openLink: li.querySelector<HTMLAnchorElement>("[data-flow-open]")!,
+      detailUnavailable: false,
+      logOpen: false,
     };
     row.button.addEventListener("click", () => {
       const id = String(row!.id);
-      selected = selected === id ? "" : id;
+      const closing = selected === id;
+      selected = closing ? "" : id;
+      row!.logOpen = false;
+      row!.detail = undefined;
+      row!.detailUnavailable = false;
+      if (closing) stopDetail();
       filter(selected);
       render();
+      syncDetail();
       rows.get(row!.id)?.button.focus({ preventScroll: true });
+    });
+    row.logButton.addEventListener("click", () => {
+      row!.logOpen = !row!.logOpen;
+      const view = views.find((item) => item.id === row!.id);
+      if (view) updateDetail(row!, view);
     });
     rows.set(app.id, row);
     return row;
@@ -544,13 +765,178 @@ export function mountLocalFlow(
       if (app.hostname && !app.wildcard) {
         row.openLink.hidden = false;
         row.openLink.href = `https://${app.hostname}`;
-        row.openLink.textContent = `Open ${app.hostname}`;
+        row.openLink.textContent = `Open ${clipDisplay(app.hostname, 120)}`;
       } else {
         row.openLink.hidden = true;
         row.openLink.removeAttribute("href");
         row.openLink.textContent = "";
       }
+      updateDetail(row, app);
     }
+  }
+
+  function detailSource(): "" | "internet" | "lan" {
+    if (source === "lan") return "lan";
+    if (source === "internet" || hideLan) return "internet";
+    return "";
+  }
+
+  function stopDetail() {
+    if (detailTimer) clearTimeout(detailTimer);
+    detailTimer = undefined;
+    detailSerial += 1;
+    detailKey = "";
+    detailBusy = false;
+  }
+
+  function barGroup(
+    title: string,
+    entries: { label: string; count: number }[],
+    total: number,
+  ) {
+    const group = document.createElement("div");
+    group.className = "local-flow-bargroup";
+    const heading = document.createElement("h4");
+    heading.textContent = title;
+    group.append(heading);
+    for (const entry of entries) {
+      const bar = document.createElement("div");
+      bar.className = "local-flow-bar";
+      const label = document.createElement("span");
+      label.textContent = entry.label;
+      const count = document.createElement("span");
+      count.textContent = n0(entry.count);
+      const fill = document.createElement("i");
+      const share = total > 0 ? (entry.count / total) * 100 : 0;
+      fill.style.setProperty("--w", `${Math.max(0, Math.min(100, share))}%`);
+      bar.append(label, count, fill);
+      group.append(bar);
+    }
+    return group;
+  }
+
+  function timeAgo(at: string, now: string) {
+    const elapsed = Date.parse(now) - Date.parse(at);
+    if (!Number.isFinite(elapsed) || elapsed <= 0) return "now";
+    const seconds = Math.max(1, Math.round(elapsed / 1000));
+    return `${seconds}s ago`;
+  }
+
+  function renderRecentLog(row: Row, detail: FlowDetail) {
+    row.logList.replaceChildren();
+    for (const item of (detail.recent || []).slice(0, 5)) {
+      const li = document.createElement("li");
+      const time = document.createElement("span");
+      time.textContent = timeAgo(item.at, detail.at);
+      const address = document.createElement("b");
+      address.textContent = addressLabel(item.address, item.names, item.lan);
+      const request = document.createElement("code");
+      request.textContent = `${item.method} ${item.path_class}`;
+      const type = document.createElement("span");
+      type.textContent = item.type;
+      li.append(time, address, request, type);
+      row.logList.append(li);
+    }
+  }
+
+  function updateDetail(row: Row, app: AppView) {
+    const detail = row.detail;
+    if (!detail) {
+      row.headline.textContent = row.detailUnavailable
+        ? "Blocked details are unavailable"
+        : "";
+      row.sentence.textContent = row.detailUnavailable
+        ? "The blocked requests could not be read right now."
+        : "";
+      row.breakdown.replaceChildren();
+      row.logButton.hidden = true;
+      row.logPanel.hidden = true;
+      return;
+    }
+    const text = describeDetail(detail, app.status, sharedPrivate);
+    row.headline.textContent = text.headline;
+    row.sentence.textContent = text.sentence;
+    row.logLink.href = `#activity?site_id=${encodeURIComponent(String(app.id))}&blocked=true`;
+    row.breakdown.replaceChildren();
+    if (detail.blocked > 0) {
+      const columns = document.createElement("div");
+      columns.className = "local-flow-breakdown";
+      const tried = (detail.types || [])
+        .filter((item) => item.count > 0)
+        .map((item) => ({ label: item.name, count: item.count }));
+      const from = (detail.sources || [])
+        .filter((item) => item.count > 0)
+        .map((item) => ({ label: sourceLabel(item), count: item.count }));
+      if (tried.length)
+        columns.append(barGroup("What was tried", tried, detail.blocked));
+      if (from.length)
+        columns.append(barGroup("Where it came from", from, detail.blocked));
+      row.breakdown.append(columns);
+    }
+    const showLog = detail.blocked > 0;
+    row.logButton.hidden = !showLog;
+    row.logButton.setAttribute("aria-expanded", String(showLog && row.logOpen));
+    row.logButton.textContent =
+      showLog && row.logOpen
+        ? "Hide blocked requests"
+        : "View blocked requests";
+    row.logPanel.hidden = !(showLog && row.logOpen);
+    if (showLog && row.logOpen) renderRecentLog(row, detail);
+  }
+
+  function fetchDetail(
+    key: string,
+    id: number,
+    wanted: "" | "internet" | "lan",
+  ) {
+    if (disposed || !controls.loadDetail || detailKey !== key) return;
+    if (detailTimer) clearTimeout(detailTimer);
+    detailTimer = undefined;
+    detailBusy = true;
+    const serial = ++detailSerial;
+    const settle = (detail?: FlowDetail) => {
+      if (disposed || serial !== detailSerial || detailKey !== key) return;
+      detailBusy = false;
+      const row = rows.get(id);
+      if (!row) return;
+      if (detail) {
+        row.detail = detail;
+        row.detailUnavailable = false;
+      } else if (!row.detail) {
+        row.detailUnavailable = true;
+      }
+      const view = views.find((item) => item.id === id);
+      if (view) updateDetail(row, view);
+      if (!paused)
+        detailTimer = setTimeout(() => fetchDetail(key, id, wanted), 3000);
+    };
+    controls
+      .loadDetail(id, wanted)
+      .then((detail) => settle(detail))
+      .catch(() => settle());
+  }
+
+  function syncDetail() {
+    if (disposed) return;
+    if (!selected || !controls.loadDetail) {
+      stopDetail();
+      return;
+    }
+    const id = Number(selected);
+    const wanted = detailSource();
+    const key = `${selected}|${wanted}`;
+    const row = rows.get(id);
+    if (paused && row?.detail) {
+      stopDetail();
+      return;
+    }
+    if (key === detailKey) {
+      if (!paused && !detailBusy && !detailTimer) fetchDetail(key, id, wanted);
+      return;
+    }
+    stopDetail();
+    detailKey = key;
+    fetchDetail(key, id, wanted);
   }
 
   function lineNumbers() {
@@ -971,6 +1357,7 @@ export function mountLocalFlow(
     source = "";
     filter("");
     render();
+    syncDetail();
     pauseButton.focus({ preventScroll: true });
   });
   for (const key of ["internet", "lan"] as const) {
@@ -980,6 +1367,7 @@ export function mountLocalFlow(
       selected = "";
       filter("");
       render();
+      syncDetail();
     });
   }
   dotsBox.addEventListener("change", () => {
@@ -1050,6 +1438,7 @@ export function mountLocalFlow(
   function dispose() {
     if (disposed) return;
     disposed = true;
+    stopDetail();
     for (const entry of statusShown.values())
       if (entry.timer) clearTimeout(entry.timer);
     clearDots();
@@ -1077,6 +1466,7 @@ export function mountLocalFlow(
       if (current) stamp = new Date();
       render();
       queuePulses(fresh);
+      syncDetail();
     },
     setControls(nextHideLan, nextPaused) {
       if (disposed) return;
@@ -1092,6 +1482,7 @@ export function mountLocalFlow(
       }
       paused = nextPaused;
       applyControls();
+      syncDetail();
     },
     dispose,
   };
