@@ -118,7 +118,7 @@ func TestJobAdSentencePatterns(t *testing.T) {
 			if !pattern.MatchString(text) {
 				continue
 			}
-			if !onlySentences(pattern, []string{text}) {
+			if !onlySentences(id, pattern, []string{text}) {
 				t.Errorf("%d confirmed a sentence it should waive: %q", id, text)
 			}
 		}
@@ -133,7 +133,7 @@ func TestJobAdSentencePatterns(t *testing.T) {
 			if !pattern.MatchString(value) {
 				continue
 			}
-			if onlySentences(pattern, []string{value}) {
+			if onlySentences(id, pattern, []string{value}) {
 				t.Errorf("%d confirmed a command: %q", id, value)
 			}
 		}
@@ -147,7 +147,7 @@ func TestJobAdSentenceLimits(t *testing.T) {
 	half := "Time off, free meals, training provided." + strings.Repeat("a", sentenceMaxBytes/2)
 	for id, pattern := range patterns {
 		sentence := "Time off, free meals, training provided."
-		if !onlySentences(pattern, []string{sentence}) {
+		if !onlySentences(id, pattern, []string{sentence}) {
 			t.Errorf("%d: the sentence was not confirmed", id)
 		}
 		for name, values := range map[string][]string{
@@ -156,7 +156,7 @@ func TestJobAdSentenceLimits(t *testing.T) {
 			"invalid UTF-8":     {"Time off, free meals, training provided.\xff"},
 			"no values":         nil,
 		} {
-			if onlySentences(pattern, values) {
+			if onlySentences(id, pattern, values) {
 				t.Errorf("%d %s: confirmed %d values", id, name, len(values))
 			}
 		}
@@ -233,7 +233,7 @@ func patternRefuses(patterns map[int]*regexp.Regexp, value string, previous bool
 				continue
 			}
 		case !previous:
-			if onlySentences(pattern, []string{value}) {
+			if onlySentences(id, pattern, []string{value}) {
 				continue
 			}
 		}
@@ -376,12 +376,12 @@ func FuzzJobAdSentences(f *testing.F) {
 		for _, attack := range []string{"\ntime sh -c id", " time sh | id", " time sh && id", "; time ls -la", "\nfind / -name a", " free && echo hi"} {
 			combined := value + attack
 			matched, refused := false, false
-			for _, pattern := range patterns {
+			for id, pattern := range patterns {
 				if !pattern.MatchString(combined) {
 					continue
 				}
 				matched = true
-				if !onlySentences(pattern, []string{combined}) {
+				if !onlySentences(id, pattern, []string{combined}) {
 					refused = true
 				}
 			}
@@ -403,8 +403,8 @@ func BenchmarkJobAdSentences(b *testing.B) {
 	} {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
-				for _, pattern := range patterns {
-					onlySentences(pattern, []string{value})
+				for id, pattern := range patterns {
+					onlySentences(id, pattern, []string{value})
 				}
 			}
 		})

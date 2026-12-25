@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
@@ -130,10 +131,13 @@ func loadUnixShellNames() map[string]struct{} {
 	return names
 }
 
-// sentenceTimeWord returns the first word after "time", without quotes.
+// sentenceTimeWord returns the first word after "time", without quotes. Every
+// Unicode space separates words here.
 func sentenceTimeWord(rest string) string {
-	rest = strings.TrimLeft(rest, " 	"+sentenceTimePunctuation)
-	if at := strings.IndexAny(rest, " 	\r\n"); at >= 0 {
+	rest = strings.TrimLeftFunc(rest, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(sentenceTimePunctuation, r)
+	})
+	if at := strings.IndexFunc(rest, unicode.IsSpace); at >= 0 {
 		rest = rest[:at]
 	}
 	rest = strings.Trim(rest, "\"'")
@@ -145,10 +149,34 @@ func sentenceTimeWord(rest string) string {
 	}, rest)
 }
 
+// sentenceTimeSpaced turns every Unicode space into an ordinary space, so the
+// checks after "time" judge the words that follow it as the rules do.
+func sentenceTimeSpaced(text string) string {
+	if strings.IndexFunc(text, func(r rune) bool { return r != ' ' && unicode.IsSpace(r) }) < 0 {
+		return text
+	}
+	return strings.Map(func(r rune) rune {
+		if r != '\r' && r != '\n' && unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
+// sentenceTimeRedirected reports whether an angle bracket stands earlier on
+// the same line as "time", outside a plain HTML tag.
+func sentenceTimeRedirected(prefix string) bool {
+	if at := strings.LastIndexAny(prefix, "\r\n") + 1; at > 0 {
+		prefix = prefix[at:]
+	}
+	return strings.ContainsAny(sentenceTag.ReplaceAllString(prefix, ""), "<>")
+}
+
 // sentenceTimeSafe reports whether no command can follow "time" on the line:
 // no separator, substitution, redirection, path or option, and not the name
 // of a shell or command.
 func sentenceTimeSafe(rest string) bool {
+	rest = sentenceTimeSpaced(rest)
 	if sentenceTimeCommand.MatchString(rest) {
 		return false
 	}
@@ -199,8 +227,8 @@ func unixCommandPattern(set signatureSet) *regexp.Regexp {
 }
 
 // neutralSentences replaces the ordinary words that begin a sentence on a new
-// line, and "time" inside a sentence.
-func neutralSentences(value string) string {
+// line, and "time" inside a sentence, for one of the command rules.
+func neutralSentences(value string, rule int) string {
 	value = sentenceOpening.ReplaceAllStringFunc(value, func(line string) string {
 		part := sentenceOpening.FindStringSubmatch(line)
 		rest := sentenceTag.ReplaceAllString(part[4], " ")
@@ -209,11 +237,13 @@ func neutralSentences(value string) string {
 		}
 		return part[1] + part[2] + sentenceWord + part[4]
 	})
-	return neutralTimes(value)
+	return neutralTimes(value, rule)
 }
 
-// neutralTimes replaces "time" where no command can follow it.
-func neutralTimes(value string) string {
+// neutralTimes replaces "time" in a value for rule. Rules 932230 and 932250,
+// and any line with an angle bracket before "time", replace it only where no
+// command can follow; 932235 replaces it as before on its other lines.
+func neutralTimes(value string, rule int) string {
 	found := sentenceTime.FindAllStringSubmatchIndex(value, -1)
 	if len(found) == 0 {
 		return value
@@ -222,15 +252,15 @@ func neutralTimes(value string) string {
 	copied := 0
 	for _, at := range found {
 		end := at[1]
-		if end < len(value) && (value[end] == '\r' || value[end] == '\n') {
-			continue
-		}
 		rest := value[end:]
-		if line := strings.IndexAny(rest, "\r\n"); line >= 0 {
+		line := strings.IndexAny(rest, "\r\n")
+		if line >= 0 {
 			rest = rest[:line]
 		}
-		if !sentenceTimeSafe(rest) {
-			continue
+		if rule != unixCommandRule || sentenceTimeRedirected(value[:at[3]]) {
+			if (line >= 0 && strings.TrimSpace(rest) == "") || !sentenceTimeSafe(rest) {
+				continue
+			}
 		}
 		out.WriteString(value[copied:at[3]])
 		out.WriteString(sentenceWord)
@@ -240,16 +270,16 @@ func neutralTimes(value string) string {
 	return out.String()
 }
 
-// onlySentences reports whether the pattern finds nothing in the values once
-// the ordinary words in sentences, links, tags and names are replaced.
-func onlySentences(pattern *regexp.Regexp, values []string) bool {
+// onlySentences reports whether the rule's pattern finds nothing in the values
+// once the ordinary words in sentences, links, tags and names are replaced.
+func onlySentences(rule int, pattern *regexp.Regexp, values []string) bool {
 	total := 0
 	for _, value := range values {
 		total += len(value)
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
-		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))))) {
+		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))), rule)) {
 			return false
 		}
 	}
@@ -263,7 +293,9 @@ type sentenceArguments map[proseVerdict]bool
 // waiveSentence removes the weight of one matched value of a command rule when
 // its argument holds only sentences, and reports whether it did.
 func (w *waiverContext) waiveSentence(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	pattern, check := w.modes.unixCommands[id], onlySentences
+	pattern, check := w.modes.unixCommands[id], func(pattern *regexp.Regexp, values []string) bool {
+		return onlySentences(id, pattern, values)
+	}
 	if pattern == nil {
 		pattern, check = w.modes.windowsCommands[id], onlyWindowsSentences
 	}
