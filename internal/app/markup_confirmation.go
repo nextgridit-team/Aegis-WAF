@@ -295,7 +295,7 @@ func (m markupArguments) verdictFor(state plugintypes.TransactionState, data typ
 		keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
 		verdict = markupVerdict{}
 		if ok {
-			values := keyed.Get(key)
+			values := literalArgumentValues(keyed, key)
 			verdict = markupVerdict{inert: allInertMarkup(values), picture: allInertMarkupPicture(values)}
 		}
 		m[id] = verdict
