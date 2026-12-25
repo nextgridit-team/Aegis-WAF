@@ -65,6 +65,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Administrator sessions](#admin-sessions)
 - [Application presets](#application-presets)
 - [Saved searches](#saved-searches)
+- [Configuration backup and recovery](#bundle-restore)
 
 <a id="policy"></a>
 
@@ -675,3 +676,13 @@ Save the request filters you use often under a name, then apply them again with 
 A saved search stores the current request filters from the activity view exactly as they appear in the address bar, including the time range, application, decision, client network and request identifiers. Applying one re-enters those filters, which is identical to typing them yourself: the results stay live, load more pages the same way, and reloading the page keeps the filters. Saved searches are private to your administrator account and hold at most fifty names each. Read-only administrators can apply saved searches but cannot create, rename or delete them.
 
 [Configuration guide](request-investigation.md)
+
+<a id="bundle-restore"></a>
+
+## Configuration backup and recovery
+
+A configuration bundle restores settings without secrets. An application restored without its certificate private key or access gate stays disabled until you restore each item or waive it.
+
+Download a bundle from System, then restore it on another deployment with Check bundle before Restore bundle. The result lists the missing item for each application. Restoring the private key or reconfiguring the access gate clears that item; waiving an item enables the application without it and is recorded in the audit log with your name and reason. A full PostgreSQL backup plus the original encryption key remains the complete recovery method.
+
+[Configuration guide](deployment.md)

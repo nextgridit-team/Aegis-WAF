@@ -1,0 +1,9 @@
+---
+category: Security
+title: Incomplete bundle restores leave applications disabled until their security dependencies return
+---
+
+- **Restored applications wait for their certificate key and access gate.** An application restored from a configuration bundle without its certificate private key or its access gate is saved disabled in a recovery-pending state and serves no traffic on HTTP or HTTPS. The import result lists each missing dependency per application with how to restore it; restoring the key or reconfiguring the gate clears it, and enabling without it is refused with 409. `GET /api/sites` carries the read-only `recovery_pending` and `recovery_dependencies` checklist, and the dashboard shows it on the application page and in the System configuration-backup result.
+- **Waiving a missing dependency is a separate audited action.** `POST /api/sites/{id}/recovery/waive` with a reason and the pending kinds lets an application exported enabled serve without its missing item (plain HTTP when the certificate has no key, or no access gate), audits each waiver as `site.recovery_waived` with the administrator and reason, and turns off HTTPS redirect when a keyless certificate is waived. Without a waiver nothing is served.
+- **Bundle version 2.** Exports now record each application's `access_required` marker so a restore can detect a missing login gate. Version 1 bundles still import; they carry no marker, so re-export from the source deployment before restoring to detect gates.
+- **Upgrade note.** Schema 45 adds `sites.recovery_pending` and `sites.recovery_dependencies` with safe defaults; existing rows are unaffected and the sealed snapshot cache format is unchanged. A complete PostgreSQL restore with the original encryption key is unaffected and remains the recommended recovery method.
