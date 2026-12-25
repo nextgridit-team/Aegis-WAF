@@ -71,7 +71,7 @@ func capacityFixtureWithConfig(t *testing.T, cfg Config) (testAPI, string, int64
 	api.call("POST", "/api/signature-sets", map[string]string{"id": set.ID}, 200)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
 	t.Cleanup(upstream.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Capacity app", "hostnames": []string{"capacity.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Capacity app", "hostnames": []string{"capacity.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	return api, set.ID, site, a
 }
 

@@ -183,7 +183,7 @@ func TestIntegration(t *testing.T) {
 		other.call("GET", "/api/me", nil, 200)
 		saved := c.csrf
 		c.csrf = "bad"
-		c.call("POST", "/api/sites", map[string]any{}, 403)
+		c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0}, 403)
 		c.csrf = saved
 		r, _ := http.NewRequest("POST", s1.URL+"/api/logout", strings.NewReader("{}"))
 		r.Header.Set("Content-Type", "application/json")
@@ -218,7 +218,7 @@ func TestIntegration(t *testing.T) {
 		if bytes.Contains(encrypted, []byte("PRIVATE KEY")) || bytes.Equal(encrypted, []byte(key)) {
 			t.Fatal("private key stored as plaintext")
 		}
-		body := map[string]any{"name": "Application", "hostnames": []string{"app.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": true, "preserve_host": true, "enabled": true}
+		body := map[string]any{"initial_policy_id": 0, "name": "Application", "hostnames": []string{"app.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": true, "preserve_host": true, "enabled": true}
 		siteID = mustID(t, c.call("POST", "/api/sites", body, 200))
 		body["name"] = "Duplicate"
 		c.call("POST", "/api/sites", body, 409)
@@ -438,7 +438,7 @@ func TestIntegration(t *testing.T) {
 			t.Fatal("database failure not reported")
 		}
 		getTLS(t, 102)
-		c.call("POST", "/api/sites", map[string]any{}, 503)
+		c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0}, 503)
 		c.call("GET", "/readyz", nil, 200)
 	})
 }

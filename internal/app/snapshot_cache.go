@@ -63,9 +63,12 @@ type cachedBinding struct {
 	NetworkAccess    networkAccessSettings
 	NetworkMode      string
 	ManagedOptions   managedSignatureOptions
-	EndpointRates    []compiledEndpointRate
-	Traps            []compiledTrap
-	Decoy            compiledDecoy
+	// ManagedSetID names the signature set the binding resolved at archive
+	// time (the merged detection-pack set when the pack is on).
+	ManagedSetID  string
+	EndpointRates []compiledEndpointRate
+	Traps         []compiledTrap
+	Decoy         compiledDecoy
 	// DeceptionActions is the binding's validated deception action settings;
 	// the divert proxy is rebuilt from the restored routes, never cached.
 	DeceptionActions *deceptionActionSettings
@@ -124,6 +127,36 @@ type cachedSnapshot struct {
 	Protection   map[int64]ProtectionSettings
 	Bindings     map[int64][]cachedBinding
 	Geo          []byte
+}
+
+// resolveCachedBindingSet returns the signature set a cached binding used,
+// preferring the archived identity and falling back for older caches to the
+// detection-pack derived set when the binding enables the pack.
+func resolveCachedBindingSet(s *snapshot, b cachedBinding, options managedSignatureOptions) (signatureSet, bool) {
+	if b.ManagedSetID != "" {
+		set, ok := s.managedSets[b.ManagedSetID]
+		return set, ok
+	}
+	if options.DetectionPack {
+		prefix := options.SetID + "+pack:"
+		for id, set := range s.managedSets {
+			if strings.HasPrefix(id, prefix) {
+				return set, true
+			}
+		}
+	}
+	set, ok := s.managedSets[options.SetID]
+	return set, ok
+}
+
+// cachedPackKeySuffix restores the detection-pack digest suffix the refresh
+// appends to the shared-engine key for a merged set.
+func cachedPackKeySuffix(setID, optionSetID string) string {
+	prefix := optionSetID + "+pack:"
+	if strings.HasPrefix(setID, prefix) {
+		return "+" + strings.TrimPrefix(setID, prefix)
+	}
+	return ""
 }
 
 func cacheRules(rules []compiledRule) []cachedRule {
@@ -204,7 +237,11 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 	}
 	for site, bindings := range s.policyBindings {
 		for _, b := range bindings {
-			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
+			setID := ""
+			if b.ManagedSet != nil {
+				setID = b.ManagedSet.ID
+			}
+			binding := cachedBinding{ConnectionLimits: b.Protection.connectionLimits, ConnectionMode: b.Protection.connectionMode, ManagedOptions: b.ManagedOptions, ManagedSetID: setID, EndpointRates: b.Protection.endpoints, Traps: b.Protection.traps, Decoy: b.Protection.decoy, DeceptionActions: cachedDeceptionActionSettings(b.DeceptionActions), Contributors: b.Contributors, ID: b.ID, Revision: b.Revision, Name: b.Name, Priority: b.Priority, Protection: b.Protection.ProtectionSettings, Rules: cacheRules(b.Rules), CIDRs: []string{}}
 			for hash, ref := range b.canaries {
 				cached := cachedCanaryCredential{ID: ref.id, Placement: ref.placement, Hash: hash[:]}
 				if !ref.expires.IsZero() {
@@ -274,12 +311,8 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		}
 	}
 	for id, set := range cached.ManagedSets {
-		digest, count, e := validateSignatureFiles(set.Files)
-		if e != nil {
+		if e := validateCachedSignatureSet(id, set); e != nil {
 			return nil, e
-		}
-		if id != set.ID || digest != set.Digest || count != set.RuleCount {
-			return nil, errors.New("cached signature set integrity rejected")
 		}
 		s.managedSets[id] = set
 	}
@@ -441,7 +474,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 				}
 			}
 			if options.Mode != "off" {
-				set, ok := s.managedSets[options.SetID]
+				set, ok := resolveCachedBindingSet(s, b, options)
 				if !ok {
 					return nil, errors.New("cached signature set missing")
 				}
@@ -452,7 +485,7 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 					return nil, e
 				}
 				binding.ManagedOptions = validated
-				binding.ManagedKey = managedEngineKey(validated)
+				binding.ManagedKey = managedEngineKey(validated) + cachedPackKeySuffix(set.ID, options.SetID)
 				binding.ManagedSet = &set
 			}
 			binding.Rules, e = restoreRules(b.Rules)

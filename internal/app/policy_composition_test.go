@@ -34,7 +34,7 @@ func compositionFixture(t *testing.T) (*App, testAPI, int64) {
 	api.csrf = login["csrf"]
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Composition app", "hostnames": []string{"stack.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Composition app", "hostnames": []string{"stack.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	return a, api, site
 }
 
@@ -260,7 +260,7 @@ func TestPolicyStackCombinationSharesEngineAcrossSites(t *testing.T) {
 		t.Fatal(e)
 	}
 	api.call("POST", "/api/signature-sets", map[string]any{"id": set.ID}, 200)
-	second := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Second app", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	second := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Second app", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	for _, target := range []int64{site, second} {
 		paranoiaOne := compositionPolicy("Paranoia one", "block", nil, target, []string{"10.0.0.0/8"}, 10)
 		paranoiaOne.Spec.ManagedSignatures = managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 10, OutboundThreshold: 5, ResponseBodyLimit: 256 << 10}

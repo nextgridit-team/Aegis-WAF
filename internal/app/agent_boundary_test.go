@@ -119,8 +119,8 @@ func TestAgentKeyApplicationScope(t *testing.T) {
 	c.csrf = login["csrf"]
 	boundaryPeer := mustID(t, c.call("POST", "/api/address-objects", map[string]string{"name": "Boundary peer", "value": "127.0.0.1"}, 200))
 
-	siteA := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Scoped app", "hostnames": []string{"scoped.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
-	siteB := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Other app", "hostnames": []string{"other.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteA := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Scoped app", "hostnames": []string{"scoped.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteB := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Other app", "hostnames": []string{"other.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
 	adminRule := probeRule("path", "", "equals", "/admin-only")
 	adminRule.Scope.SiteID = siteB
 	mustID(t, c.call("POST", "/api/rules", adminRule, 200))
@@ -231,8 +231,8 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	c.csrf = login["csrf"]
 	boundaryPeer := mustID(t, c.call("POST", "/api/address-objects", map[string]string{"name": "Tighten peer", "value": "127.0.0.1"}, 200))
 
-	siteA := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Tightened app", "hostnames": []string{"tight.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
-	siteB := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Untouched app", "hostnames": []string{"untouched.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteA := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Tightened app", "hostnames": []string{"tight.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
+	siteB := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Untouched app", "hostnames": []string{"untouched.test"}, "upstream": "http://127.0.0.1:9", "enabled": true}, 200))
 	// An administrator's own block on the same application: the
 	// tighten-only key must not be able to retire it.
 	adminBlock := probeRule("path", "", "equals", "/admin-block")

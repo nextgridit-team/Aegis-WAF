@@ -128,7 +128,7 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 	}
 	for i := range targets {
 		target := &targets[i]
-		appID := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": target.name, "hostnames": []string{target.name + ".test"}, "upstream": upstream, "enabled": true, "redirect_https": false}, 200))
+		appID := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": target.name, "hostnames": []string{target.name + ".test"}, "upstream": upstream, "enabled": true, "redirect_https": false}, 200))
 		input := policyInput{Spec: policySpecInput{Name: target.name, Mode: target.mode, RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: target.enabled, Mode: target.communityMode, UpdateMode: target.update, RuleIDs: selected}}, Applications: []policyAssignment{{SiteID: appID, SourceCIDRs: []string{}}}}
 		target.id = mustID(t, api.call("POST", "/api/policies", input, 200))
 		target.revision = 1

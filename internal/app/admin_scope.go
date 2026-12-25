@@ -43,6 +43,7 @@ var adminSelfRoutes = map[string]bool{
 // adminPathSiteRoutes take an application id directly in the path.
 var adminPathSiteRoutes = map[string]bool{
 	"PUT /api/sites/{id}": true, "DELETE /api/sites/{id}": true,
+	"POST /api/sites/{id}/protection/fix": true,
 	"POST /api/sites/{id}/recovery/waive": true,
 	"PUT /api/protection-settings/{id}":   true, "PUT /api/traffic-settings/{id}": true,
 	"GET /api/application-access/{id}": true, "PUT /api/application-access/{id}": true,
@@ -152,6 +153,19 @@ func scopeCovers(scope, targets []int64) bool {
 		}
 	}
 	return true
+}
+
+// scopeSiteSet builds the membership set of an application scope for
+// per-application reporting; nil means every application and yields nil.
+func scopeSiteSet(scope []int64) map[int64]bool {
+	if scope == nil {
+		return nil
+	}
+	set := make(map[int64]bool, len(scope))
+	for _, id := range scope {
+		set[id] = true
+	}
+	return set
 }
 
 // authorizeAdminScope enforces an administrator's application scope for one

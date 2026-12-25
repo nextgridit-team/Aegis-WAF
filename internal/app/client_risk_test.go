@@ -257,7 +257,7 @@ func TestClientRiskObserveSignalsAndEndpoints(t *testing.T) {
 	// load; TestClientRiskBoundaryEpsilon pins the tolerance itself at the
 	// default half-life and the review's 10ms cadence.
 	p.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 10, Challenge: 25, Block: 50, LongBlock: 100}}
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Risk app", "hostnames": []string{"risk.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Risk app", "hostnames": []string{"risk.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -357,7 +357,7 @@ func TestClientRiskOffByDefault(t *testing.T) {
 		}
 	}))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Plain app", "hostnames": []string{"plain.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Plain app", "hostnames": []string{"plain.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -445,7 +445,7 @@ func TestClientRiskUnreliableIdentityNotScored(t *testing.T) {
 	// the (unresolvable) client identity.
 	p.TrustedProxies = []string{"198.51.100.99/32"}
 	p.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 25, Block: 50, LongBlock: 100}}
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Unreliable", "hostnames": []string{"unreliable.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Unreliable", "hostnames": []string{"unreliable.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -534,7 +534,7 @@ func TestClientRiskFingerprintScoresDespiteUnreliableChain(t *testing.T) {
 	p.TrustedProxies = []string{"127.0.0.1/32"}
 	p.ClientFingerprinting = true
 	p.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 25, Block: 50, LongBlock: 100}}
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Unreliable FP", "hostnames": []string{"unreliable-fp.test"}, "upstream": up.URL, "certificate_id": certID, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Unreliable FP", "hostnames": []string{"unreliable-fp.test"}, "upstream": up.URL, "certificate_id": certID, "enabled": true, "redirect_https": false, "protection": p}, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
@@ -582,7 +582,7 @@ func TestClientRiskPolicyRoundTrip(t *testing.T) {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
 	api := clientRiskAdmin(t, a)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Policy app", "hostnames": []string{"policy.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Policy app", "hostnames": []string{"policy.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false}, 200))
 	spec := map[string]any{"name": "Risk policy", "mode": "observe", "groups": []any{}, "flood_enabled": true, "requests_per_second": 20, "burst": 60, "site_requests_per_second": 1000, "site_burst": 2000, "client_risk": map[string]any{"mode": "observe", "weights": map[string]any{"managed_rule_hit": 3, "scanner_path": 2, "upstream_4xx": 1, "challenge_failure": 8, "rate_denial": 1}, "half_life_s": 3600, "thresholds": map[string]any{"log": 5, "challenge": 25, "block": 50, "long_block": 100}}}
 	policy := mustID(t, api.call("POST", "/api/policies", map[string]any{"spec": spec, "applications": []any{map[string]any{"site_id": site, "source_cidrs": []any{}, "priority": 1000}}}, 200))
 	var listed []struct {

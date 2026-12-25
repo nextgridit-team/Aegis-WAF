@@ -191,6 +191,7 @@ DO $$ BEGIN
       UPDATE policies SET spec=jsonb_set(spec,'{community_mitigations,mode}','"inherit"'),revision=revision+1
       WHERE jsonb_typeof(spec->'community_mitigations')='object'
         AND NOT (spec->'community_mitigations' ? 'mode')
+        AND NOT EXISTS (SELECT 1 FROM built_in_policies b WHERE b.policy_id=policies.id AND b.key='baseline-protection-observe')
       RETURNING id,revision,spec
     ), recorded AS (
       INSERT INTO policy_revisions(policy_id,revision,spec,actor)

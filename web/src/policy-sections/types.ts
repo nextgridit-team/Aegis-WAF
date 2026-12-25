@@ -124,6 +124,7 @@ export type ExceptionDraft = {
 };
 export type Policy = {
   built_in?: boolean;
+  built_in_key?: string;
   id: number;
   revision: number;
   spec: Spec;
