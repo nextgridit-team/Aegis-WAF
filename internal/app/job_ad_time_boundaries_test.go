@@ -116,13 +116,16 @@ func anyUnixCommandPattern(patterns map[int]*regexp.Regexp, value string) bool {
 
 // TestJobAdTimeFragmentsStayRefused checks that every fragment before "time"
 // keeps the weight of a command that follows it, for every name in the rule
-// set's command lists that the rules match, through the engine.
+// set's command lists that the rules match, through the engine. The complete
+// matrix runs in "swarm gate quick"; the race job runs a fixed rotation sample
+// that still holds every fragment and name at least once. Both modes assert
+// that nothing is left out of the generated lists.
 func TestJobAdTimeFragmentsStayRefused(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	patterns := bundledUnixCommandPatterns(t)
 	ip := netip.MustParseAddr("203.0.113.4")
-	names := bundledUnixShellNames(t)
+	names := jobAdSortedNames(bundledUnixShellNames(t))
 	for _, value := range []string{
 		"x;>a time curl example.com",
 		"5 | >the time split x",
@@ -136,11 +139,42 @@ func TestJobAdTimeFragmentsStayRefused(t *testing.T) {
 			t.Fatalf("%q passed: ids=%v waived=%v", value, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	for _, fragment := range timeFragments {
+	if raceDetectorEnabled {
+		count := jobAdMatrixSize(len(timeFragments), len(names))
+		seenFragments, seenNames := map[int]bool{}, map[string]bool{}
+		checked := 0
+		for i := 0; i < count; i++ {
+			fragmentIndex := i % len(timeFragments)
+			fragment := timeFragments[fragmentIndex]
+			name := names[i%len(names)]
+			seenFragments[fragmentIndex] = true
+			seenNames[name] = true
+			value := fragment + " " + name + " x"
+			if !anyUnixCommandPattern(patterns, value) {
+				continue
+			}
+			checked++
+			result, blocked, _ := a.inspectManaged(runtime, options, jobAdRequest(value), ip)
+			if !blocked {
+				t.Fatalf("fragment %q with %q passed: ids=%v waived=%v", fragment, name, result.RuleIDs, result.ProseWaived)
+			}
+		}
+		requireJobAdIndicesCovered(t, "fragment", len(timeFragments), seenFragments)
+		requireJobAdCovered(t, "name", names, seenNames)
+		if checked == 0 {
+			t.Fatal("no value was checked")
+		}
+		return
+	}
+	seenFragments := make([]bool, len(timeFragments))
+	for fi, fragment := range timeFragments {
+		seenFragments[fi] = true
 		t.Run(fragment, func(t *testing.T) {
 			t.Parallel()
 			checked := 0
-			for name := range names {
+			seenNames := make([]bool, len(names))
+			for ni, name := range names {
+				seenNames[ni] = true
 				value := fragment + " " + name + " x"
 				if !anyUnixCommandPattern(patterns, value) {
 					continue
@@ -151,11 +185,13 @@ func TestJobAdTimeFragmentsStayRefused(t *testing.T) {
 					t.Fatalf("fragment %q with %q passed: ids=%v waived=%v", fragment, name, result.RuleIDs, result.ProseWaived)
 				}
 			}
+			requireJobAdBoolsCovered(t, "name", seenNames)
 			if checked == 0 {
 				t.Fatal("no value was checked")
 			}
 		})
 	}
+	requireJobAdBoolsCovered(t, "fragment", seenFragments)
 }
 
 // unicodeSpaceRunes are the Unicode space characters that can stand after a
@@ -170,14 +206,19 @@ func unicodeSpaceRunes() []rune {
 
 // TestJobAdTimeUnicodeSpaces checks that every Unicode space after "time" is
 // treated as a space before the words after it are compared with the command
-// names each rule reads.
+// names each rule reads. The complete matrix runs in "swarm gate quick"; the
+// race job runs a fixed rotation sample that still holds every space and name
+// at least once. Both modes assert that nothing is left out of the generated
+// lists.
 func TestJobAdTimeUnicodeSpaces(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	patterns := bundledUnixCommandPatterns(t)
 	files := bundledUnixFiles(t)
 	ip := netip.MustParseAddr("203.0.113.4")
-	names := bundledUnixShellNames(t)
+	shellNames := bundledUnixShellNames(t)
+	names := jobAdSortedNames(shellNames)
+	spaces := unicodeSpaceRunes()
 	read := 0
 	for _, rule := range []int{unixShortCommandRule, unixDirectCommandRule} {
 		set := sentenceCommandNames(patterns[rule], files)
@@ -185,30 +226,90 @@ func TestJobAdTimeUnicodeSpaces(t *testing.T) {
 			t.Fatalf("no command names for rule %d", rule)
 		}
 		read += len(set.names)
-	}
-	if read < 100 {
-		t.Fatalf("the command names the patterns read are incomplete: %d names", read)
-	}
-	for _, space := range unicodeSpaceRunes() {
-		for _, rule := range []int{unixShortCommandRule, unixDirectCommandRule} {
-			set := sentenceCommandNames(patterns[rule], files)
+		ruleNames := jobAdSortedNames(set.names)
+		if raceDetectorEnabled {
+			count := jobAdMatrixSize(len(spaces), len(ruleNames))
+			seenSpaces, seenNames := map[rune]bool{}, map[string]bool{}
+			for i := 0; i < count; i++ {
+				space := spaces[i%len(spaces)]
+				name := ruleNames[i%len(ruleNames)]
+				seenSpaces[space], seenNames[name] = true, true
+				if sentenceTimeStrictSafe(set, string(space)+name+" x") {
+					t.Fatalf("space %U before %q was taken as safe for rule %d", space, name, rule)
+				}
+			}
+			requireJobAdCovered(t, "space", spaces, seenSpaces)
+			requireJobAdCovered(t, "name", ruleNames, seenNames)
+			continue
+		}
+		for _, space := range spaces {
 			for name := range set.names {
 				if sentenceTimeStrictSafe(set, string(space)+name+" x") {
 					t.Fatalf("space %U before %q was taken as safe for rule %d", space, name, rule)
 				}
 			}
 		}
-		for name := range names {
-			if sentenceTimeSafe(patterns[unixCommandRule], names, string(space)+name+" x") {
+	}
+	if read < 100 {
+		t.Fatalf("the command names the patterns read are incomplete: %d names", read)
+	}
+	if raceDetectorEnabled {
+		count := jobAdMatrixSize(len(spaces), len(names))
+		seenSpaces, seenNames := map[rune]bool{}, map[string]bool{}
+		for i := 0; i < count; i++ {
+			space := spaces[i%len(spaces)]
+			name := names[i%len(names)]
+			seenSpaces[space], seenNames[name] = true, true
+			if sentenceTimeSafe(patterns[unixCommandRule], shellNames, string(space)+name+" x") {
 				t.Fatalf("space %U before %q was taken as safe for rule %d", space, name, unixCommandRule)
 			}
 		}
+		requireJobAdCovered(t, "space", spaces, seenSpaces)
+		requireJobAdCovered(t, "name", names, seenNames)
+	} else {
+		for _, space := range spaces {
+			for _, name := range names {
+				if sentenceTimeSafe(patterns[unixCommandRule], shellNames, string(space)+name+" x") {
+					t.Fatalf("space %U before %q was taken as safe for rule %d", space, name, unixCommandRule)
+				}
+			}
+		}
 	}
-	for _, space := range []rune{'\v', '\f'} {
+	endSpaces := []rune{'\v', '\f'}
+	if raceDetectorEnabled {
+		count := jobAdMatrixSize(len(endSpaces), len(names))
+		seenSpaces, seenNames := map[int]bool{}, map[string]bool{}
+		refused := 0
+		for i := 0; i < count; i++ {
+			spaceIndex := i % len(endSpaces)
+			space := endSpaces[spaceIndex]
+			name := names[i%len(names)]
+			seenSpaces[spaceIndex], seenNames[name] = true, true
+			value := "the time" + string(space) + name + " x"
+			if !patternRefuses(files, patterns, value, true) {
+				continue
+			}
+			refused++
+			result, blocked, _ := a.inspectManaged(runtime, options, jobAdRequest(value), ip)
+			if !blocked {
+				t.Fatalf("space %U before %q passed: ids=%v waived=%v", space, name, result.RuleIDs, result.ProseWaived)
+			}
+		}
+		requireJobAdIndicesCovered(t, "space", len(endSpaces), seenSpaces)
+		requireJobAdCovered(t, "name", names, seenNames)
+		if refused == 0 {
+			t.Fatal("no value was checked")
+		}
+		return
+	}
+	for _, space := range endSpaces {
+		space := space
 		t.Run(string(space), func(t *testing.T) {
 			t.Parallel()
 			refused := 0
-			for name := range names {
+			seenNames := make([]bool, len(names))
+			for ni, name := range names {
+				seenNames[ni] = true
 				value := "the time" + string(space) + name + " x"
 				if !patternRefuses(files, patterns, value, true) {
 					continue
@@ -219,6 +320,7 @@ func TestJobAdTimeUnicodeSpaces(t *testing.T) {
 					t.Fatalf("space %U before %q passed: ids=%v waived=%v", space, name, result.RuleIDs, result.ProseWaived)
 				}
 			}
+			requireJobAdBoolsCovered(t, "name", seenNames)
 			if refused == 0 {
 				t.Fatal("no value was checked")
 			}

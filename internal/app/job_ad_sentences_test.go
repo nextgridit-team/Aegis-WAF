@@ -275,31 +275,113 @@ func patternRefuses(files signatureFS, patterns map[int]*regexp.Regexp, value st
 	return false
 }
 
+// jobAdMatchVariants returns the two ways the separator joins the word before
+// "time" and the command name after it.
+func jobAdMatchVariants() []func(word, name, sep string) string {
+	return []func(word, name, sep string) string{
+		func(word, name, sep string) string { return word + " time " + name + sep + "id" },
+		func(word, name, sep string) string { return word + " time" + sep + name + " id" },
+	}
+}
+
+// jobAdMatchCases returns the fixed rotation sample of the comparison. Without
+// the race detector the test builds the complete matrix itself.
+func jobAdMatchCases(words, names, seps []string) []jobAdMatchEntry {
+	variants := len(jobAdMatchVariants())
+	placements := len(jobAdPlacements())
+	count := jobAdMatrixSize(len(words), len(names), len(seps), variants, placements)
+	entries := make([]jobAdMatchEntry, 0, count)
+	for i := 0; i < count; i++ {
+		entries = append(entries, jobAdMatchEntry{
+			word:      words[i%len(words)],
+			name:      names[i%len(names)],
+			sep:       seps[i%len(seps)],
+			variant:   i % variants,
+			placement: i % placements,
+		})
+	}
+	return entries
+}
+
+// jobAdMatchEntry is one generated value of the systematic comparison.
+type jobAdMatchEntry struct {
+	word      string
+	name      string
+	sep       string
+	variant   int
+	placement int
+}
+
 // TestJobAdSentencesMatchMain checks every listed word before "time", every
 // shell and command name of the rule set and every separator, alone and
 // beside a valid job advertisement: the branch keeps blocked everything the
-// default branch blocked.
+// default branch blocked. The complete matrix runs in "swarm gate quick"; the
+// race job runs a fixed rotation sample that still holds every word, name,
+// separator and placement at least once. Both modes assert that nothing is
+// left out of the generated lists.
 func TestJobAdSentencesMatchMain(t *testing.T) {
 	t.Parallel()
 	patterns := bundledUnixCommandPatterns(t)
 	files := bundledUnixFiles(t)
-	names := bundledUnixShellNames(t)
+	names := jobAdSortedNames(bundledUnixShellNames(t))
 	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n"}
-	for _, word := range sentenceTimeWords {
+	variants := jobAdMatchVariants()
+	placements := jobAdPlacements()
+	if raceDetectorEnabled {
+		entries := jobAdMatchCases(sentenceTimeWords, names, separators)
+		seenWords, seenNames, seenSeps := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		seenVariants, seenPlacements := map[int]bool{}, map[int]bool{}
+		refused := 0
+		for _, entry := range entries {
+			seenWords[entry.word] = true
+			seenNames[entry.name] = true
+			seenSeps[entry.sep] = true
+			seenVariants[entry.variant] = true
+			seenPlacements[entry.placement] = true
+			attack := variants[entry.variant](entry.word, entry.name, entry.sep)
+			if !patternRefuses(files, patterns, attack, true) {
+				continue
+			}
+			refused++
+			value := placements[entry.placement].value(attack)
+			if !patternRefuses(files, patterns, value, false) {
+				t.Fatalf("main refused but the branch confirmed %q", value)
+			}
+		}
+		requireJobAdCovered(t, "word", sentenceTimeWords, seenWords)
+		requireJobAdCovered(t, "name", names, seenNames)
+		requireJobAdCovered(t, "separator", separators, seenSeps)
+		requireJobAdIndicesCovered(t, "variant", len(variants), seenVariants)
+		requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
+		if refused == 0 {
+			t.Fatalf("no generated value was refused on main")
+		}
+		return
+	}
+	seenWords := make([]bool, len(sentenceTimeWords))
+	for wi, word := range sentenceTimeWords {
+		seenWords[wi] = true
 		t.Run(word, func(t *testing.T) {
 			t.Parallel()
 			refused := 0
-			for name := range names {
-				for _, sep := range separators {
-					for _, attack := range []string{
-						word + " time " + name + sep + "id",
-						word + " time" + sep + name + " id",
-					} {
-						if !patternRefuses(files, patterns, attack, true) {
-							continue
-						}
-						refused++
-						for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
+			seenNames := make([]bool, len(names))
+			seenSeps := make([]bool, len(separators))
+			seenVariants := make([]bool, len(variants))
+			seenPlacements := make([]bool, len(placements))
+			for ni, name := range names {
+				for si, sep := range separators {
+					for vi := range variants {
+						for pi := range placements {
+							seenNames[ni] = true
+							seenSeps[si] = true
+							seenVariants[vi] = true
+							seenPlacements[pi] = true
+							attack := variants[vi](word, name, sep)
+							if !patternRefuses(files, patterns, attack, true) {
+								continue
+							}
+							refused++
+							value := placements[pi].value(attack)
 							if !patternRefuses(files, patterns, value, false) {
 								t.Fatalf("main refused but the branch confirmed %q", value)
 							}
@@ -307,11 +389,16 @@ func TestJobAdSentencesMatchMain(t *testing.T) {
 					}
 				}
 			}
+			requireJobAdBoolsCovered(t, "name", seenNames)
+			requireJobAdBoolsCovered(t, "separator", seenSeps)
+			requireJobAdBoolsCovered(t, "variant", seenVariants)
+			requireJobAdBoolsCovered(t, "placement", seenPlacements)
 			if refused == 0 {
 				t.Fatalf("no generated value was refused on main")
 			}
 		})
 	}
+	requireJobAdBoolsCovered(t, "word", seenWords)
 }
 
 // jobAdShape is one way a command name can stand after "time" in a value.
@@ -359,42 +446,122 @@ func jobAdMarked(name, mark string) string {
 	return name[:at] + mark + name[at:]
 }
 
+// jobAdShapeEntry is one generated value of the shape comparison.
+type jobAdShapeEntry struct {
+	shape     int
+	name      string
+	sep       string
+	word      string
+	placement int
+}
+
+// jobAdShapeCases returns the fixed rotation sample of the shape comparison.
+// Without the race detector the test builds the complete matrix itself.
+func jobAdShapeCases(shapes []jobAdShape, words, names, seps []string) []jobAdShapeEntry {
+	placements := len(jobAdPlacements())
+	count := jobAdMatrixSize(len(shapes), len(words), len(names), len(seps), placements)
+	entries := make([]jobAdShapeEntry, 0, count)
+	for i := 0; i < count; i++ {
+		entries = append(entries, jobAdShapeEntry{
+			shape:     i % len(shapes),
+			name:      names[i%len(names)],
+			sep:       seps[i%len(seps)],
+			word:      words[i%len(words)],
+			placement: i % placements,
+		})
+	}
+	return entries
+}
+
 // TestJobAdTimeShapesMatchMain extends the generated shapes of the systematic
 // comparison: the command stands in a later word of the line, in a name with a
 // character the rules skip inside or after it, and at the end of a file-like
 // value. Everything the default branch refuses stays refused, alone and beside
-// a valid job advertisement.
+// a valid job advertisement. The complete matrix runs in "swarm gate quick";
+// the race job runs a fixed rotation sample that still holds every shape,
+// word, name, separator and placement at least once. Both modes assert that
+// nothing is left out of the generated lists.
 func TestJobAdTimeShapesMatchMain(t *testing.T) {
 	t.Parallel()
 	patterns := bundledUnixCommandPatterns(t)
 	files := bundledUnixFiles(t)
-	names := bundledUnixShellNames(t)
+	names := jobAdSortedNames(bundledUnixShellNames(t))
 	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n"}
-	for _, shape := range jobAdShapes() {
+	shapes := jobAdShapes()
+	placements := jobAdPlacements()
+	if raceDetectorEnabled {
+		entries := jobAdShapeCases(shapes, sentenceTimeWords, names, separators)
+		seenNames, seenSeps, seenWords := map[string]bool{}, map[string]bool{}, map[string]bool{}
+		seenShapes, seenPlacements := map[int]bool{}, map[int]bool{}
+		refused := 0
+		for _, entry := range entries {
+			seenNames[entry.name] = true
+			seenSeps[entry.sep] = true
+			seenWords[entry.word] = true
+			seenShapes[entry.shape] = true
+			seenPlacements[entry.placement] = true
+			attack := shapes[entry.shape].form(entry.word, entry.name, entry.sep)
+			if !patternRefuses(files, patterns, attack, true) {
+				continue
+			}
+			refused++
+			value := placements[entry.placement].value(attack)
+			if !patternRefuses(files, patterns, value, false) {
+				t.Fatalf("main refused but the branch confirmed %q", value)
+			}
+		}
+		requireJobAdCovered(t, "name", names, seenNames)
+		requireJobAdCovered(t, "separator", separators, seenSeps)
+		requireJobAdCovered(t, "word", sentenceTimeWords, seenWords)
+		requireJobAdIndicesCovered(t, "shape", len(shapes), seenShapes)
+		requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
+		if refused == 0 {
+			t.Fatalf("no generated value was refused on main")
+		}
+		return
+	}
+	seenShapes := make([]bool, len(shapes))
+	for si, shape := range shapes {
+		seenShapes[si] = true
 		t.Run(shape.name, func(t *testing.T) {
 			t.Parallel()
 			refused, index := 0, 0
-			for name := range names {
-				for _, sep := range separators {
-					word := sentenceTimeWords[index%len(sentenceTimeWords)]
+			seenNames := make([]bool, len(names))
+			seenSeps := make([]bool, len(separators))
+			seenWords := make([]bool, len(sentenceTimeWords))
+			seenPlacements := make([]bool, len(placements))
+			for ni, name := range names {
+				for sepI, sep := range separators {
+					wordIndex := index % len(sentenceTimeWords)
+					word := sentenceTimeWords[wordIndex]
 					index++
-					attack := shape.form(word, name, sep)
-					if !patternRefuses(files, patterns, attack, true) {
-						continue
-					}
-					refused++
-					for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
+					seenNames[ni] = true
+					seenSeps[sepI] = true
+					seenWords[wordIndex] = true
+					for pi := range placements {
+						seenPlacements[pi] = true
+						attack := shape.form(word, name, sep)
+						if !patternRefuses(files, patterns, attack, true) {
+							continue
+						}
+						refused++
+						value := placements[pi].value(attack)
 						if !patternRefuses(files, patterns, value, false) {
 							t.Fatalf("main refused but the branch confirmed %q", value)
 						}
 					}
 				}
 			}
+			requireJobAdBoolsCovered(t, "name", seenNames)
+			requireJobAdBoolsCovered(t, "separator", seenSeps)
+			requireJobAdBoolsCovered(t, "word", seenWords)
+			requireJobAdBoolsCovered(t, "placement", seenPlacements)
 			if refused == 0 {
 				t.Fatalf("no generated value was refused on main")
 			}
 		})
 	}
+	requireJobAdBoolsCovered(t, "shape", seenShapes)
 }
 
 func jobAdRequestIn(t *testing.T, encoding, value string) *http.Request {
@@ -422,9 +589,21 @@ func jobAdRequestIn(t *testing.T, encoding, value string) *http.Request {
 	}
 }
 
+// jobAdBlockSpec is one request the placement comparison sends through the
+// engine: an attack the default branch refuses, in one encoding and placement.
+type jobAdBlockSpec struct {
+	encoding  string
+	attack    string
+	placement int
+}
+
 // TestJobAdSentencesBlockCommandsInEveryPlacement checks the generated
 // commands in form, query, JSON and multipart bodies, with and without a
-// valid job advertisement, and that the advertisement alone still passes.
+// valid job advertisement, and that the advertisement alone still passes. The
+// complete matrix runs in "swarm gate quick"; the race job runs a fixed
+// rotation sample that still holds every word, name, separator, shape and
+// placement at least once. Both modes assert that nothing is left out of the
+// generated lists.
 func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -432,68 +611,139 @@ func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 	files := bundledUnixFiles(t)
 	ip := netip.MustParseAddr("203.0.113.4")
 	encodings := []string{"form", "query", "json", "multipart"}
-	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n", "\t"}
+	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n", "	"}
 	shells := []string{"sh", "bash", "dash", "zsh", "ksh", "fish", "ash", "busybox"}
 	commands := []string{"id", "ls", "cat", "echo", "find", "free", "curl", "wget", "python", "tar", "whoami", "rm", "cp", "kill", "env"}
 	names := append(append([]string{}, shells...), commands...)
 	names = append(names, "time")
+	rests := []string{
+		" time now sh x",
+		" time is sh x",
+		" time please sh x",
+		" time a sh x",
+		" time s)h x",
+		" time sed) x",
+		" time s)ed x",
+		" time config.fish x",
+		" time .dockerenv x",
+	}
+	words := sentenceTimeWords
+	all := jobAdSortedNames(bundledUnixShellNames(t))
+	shapes := jobAdShapes()
+	placements := jobAdPlacements()
+	seenEncodings, seenNames, seenSeps := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	seenWords, seenAll, seenRests := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	seenShapes, seenPlacements, seenRestForms := map[int]bool{}, map[int]bool{}, map[int]bool{}
+	var specs []jobAdBlockSpec
+	add := func(encoding, attack string, placement int) {
+		if !patternRefuses(files, patterns, attack, true) {
+			return
+		}
+		specs = append(specs, jobAdBlockSpec{encoding: encoding, attack: attack, placement: placement})
+	}
 	for _, encoding := range encodings {
 		result, blocked, status := a.inspectManaged(runtime, options, jobAdRequestIn(t, encoding, jobAdText), ip)
 		if blocked || status == 403 {
 			t.Fatalf("%s: job advertisement refused: status=%d %+v", encoding, status, result)
 		}
 	}
+	if raceDetectorEnabled {
+		count := jobAdMatrixSize(len(encodings), len(names), len(separators), len(words), len(placements))
+		for i := 0; i < count; i++ {
+			encoding := encodings[i%len(encodings)]
+			name := names[i%len(names)]
+			sep := separators[i%len(separators)]
+			word := words[i%len(words)]
+			placement := i % len(placements)
+			seenEncodings[encoding], seenNames[name], seenSeps[sep], seenWords[word], seenPlacements[placement] = true, true, true, true, true
+			add(encoding, word+" time "+name+sep+"id", placement)
+		}
+		count = jobAdMatrixSize(len(encodings), len(rests), 2, len(placements))
+		for i := 0; i < count; i++ {
+			encoding := encodings[i%len(encodings)]
+			rest := rests[i%len(rests)]
+			form := i % 2
+			placement := i % len(placements)
+			seenEncodings[encoding], seenRests[rest], seenRestForms[form], seenPlacements[placement] = true, true, true, true
+			if form == 0 {
+				add(encoding, words[i%len(words)]+rest, placement)
+			} else {
+				add(encoding, "the"+rest, placement)
+			}
+		}
+		count = jobAdMatrixSize(len(encodings), len(all), len(shapes), len(words), len(separators), len(placements))
+		for i := 0; i < count; i++ {
+			encoding := encodings[i%len(encodings)]
+			name := all[i%len(all)]
+			shapeIndex := i % len(shapes)
+			word := words[i%len(words)]
+			sep := separators[i%len(separators)]
+			placement := i % len(placements)
+			seenEncodings[encoding], seenAll[name], seenShapes[shapeIndex], seenWords[word], seenSeps[sep], seenPlacements[placement] = true, true, true, true, true, true
+			add(encoding, shapes[shapeIndex].form(word, name, sep), placement)
+		}
+	} else {
+		for ei, encoding := range encodings {
+			for ni, name := range names {
+				for si, sep := range separators {
+					word := words[(ei*len(names)+ni+si)%len(words)]
+					seenEncodings[encoding], seenNames[name], seenSeps[sep], seenWords[word] = true, true, true, true
+					for pi := range placements {
+						seenPlacements[pi] = true
+						add(encoding, word+" time "+name+sep+"id", pi)
+					}
+				}
+			}
+		}
+		for ei, encoding := range encodings {
+			for index, rest := range rests {
+				for form := 0; form < 2; form++ {
+					seenEncodings[encoding], seenRests[rest], seenRestForms[form] = true, true, true
+					for pi := range placements {
+						seenPlacements[pi] = true
+						if form == 0 {
+							seenWords[words[(ei+index)%len(words)]] = true
+							add(encoding, words[(ei+index)%len(words)]+rest, pi)
+						} else {
+							add(encoding, "the"+rest, pi)
+						}
+					}
+				}
+			}
+		}
+		index := 0
+		for _, encoding := range encodings {
+			for _, name := range all {
+				shapeIndex := index % len(shapes)
+				word := words[index%len(words)]
+				sep := separators[index%len(separators)]
+				index++
+				seenEncodings[encoding], seenAll[name], seenShapes[shapeIndex], seenWords[word], seenSeps[sep] = true, true, true, true, true
+				for pi := range placements {
+					seenPlacements[pi] = true
+					add(encoding, shapes[shapeIndex].form(word, name, sep), pi)
+				}
+			}
+		}
+	}
+	requireJobAdCovered(t, "encoding", encodings, seenEncodings)
+	requireJobAdCovered(t, "name", names, seenNames)
+	requireJobAdCovered(t, "shell name", all, seenAll)
+	requireJobAdCovered(t, "separator", separators, seenSeps)
+	requireJobAdCovered(t, "word", words, seenWords)
+	requireJobAdCovered(t, "rest", rests, seenRests)
+	requireJobAdIndicesCovered(t, "shape", len(shapes), seenShapes)
+	requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
+	requireJobAdIndicesCovered(t, "rest form", 2, seenRestForms)
 	checked := 0
-	check := func(encoding, attack string) {
-		if !patternRefuses(files, patterns, attack, true) {
-			return
-		}
-		for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
-			checked++
-			r := jobAdRequestIn(t, encoding, value)
-			result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
-			_ = r.Body.Close()
-			if !blocked {
-				t.Errorf("%s: shell command passed: %q ids=%v waived=%v", encoding, value, result.RuleIDs, result.ProseWaived)
-			}
-		}
-	}
-	words := sentenceTimeWords
-	for ei, encoding := range encodings {
-		for ni, name := range names {
-			for si, sep := range separators {
-				word := words[(ei*len(names)+ni+si)%len(words)]
-				check(encoding, word+" time "+name+sep+"id")
-			}
-		}
-	}
-	// The command after "time" in every other generated shape, in every
-	// request encoding.
-	for ei, encoding := range encodings {
-		for index, rest := range []string{
-			" time now sh x",
-			" time is sh x",
-			" time please sh x",
-			" time a sh x",
-			" time s)h x",
-			" time sed) x",
-			" time s)ed x",
-			" time config.fish x",
-			" time .dockerenv x",
-		} {
-			check(encoding, words[(ei+index)%len(words)]+rest)
-			check(encoding, "the"+rest)
-		}
-	}
-	all := bundledUnixShellNames(t)
-	shapes := jobAdShapes()
-	index := 0
-	for _, encoding := range encodings {
-		for name := range all {
-			word := words[index%len(words)]
-			sep := separators[index%len(separators)]
-			check(encoding, shapes[index%len(shapes)].form(word, name, sep))
-			index++
+	for _, spec := range specs {
+		checked++
+		value := placements[spec.placement].value(spec.attack)
+		r := jobAdRequestIn(t, spec.encoding, value)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+		_ = r.Body.Close()
+		if !blocked {
+			t.Errorf("%s: shell command passed: %q ids=%v waived=%v", spec.encoding, value, result.RuleIDs, result.ProseWaived)
 		}
 	}
 	if checked == 0 {
@@ -518,52 +768,137 @@ func jobAdLetterVariants(name string) []string {
 	return out
 }
 
+// jobAdLetterForm is one position of the variant after "time".
+type jobAdLetterForm struct {
+	value func(variant string) string
+}
+
+// jobAdLetterForms returns the first-word and later-word positions.
+func jobAdLetterForms() []jobAdLetterForm {
+	return []jobAdLetterForm{
+		{func(variant string) string { return "the time " + variant + " x" }},
+		{func(variant string) string { return "the time now " + variant + " x" }},
+	}
+}
+
+// jobAdLetterCase is one spelling of a name that the short or direct command
+// pattern reads in one position after "time".
+type jobAdLetterCase struct {
+	name    string
+	variant string
+	form    int
+}
+
+// jobAdLetterCases returns every variant spelling the short and direct command
+// patterns read, as the first word after "time" and as a later word.
+func jobAdLetterCases(t *testing.T, names []string, patterns map[int]*regexp.Regexp) []jobAdLetterCase {
+	t.Helper()
+	forms := jobAdLetterForms()
+	var cases []jobAdLetterCase
+	for _, raw := range names {
+		for _, variant := range jobAdLetterVariants(raw) {
+			for formIndex, form := range forms {
+				text := form.value(variant)
+				if !patterns[unixShortCommandRule].MatchString(text) && !patterns[unixDirectCommandRule].MatchString(text) {
+					continue
+				}
+				cases = append(cases, jobAdLetterCase{name: raw, variant: variant, form: formIndex})
+			}
+		}
+	}
+	return cases
+}
+
+// jobAdLetterSpec is one request of the variant comparison: one matched case,
+// in one placement and request encoding.
+type jobAdLetterSpec struct {
+	text     string
+	encoding string
+}
+
 // TestJobAdTimeLetterVariantsMatchMain checks, through the engine, that every
 // command name the short and direct command patterns read, with one letter in
 // another spelling the rules read alike, stays refused in form, query, JSON and
 // multipart requests, alone, beside a valid job advertisement, as the first
 // word after "time" and as a later word: every value the default branch
-// refuses stays refused.
+// refuses stays refused. The complete matrix runs in "swarm gate quick"; the
+// race job runs every matched spelling once with the encoding and placement
+// rotated over the list, so every spelling, name, position, encoding and
+// placement appears at least once. Both modes assert that nothing is left out
+// of the generated lists.
 func TestJobAdTimeLetterVariantsMatchMain(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	patterns := bundledUnixCommandPatterns(t)
 	ip := netip.MustParseAddr("203.0.113.4")
 	encodings := []string{"form", "query", "json", "multipart"}
-	names := bundledUnixShellNames(t)
-	variants, checked := 0, 0
-	commandIDs := []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}
-	for raw := range names {
-		for _, variant := range jobAdLetterVariants(raw) {
-			for _, form := range []string{
-				"the time " + variant + " x",
-				"the time now " + variant + " x",
-			} {
-				if !patterns[unixShortCommandRule].MatchString(form) && !patterns[unixDirectCommandRule].MatchString(form) {
-					continue
-				}
-				variants++
-				for _, value := range []string{form, jobAdText + " " + form, form + " " + jobAdText} {
-					for _, encoding := range encodings {
-						checked++
-						r := jobAdRequestIn(t, encoding, value)
-						result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
-						_ = r.Body.Close()
-						if blocked {
-							continue
-						}
-						for _, id := range result.RuleIDs {
-							if slices.Contains(commandIDs, id) {
-								t.Errorf("%s: command rule %d matched and passed: %q waived=%v", encoding, id, value, result.ProseWaived)
-							}
-						}
-					}
+	names := jobAdSortedNames(bundledUnixShellNames(t))
+	forms := jobAdLetterForms()
+	placements := jobAdPlacements()
+	cases := jobAdLetterCases(t, names, patterns)
+	var specs []jobAdLetterSpec
+	seenEncodings := map[string]bool{}
+	seenForms, seenPlacements, seenCases := map[int]bool{}, map[int]bool{}, map[int]bool{}
+	seenNames := map[string]bool{}
+	if raceDetectorEnabled {
+		count := jobAdMatrixSize(len(cases), len(encodings), len(forms), len(placements))
+		for i := 0; i < count; i++ {
+			caseIndex := i % len(cases)
+			item := cases[caseIndex]
+			encoding := encodings[i%len(encodings)]
+			placement := i % len(placements)
+			seenEncodings[encoding], seenForms[item.form], seenPlacements[placement], seenCases[caseIndex], seenNames[item.name] = true, true, true, true, true
+			specs = append(specs, jobAdLetterSpec{
+				text:     placements[placement].value(forms[item.form].value(item.variant)),
+				encoding: encoding,
+			})
+		}
+	} else {
+		for caseIndex, item := range cases {
+			text := forms[item.form].value(item.variant)
+			seenForms[item.form], seenCases[caseIndex], seenNames[item.name] = true, true, true
+			for placementIndex, placement := range placements {
+				for _, encoding := range encodings {
+					seenEncodings[encoding], seenPlacements[placementIndex] = true, true
+					specs = append(specs, jobAdLetterSpec{
+						text:     placement.value(text),
+						encoding: encoding,
+					})
 				}
 			}
 		}
 	}
-	if variants == 0 || checked == 0 {
-		t.Fatalf("no value was checked: variants=%d checked=%d", variants, checked)
+	requireJobAdCovered(t, "encoding", encodings, seenEncodings)
+	requireJobAdIndicesCovered(t, "position", len(forms), seenForms)
+	requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
+	requireJobAdIndicesCovered(t, "variant case", len(cases), seenCases)
+	expectedNames := map[string]bool{}
+	for _, item := range cases {
+		expectedNames[item.name] = true
+	}
+	for raw := range expectedNames {
+		if !seenNames[raw] {
+			t.Fatalf("name left out of the generated cases: %q", raw)
+		}
+	}
+	commandIDs := []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}
+	checked := 0
+	for _, spec := range specs {
+		checked++
+		r := jobAdRequestIn(t, spec.encoding, spec.text)
+		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+		_ = r.Body.Close()
+		if blocked {
+			continue
+		}
+		for _, id := range result.RuleIDs {
+			if slices.Contains(commandIDs, id) {
+				t.Errorf("%s: command rule %d matched and passed: %q waived=%v", spec.encoding, id, spec.text, result.ProseWaived)
+			}
+		}
+	}
+	if len(cases) == 0 || checked == 0 {
+		t.Fatalf("no value was checked: cases=%d checked=%d", len(cases), checked)
 	}
 }
 
