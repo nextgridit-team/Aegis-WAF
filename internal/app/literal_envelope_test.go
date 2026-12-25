@@ -28,29 +28,27 @@ func literalEnvelopeDocument(payloadPosition, fillers int, payload string) strin
 	return b.String()
 }
 
-// TestGraphQLLiteralsInspectedPastArgumentLimit proves the literal pass does
-// not silently drop waived string literals that fall past the policy's
-// argument limit: the escaped payload hides from the main pass, and the
-// literal pass must still inspect it wherever it sits.
-func TestGraphQLLiteralsInspectedPastArgumentLimit(t *testing.T) {
+// TestGraphQLLiteralsInspectedAcrossBatches covers the literal pass over a
+// confirmed GraphQL document whose string literals span several envelope
+// batches: the payload literal must be inspected wherever it sits.
+func TestGraphQLLiteralsInspectedAcrossBatches(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
-	// The escaped form hides the payload from the main pass; the GraphQL
-	// parser decodes \u0027 to ' so only the literal pass sees the attack.
+	// The payload is written in an escaped form the GraphQL parser decodes.
 	payload := "a\\u0027 OR 2=2 -- "
 	for name, test := range map[string]struct {
 		limit    int
 		fillers  int
 		position int
 	}{
-		"payload past the limit":   {50, 61, 60},
-		"payload exactly at limit": {50, 50, 49},
-		"payload early":            {50, 61, 0},
-		"payload past a low limit": {4, 61, 60},
+		"payload in a later batch":           {50, 61, 60},
+		"payload at a batch boundary":        {50, 50, 49},
+		"payload in the first batch":         {50, 61, 0},
+		"payload in a later low-limit batch": {4, 61, 60},
 	} {
 		a, runtime, options := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.ArgumentLimit = test.limit })
 		_, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, map[string]any{"query": literalEnvelopeDocument(test.position, test.fillers, payload)}), nil), ip)
 		if !blocked || status != http.StatusForbidden {
-			t.Errorf("%s: attack literal passed: blocked=%v status=%d", name, blocked, status)
+			t.Errorf("%s: payload literal passed: blocked=%v status=%d", name, blocked, status)
 		}
 	}
 }
@@ -71,25 +69,25 @@ func TestGraphQLBatchLiteralsAlwaysInspected(t *testing.T) {
 	for range 32 {
 		_, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, batch), nil), ip)
 		if !blocked {
-			t.Fatal("batch attack passed under the default argument limit")
+			t.Fatal("payload document passed under the default argument limit")
 		}
 	}
 }
 
-// TestLiteralEnvelopeHardBoundRefuses proves the literal envelope refuses
-// rather than truncates when a pass would need more batches than the hard
-// bound allows: Block rejects, Observe records the marker and continues.
+// TestLiteralEnvelopeHardBoundRefuses proves the envelope bound: a pass that
+// would need more batches than the hard bound allows is refused in Block and
+// recorded in Observe.
 func TestLiteralEnvelopeHardBoundRefuses(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	// 61 literals against an argument limit of 1 need 61 envelope batches,
-	// past the hard bound; the refusal must not depend on the payload.
+	// above the hard bound; the refusal must not depend on the payload.
 	document := literalEnvelopeDocument(-1, 61, "")
 	for name, mode := range map[string]string{"block": "block", "observe": "observe"} {
 		a, runtime, options := decodeRuntime(t, mode, func(o *managedSignatureOptions) { o.ArgumentLimit = 1 })
 		result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, map[string]any{"query": document}), nil), ip)
 		if mode == "block" {
 			if !blocked || status != http.StatusForbidden {
-				t.Errorf("%s: past-bound batch not refused: blocked=%v status=%d", name, blocked, status)
+				t.Errorf("%s: above-bound batch not refused: blocked=%v status=%d", name, blocked, status)
 			}
 		} else if blocked {
 			t.Errorf("%s: observe refused a request it should record: %d", name, status)

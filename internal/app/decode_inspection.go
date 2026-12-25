@@ -268,16 +268,15 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, 
 // literalEnvelopeBatches bounds how many envelope transactions one candidate
 // pass may open. Each batch stays under the policy's argument limit because
 // the engine caps the argument collection there; a pass that would need more
-// batches than this is refused rather than run with candidates silently
-// dropped past the limit.
+// batches than this is recorded and refused rather than run.
 const literalEnvelopeBatches = 16
 
 // inspectCandidates runs values through the decode engine (the CRS attack
 // detectors with their own threshold) on a neutral envelope, recording the
 // field, chain and rule ids of every match in result.Decoded. The candidates
-// are inspected in batches that each stay under the policy's argument limit —
-// one envelope past that limit would silently drop every argument beyond it —
-// and a pass past the hard batch bound is refused instead of truncated.
+// are inspected in batches that each stay under the policy's argument limit,
+// the engine's argument bound for one envelope transaction; a pass that would
+// need more batches than the hard bound is recorded and refused.
 func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []decodeCandidate) (bool, int) {
 	if len(candidates) == 0 {
 		return false, 0
