@@ -350,6 +350,9 @@ func TestReadyzReadyWhenConfigurationChangesToEnginesFree(t *testing.T) {
 	if code := managementCode(a, "/readyz"); code != http.StatusOK || !a.ready() {
 		t.Fatalf("readyz after the change back to engines: %d", code)
 	}
+	if engineWarmAttempted(a, keyB) {
+		t.Fatal("the finished load resumed for the engines of a later snapshot")
+	}
 	if a.engines.lookup(keyB) != nil {
 		t.Fatal("the finished load resumed for the engines of a later snapshot")
 	}
