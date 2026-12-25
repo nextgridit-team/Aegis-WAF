@@ -295,7 +295,7 @@ func (m markupArguments) verdictFor(state plugintypes.TransactionState, data typ
 		keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
 		verdict = markupVerdict{}
 		if ok {
-			values := keyed.Get(key)
+			values := literalArgumentValues(keyed, key)
 			verdict = markupVerdict{inert: allInertMarkup(values), picture: allInertMarkupPicture(values)}
 		}
 		m[id] = verdict
@@ -418,15 +418,16 @@ func markupPictureTextRun(segment string) bool {
 }
 
 // waiveMarkup removes the weight of one matched value when markup confirmation
-// claims it, and reports whether it did. A value the operator declared as rich
-// text is left to that waiver, so the evidence keeps naming the declaration.
+// claims it, and reports whether it did. A value the operator declared with a
+// content type whose mapping waives this rule is left to that waiver, so the
+// evidence keeps naming the declaration.
 // The picture rules of #300 are removed only on a value that carries a
 // confirmed picture, so a command in the text beside one keeps its weight.
 func (w *waiverContext) waiveMarkup(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
 	if !w.modes.markup || !markupWaivedRules[id] && !documentRules[id] && !markupPictureRules[id] {
 		return false
 	}
-	if richTextWaivedRules[id] && richTextArgument(state, w.modes.richText, data) {
+	if _, ok := declarationArgument(state, w.modes.declarations, id, data); ok {
 		return false
 	}
 	if markupPictureRules[id] {

@@ -1,11 +1,14 @@
 # Client risk scoring: cross-request reputation with decay and graduated enforcement
 
-Status: **stages 2–3 shipped (Observe and Enforce, #209/#210); the later stages
-remain design.** Written 2026-12-21 for issue #198 (epic #197, stage 1).
-Stage 2 shipped the score accumulation, decay and the `risk_elevated` signal;
-stage 3 ships Enforce mode and the tier ladder below (challenge through the
-bot-challenge flow, block with `Retry-After`, 24-hour long block). The later
-stages are not implemented yet, and this document is the design for them.
+Status: **stages 2–5 shipped** (Observe #209, Enforce #210, operator tools
+#211, measured efficacy #212). Written 2026-12-21 for issue #198 (epic #197,
+stage 1). Stage 2 shipped the score accumulation, decay and the
+`risk_elevated` signal; stage 3 ships Enforce mode and the tier ladder below
+(challenge through the bot-challenge flow, block with `Retry-After`, 24-hour
+long block); stage 4 shipped the MCP catalogue routes, the forgive operation,
+the policy-editor risk section and the investigation risk filter; stage 5
+measured the scoring scenarios and posted the numbers to the Scorecard (#108).
+The design below is the record of what was decided and shipped.
 
 Aegis judges every request on its own. CRS anomaly scoring adds up evidence
 *within* one request, the flood budgets judge one instant, and then the request
@@ -167,6 +170,7 @@ already record.
 | Failed bot challenge (a challenge that expired unused or exhausted its five attempts) | 8 | `bot_challenges` outcome, `botDecision.Decision` |
 | Deception trap hit (a matched decoy route from the policy's [deception](policies.md#stacking-and-composition) traps; the answer is a decoy, not a block) | 8 | `evaluateTrapPolicy`, answered before managed inspection |
 | Rate-limit denial (`client_rate`, `endpoint_rate`, `fingerprint_rate`; the per-application `application_rate` signal does **not** score — it is not client-attributable) | 1 | flood budget decisions in `protectResolved` |
+| Harvested canary-credential trip (a request carrying a canary credential the policy minted as decoy content; the strongest signal — the value exists nowhere but the planted content) | 100 | `canaryMatches` on the compiled binding, `canary_trip:<id>` access-row signals |
 
 Defaults follow the bot-suspicion table's calibration logic (strong verified
 signals high, weak spoofable signals low) and the epic's compounding-FP risk:

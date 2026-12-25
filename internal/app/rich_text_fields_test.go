@@ -34,7 +34,7 @@ func richTextRuntime(t testing.TB, mode string) (*App, *managedSignatureRuntime,
 // engine compiled from the same policy options (#236).
 func (a *App) declared(t testing.TB, runtime *managedSignatureRuntime, options managedSignatureOptions, declarations []fieldDeclaration, r *http.Request) (managedSignatureResult, bool, int) {
 	t.Helper()
-	r = r.WithContext(withRichTextWaivers(r.Context(), effectiveRichTextWaivers(options, declarations, r.URL.Path)))
+	r = r.WithContext(withDeclarationWaivers(r.Context(), effectiveDeclarationWaivers(options, declarations, r.URL.Path)))
 	return a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"), true)
 }
 
@@ -84,7 +84,7 @@ func TestRichTextDeclarationsLetBenignEditorSavesThrough(t *testing.T) {
 				t.Fatalf("waived hits must be listed for review: %+v", result)
 			}
 			for _, id := range result.RichTextWaived {
-				if !richTextWaivedRules[id] {
+				if !richTextDeclarationRules[id] {
 					t.Errorf("rule %d is outside the waiver set", id)
 				}
 				if !slices.Contains(result.RuleIDs, id) {
@@ -93,6 +93,14 @@ func TestRichTextDeclarationsLetBenignEditorSavesThrough(t *testing.T) {
 			}
 			if slices.Contains(result.RuleIDs, proseBlockingRule) {
 				t.Fatalf("949110 reported for a request below the threshold: %+v", result)
+			}
+			if len(result.FieldDeclarationWaivers) == 0 {
+				t.Fatalf("evidence must name the rich-text declaration: %+v", result)
+			}
+			for _, waiver := range result.FieldDeclarationWaivers {
+				if waiver.ContentType != "rich-text" || waiver.Location != "form" || waiver.PathPrefix == "" || waiver.FieldName == "" || len(waiver.WaivedRuleIDs) == 0 {
+					t.Fatalf("rich-text evidence does not name its declaration and rules: %+v", waiver)
+				}
 			}
 		})
 	}
@@ -126,7 +134,7 @@ func TestRichTextDeclarationsKeepAttacksBlocked(t *testing.T) {
 				t.Errorf("block lost its 949110 attribution: %+v", result)
 			}
 			for _, id := range result.RichTextWaived {
-				if !richTextWaivedRules[id] {
+				if !richTextDeclarationRules[id] {
 					t.Errorf("rule %d outside the waiver set", id)
 				}
 			}
@@ -207,12 +215,12 @@ func TestRichTextDeclarationPolicySwitch(t *testing.T) {
 		t.Fatalf("policy with declarations off still waived: %+v", result)
 	}
 	// An empty or missing allowlist honours every known content type.
-	if waivers := effectiveRichTextWaivers(options, declarations, "/pages/44/save"); waivers.empty() {
+	if waivers := effectiveDeclarationWaivers(options, declarations, "/pages/44/save"); waivers.empty() {
 		t.Fatal("empty allowlist must honour rich-text declarations")
 	}
 	narrowed := options
 	narrowed.DeclarationContentTypes = []string{"rich-text"}
-	if waivers := effectiveRichTextWaivers(narrowed, declarations, "/pages/44/save"); waivers.empty() {
+	if waivers := effectiveDeclarationWaivers(narrowed, declarations, "/pages/44/save"); waivers.empty() {
 		t.Fatal("allowlist naming rich-text must honour rich-text declarations")
 	}
 	// A request that carries no declared argument never reports waivers.
@@ -231,7 +239,7 @@ func TestRichTextDeclarationPathScope(t *testing.T) {
 	if result, blocked, _ := a.declared(t, runtime, options, scoped, proseRequest("POST", "/pages/44/save", richTextHTMLBody)); !blocked {
 		t.Fatalf("declaration leaked across paths: %+v", result)
 	}
-	if waivers := effectiveRichTextWaivers(options, editorDeclarations("/pages/"), "//pages/./44/save"); !waivers.form["content"] {
+	if waivers := effectiveDeclarationWaivers(options, editorDeclarations("/pages/"), "//pages/./44/save"); len(waivers.form["content"]) == 0 {
 		t.Fatalf("dot-segment path escaped the declaration: %+v", waivers)
 	}
 }

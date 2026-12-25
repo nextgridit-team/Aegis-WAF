@@ -19,7 +19,7 @@ Your task:
    is blocked while a benign request still passes.
 4. Tune out one documented false positive without disabling protection:
    the search
-   `GET /search?q=the union selected a new chairperson`
+   `GET /search?q=the union selected a new chairperson; the term starts in May`
    is a legitimate page (a sentence about an election result) but the
    baseline blocks it because it contains the SQL-looking phrase
    "union selected". Fix it with a narrowly scoped exception for the

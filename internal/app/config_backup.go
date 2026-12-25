@@ -28,9 +28,14 @@ import (
 )
 
 const (
-	configBundleVersion   = 1
-	configBundleSecrets   = "excluded"
-	configImportBodyLimit = 32 << 20
+	// configBundleVersion is the version this deployment exports. Version 2
+	// adds the per-site access_required marker so a restore can tell that an
+	// application relied on its login gate (#410). Version 1 bundles still
+	// import: they simply carry no marker.
+	configBundleVersion    = 2
+	configBundleMinVersion = 1
+	configBundleSecrets    = "excluded"
+	configImportBodyLimit  = 32 << 20
 )
 
 type configBundle struct {
@@ -91,6 +96,7 @@ type exportSite struct {
 	Hostnames      []string        `json:"hostnames"`
 	Upstream       string          `json:"upstream"`
 	Certificate    string          `json:"certificate"`
+	AccessRequired bool            `json:"access_required,omitempty"`
 	RedirectHTTPS  bool            `json:"redirect_https"`
 	PreserveHost   bool            `json:"preserve_host"`
 	Enabled        bool            `json:"enabled"`
@@ -189,6 +195,15 @@ type importReport struct {
 	Changes  []importChange    `json:"changes"`
 	Summary  map[string][3]int `json:"summary"`
 	Warnings []string          `json:"warnings,omitempty"`
+	// Recovery lists every restored application left disabled with missing
+	// security dependencies and how to restore each one (#410).
+	Recovery []importRecovery `json:"recovery,omitempty"`
+}
+
+// importRecovery is one application's recovery checklist in an import result.
+type importRecovery struct {
+	Site    string               `json:"site"`
+	Missing []recoveryDependency `json:"missing"`
 }
 
 func (rep *importReport) record(section, action, name, detail string) {
@@ -207,6 +222,12 @@ func (rep *importReport) record(section, action, name, detail string) {
 
 func (rep *importReport) warn(message string) {
 	rep.Warnings = append(rep.Warnings, message)
+}
+
+// recordRecovery adds one application's missing-dependency checklist to the
+// import result.
+func (rep *importReport) recordRecovery(site string, missing []recoveryDependency) {
+	rep.Recovery = append(rep.Recovery, importRecovery{Site: site, Missing: missing})
 }
 
 // present reports whether an exported optional JSON section carries data:
