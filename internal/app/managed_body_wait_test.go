@@ -18,6 +18,13 @@ import (
 // exercised with a small pool.
 func managedWaitTestFixture(t *testing.T, upstreamURL string, pool int, overrides ...managedSignatureOptions) *App {
 	t.Helper()
+	return managedWaitFixture(t, upstreamURL, pool, defaultProtection(), overrides...)
+}
+
+// managedWaitFixture builds the wait-quota fixture with the given protection
+// settings, so proxy trust and client-address resolution can be configured.
+func managedWaitFixture(t *testing.T, upstreamURL string, pool int, settings ProtectionSettings, overrides ...managedSignatureOptions) *App {
+	t.Helper()
 	set, e := bundledSignatureSet()
 	if e != nil {
 		t.Fatal(e)
@@ -39,7 +46,7 @@ func managedWaitTestFixture(t *testing.T, upstreamURL string, pool int, override
 	if e != nil {
 		t.Fatal(e)
 	}
-	policy, e := compileProtection(defaultProtection())
+	policy, e := compileProtection(settings)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -48,7 +55,7 @@ func managedWaitTestFixture(t *testing.T, upstreamURL string, pool int, override
 	engines := newEngineCache(defaultManagedEngineMemory)
 	engines.install(runtime.Key, runtime, engineEstimate(&set))
 	a.engines = engines
-	a.active.Store(&snapshot{routes: map[string]*route{"managed.test": {site: Site{ID: 1}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Managed", Priority: 10000, Protection: policy, ManagedOptions: options, ManagedKey: runtime.Key, ManagedSet: &set}}}})
+	a.active.Store(&snapshot{protection: map[int64]*protectionPolicy{1: policy}, routes: map[string]*route{"managed.test": {site: Site{ID: 1}, proxy: newProxy(target, true)}}, policyBindings: map[int64][]compiledPolicyBinding{1: {{ID: 1, Name: "Managed", Priority: 10000, Protection: policy, ManagedOptions: options, ManagedKey: runtime.Key, ManagedSet: &set}}}})
 	return a
 }
 

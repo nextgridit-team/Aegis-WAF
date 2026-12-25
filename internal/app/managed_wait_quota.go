@@ -25,6 +25,17 @@ type managedWaitQuota struct {
 	clients map[string]int
 }
 
+// managedWaitClaim identifies the quota a body-wait token is taken against:
+// the transport connection, the resolved client address and the inspection
+// pool size. sharedConn marks a connection from a trusted proxy carrying
+// many clients, which is bounded by client address only.
+type managedWaitClaim struct {
+	conn       string
+	client     string
+	pool       int
+	sharedConn bool
+}
+
 // managedWaitLimits returns the per-connection and per-client body-wait bounds
 // for an inspection pool of the given size. Both stay at least one so a
 // one-slot pool still admits a request.
@@ -38,28 +49,37 @@ func managedWaitLimits(pool int) (connLimit, clientLimit int) {
 }
 
 // acquire takes a body-wait token for one connection and client address. It
-// reports whether both bounds allowed the token and returns a once-guarded
-// release that returns it; a refused call returns a nil release.
-func (q *managedWaitQuota) acquire(connKey, clientKey string, pool int) (func(), bool) {
-	connLimit, clientLimit := managedWaitLimits(pool)
+// reports whether the applicable bounds allowed the token and returns a
+// once-guarded release that returns it; a refused call returns a nil release.
+// A shared proxy connection is not counted per connection, so the clients
+// behind one trusted proxy bound each other by address instead.
+func (q *managedWaitQuota) acquire(claim managedWaitClaim) (func(), bool) {
+	connLimit, clientLimit := managedWaitLimits(claim.pool)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.conns == nil {
 		q.conns = make(map[string]int)
 		q.clients = make(map[string]int)
 	}
-	if q.conns[connKey] >= connLimit || q.clients[clientKey] >= clientLimit {
+	if q.clients[claim.client] >= clientLimit {
 		return nil, false
 	}
-	q.conns[connKey]++
-	q.clients[clientKey]++
+	if !claim.sharedConn && q.conns[claim.conn] >= connLimit {
+		return nil, false
+	}
+	q.clients[claim.client]++
+	if !claim.sharedConn {
+		q.conns[claim.conn]++
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			q.mu.Lock()
 			defer q.mu.Unlock()
-			releaseWaitCount(q.conns, connKey)
-			releaseWaitCount(q.clients, clientKey)
+			releaseWaitCount(q.clients, claim.client)
+			if !claim.sharedConn {
+				releaseWaitCount(q.conns, claim.conn)
+			}
 		})
 	}, true
 }
@@ -74,10 +94,14 @@ func releaseWaitCount(counts map[string]int, key string) {
 	counts[key]--
 }
 
-// managedBodyWaitNeeded reports whether the request can block waiting for
-// request-body bytes. A request without a body never enters the wait quota.
+// managedBodyWaitNeeded reports whether a read of the request body can block
+// waiting for bytes. The body reader's real state decides, never the declared
+// length: a body that exists can withhold its bytes whatever Content-Length
+// says, while a request without a body reads nothing and needs no share. A
+// stream that has already ended still carries a body reader; its share is
+// returned on the immediate end of the read.
 func managedBodyWaitNeeded(r *http.Request) bool {
-	return r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0
+	return r.Body != nil && r.Body != http.NoBody
 }
 
 // managedConnectionKey identifies the transport connection a request arrived
@@ -99,14 +123,40 @@ func managedClientKey(ip netip.Addr, r *http.Request) string {
 	return managedConnectionKey(r)
 }
 
-// acquireManagedBodyWait takes the body-wait token an inspection needs before
+// managedResolvedClient is the client address the policy resolved for a
+// request and whether that address came from a trusted source.
+type managedResolvedClient struct {
+	ip       netip.Addr
+	reliable bool
+}
+
+// sharedProxyConnection reports whether the request arrived over a trusted
+// proxy hop that supplied this reliable client address: resolution only
+// leaves the transport peer for a trusted source, so a different resolved
+// address means the connection is shared by the proxy's clients. Bound those
+// clients by address rather than by the one connection they share.
+func (c managedResolvedClient) sharedProxyConnection(r *http.Request) bool {
+	if !c.reliable || !c.ip.IsValid() {
+		return false
+	}
+	peer := transportPeer(r)
+	return peer.IsValid() && peer != c.ip.Unmap()
+}
+
+// acquireManagedBodyWait takes the body-wait token an inspection needs while
 // it reads the request body. Requests that need no body read get a no-op
 // release and always pass.
-func (a *App) acquireManagedBodyWait(r *http.Request, ip netip.Addr) (func(), bool) {
+func (a *App) acquireManagedBodyWait(r *http.Request, client managedResolvedClient) (func(), bool) {
 	if !managedBodyWaitNeeded(r) {
 		return func() {}, true
 	}
-	release, allowed := a.managedWaits.acquire(managedConnectionKey(r), managedClientKey(ip, r), cap(a.managedSlots))
+	claim := managedWaitClaim{
+		conn:       managedConnectionKey(r),
+		client:     managedClientKey(client.ip, r),
+		pool:       cap(a.managedSlots),
+		sharedConn: client.sharedProxyConnection(r),
+	}
+	release, allowed := a.managedWaits.acquire(claim)
 	if !allowed {
 		return func() {}, false
 	}
