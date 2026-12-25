@@ -15,6 +15,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |
+| Run replicas behind a load balancer and rehearse each failure                | [High-availability reference deployment](high-availability.md)                            |
 | Set up TLS and renew certificates                                            | [Certificate lifecycle and storage](certificates.md) · [Cloudflare DNS-01](cloudflare.md) |
 
 [Test upstream connectivity and configure private TLS trust](upstreams.md).

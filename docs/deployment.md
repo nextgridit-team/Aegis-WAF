@@ -187,6 +187,8 @@ For TLS termination at Aegis, use TCP pass-through on public HTTPS. HTTP-01 requ
 
 PostgreSQL advisory locks require direct or session-pooled connections; transaction pooling is not supported. Each replica permits up to 20 database connections, including one reserved by active issuance. Size PostgreSQL capacity for the replica count. Keep replica clocks synchronized for certificate/rule expiry checks. See [snapshot behavior](#health-and-database-outages) and [identity settings](headers-and-cidrs.md).
 
+The [high-availability reference deployment](high-availability.md) puts this together as a worked topology — two replicas behind a TCP load balancer with PROXY protocol and readiness checks, shared counters, a PostgreSQL recovery approach, and a rehearsed failure runbook with measured results.
+
 ## Runtime and bootstrap settings
 
 The image runs as UID/GID 10001 by default and supports platform-assigned non-root UIDs. Internal listeners use unprivileged ports. Compose sets a read-only application root, a 32 MiB `/tmp` tmpfs, `cap_drop: [ALL]`, `no-new-privileges` and a 25-second stop grace period. No privileged mode, host networking, Docker socket or separate worker image is required.

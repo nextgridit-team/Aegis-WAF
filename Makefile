@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal production-test fmt lint management-api-check resource-test
+.PHONY: build dashboard test integration container-test browser-test rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -24,9 +24,11 @@ browser-test:
 rehearsal:
 	@test -n "$(AEGIS_IMAGE)" || (echo 'AEGIS_IMAGE=<registry reference pinned by digest> is required' && exit 1)
 	python3 tests/release-rehearsal.py --image "$(AEGIS_IMAGE)" $(REHEARSAL_ARGS)
+ha-rehearsal:
+	python3 tests/ha-rehearsal.py $(HA_REHEARSAL_ARGS)
 fmt:
 	gofmt -w cmd internal
-	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../compose.production.yaml $$(find ../docs -maxdepth 1 -name '*.md' | sort) ../README.md
+	cd web && npx --no-install prettier --write src index.html package.json tsconfig.json ../compose.yaml ../compose.ha.yaml ../compose.production.yaml $$(find ../docs -maxdepth 1 -name '*.md' | sort) ../README.md
 lint:
 	@base="$$(git merge-base HEAD origin/main)"; \
 	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --new-from-rev="$$base" ./...; \
