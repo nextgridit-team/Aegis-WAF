@@ -171,8 +171,11 @@ def heldout_sets():
         data = json.loads(path.read_text())
         for case in data["cases"]:
             assert case["expect"] in ("block", "allow"), f"{path}: {case['id']} expect must be block or allow"
+        declarations = data.get("declarations") or []
+        assert isinstance(declarations, list), f"{path}: declarations must be a list"
         sets[path.parent.name] = {"path": str(path.relative_to(ROOT)),
                                   "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                                  "declarations": declarations,
                                   "cases": data["cases"]}
     return sets
 

@@ -17,12 +17,12 @@ import (
 // holds rich text" — so it belongs to the application, not to the policy
 // several applications share. Each declaration names a path prefix, a
 // location (a form or multipart argument, a JSON body path, or a query
-// argument), the field name and a content type; this issue ships only
-// rich-text. The policy keeps one switch: whether declarations are honoured
-// at all, plus an optional allowlist of content types, so a strict policy can
-// honour fewer types. Declarations are applied when a request is scored, not
-// built into the engine, so applications with different declarations share
-// one policy and one engine (#236).
+// argument), the field name and a content type (#230). The policy keeps one
+// switch: whether declarations are honoured at all, plus an optional
+// allowlist of content types, so a strict policy can honour fewer types.
+// Declarations are applied when a request is scored, not built into the
+// engine, so applications with different declarations share one policy and
+// one engine (#236).
 
 // declarationLocations are the request placements a declaration can name.
 // A form declaration covers urlencoded and multipart body arguments; a query
@@ -31,9 +31,10 @@ import (
 var declarationLocations = []string{"form", "json", "query"}
 
 // declarationContentTypes are the content types a declaration or a policy
-// allowlist can name. Issue #301 ships rich-text; #230 adds the rest on top
-// of this model.
-var declarationContentTypes = []string{"rich-text"}
+// allowlist can name. The first entry stays rich-text so the minimal
+// declaration default never changes (#301). Each type maps to a fixed rule
+// family set in declarationWaivesRule (#230); operators cannot edit it.
+var declarationContentTypes = []string{"rich-text", "shell", "sql", "code", "markdown"}
 
 // declarationLimit bounds the declarations one application can carry.
 const declarationLimit = 32
@@ -86,7 +87,7 @@ func normalizeFieldDeclaration(v fieldDeclaration) (fieldDeclaration, error) {
 		v.ContentType = declarationContentTypes[0]
 	}
 	if !slices.Contains(declarationContentTypes, v.ContentType) {
-		return v, invalid("field declaration content_type must be rich-text")
+		return v, invalid("field declaration content_type must be rich-text, shell, sql, code or markdown")
 	}
 	if !exceptionParameter.MatchString(v.FieldName) {
 		return v, invalid("field names must contain 1-64 letters, digits, dots, underscores or hyphens")
@@ -141,7 +142,7 @@ func normalizeDeclarationContentTypes(values []string) ([]string, error) {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
 		if !slices.Contains(declarationContentTypes, value) {
-			return nil, invalid("declaration content types must be rich-text")
+			return nil, invalid("declaration content types must be rich-text, shell, sql, code or markdown")
 		}
 		if !slices.Contains(out, value) {
 			out = append(out, value)
@@ -286,19 +287,25 @@ func rejectPolicyRichTextFieldKeys(body []byte) error {
 	return nil
 }
 
-// effectiveRichTextWaivers computes the rich-text waiver set for one request:
-// the policy must honour declarations and rich-text must clear the policy's
-// content-type allowlist before the application's path-scoped declarations
-// contribute their fields. Computed per request, never compiled into the
-// engine, so applications with different declarations share one engine.
-func effectiveRichTextWaivers(options managedSignatureOptions, declarations []fieldDeclaration, path string) richTextWaivers {
-	var waivers richTextWaivers
-	if !declarationsHonoured(options) {
+// effectiveDeclarationWaivers computes the field waiver set for one request:
+// the policy must honour declarations, each declaration's content type must
+// clear the policy's allowlist, and its path prefix must match before its
+// field contributes. Computed per request, never compiled into the engine, so
+// applications with different declarations share one engine. Unknown content
+// types and unknown locations contribute nothing (fail closed).
+func effectiveDeclarationWaivers(options managedSignatureOptions, declarations []fieldDeclaration, path string) declarationWaivers {
+	var waivers declarationWaivers
+	if options.Declarations == "off" {
 		return waivers
 	}
 	match := matchPath(path)
-	for _, declaration := range declarations {
-		if declaration.ContentType != declarationContentTypes[0] || !strings.HasPrefix(match, matchPath(declaration.PathPrefix)) {
+	ordered := slices.Clone(declarations)
+	sort.Slice(ordered, func(i, j int) bool { return declarationLess(ordered[i], ordered[j]) })
+	for _, declaration := range ordered {
+		if !declarationHonoured(options, declaration.ContentType) {
+			continue
+		}
+		if !strings.HasPrefix(match, matchPath(declaration.PathPrefix)) {
 			continue
 		}
 		waivers.add(declaration)
@@ -306,34 +313,14 @@ func effectiveRichTextWaivers(options managedSignatureOptions, declarations []fi
 	return waivers
 }
 
-// declarationsHonoured reports whether the policy's switches let any
-// declaration contribute: declarations must not be off, and a non-empty
-// content-type allowlist must include rich-text.
-func declarationsHonoured(options managedSignatureOptions) bool {
-	if options.Declarations == "off" {
+// declarationHonoured reports whether the policy's switches let one content
+// type's declarations contribute: declarations must not be off, the type must
+// be known, and a non-empty allowlist must include it.
+func declarationHonoured(options managedSignatureOptions, contentType string) bool {
+	if options.Declarations == "off" || !slices.Contains(declarationContentTypes, contentType) {
 		return false
 	}
-	return len(options.DeclarationContentTypes) == 0 || slices.Contains(options.DeclarationContentTypes, declarationContentTypes[0])
-}
-
-// add records one matched declaration's field name in its placement set.
-func (w *richTextWaivers) add(declaration fieldDeclaration) {
-	var set *map[string]bool
-	switch declaration.Location {
-	case "form":
-		set = &w.form
-	case "query":
-		set = &w.query
-	case "json":
-		set = &w.json
-	}
-	if set == nil {
-		return
-	}
-	if *set == nil {
-		*set = map[string]bool{}
-	}
-	(*set)[declaration.FieldName] = true
+	return len(options.DeclarationContentTypes) == 0 || slices.Contains(options.DeclarationContentTypes, contentType)
 }
 
 // field declaration options (#405: moved from normalizeManagedSignatures;
