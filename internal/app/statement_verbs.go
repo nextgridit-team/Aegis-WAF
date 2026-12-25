@@ -24,13 +24,20 @@ import (
 const (
 	// statementRule is CRS's rule for concatenated SQL statements.
 	statementRule = 942360
+	// statementLineRule is the detection pack rule that repeats the statement
+	// branch of 942360 with multiline anchors, so a statement on a later line
+	// is still noticed since Coraza v3.9.0 anchors ^ to the whole value.
+	statementLineRule = 600140
 	// statementMaxBytes bounds the values considered; longer ones always count.
 	statementMaxBytes = 4 << 10
 )
 
 var (
-	// statementVerb is the part of the rule for a verb behind the start of a
-	// line and signs. The first group holds verbs that always count.
+	// statementVerb is the branch of rule 942360 and of detection pack rule
+	// 600140 for a verb behind the start of a line and signs. The exception
+	// reads every line 600140 matches; CRS 942360 itself reads the branch only
+	// at the start of the value since Coraza v3.9.0. The first group holds
+	// verbs that always count.
 	statementVerb = regexp.MustCompile(`(?ism)^(?:json\.)?[^a-z_]+(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[0-9a-z_])|(create|delete|drop|insert|load|rename|select|update)[\s\x0b]+[0-9a-z_])`)
 	// statementOther covers the other parts of the rule, and encoded characters,
 	// which the rule decodes before it looks at the text.
