@@ -138,6 +138,7 @@ var nonPackClasses = map[string]bool{
 	"saml-attributes":      true, // #255 SAML attribute names and values: {{b64:...}} templates
 	"math-notation":        true, // #434 formulas in LaTeX notation beside shell and PHP expressions, {{url:...}} templates, not pack rules
 	"ldap-lookalikes":      true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
+	"bracketed-sums":       true, // #491 products of bracketed sums and exercise-sheet markers that 600010 reads as LDAP filters, {{url:...}} templates
 	"sentence-lines":       true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
 	"windows-lines":        true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"quoted-mail":          true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
