@@ -125,7 +125,7 @@ with attacker-chosen cardinality.
 | --- | --- | --- |
 | Access intake queue / database queue | 8,192 events / 8 batches of 1,000 events (64 batches with the spool) | fixed |
 | Optional evidence captures pending | 64 per replica | fixed |
-| Traffic-log retention / audit retention | 6 h (1–8,760) / 720 h default, never below the traffic window | UI: System → Logs & retention (`PUT /api/log-settings`) |
+| Traffic-log retention / audit retention | 24 h default on new installations, existing values kept (1–8,760) / 720 h default, never below the traffic window | UI: System → Logs & retention (`PUT /api/log-settings`) |
 | Access spool | `ACCESS_SPOOL_MAX_BYTES` 64 MiB (1 MiB–1 GiB), `ACCESS_SPOOL_MAX_AGE` 24 h (1 m–168 h) | env vars, spool enabled by `ACCESS_SPOOL_DIR` |
 | Sealed snapshot cache | 64 MiB file limit; `SNAPSHOT_CACHE_MAX_AGE` 24 h (positive, ≤168 h) | env vars |
 | Prometheus scrape handling | 4 concurrent scrapes, 5 s per scrape | fixed |
