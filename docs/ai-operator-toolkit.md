@@ -36,7 +36,11 @@ line why it is gateway work or why it belongs in an external stack.
   `management_operation` dispatcher over the catalogue.
 - **Bounded, cursor-paginated investigation.** `list_access_logs` filters by
   site, client, blocked, status, rule, host, path class and RFC3339 time range;
-  exports are capped at 10,000 rows (`internal/app/investigation.go`).
+  exports are capped at 10,000 rows (`internal/app/investigation.go`). Traffic
+  logs keep 24 hours by default on new installations (existing installations
+  keep their stored value) and administrative audits keep 720 hours; read
+  `GET /api/log-settings` before an unattended window and raise it or rely on
+  exported stdout/SIEM history when longer coverage is needed.
 - **Simulation before mutation.** `simulate_rule_impact` validates and compiles
   a candidate inside a rolled-back transaction, reports
   `newly_blocked`/`newly_unblocked`/`unknown` plus test outcomes, and issues a

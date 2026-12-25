@@ -46,6 +46,27 @@ func bundledUnixCommandPatterns(tb testing.TB) map[int]*regexp.Regexp {
 	return patterns
 }
 
+// bundledUnixFiles returns the files of the shipped rule set.
+func bundledUnixFiles(tb testing.TB) signatureFS {
+	tb.Helper()
+	set, e := bundledSignatureSet()
+	if e != nil {
+		tb.Fatal(e)
+	}
+	return set.Files
+}
+
+// bundledUnixShellNames returns the command names of the shipped rule set's
+// shell lists.
+func bundledUnixShellNames(tb testing.TB) map[string]struct{} {
+	tb.Helper()
+	names := sentenceTimeShellNames(bundledUnixFiles(tb))
+	if len(names) < 100 {
+		tb.Fatalf("the command name lists are incomplete: %d names", len(names))
+	}
+	return names
+}
+
 func TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -119,6 +140,7 @@ func TestJobAdvertisementsKeepShellCommandsBlocked(t *testing.T) {
 func TestJobAdSentencePatterns(t *testing.T) {
 	t.Parallel()
 	patterns := bundledUnixCommandPatterns(t)
+	files := bundledUnixFiles(t)
 	for _, text := range []string{
 		jobAdText, "Time off, free meals, training provided.", "Part time or full time, free meals on shift.",
 		"Full time or part time, free meals, tips shared.", "Full time, free staff meals, no split shifts.", "Part time, free tools, work outdoors.",
@@ -127,7 +149,7 @@ func TestJobAdSentencePatterns(t *testing.T) {
 			if !pattern.MatchString(text) {
 				continue
 			}
-			if !onlySentences(id, pattern, []string{text}) {
+			if !onlySentencesFor(id, pattern, files, []string{text}) {
 				t.Errorf("%d confirmed a sentence it should waive: %q", id, text)
 			}
 		}
@@ -142,7 +164,7 @@ func TestJobAdSentencePatterns(t *testing.T) {
 			if !pattern.MatchString(value) {
 				continue
 			}
-			if onlySentences(id, pattern, []string{value}) {
+			if onlySentencesFor(id, pattern, files, []string{value}) {
 				t.Errorf("%d confirmed a command: %q", id, value)
 			}
 		}
@@ -152,11 +174,12 @@ func TestJobAdSentencePatterns(t *testing.T) {
 func TestJobAdSentenceLimits(t *testing.T) {
 	t.Parallel()
 	patterns := bundledUnixCommandPatterns(t)
+	files := bundledUnixFiles(t)
 	long := "Time off, free meals, training provided." + strings.Repeat("a", sentenceMaxBytes)
 	half := "Time off, free meals, training provided." + strings.Repeat("a", sentenceMaxBytes/2)
 	for id, pattern := range patterns {
 		sentence := "Time off, free meals, training provided."
-		if !onlySentences(id, pattern, []string{sentence}) {
+		if !onlySentencesFor(id, pattern, files, []string{sentence}) {
 			t.Errorf("%d: the sentence was not confirmed", id)
 		}
 		for name, values := range map[string][]string{
@@ -165,7 +188,7 @@ func TestJobAdSentenceLimits(t *testing.T) {
 			"invalid UTF-8":     {"Time off, free meals, training provided.\xff"},
 			"no values":         nil,
 		} {
-			if onlySentences(id, pattern, values) {
+			if onlySentencesFor(id, pattern, files, values) {
 				t.Errorf("%d %s: confirmed %d values", id, name, len(values))
 			}
 		}
@@ -230,7 +253,7 @@ func previousOnlySentences(pattern *regexp.Regexp, value string) bool {
 // patternRefuses reports whether a value is refused by one of the three
 // command rules. With previous set, it answers as the default branch did:
 // 932230 and 932250 waived nothing and 932235 used the previous check.
-func patternRefuses(patterns map[int]*regexp.Regexp, value string, previous bool) bool {
+func patternRefuses(files signatureFS, patterns map[int]*regexp.Regexp, value string, previous bool) bool {
 	for _, id := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule} {
 		pattern := patterns[id]
 		if !pattern.MatchString(value) {
@@ -242,7 +265,7 @@ func patternRefuses(patterns map[int]*regexp.Regexp, value string, previous bool
 				continue
 			}
 		case !previous:
-			if onlySentences(id, pattern, []string{value}) {
+			if onlySentencesFor(id, pattern, files, []string{value}) {
 				continue
 			}
 		}
@@ -258,10 +281,8 @@ func patternRefuses(patterns map[int]*regexp.Regexp, value string, previous bool
 func TestJobAdSentencesMatchMain(t *testing.T) {
 	t.Parallel()
 	patterns := bundledUnixCommandPatterns(t)
-	names := loadUnixShellNames()
-	if len(names) < 100 {
-		t.Fatalf("the command name lists are incomplete: %d names", len(names))
-	}
+	files := bundledUnixFiles(t)
+	names := bundledUnixShellNames(t)
 	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n"}
 	for _, word := range sentenceTimeWords {
 		t.Run(word, func(t *testing.T) {
@@ -273,12 +294,12 @@ func TestJobAdSentencesMatchMain(t *testing.T) {
 						word + " time " + name + sep + "id",
 						word + " time" + sep + name + " id",
 					} {
-						if !patternRefuses(patterns, attack, true) {
+						if !patternRefuses(files, patterns, attack, true) {
 							continue
 						}
 						refused++
 						for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
-							if !patternRefuses(patterns, value, false) {
+							if !patternRefuses(files, patterns, value, false) {
 								t.Fatalf("main refused but the branch confirmed %q", value)
 							}
 						}
@@ -307,6 +328,7 @@ func jobAdShapes() []jobAdShape {
 		{"next word", func(word, name, sep string) string { return word + " time " + name + sep + "id" }},
 		{"later word", func(word, name, sep string) string { return word + " time now " + name + sep + "id" }},
 		{"further word", func(word, name, sep string) string { return word + " time is a " + name + sep + "id" }},
+		{"later line", func(word, name, sep string) string { return word + " time text\n" + name + sep + "id" }},
 		{"file-like value", func(word, name, _ string) string { return word + " time config." + name + " x" }},
 		{"dot value", func(word, name, _ string) string { return word + " time .app" + name + " x" }},
 	}
@@ -344,10 +366,8 @@ func jobAdMarked(name, mark string) string {
 func TestJobAdTimeShapesMatchMain(t *testing.T) {
 	t.Parallel()
 	patterns := bundledUnixCommandPatterns(t)
-	names := loadUnixShellNames()
-	if len(names) < 100 {
-		t.Fatalf("the command name lists are incomplete: %d names", len(names))
-	}
+	files := bundledUnixFiles(t)
+	names := bundledUnixShellNames(t)
 	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n"}
 	for _, shape := range jobAdShapes() {
 		t.Run(shape.name, func(t *testing.T) {
@@ -358,12 +378,12 @@ func TestJobAdTimeShapesMatchMain(t *testing.T) {
 					word := sentenceTimeWords[index%len(sentenceTimeWords)]
 					index++
 					attack := shape.form(word, name, sep)
-					if !patternRefuses(patterns, attack, true) {
+					if !patternRefuses(files, patterns, attack, true) {
 						continue
 					}
 					refused++
 					for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
-						if !patternRefuses(patterns, value, false) {
+						if !patternRefuses(files, patterns, value, false) {
 							t.Fatalf("main refused but the branch confirmed %q", value)
 						}
 					}
@@ -408,6 +428,7 @@ func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	patterns := bundledUnixCommandPatterns(t)
+	files := bundledUnixFiles(t)
 	ip := netip.MustParseAddr("203.0.113.4")
 	encodings := []string{"form", "query", "json", "multipart"}
 	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n", "\t"}
@@ -423,7 +444,7 @@ func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 	}
 	checked := 0
 	check := func(encoding, attack string) {
-		if !patternRefuses(patterns, attack, true) {
+		if !patternRefuses(files, patterns, attack, true) {
 			return
 		}
 		for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
@@ -463,7 +484,7 @@ func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 			check(encoding, "the"+rest)
 		}
 	}
-	all := loadUnixShellNames()
+	all := bundledUnixShellNames(t)
 	shapes := jobAdShapes()
 	index := 0
 	for _, encoding := range encodings {
@@ -481,6 +502,7 @@ func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
 
 func FuzzJobAdSentences(f *testing.F) {
 	patterns := bundledUnixCommandPatterns(f)
+	files := bundledUnixFiles(f)
 	for _, seed := range []string{jobAdText, "Time off, free meals, training provided.", "Part time, free tools, work outdoors."} {
 		f.Add(seed)
 	}
@@ -488,7 +510,7 @@ func FuzzJobAdSentences(f *testing.F) {
 		for _, attack := range []string{
 			"\ntime sh -c id", " time sh | id", " time sh && id", "; time ls -la",
 			"\nfind / -name a", " free && echo hi",
-			" time now sh x", " time s)h x", " time sed) x", " time config.fish x", " time .dockerenv x",
+			" time now sh x", " time text\nsh x", " time s)h x", " time sed) x", " time config.fish x", " time .dockerenv x",
 		} {
 			combined := value + attack
 			matched, refused := false, false
@@ -497,7 +519,7 @@ func FuzzJobAdSentences(f *testing.F) {
 					continue
 				}
 				matched = true
-				if !onlySentences(id, pattern, []string{combined}) {
+				if !onlySentencesFor(id, pattern, files, []string{combined}) {
 					refused = true
 				}
 			}
@@ -510,6 +532,7 @@ func FuzzJobAdSentences(f *testing.F) {
 
 func BenchmarkJobAdSentences(b *testing.B) {
 	patterns := bundledUnixCommandPatterns(b)
+	files := bundledUnixFiles(b)
 	fill := func(part string) string { return strings.Repeat(part, sentenceMaxBytes/len(part)) }
 	for name, value := range map[string]string{
 		"advertisement": jobAdText,
@@ -520,7 +543,7 @@ func BenchmarkJobAdSentences(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			for b.Loop() {
 				for id, pattern := range patterns {
-					onlySentences(id, pattern, []string{value})
+					onlySentencesFor(id, pattern, files, []string{value})
 				}
 			}
 		})

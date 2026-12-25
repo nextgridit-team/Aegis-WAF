@@ -173,7 +173,7 @@ ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS stdout_emitted boolean NOT NUL
 CREATE INDEX IF NOT EXISTS access_logs_stdout_pending ON access_logs(id) WHERE NOT stdout_emitted;
 CREATE INDEX IF NOT EXISTS audit_events_stdout_pending ON audit_events(id) WHERE NOT stdout_emitted;
 CREATE INDEX IF NOT EXISTS audit_events_at ON audit_events(at);
-CREATE TABLE IF NOT EXISTS log_settings(id boolean PRIMARY KEY DEFAULT true CHECK(id),retention_hours integer NOT NULL DEFAULT 6 CHECK(retention_hours BETWEEN 1 AND 8760),revision bigint NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS log_settings(id boolean PRIMARY KEY DEFAULT true CHECK(id),retention_hours integer NOT NULL DEFAULT 24 CHECK(retention_hours BETWEEN 1 AND 8760),revision bigint NOT NULL DEFAULT 1);
 INSERT INTO log_settings(id) VALUES(true) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS log_maintenance(id boolean PRIMARY KEY DEFAULT true CHECK(id),last_cleanup_at timestamptz,last_export_at timestamptz,cleanup_error text NOT NULL DEFAULT '',export_error text NOT NULL DEFAULT '',access_deleted bigint NOT NULL DEFAULT 0,audit_deleted bigint NOT NULL DEFAULT 0,evidence_deleted bigint NOT NULL DEFAULT 0);
 INSERT INTO log_maintenance(id) VALUES(true) ON CONFLICT DO NOTHING;
@@ -591,3 +591,25 @@ CREATE TABLE IF NOT EXISTS access_minute_totals (
 CREATE INDEX IF NOT EXISTS access_minute_totals_minute ON access_minute_totals(minute);
 CREATE INDEX IF NOT EXISTS access_minute_totals_site_minute ON access_minute_totals(site_id, minute);
 INSERT INTO schema_version VALUES (47) ON CONFLICT DO NOTHING;
+
+-- Version 48: keep traffic logs for 24 hours on new installations (#559).
+-- Existing installations keep their stored retention value, including the
+-- former six-hour default: the migration changes only the column default for
+-- future rows and never rewrites the existing log_settings row.
+ALTER TABLE log_settings ALTER COLUMN retention_hours SET DEFAULT 24;
+INSERT INTO schema_version VALUES (48) ON CONFLICT DO NOTHING;
+
+-- Version 49: remembered choices for policy notices (#564). Policies saved by
+-- the earlier five-field policy editor stored trap_path and canary_trip at
+-- zero; the dashboard offers to restore the defaults or keep them off. Only
+-- the operator's choice is stored here, per policy: the upgrade creates this
+-- table without changing any stored policy spec or revision.
+CREATE TABLE IF NOT EXISTS policy_notice_decisions(
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  notice text NOT NULL,
+  choice text NOT NULL CHECK(choice IN ('keep_off','restore_defaults')),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  decided_by text NOT NULL,
+  PRIMARY KEY(policy_id, notice)
+);
+INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;

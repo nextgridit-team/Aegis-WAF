@@ -388,7 +388,7 @@ exemption: the client starts from zero and can re-accumulate.
 signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
-policy field; no new mutation route). Example write fragment:
+policy field; no new value mutation route). Example write fragment:
 
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
@@ -397,6 +397,14 @@ policy field; no new mutation route). Example write fragment:
  "half_life_s":1800,"thresholds":{"log":10,"challenge":25,"block":50,
  "long_block":100},"block_minutes":10,"escalation_factor":2}}}
 ```
+
+A policy saved earlier with only the five original weight keys could store
+`trap_path` and `canary_trip` at 0. The Policies page flags such a policy and
+offers **Restore defaults** (the normal policy save with 8 and 100) or **Keep
+them off** (a remembered per-policy choice recorded by
+`POST /api/policies/{id}/client-risk-zero-weights/keep-off` without changing
+the spec or revision); nothing changes on upgrade or load. The policy list
+carries `client_risk_zero_weights_notice` for the notice.
 
 **MCP scopes (`agentScopeFor`):** `GET /api/client-risk` and
 `GET /api/client-risk/{id}` → `evidence` (traffic-data reads, like
@@ -442,7 +450,7 @@ should land first.
 - **Short retention by construction:** score records live only in the
   rate-state backend and TTL out (default 5 hours, bounded 72). No PostgreSQL
   table of scores exists. Access rows carry the tier signals within the
-  existing traffic-log retention (6-hour default window); the only durable
+  existing traffic-log retention (24-hour default window); the only durable
   records are the audited operator actions (`risk.client_forgiven`).
 - **Keyed hashing consistent with fingerprint storage:** the record key is a
   purpose-separated (`aegis-risk-v1:`), site-scoped install-key HMAC — the

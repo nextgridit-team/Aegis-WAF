@@ -106,6 +106,42 @@ func TestCrawlerForwardConfirmedDNS(t *testing.T) {
 	}
 }
 
+// TestCrawlerReverseDNSNameBoundary checks that a reverse-DNS name counts
+// for a claim only when it is the vendor's domain or a subdomain of it:
+// the name's labels must end at the vendor's domain boundary, and the
+// forward lookup must still confirm the address.
+func TestCrawlerReverseDNSNameBoundary(t *testing.T) {
+	claim := crawlerClaim("Googlebot/2.1")
+	// A name whose own domain ends inside the vendor's, without a label
+	// boundary, is not the vendor's name.
+	other := mustAddr240("203.0.113.9")
+	resolver := stubResolver{
+		reverse: map[string][]string{"203.0.113.9": {"crawl-9.notgooglebot.com."}},
+		forward: map[string][]string{"crawl-9.notgooglebot.com": {"203.0.113.9"}},
+	}
+	v := testVerifier(resolver)
+	if verdict := v.verify(context.Background(), other, claim); verdict.verified != "" {
+		t.Fatalf("a name outside the vendor's domain verified: %+v", verdict)
+	}
+	// The vendor's domain itself, and a subdomain of it, still verify.
+	for _, good := range []struct {
+		addr string
+		name string
+	}{
+		{"198.51.100.12", "googlebot.com"},
+		{"198.51.100.13", "crawl-13.googlebot.com"},
+	} {
+		resolver := stubResolver{
+			reverse: map[string][]string{good.addr: {good.name + "."}},
+			forward: map[string][]string{good.name: {good.addr}},
+		}
+		verdict := testVerifier(resolver).verify(context.Background(), mustAddr240(good.addr), claim)
+		if verdict.verified != "googlebot" || verdict.method != "rdns" {
+			t.Fatalf("the vendor's name %q not verified: %+v", good.name, verdict)
+		}
+	}
+}
+
 func TestCrawlerLookupRateLimit(t *testing.T) {
 	v := testVerifier(stubResolver{})
 	claim := crawlerClaim("Googlebot/2.1")

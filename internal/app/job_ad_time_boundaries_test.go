@@ -61,12 +61,13 @@ var ordinaryTimeSentences = []string{
 func TestJobAdOrdinarySentencesMatchMain(t *testing.T) {
 	t.Parallel()
 	patterns := bundledUnixCommandPatterns(t)
+	files := bundledUnixFiles(t)
 	a, runtime, options := packRuntime(t)
 	ip := netip.MustParseAddr("203.0.113.4")
 	for _, text := range ordinaryTimeSentences {
 		t.Run(text, func(t *testing.T) {
 			t.Parallel()
-			if patternRefuses(patterns, text, true) {
+			if patternRefuses(files, patterns, text, true) {
 				t.Fatalf("the default branch refuses %q", text)
 			}
 			result, blocked, status := a.inspectManaged(runtime, options, jobAdRequest(text), ip)
@@ -121,10 +122,7 @@ func TestJobAdTimeFragmentsStayRefused(t *testing.T) {
 	a, runtime, options := packRuntime(t)
 	patterns := bundledUnixCommandPatterns(t)
 	ip := netip.MustParseAddr("203.0.113.4")
-	names := loadUnixShellNames()
-	if len(names) < 100 {
-		t.Fatalf("the command name lists are incomplete: %d names", len(names))
-	}
+	names := bundledUnixShellNames(t)
 	for _, value := range []string{
 		"x;>a time curl example.com",
 		"5 | >the time split x",
@@ -177,21 +175,32 @@ func TestJobAdTimeUnicodeSpaces(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	patterns := bundledUnixCommandPatterns(t)
+	files := bundledUnixFiles(t)
 	ip := netip.MustParseAddr("203.0.113.4")
-	names := loadUnixShellNames()
+	names := bundledUnixShellNames(t)
 	read := 0
-	for _, rule := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule} {
-		read += len(sentenceCommandNames(patterns[rule]))
+	for _, rule := range []int{unixShortCommandRule, unixDirectCommandRule} {
+		set := sentenceCommandNames(patterns[rule], files)
+		if set == nil {
+			t.Fatalf("no command names for rule %d", rule)
+		}
+		read += len(set.names)
 	}
 	if read < 100 {
 		t.Fatalf("the command names the patterns read are incomplete: %d names", read)
 	}
 	for _, space := range unicodeSpaceRunes() {
-		for _, rule := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule} {
-			for name := range sentenceCommandNames(patterns[rule]) {
-				if sentenceTimeSafe(patterns[rule], string(space)+name+" x") {
+		for _, rule := range []int{unixShortCommandRule, unixDirectCommandRule} {
+			set := sentenceCommandNames(patterns[rule], files)
+			for name := range set.names {
+				if sentenceTimeStrictSafe(set, string(space)+name+" x") {
 					t.Fatalf("space %U before %q was taken as safe for rule %d", space, name, rule)
 				}
+			}
+		}
+		for name := range names {
+			if sentenceTimeSafe(patterns[unixCommandRule], names, string(space)+name+" x") {
+				t.Fatalf("space %U before %q was taken as safe for rule %d", space, name, unixCommandRule)
 			}
 		}
 	}
@@ -201,7 +210,7 @@ func TestJobAdTimeUnicodeSpaces(t *testing.T) {
 			refused := 0
 			for name := range names {
 				value := "the time" + string(space) + name + " x"
-				if !patternRefuses(patterns, value, true) {
+				if !patternRefuses(files, patterns, value, true) {
 					continue
 				}
 				refused++

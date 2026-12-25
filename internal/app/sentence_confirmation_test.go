@@ -17,7 +17,7 @@ func bundledUnixCommands(tb testing.TB) (signatureSet, func(string) bool, func(.
 	if pattern == nil {
 		tb.Fatal("the pattern of 932235 was not found in the rule set")
 	}
-	return set, pattern.MatchString, func(values ...string) bool { return onlySentences(unixCommandRule, pattern, values) }
+	return set, pattern.MatchString, func(values ...string) bool { return onlySentences(pattern, set.Files, values) }
 }
 
 func TestSentences(t *testing.T) {
