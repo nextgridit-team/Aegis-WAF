@@ -6,6 +6,7 @@ dashboard:
 	cd web && npm ci && npm run build
 test:
 	go test -race ./...
+	python3 tests/release-integrity.py
 integration:
 	@test -n "$(TEST_DATABASE_URL)" || (echo 'TEST_DATABASE_URL is required' && exit 1)
 	go test -race -count=1 ./...
