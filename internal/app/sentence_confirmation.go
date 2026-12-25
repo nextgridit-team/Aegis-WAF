@@ -98,7 +98,8 @@ func neutralSentences(value string) string {
 }
 
 // onlySentences reports whether the pattern finds nothing in the values once
-// the ordinary words in sentences, links, tags and names are replaced.
+// the ordinary words in sentences, links, tags, names and menu legends are
+// replaced.
 func onlySentences(pattern *regexp.Regexp, values []string) bool {
 	total := 0
 	for _, value := range values {
@@ -106,6 +107,11 @@ func onlySentences(pattern *regexp.Regexp, values []string) bool {
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
+	}
+	if neutral, ok := neutralMenus(values); ok {
+		values = neutral
+	}
+	for _, value := range values {
 		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))))) {
 			return false
 		}
