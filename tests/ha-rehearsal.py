@@ -21,13 +21,16 @@ staleness, logging loss and recovery time.
 
 Only *.example hostnames are used; the only origin is a fixture container on
 the project network; every container, network and volume the run creates is
-removed on exit. Requires Docker Compose, python3 and openssl.
+removed on exit. Requires Docker Compose, python3 and openssl, and the images
+named in FIXTURE_IMAGES (python:3.13-alpine, haproxy:3.2-alpine) plus the
+Aegis image are checked before anything starts.
 
 Usage:
   python3 tests/ha-rehearsal.py [--image REF] [--report PATH]
 
 The default image is aegis-waf:ha-rehearsal; build it with
-`docker build -t aegis-waf:ha-rehearsal .`.
+`docker build -t aegis-waf:ha-rehearsal .` and pull the fixture images with
+`docker pull python:3.13-alpine haproxy:3.2-alpine`.
 """
 import argparse
 import contextlib
@@ -42,6 +45,7 @@ import secrets
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -59,6 +63,9 @@ ADMIN_USER = "ha-admin"
 TRAFFIC_INTERVAL = 0.1
 REQUEST_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 REPLICAS = ("app_a", "app_b")
+# Images the Compose override marks pull_policy "never"; the host must already
+# hold them or `compose up` fails with an image-not-present error.
+FIXTURE_IMAGES = {"python:3.13-alpine": "fixture origin", "haproxy:3.2-alpine": "load balancer"}
 DEFAULT_PROTECTION = {
     "bot_challenge": {"enabled": False, "score_threshold": 60, "clearance_minutes": 30,
                       "risk_requests_per_second": 25, "risk_burst": 50, "verified_crawler_mode": "off"},
@@ -194,6 +201,10 @@ class HaRehearsal:
         assert value.startswith("127.0.0.1:"), f"port not host-local: {value}"
         return int(value.rsplit(":", 1)[1])
 
+    def refresh_ports(self, service):
+        """Re-read a restarted replica's published port: Docker reassigns a port-0 binding on start."""
+        self.ports[service] = self.port(service, 9090)
+
     def psql(self, sql):
         return self.docker("exec", self.container("db"), "psql", "-U", "aegis_waf", "-d", "aegis_waf",
                            "-tAc", sql).stdout.strip()
@@ -233,6 +244,11 @@ class HaRehearsal:
             "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
             "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
         }
+        # The balancer runs as an unprivileged user, so its configuration must
+        # be readable regardless of the checkout's file permissions.
+        config = self.temp / "haproxy.cfg"
+        shutil.copyfile(ROOT / "deploy" / "haproxy.cfg", config)
+        config.chmod(0o444)
         overlay = {
             "services": {
                 "app_a": {"image": self.args.image, "pull_policy": "never"},
@@ -240,6 +256,7 @@ class HaRehearsal:
                 "lb": {"pull_policy": "never"},
                 "upstream": upstream,
             },
+            "configs": {"haproxy_config": {"file": str(config)}},
             "networks": {"default": {"ipam": {"config": [{"subnet": self.free_subnet()}]}}},
             "secrets": {name: {"file": str(secret_dir / name)} for name in
                         ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
@@ -427,23 +444,39 @@ class HaRehearsal:
                 for replica in REPLICAS}
 
     # -- deployment ------------------------------------------------------
+    def preflight(self):
+        """Fail early, naming every image this host must already hold."""
+        missing = {}
+        for image, role in FIXTURE_IMAGES.items():
+            if self.docker("image", "inspect", image, check=False).returncode:
+                missing[image] = f"{role}; run: docker pull {image}"
+        if self.docker("image", "inspect", self.args.image, check=False).returncode:
+            missing[self.args.image] = f"build it with: docker build -t {self.args.image} ."
+        if missing:
+            raise RuntimeError("images missing on this host: "
+                               + "; ".join(f"{image} ({hint})" for image, hint in missing.items()))
+
     def start(self):
+        self.preflight()
         self.project_name = self.project("ref")
         secret_dir = self.secrets_dir()
         self.secret_dir = secret_dir
         self.override = self.override_for(secret_dir)
-        chosen = {"http": self.free_port(), "https": self.free_port(),
-                  "app_a": self.free_port(), "app_b": self.free_port()}
-        self.ports = chosen
+        # Port 0 lets Docker assign each host port at bind time, so no port is
+        # reserved and released before Compose claims it; the real ports are
+        # read back from the containers once they are up.
+        self.ports = {}
         self.env = {**os.environ,
-                    "HTTP_PUBLISH": f"127.0.0.1:{chosen['http']}",
-                    "HTTPS_PUBLISH": f"127.0.0.1:{chosen['https']}",
-                    "AEGIS_A_MANAGEMENT_PUBLISH": f"127.0.0.1:{chosen['app_a']}",
-                    "AEGIS_B_MANAGEMENT_PUBLISH": f"127.0.0.1:{chosen['app_b']}"}
+                    "HTTP_PUBLISH": "127.0.0.1:0",
+                    "HTTPS_PUBLISH": "127.0.0.1:0",
+                    "AEGIS_A_MANAGEMENT_PUBLISH": "127.0.0.1:0",
+                    "AEGIS_B_MANAGEMENT_PUBLISH": "127.0.0.1:0"}
         self.compose("config", "--quiet")
         started = time.monotonic()
         self.compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "180",
                      "db", "redis", "upstream", "app_a", "app_b", "lb")
+        self.ports = {"http": self.port("lb", 8080), "https": self.port("lb", 8443),
+                      "app_a": self.port("app_a", 9090), "app_b": self.port("app_b", 9090)}
         for replica in REPLICAS:
             eventually(lambda replica=replica: self.readyz(replica) == 200, 120)
         self.record("startup", all_replicas_ready_seconds=round(time.monotonic() - started, 1),
@@ -456,13 +489,6 @@ class HaRehearsal:
         lb = json.loads(self.docker("inspect", self.container("lb")).stdout)[0]
         self.lb_ip = next(iter(lb["NetworkSettings"]["Networks"].values()))["IPAddress"]
         self.record("startup", lb_address=self.lb_ip, network=self.subnet, network_gateway=self.gateway)
-
-    @staticmethod
-    def free_port():
-        """A host loopback port picked once and bound by Compose for the whole run."""
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-            sock.bind(("127.0.0.1", 0))
-            return sock.getsockname()[1]
 
     def configure(self):
         management = self.mgmt("app_a")
@@ -608,6 +634,7 @@ class HaRehearsal:
                      surviving < 10, f"{surviving}s")
         restart_abs = time.monotonic()
         self.docker("start", victim)
+        self.refresh_ports("app_a")
         ready_abs = self.wait_until(lambda: self.readyz("app_a") == 200, 90)
         ready = None if ready_abs is None else round(ready_abs - restart_abs, 2)
         self.record("replica_loss", restart_to_ready_seconds=ready)
@@ -686,11 +713,14 @@ class HaRehearsal:
             restart_abs = time.monotonic()
             timeline["restart_at"] = round(restart_abs - start, 3)
             self.docker("restart", victim)
+            self.refresh_ports("app_b")
             live_abs = self.wait_until(lambda: self.livez("app_b") == 200, 30)
             timeline["process_livez_seconds"] = None if live_abs is None else round(live_abs - restart_abs, 2)
             time.sleep(0.5)
             timeline["readyz_after_restart"] = self.readyz("app_b")
-            timeline["public_listener_probe"] = self.probe_public_listener()
+            timeline["public_listener_probe"] = {
+                "unready": self.probe_public_listener("app_b"),
+                "ready_survivor": self.probe_public_listener("app_a")}
 
         results, timeline = self.traffic(9.0, PLAIN_HOST, script=script)
         summary = summarize(results)
@@ -711,28 +741,54 @@ class HaRehearsal:
                      timeline.get("process_livez_seconds") is not None
                      and timeline.get("readyz_after_restart") == 503 and readyz_after == 503,
                      f"livez={timeline.get('process_livez_seconds')}s readyz={timeline.get('readyz_after_restart')}/{readyz_after}")
+        probe = timeline.get("public_listener_probe") or {}
+        self.require("the public-listener probe completes a TLS handshake against the ready survivor",
+                     (probe.get("ready_survivor") or {}).get("tcp") == "connected"
+                     and (probe.get("ready_survivor") or {}).get("tls") == "ok",
+                     json.dumps(probe))
         self.require("an unready replica still accepts TCP connections on its public listener",
-                     (timeline.get("public_listener_probe") or {}).get("tcp") == "connected",
-                     json.dumps(timeline.get("public_listener_probe")))
+                     (probe.get("unready") or {}).get("tcp") == "connected",
+                     json.dumps(probe))
         self.require("an unready replica cannot complete a TLS handshake on its public listener",
-                     (timeline.get("public_listener_probe") or {}).get("tls") != "ok",
-                     json.dumps(timeline.get("public_listener_probe")))
+                     (probe.get("unready") or {}).get("tls") != "ok",
+                     json.dumps(probe))
         self._cold_start_results = results
 
-    def probe_public_listener(self):
-        """TCP connect and TLS handshake to app_b's public listener, from the fixture origin container."""
+    @staticmethod
+    def proxy_protocol_v2_header():
+        """A minimal valid PROXY protocol v2 header (IPv4, STREAM) with documentation-range addresses."""
+        return (b"\r\n\r\n\x00\r\nQUIT\n" + bytes([0x21, 0x11]) + struct.pack("!H", 12)
+                + socket.inet_aton("192.0.2.10") + socket.inet_aton("192.0.2.20")
+                + struct.pack("!HH", 40000, 8443))
+
+    def probe_public_listener(self, replica, host=HOST):
+        """PROXY v2 header, TCP connect and TLS handshake to a replica's public listener.
+
+        Runs inside the fixture origin container. The replicas require a PROXY
+        protocol header before any TLS byte, so a headerless probe fails against
+        every replica; sending the header makes a failure against an unready
+        replica meaningful, and the same probe against a ready replica must
+        report tls=ok.
+        """
         script = (
             "import socket, ssl\n"
+            f"HEADER = {self.proxy_protocol_v2_header()!r}\n"
             "try:\n"
-            "    raw = socket.create_connection(('app_b', 8443), 3); raw.close(); print('tcp=connected')\n"
+            f"    raw = socket.create_connection(('{replica}', 8443), 3)\n"
+            "    print('tcp=connected')\n"
             "except OSError:\n"
             "    print('tcp=refused')\n"
+            "    raise SystemExit(0)\n"
             "try:\n"
+            "    raw.sendall(HEADER)\n"
             "    ctx = ssl._create_unverified_context()\n"
-            "    s = ctx.wrap_socket(socket.create_connection(('app_b', 8443), 3), server_hostname='ha.example.com')\n"
-            "    s.close(); print('tls=ok')\n"
-            "except Exception:\n"
-            "    print('tls=failed')\n")
+            f"    wrapped = ctx.wrap_socket(raw, server_hostname='{host}')\n"
+            "    wrapped.close()\n"
+            "    print('tls=ok')\n"
+            "except (OSError, ValueError):\n"
+            "    print('tls=failed')\n"
+            "finally:\n"
+            "    raw.close()\n")
         output = self.docker("exec", self.container("upstream"), "python3", "-c", script, check=False).stdout
         return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
 
