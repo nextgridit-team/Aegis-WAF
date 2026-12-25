@@ -47,7 +47,9 @@ import (
 // expressions (issue #397, regex_counts.go). 942100, 942151 and 933160 do not
 // count on calculations (issue #432, calculation_confirmation.go), and 942100
 // not on a percentage in front of a bracket (issue #483,
-// percentage_confirmation.go).
+// percentage_confirmation.go). No SQLi rule of the family is left out on a
+// statement behind a number unless no verb at a place the rule matches can
+// begin a statement (issue #518, statement_waiver.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -388,15 +390,17 @@ func (w *waiverContext) waiveData(state plugintypes.TransactionState, id int, da
 	case w.modes.prose && w.proseClaims(state, id, data):
 		w.removed += weight
 		w.prose.add(id)
-	case w.waiveDeclaration(state, id, data, weight):
-		return
 	default:
 		w.waiveStructured(state, id, data, weight)
 	}
 }
 
 // scan walks every matched rule and waives the weight of the values the
-// enabled families claim.
+// enabled families claim. A field the operator declared with a content type is
+// asked first, so a declared field keeps its content type's waiver whatever
+// the other exceptions would decide; then statementWaivable (#518) decides
+// whether any other exception may leave out the weight of a value that holds
+// a statement behind a number; then the remaining families as before.
 func (w *waiverContext) scan(tx types.Transaction, state plugintypes.TransactionState) {
 	for _, match := range tx.MatchedRules() {
 		weight := proseSeverityWeight[strings.ToLower(match.Rule().Severity().String())]
@@ -405,6 +409,12 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 		}
 		id := match.Rule().ID()
 		for _, data := range match.MatchedDatas() {
+			if w.waiveDeclaration(state, id, data, weight) {
+				continue
+			}
+			if !w.statementWaivable(state, id, data) {
+				continue
+			}
 			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
