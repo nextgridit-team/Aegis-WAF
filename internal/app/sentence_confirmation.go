@@ -46,9 +46,17 @@ var (
 	// options, paths, wildcards, variables, pipes and redirections.
 	sentenceCommand = regexp.MustCompile("(?:^|\\s)(?:-{1,2}[A-Za-z]|[.~]{0,2}/)|[$`\\\\|*<>~^]")
 	sentenceTag     = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9]*>`)
+	// sentenceTimeWords are the ordinary words that can stand before "time".
+	sentenceTimeWords = []string{
+		"a", "all", "any", "at", "closing", "delivery", "each", "enough", "every", "first", "full", "good",
+		"half", "have", "in", "last", "lead", "less", "long", "more", "much", "my", "next", "no", "of", "on",
+		"one", "opening", "our", "part", "real", "same", "save", "second", "short", "some", "spare", "spend",
+		"spent", "take", "takes", "that", "the", "their", "third", "this", "to", "took", "waiting", "what",
+		"which", "your",
+	}
 	// sentenceTime is "time" where no command can stand: behind a word that
 	// is not a command itself, or as the end of a longer word.
-	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:a|all|any|at|closing|delivery|each|enough|every|first|full|good|half|have|in|last|lead|less|long|more|much|my|next|no|of|on|one|opening|our|part|real|same|save|second|short|some|spare|spend|spent|take|takes|that|the|their|third|this|to|took|waiting|what|which|your)[ \t]+|\p{L})time\b`)
+	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>.,])(?:` + strings.Join(sentenceTimeWords, "|") + `)[ 	]+|\p{L})time\b`)
 
 	// unixCommandSource finds the pattern of the rule in the rule set.
 	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:932235,`)
@@ -85,7 +93,7 @@ func unixCommandPattern(set signatureSet) *regexp.Regexp {
 
 // neutralSentences replaces the ordinary words that begin a sentence on a new
 // line, and "time" inside a sentence.
-func neutralSentences(value string) string {
+func neutralSentences(pattern *regexp.Regexp, files signatureFS, value string) string {
 	value = sentenceOpening.ReplaceAllStringFunc(value, func(line string) string {
 		part := sentenceOpening.FindStringSubmatch(line)
 		rest := sentenceTag.ReplaceAllString(part[4], " ")
@@ -94,19 +102,19 @@ func neutralSentences(value string) string {
 		}
 		return part[1] + part[2] + sentenceWord + part[4]
 	})
-	return sentenceTime.ReplaceAllString(value, "${1}"+sentenceWord)
+	return neutralTime(pattern, files, value)
 }
 
 // onlySentences reports whether the pattern finds nothing in the values once
 // the ordinary words in sentences, links, tags and names are replaced.
-func onlySentences(pattern *regexp.Regexp, values []string) bool {
+func onlySentences(pattern *regexp.Regexp, files signatureFS, values []string) bool {
 	total := 0
 	for _, value := range values {
 		total += len(value)
 		if total > sentenceMaxBytes || !utf8.ValidString(value) {
 			return false
 		}
-		if pattern.MatchString(neutralSentences(neutralClauses(neutralEntities(neutralLinks(value))))) {
+		if pattern.MatchString(neutralSentences(pattern, files, neutralClauses(neutralEntities(neutralLinks(value))))) {
 			return false
 		}
 	}
@@ -122,7 +130,10 @@ type sentenceArguments map[proseVerdict]bool
 func (w *waiverContext) waiveSentence(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
 	pattern, check := w.modes.windowsCommands[id], onlyWindowsSentences
 	if id == unixCommandRule {
-		pattern, check = w.modes.unixCommands, onlySentences
+		pattern = w.modes.unixCommands
+		check = func(pattern *regexp.Regexp, values []string) bool {
+			return onlySentences(pattern, w.modes.files, values)
+		}
 	}
 	if pattern == nil {
 		return false
