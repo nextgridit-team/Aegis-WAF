@@ -302,6 +302,7 @@ func (a *App) dashboard(w http.ResponseWriter, r *http.Request, _ identity) erro
 func dashboardAPI(a *App, m *http.ServeMux) {
 	localLocationAPI(a, m)
 	m.HandleFunc("GET /api/live-traffic", a.wrap(true, a.liveTraffic))
+	m.HandleFunc("GET /api/live-traffic/applications/{id}", a.wrap(true, a.liveTrafficApplication))
 	m.HandleFunc("GET /api/dashboard", a.wrap(true, a.dashboard))
 	m.HandleFunc("GET /api/dashboard/regions", a.wrap(true, a.regionDashboard))
 	m.HandleFunc("POST /api/geolocation/update", a.wrap(true, a.updateGeo))
