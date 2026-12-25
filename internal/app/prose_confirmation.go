@@ -313,7 +313,7 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	case id == shellExpressionRule && w.modes.unixCommands != nil:
 		check = func() bool {
 			values := argumentValues(state, data)
-			return onlyTagParentheses(w.modes.unixCommands, values) || onlyMathNotation(id, values)
+			return onlyTagParenthesesFiles(w.modes.unixCommands, w.modes.files, values) || onlyMathNotation(id, values)
 		}
 	case id == phpVariableCallRule:
 		check = func() bool { return onlyMathNotation(id, argumentValues(state, data)) }
