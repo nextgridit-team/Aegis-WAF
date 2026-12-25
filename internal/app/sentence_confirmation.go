@@ -90,14 +90,29 @@ const (
 // ignores case, so the names do too.
 var unixShellNames struct {
 	sync.Once
-	names map[string]struct{}
+	names   map[string]struct{}
+	longest int
 }
 
 // sentenceShellNames returns the names in the lists the command rules are
 // built from. An empty set keeps the weight of every word after "time".
 func sentenceShellNames() map[string]struct{} {
-	unixShellNames.Do(func() { unixShellNames.names = loadUnixShellNames() })
+	unixShellNames.Do(func() {
+		unixShellNames.names = loadUnixShellNames()
+		for name := range unixShellNames.names {
+			if len(name) > unixShellNames.longest {
+				unixShellNames.longest = len(name)
+			}
+		}
+	})
 	return unixShellNames.names
+}
+
+// sentenceNameLongest returns the length of the longest command name of the
+// rule set's lists.
+func sentenceNameLongest() int {
+	sentenceShellNames()
+	return unixShellNames.longest
 }
 
 // loadUnixShellNames reads the command lists of the rule set. An empty set
@@ -303,7 +318,11 @@ func sentenceTimeName(word string, names map[string]struct{}) bool {
 // sentenceTimeEndsWithName reports whether a word ends with the name of a
 // shell or command.
 func sentenceTimeEndsWithName(word string, names map[string]struct{}) bool {
-	for at := range word {
+	from := len(word) - sentenceNameLongest()
+	if from < 0 {
+		from = 0
+	}
+	for at := from; at < len(word); at++ {
 		if _, ok := names[word[at:]]; ok {
 			return true
 		}
