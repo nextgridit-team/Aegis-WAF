@@ -54,6 +54,7 @@ is in [body inspection controls](body-inspection.md).
 | Response inspection mode | Off | policy `managed_signatures.response_mode` |
 | Inspected response-body limit | 256 KiB (4 KiB–1 MiB) | policy `managed_signatures.response_body_limit_bytes` |
 | Shared inspection reservations (request prefix, response prefix, streaming window) | 64 per replica; enforcing saturation answers 503, Observe records and allows | fixed |
+| Reservations held while waiting for request-body bytes | 16 per connection and 32 per client address (a quarter and half of the pool, at least one); over-bound requests answer 503 in Block, Observe records busy and allows | fixed |
 | Buffered response-body deadline | 5 s | fixed |
 | Streaming inspection window | 4,096–65,536 bytes, capped by the response limit (new policies 8,192) | policy `managed_signatures.stream_window_bytes` (UI: API methods and stream inspection) |
 | Accepted request methods (explicit list) | automatic endpoint defaults; explicit list up to 16 methods | policy `managed_signatures.allowed_methods` |
@@ -141,9 +142,8 @@ with attacker-chosen cardinality.
 
 ## Known gaps found by the harness
 
-The first adversarial runs recorded three gaps that are tracked as separate fixes, not relaxed here:
+The first adversarial runs recorded two gaps that are tracked as separate fixes, not relaxed here:
 
-- Slow request bodies hold the shared 64 inspection reservations, so one client issuing 64+ slow streams returns 503 to concurrent legitimate requests (#515).
 - A multipart body under 1 MiB with thousands of parts drove process RSS to about 2066 MiB on a 2 GiB-limited replica (#516): the body limit bounds bytes read, not multipart parser allocation.
 - HTTP/2 rapid reset has no per-connection reset budget (#517): 50,000 opened-and-reset streams cost about 13 CPU-seconds and are not refused, so the harness records the case as a finding while the measured average stays above 0.5 CPU cores.
 

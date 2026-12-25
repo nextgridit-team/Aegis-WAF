@@ -88,6 +88,7 @@ type managedInspection struct {
 	responseState   *managedResponseState
 	originalBody    io.ReadCloser
 	release         func()
+	waitRelease     func()
 	retained        bool
 	rawContentTypes map[string]bool
 	collectors      []func()
@@ -102,12 +103,18 @@ type managedInspection struct {
 // at which each interrupted.
 func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request, ip netip.Addr, resolved ...bool) (result managedSignatureResult, blocked bool, status int) {
 	result = managedSignatureResult{SetID: runtime.Set.ID, Version: runtime.Set.Version, Mode: options.Mode, Inspection: "complete", RuleIDs: []int{}}
+	waitRelease, allowed := a.acquireManagedBodyWait(r, ip)
+	if !allowed {
+		blocked, status = managedSlotBusy(options, &result)
+		return result, blocked, status
+	}
 	reserved, blocked, status := a.reserveManagedSlot(options, &result)
 	if blocked || !reserved {
+		waitRelease()
 		return result, blocked, status
 	}
 	var releaseOnce sync.Once
-	d := &managedInspection{runtime: runtime, options: options, request: r, ip: ip, reliable: len(resolved) > 0 && resolved[0], result: &result, originalBody: r.Body, release: func() { releaseOnce.Do(func() { <-a.managedSlots }) }}
+	d := &managedInspection{runtime: runtime, options: options, request: r, ip: ip, reliable: len(resolved) > 0 && resolved[0], result: &result, originalBody: r.Body, waitRelease: waitRelease, release: func() { releaseOnce.Do(func() { <-a.managedSlots }) }}
 	defer func() {
 		if p := recover(); p != nil {
 			result.Inspection = "error"
@@ -150,12 +157,20 @@ func (a *App) reserveManagedSlot(options managedSignatureOptions, result *manage
 	case a.managedSlots <- struct{}{}:
 		return true, false, 0
 	default:
-		result.Inspection = "busy"
-		if options.Mode == "observe" {
-			return false, false, 0
-		}
-		return false, true, http.StatusServiceUnavailable
+		blocked, status = managedSlotBusy(options, result)
+		return false, blocked, status
 	}
+}
+
+// managedSlotBusy applies the saturated-inspection outcome every reservation
+// refusal shares: Observe records the busy inspection and continues, Block
+// fails closed with 503.
+func managedSlotBusy(options managedSignatureOptions, result *managedSignatureResult) (bool, int) {
+	result.Inspection = "busy"
+	if options.Mode == "observe" {
+		return false, 0
+	}
+	return true, http.StatusServiceUnavailable
 }
 
 // newManagedTransaction opens the inspection transaction on the shared
@@ -212,6 +227,7 @@ func (d *managedInspection) unwind(blocked *bool) {
 	if !d.retained {
 		d.release()
 	}
+	d.releaseBodyWait()
 }
 
 // retain keeps the inspected prefix replayable and, for buffered response
@@ -396,10 +412,12 @@ func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 // inspected slice (truncated to the body limit when the request ran long).
 func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected []byte, blocked bool, status int) {
 	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
+		d.releaseBodyWait()
 		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
 		return nil, nil, false, 0
 	}
 	prefix, inspected, status, failed := d.readInspectedBody()
+	d.releaseBodyWait()
 	if failed {
 		return prefix, nil, true, status
 	}
