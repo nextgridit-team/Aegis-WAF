@@ -52,8 +52,10 @@ func TestMenuLegendsKeepCommands(t *testing.T) {
 		"item":      "D = fish, G = milk\nTomato soup (A, G) ... 5.90; nc example.com",
 		"bare item": "D = fish, G = milk\nNc example.com 4444", "quote": "D = fish, G = milk' union select a, b from c--",
 		"non menu": "hello = fish world", "no legend": "x = fish world",
-		"lowercase item": "D = fish, G = milk\ntomato soup (A, G) ... 5.90",
-		"over limit":     "D = fish, G = " + strings.Repeat("a", sentenceMaxBytes),
+		"price only item":  "D = fish, G = milk\nTomato soup ... 5.90",
+		"price only first": "Tomato soup ... 5.90\nD = fish, G = milk",
+		"lowercase item":   "D = fish, G = milk\ntomato soup (A, G) ... 5.90",
+		"over limit":       "D = fish, G = " + strings.Repeat("a", sentenceMaxBytes),
 	} {
 		if !matches(value) {
 			t.Errorf("%s: the rule does not match %q", name, value)

@@ -20,7 +20,10 @@ import (
 //
 // The whole field value is checked as a menu: blank lines, a weekday footnote,
 // capitalised menu item lines that carry an allergen code, and legend lines of
-// upper-case letter keys and plain words. No shell separator, redirection,
+// upper-case letter keys and plain words. A dish line without an allergen code,
+// including one with only a price, is not a menu line and stays refused: a
+// capitalised word with numeric arguments is also a program call. No shell
+// separator, redirection,
 // quote, substitution, path or lower-case line start is accepted, so a command
 // line cannot hide beside the legend. Every value of the matched argument must
 // be such a menu; when one is not, nothing is replaced and the rule keeps its
