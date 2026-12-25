@@ -129,6 +129,7 @@ export type Policy = {
   revision: number;
   spec: Spec;
   applications: Assignment[];
+  client_risk_zero_weights_notice?: boolean;
 };
 export type Site = {
   id: number;

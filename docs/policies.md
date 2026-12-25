@@ -111,6 +111,14 @@ Native rules use deterministic matching and blocking; managed CRS uses its own a
 
 MCP agents must simulate the exact protection mutation and provide a fresh `simulation_id`; dashboard administrators continue using session/CSRF authorization. Rules, CIDR lists and TLS configuration compile into a new snapshot before an atomic swap. Open requests keep their admitted configuration; new requests use the refreshed one. [Agent safety gate](agent-access.md#required-simulation-before-live-protection-changes) · [Reload behavior](architecture.md#atomic-reload-and-active-connections).
 
+## Deception client-risk weights saved as zero
+
+Earlier dashboard editors sent only five of the seven `client_risk.weights` keys, so policies saved with client risk enabled could store `trap_path` and `canary_trip` at 0 instead of the API defaults 8 and 100. The **Policies** page shows a notice for every such policy and says in plain words what the two signals do — trap-path weight scores requests to decoy routes legitimate clients never request, and canary-trip weight scores requests carrying a planted decoy credential — and that both are off now. Nothing changes automatically on upgrade or load.
+
+- **Restore defaults** sets the two weights to 8 and 100 through the ordinary policy save, giving the policy a new revision, a history row and a `policy.saved` audit event.
+- **Keep them off** leaves the stored spec and revision untouched and remembers the choice per policy, so the notice does not return after a restart or for another administrator; the decision is audited as `policy.client_risk_zero_kept`.
+- The same choice is remembered when an operator resolves the zero weights through a normal policy save. A rollback to a zero-weight revision does not bring the notice back. `GET /api/policies` and MCP `list_policies` report `client_risk_zero_weights_notice`; the decision route is documented in the [management API](management-api/17-policy-api.md).
+
 ## Community mitigations
 
 Edit a policy and use **Community mitigations** to enable or disable catalogue rules independently of native groups and CRS. Select **All available mitigations** or individual rules; search by CVE/name and inspect coverage/compatibility. Disabling preserves the selection for later re-enabling. Custom policies default off. The shipped baseline enables and automatically follows all official community mitigations. Its bundled rules protect before the first network sync; upgrades preserve other settings and assignments. Existing complete official selections migrate to following, while custom selections remain pinned. Rollback pins the restored version. Multipart and Brotli upload guards can reject legitimate traffic: review compatibility before assigning the baseline.

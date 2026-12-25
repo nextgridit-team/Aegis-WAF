@@ -599,3 +599,18 @@ INSERT INTO schema_version VALUES (47) ON CONFLICT DO NOTHING;
 -- future rows and never rewrites the existing log_settings row.
 ALTER TABLE log_settings ALTER COLUMN retention_hours SET DEFAULT 24;
 INSERT INTO schema_version VALUES (48) ON CONFLICT DO NOTHING;
+
+-- Version 49: remembered choices for policy notices (#564). Policies saved by
+-- the earlier five-field policy editor stored trap_path and canary_trip at
+-- zero; the dashboard offers to restore the defaults or keep them off. Only
+-- the operator's choice is stored here, per policy: the upgrade creates this
+-- table without changing any stored policy spec or revision.
+CREATE TABLE IF NOT EXISTS policy_notice_decisions(
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  notice text NOT NULL,
+  choice text NOT NULL CHECK(choice IN ('keep_off','restore_defaults')),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  decided_by text NOT NULL,
+  PRIMARY KEY(policy_id, notice)
+);
+INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;

@@ -31,7 +31,11 @@ type liveCounts struct {
 }
 
 func (a *App) ConnectionContext(ctx context.Context, c net.Conn) context.Context {
-	return context.WithValue(ctx, connectionKey{}, c)
+	ctx = context.WithValue(ctx, connectionKey{}, c)
+	if provider, ok := c.(tlsStateProvider); ok {
+		ctx = context.WithValue(ctx, connectionTLSKey{}, provider)
+	}
+	return ctx
 }
 func (a *App) ConnectionState(c net.Conn, state http.ConnState) {
 	a.metrics.mu.Lock()

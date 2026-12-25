@@ -845,6 +845,9 @@ td small {
   border-color: #efdcb3;
   color: #956419;
 }
+.info-panel + .client-risk-notice {
+  margin-top: 22px;
+}
 .simple-empty {
   padding: 30px;
   border: 1px dashed #dce5e8;
