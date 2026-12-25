@@ -53,13 +53,108 @@ var (
 	// options, paths, wildcards, variables, pipes and redirections.
 	sentenceCommand = regexp.MustCompile("(?:^|\\s)(?:-{1,2}[A-Za-z]|[.~]{0,2}/)|[$`\\\\|*<>~^]")
 	sentenceTag     = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9]*>`)
-	// sentenceTime is "time" where no command can stand: behind a word that
+	// sentenceTimeWords are the ordinary words that can stand before "time".
+	sentenceTimeWords = []string{
+		"a", "all", "any", "at", "closing", "delivery", "each", "enough", "every", "first", "full", "good",
+		"half", "have", "in", "last", "lead", "less", "long", "more", "much", "my", "next", "no", "of", "on",
+		"one", "opening", "our", "part", "real", "same", "save", "second", "short", "some", "spare", "spend",
+		"spent", "take", "takes", "that", "the", "their", "third", "this", "to", "took", "waiting", "what",
+		"which", "your",
+	}
+	// sentenceTime is "time" where a command may not stand: behind a word that
 	// is not a command itself, or as the end of a longer word.
-	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:a|all|any|at|closing|delivery|each|enough|every|first|full|good|half|have|in|last|lead|less|long|more|much|my|next|no|of|on|one|opening|our|part|real|same|save|second|short|some|spare|spend|spent|take|takes|that|the|their|third|this|to|took|waiting|what|which|your)[ \t]+|\p{L})time\b`)
+	sentenceTime = regexp.MustCompile(`(?i)((?:^|[\s("'>,.])(?:` + strings.Join(sentenceTimeWords, "|") + `)[ 	]+|\p{L})time\b`)
 
 	// unixCommandSource finds the patterns of the three rules in the rule set.
 	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:(932230|932235|932250),`)
+	// sentenceTimeCommand finds what belongs to a command after "time":
+	// options, paths, variables, substitutions, redirections, wildcards,
+	// separators, brackets and assignments.
+	sentenceTimeCommand = regexp.MustCompile(`(?:^|[ 	])(?:-{1,2}[A-Za-z]|\?)|[/\\$` + "`" + `|;&<>*~^({}\[\]=]`)
+	// sentenceTimePunctuation ends a sentence or a word before the next one.
+	sentenceTimePunctuation = ",.:!?)(" + `"'`
 )
+
+// unixShellNames are the names in the lists the command rules are built from,
+// and the shells and tools that can start a command. The pattern of a rule
+// ignores case, so the names do too.
+var unixShellNames struct {
+	sync.Once
+	names map[string]struct{}
+}
+
+// sentenceName reports whether name is the name of a shell or a command.
+func sentenceName(name string) bool {
+	unixShellNames.Do(func() { unixShellNames.names = loadUnixShellNames() })
+	if len(unixShellNames.names) == 0 {
+		return true
+	}
+	_, ok := unixShellNames.names[strings.ToLower(name)]
+	return ok
+}
+
+// loadUnixShellNames reads the command lists of the rule set. An empty set
+// keeps the weight of every word after "time".
+func loadUnixShellNames() map[string]struct{} {
+	names := map[string]struct{}{}
+	set, e := bundledSignatureSet()
+	if e != nil {
+		return names
+	}
+	for _, file := range []string{
+		"@owasp_crs/unix-shell.data",
+		"@owasp_crs/unix-shell-builtins.data",
+		"@owasp_crs/unix-shell-aliases.data",
+	} {
+		for _, line := range strings.Split(string(set.Files[file]), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "$") {
+				continue
+			}
+			if at := strings.LastIndexByte(line, '/'); at >= 0 {
+				line = line[at+1:]
+			}
+			if line != "" {
+				names[strings.ToLower(line)] = struct{}{}
+			}
+		}
+	}
+	for _, name := range []string{
+		"sh", "bash", "dash", "zsh", "ksh", "mksh", "csh", "tcsh", "fish", "ash", "busybox",
+		"cmd", "powershell", "pwsh", "env", "exec", "eval", "su", "sudo", "xargs",
+		"perl", "python", "python3", "ruby", "node", "php", "lua", "awk", "sed", "grep",
+		"nc", "ncat", "netcat", "socat", "curl", "wget",
+	} {
+		names[name] = struct{}{}
+	}
+	return names
+}
+
+// sentenceTimeWord returns the first word after "time", without quotes.
+func sentenceTimeWord(rest string) string {
+	rest = strings.TrimLeft(rest, " 	"+sentenceTimePunctuation)
+	if at := strings.IndexAny(rest, " 	\r\n"); at >= 0 {
+		rest = rest[:at]
+	}
+	rest = strings.Trim(rest, "\"'")
+	return strings.Map(func(r rune) rune {
+		if r == '\'' || r == '"' {
+			return -1
+		}
+		return r
+	}, rest)
+}
+
+// sentenceTimeSafe reports whether no command can follow "time" on the line:
+// no separator, substitution, redirection, path or option, and not the name
+// of a shell or command.
+func sentenceTimeSafe(rest string) bool {
+	if sentenceTimeCommand.MatchString(rest) {
+		return false
+	}
+	word := sentenceTimeWord(rest)
+	return word == "" || !sentenceName(word)
+}
 
 // unixCommands keeps the patterns compiled last. Policies nearly always share
 // one rule set, and the patterns are large.
@@ -114,7 +209,35 @@ func neutralSentences(value string) string {
 		}
 		return part[1] + part[2] + sentenceWord + part[4]
 	})
-	return sentenceTime.ReplaceAllString(value, "${1}"+sentenceWord)
+	return neutralTimes(value)
+}
+
+// neutralTimes replaces "time" where no command can follow it.
+func neutralTimes(value string) string {
+	found := sentenceTime.FindAllStringSubmatchIndex(value, -1)
+	if len(found) == 0 {
+		return value
+	}
+	var out strings.Builder
+	copied := 0
+	for _, at := range found {
+		end := at[1]
+		if end < len(value) && (value[end] == '\r' || value[end] == '\n') {
+			continue
+		}
+		rest := value[end:]
+		if line := strings.IndexAny(rest, "\r\n"); line >= 0 {
+			rest = rest[:line]
+		}
+		if !sentenceTimeSafe(rest) {
+			continue
+		}
+		out.WriteString(value[copied:at[3]])
+		out.WriteString(sentenceWord)
+		copied = at[1]
+	}
+	out.WriteString(value[copied:])
+	return out.String()
 }
 
 // onlySentences reports whether the pattern finds nothing in the values once

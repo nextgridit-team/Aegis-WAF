@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -195,6 +196,174 @@ func TestUnixCommandPatternsFailClosed(t *testing.T) {
 		if (&waiverContext{}).waiveSentence(nil, id, nil, 5) {
 			t.Errorf("%d: confirmed without a pattern", id)
 		}
+	}
+}
+
+// previousNeutralSentences is the neutralisation of the default branch, which
+// left no text after "time" unchecked.
+func previousNeutralSentences(value string) string {
+	value = sentenceOpening.ReplaceAllStringFunc(value, func(line string) string {
+		part := sentenceOpening.FindStringSubmatch(line)
+		rest := sentenceTag.ReplaceAllString(part[4], " ")
+		if !sentenceRest.MatchString(rest) || sentenceCommand.MatchString(rest) {
+			return line
+		}
+		return part[1] + part[2] + sentenceWord + part[4]
+	})
+	return sentenceTime.ReplaceAllString(value, "${1}"+sentenceWord)
+}
+
+// previousOnlySentences is the sentence check of the default branch.
+func previousOnlySentences(pattern *regexp.Regexp, value string) bool {
+	return !pattern.MatchString(previousNeutralSentences(neutralClauses(neutralEntities(neutralLinks(value)))))
+}
+
+// patternRefuses reports whether a value is refused by one of the three
+// command rules. With previous set, it answers as the default branch did:
+// 932230 and 932250 waived nothing and 932235 used the previous check.
+func patternRefuses(patterns map[int]*regexp.Regexp, value string, previous bool) bool {
+	for _, id := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule} {
+		pattern := patterns[id]
+		if !pattern.MatchString(value) {
+			continue
+		}
+		switch {
+		case previous && id == unixCommandRule:
+			if previousOnlySentences(pattern, value) {
+				continue
+			}
+		case !previous:
+			if onlySentences(pattern, []string{value}) {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// TestJobAdSentencesMatchMain checks every listed word before "time", every
+// shell and command name of the rule set and every separator, alone and
+// beside a valid job advertisement: the branch keeps blocked everything the
+// default branch blocked.
+func TestJobAdSentencesMatchMain(t *testing.T) {
+	t.Parallel()
+	patterns := bundledUnixCommandPatterns(t)
+	names := loadUnixShellNames()
+	if len(names) < 100 {
+		t.Fatalf("the command name lists are incomplete: %d names", len(names))
+	}
+	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n"}
+	for _, word := range sentenceTimeWords {
+		t.Run(word, func(t *testing.T) {
+			t.Parallel()
+			refused := 0
+			for name := range names {
+				for _, sep := range separators {
+					for _, attack := range []string{
+						word + " time " + name + sep + "id",
+						word + " time" + sep + name + " id",
+					} {
+						if !patternRefuses(patterns, attack, true) {
+							continue
+						}
+						refused++
+						for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
+							if !patternRefuses(patterns, value, false) {
+								t.Fatalf("main refused but the branch confirmed %q", value)
+							}
+						}
+					}
+				}
+			}
+			if refused == 0 {
+				t.Fatalf("no generated value was refused on main")
+			}
+		})
+	}
+}
+
+func jobAdRequestIn(t *testing.T, encoding, value string) *http.Request {
+	t.Helper()
+	switch encoding {
+	case "form":
+		return proseRequest("POST", "/jobs/new", "text="+url.QueryEscape(value))
+	case "query":
+		return proseRequest("GET", "/jobs/new?text="+url.QueryEscape(value), "")
+	case "multipart":
+		return multipartFormRequest(t, "/jobs/new", [][2]string{{"text", value}})
+	case "json":
+		body, e := json.Marshal(map[string]string{"title": "Cook wanted", "text": value, "type": "job"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		r := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/api/ads", strings.NewReader(string(body)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("User-Agent", "browser")
+		r.Header.Set("Accept", "text/html")
+		return r
+	default:
+		t.Fatalf("unknown encoding %q", encoding)
+		return nil
+	}
+}
+
+// TestJobAdSentencesBlockCommandsInEveryPlacement checks the generated
+// commands in form, query, JSON and multipart bodies, with and without a
+// valid job advertisement, and that the advertisement alone still passes.
+func TestJobAdSentencesBlockCommandsInEveryPlacement(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	patterns := bundledUnixCommandPatterns(t)
+	ip := netip.MustParseAddr("203.0.113.4")
+	encodings := []string{"form", "query", "json", "multipart"}
+	separators := []string{" ", ";", "&", "&&", "|", "||", "\n", "\r\n", "\t"}
+	shells := []string{"sh", "bash", "dash", "zsh", "ksh", "fish", "ash", "busybox"}
+	commands := []string{"id", "ls", "cat", "echo", "find", "free", "curl", "wget", "python", "tar", "whoami", "rm", "cp", "kill", "env"}
+	names := append(append([]string{}, shells...), commands...)
+	names = append(names, "time")
+	for _, encoding := range encodings {
+		result, blocked, status := a.inspectManaged(runtime, options, jobAdRequestIn(t, encoding, jobAdText), ip)
+		if blocked || status == 403 {
+			t.Fatalf("%s: job advertisement refused: status=%d %+v", encoding, status, result)
+		}
+	}
+	checked := 0
+	check := func(encoding, attack string) {
+		if !patternRefuses(patterns, attack, true) {
+			return
+		}
+		for _, value := range []string{attack, jobAdText + " " + attack, attack + " " + jobAdText} {
+			checked++
+			r := jobAdRequestIn(t, encoding, value)
+			result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
+			_ = r.Body.Close()
+			if !blocked {
+				t.Errorf("%s: shell command passed: %q ids=%v waived=%v", encoding, value, result.RuleIDs, result.ProseWaived)
+			}
+		}
+	}
+	words := sentenceTimeWords
+	for ei, encoding := range encodings {
+		for ni, name := range names {
+			for si, sep := range separators {
+				word := words[(ei*len(names)+ni+si)%len(words)]
+				check(encoding, word+" time "+name+sep+"id")
+			}
+		}
+	}
+	all := loadUnixShellNames()
+	index := 0
+	for _, encoding := range encodings {
+		for name := range all {
+			word := words[index%len(words)]
+			sep := separators[index%len(separators)]
+			check(encoding, word+" time "+name+sep+"id")
+			index++
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no value was checked")
 	}
 }
 
