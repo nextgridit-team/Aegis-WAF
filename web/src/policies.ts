@@ -158,11 +158,10 @@ export function makePolicyUI(c: Context) {
     ]);
     return (
       heading(
-        "Traffic evidence",
+        "Traffic",
         "Opt-in, bounded samples for investigating requests and testing rule proposals.",
         btn("refresh", "Refresh", "secondary"),
       ) +
-      ruleTabs() +
       `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields a site may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>` +
       (c.sites().length
         ? table(
