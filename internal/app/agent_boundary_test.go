@@ -361,8 +361,11 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	refusedCandidate(policyBody(5, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload"}}), "must give every added scoped exclusion an expiry")
 	refusedCandidate(policyBody(5, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)}}), "at most 600 seconds")
 
-	// A tightening save with a bounded, expiring exclusion lands.
-	tightened := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)}})
+	// A tightening save with a bounded, expiring exclusion lands. The
+	// exclusion's expiry is reused verbatim by the saves below so the
+	// tighten diff sees only the intended change.
+	exclusionExpiry := time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)
+	tightened := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": exclusionExpiry}})
 	bc.mustCall("management_operation", map[string]any{"method": "PUT", "path": fmt.Sprintf("/api/policies/%d", policyID), "input": tightened, "simulation_id": simulate("PUT", fmt.Sprintf("/api/policies/%d", policyID), tightened, "/x", "allow")})
 	var saved int
 	if e := a.db.QueryRow(context.Background(), "SELECT (spec->'managed_signatures'->'inbound_threshold')::int FROM policies WHERE id=$1", policyID).Scan(&saved); e != nil || saved != 2 {
@@ -376,7 +379,7 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	}
 
 	// The key still cannot drop an application from the policy.
-	dropped := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)}})
+	dropped := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": exclusionExpiry}})
 	dropped["applications"] = []any{}
 	refusedCandidate(dropped, "cannot remove applications from a policy")
 }
