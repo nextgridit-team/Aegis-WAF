@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 	"github.com/corazawaf/coraza/v3/types/variables"
 )
@@ -120,10 +121,44 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 	return values, nil
 }
 
-// exceptionDirectives previously compiled the scoped exceptions into
-// per-config reactive removal rules; with shared engines (issue #236) the
-// removals are applied per transaction by applySignatureExceptions instead.
-func applySignatureExceptions(tx types.Transaction, values []signatureException, r *http.Request, ip netip.Addr, reliable bool) error {
+// exceptionRequest carries the per-request inputs the scope predicates read.
+type exceptionRequest struct {
+	r        *http.Request
+	ip       netip.Addr
+	reliable bool
+}
+
+// exceptionInScope reports whether one scoped exclusion's expiry, path prefix
+// and client range predicates match this request. An expired exception stops
+// being honored: the rules it names keep inspecting.
+func exceptionInScope(v signatureException, path string, req exceptionRequest, now time.Time) bool {
+	if v.ExpiresAt != nil && !now.Before(*v.ExpiresAt) {
+		return false
+	}
+	if v.PathPrefix != "" && !strings.HasPrefix(path, matchPath(v.PathPrefix)) {
+		return false
+	}
+	if len(v.ClientCIDRs) == 0 {
+		return true
+	}
+	if !req.reliable {
+		return false
+	}
+	for _, raw := range v.ClientCIDRs {
+		prefix, e := netip.ParsePrefix(raw)
+		if e == nil && prefix.Contains(req.ip.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
+// applySignatureExceptions applies the scoped exclusions that remove whole
+// rules from this transaction: entries without parameter scopes. It runs
+// before any rule evaluates. Parameter-scoped entries are applied by
+// applySignatureParameterExceptions once the argument collections are
+// populated.
+func applySignatureExceptions(tx types.Transaction, values []signatureException, req exceptionRequest) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -132,50 +167,82 @@ func applySignatureExceptions(tx types.Transaction, values []signatureException,
 		return fmt.Errorf("transaction tuning unavailable")
 	}
 	now := time.Now()
-	path := matchPath(r.URL.Path)
+	path := matchPath(req.r.URL.Path)
+	// The per-config compile used to mint reactive phase-1 ctl:ruleRemoveById
+	// rules keyed on these predicates (which made every scoped-exclusion shape
+	// its own engine); the removals are identical because they apply before
+	// any phase-1 detection rule runs.
 	for _, v := range values {
-		// An expired exception stops being honored: the SecRule that would
-		// raise its TX variable never fires, so its ctl:ruleRemoveById
-		// directives stay inert and the rules keep inspecting.
-		if v.ExpiresAt != nil && !now.Before(*v.ExpiresAt) {
+		if len(v.Parameters) > 0 || !exceptionInScope(v, path, req, now) {
 			continue
 		}
-		if v.PathPrefix != "" && !strings.HasPrefix(path, matchPath(v.PathPrefix)) {
-			continue
-		}
-		if len(v.ClientCIDRs) > 0 {
-			if !reliable {
-				continue
-			}
-			matched := false
-			for _, raw := range v.ClientCIDRs {
-				prefix, e := netip.ParsePrefix(raw)
-				if e == nil && prefix.Contains(ip.Unmap()) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		// The scope matched: remove the claimed rules from this transaction
-		// directly. The per-config compile used to mint reactive phase-1
-		// ctl:ruleRemoveById rules keyed on these predicates (which made
-		// every scoped-exclusion shape its own engine); the removals are
-		// identical because they apply before any phase-1 detection rule
-		// runs.
 		for _, id := range v.RuleIDs {
-			if len(v.Parameters) == 0 {
-				state.RemoveRuleByID(id)
-				continue
-			}
-			for _, parameter := range v.Parameters {
-				state.RemoveRuleTargetByID(id, variables.Args, parameter, nil)
-			}
+			state.RemoveRuleByID(id)
 		}
 	}
 	return nil
+}
+
+// parameterRemovals applies the parameter-scoped exclusions of one transaction
+// as rule-target removals.
+type parameterRemovals struct {
+	state     txManagedTuning
+	arguments plugintypes.TransactionVariables
+	declined  map[string]bool
+	listed    map[string]bool
+	applied   []string
+}
+
+// apply removes each parameter of one in-scope exclusion as a target of the
+// exclusion's rules. A parameter an earlier pass declined, or whose literal
+// name the argument collections file a folded alias under, is left out.
+func (r *parameterRemovals) apply(v signatureException) {
+	for _, parameter := range v.Parameters {
+		if r.declined[parameter] || foldedAliasFiled(r.arguments.ArgsGet(), parameter) || foldedAliasFiled(r.arguments.ArgsPost(), parameter) {
+			continue
+		}
+		for _, id := range v.RuleIDs {
+			r.state.RemoveRuleTargetByID(id, variables.Args, parameter, nil)
+		}
+		if !r.listed[parameter] {
+			r.listed[parameter] = true
+			r.applied = append(r.applied, parameter)
+		}
+	}
+}
+
+// applySignatureParameterExceptions applies the parameter-scoped exclusions as
+// per-transaction target removals. It must run once the argument collections
+// the removal consults are populated (query, header and path arguments before
+// phase 1; body arguments only after the body processor ran).
+//
+// Coraza files urlencoded, multipart and query arguments also under the name a
+// PHP application folds them to, and RemoveRuleTargetByID filters matched data
+// by key name: a removal for the literal parameter would exempt an argument
+// sent under another spelling that folds to the same name whenever a rule
+// selects that named argument (issue #530). A parameter whose literal name has
+// a folded alias filed under it is therefore declined, so the exclusion stops
+// applying to this transaction instead of widening. declined holds the
+// parameters an earlier pass of this request already declined; it returns the
+// parameter names this call removed.
+func applySignatureParameterExceptions(tx types.Transaction, values []signatureException, req exceptionRequest, declined map[string]bool) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	state, ok := tx.(txManagedTuning)
+	if !ok {
+		return nil, fmt.Errorf("transaction tuning unavailable")
+	}
+	now := time.Now()
+	path := matchPath(req.r.URL.Path)
+	removals := parameterRemovals{state: state, arguments: state.Variables(), declined: declined, listed: map[string]bool{}}
+	for _, v := range values {
+		if len(v.Parameters) == 0 || !exceptionInScope(v, path, req, now) {
+			continue
+		}
+		removals.apply(v)
+	}
+	return removals.applied, nil
 }
 
 // scoped exclusion options (#405: moved from normalizeManagedSignatures;

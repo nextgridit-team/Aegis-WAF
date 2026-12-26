@@ -62,11 +62,12 @@ type liveSummaryPeerResult struct {
 	allowed, observed int64
 }
 
-// liveSummaryTrendPoint is one application's blocked count in one minute.
+// liveSummaryTrendPoint is one application's request and blocked counts in
+// one minute.
 type liveSummaryTrendPoint struct {
-	siteID              int64
-	minutesAgo          int
-	blocked, lanBlocked int64
+	siteID                      int64
+	minutesAgo                  int
+	requests, blocked, lanBlock int64
 }
 
 // liveSummaryIncidentRow is the last-minute blocked breakdown of one
@@ -312,13 +313,15 @@ func (a *App) liveSummaryPeers(ctx context.Context, filter liveTrafficFilter, fr
 	return out, rows.Err()
 }
 
-// liveSummaryTrend reads the last 30 minutes of blocked requests per
-// application and minute, oldest minute first when assembled.
+// liveSummaryTrend reads the last 30 minutes of requests and blocked requests
+// per application and minute, oldest minute first when assembled.
 func (a *App) liveSummaryTrend(ctx context.Context, filter liveTrafficFilter, at time.Time) ([]liveSummaryTrendPoint, error) {
 	where, args := filter.where("l", []any{at})
 	rows, e := a.db.Query(ctx, `SELECT l.site_id, floor(extract(epoch FROM ($1::timestamptz - l.at)) / 60)::int AS minutes_ago,
-		count(*), count(*) FILTER (WHERE `+liveLANRowSQL("l.peer", "l.location_source", "l.source_network")+`)
-		FROM access_logs l WHERE l.at >= $1::timestamptz - interval '30 minutes' AND l.at <= $1 AND `+where+` AND l.blocked
+		count(*) FILTER (WHERE l.blocked),
+		count(*) FILTER (WHERE l.blocked AND `+liveLANRowSQL("l.peer", "l.location_source", "l.source_network")+`),
+		count(*)
+		FROM access_logs l WHERE l.at >= $1::timestamptz - interval '30 minutes' AND l.at <= $1 AND `+where+`
 		GROUP BY 1, 2`, args...)
 	if e != nil {
 		return nil, e
@@ -327,7 +330,7 @@ func (a *App) liveSummaryTrend(ctx context.Context, filter liveTrafficFilter, at
 	out := []liveSummaryTrendPoint{}
 	for rows.Next() {
 		var row liveSummaryTrendPoint
-		if e = rows.Scan(&row.siteID, &row.minutesAgo, &row.blocked, &row.lanBlocked); e != nil {
+		if e = rows.Scan(&row.siteID, &row.minutesAgo, &row.blocked, &row.lanBlock, &row.requests); e != nil {
 			return nil, e
 		}
 		out = append(out, row)

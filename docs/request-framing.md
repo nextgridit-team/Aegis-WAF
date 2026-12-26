@@ -14,7 +14,9 @@ handshake on the decrypted HTTP/1.1 stream. A connection that negotiates h2
 through ALPN passes unchanged only while it opens with the HTTP/2 client
 preface; an HTTP/1.1 fallback on the same connection still goes through the
 guard. HTTP/2 connections pass to the HTTP/2 implementation, which applies its
-own framing checks.
+own framing checks; the guard still watches the client's frame stream for the
+per-connection stream-reset budget (100 `RST_STREAM` frames in a 10 s window,
+then `GOAWAY` `ENHANCE_YOUR_CALM` and close; see [resource limits](resource-limits.md#http-listeners)).
 
 A request is answered with `400 Bad Request` (`ambiguous request framing
 declined`) and the connection is closed without forwarding when it carries:
@@ -88,17 +90,20 @@ then forwards it through the shared reverse proxy:
   unchanged.
 - **HTTP/2 downgrade.** HTTP/2 requests are forwarded as HTTP/1.1 with an
   ordinary `Host` header from `:authority`.
-- **Query string.** Valid queries are forwarded verbatim. A query containing a
-  semicolon separator or an invalid percent escape is currently re-encoded by
-  the Go reverse proxy and, because Go's `url.ParseQuery` rejects both shapes,
-  the entire query string is dropped before forwarding. The gateway inspected
-  the original query, so this is a known differential tracked in
-  [#510](https://github.com/nextgridit-team/Aegis-WAF/issues/510); it reveals
-  less to the upstream than to Aegis, never more.
+- **Query string.** Valid queries are forwarded verbatim. A query that Go's
+  `url.ParseQuery` rejects — because it contains a semicolon separator, an
+  invalid percent escape, or more parameters than Go accepts (10,000) — is
+  answered with `400 Bad Request` (`unparseable_query`) before forwarding,
+  with the `unparseable_query` signal on a blocked access row. The reverse
+  proxy re-encodes those shapes and would otherwise drop the offending
+  segments — the whole query when every segment is affected — with the
+  surviving parameters re-encoded and reordered; refusing them keeps the
+  inspected and forwarded query consistent.
 - **Field views.** Go's `url.ParseQuery` rejects a whole query string or
   urlencoded form that holds a raw `;` separator or a percent sign not followed
   by two hex digits, while a WHATWG/Node parser keeps the offending text as a
-  literal value. For an `application/x-www-form-urlencoded` body, managed
+  literal value. A query Go cannot parse is refused before forwarding as
+  described above. For an `application/x-www-form-urlencoded` body, managed
   signature inspection refuses that shape with `400 Bad Request` before
   forwarding in Block mode: the inspected prefix is checked under the policy's
   body limit, where a percent escape the limit cuts in half at the end of the
@@ -134,8 +139,8 @@ then forwards it through the shared reverse proxy:
 
 ## The differential harness
 
-`tests/request-smuggling.py` sends 79 recorded raw cases (37 framing, 13
-HTTP/2 downgrade, 29 field differentials) through a running gateway image to
+`tests/request-smuggling.py` sends 80 recorded raw cases (37 framing, 13
+HTTP/2 downgrade, 30 field differentials) through a running gateway image to
 three reference upstreams in an isolated Compose project: Go `net/http`, a
 Node `http` server, and nginx forwarding to the Go echo upstream. All three use only
 documentation hosts under `*.framing.example`; no case contacts a live target.
@@ -160,12 +165,12 @@ severity and follow-up issue:
 
 | Case(s) | Differential | Severity | Follow-up |
 | --- | --- | --- | --- |
-| `field-semicolon-query`, `field-mixed-percent-query` | Unparseable query string dropped before forwarding | Medium | [#510](https://github.com/nextgridit-team/Aegis-WAF/issues/510) |
 | `field-multipart-filename-both` | RFC 5987 `filename*` decoded by Aegis, plain `filename` used by a plain Node parser | Low | [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512) |
 
-The urlencoded-form shapes (`field-form-semicolon`,
-`field-form-invalid-percent`) are recorded as rejected: signature inspection
-refuses them before forwarding, as described under Field views.
+The unparseable query and urlencoded-form shapes (`field-semicolon-query`,
+`field-mixed-percent-query`, `field-form-semicolon`,
+`field-form-invalid-percent`) are recorded as rejected: the gateway refuses
+them before forwarding, as described under Query string and Field views.
 
 Run it locally against a built image:
 
