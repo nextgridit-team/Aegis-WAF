@@ -26,35 +26,37 @@ const (
 type liveBlockReasonType struct {
 	Key  string
 	Type string
+	Code string
 }
 
 // liveBlockReasonTypeList is the one server-side list of recorded reasons and
 // the display type each one maps to. A test checks every reason produced by
-// liveBlockReasonSQL appears here; an unknown reason is Other.
+// liveBlockReasonSQL appears here; an unknown reason is Other. Code is the
+// stable identifier reports and filters use (for example sql_injection).
 func liveBlockReasonTypeList() []liveBlockReasonType {
 	return []liveBlockReasonType{
-		{"other", liveBlockTypeOther},
-		{"application_auth", liveBlockTypeLogin},
-		{"network:cidr_block", liveBlockTypeACL},
-		{"network:geo_block", liveBlockTypeGeo},
-		{"protection:risk", liveBlockTypeRisk},
-		{"protection:rate", liveBlockTypeRate},
-		{"protection:bot", liveBlockTypeBot},
-		{"rule:custom", liveBlockTypeRule},
-		{"policy:method", liveBlockTypeHTTP},
-		{"api:contract", liveBlockTypeAPI},
-		{"managed:911", liveBlockTypeHTTP},
-		{"managed:913", liveBlockTypeScan},
-		{"managed:920", liveBlockTypeHTTP},
-		{"managed:921", liveBlockTypeHTTP},
-		{"managed:922", liveBlockTypeHTTP},
-		{"managed:930", liveBlockTypeFile},
-		{"managed:931", liveBlockTypeFile},
-		{"managed:932", liveBlockTypeRCE},
-		{"managed:933", liveBlockTypeRCE},
-		{"managed:941", liveBlockTypeXSS},
-		{"managed:942", liveBlockTypeSQL},
-		{"managed:944", liveBlockTypeRCE},
+		{"other", liveBlockTypeOther, "other"},
+		{"application_auth", liveBlockTypeLogin, "login_guessing"},
+		{"network:cidr_block", liveBlockTypeACL, "access_rule"},
+		{"network:geo_block", liveBlockTypeGeo, "country"},
+		{"protection:risk", liveBlockTypeRisk, "client_risk"},
+		{"protection:rate", liveBlockTypeRate, "rate_limit"},
+		{"protection:bot", liveBlockTypeBot, "bad_bots"},
+		{"rule:custom", liveBlockTypeRule, "custom_rule"},
+		{"policy:method", liveBlockTypeHTTP, "unusual_request_format"},
+		{"api:contract", liveBlockTypeAPI, "api_contract"},
+		{"managed:911", liveBlockTypeHTTP, "unusual_request_format"},
+		{"managed:913", liveBlockTypeScan, "scanner_probes"},
+		{"managed:920", liveBlockTypeHTTP, "unusual_request_format"},
+		{"managed:921", liveBlockTypeHTTP, "unusual_request_format"},
+		{"managed:922", liveBlockTypeHTTP, "unusual_request_format"},
+		{"managed:930", liveBlockTypeFile, "file_access"},
+		{"managed:931", liveBlockTypeFile, "file_access"},
+		{"managed:932", liveBlockTypeRCE, "command_injection"},
+		{"managed:933", liveBlockTypeRCE, "command_injection"},
+		{"managed:941", liveBlockTypeXSS, "script_injection"},
+		{"managed:942", liveBlockTypeSQL, "sql_injection"},
+		{"managed:944", liveBlockTypeRCE, "command_injection"},
 	}
 }
 
@@ -67,6 +69,50 @@ func liveBlockTypeForReason(reason string) string {
 		}
 	}
 	return liveBlockTypeOther
+}
+
+// liveBlockKindForReason maps one recorded reason key to its stable kind code.
+// Unknown reasons and missing values are the other kind.
+func liveBlockKindForReason(reason string) string {
+	for _, entry := range liveBlockReasonTypeList() {
+		if entry.Key == reason {
+			return entry.Code
+		}
+	}
+	return "other"
+}
+
+// liveBlockKindName returns the display name of one kind code. A code outside
+// the list keeps its own text so an unknown value is still recognisable.
+func liveBlockKindName(code string) string {
+	for _, entry := range liveBlockReasonTypeList() {
+		if entry.Code == code {
+			return entry.Type
+		}
+	}
+	return code
+}
+
+// liveBlockKindReasons lists every recorded reason key of one kind code.
+func liveBlockKindReasons(code string) []string {
+	keys := []string{}
+	for _, entry := range liveBlockReasonTypeList() {
+		if entry.Code == code {
+			keys = append(keys, entry.Key)
+		}
+	}
+	return keys
+}
+
+// liveBlockKindForName returns the kind code whose display name matches one
+// text value, if any, so a text search can select a kind by its display name.
+func liveBlockKindForName(name string) (string, bool) {
+	for _, entry := range liveBlockReasonTypeList() {
+		if strings.EqualFold(entry.Type, name) {
+			return entry.Code, true
+		}
+	}
+	return "", false
 }
 
 // liveBlockReasonStep is one CASE branch of the SQL reason classifier. The
