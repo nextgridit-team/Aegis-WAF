@@ -1,0 +1,8 @@
+---
+category: Added
+title: Storage-pressure metrics, cleared alerts and status for the database disk
+---
+
+- **The database disk is sampled and reported before it fills.** The log-maintenance worker records the PostgreSQL database size (always) and, when `DATABASE_VOLUME_PATH` names a readable folder on the database volume, that filesystem's total, available and used space in a shared, bounded `storage_samples` table (newest 1,440 rows, one sample a minute). `GET /api/status` gains a `storage` object (volume `available` or `unavailable`, used percent, growth per hour, hours to full) and Prometheus gains `aegis_database_size_bytes`, the volume gauges (absent while the volume is unavailable), `aegis_database_growth_bytes_per_hour` and `aegis_database_expected_full_hours`.
+- **New `storage_pressure` and `storage_growth` alert triggers.** Storage pressure thresholds are percent of the disk in use (1–99; `threshold` defaults to the warning level 80 and `critical_threshold` to the critical level 90). Storage growth raises when the growth over the last hour of shared samples projects the volume full within `threshold` hours (1–8760). Both are deployment-wide, evaluate the same shared sample so replicas raise one alert, carry a `severity`, and record a visible `cleared_at` time once usage recovers past a hysteresis margin; editing or deleting the rule clears its active alert.
+- **Retention is never changed automatically.** Storage pressure deletes nothing and alters neither the traffic nor the audit retention window; the optional automatic shortening of evidence retention remains a separate follow-up.
