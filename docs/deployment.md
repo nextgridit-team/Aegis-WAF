@@ -128,7 +128,7 @@ There are two supported paths:
 1. **An existing HTTPS reverse proxy.** Give management its own DNS hostname and trusted certificate. Route it directly to the separate management listener on port 9090, preserving the browser's Host header, including its port when applicable. Keep the backend private and reachable only by that proxy. The browser must use the HTTPS hostname. Do not publish management paths through Aegis's protected application listeners. This path can provide HTTPS for first-run setup.
 2. **Native management HTTPS.** First complete setup through the local browser or the existing HTTPS management proxy. In Certificates, upload or request a valid certificate covering the management DNS name. A public CA certificate can be obtained using Cloudflare DNS-01 without an existing public application route. Then enable native management TLS as described below.
 
-Native TLS selects a valid certificate from PostgreSQL by management SNI, independently of proxy-host assignments. It does not mint an automatic bootstrap/self-signed certificate. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
+Native TLS selects a valid certificate from PostgreSQL by management SNI, independently of application hostname assignments. It does not mint an automatic bootstrap/self-signed certificate. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
 
 Create a deployment-local overlay named `compose.management-tls.yaml`:
 
@@ -171,7 +171,7 @@ The bundled operator trial harness and the agent-boundary rehearsal use the same
 Aegis uses established Go ACME/DNS libraries inside the application; no Certbot sidecar or shared certificate filesystem is needed. Private keys, account material, jobs and challenge state live in PostgreSQL; secret values are encrypted before storage.
 
 - **Cloudflare DNS-01:** Cloudflare must host the authoritative zone. Supply a scoped API token with Zone Read and DNS Edit through the dashboard. Outbound HTTPS to Cloudflare/the CA and public DNS resolution/propagation checks must work. Exact names and wildcard certificates are supported. See [Cloudflare setup](cloudflare.md).
-- **HTTP-01:** Public A/AAAA records and port 80 must reach the HTTP listener. Challenges are available through every replica, before any proxy host exists, and bypass application redirects/protection. HTTP-01 does not issue wildcards.
+- **HTTP-01:** Public A/AAAA records and port 80 must reach the HTTP listener. Challenges are available through every replica, before any application exists, and bypass application redirects/protection. HTTP-01 does not issue wildcards.
 - **Private upstream CAs:** Configure per-host trust in **Applications → Upstream TLS**, then click **Test upstream**. [Trust and diagnostic guide](upstreams.md). Private ACME CAs or deployment-wide operational trust can still use a read-only combined CA bundle and `SSL_CERT_FILE`. Upstream HTTPS verification remains enabled.
 - **Upstreams:** Supply an HTTP(S) URL reachable from the app container. Container `localhost` is the app itself. Use a reachable host/service address or attach the app to the upstream's Docker network. Exact route hostnames are configured in Applications; wildcard certificate coverage does not create wildcard routes.
 
@@ -320,7 +320,7 @@ For updates, pull/recreate only the app while retaining the database and secrets
 | Sign-in page loads but login does not persist on a LAN IP          | Use the HTTPS management hostname. Plain remote HTTP cannot retain Secure cookies.                                                           |
 | Bootstrap code rejected                                            | Use the file from this deployment and check whether an administrator already exists. The code does not reset an account.                     |
 | Port already allocated                                             | Change the deployment's publish variables or remove the conflicting listener. Preserve public port 80 reachability if using HTTP-01.         |
-| Public HTTP returns 421 or TLS handshake fails for an unknown name | Configure the exact proxy hostname and a valid covering certificate. Unknown hosts are intentionally rejected.                               |
+| Public HTTP returns 421 or TLS handshake fails for an unknown name | Configure the exact application hostname and a valid covering certificate. Unknown hosts are intentionally rejected.                                     |
 | HTTPS upstream cannot be reached                                   | Check container DNS/network access, upstream hostname/certificate trust and the URL. Do not use container localhost for a different service. |
 | CRS blocks uploads or ordinary requests                            | Start in Observe, inspect rule IDs and tune the selected policy. Enforcing oversized bodies returns 413.                                     |
 | Fresh deployment never becomes ready                               | Check database access, secret-file readability and app logs. The default startup needs PostgreSQL.                                           |
