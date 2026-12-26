@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -10,10 +11,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The change feed: one cursor-based read of what changed since the last call.
-// These tests pin the cursor contract (no repeats, no skips, across replicas),
+// These tests pin the cursor contract (at least once while rows settle, no
+// skips even when a slower transaction commits a lower id, across replicas),
 // the clear answer for a cursor older than retention, the quiet answer size,
 // the entry classes, and the permission and application limits on every entry.
 
@@ -88,6 +92,10 @@ func TestChangesFeedCursorAcrossReplicasIntegration(t *testing.T) {
 	}
 	cb.csrf = login["csrf"]
 	siteA := changesSite(t, &c, "Changes A", "a.example.com")
+	// Let the setup and site rows settle so the first cursor passes them.
+	if _, e := a.db.Exec(context.Background(), "UPDATE audit_events SET at = now() - interval '10 minutes'"); e != nil {
+		t.Fatal(e)
+	}
 	first := decodeChanges(t, c.call("GET", "/api/changes", nil, 200))
 	if !findChange(first.Changes, func(change changeEntry) bool {
 		return change.Type == changesTypeConfig && change.Action == "site.saved" && change.Resource == itoa(siteA) &&
@@ -116,18 +124,88 @@ func TestChangesFeedCursorAcrossReplicasIntegration(t *testing.T) {
 	}
 	for _, change := range second.Changes {
 		if seen[changeKey(change)] {
-			t.Fatalf("entry repeated across cursors: %+v", change)
+			t.Fatalf("settled entry repeated across cursors: %+v", change)
 		}
+		seen[changeKey(change)] = true
 	}
 	for _, change := range second.Changes {
 		if change.ID <= 0 || change.At.IsZero() {
 			t.Fatalf("entry lacks its id or time: %+v", change)
 		}
 	}
-	// The next cursor is quiet: nothing repeated, nothing more.
+	// A row still inside the settle grace stays above the watermark and is
+	// delivered again by the next call; once it is old enough the watermark
+	// passes it and the following answer is quiet.
+	if _, e := a.db.Exec(context.Background(), "UPDATE audit_events SET at = now() - interval '10 minutes' WHERE action='site.saved' AND resource=$1", itoa(siteB)); e != nil {
+		t.Fatal(e)
+	}
 	third := decodeChanges(t, c.call("GET", "/api/changes?cursor="+url.QueryEscape(second.Cursor), nil, 200))
-	if len(third.Changes) != 0 || third.More {
-		t.Fatalf("quiet follow-up returned %+v more=%t", third.Changes, third.More)
+	if !findChange(third.Changes, func(change changeEntry) bool {
+		return change.Action == "site.saved" && change.Resource == itoa(siteB) && change.SiteID == siteB
+	}) {
+		t.Fatalf("unsettled entry was not repeated by the next cursor: %+v", third.Changes)
+	}
+	for _, change := range third.Changes {
+		if !seen[changeKey(change)] {
+			t.Fatalf("unexpected new entry appeared: %+v", change)
+		}
+	}
+	fourth := decodeChanges(t, c.call("GET", "/api/changes?cursor="+url.QueryEscape(third.Cursor), nil, 200))
+	if len(fourth.Changes) != 0 || fourth.More {
+		t.Fatalf("quiet follow-up returned %+v more=%t", fourth.Changes, fourth.More)
+	}
+}
+
+func TestChangesFeedConcurrentCommitNoSkipIntegration(t *testing.T) {
+	t.Parallel()
+	a, c := investigationReplica(t)
+	ctx := context.Background()
+	// An old marker row settles the starting watermark.
+	if _, e := a.db.Exec(ctx, "INSERT INTO audit_events(actor,action,resource,at) VALUES('admin','site.saved','999', now() - interval '2 hours')"); e != nil {
+		t.Fatal(e)
+	}
+	start := decodeChanges(t, c.call("GET", "/api/changes", nil, 200))
+	base, e := decodeChangesCursor(start.Cursor)
+	if e != nil || base.Audit == 0 {
+		t.Fatalf("starting cursor = %+v, %v", base, e)
+	}
+	// A lower id is inserted and stays uncommitted while a higher id commits.
+	txA, e := a.db.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		if e := txA.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error("rollback transaction A:", e)
+		}
+	}()
+	var rowA int64
+	if e = txA.QueryRow(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('admin','site.saved','11') RETURNING id").Scan(&rowA); e != nil {
+		t.Fatal(e)
+	}
+	var rowB int64
+	if e = a.db.QueryRow(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES('admin','site.saved','12') RETURNING id").Scan(&rowB); e != nil {
+		t.Fatal(e)
+	}
+	if rowA >= rowB {
+		t.Fatalf("expected the uncommitted row id %d below the committed row id %d", rowA, rowB)
+	}
+	poll := decodeChanges(t, c.call("GET", "/api/changes?cursor="+url.QueryEscape(start.Cursor), nil, 200))
+	if !findChange(poll.Changes, func(change changeEntry) bool {
+		return change.Action == "site.saved" && change.Resource == "12"
+	}) {
+		t.Fatalf("first poll missed the committed change: %+v", poll.Changes)
+	}
+	// The uncommitted row commits after the higher id was answered. The next
+	// poll with the returned cursor must still deliver it (at least once).
+	if e = txA.Commit(ctx); e != nil {
+		t.Fatal(e)
+	}
+	after := decodeChanges(t, c.call("GET", "/api/changes?cursor="+url.QueryEscape(poll.Cursor), nil, 200))
+	if !findChange(after.Changes, func(change changeEntry) bool {
+		return change.Action == "site.saved" && change.Resource == "11" && change.ID == rowA
+	}) {
+		t.Fatalf("lower id %d committed after higher id %d was skipped: %+v", rowA, rowB, after.Changes)
 	}
 }
 
@@ -135,6 +213,10 @@ func TestChangesFeedRetentionAndPagingIntegration(t *testing.T) {
 	t.Parallel()
 	a, c := investigationReplica(t)
 	site := changesSite(t, c, "Retention", "retention.example.com")
+	// Let the rows settle so each one-entry page advances the watermark.
+	if _, e := a.db.Exec(context.Background(), "UPDATE audit_events SET at = now() - interval '10 minutes'"); e != nil {
+		t.Fatal(e)
+	}
 	// Walk the whole recent window with a one-entry page: every entry exactly
 	// once, in time order, and "more" only while entries remain.
 	seen := map[string]bool{}
@@ -206,8 +288,11 @@ func TestChangesFeedRetentionAndPagingIntegration(t *testing.T) {
 
 func TestChangesFeedQuietAnswerBudgetIntegration(t *testing.T) {
 	t.Parallel()
-	_, c := investigationReplica(t)
-	first := decodeChanges(t, c.call("GET", "/api/changes", nil, 200))
+	a, c := investigationReplica(t)
+	if _, e := a.db.Exec(context.Background(), "UPDATE audit_events SET at = now() - interval '2 hours'"); e != nil {
+		t.Fatal(e)
+	}
+	first := decodeChanges(t, c.call("GET", "/api/changes?minutes=1", nil, 200))
 	body := c.call("GET", "/api/changes?cursor="+url.QueryEscape(first.Cursor), nil, 200)
 	quiet := decodeChanges(t, body)
 	if len(quiet.Changes) != 0 || quiet.More {
@@ -266,6 +351,9 @@ func TestChangesFeedPermissionAndScopeIntegration(t *testing.T) {
 	t.Cleanup(srv.Close)
 	siteA := changesSite(t, c, "Scoped changes A", "scoped-a.example.com")
 	siteB := changesSite(t, c, "Scoped changes B", "scoped-b.example.com")
+	if _, e := a.db.Exec(context.Background(), "UPDATE audit_events SET at = now() - interval '2 hours'"); e != nil {
+		t.Fatal(e)
+	}
 	// A scoped administrator sees only changes of their own application.
 	c.call("POST", "/api/administrators", map[string]any{"username": "changes-scoped", "password": "changes scoped admin password 1", "role": "read_only", "application_scope": []int64{siteA}}, 201)
 	jar, e := cookiejar.New(nil)
@@ -274,7 +362,7 @@ func TestChangesFeedPermissionAndScopeIntegration(t *testing.T) {
 	}
 	scoped := testAPI{t, &http.Client{Jar: jar, Transport: srv.Client().Transport, Timeout: 30 * time.Second}, srv.URL, ""}
 	scoped.csrf = adminScopeCSRF(t, adminLogin(t, scoped, "changes-scoped", "changes scoped admin password 1"))
-	first := decodeChanges(t, scoped.call("GET", "/api/changes", nil, 200))
+	first := decodeChanges(t, scoped.call("GET", "/api/changes?minutes=180", nil, 200))
 	for _, change := range first.Changes {
 		if change.SiteID != siteA {
 			t.Fatalf("scoped administrator saw an entry outside the scope: %+v", change)

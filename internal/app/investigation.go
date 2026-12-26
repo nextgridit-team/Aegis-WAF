@@ -589,8 +589,14 @@ func (a *App) exportAccessLogs(w http.ResponseWriter, r *http.Request, _ identit
 	if count > accessExportRowCap {
 		return apiError{409, fmt.Sprintf("export window has %d rows, over the %d-row cap; narrow the filters (from/to, site, client IP) and retry", count, accessExportRowCap)}
 	}
+	// An after_id window is the forward listing: oldest first in ascending
+	// row-id order, the same order the listing endpoint returns it in.
+	order := "at DESC, id DESC"
+	if q.hasAfterID {
+		order = "id ASC"
+	}
 	if format == "json" {
-		sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT " + accessLogExportColumns + " FROM access_logs WHERE " + where + " ORDER BY at DESC, id DESC LIMIT " + strconv.FormatInt(accessExportRowCap+1, 10) + ") t"
+		sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT " + accessLogExportColumns + " FROM access_logs WHERE " + where + " ORDER BY " + order + " LIMIT " + strconv.FormatInt(accessExportRowCap+1, 10) + ") t"
 		var raw []byte
 		if e := a.db.QueryRow(r.Context(), sql, args...).Scan(&raw); e != nil {
 			return e
@@ -608,7 +614,7 @@ func (a *App) exportAccessLogs(w http.ResponseWriter, r *http.Request, _ identit
 		w.Write(raw)
 		return nil
 	}
-	rows, e := a.db.Query(r.Context(), "SELECT "+accessLogExportColumns+" FROM access_logs WHERE "+where+" ORDER BY at DESC, id DESC LIMIT "+strconv.FormatInt(accessExportRowCap+1, 10), args...)
+	rows, e := a.db.Query(r.Context(), "SELECT "+accessLogExportColumns+" FROM access_logs WHERE "+where+" ORDER BY "+order+" LIMIT "+strconv.FormatInt(accessExportRowCap+1, 10), args...)
 	if e != nil {
 		return e
 	}

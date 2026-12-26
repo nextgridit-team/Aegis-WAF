@@ -74,7 +74,7 @@ func accessLogFilterSchema() map[string]any {
 			"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": accessPageSizeMax},
 			"cursor":   map[string]any{"type": "string"},
 			"method":   map[string]any{"type": "string", "maxLength": 16, "description": "HTTP request method, for example GET or POST"},
-			"after_id": map[string]any{"type": "integer", "minimum": 0, "description": "Only rows newer than this row id, oldest first; pass the greatest returned id on the next call"},
+			"after_id": map[string]any{"type": "integer", "minimum": 0, "description": "Only rows newer than this row id, oldest first; pass the greatest returned id on the next call, allowing a small overlap and deduplicating by id when replicas write concurrently"},
 		},
 	}
 }

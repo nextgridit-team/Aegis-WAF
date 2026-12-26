@@ -20,9 +20,12 @@ import (
 // with actor and object, rule and feed updates, certificate, ACME and
 // geolocation state) and the alert inbox (new incidents). There is no new
 // table and no stored bookmark: the cursor carries a per-source id watermark
-// anchored to the database clock, so any replica answers it and two calls
-// never repeat or skip an entry. Because the watermark is the shared database
-// id, entries written by every replica are covered by one cursor.
+// anchored to the database clock, so any replica answers it. Because the
+// watermark is the shared database id, entries written by every replica are
+// covered by one cursor. Delivery is at least once: the watermark only passes
+// rows that are settled (see changesSettleGrace), so a row committed by a
+// slower transaction is never skipped, and a follower deduplicates on the
+// entry's type and id.
 
 const (
 	changesTypeConfig   = "config"
@@ -47,6 +50,15 @@ const (
 	// 1,000, so a cursor older than the shorter of that and the audit window
 	// can no longer answer for every incident.
 	changesAlertRetentionHours = 720
+
+	// changesSettleGrace is how old a row's at must be before a cursor
+	// watermark may pass it. Audit rows are written inside the change's own
+	// transaction and become visible only when it commits, while row ids are
+	// allocated at insert, so a later row can commit before an earlier one.
+	// Only rows older than this grace are known to be past any write
+	// transaction; newer rows are still returned, repeat on the following
+	// call and advance the watermark once they settle.
+	changesSettleGrace = 30 * time.Second
 )
 
 // changeParamNames are the query parameters the change feed accepts.
@@ -334,14 +346,15 @@ func (a *App) changesBody(ctx context.Context, query changesQuery, scope []int64
 	if e != nil {
 		return nil, e
 	}
-	auditEntries, auditLast, auditMore, e := a.changesAudit(ctx, cursor.Audit, query.limit)
+	settled := now.Add(-changesSettleGrace)
+	auditEntries, auditLast, auditMore, e := a.changesAudit(ctx, cursor.Audit, query.limit, settled)
 	if e != nil {
 		return nil, e
 	}
 	if e = a.changesAttributeSites(ctx, auditEntries); e != nil {
 		return nil, e
 	}
-	alerts, alertLast, alertMore, e := a.changesAlerts(ctx, cursor.Alert, query.limit)
+	alerts, alertLast, alertMore, e := a.changesAlerts(ctx, cursor.Alert, query.limit, settled)
 	if e != nil {
 		return nil, e
 	}

@@ -11,19 +11,21 @@ import (
 // reads its source forward from the cursor id, oldest first, asking for one
 // row more than the page so "more" is exact. A row the caller may not see
 // still moves the cursor past itself, so a hidden row is never scanned twice
-// and never returned later.
+// and never returned later. The returned watermark only passes rows whose at
+// is settled; anything newer stays above it and is returned again by the next
+// call, so a row whose transaction commits out of id order is never skipped.
 
 // changesAudit reads the next audit entries. Session, read and tool-call rows
 // describe how a caller used the gateway rather than what changed, so they are
 // left out before they count against the page.
-func (a *App) changesAudit(ctx context.Context, after int64, limit int) ([]changeEntry, int64, bool, error) {
+func (a *App) changesAudit(ctx context.Context, after int64, limit int, settled time.Time) ([]changeEntry, int64, bool, error) {
 	rows, e := a.db.Query(ctx, "SELECT id,at,actor,action,resource FROM audit_events WHERE id>$1 AND action<>ALL($2) ORDER BY id LIMIT $3", after, changesAuditNoiseActions(), limit+1)
 	if e != nil {
 		return nil, after, false, e
 	}
 	defer rows.Close()
 	out := []changeEntry{}
-	last, scanned := after, 0
+	last, scanned, waiting := after, 0, false
 	for rows.Next() {
 		var entry changeEntry
 		if e = rows.Scan(&entry.ID, &entry.At, &entry.Actor, &entry.Action, &entry.Resource); e != nil {
@@ -33,7 +35,13 @@ func (a *App) changesAudit(ctx context.Context, after int64, limit int) ([]chang
 		if scanned > limit {
 			continue
 		}
-		last = entry.ID
+		if !waiting {
+			if entry.At.After(settled) {
+				waiting = true
+			} else {
+				last = entry.ID
+			}
+		}
 		kind, ok := changesAuditType(entry.Action)
 		if !ok {
 			continue
@@ -50,14 +58,14 @@ func (a *App) changesAudit(ctx context.Context, after int64, limit int) ([]chang
 }
 
 // changesAlerts reads new inbox alerts as incidents.
-func (a *App) changesAlerts(ctx context.Context, after int64, limit int) ([]changeEntry, int64, bool, error) {
+func (a *App) changesAlerts(ctx context.Context, after int64, limit int, settled time.Time) ([]changeEntry, int64, bool, error) {
 	rows, e := a.db.Query(ctx, "SELECT id,at,data FROM alerts WHERE id>$1 ORDER BY id LIMIT $2", after, limit+1)
 	if e != nil {
 		return nil, after, false, e
 	}
 	defer rows.Close()
 	out := []changeEntry{}
-	last, scanned := after, 0
+	last, scanned, waiting := after, 0, false
 	for rows.Next() {
 		var id int64
 		var at time.Time
@@ -69,7 +77,13 @@ func (a *App) changesAlerts(ctx context.Context, after int64, limit int) ([]chan
 		if scanned > limit {
 			continue
 		}
-		last = id
+		if !waiting {
+			if at.After(settled) {
+				waiting = true
+			} else {
+				last = id
+			}
+		}
 		var data struct {
 			Kind   string `json:"kind"`
 			SiteID int64  `json:"site_id"`

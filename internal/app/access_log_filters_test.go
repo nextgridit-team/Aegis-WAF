@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -124,6 +125,55 @@ func accessRowID(t *testing.T, row map[string]any) int64 {
 		t.Fatalf("access row has no id: %v", row)
 	}
 	return int64(id)
+}
+
+func TestAccessLogAfterIDExportOrderIntegration(t *testing.T) {
+	t.Parallel()
+	a, c := investigationReplica(t)
+	site := investigationSite(t, c, "Export order", "export-order.example.com")
+	base := time.Now().Add(-time.Hour).UTC()
+	events := []accessEvent{
+		{at: base, site: site, method: "GET", status: 200, duration: 1, peer: "198.51.100.20", requestID: "export-1"},
+		{at: base.Add(time.Second), site: site, method: "GET", status: 200, duration: 1, peer: "198.51.100.21", requestID: "export-2"},
+		{at: base.Add(2 * time.Second), site: site, method: "GET", status: 200, duration: 1, peer: "198.51.100.22", requestID: "export-3"},
+	}
+	if e := a.storeAccessBatch(context.Background(), events); e != nil {
+		t.Fatal(e)
+	}
+	// The listing and both export formats use the same oldest-first order
+	// when after_id selects the forward window.
+	listed := decodeAccessRows(t, c.call("GET", "/api/access-logs?site_id="+itoa(site)+"&after_id=0", nil, 200))
+	data := c.call("GET", "/api/access-logs/export?format=json&after_id=0&site_id="+itoa(site), nil, 200)
+	var exported []map[string]any
+	if e := json.Unmarshal(data, &exported); e != nil {
+		t.Fatalf("json export: %v (%s)", e, data)
+	}
+	if len(listed) != 3 || len(exported) != 3 {
+		t.Fatalf("listing=%d export=%d rows", len(listed), len(exported))
+	}
+	for n := range listed {
+		if listed[n]["request_id"] != exported[n]["request_id"] {
+			t.Fatalf("json export order differs from listing: listing %v export %v", listed, exported)
+		}
+	}
+	csvBody := c.call("GET", "/api/access-logs/export?format=csv&after_id=0&site_id="+itoa(site), nil, 200)
+	lines := strings.Split(strings.TrimSpace(string(csvBody)), "\n")
+	header := strings.Split(lines[0], ",")
+	requestColumn := -1
+	for n, name := range header {
+		if name == "request_id" {
+			requestColumn = n
+		}
+	}
+	if len(lines) != 4 || requestColumn < 0 {
+		t.Fatalf("csv export lines=%d header=%v", len(lines), header)
+	}
+	for n, want := range []string{"export-1", "export-2", "export-3"} {
+		fields := strings.Split(lines[n+1], ",")
+		if requestColumn >= len(fields) || fields[requestColumn] != want {
+			t.Fatalf("csv row %d = %q, want %s", n+1, lines[n+1], want)
+		}
+	}
 }
 
 func TestAccessLogFilterParsing(t *testing.T) {
