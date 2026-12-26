@@ -87,6 +87,8 @@ AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<new-digest> \
 
 Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md) and [backups and recovery](#backups-and-recovery): check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
 
+If a CDN or caching proxy sits in front of the management console, the first update to a build with cache-aware console assets needs one manual step: purge the console's cached files once and reload the page. The page is then revalidated on each load and its scripts and stylesheets use content-hash addresses, so later updates pick up the new build without another purge.
+
 ## Bootstrap secrets
 
 The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
