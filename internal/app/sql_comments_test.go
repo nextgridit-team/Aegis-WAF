@@ -27,6 +27,9 @@ var sqlCommentAttacks = []string{
 	"a_b'-- x",
 	"admin!'-- x",
 	"admin)'#",
+	"admin-'#",
+	"admin.'#",
+	"admin/'#",
 	"admin'/*x*/",
 	"admin'--\rx",
 	"hello\nadmin'#",
@@ -49,6 +52,12 @@ var sqlCommentOrdinaryText = []string{
 	`{"color": "#fff"}`,
 	`<p>See <a href="#returns">returns</a>.</p>`,
 	`<ds:Reference URI="#_r7"><ds:Transforms></ds:Transforms></ds:Reference>`,
+	"url('#accent')",
+	"find('#id')",
+	"call('#main')",
+	"replace('#','x')",
+	"<p>'#fff' is a colour</p>",
+	"See <br/>'#fff' below",
 	"colour: #ff0000",
 	"she said 'wait' -- then left",
 	"he said \"no\" -- and left",
@@ -145,16 +154,34 @@ func TestSQLCommentSignsOrdinaryTextPasses(t *testing.T) {
 // TestSQLCommentSignsBehindOpenersStayUncovered: a comment sign behind a
 // quote that follows white space, behind a quote at the start of a value, or
 // behind a character that opens a quoted value in markup and structured text
-// (`=`, `:`, `,`, `[`, `{`) reads like an opening quote in ordinary text and
-// keeps its recorded limit: the rule does not match it.
+// (`=`, `:`, `,`, `[`, `{`) or inside a call, a CSS fragment URL or a markup
+// text node (`(`, `>`) reads like an opening quote in ordinary text and keeps
+// its recorded limit: the rule does not match it. A value that ends in one of
+// the opener characters directly before the quote stays uncovered with it.
 func TestSQLCommentSignsBehindOpenersStayUncovered(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
-	for _, value := range []string{"admin' -- x", "admin' #", "'-- x", "'#", `"-- x`, "x='#", `x="#`, "x:'#", `x:"-- `, "x,'#", `x["#`, "x{#", "user='#note'"} {
+	for _, value := range []string{"admin' -- x", "admin' #", "'-- x", "'#", `"-- x`, "x='#", `x="#`, "x:'#", `x:"-- `, "x,'#", `x["#`, "x{#", "user='#note'", `x('#`, `x("#`, `x>'#`, "url('#accent')"} {
 		request := decodeRequest("POST", "/login", "application/x-www-form-urlencoded", "user="+url.QueryEscape(value)+"&pass=x", nil)
 		result, _ := inspectAdvisory(t, a, runtime, options, request)
 		if slices.Contains(result.RuleIDs, sqlCommentRule) {
 			t.Errorf("%q: rule matched: %v", value, result.RuleIDs)
+		}
+	}
+}
+
+// TestSQLCommentUnspacedSignsInTextStayScored: a sign directly behind a word
+// or a closing quote without white space (an elision in front of a hashtag, a
+// dash directly behind a quotation) cannot be told from a value that ends
+// there and keeps its weight: the recorded refusal class of the rule.
+func TestSQLCommentUnspacedSignsInTextStayScored(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{"n'#actu", "he said 'no'--and left"} {
+		request := decodeRequest("POST", "/login", "application/x-www-form-urlencoded", "user="+url.QueryEscape(value)+"&pass=x", nil)
+		result, blocked := inspectAdvisory(t, a, runtime, options, request)
+		if !blocked || !slices.Contains(result.RuleIDs, sqlCommentRule) {
+			t.Errorf("%q: blocked=%v rules=%v", value, blocked, result.RuleIDs)
 		}
 	}
 }

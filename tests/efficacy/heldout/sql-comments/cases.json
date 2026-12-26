@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #681 (SQL comment signs directly behind a closed quote). Self-authored, synthetic, example.com only; not derived from GoTestWAF payload strings. Attack cases (expect=block) end a quoted value with a quote directly followed by a SQL comment sign (--, # or /*) across query, form, JSON and multipart values; benign cases (expect=allow) are the close ordinary-text look-alikes: quoted colours, tickets and labels, markup attributes and structured values that open the quote in front of the sign, prose with white space around dashes, Markdown headings and contractions. Recorded with the fix; never tune against these cases, add new ones instead. A comment sign behind a quote that follows white space or one of the characters that open a quoted value in markup and structured text (=, :, comma, [, {), or behind a quote at the start of a value, reads like an opening quote in ordinary text and stays uncovered: the documented limit of this class.",
+  "description": "Held-out set for issue #681 (SQL comment signs directly behind a closed quote). Self-authored, synthetic, example.com only; not derived from GoTestWAF payload strings. Attack cases (expect=block) end a quoted value with a quote directly followed by a SQL comment sign (--, # or /*) across query, form, JSON and multipart values, after letters, digits and other characters a value can end with; benign cases (expect=allow) are the close ordinary-text look-alikes: quoted colours, tickets and labels, markup attributes, structured values, call arguments, CSS fragment URLs and markup text nodes that open the quote in front of the sign, prose with white space around dashes, Markdown headings and contractions. Recorded with the fix; never tune against these cases, add new ones instead. A comment sign behind a quote that follows white space or one of the characters that open a quoted value in markup, structured text, calls and CSS fragment URLs (=, :, comma, [, {, parenthesis) or a markup text node (>), or behind a quote at the start of a value, reads like an opening quote in ordinary text and stays uncovered, and so does a value that ends in one of those characters directly before the quote: the documented limit of this class. A quote directly behind /, - or . reads as a value that ends in that character, and a sign directly behind a word or a closing quote without white space (an elision in front of a hashtag, a dash directly behind a quotation) is the unspsaced spelling: both stay refused, the recorded refusal class.",
   "cases": [
     {
       "id": "atk-query-dashes",
@@ -206,6 +206,37 @@
       "note": "Multipart part: quote then a hash sign."
     },
     {
+      "id": "atk-form-hyphen-ending",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "user=admin-%27%23&pass=x",
+      "note": "Form value ending in a hyphen, quote, hash sign."
+    },
+    {
+      "id": "atk-query-dot-ending",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin.%27%23",
+      "note": "Query value ending in a dot, quote, hash sign."
+    },
+    {
+      "id": "atk-json-slash-ending",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "user": "admin/'#"
+      },
+      "note": "JSON value ending in a slash, quote, hash sign."
+    },
+    {
       "id": "ben-css-quoted",
       "expect": "allow",
       "method": "POST",
@@ -376,6 +407,39 @@
       },
       "body": "theme=%7B%22color%22%3A%22%23fff%22%7D",
       "note": "A structured value whose key opens the quote in front of the hash sign."
+    },
+    {
+      "id": "ben-css-fragment-url",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/theme",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "mask=url(%27%23accent%27)",
+      "note": "A CSS fragment URL opens the quote behind the parenthesis."
+    },
+    {
+      "id": "ben-code-call-argument",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "snippet=find(%27%23id%27)",
+      "note": "A call argument in a code snippet opens the quote behind the parenthesis."
+    },
+    {
+      "id": "ben-markup-text-node",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "doc=%3Cp%3E%27%23fff%27%20is%20a%20colour%3C%2Fp%3E",
+      "note": "A quoted string at the start of a markup text node opens the quote behind the tag."
     }
   ]
 }
