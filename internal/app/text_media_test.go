@@ -15,19 +15,26 @@ func hasRuleIn(ids []int, from, to int) bool {
 
 // TestTextMediaTypes pins the default (setting on): CSV and TSV imports pass,
 // and injection in a single cell still blocks on a CRS content detector, not
-// on the content-type policy rules (issue #182).
+// on the content-type policy rules (issue #182). The routine import runs its
+// full 3000-line body without the race detector; the race job inspects a
+// 1100-line import, still more records than the 1000-value argument limit, so
+// the whole body must still arrive as one argument.
 func TestTextMediaTypes(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := decodeRuntime(t, "block", nil)
 	if options.TextMediaTypes != "on" {
 		t.Fatal("text media types must default to on")
 	}
+	importLines := 3000
+	if raceDetectorEnabled {
+		importLines = 1100
+	}
 	ip := netip.MustParseAddr("203.0.113.4")
 	for name, test := range map[string]struct{ contentType, body string }{
 		"orders csv":     {"text/csv", "order,customer,total,shipped\n88101,\"Okafor, Ada\",129.50,2026-11-30\n88102,Lin Wei,18.00,2026-12-01\n"},
 		"charset param":  {"text/csv; charset=utf-8", "city,country\nMünchen,Deutschland\nKraków,Polska\n"},
 		"tsv":            {"text/tab-separated-values", "host\trole\tport\napp-1.example.net\tweb\t8443\n"},
-		"routine import": {"text/csv", strings.Repeat("10231,Maria Garcia,44.47,shipped,warehouse wh-2,standard restock order\n", 3000)},
+		"routine import": {"text/csv", strings.Repeat("10231,Maria Garcia,44.47,shipped,warehouse wh-2,standard restock order\n", importLines)},
 	} {
 		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/imports", test.contentType, test.body, nil), ip)
 		if blocked {
