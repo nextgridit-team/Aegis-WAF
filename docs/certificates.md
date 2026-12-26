@@ -8,7 +8,7 @@ Use **Certificates → Request certificate** for ACME, or **Upload PEM** for an 
 | ----------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cloudflare DNS-01 | Domains, email and a scoped Cloudflare API token, or saved account/credential selections | A temporary public DNS TXT record. Supports wildcard certificates and does not require inbound port 80. Cloudflare must host the authoritative zone. |
 | HTTP-01           | Domains and an ACME account                                                              | Public DNS and inbound port 80 must reach Aegis. Every replica can serve the shared challenge. Wildcards are not supported by HTTP-01.               |
-| PEM upload        | Certificate chain and matching private key                                               | Aegis checks PEM/key format, key correspondence, validity dates and hostname coverage when assigning it to a site.                                   |
+| PEM upload        | Certificate chain and matching private key                                               | Aegis checks PEM/key format, key correspondence, validity dates and hostname coverage when assigning it to a site; a leaf certificate marked CA:TRUE is rejected (`leaf certificate must not be a CA`), so sign the leaf from any CA, including a private one you create. |
 
 See [Cloudflare token permissions, propagation and cleanup](cloudflare.md) and [network requirements](deployment.md#certificate-and-upstream-connectivity). Issuing a wildcard certificate does not create wildcard proxy routes: hosts still use exact configured names.
 
@@ -42,6 +42,6 @@ Uploaded certificates do not renew automatically. Use **Details → Replace PEM*
 
 ## Back up the key as well as the database
 
-A PostgreSQL backup contains encrypted private keys; recovery also needs the external encryption key and matching key identifier. Protect a recovery copy of that key separately. The identifier supports future rotation design; automatic online rotation of the external encryption key is not implemented. Renewing a TLS certificate is a different operation from rotating that storage-encryption key.
+A PostgreSQL backup contains encrypted private keys; recovery also needs the external encryption key and matching key identifier. Protect a recovery copy of that key separately. Online rotation is available through a previous-key ring and a background worker that re-seals rows ([procedure](deployment.md#encryption-key-rotation)). Renewing a TLS certificate is a different operation from rotating that storage-encryption key.
 
 Follow the [backup and recovery procedure](deployment.md#backups-and-recovery). No Certbot sidecar, shared certificate directory or persistent application volume is required by the default deployment.

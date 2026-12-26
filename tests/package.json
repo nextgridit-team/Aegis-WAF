@@ -21,7 +21,8 @@
     "test:investigation": "node investigation-ui.cjs",
     "test:saved-searches": "node saved-searches-ui.cjs",
     "test:traffic-page": "node traffic-page-ui.cjs",
-    "test:sidebar-routes": "node sidebar-routes-ui.cjs"
+    "test:sidebar-routes": "node sidebar-routes-ui.cjs",
+    "screenshots": "node doc-screenshots.cjs"
   },
   "devDependencies": {
     "playwright": "1.64.1"

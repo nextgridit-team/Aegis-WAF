@@ -325,8 +325,8 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e = tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&result.Version); e != nil {
 		return result, e
 	}
-	originalHosts := map[string]bool{}
 	originalSites := map[int64]bool{}
+	originalHostSites := map[string]int64{}
 	originalRows, e := tx.Query(ctx, "SELECT id,hostnames FROM sites WHERE enabled")
 	if e != nil {
 		return result, e
@@ -334,13 +334,13 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	for originalRows.Next() {
 		var id int64
 		var hosts []string
-		if e = originalRows.Scan(&id, &hosts); e != nil {
+		if e := originalRows.Scan(&id, &hosts); e != nil {
 			originalRows.Close()
 			return result, e
 		}
 		originalSites[id] = true
 		for _, host := range hosts {
-			originalHosts[host] = true
+			originalHostSites[host] = id
 		}
 	}
 	e = originalRows.Err()
@@ -361,9 +361,13 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		return result, e
 	}
 	// Report the stacked scopes the candidate compiles (union-at-merge), so
-	// agents see exactly which policies compose each client scope.
+	// agents see exactly which policies compose each client scope. A key
+	// with an application scope sees its own applications only.
 	siteIDs := make([]int64, 0, len(candidate.policyBindings))
 	for site := range candidate.policyBindings {
+		if principal.ApplicationScope != nil && !scopeCovers(principal.ApplicationScope, []int64{site}) {
+			continue
+		}
 		siteIDs = append(siteIDs, site)
 	}
 	sort.Slice(siteIDs, func(i, j int) bool { return siteIDs[i] < siteIDs[j] })
@@ -384,7 +388,17 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			result.ComposedScopes = append(result.ComposedScopes, scope)
 		}
 	}
-	rows, e := tx.Query(ctx, `SELECT l.id,l.site_id,l.method,l.peer,l.country,l.blocked,CASE WHEN $3 THEN coalesce(t.data,'{}'::jsonb) ELSE '{}'::jsonb END FROM access_logs l LEFT JOIN traffic_evidence t ON t.id=l.event_id AND t.expires_at>now() AND t.at>now()-`+evidenceRetentionWindowSQL+` WHERE l.at>now()-$1::integer*interval '1 minute' ORDER BY l.id DESC LIMIT $2`, input.LookbackMinutes, input.MaxEvents+1, principal.has("evidence"))
+	// A key with an application scope samples its own applications only:
+	// the counts and verdicts the receipt rests on never cover another
+	// application's traffic.
+	logQuery := `SELECT l.id,l.site_id,l.method,l.peer,l.country,l.blocked,CASE WHEN $3 THEN coalesce(t.data,'{}'::jsonb) ELSE '{}'::jsonb END FROM access_logs l LEFT JOIN traffic_evidence t ON t.id=l.event_id AND t.expires_at>now() AND t.at>now()-` + evidenceRetentionWindowSQL + ` WHERE l.at>now()-$1::integer*interval '1 minute'`
+	logArgs := []any{input.LookbackMinutes, input.MaxEvents + 1, principal.has("evidence")}
+	if principal.ApplicationScope != nil {
+		logQuery += " AND l.site_id=ANY($4)"
+		logArgs = append(logArgs, principal.ApplicationScope)
+	}
+	logQuery += " ORDER BY l.id DESC LIMIT $2"
+	rows, e := tx.Query(ctx, logQuery, logArgs...)
 	if e != nil {
 		return result, e
 	}
@@ -451,6 +465,14 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		if e = ctx.Err(); e != nil {
 			return result, e
 		}
+		if site, known := payloadHostSite(candidate, originalHostSites, requestHost(payload.Host)); known && principal.ApplicationScope != nil && !scopeCovers(principal.ApplicationScope, []int64{site}) {
+			// A key with an application scope evaluates test payloads
+			// against its own applications only: a payload naming
+			// another application's host is not evaluated and cannot
+			// contribute to the receipt.
+			result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: "unknown"})
+			continue
+		}
 		outcome, ids, e := simulatePayload(ctx, harnessApp, candidate, payload)
 		if e != nil {
 			return result, e
@@ -458,7 +480,8 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		if payload.Expected != "" && payload.Expected != "allow" && payload.Expected != "block" && payload.Expected != "challenge" && payload.Expected != "unroutable" {
 			return result, invalid("test expected must be allow, block, challenge or unroutable")
 		}
-		evaluable := outcome != "unknown" && (candidate.routes[requestHost(payload.Host)] != nil || originalHosts[requestHost(payload.Host)])
+		_, knownHost := payloadHostSite(candidate, originalHostSites, requestHost(payload.Host))
+		evaluable := outcome != "unknown" && knownHost
 		pass := evaluable && (payload.Expected == "" || payload.Expected == outcome)
 		allPassed = allPassed && pass
 		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: outcome, Passed: pass, RuleIDs: ids, Evaluable: evaluable})
@@ -516,6 +539,18 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	issued = true
 	return result, nil
 }
+
+// payloadHostSite resolves the application a test payload's host names in
+// the candidate snapshot, falling back to the pre-candidate host map for
+// hosts whose application the candidate no longer routes.
+func payloadHostSite(candidate *snapshot, original map[string]int64, host string) (int64, bool) {
+	if route := candidate.routes[host]; route != nil {
+		return route.site.ID, true
+	}
+	site, ok := original[host]
+	return site, ok
+}
+
 func simulationMetadata(snapshot *snapshot, site int64, peer, country string, get func(string, string) Fact) (string, []int64) {
 	var route *route
 	for _, r := range snapshot.routes {

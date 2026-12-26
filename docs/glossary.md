@@ -33,7 +33,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Community mitigations](#community)
 - [Rule groups](#rule-groups)
 - [Rule feeds and pinned snapshots](#feed)
-- [Proxy host and upstream](#proxy-host)
+- [Application and upstream](#proxy-host)
 - [Website, API and streaming endpoints](#endpoint-type)
 - [TLS and HTTPS certificates](#tls)
 - [ACME certificate automation](#acme)
@@ -71,7 +71,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 
 ## Protection policy
 
-A policy is a saved collection of protection settings that you can reuse across applications. Assign it to a proxy host to choose how that application handles traffic.
+A policy is a saved collection of protection settings that you can reuse across applications. Assign it to an application to choose how that application handles traffic.
 
 An assigned policy controls bot/flood settings and its selected rules. Applications can have a default scope and additional scopes for specific client networks; assignments sharing a scope stack and compose at compile time (up to four, most protective settings win, exclusions union). The application still controls routing, headers and trusted proxies.
 
@@ -303,7 +303,7 @@ Lookups use a locally loaded database rather than a remote query for each reques
 
 If Aegis sits behind another proxy, it needs to know which proxy can report the visitor’s real IP. Trust only the devices that actually connect to Aegis and sanitize those headers.
 
-Untrusted connections use their socket IP; they cannot select an internal policy merely by sending a forwarding header. A trusted proxy is allowed to supply identity information, not automatically allowed to bypass protection. Configure trust per proxy host before using client-based policies or Geo decisions.
+Untrusted connections use their socket IP; they cannot select an internal policy merely by sending a forwarding header. A trusted proxy is allowed to supply identity information, not automatically allowed to bypass protection. Configure trust per application before using client-based policies or Geo decisions.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -359,9 +359,9 @@ Scheduled and manual sync update the local catalogue. Enabled policies following
 
 <a id="proxy-host"></a>
 
-## Proxy host and upstream
+## Application and upstream
 
-A proxy host is the application address visitors use. Its upstream is the server Aegis forwards accepted requests to.
+An application is the address visitors use, identified by its hostnames and upstream. The upstream is the server Aegis forwards accepted requests to.
 
 The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements.
 
@@ -551,7 +551,7 @@ Obtain it from the person who deployed Aegis or the deployment secret file. It i
 
 ## Upstream TLS trust
 
-This lets Aegis accept a selected private CA or backend certificate for this proxy host. It keeps hostname and expiration checks enabled.
+This lets Aegis accept a selected private CA or backend certificate for this application. It keeps hostname and expiration checks enabled.
 
 Prefer the private CA certificate so backend renewals keep working. Trusting a server certificate pins that exact certificate and requires updating it when it rotates. A server-name override selects the expected TLS identity when connecting to an IP; it does not change the HTTP Host header. Test upstream uses the current unsaved values, sends a GET without credentials, does not follow redirects, and never disables certificate verification. When Test upstream finds an unknown issuer, review the displayed subject, issuer, expiry and SHA-256 fingerprint before checking Trust a private upstream certificate. The checkbox copies that public certificate into the unsaved trust setting; it never turns off verification. Name-mismatched or expired certificates are not offered for this shortcut.
 
