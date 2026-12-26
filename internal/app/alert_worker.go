@@ -39,8 +39,9 @@ func (a *App) evaluateAlerts(ctx context.Context) error {
 		}
 	}
 	// The inbox and associated deliveries retain 30 days, capped to the newest
-	// 1000 alerts. Cleanup is bounded and does not affect access-log retention.
-	_, err := a.db.Exec(ctx, "DELETE FROM alerts WHERE id IN (SELECT id FROM alerts WHERE at<now()-interval '30 days' ORDER BY id LIMIT 1000) OR id IN (SELECT id FROM alerts ORDER BY id DESC OFFSET 1000 LIMIT 1000)")
+	// 1000 alerts. Active storage alerts are state, not history: keep them so
+	// the cleared state survives the cap and pruning.
+	_, err := a.db.Exec(ctx, "DELETE FROM alerts WHERE NOT (cleared_at IS NULL AND data->>'kind' IN ('storage_pressure','storage_growth')) AND (id IN (SELECT id FROM alerts WHERE at<now()-interval '30 days' ORDER BY id LIMIT 1000) OR id IN (SELECT id FROM alerts ORDER BY id DESC OFFSET 1000 LIMIT 1000))")
 	return err
 }
 func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
@@ -67,7 +68,7 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 	if err = json.Unmarshal(raw, &rule); err != nil {
 		return false, err
 	}
-	if !rule.Enabled || (last != nil && now.Sub(*last) < time.Duration(rule.CooldownMinutes)*time.Minute) {
+	if !rule.Enabled || (!storageAlertKind(rule.Kind) && last != nil && now.Sub(*last) < time.Duration(rule.CooldownMinutes)*time.Minute) {
 		return true, tx.Commit(ctx)
 	}
 	start := now.Add(-time.Duration(rule.WindowMinutes) * time.Minute)
@@ -123,6 +124,11 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 		// day-scale, not traffic-window scale. A feed counts when it carries a
 		// sync error or its last success is older than the threshold hours.
 		count, details, err = staleFeedMatches(ctx, tx, rule.Threshold)
+	case "storage_pressure", "storage_growth":
+		if e := a.evaluateStorageAlert(ctx, tx, storageEval{ruleID: id, rule: rule, now: now}); e != nil {
+			return false, e
+		}
+		return true, tx.Commit(ctx)
 	default:
 		return true, invalid("unsupported alert trigger")
 	}
@@ -137,17 +143,27 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 		return true, tx.Commit(ctx)
 	}
 	event := alertEvent{RuleID: id, At: now, Kind: rule.Kind, SiteID: rule.SiteID, Title: rule.Name, Details: details, Count: count, WindowStart: start, WindowEnd: now}
-	data, _ := json.Marshal(event)
-	if err = tx.QueryRow(ctx, "INSERT INTO alerts(data) VALUES($1) RETURNING id", data).Scan(&event.ID); err != nil {
-		return false, err
-	}
-	if _, err = tx.Exec(ctx, "INSERT INTO alert_deliveries(alert_id,channel_id) SELECT $1,id FROM notification_channels WHERE id=ANY($2) AND enabled", event.ID, rule.ChannelIDs); err != nil {
-		return false, err
-	}
-	if _, err = tx.Exec(ctx, "UPDATE alert_rules SET last_emitted=now() WHERE id=$1", id); err != nil {
+	if err = raiseAlert(ctx, tx, id, rule, event); err != nil {
 		return false, err
 	}
 	return true, tx.Commit(ctx)
+}
+
+// raiseAlert records one alert event, queues its enabled destinations and
+// marks the rule's last emission in the caller's transaction.
+func raiseAlert(ctx context.Context, tx pgx.Tx, ruleID int64, rule alertRule, event alertEvent) error {
+	data, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	if err = tx.QueryRow(ctx, "INSERT INTO alerts(data) VALUES($1) RETURNING id", data).Scan(&event.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO alert_deliveries(alert_id,channel_id) SELECT $1,id FROM notification_channels WHERE id=ANY($2) AND enabled", event.ID, rule.ChannelIDs); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE alert_rules SET last_emitted=now() WHERE id=$1", ruleID)
+	return err
 }
 
 // staleFeedMatches returns the rule feeds that failed their last sync or have

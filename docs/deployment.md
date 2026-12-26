@@ -212,6 +212,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `SSL_CERT_FILE`, `SSL_CERT_DIR`               | Optional operational CA trust settings                                                                              |
 | `SNAPSHOT_CACHE_FILE`                         | Unset; opt-in absolute path to encrypted recovery snapshot                                                          |
 | `SNAPSHOT_CACHE_MAX_AGE`                      | `24h`; positive and no more than `168h`                                                                             |
+| `DATABASE_VOLUME_PATH`                        | Unset; absolute path to a folder on the database volume for storage-pressure free-space sampling; the volume reads `unavailable` when unset or unreadable |
 | `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; when set, the forwarding dial skips the refused-destination guard entirely (see [Upstreams](upstreams.md)) |
 | `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set                                                   |
 

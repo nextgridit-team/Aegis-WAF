@@ -614,3 +614,17 @@ CREATE TABLE IF NOT EXISTS policy_notice_decisions(
   PRIMARY KEY(policy_id, notice)
 );
 INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;
+
+-- Version 50: database storage pressure samples and alert cleared state (#226).
+-- Samples are shared by every replica and bounded to the newest 1440 rows
+-- (24 hours at one sample a minute); nothing here changes log retention.
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS cleared_at timestamptz;
+CREATE TABLE IF NOT EXISTS storage_samples(
+  id bigserial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  database_bytes bigint NOT NULL CHECK(database_bytes>=0),
+  volume_total_bytes bigint CHECK(volume_total_bytes>=0),
+  volume_free_bytes bigint CHECK(volume_free_bytes>=0)
+);
+CREATE INDEX IF NOT EXISTS storage_samples_at ON storage_samples(at DESC,id DESC);
+INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;

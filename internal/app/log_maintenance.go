@@ -279,6 +279,7 @@ func (a *App) LogMaintenanceWorker(ctx context.Context) {
 			// Unexported rows are retained forever while a sink is broken; keep
 			// the backlog visible as gauges instead of silent table growth.
 			a.sampleUnexportedBacklog(ctx)
+			a.sampleStorage(ctx)
 			work, cancel = context.WithTimeout(ctx, 3*time.Second)
 			err = a.cleanupLogs(work)
 			cancel()

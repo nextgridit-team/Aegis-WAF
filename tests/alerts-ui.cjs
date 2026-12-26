@@ -85,6 +85,23 @@ const assert = require("node:assert/strict"),
           acknowledged_at: null,
           acknowledged_by: "",
         },
+        {
+          id: 9,
+          rule_id: 3,
+          at: "2026-11-16T12:10:00Z",
+          kind: "storage_pressure",
+          severity: "warning",
+          site_id: 0,
+          title: "Database volume",
+          details:
+            "database volume 85.0% in use (warning threshold 80%); 300.0 MiB free of 2.0 GiB",
+          count: 85,
+          window_start: "2026-11-16T12:10:00Z",
+          window_end: "2026-11-16T12:10:00Z",
+          acknowledged_at: null,
+          acknowledged_by: "",
+          cleared_at: "2026-11-16T13:00:00Z",
+        },
       ];
     await page.route("**/api/**", async (route) => {
       const req = route.request(),
@@ -107,6 +124,7 @@ const assert = require("node:assert/strict"),
             kind: body.kind,
             site_id: body.site_id,
             threshold: body.threshold,
+            critical_threshold: body.critical_threshold,
             window_minutes: body.window_minutes,
             cooldown_minutes: body.cooldown_minutes,
             channel_ids: body.channel_ids,
@@ -205,6 +223,65 @@ const assert = require("node:assert/strict"),
       .filter({ hasText: "Feeds stale" })
       .getByText("48 hours")
       .waitFor();
+    // The storage pressure trigger defaults to warning 80 and critical 90 and
+    // sends both thresholds; the rules table names the percent unit.
+    await page
+      .getByRole("button", { name: "Add alert rule", exact: true })
+      .click();
+    await dialog.waitFor();
+    await dialog
+      .getByLabel("Trigger", { exact: true })
+      .selectOption("storage_pressure");
+    assert.equal(
+      await dialog
+        .getByLabel(/percent for storage pressure/)
+        .inputValue(),
+      "80",
+    );
+    assert.equal(
+      await dialog.getByLabel(/Critical threshold/).inputValue(),
+      "90",
+    );
+    await dialog.getByLabel("Name", { exact: true }).fill("Database volume");
+    await dialog.getByLabel("Fixture receiver", { exact: true }).check();
+    await dialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(created.length, 3);
+    assert.equal(created[2].kind, "storage_pressure");
+    assert.equal(created[2].threshold, 80);
+    assert.equal(created[2].critical_threshold, 90);
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Database volume" })
+      .getByText("80% (critical 90%)")
+      .waitFor();
+    // A cleared storage alert shows its cleared time in the inbox and details.
+    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Database volume" })
+      .getByText("Database storage pressure")
+      .waitFor();
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Database volume" })
+      .getByText("Cleared", { exact: false })
+      .waitFor();
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Database volume" })
+      .getByRole("button", { name: "Details", exact: true })
+      .click();
+    const storageDetail = page.getByRole("dialog");
+    await storageDetail.waitFor();
+    await storageDetail.getByText("(warning)").waitFor();
+    await storageDetail.getByText("Cleared").waitFor();
+    await storageDetail
+      .getByRole("button", { name: "Close dialog" })
+      .click();
+    await storageDetail.waitFor({ state: "detached" });
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       assert.ok(

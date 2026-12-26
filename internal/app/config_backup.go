@@ -151,14 +151,15 @@ type exportRuleFeed struct {
 }
 
 type exportAlertRule struct {
-	Name            string   `json:"name"`
-	Enabled         bool     `json:"enabled"`
-	Kind            string   `json:"kind"`
-	Site            string   `json:"site"`
-	Threshold       int      `json:"threshold"`
-	WindowMinutes   int      `json:"window_minutes"`
-	CooldownMinutes int      `json:"cooldown_minutes"`
-	Channels        []string `json:"channels"`
+	Name              string   `json:"name"`
+	Enabled           bool     `json:"enabled"`
+	Kind              string   `json:"kind"`
+	Site              string   `json:"site"`
+	Threshold         int      `json:"threshold"`
+	CriticalThreshold int      `json:"critical_threshold,omitempty"`
+	WindowMinutes     int      `json:"window_minutes"`
+	CooldownMinutes   int      `json:"cooldown_minutes"`
+	Channels          []string `json:"channels"`
 }
 
 type exportSettings struct {

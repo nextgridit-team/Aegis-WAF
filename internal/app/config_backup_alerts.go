@@ -28,7 +28,7 @@ func (s *importScope) importAlertRules() error {
 func (s *importScope) importAlertRule(item exportAlertRule) error {
 	rule := alertRule{
 		Name: item.Name, Enabled: item.Enabled, Kind: item.Kind,
-		Threshold: item.Threshold, WindowMinutes: item.WindowMinutes, CooldownMinutes: item.CooldownMinutes,
+		Threshold: item.Threshold, CriticalThreshold: item.CriticalThreshold, WindowMinutes: item.WindowMinutes, CooldownMinutes: item.CooldownMinutes,
 	}
 	if item.Site != "" {
 		site, ok := s.sites[item.Site]
