@@ -1,0 +1,48 @@
+name: Documentation-only decision
+# Answers whether one pull request, or one merge-queue group, changes
+# documentation only. scripts/doc-only.py holds the rule and its tests. The
+# output is "true" only for an explicit documentation-only answer; every other
+# outcome leaves it empty, so the callers run every check.
+on:
+  workflow_call:
+    outputs:
+      documentation-only:
+        description: "'true' only when every changed file is documentation"
+        value: ${{ jobs.scope.outputs.documentation-only }}
+permissions:
+  contents: read
+jobs:
+  scope:
+    name: Classify the changed files
+    # Only a pull request or a merge-queue group has a changed file list to
+    # classify; every other event (main pushes, release tags, the nightly build
+    # and manual runs) leaves the output empty, so callers run every check in
+    # full.
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      documentation-only: ${{ steps.classify.outputs.documentation-only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the changed files
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          # Run the classifier from the base commit, never from the change under
+          # test: a change could otherwise rewrite the rule that decides whether
+          # its own checks are skipped.
+          if ! git cat-file -e "${BASE_SHA}:scripts/doc-only.py" 2>/dev/null; then
+            echo "::warning::the base commit does not carry scripts/doc-only.py; running every check"
+            echo "documentation-only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          classifier="$RUNNER_TEMP/doc-only.py"
+          git show "${BASE_SHA}:scripts/doc-only.py" > "$classifier"
+          python3 "$classifier" --base "$BASE_SHA" --head "$HEAD_SHA" --root . >> "$GITHUB_OUTPUT"
