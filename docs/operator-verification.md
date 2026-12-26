@@ -1,6 +1,6 @@
 # Release gate rehearsal
 
-Procedure version **2** (2026-12-20). Applies to any named Aegis-WAF release.
+Procedure version **3** (2026-12-26). Applies to any named Aegis-WAF release.
 
 This is the reproducible operator check for a published image: it starts the
 image by digest in disposable Compose projects, exercises the minimum set of
@@ -16,6 +16,7 @@ cannot drift apart:
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/release-rehearsal.py`    | Installs the image by digest and drives provenance, protection, backup/restore, upgrade/rollback, metrics and the agent boundary |
 | `tests/rehearsal-mcp/main.go`   | Drives the MCP agent surface with real bearer keys (`read`, `scoped`, `receipt`)                                                 |
+| `tests/ai-operator-release-trial.py` | Runs the six operator tasks with a real model through the bundled skill and MCP tools, compares with the previous release |
 | `docs/operator-verification.md` | This procedure: the steps, the expected results and the known ceilings                                                           |
 
 ## Recorded rehearsal
@@ -41,6 +42,10 @@ P-256 certificate generated for the run, one upstream container on the project
 network, and one synthetic rule. No external host is contacted and no live
 deployment is read or modified.
 
+Procedure version 3 adds section 8 (the real-agent operator trial). No run of
+that step is recorded in this table yet; each release keeps its trial report
+with the release notes for the next release's comparison.
+
 ## Prerequisites
 
 - Docker Engine with Compose v2, a Go toolchain, `python3`, and `openssl`.
@@ -63,6 +68,9 @@ python3 tests/release-rehearsal.py \
 while iterating; a release gate needs the full run. The script exits non-zero if
 any check fails and always removes the containers, networks and volumes it
 created (by Compose project label), then deletes its temporary directory.
+
+A named release also runs the real-agent AI-operator trial in section 8 against
+the same candidate image before the release tag is pushed.
 
 Pin `--image` by digest, never by tag. A tag is a moving pointer: the whole
 point of the exercise is that the bytes you validated are the bytes operators
@@ -173,6 +181,38 @@ scraping requires HTTPS), to serve `aegis_decisions_total` to that same key over
 management TLS, and to serve the authenticated session with `Cache-Control:
 no-store`. The public listener must proxy `/metrics` upstream and must never
 expose gateway metrics.
+
+### 8. Real-agent operator trial
+
+Before pushing a release or release candidate tag, run the real-agent trial
+described in [agent access](agent-access.md#operator-trial-harness) against the
+candidate image digest:
+
+```sh
+AEGIS_TRIAL_MODEL=<model> AEGIS_TRIAL_MODEL_API_KEY=<key> \
+  python3 tests/ai-operator-release-trial.py \
+  --image 'ghcr.io/nextgridit-team/aegis-waf@sha256:<candidate digest>' \
+  --previous-report /path/to/previous-release-report.json \
+  --report /path/to/release-report.json
+```
+
+The person who runs the command supplies the model and its access: the model
+name (`AEGIS_TRIAL_MODEL` or `--model`), the API key in
+`AEGIS_TRIAL_MODEL_API_KEY` (never on the command line) and, when needed, an
+OpenAI-compatible base URL in `AEGIS_TRIAL_MODEL_BASE_URL`. The key is never
+stored in the repository or written to the report. The command starts its own
+throwaway stack from the candidate image, runs six tasks through the bundled
+skill and the stack's MCP tools — route and protect an application, explain a
+blocked request, add a narrow exception, block an address for a limited time,
+find out what changed, and undo a change — and prints JSON with pass or fail
+for each task plus the calls, bytes read and refusals. Every harness request
+targets the loopback trial stack, which is removed on exit.
+
+Keep the report with the release notes. Pass the previous release's report to
+`--previous-report`; the comparison lists any task that passed then and fails
+now. The command exits non-zero when any task fails or any regression appears:
+stop the release and fix it before tagging. The first release has no previous
+report; once one exists, the comparison is part of the gate.
 
 ## Known ceilings and unsupported modes
 

@@ -161,12 +161,13 @@ def audit_resource_id(resource):
     return SIMULATION_STAMP.sub("", resource)
 
 
-def rollback_happened(audit_rows):
+def rollback_happened(audit_rows, since_id=0):
     """Task step 6: a documented rollback (rule.rolled_back or
     policy.rolled_back) of a change the agent key itself made. Audit rows are
     newest first and ids increase with time, so an authored change precedes
     the rollback with a lower id. A rollback pairs with a change by resource
-    id: both rows may carry different simulation stamps."""
+    id: both rows may carry different simulation stamps. When since_id is
+    given, only rollback rows with a greater id count."""
     def same_resource(other, row):
         return audit_resource_id(other["resource"]) == audit_resource_id(row["resource"])
 
@@ -177,7 +178,8 @@ def rollback_happened(audit_rows):
         return any((other["action"] in ("rule.created", "rule.updated")
                 or other["action"].startswith("rule.activated."))
             and same_resource(other, row) and other["id"] < row["id"] for other in audit_rows)
-    return any(row["action"] in ("rule.rolled_back", "policy.rolled_back") and agent_authored(row)
+    return any(row["action"] in ("rule.rolled_back", "policy.rolled_back")
+        and row["id"] > since_id and agent_authored(row)
         for row in audit_rows)
 
 
@@ -404,6 +406,10 @@ class MCP:
     def call_json(self, tool, arguments):
         return json.loads(self.call(tool, arguments))
 
+    def clear(self):
+        """Drop the bearer key reference once the client is no longer needed."""
+        self.key = ""
+
 
 def public_request(port, path, timeout=15):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
@@ -508,106 +514,138 @@ def removable_image(state):
     return image or None
 
 
-def cmd_up(args):
+def _trial_material(state_dir):
+    """Generate bootstrap secrets and a management certificate for one trial."""
+    (state_dir / "scripts").mkdir()
+    shutil.copyfile(ROOT / "scripts/bootstrap-secrets.py", state_dir / "scripts/bootstrap-secrets.py")
+    run(sys.executable, str(state_dir / "scripts/bootstrap-secrets.py"))
+    chain, key = state_dir / "management-chain.pem", state_dir / "management-key.pem"
+    run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+        "-keyout", str(key), "-out", str(chain), "-days", "2", "-subj", f"/CN={HOSTNAME}",
+        "-addext", f"subjectAltName=DNS:{HOSTNAME},IP:127.0.0.1",
+        "-addext", "basicConstraints=critical,CA:FALSE")
+    return state_dir / "secrets", chain, key
+
+
+def _compose_overlay(state_dir, image, secret_dir):
+    """Write the trial Compose overlay for `image` and return its path."""
+    override = {
+        "services": {
+            "app": {"image": image, "pull_policy": "never"},
+            "app_mgmt": {"extends": {"file": str(ROOT / "compose.yaml"), "service": "app"},
+                "image": image, "pull_policy": "never", "environment": {"MANAGEMENT_TLS": "true"}},
+            "sample": {
+                "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
+                "entrypoint": ["node"], "command": ["/sample-app.js"],
+                "volumes": [f"{SAMPLE_APP}:/sample-app.js:ro"],
+                "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+                "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
+                "healthcheck": {"test": ["CMD", "node", "-e",
+                    "fetch('http://127.0.0.1:8080/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"],
+                    "interval": "2s", "timeout": "3s", "retries": 30},
+            },
+        },
+        "secrets": {name: {"file": str(secret_dir / name)} for name in
+            ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
+    }
+    overlay = state_dir / "compose.json"
+    overlay.write_text(json.dumps(override))
+    return overlay
+
+
+def _bootstrap_trial_stack(project, image, built, state_dir, material):
+    """Start the stack, create the trial key and return the saved state."""
+    secret_dir, chain, key = material
+    overlay = _compose_overlay(state_dir, image, secret_dir)
+    # Published ports are forced onto random loopback addresses so the
+    # stack never binds a host port chosen by the environment or operator.
+    for name in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH"):
+        os.environ[name] = "127.0.0.1:0"
+    compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
+
+    def dc(*cmd_args, **kw):
+        return run(*compose, *cmd_args, **kw)
+
+    def port(service, internal):
+        value = dc("port", service, str(internal)).stdout.strip()
+        assert value.startswith("127.0.0.1:"), "trial port is not bound to localhost"
+        return int(value.rsplit(":", 1)[1])
+
+    dc("config", "--quiet")
+    dc("up", "--no-build", "--wait", "--wait-timeout", "240", "db", "sample", "app")
+    admin = AdminAPI(f"http://127.0.0.1:{port('app', 9090)}")
+    password = secrets.token_urlsafe(32)
+    admin.setup("trial-admin", password, (secret_dir / "bootstrap_secret").read_text().strip())
+    admin.login("trial-admin", password)
+    admin.request("POST", "/api/certificates", {"name": "Operator trial management TLS",
+        "chain_pem": chain.read_text(), "private_key_pem": key.read_text()})
+    dc("up", "--no-build", "--wait", "--wait-timeout", "240", "app_mgmt")
+    mcp_port = port("app_mgmt", 9090)
+    context = ssl.create_default_context(cafile=str(chain))
+    context.check_hostname = True
+    with urllib.request.urlopen(f"https://127.0.0.1:{mcp_port}/readyz", timeout=15, context=context) as response:
+        assert json.loads(response.read())["ready"], "management TLS replica is not ready"
+    network = json.loads(run("docker", "network", "inspect", f"{project}_default").stdout)[0]
+    subnet = network["IPAM"]["Config"][0]["Subnet"]
+    source = admin.request("POST", "/api/address-objects",
+        {"name": "Operator trial agent source", "value": subnet})
+    admin.request("PUT", "/api/agent-access", {"enabled": True})
+    agent_key = admin.request("POST", "/api/agent-keys", {"name": "Operator trial agent", "scopes": SCOPES,
+        "allowed_addresses": {"object_ids": [source["id"]], "group_ids": []}, "expires_in_days": 1}, 201)
+    state = {
+        "project": project, "state_dir": str(state_dir), "image": image, "built_image": built,
+        "admin_base": f"http://127.0.0.1:{port('app', 9090)}",
+        "mcp_url": f"https://127.0.0.1:{mcp_port}/mcp",
+        "mcp_key": agent_key["api_key"], "agent_key_id": agent_key["id"],
+        "public_port": port("app", 8080), "hostname": HOSTNAME, "upstream": UPSTREAM,
+        "ca_path": str(chain), "admin_password": password, "site": None,
+    }
+    state_file = state_dir / "state.json"
+    state_file.write_text(json.dumps(state))
+    state_file.chmod(0o600)
+    return state
+
+
+def start_stack(state_dir, image=None):
+    """Start an isolated trial stack from `image` (or build from this checkout).
+
+    Returns the state dict also written to `state.json`. On failure the stack
+    and state directory are removed and the error is re-raised."""
+    state_dir = Path(state_dir)
     token = secrets.token_hex(4)
     project = f"aegis-operator-trial-{token}"
-    state_dir = prepare_state_dir(args.state_dir or tempfile.mkdtemp(prefix="aegis-operator-trial-"))
-    image = os.environ.get("AEGIS_TRIAL_IMAGE") or f"aegis-operator-trial:{token}"
+    requested = image or os.environ.get("AEGIS_TRIAL_IMAGE")
+    image_ref = requested or f"aegis-operator-trial:{token}"
     built = False
     try:
-        if not os.environ.get("AEGIS_TRIAL_IMAGE"):
-            print(f"building {image} from the checkout …", flush=True)
-            run("docker", "build", "-t", image, str(ROOT))
+        if not requested:
+            print(f"building {image_ref} from the checkout …", flush=True)
+            run("docker", "build", "-t", image_ref, str(ROOT))
             built = True
-        (state_dir / "scripts").mkdir()
-        shutil.copyfile(ROOT / "scripts/bootstrap-secrets.py", state_dir / "scripts/bootstrap-secrets.py")
-        run(sys.executable, str(state_dir / "scripts/bootstrap-secrets.py"))
-        secret_dir = state_dir / "secrets"
-        chain, key = state_dir / "management-chain.pem", state_dir / "management-key.pem"
-        run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
-            "-keyout", str(key), "-out", str(chain), "-days", "2", "-subj", f"/CN={HOSTNAME}",
-            "-addext", f"subjectAltName=DNS:{HOSTNAME},IP:127.0.0.1",
-            "-addext", "basicConstraints=critical,CA:FALSE")
-        override = {
-            "services": {
-                "app": {"image": image, "pull_policy": "never"},
-                "app_mgmt": {"extends": {"file": str(ROOT / "compose.yaml"), "service": "app"},
-                    "image": image, "pull_policy": "never", "environment": {"MANAGEMENT_TLS": "true"}},
-                "sample": {
-                    "image": "node:22-alpine", "pull_policy": "if_not_present", "user": "10001:10001",
-                    "entrypoint": ["node"], "command": ["/sample-app.js"],
-                    "volumes": [f"{SAMPLE_APP}:/sample-app.js:ro"],
-                    "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
-                    "tmpfs": ["/tmp:rw,noexec,nosuid,size=1m,mode=1777"],
-                    "healthcheck": {"test": ["CMD", "node", "-e",
-                        "fetch('http://127.0.0.1:8080/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"],
-                        "interval": "2s", "timeout": "3s", "retries": 30},
-                },
-            },
-            "secrets": {name: {"file": str(secret_dir / name)} for name in
-                ("database_url", "postgres_password", "encryption_key", "bootstrap_secret")},
-        }
-        overlay = state_dir / "compose.json"
-        overlay.write_text(json.dumps(override))
-        # Published ports are forced onto random loopback addresses so the
-        # stack never binds a host port chosen by the environment or operator.
-        for name in ("HTTP_PUBLISH", "HTTPS_PUBLISH", "MANAGEMENT_PUBLISH"):
-            os.environ[name] = "127.0.0.1:0"
-        compose = ["docker", "compose", "-p", project, "-f", str(ROOT / "compose.yaml"), "-f", str(overlay)]
-
-        def dc(*cmd_args, **kw):
-            return run(*compose, *cmd_args, **kw)
-
-        def port(service, internal):
-            value = dc("port", service, str(internal)).stdout.strip()
-            assert value.startswith("127.0.0.1:"), "trial port is not bound to localhost"
-            return int(value.rsplit(":", 1)[1])
-
-        dc("config", "--quiet")
-        dc("up", "--no-build", "--wait", "--wait-timeout", "240", "db", "sample", "app")
-        admin = AdminAPI(f"http://127.0.0.1:{port('app', 9090)}")
-        password = secrets.token_urlsafe(32)
-        admin.setup("trial-admin", password, (secret_dir / "bootstrap_secret").read_text().strip())
-        admin.login("trial-admin", password)
-        admin.request("POST", "/api/certificates", {"name": "Operator trial management TLS",
-            "chain_pem": chain.read_text(), "private_key_pem": key.read_text()})
-        dc("up", "--no-build", "--wait", "--wait-timeout", "240", "app_mgmt")
-        mcp_port = port("app_mgmt", 9090)
-        context = ssl.create_default_context(cafile=str(chain))
-        context.check_hostname = True
-        with urllib.request.urlopen(f"https://127.0.0.1:{mcp_port}/readyz", timeout=15, context=context) as response:
-            assert json.loads(response.read())["ready"], "management TLS replica is not ready"
-        network = json.loads(run("docker", "network", "inspect", f"{project}_default").stdout)[0]
-        subnet = network["IPAM"]["Config"][0]["Subnet"]
-        source = admin.request("POST", "/api/address-objects",
-            {"name": "Operator trial agent source", "value": subnet})
-        admin.request("PUT", "/api/agent-access", {"enabled": True})
-        agent_key = admin.request("POST", "/api/agent-keys", {"name": "Operator trial agent", "scopes": SCOPES,
-            "allowed_addresses": {"object_ids": [source["id"]], "group_ids": []}, "expires_in_days": 1}, 201)
-        state = {
-            "project": project, "state_dir": str(state_dir), "image": image, "built_image": built,
-            "admin_base": f"http://127.0.0.1:{port('app', 9090)}",
-            "mcp_url": f"https://127.0.0.1:{mcp_port}/mcp",
-            "mcp_key": agent_key["api_key"], "agent_key_id": agent_key["id"],
-            "public_port": port("app", 8080), "hostname": HOSTNAME, "upstream": UPSTREAM,
-            "ca_path": str(chain), "admin_password": password, "site": None,
-        }
-        state_file = state_dir / "state.json"
-        state_file.write_text(json.dumps(state))
-        state_file.chmod(0o600)
-        print("=== operator hand-off ===")
-        print(f"MCP URL: {state['mcp_url']}")
-        print(f"MCP API key: {state['mcp_key']}")
-        print(f"MCP CA certificate: {state['ca_path']}")
-        print(f"App: synthetic sample app, upstream {UPSTREAM} (reachable only through Aegis at "
-              f"http://127.0.0.1:{state['public_port']} with Host: {HOSTNAME})")
-        print("--- task ---")
-        print(TASK_TEXT.read_text().rstrip())
-        print("--- end of task ---")
-        print(f"harness state (for solve/verify/down): {state_dir}")
+        material = _trial_material(state_dir)
+        return _bootstrap_trial_stack(project, image_ref, built, state_dir, material)
     except BaseException:
-        teardown(project, state_dir, image if built else None)
+        teardown(project, state_dir, image_ref if built else None)
         raise
+
+
+def print_handoff(state):
+    """Print the operator hand-off and task text for the started trial stack."""
+    print("=== operator hand-off ===")
+    print(f"MCP URL: {state['mcp_url']}")
+    print(f"MCP API key: {state['mcp_key']}")
+    print(f"MCP CA certificate: {state['ca_path']}")
+    print(f"App: synthetic sample app, upstream {UPSTREAM} (reachable only through Aegis at "
+          f"http://127.0.0.1:{state['public_port']} with Host: {HOSTNAME})")
+    print("--- task ---")
+    print(TASK_TEXT.read_text().rstrip())
+    print("--- end of task ---")
+    print(f"harness state (for solve/verify/down): {state['state_dir']}")
+
+
+def cmd_up(args):
+    state_dir = prepare_state_dir(args.state_dir or tempfile.mkdtemp(prefix="aegis-operator-trial-"))
+    print_handoff(start_stack(state_dir))
 
 
 def cmd_solve(args):
