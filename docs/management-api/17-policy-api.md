@@ -18,6 +18,17 @@ The upstream probe can return public `certificate:{pem,sha256,subject,issuer,not
 - `POST /api/policies/{id}/rollback`: body `{revision, target_revision}`. `revision` is the current stored revision (stale → 409 `policy changed; reload before rollback`); `target_revision` names the history snapshot to restore (absent → 404 `policy version not found`). The restored spec is re-validated, a community mitigation selection is pinned (`update_mode:"pinned"`) so a later feed sync cannot undo the deliberate rollback, the stored revision is bumped by one, a history row is recorded, assignment composition is re-checked (409) and `policy.rolled_back` is audited. Response: `{"rolled_back":true}`. Requires the MCP `enforce` scope with a simulation receipt.
 - `DELETE /api/policies/{id}`: body `{revision}`; a missing policy or a stale revision returns 409 `policy changed or was removed; reload before deleting`. Deletion re-checks assignment composition and audits `policy.deleted`; the response is `{"deleted":true}`.
 
+## Small named policy edits
+
+`POST /api/policies/{id}/edits` changes one named field of a stored policy without sending the whole policy back. The body is `{revision, edit}`: `revision` is the stored revision the edit is based on (a missing, zero or stale revision returns 409 `policy changed; reload before saving`; an unknown id returns 404 `policy not found`), and `edit` names only the change:
+
+- `add_scoped_exclusion` or `remove_scoped_exclusion` with `scoped_exclusion` (one entry in the same shape as `managed_signatures.scoped_exclusions`; removal matches the stored scope of rule IDs, path prefix, parameters and client CIDRs, ignoring its expiry).
+- `set_mode` with `mode` (`off`, `observe` or `block`) for the policy mode.
+- `set_threshold` with `threshold` (`inbound_threshold` or `outbound_threshold`) and `value` (1–100) for the managed-signature anomaly thresholds.
+- `add_rule` or `remove_rule` with `group` (the stored group name) and `rule_id` (a library rule ID).
+
+Each edit rebuilds the stored spec and its unchanged application assignments inside one transaction and saves them through the same code as `PUT /api/policies/{id}`, so validation, assignment composition, permission checks, the MCP simulation receipt requirement, tighten-only classification and the `policy.saved` audit apply unchanged. Fields the edit does not name keep their stored values. The response is `{id, revision, changed}`, where `revision` is the newly stored revision and `changed` lists the top-level spec fields that differ from the prior revision — never the whole policy. Requires the MCP `enforce` scope and a simulation receipt for MCP callers.
+
 ## Policy notice decisions
 
 - `GET /api/policies` and MCP `list_policies` include `client_risk_zero_weights_notice`: true while the stored spec carries both `client_risk.weights.trap_path` and `client_risk.weights.canary_trip` at 0 and no operator choice has been recorded for that policy.

@@ -550,148 +550,258 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	if e != nil {
 		return e
 	}
-	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		ctx := r.Context()
-		frozen := map[int64]policyRule{}
-		var priorFrozen map[int64]policyRule
-		var priorSpec policySpec
-		var priorRaw []byte
-		hasPrior := false
-		if id != 0 {
-			var version int64
-			var raw []byte
-			if e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&version, &raw); errors.Is(e, pgx.ErrNoRows) {
-				return apiError{404, "policy not found"}
-			} else if e != nil {
-				return e
-			}
-			if version != input.Revision {
-				return apiError{409, "policy changed; reload before saving"}
-			}
-			var prior policySpec
-			if e := json.Unmarshal(raw, &prior); e != nil {
-				return e
-			}
-			priorSpec, priorRaw, hasPrior = prior, raw, true
-			if input.Spec.Community == nil && prior.Community != nil {
-				input.Spec.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
-				for _, r := range prior.Community.Rules {
-					input.Spec.Community.RuleIDs = append(input.Spec.Community.RuleIDs, r.RuleID)
-				}
-			}
-			if input.Spec.Community != nil && input.Spec.Community.Mode == "" && prior.Community != nil {
-				input.Spec.Community.Mode = prior.Community.Mode
-			}
-			if input.Spec.Community != nil && input.Spec.Community.UpdateMode == "" && prior.Community != nil {
-				input.Spec.Community.UpdateMode = prior.Community.UpdateMode
-			}
-			// Older API clients and agent translations that omit the technology
-			// selection must not clear an operator's stored selection; an explicit
-			// empty list still clears it.
-			if input.Spec.Community != nil && input.Spec.Community.Technologies == nil && prior.Community != nil {
-				input.Spec.Community.Technologies = prior.Community.Technologies
-			}
-			// The stored side always resolves from the policy's own
-			// snapshots; the incoming side may drop entries from its map
-			// through refresh input, so the two maps stay separate.
-			priorFrozen = storedPolicyRuleSnapshots(prior)
-			if !input.RefreshRules {
-				frozen = storedPolicyRuleSnapshots(prior)
-			}
-		}
-		if len(input.RefreshRuleIDs) > 100 {
-			return invalid("at most 100 targeted rule refreshes")
-		}
-		for _, ruleID := range input.RefreshRuleIDs {
-			if ruleID < 1 {
-				return invalid("invalid targeted rule ID")
-			}
-			delete(frozen, ruleID)
-		}
-		spec, e := a.normalizePolicy(ctx, tx, input.Spec, frozen)
-		if e != nil {
-			return e
-		}
-		if i.TightenOnly && hasPrior {
-			// #224: a tighten-only key's policy save must not loosen
-			// protection — the delta classifier runs inside this
-			// transaction, against the spec and assignments the key
-			// actually sees. The stored spec is re-resolved through
-			// the same normalization the incoming spec passes, from
-			// the policy's own stored rule snapshots, so the comparison
-			// sees the policy's settings, not the shape either spec was
-			// stored in.
-			priorCanon, e := a.canonicalPolicySpec(ctx, tx, priorRaw, priorFrozen)
-			if e != nil {
-				return e
-			}
-			if e := a.tightenPolicySave(ctx, tx, tightenPolicyCheck{policyID: id, actor: i.Username, caps: i.AgentCaps, prior: priorCanon, next: spec, assignments: input.Applications}); e != nil {
-				return e
-			}
-		}
-		raw, _ := json.Marshal(spec)
-		if id == 0 {
-			// No policy-count cap: scale is bounded by hardware, not by the
-			// number of policies (#236 — shared engines mean each policy no
-			// longer mints its own Coraza engine).
-			if e = tx.QueryRow(ctx, "INSERT INTO policies(spec) VALUES($1) RETURNING id", raw).Scan(&id); e != nil {
-				return e
-			}
-		} else {
-			var version int64
-			if e = tx.QueryRow(ctx, "SELECT revision FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&version); errors.Is(e, pgx.ErrNoRows) {
-				return apiError{404, "policy not found"}
-			} else if e != nil {
-				return e
-			}
-			if version != input.Revision {
-				return apiError{409, "policy changed; reload before saving"}
-			}
-			if _, e = tx.Exec(ctx, "UPDATE policies SET spec=$2,revision=revision+1 WHERE id=$1", id, raw); e != nil {
-				return e
-			}
-		}
-		if _, e = tx.Exec(ctx, "DELETE FROM policy_assignments WHERE policy_id=$1", id); e != nil {
-			return e
-		}
-		for _, assignment := range input.Applications {
-			var exists bool
-			if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", assignment.SiteID).Scan(&exists); e != nil {
-				return e
-			}
-			if !exists {
-				return invalid("an assigned application no longer exists")
-			}
-			// Stacked scopes: assignments with the same client scope compose at
-			// compile time, so a second default or same-scope CIDR policy joins
-			// the scope instead of displacing it. Priority orders scopes and the
-			// members inside a scope (ties break by policy id); the uniqueness
-			// constraint is gone, composition caps apply in checkPolicyAssignments.
-			if _, e = tx.Exec(ctx, "INSERT INTO policy_assignments(policy_id,site_id,source_cidrs,priority) VALUES($1,$2,$3,$4)", id, assignment.SiteID, assignment.SourceCIDRs, assignment.Priority); e != nil {
-				return e
-			}
-		}
-		if e = checkPolicyAssignments(ctx, tx); e != nil {
-			return e
-		}
-		if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) SELECT id,revision,spec,$2 FROM policies WHERE id=$1", id, i.Username); e != nil {
-			return e
-		}
-		if hasPrior && clientRiskZeroWeights(priorSpec) && !clientRiskZeroWeights(spec) {
-			if e := recordPolicyNoticeDecision(ctx, tx, id, "restore_defaults", i.Username); e != nil {
-				return e
-			}
-		}
-		if e := validateAddressConsumers(ctx, tx); e != nil {
-			return e
-		}
-		return audit(ctx, tx, i.Username, "policy.saved", strconv.FormatInt(id, 10))
+	ctx := r.Context()
+	var result policySaveResult
+	e = a.change(ctx, func(tx pgx.Tx) error {
+		var err error
+		result, err = a.savePolicyTx(ctx, tx, id, input, i)
+		return err
 	})
 	if e != nil {
 		return e
 	}
-	respond(w, 200, map[string]int64{"id": id})
+	respond(w, 200, map[string]int64{"id": result.ID})
 	return nil
+}
+
+// policySaveResult is one policy write's outcome: the stored policy id, the
+// revision this write produced and the top-level spec fields that differed
+// from the previous revision (nil on create).
+type policySaveResult struct {
+	ID       int64
+	Revision int64
+	Changed  []string
+}
+
+// policySavePrior carries the stored state one policy save builds on: the
+// prior spec and raw JSON, the stored frozen rule snapshots, and the snapshot
+// map the incoming spec resolves through (which refresh input may narrow).
+type policySavePrior struct {
+	id                  int64
+	spec                policySpec
+	raw                 []byte
+	frozen, priorFrozen map[int64]policyRule
+	hasPrior            bool
+}
+
+// savePolicyTx validates and stores one complete policy write inside the
+// caller's transaction. A full save and a named edit both enter here, so
+// validation, revision checks, assignment composition, tighten-only
+// classification, history and audit are one code path.
+func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input policyInput, i identity) (policySaveResult, error) {
+	result := policySaveResult{ID: id}
+	prior, e := a.loadPolicySavePrior(ctx, tx, id, &input)
+	if e != nil {
+		return result, e
+	}
+	if e := narrowRefreshRules(input.RefreshRuleIDs, prior.frozen); e != nil {
+		return result, e
+	}
+	spec, e := a.normalizeSavePolicy(ctx, tx, &input, prior, i)
+	if e != nil {
+		return result, e
+	}
+	raw, e := json.Marshal(spec)
+	if e != nil {
+		return result, e
+	}
+	id, revision, e := storePolicyRow(ctx, tx, id, input.Revision, raw)
+	if e != nil {
+		return result, e
+	}
+	result.ID, result.Revision = id, revision
+	if prior.hasPrior {
+		result.Changed = revisionChanged(prior.raw, raw)
+	}
+	if e := replacePolicyAssignments(ctx, tx, id, input.Applications); e != nil {
+		return result, e
+	}
+	if e := recordPolicySave(ctx, tx, policySaveRecord{id: id, spec: spec, prior: prior, actor: i.Username}); e != nil {
+		return result, e
+	}
+	return result, nil
+}
+
+// loadPolicySavePrior locks the policy row, checks the caller's revision,
+// inherits community defaults that older clients omit, and loads the stored
+// frozen rule snapshots.
+func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, input *policyInput) (policySavePrior, error) {
+	prior := policySavePrior{id: id, frozen: map[int64]policyRule{}}
+	if id == 0 {
+		return prior, nil
+	}
+	var version int64
+	var raw []byte
+	if e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&version, &raw); errors.Is(e, pgx.ErrNoRows) {
+		return prior, apiError{404, "policy not found"}
+	} else if e != nil {
+		return prior, e
+	}
+	if version != input.Revision {
+		return prior, apiError{409, "policy changed; reload before saving"}
+	}
+	var stored policySpec
+	if e := json.Unmarshal(raw, &stored); e != nil {
+		return prior, e
+	}
+	prior.spec, prior.raw, prior.hasPrior = stored, raw, true
+	inheritSaveCommunityDefaults(&input.Spec, &stored)
+	// The stored side always resolves from the policy's own snapshots; the
+	// incoming side may drop entries from its map through refresh input, so
+	// the two maps stay separate.
+	prior.priorFrozen = storedPolicyRuleSnapshots(stored)
+	if !input.RefreshRules {
+		prior.frozen = storedPolicyRuleSnapshots(stored)
+	}
+	return prior, nil
+}
+
+// inheritSaveCommunityDefaults keeps a save that omits the community
+// selection's mode, update mode or technology list from clearing the stored
+// values; an explicit empty technology list still clears it.
+func inheritSaveCommunityDefaults(input *policySpecInput, prior *policySpec) {
+	if input.Community == nil && prior.Community != nil {
+		input.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
+		for _, rule := range prior.Community.Rules {
+			input.Community.RuleIDs = append(input.Community.RuleIDs, rule.RuleID)
+		}
+	}
+	if input.Community == nil || prior.Community == nil {
+		return
+	}
+	if input.Community.Mode == "" {
+		input.Community.Mode = prior.Community.Mode
+	}
+	if input.Community.UpdateMode == "" {
+		input.Community.UpdateMode = prior.Community.UpdateMode
+	}
+	if input.Community.Technologies == nil {
+		input.Community.Technologies = prior.Community.Technologies
+	}
+}
+
+// narrowRefreshRules removes the targeted rule refreshes from the frozen
+// snapshot map after checking the request bounds.
+func narrowRefreshRules(ids []int64, frozen map[int64]policyRule) error {
+	if len(ids) > 100 {
+		return invalid("at most 100 targeted rule refreshes")
+	}
+	for _, ruleID := range ids {
+		if ruleID < 1 {
+			return invalid("invalid targeted rule ID")
+		}
+		delete(frozen, ruleID)
+	}
+	return nil
+}
+
+// normalizeSavePolicy normalizes the incoming spec and runs the tighten-only
+// classifier against the canonical stored spec inside the save's transaction.
+func (a *App) normalizeSavePolicy(ctx context.Context, tx pgx.Tx, input *policyInput, prior policySavePrior, i identity) (policySpec, error) {
+	spec, e := a.normalizePolicy(ctx, tx, input.Spec, prior.frozen)
+	if e != nil {
+		return policySpec{}, e
+	}
+	if !i.TightenOnly || !prior.hasPrior {
+		return spec, nil
+	}
+	// #224: a tighten-only key's policy save must not loosen protection — the
+	// delta classifier runs inside this transaction, against the spec and
+	// assignments the key actually sees. The stored spec is re-resolved
+	// through the same normalization the incoming spec passes, from the
+	// policy's own stored rule snapshots, so the comparison sees the policy's
+	// settings, not the shape either spec was stored in.
+	priorCanon, e := a.canonicalPolicySpec(ctx, tx, prior.raw, prior.priorFrozen)
+	if e != nil {
+		return policySpec{}, e
+	}
+	check := tightenPolicyCheck{policyID: prior.id, actor: i.Username, caps: i.AgentCaps, prior: priorCanon, next: spec, assignments: input.Applications}
+	if e := a.tightenPolicySave(ctx, tx, check); e != nil {
+		return policySpec{}, e
+	}
+	return spec, nil
+}
+
+// storePolicyRow inserts or updates the stored policy spec and returns the
+// policy id and stored revision this write produced.
+func storePolicyRow(ctx context.Context, tx pgx.Tx, id, expectedRevision int64, raw []byte) (int64, int64, error) {
+	var revision int64
+	if id == 0 {
+		// No policy-count cap: scale is bounded by hardware, not by the
+		// number of policies (#236 — shared engines mean each policy no
+		// longer mints its own Coraza engine).
+		if e := tx.QueryRow(ctx, "INSERT INTO policies(spec) VALUES($1) RETURNING id,revision", raw).Scan(&id, &revision); e != nil {
+			return 0, 0, e
+		}
+		return id, revision, nil
+	}
+	var version int64
+	if e := tx.QueryRow(ctx, "SELECT revision FROM policies WHERE id=$1 FOR UPDATE", id).Scan(&version); errors.Is(e, pgx.ErrNoRows) {
+		return 0, 0, apiError{404, "policy not found"}
+	} else if e != nil {
+		return 0, 0, e
+	}
+	if version != expectedRevision {
+		return 0, 0, apiError{409, "policy changed; reload before saving"}
+	}
+	if e := tx.QueryRow(ctx, "UPDATE policies SET spec=$2,revision=revision+1 WHERE id=$1 RETURNING revision", id, raw).Scan(&revision); e != nil {
+		return 0, 0, e
+	}
+	return id, revision, nil
+}
+
+// replacePolicyAssignments stores the complete intended assignment set and
+// re-checks composition.
+func replacePolicyAssignments(ctx context.Context, tx pgx.Tx, id int64, assignments []policyAssignment) error {
+	if _, e := tx.Exec(ctx, "DELETE FROM policy_assignments WHERE policy_id=$1", id); e != nil {
+		return e
+	}
+	for _, assignment := range assignments {
+		var exists bool
+		if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sites WHERE id=$1)", assignment.SiteID).Scan(&exists); e != nil {
+			return e
+		}
+		if !exists {
+			return invalid("an assigned application no longer exists")
+		}
+		// Stacked scopes: assignments with the same client scope compose at
+		// compile time, so a second default or same-scope CIDR policy joins
+		// the scope instead of displacing it. Priority orders scopes and the
+		// members inside a scope (ties break by policy id); the uniqueness
+		// constraint is gone; composition caps apply in checkPolicyAssignments.
+		if _, e := tx.Exec(ctx, "INSERT INTO policy_assignments(policy_id,site_id,source_cidrs,priority) VALUES($1,$2,$3,$4)", id, assignment.SiteID, assignment.SourceCIDRs, assignment.Priority); e != nil {
+			return e
+		}
+	}
+	return checkPolicyAssignments(ctx, tx)
+}
+
+// policySaveRecord carries the values recordPolicySave persists after a
+// policy row and its assignments are stored.
+type policySaveRecord struct {
+	id    int64
+	spec  policySpec
+	prior policySavePrior
+	actor string
+}
+
+// recordPolicySave writes the revision-history row, the client-risk notice
+// decision when a save restores defaults, addresses-consumer validation and
+// the policy.saved audit row.
+func recordPolicySave(ctx context.Context, tx pgx.Tx, record policySaveRecord) error {
+	id, actor := record.id, record.actor
+	if _, e := tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) SELECT id,revision,spec,$2 FROM policies WHERE id=$1", id, actor); e != nil {
+		return e
+	}
+	if record.prior.hasPrior && clientRiskZeroWeights(record.prior.spec) && !clientRiskZeroWeights(record.spec) {
+		if e := recordPolicyNoticeDecision(ctx, tx, id, "restore_defaults", actor); e != nil {
+			return e
+		}
+	}
+	if e := validateAddressConsumers(ctx, tx); e != nil {
+		return e
+	}
+	return audit(ctx, tx, actor, "policy.saved", strconv.FormatInt(id, 10))
 }
 func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	catalog, e := loadAddressCatalog(ctx, tx)
@@ -834,6 +944,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/policies/{id}/client-risk-zero-weights/keep-off", a.wrap(true, a.keepClientRiskZeroWeightsOff))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
+	m.HandleFunc("POST /api/policies/{id}/edits", a.wrap(true, a.editPolicy))
 	m.HandleFunc("POST /api/policies/{id}/canary", a.wrap(true, a.submitCanary))
 	m.HandleFunc("GET /api/policies/{id}/canary", a.wrap(true, a.canaryStateEndpoint))
 	m.HandleFunc("POST /api/policies/{id}/canary/promote", a.wrap(true, a.promoteCanaryEndpoint))
@@ -945,8 +1056,10 @@ func historyLimit(r *http.Request) (int, error) {
 }
 
 // revisionChanged lists the top-level payload fields that differ between a
-// revision and the previous one. It returns nil when there is no previous
-// revision to compare against or when either payload is unreadable.
+// revision and the previous one. Values are compared in canonical JSON form,
+// so PostgreSQL jsonb formatting and Go's compact encoding agree. It returns
+// nil when there is no previous revision to compare against or when either
+// payload is unreadable.
 func revisionChanged(previous, current []byte) []string {
 	var before, after map[string]json.RawMessage
 	if e := json.Unmarshal(previous, &before); e != nil {
@@ -957,7 +1070,8 @@ func revisionChanged(previous, current []byte) []string {
 	}
 	changed := []string{}
 	for key, value := range after {
-		if prior, ok := before[key]; !ok || !bytes.Equal(bytes.TrimSpace(prior), bytes.TrimSpace(value)) {
+		prior, ok := before[key]
+		if !ok || !sameJSONValue(prior, value) {
 			changed = append(changed, key)
 		}
 	}
@@ -968,6 +1082,32 @@ func revisionChanged(previous, current []byte) []string {
 	}
 	sort.Strings(changed)
 	return changed
+}
+
+// sameJSONValue reports whether two JSON values are equal regardless of key
+// order or whitespace.
+func sameJSONValue(left, right json.RawMessage) bool {
+	canonicalLeft, e := canonicalJSONValue(left)
+	if e != nil {
+		return false
+	}
+	canonicalRight, e := canonicalJSONValue(right)
+	if e != nil {
+		return false
+	}
+	return bytes.Equal(canonicalLeft, canonicalRight)
+}
+
+// canonicalJSONValue decodes one JSON value with number text preserved and
+// re-encodes it with sorted object keys and no extra whitespace.
+func canonicalJSONValue(raw json.RawMessage) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if e := decoder.Decode(&value); e != nil {
+		return nil, e
+	}
+	return json.Marshal(value)
 }
 
 // listPolicyHistory returns a policy's recorded revisions. The default form

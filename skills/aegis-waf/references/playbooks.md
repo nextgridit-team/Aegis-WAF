@@ -26,7 +26,24 @@ Replace example IDs and ranges with discovered resources. Read the current contr
 
 3. Confirm the combination matches operator intent: path and client predicates combine, and parameter targets exempt only those arguments for those IDs. This example is an exception entry, not a complete policy-update body.
 4. For custom rules, replay retained suspicious and benign samples before activation. Missing facts produce unknown. For CRS settings, use approved isolated transaction tests; selected fact replay cannot reconstruct a full CRS transaction.
-5. Simulate the exact management mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the authorized identical change using that receipt, the current revision and complete intended assignment list. Verify readback, observe subsequent traffic and retain rollback information.
+5. Simulate the exact management mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the authorized identical change using that receipt and the current revision. For one named change — a scoped exclusion, the mode, a managed threshold or one group rule — use `POST /api/policies/{id}/edits` or `edit_policy` with only the change, for example:
+
+```json
+{
+  "revision": 3,
+  "edit": {
+    "kind": "add_scoped_exclusion",
+    "scoped_exclusion": {
+      "rule_ids": [942100],
+      "path_prefix": "/search",
+      "parameters": ["q"],
+      "client_cidrs": ["192.168.10.0/24"]
+    }
+  }
+}
+```
+
+Other edits use `add_scoped_exclusion`, `remove_scoped_exclusion`, `set_mode` with `mode`, `set_threshold` with `threshold` (`inbound_threshold` or `outbound_threshold`) and `value`, or `add_rule`/`remove_rule` with `group` and `rule_id`. The answer returns the new revision and changed fields only; every other field keeps its stored value. Otherwise send the complete intended policy and assignment list with `save_policy`. Verify readback, observe subsequent traffic and retain rollback information.
 
 ## Propose a custom rule from evidence
 
@@ -80,7 +97,7 @@ Operate within that standing authorization without requesting approval repeatedl
 
 ## Mandatory simulation receipts
 
-Before live protection changes, use `simulate_rule_impact` with the exact management method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`. Never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule` or `save_policy`; unchanged candidates can use either equivalent route. Receipts last two minutes, are bound to this key/configuration and can be used once. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an additional human approval requirement.
+Before live protection changes, use `simulate_rule_impact` with the exact management method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`. Never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule`, `save_policy` or `edit_policy`; unchanged candidates can use either equivalent route. Receipts last two minutes, are bound to this key/configuration and can be used once. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an additional human approval requirement.
 
 ## Investigate a received alert
 

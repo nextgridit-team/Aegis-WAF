@@ -405,6 +405,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		{"activate_rule", "Activate rule id using input {action:observe|block,ttl_seconds}. This changes live traffic behavior.", "enforce", "POST", a.activateRule, true, true},
 		{"disable_rule", "Disable a custom rule id. This removes live protection.", "enforce", "POST", a.disableRule, true, false},
 		{"save_policy", "Update an existing policy id. Input matches the management API policy payload, including revision and applications. This can immediately change protection and assignments.", "enforce", "PUT", a.savePolicy, true, true},
+		{"edit_policy", "Make one small named edit to an existing policy id without sending the whole policy. Input is {revision, edit:{kind, ...}} for add_scoped_exclusion, remove_scoped_exclusion, set_mode, set_threshold, add_rule or remove_rule. Returns the new revision and changed spec fields. This can immediately change protection.", "enforce", "POST", a.editPolicy, true, true},
 	}
 	for _, t := range tools {
 		if !principal.has(t.scope) {
@@ -475,6 +476,9 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			case "save_policy":
 				path = fmt.Sprintf("/api/policies/%d", args.ID)
 				pattern = "PUT /api/policies/{id}"
+			case "edit_policy":
+				path = fmt.Sprintf("/api/policies/%d/edits", args.ID)
+				pattern = "POST /api/policies/{id}/edits"
 			case "list_access_logs":
 				query, err := accessLogQueryFromInput(payload)
 				if err != nil {

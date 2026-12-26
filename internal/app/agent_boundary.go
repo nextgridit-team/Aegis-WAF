@@ -70,6 +70,7 @@ var agentTightenWriteRoutes = map[string]bool{
 	"POST /api/rules/{id}/disable":  true, // retire own rule (ownership checked in the handler)
 	"POST /api/rules/{id}/rollback": true, // roll back own rule (ownership checked in the handler)
 	"PUT /api/policies/{id}":        true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/policies/{id}/edits": true, // named policy edit (non-loosening delta checked in the handler)
 }
 
 // agentRefusedError marks a boundary refusal with the audit action to record.
@@ -467,7 +468,7 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentCheckPayloadSite(ctx, p, tool, payload)
 	case "activate_rule", "disable_rule":
 		return a.agentCheckRuleSite(ctx, p, tool, id, payload)
-	case "save_policy":
+	case "save_policy", "edit_policy":
 		return a.agentCheckPolicySite(ctx, p, tool, id, payload)
 	}
 	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")
