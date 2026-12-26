@@ -121,6 +121,24 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
         self.assertIn("permissions:\n      contents: read", verify)
         self.assertNotIn("packages: write", verify)
 
+    def test_merge_queue_builds_and_checks_arm_without_pull_requests(self):
+        merge = self.jobs["merge-arm"]
+        self.assertIn("runs-on: ubuntu-24.04-arm", merge)
+        self.assertIn("needs: scope", merge)
+        self.assertIn("github.event_name == 'merge_group'", merge)
+        self.assertIn("always()", merge)
+        self.assertIn("needs.scope.outputs.documentation-only != 'true'", merge)
+        self.assertNotIn("github.event_name == 'pull_request'", merge)
+        self.assertIn("platforms: linux/arm64", merge)
+        self.assertIn("load: true", merge)
+        self.assertIn("push: false", merge)
+        self.assertIn("python3 tests/arm-image-smoke.py", merge)
+        self.assertIn("TestAttackRegressionMatrix", merge)
+        self.assertIn("permissions:\n      contents: read", merge)
+        self.assertNotIn("packages: write", merge)
+        self.assertNotIn("pull_request", self.jobs["verify-arm"])
+        self.assertNotIn("merge_group", self.jobs["build-image"])
+
     def test_publish_waits_for_both_checks_and_tags_the_verified_index(self):
         publish = self.jobs["publish"]
         self.assertIn("needs: [build-image, verify-arm]", publish)

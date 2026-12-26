@@ -24,13 +24,15 @@ There is no `edge` tag.
 Every tag is one OCI image index covering `linux/amd64` and `linux/arm64`. The
 dashboard and Go stages build on the native builder and the ARM binary is
 cross-compiled, so only the small final stage runs under emulation and the
-amd64 build keeps its native path. Before any tag is published, the
-`linux/arm64` variant is started with PostgreSQL on an ARM runner and checked
-for health, sign-in, a proxied request and a blocked attack, and the attack
-regression suite runs there; a failure stops publishing. The same tag and
-installation steps work on 64-bit ARM hosts (Raspberry Pi 4 and 5 with a 64-bit
-system, and Macs with Apple silicon through Docker), which is experimental
-until #708 has measured it on a Raspberry Pi.
+amd64 build keeps its native path. The merge queue builds the `linux/arm64`
+variant natively and runs the same ARM checks before a change enters main; on
+main and release builds the ARM variant is started with PostgreSQL on an ARM
+runner and checked for health, sign-in, a proxied request and a blocked attack,
+and the attack regression suite runs there before any tag is published, so a
+failure stops publishing. ARM builds and checks never run on pull requests.
+The same tag and installation steps work on 64-bit ARM hosts (Raspberry Pi 4
+and 5 with a 64-bit system, and Macs with Apple silicon through Docker), which
+is experimental until #708 has measured it on a Raspberry Pi.
 
 ## Tag choices
 

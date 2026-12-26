@@ -89,6 +89,46 @@ jobs:
         run: python3 tests/request-smuggling.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
       - name: Verify the digest-pinned production deployment path
         run: python3 tests/production-deploy.py --image "$IMAGE:${{ steps.image.outputs.build_tag }}"
+  merge-arm:
+    needs: scope
+    if: ${{ github.event_name == 'merge_group' && always() && needs.scope.outputs.documentation-only != 'true' }}
+    # The merge queue builds the linux/arm64 variant natively and runs the same
+    # ARM checks as main and release builds, never on pull requests.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the ARM image natively for the merge queue
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          pull: true
+          platforms: linux/arm64
+          tags: aegis-waf:arm-verification
+          labels: |
+            org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha,scope=arm
+          cache-to: type=gha,scope=arm,mode=max
+      - name: Start the ARM image with PostgreSQL and check health, sign-in, proxy and blocked attack
+        run: python3 tests/arm-image-smoke.py aegis-waf:arm-verification
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check independently versioned community rules
+        run: python3 scripts/build-rule-feed.py --check
+      - name: Attack regression suite on 64-bit ARM
+        run: |
+          go test -race -count=1 -timeout=25m ./internal/app -run 'TestAttackRegressionMatrix|TestScopedSignatureExceptions|TestBodyInspectionBoundsAndReplay|TestSecurityTelemetryPrivacy|TestCommunityCatalogue|TestCatalogue'
   build-image:
     needs: [main-security-regressions, main-community-rules, main-browser-suites]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'

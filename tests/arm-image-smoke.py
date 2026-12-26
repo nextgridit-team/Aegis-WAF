@@ -25,21 +25,13 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-from typing import Callable, NamedTuple, NoReturn
+from typing import Callable, NoReturn
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM_BODY = b"arm verified upstream"
 SITE_HOST = "arm.example.com"
 COMMAND_TIMEOUT = 600
 ATTACK_PATH = "/?q=%3Cscript%3Ealert(1)%3C/script%3E"
-
-
-class Result(NamedTuple):
-    """Return matrix for fallible steps."""
-
-    status: bool
-    output: object = None
-    error: str | None = None
 
 
 class FullHelpArgumentParser(argparse.ArgumentParser):
