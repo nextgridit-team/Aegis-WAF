@@ -192,9 +192,10 @@ func TestTextDocumentsOption(t *testing.T) {
 func TestPlainTextFieldNamesNeverSpanLines(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string][]plainTextField{
-		"[cache]\nttl = 300\n":          {{"ttl ", " 300"}},
-		"notes:\nkey = value\nmore = 1": {{"key ", " value"}, {"more ", " 1"}},
-		"a=1\r\nb=2=3":                  {{"a", "1\r\nb=2=3"}, {"a", "1"}, {"b", "2=3"}},
+		"[cache]\nttl = 300\n":                          {{"ttl ", " 300"}},
+		"notes:\nkey = value\nmore = 1":                 {{"key ", " value"}, {"more ", " 1"}},
+		"a=1\r\nb=2=3":                                  {{"a", "1\r\nb=2=3"}, {"a", "1"}, {"b", "2=3"}},
+		"[api]\nurl = https://example.com/?a=1&b%0Ac=2": {{"url ", " https://example.com/?a=1"}},
 	} {
 		got, e := plainTextFields(text, 10)
 		if e != nil || !slices.Equal(got, want) {
@@ -216,6 +217,7 @@ func TestPlainTextMultiLineFieldsPass(t *testing.T) {
 		"note with setting": "Hello team,\nplease set timeout=30 for the next order",
 		"ini":               "[cache]\nttl = 300\n",
 		"two lines":         "Settings:\nmax_items = 10000\n",
+		"ini with query":    "[api]\nurl = https://example.com/?a=1&b%0Ac=2",
 	} {
 		if result, blocked := inspectBeacon(t, nil, "text/plain", body, nil); blocked {
 			t.Errorf("%s: must pass: %v", name, result.RuleIDs)

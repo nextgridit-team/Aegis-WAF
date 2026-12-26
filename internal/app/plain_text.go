@@ -188,9 +188,10 @@ type plainTextField struct{ name, value string }
 // More fields than the limit, or a broken percent escape, is an error. Parts
 // without a "=" are only inspected as part of the whole text. A field name
 // never spans lines: the text before the first "=" of the "&" view can hold
-// earlier lines and then reads as a name with a line break in it, which rule
-// 921150 refuses as header injection; those lines are already fields of the
-// one-per-line view and the whole text stays in text_document.
+// earlier lines and then reads as a name with a line break in it, and a
+// percent-encoded name can decode to one; either way rule 921150 would read
+// it as header injection, so such a part is skipped. Those lines are already
+// fields of the one-per-line view and the whole text stays in text_document.
 func plainTextFields(text string, limit int) ([]plainTextField, error) {
 	if !strings.Contains(text, "=") {
 		return nil, nil
@@ -212,6 +213,9 @@ func plainTextFields(text string, limit int) ([]plainTextField, error) {
 		value, valueError := url.QueryUnescape(value)
 		if nameError != nil || valueError != nil {
 			return nil, errPlainTextFields
+		}
+		if strings.ContainsAny(name, "\r\n") {
+			continue
 		}
 		fields = append(fields, plainTextField{name, value})
 	}
