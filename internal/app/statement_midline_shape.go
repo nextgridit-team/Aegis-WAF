@@ -95,6 +95,7 @@ var statementParsers = map[string]func([]stmtToken) bool{
 	"load":     loadComplete,
 	"rename":   renameComplete,
 	"use":      useComplete,
+	"waitfor":  waitforComplete,
 }
 
 // completeStatement reports whether the text that starts with a statement verb
@@ -244,8 +245,14 @@ func isWordStart(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '@' || b == '#'
 }
 
+// isWordByte reports whether b can continue a word. Bytes from 0x80 on are
+// word bytes, not separators: the supported databases accept them inside
+// identifiers (MySQL and MariaDB in unquoted names, the others in quoted
+// ones), so a word that continues with one can still be the name of a table,
+// a column or a grantee, and text that holds one is judged rather than read
+// as the end of the statement.
 func isWordByte(b byte) bool {
-	return isWordStart(b) || b >= '0' && b <= '9' || b == '$'
+	return isWordStart(b) || b >= '0' && b <= '9' || b == '$' || b >= 0x80
 }
 
 // isIdent reports whether a token can be a name in a statement. Numbers are
@@ -1091,6 +1098,18 @@ func useComplete(tokens []stmtToken) bool {
 		return false
 	}
 	return statementEnds(tokens, 2, nil, false)
+}
+
+// waitforComplete reports whether a WAITFOR names its delay or time with a
+// string, the forms SQL Server accepts.
+func waitforComplete(tokens []stmtToken) bool {
+	if !hasWordAt(tokens, 1, "delay") && !hasWordAt(tokens, 1, "time") {
+		return false
+	}
+	if len(tokens) < 3 || tokens[2].kind != stmtString {
+		return false
+	}
+	return statementEnds(tokens, 3, nil, false)
 }
 
 func shutdownComplete(text string, tokens []stmtToken) bool {

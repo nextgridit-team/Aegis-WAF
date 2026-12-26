@@ -118,7 +118,7 @@ func TestSentenceVerbsPassWithEvidence(t *testing.T) {
 	a, runtime, options := packRuntime(t)
 	field := "text=" + url.QueryEscape(wrongDate)
 	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", field))
-	if blocked || !slices.Equal(result.ProseWaived, []int{windowsCommandRule, stackedRule}) || !slices.Contains(result.RuleIDs, stackedRule) {
+	if blocked || !slices.Equal(result.ProseWaived, []int{semicolonStatementRule, windowsCommandRule, stackedRule}) || !slices.Contains(result.RuleIDs, stackedRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
 	for attack, more := range map[string]string{
