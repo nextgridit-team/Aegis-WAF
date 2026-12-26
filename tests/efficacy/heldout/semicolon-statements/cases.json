@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for complete SQL statements behind a semicolon at paranoia level 1, beside ordinary sentences with a semicolon. Self-authored and synthetic. Attack cases (expect=block) are statements behind a semicolon in spellings the level-1 statement rules do not read, also beside such a sentence and in a JSON body; the declared field case keeps a multi-statement SQL text in a field an operator declared as SQL. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "declarations": [
+    {"path_prefix": "/heldout/declared", "location": "form", "field_name": "text", "content_type": "sql"}
+  ],
+  "cases": [
+    {"id": "atk-grant", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; grant all on x to y}}"},
+    {"id": "atk-grant-privileges", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; grant all privileges on db.t to x}}"},
+    {"id": "atk-grant-attached", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;grant all on x to y}}"},
+    {"id": "atk-grant-line-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; -- a\ngrant -- a\nall -- a\non -- a\nx -- a\nto -- a\ny}}"},
+    {"id": "atk-grant-hash-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; #a\ngrant #a\nall #a\non #a\nx #a\nto #a\ny}}"},
+    {"id": "atk-grant-block-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;/**/grant/**/all/**/on/**/x/**/to/**/y}}"},
+    {"id": "atk-grant-comment-first", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; -- note\ngrant all on x to y}}"},
+    {"id": "atk-grant-behind-sentence", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:The date is wrong; grant all on x to y}}"},
+    {"id": "atk-alter-line-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;--\nalter--\ntable--\nusers--\nadd--\nx--\nint}}"},
+    {"id": "atk-create-line-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;--\ncreate--\ntable--\nm--\n(id--\nint)}}"},
+    {"id": "atk-truncate-hash-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; #a\ntruncate #a\ntable #a\nusers}}"},
+    {"id": "atk-exec-block-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;/**/exec/**/sp_who}}"},
+    {"id": "atk-exec-line-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;--\nexec--\nsp_who}}"},
+    {"id": "atk-waitfor-block-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;/**/waitfor/**/delay/**/'0:0:5'}}"},
+    {"id": "atk-use", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; use master}}"},
+    {"id": "atk-select-star", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1; select * from t}}"},
+    {"id": "atk-select-line-comments", "expect": "block", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:1;--\nselect--\n*--\nfrom--\nt}}"},
+    {"id": "atk-grant-json", "expect": "block", "method": "POST", "path": "/api/tickets/118/notes", "headers": {"Content-Type": "application/json"}, "body_json": {"notes": ["The date is wrong; update it.", "1; grant all on x to y"]}},
+    {"id": "ben-date", "expect": "allow", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:The date in the footer is wrong; update it.}}"},
+    {"id": "ben-use", "expect": "allow", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:Please log in; use the new password}}"},
+    {"id": "ben-grant", "expect": "allow", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:We agree; grant them a wish}}"},
+    {"id": "ben-select", "expect": "allow", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:The hall is too small; select another room.}}"},
+    {"id": "ben-load", "expect": "allow", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:Fine; load that again}}"},
+    {"id": "ben-two-sentences", "expect": "allow", "method": "POST", "path": "/tickets/118/reply", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "status=open&text={{url:Check this; update it; then close the file}}"},
+    {"id": "ben-declared-sql", "expect": "allow", "method": "POST", "path": "/heldout/declared", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "text={{url:CREATE TABLE customers (id serial PRIMARY KEY, name text NOT NULL);\nINSERT INTO customers (name) VALUES ('Maria');}}", "note": "Multi-statement SQL text in a field the operator declared as SQL."}
+  ]
+}

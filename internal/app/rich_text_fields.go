@@ -31,7 +31,8 @@ import (
 //   - shell: the command-injection and file-access families, CRS 930 and 932.
 //   - code: the same 930 and 932 families for general source code; XSS (941)
 //     is never waived by this content type.
-//   - sql: the SQL-injection family, CRS 942.
+//   - sql: the SQL-injection family, CRS 942, and the detection pack's SQL
+//     statement rules, which legitimate SQL text trips the same way.
 //
 // Waived hits stay in the rule IDs. A rich-text declaration also keeps the
 // legacy rich_text_waived_rule_ids list and the rich_text_waived signal; every
@@ -45,6 +46,17 @@ import (
 // rules.
 var richTextDeclarationRules = map[int]bool{941100: true, 941160: true, 932235: true, 932370: true}
 
+// sqlDeclarationRules are the detection pack's SQL statement rules, the
+// pack's counterparts of the 942 statement rules: legitimate SQL text in a
+// field an operator declared as SQL trips them the same way as the family,
+// so the content type leaves their weight out with it.
+var sqlDeclarationRules = map[int]bool{
+	statementLineRule:       true,
+	statementAfterWordsRule: true,
+	statementLevelOneRule:   true,
+	semicolonStatementRule:  true,
+}
+
 // declarationWaivesRule reports whether a field content type waives one
 // matched rule id. The mapping is fixed here; unknown types waive nothing.
 func declarationWaivesRule(contentType string, id int) bool {
@@ -56,7 +68,7 @@ func declarationWaivesRule(contentType string, id int) bool {
 	case "shell", "code":
 		return ruleInFamily(id, 930) || ruleInFamily(id, 932)
 	case "sql":
-		return ruleInFamily(id, 942)
+		return ruleInFamily(id, 942) || sqlDeclarationRules[id]
 	default:
 		return false
 	}
