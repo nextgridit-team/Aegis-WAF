@@ -7,9 +7,10 @@ the "Complete matrix tests without race" GitHub job, through this script. The
 list is checked against every test that branches on raceDetectorEnabled so a
 new sampled matrix test cannot be left out, and any reference outside a listed
 test body or the two constant-definition files is an error, so a branch moved
-into a shared helper cannot escape the check.
+into a shared helper or a package-level initializer cannot escape the check.
 """
 import argparse
+import bisect
 import re
 import subprocess
 import sys
@@ -31,16 +32,102 @@ CONSTANT_FILES = {"race_detector_race_test.go", "race_detector_norace_test.go"}
 REFERENCE = re.compile(r"\braceDetectorEnabled\b")
 FUNCTION = re.compile(r"^func (?:\([^)]*\)\s*)?(\w+)\(", re.M)
 
+BACKSLASH = chr(92)
+INLINE_TYPE = re.compile("(?:^|[^A-Za-z0-9_])(?:interface|struct)[ \t\r\n]*$")
+TYPE_WINDOW = 32
+
+
+def _literal_end(text: str, start: int, quote: str) -> int:
+    """Offset just past the quoted literal that opens at start."""
+    offset = start + 1
+    while offset < len(text):
+        char = text[offset]
+        if char == BACKSLASH and quote != "`":
+            offset += 2
+        elif char == quote:
+            return offset + 1
+        elif char == "\n" and quote != "`":
+            return offset
+        else:
+            offset += 1
+    return len(text)
+
+
+def code_mask(text: str) -> bytearray:
+    """Mark the offsets of text that hold Go code rather than comments and literals."""
+    mask = bytearray(len(text))
+    offset = 0
+    while offset < len(text):
+        if text.startswith("//", offset):
+            end = text.find("\n", offset)
+            offset = len(text) if end < 0 else end
+        elif text.startswith("/*", offset):
+            end = text.find("*/", offset + 2)
+            offset = len(text) if end < 0 else end + 2
+        elif text[offset] in "\"'`":
+            offset = _literal_end(text, offset, text[offset])
+        else:
+            mask[offset] = 1
+            offset += 1
+    return mask
+
+
+def top_level_braces(text: str, mask: bytearray) -> list[tuple[int, int]]:
+    """Sorted (open, close) offsets of every brace pair that is not nested in another."""
+    open_offsets: list[int] = []
+    pairs: list[tuple[int, int]] = []
+    for offset, is_code in enumerate(mask):
+        if not is_code:
+            continue
+        if text[offset] == "{":
+            open_offsets.append(offset)
+        elif text[offset] == "}" and open_offsets:
+            start = open_offsets.pop()
+            if not open_offsets:
+                pairs.append((start, offset))
+    return pairs
+
+
+def inline_type_brace(text: str, offset: int) -> bool:
+    """Whether a top-level brace at offset opens an inline struct or interface type."""
+    window = text[max(0, offset - TYPE_WINDOW):offset]
+    return INLINE_TYPE.search(window) is not None
+
+
+def function_bodies(text: str, mask: bytearray) -> list[tuple[str, int, int]]:
+    """Name and (start, end) offsets of every top-level function body."""
+    pairs = top_level_braces(text, mask)
+    starts = [start for start, _ in pairs]
+    bodies: list[tuple[str, int, int]] = []
+    for match in FUNCTION.finditer(text):
+        if not mask[match.start()]:
+            continue
+        index = bisect.bisect_right(starts, match.end())
+        while index < len(pairs) and inline_type_brace(text, pairs[index][0]):
+            index += 1
+        if index < len(pairs):
+            start, end = pairs[index]
+            bodies.append((match.group(1), start, end))
+    return bodies
+
+
+def enclosing(bodies: list[tuple[str, int, int]], offset: int) -> str | None:
+    """Name of the function whose body holds offset, or None at package level."""
+    for name, start, end in bodies:
+        if start < offset < end:
+            return name
+    return None
+
 
 def references(text: str) -> list[str | None]:
     """Enclosing top-level function of each code reference to raceDetectorEnabled."""
-    found = []
-    offset = 0
-    for line in text.splitlines(keepends=True):
-        if REFERENCE.search(line.split("//", 1)[0]):
-            enclosing = [match.group(1) for match in FUNCTION.finditer(text[:offset])]
-            found.append(enclosing[-1] if enclosing else None)
-        offset += len(line)
+    mask = code_mask(text)
+    bodies = function_bodies(text, mask)
+    found: list[str | None] = []
+    for match in REFERENCE.finditer(text):
+        if not mask[match.start()]:
+            continue
+        found.append(enclosing(bodies, match.start()))
     return found
 
 
