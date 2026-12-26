@@ -298,6 +298,11 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	if err != nil {
 		return b.failure("stream_error")
 	}
+	// The response-side argument limit (200012, phase 4) is applied before
+	// the outbound evaluation, in the order the rules are compiled.
+	if matchedResponseArgumentLimit(tx) {
+		return b.failure("argument_limit")
+	}
 	// The shared stream engine is DetectionOnly: CRS's outbound blocking
 	// evaluation (959100, phase 4) matched against the per-transaction
 	// threshold above, so the window is blocked exactly when the compiled
