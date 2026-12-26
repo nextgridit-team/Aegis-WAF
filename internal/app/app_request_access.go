@@ -163,7 +163,7 @@ func hasNonRichTextDeclarationWaiver(m *managedSignatureResult) bool {
 // row signal; empty means the state adds no signal.
 func responseInspectionSignal(state string) string {
 	switch state {
-	case "partial", "body_limit", "error", "read_error_or_timeout", "unsupported_encoding", "stream_busy", "stream_error", "stream_unavailable":
+	case "partial", "body_limit", "argument_limit", "error", "read_error_or_timeout", "unsupported_encoding", "stream_busy", "stream_error", "stream_unavailable":
 		return "response_inspection_" + state
 	}
 	return ""
