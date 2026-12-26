@@ -8,12 +8,13 @@ go test -race ./...
 go vet ./...
 go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
 
-# Use a test database where the supplied user may create/drop schemas.
+# Use a test database where the supplied user may create/drop databases; each
+# test gets its own database copied from a prepared template database.
 TEST_DATABASE_URL='postgres://user:password@localhost:5432/testdb?sslmode=disable' \
   go test -race -count=1 ./...
 ```
 
-`python3 tests/go-integration.py` runs race-enabled tests and vet in Docker against a disposable, unexposed PostgreSQL instance and removes its resources. Tests use isolated schemas and exercise a real PostgreSQL database. The local ACME fixture exercises the real `golang.org/x/crypto/acme` client, registration, orders, CSR submission, shared HTTP-01 responses, two-replica issuance coordination, failed renewal preservation, backoff/manual retry, and crashed-worker recovery. It does not establish compatibility with every public CA. Other tests cover bootstrap exclusivity, cross-replica sessions/revocation, CSRF, encrypted storage/no key readback, transactional audit failures, live TLS replacement, snapshot propagation, proxy forwarding-header trust, streaming, unknown/expired SNI, and database failure behavior.
+`python3 tests/go-integration.py` runs race-enabled tests and vet in Docker against a disposable, unexposed PostgreSQL instance and removes its resources. It also runs the complete generated matrix tests without the race detector (`python3 tests/matrix_tests.py run`). Tests use isolated databases copied from a prepared template database and exercise a real PostgreSQL database. The local ACME fixture exercises the real `golang.org/x/crypto/acme` client, registration, orders, CSR submission, shared HTTP-01 responses, two-replica issuance coordination, failed renewal preservation, backoff/manual retry, and crashed-worker recovery. It does not establish compatibility with every public CA. Other tests cover bootstrap exclusivity, cross-replica sessions/revocation, CSRF, encrypted storage/no key readback, transactional audit failures, live TLS replacement, snapshot propagation, proxy forwarding-header trust, streaming, unknown/expired SNI, and database failure behavior.
 
 Production assets are checked in for convenient Go-only development; rebuild them after dashboard edits. The Docker build always regenerates them from TypeScript. `make build`, `make test`, and `make integration` wrap the commands above. `make lint` runs the strict golangci-lint profile and `govulncheck` ratcheted to the lines you changed; the rules are written in the [engineering standard](engineering-standards.md). See [verification evidence](verification.md) for checks performed in the implementation environment and remaining deployment checks.
 

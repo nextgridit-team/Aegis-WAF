@@ -56,7 +56,9 @@ func TestGraphQLLiteralsInspectedAcrossBatches(t *testing.T) {
 // TestGraphQLBatchLiteralsAlwaysInspected drives a full documented batch
 // (15 filler documents plus one payload document, 70 literals each) with the
 // default argument limit. Document order in the literal envelope follows Go
-// map iteration, so every ordering must inspect the payload document.
+// map iteration, so every ordering must inspect the payload document. The
+// complete set of orderings runs without the race detector; the race job runs
+// one full batch, which still holds every document and every literal once.
 func TestGraphQLBatchLiteralsAlwaysInspected(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
 	payload := "a\\u0027 OR 2=2 -- "
@@ -66,7 +68,11 @@ func TestGraphQLBatchLiteralsAlwaysInspected(t *testing.T) {
 		batch = append(batch, map[string]any{"query": literalEnvelopeDocument(-1, 70, "")})
 	}
 	batch = append(batch, map[string]any{"query": literalEnvelopeDocument(69, 70, payload)})
-	for range 32 {
+	orderings := 32
+	if raceDetectorEnabled {
+		orderings = 1
+	}
+	for range orderings {
 		_, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, batch), nil), ip)
 		if !blocked {
 			t.Fatal("payload document passed under the default argument limit")
