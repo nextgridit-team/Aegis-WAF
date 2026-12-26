@@ -176,17 +176,17 @@ func agentSkillRegisteredTools(t *testing.T) map[string]bool {
 
 var (
 	skillBacktickRe    = regexp.MustCompile("`([^`]+)`")
-	skillToolMentionRe = regexp.MustCompile("\\b(get|list|propose|activate|disable|save|replay|simulate|management)_[a-z0-9_]+")
+	skillToolMentionRe = regexp.MustCompile(`\b(get|list|propose|activate|disable|save|replay|simulate|management)_[a-z0-9_]+`)
 	skillParenRe       = regexp.MustCompile("`([^`]+)` \\((Read|Evidence|Draft|Enforce|Configuration|Certificates|Agent administration)\\)")
 	skillNeedRe        = regexp.MustCompile("`([^`]+)` (?:needs|requires) (?:the )?(Read|Evidence|Draft|Enforce|Configuration|Certificates|Agent administration)\\b")
 	skillWithRe        = regexp.MustCompile("[Ww]ith (?:authorized )?(Read|Evidence|Draft|Enforce|Configuration|Certificates|Agent administration) permission")
-	skillSentenceRe    = regexp.MustCompile("\\.\\s+")
+	skillSentenceRe    = regexp.MustCompile(`\.\s+`)
 	skillMethodRouteRe = regexp.MustCompile("\\b(GET|POST|PUT|DELETE) (/api/[^\\s`?]+)")
 	skillAPIPathRe     = regexp.MustCompile("/api/[A-Za-z0-9/_{}.-]+")
 	skillJSONRouteRe   = regexp.MustCompile("\"method\":\"(GET|POST|PUT|DELETE)\",\"path\":\"(/api/[^\"]+)\"")
 	skillRouteShape    = regexp.MustCompile("^(GET|POST|PUT|DELETE) (/api/[^?]+)")
 	skillTableSepRe    = regexp.MustCompile("^:?-+:?$")
-	skillTableNoteRe   = regexp.MustCompile("\\s*\\([^)]*\\)")
+	skillTableNoteRe   = regexp.MustCompile(`\s*\([^)]*\)`)
 )
 
 type skillClaim struct {
