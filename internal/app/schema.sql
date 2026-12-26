@@ -625,3 +625,8 @@ INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;
 ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency_digest text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;
+
+-- Version 51: record which public listener produced a pre-handler access row
+-- (#577). Rows written before this version keep the empty default.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS listener text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;

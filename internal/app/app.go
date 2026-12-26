@@ -91,6 +91,7 @@ type accessEvent struct {
 	observedCountry, locationSource, locationReferenceIP string
 	securityDisabled, securitySamples                    bool
 	responseSource                                       string
+	listener                                             string
 	regions                                              *regionCache
 	regionCode, regionName                               string
 	network                                              networkAccessResult
@@ -132,6 +133,7 @@ type App struct {
 	regions                       atomic.Pointer[regionCache]
 	geoHTTP                       http.RoundTripper
 	managedSlots                  chan struct{}
+	managedWaits                  managedWaitQuota
 	engines                       *engineCache
 	enginesWarmDone               atomic.Bool
 	engineWarmMu                  sync.Mutex
@@ -197,6 +199,11 @@ type App struct {
 	// testValidationCache memoizes repeated policy compatibility checks in
 	// tests only; production leaves it nil and compiles on every save.
 	testValidationCache *managedValidationCache
+	// testCompileEngine supplies compiled engines in tests: replicas in one
+	// test binary share one compiled family per engine key instead of each
+	// compiling its own copy. Production leaves it nil, so every compile
+	// runs compileManagedSignatures.
+	testCompileEngine func(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, managedSignatureOptions, error)
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {

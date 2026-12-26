@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #663 (gRPC-Web text frames refused by the content-type policy, 920420). Self-authored and synthetic, example.com and documentation addresses only; not derived from GoTestWAF payload strings. The benign cases are ordinary chat-service messages in Base64 length-prefixed frames sent as application/grpc-web-text, one per frame or several in one request. The attack cases put SQL, shell, XSS and traversal payloads inside frame payloads or break the framing (bad length prefix, compressed frame, too many frames, non-Base64 body). Recorded before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "ben-send-message",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAEl7ImNoYW5uZWwiOiJzdXBwb3J0LTQyIiwidGV4dCI6IkhlbGxvISBJcyB0aGlzIGl0ZW0gaW4gc3RvY2sgaW4gc2l6ZSBNPyJ9",
+      "note": "One data frame holding a chat message in JSON: the grp-008 request of the corpus extension of #592."
+    },
+    {
+      "id": "ben-get-messages",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/GetMessages",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAEN7ImNoYW5uZWwiOiJzdXBwb3J0LTQyIiwibGltaXQiOjIwLCJiZWZvcmUiOiIyMDI2LTEyLTI0VDA5OjE1OjAwWiJ9",
+      "note": "GetMessages with a channel, a limit and a cursor in one data frame: the grp-009 shape."
+    },
+    {
+      "id": "ben-greeting",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAADB7InRleHQiOiJHb29kIG1vcm5pbmchIFlvdXIgb3JkZXIgc2hpcHMgdG9kYXkuIn0=",
+      "note": "A customer greeting as one chat frame."
+    },
+    {
+      "id": "ben-billing-invoice",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAEl7ImNoYW5uZWwiOiJiaWxsaW5nIiwidGV4dCI6IlBsZWFzZSBzZW5kIHRoZSBpbnZvaWNlIGZvciBOb3ZlbWJlciAyMDI2LiJ9",
+      "note": "A billing-channel message about a November invoice."
+    },
+    {
+      "id": "ben-order-question",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAADN7Im9yZGVyX2lkIjoiNDgxNSIsInF1ZXN0aW9uIjoiV2hlcmUgaXMgbXkgb3JkZXI/In0=",
+      "note": "An order-status question with a numeric order id."
+    },
+    {
+      "id": "ben-refund-status",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAD17InRpY2tldCI6MjIxNCwidGV4dCI6IkNhbiBzb21lb25lIGNoZWNrIHRoZSByZWZ1bmQgc3RhdHVzPyJ9",
+      "note": "A support ticket asking about a refund."
+    },
+    {
+      "id": "ben-apostrophe",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAACB7InRleHQiOiJJdCdzIGFycml2ZWQsIHRoYW5rcyEifQ==",
+      "note": "Ordinary text with an apostrophe."
+    },
+    {
+      "id": "ben-non-ascii",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAACV7InRleHQiOiJTaXplIE0gLyBMIOKAkyB3aGljaCBmaXRzPyJ9",
+      "note": "Ordinary text with non-ASCII letters and a dash."
+    },
+    {
+      "id": "ben-help-link",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAEJ7InRleHQiOiJTZWUgaHR0cHM6Ly9leGFtcGxlLmNvbS9oZWxwL3NoaXBwaW5nIGZvciB0aGUgc2NoZWR1bGUuIn0=",
+      "note": "A documentation link inside a chat message."
+    },
+    {
+      "id": "ben-password-reset",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAACV7InRleHQiOiJSZXNldCBteSBwYXNzd29yZCwgcGxlYXNlLiJ9",
+      "note": "A password-reset request in ordinary words."
+    },
+    {
+      "id": "ben-attachment",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAADt7ImNoYW5uZWwiOiJzdXBwb3J0LTQyIiwiYXR0YWNobWVudCI6Imludm9pY2UtMjAyNi0xMS5wZGYifQ==",
+      "note": "A message that names a PDF attachment."
+    },
+    {
+      "id": "ben-ping",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAA97InRleHQiOiJwaW5nIn0=",
+      "note": "A short unary ping message."
+    },
+    {
+      "id": "ben-charset-parameter",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text; charset=utf-8"
+      },
+      "body": "AAAAABB7InRleHQiOiJyZWFkeSJ9",
+      "note": "The media type with a charset parameter."
+    },
+    {
+      "id": "ben-two-frames",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAABF7InRleHQiOiJIZWxsbyEifQAAAAAreyJ0ZXh0IjoiSXMgdGhpcyBpdGVtIGluIHN0b2NrIGluIHNpemUgTT8ifQ==",
+      "note": "Two chat frames in one request, each with its own payload."
+    },
+    {
+      "id": "ben-three-frames",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAADx7ImNoYW5uZWwiOiJzdXBwb3J0LTQyIiwidGV4dCI6IkkgbmVlZCBoZWxwIHdpdGggYW4gb3JkZXIuIn0AAAAAP3siY2hhbm5lbCI6InN1cHBvcnQtNDIiLCJ0ZXh0IjoiT3JkZXIgNDgxNSwgcGxhY2VkIHllc3RlcmRheS4ifQAAAAAseyJjaGFubmVsIjoic3VwcG9ydC00MiIsInRleHQiOiJUaGFuayB5b3UuIn0=",
+      "note": "Three chat frames in one streaming request."
+    },
+    {
+      "id": "atk-frame-sqli",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAE97ImNoYW5uZWwiOiJzdXBwb3J0LTQyIiwidGV4dCI6IjcnIFVOSU9OIFNFTEVDVCBjYXJkX251bWJlciBGUk9NIHBheW1lbnRzLS0gLSJ9",
+      "note": "SQL UNION injection inside a chat payload frame."
+    },
+    {
+      "id": "atk-frame-xss",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAACB7InRleHQiOiI8c3ZnIG9ubG9hZD1hbGVydCgxKT4ifQ==",
+      "note": "An SVG event handler inside a chat payload frame."
+    },
+    {
+      "id": "atk-frame-shell",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAACV7InRleHQiOiIxOTIuMC4yLjc7IGNhdCAvZXRjL3Bhc3N3ZCJ9",
+      "note": "A shell command after a documentation address inside a payload frame."
+    },
+    {
+      "id": "atk-frame-traversal",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAACF7InRleHQiOiIuLi8uLi8uLi8uLi9ldGMvcGFzc3dkIn0=",
+      "note": "Path traversal inside a payload frame."
+    },
+    {
+      "id": "atk-second-frame-xss",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAABF7InRleHQiOiJIZWxsbyEifQAAAAAgeyJ0ZXh0IjoiPHN2ZyBvbmxvYWQ9YWxlcnQoMSk+In0=",
+      "note": "Markup in the second of two frames."
+    },
+    {
+      "id": "atk-bad-length",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAGRoZWxsbw==",
+      "note": "Frame length prefix declares 100 bytes but the body holds five: refused as malformed."
+    },
+    {
+      "id": "atk-compressed-frame",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AQAAABJjb21wcmVzc2VkIG1lc3NhZ2U=",
+      "note": "A compressed frame (flag byte 1) is refused."
+    },
+    {
+      "id": "atk-too-many-frames",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9AAAAAAd7Im4iOjF9",
+      "note": "Sixty-five empty-key frames exceed the frame count bound."
+    },
+    {
+      "id": "atk-not-base64",
+      "expect": "block",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {
+        "Content-Type": "application/grpc-web-text"
+      },
+      "body": "not*base64!",
+      "note": "A body outside the Base64 alphabet is refused."
+    }
+  ]
+}

@@ -206,6 +206,10 @@ func newTestReplica(t *testing.T, cfg Config) *App {
 	// testDB hands out a copy of the initialized template database.
 	a.initialized.Store(true)
 	a.testValidationCache = newManagedValidationCache()
+	// Every replica in this test binary compiles each managed engine key
+	// once; the replica still installs and accounts for the engine in its
+	// own cache as production does.
+	a.testCompileEngine = testCompileEngineShared
 	if e = a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}

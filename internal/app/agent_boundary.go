@@ -451,9 +451,10 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 	}
 	switch tool {
 	case "list_signature_sets", "get_rule_schema", "list_applications", "list_policies", "list_rules":
-		// Signature sets and the schema carry no application data; the
-		// three list tools were swapped for scoped endpoints when the tool
-		// table was built.
+		// Signature sets and the schema carry no application data. The
+		// three list tools narrow every row themselves through the
+		// caller's identity (listPoliciesForScope, listRulesForScope and
+		// serveSiteList); this case only skips the payload checks.
 		return payload, "", nil
 	case "get_dashboard", "list_evidence":
 		return a.agentSingleSite(ctx, p, tool, payload)
@@ -471,6 +472,8 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentCheckRuleSite(ctx, p, tool, id, payload)
 	case "save_policy":
 		return a.agentCheckPolicySite(ctx, p, tool, id, payload)
+	case "get_policy":
+		return a.agentCheckPolicyRead(ctx, p, tool, id, payload)
 	}
 	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")
 }
@@ -487,7 +490,7 @@ func (a *App) agentRefuseScope(ctx context.Context, p agentPrincipal, tool, mess
 // anything wider is refused with guidance toward what works.
 func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	if len(p.ApplicationScope) != 1 {
-		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_operation on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
+		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_read on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
 	}
 	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
 }
@@ -616,6 +619,20 @@ func (a *App) agentCheckPolicySite(ctx context.Context, p agentPrincipal, tool s
 		sites = append(sites, assignment.SiteID)
 	}
 	if !scopeCovers(p.ApplicationScope, sites) {
+		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckPolicyRead refuses reading a policy by id when it is assigned to
+// an application outside the key's scope. A policy with no assignments is not
+// visible to a scoped key; the handler's scope filter answers it as missing.
+func (a *App) agentCheckPolicyRead(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	sites, e := a.agentPolicySites(ctx, id)
+	if e != nil {
+		return nil, "", e
+	}
+	if len(sites) > 0 && !scopeCovers(p.ApplicationScope, sites) {
 		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
 	}
 	return payload, "", nil
