@@ -100,6 +100,9 @@
     "response_source": {
       "type": "string"
     },
+    "listener": {
+      "type": "string"
+    },
     "duration_ms": {
       "type": "integer",
       "minimum": 0

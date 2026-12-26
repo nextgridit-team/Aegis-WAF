@@ -37,6 +37,7 @@ func liveBlockReasonTypeList() []liveBlockReasonType {
 	return []liveBlockReasonType{
 		{"other", liveBlockTypeOther, "other"},
 		{"application_auth", liveBlockTypeLogin, "login_guessing"},
+		{"framing:ambiguous_request_framing", liveBlockTypeHTTP, "unusual_request_format"},
 		{"network:cidr_block", liveBlockTypeACL, "access_rule"},
 		{"network:geo_block", liveBlockTypeGeo, "country"},
 		{"protection:risk", liveBlockTypeRisk, "client_risk"},
@@ -129,6 +130,9 @@ func liveBlockReasonSteps() []liveBlockReasonStep {
 	return []liveBlockReasonStep{
 		{"application_auth", func(a string) string {
 			return a + ".response_source = 'application_auth'"
+		}},
+		{"framing:ambiguous_request_framing", func(a string) string {
+			return a + ".signals ? 'ambiguous_request_framing'"
 		}},
 		{"network:geo_block", func(a string) string {
 			return "coalesce(" + a + ".network_access->>'blocked','false') = 'true' AND coalesce(" + a + ".network_access->>'decision','') = 'geo_block'"

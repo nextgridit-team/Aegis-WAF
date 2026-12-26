@@ -28,6 +28,7 @@ type spooledAccessEvent struct {
 	RegionCode          string           `json:"region_code"`
 	RegionName          string           `json:"region_name"`
 	ResponseSource      string           `json:"response_source"`
+	Listener            string           `json:"listener"`
 	ObservedCountry     string           `json:"observed_country"`
 	LocationSource      string           `json:"location_source"`
 	LocationReferenceIP string           `json:"location_reference_ip"`
@@ -65,7 +66,7 @@ func spoolEvent(e accessEvent) (spooledAccessEvent, error) {
 		UpstreamUS: e.upstreamUS, Peer: e.peer, PathClass: e.pathClass, RequestID: e.requestID,
 		Host: e.host, SiteName: e.siteName, StdoutEmitted: e.stdoutEmitted, Country: e.country,
 		RegionCode: e.regionCode, RegionName: e.regionName, ResponseSource: e.responseSource,
-		ObservedCountry: e.observedCountry, LocationSource: e.locationSource,
+		Listener: e.listener, ObservedCountry: e.observedCountry, LocationSource: e.locationSource,
 		LocationReferenceIP: e.locationReferenceIP, Fingerprint: e.fingerprint, Blocked: e.blocked,
 		PolicyID: e.policyID, PolicyRevision: e.policyRevision, PolicyName: e.policyName,
 		Signals: e.signals, Exemptions: e.exemptions,
@@ -100,7 +101,7 @@ func spoolAccessEvent(e spooledAccessEvent) (accessEvent, error) {
 		upstreamUS: e.UpstreamUS, peer: e.Peer, pathClass: e.PathClass, requestID: e.RequestID,
 		host: e.Host, siteName: e.SiteName, stdoutEmitted: e.StdoutEmitted, country: e.Country,
 		regionCode: e.RegionCode, regionName: e.RegionName, responseSource: e.ResponseSource,
-		observedCountry: e.ObservedCountry, locationSource: e.LocationSource,
+		listener: e.Listener, observedCountry: e.ObservedCountry, locationSource: e.LocationSource,
 		locationReferenceIP: e.LocationReferenceIP, fingerprint: e.Fingerprint, blocked: e.Blocked,
 		policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName,
 		signals: e.Signals, exemptions: e.Exemptions,

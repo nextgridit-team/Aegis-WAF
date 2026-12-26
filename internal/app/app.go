@@ -91,6 +91,7 @@ type accessEvent struct {
 	observedCountry, locationSource, locationReferenceIP string
 	securityDisabled, securitySamples                    bool
 	responseSource                                       string
+	listener                                             string
 	regions                                              *regionCache
 	regionCode, regionName                               string
 	network                                              networkAccessResult
