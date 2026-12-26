@@ -469,6 +469,8 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentCheckRuleSite(ctx, p, tool, id, payload)
 	case "save_policy":
 		return a.agentCheckPolicySite(ctx, p, tool, id, payload)
+	case "get_policy":
+		return a.agentCheckPolicyRead(ctx, p, tool, id, payload)
 	}
 	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")
 }
@@ -613,6 +615,20 @@ func (a *App) agentCheckPolicySite(ctx context.Context, p agentPrincipal, tool s
 		sites = append(sites, assignment.SiteID)
 	}
 	if !scopeCovers(p.ApplicationScope, sites) {
+		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckPolicyRead refuses reading a policy by id when it is assigned to
+// an application outside the key's scope. A policy with no assignments is not
+// visible to a scoped key; the handler's scope filter answers it as missing.
+func (a *App) agentCheckPolicyRead(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	sites, e := a.agentPolicySites(ctx, id)
+	if e != nil {
+		return nil, "", e
+	}
+	if len(sites) > 0 && !scopeCovers(p.ApplicationScope, sites) {
 		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
 	}
 	return payload, "", nil

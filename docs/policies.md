@@ -118,7 +118,7 @@ Earlier dashboard editors sent only five of the seven `client_risk.weights` keys
 
 - **Restore defaults** sets the two weights to 8 and 100 through the ordinary policy save, giving the policy a new revision, a history row and a `policy.saved` audit event.
 - **Keep them off** leaves the stored spec and revision untouched and remembers the choice per policy, so the notice does not return after a restart or for another administrator; the decision is audited as `policy.client_risk_zero_kept`.
-- The same choice is remembered when an operator resolves the zero weights through a normal policy save. A rollback to a zero-weight revision does not bring the notice back. `GET /api/policies` and MCP `list_policies` report `client_risk_zero_weights_notice`; the decision route is documented in the [management API](management-api/17-policy-api.md).
+- The same choice is remembered when an operator resolves the zero weights through a normal policy save. A rollback to a zero-weight revision does not bring the notice back. `GET /api/policies`, `GET /api/policies/{id}` and MCP `list_policies` report `client_risk_zero_weights_notice`; the decision route is documented in the [management API](management-api/17-policy-api.md).
 
 ## Community mitigations
 

@@ -1,9 +1,11 @@
 package app
 
-// TestListPoliciesFieldsMCP pins the list_policies MCP response shape: each
-// policy entry carries its built_in flag and applications assignments, so an
-// agent learns the basics from one list call instead of per-policy callbacks
-// (#137). Mirrors GET /api/policies.
+// TestListPoliciesFieldsMCP pins the list_policies MCP response shape: the
+// default response is a summary carrying id, name, mode, revision, built_in
+// and applications assignments without rule specs (#610), so an agent learns
+// the basics from one list call instead of per-policy callbacks. Mirrors GET
+// /api/policies. The complete list stays readable with detail full and one
+// policy with get_policy.
 import (
 	"context"
 	"encoding/json"
@@ -49,10 +51,13 @@ func TestListPoliciesFieldsMCP(t *testing.T) {
 	}
 	var list []struct {
 		ID       int64           `json:"id"`
+		Name     string          `json:"name"`
+		Mode     string          `json:"mode"`
 		BuiltIn  *bool           `json:"built_in"`
 		Apps     *[]assignment   `json:"applications"`
 		Spec     json.RawMessage `json:"spec"`
 		Revision int64           `json:"revision"`
+		Counts   *policyCounts   `json:"counts"`
 	}
 	content, ok := result.Content[0].(*mcp.TextContent)
 	if !ok || content.Text == "" {
@@ -83,6 +88,12 @@ func TestListPoliciesFieldsMCP(t *testing.T) {
 		if list[i].Apps == nil {
 			t.Fatalf("policy %d: applications missing from list_policies", want.id)
 		}
+		if list[i].Spec != nil || list[i].Counts == nil {
+			t.Fatalf("policy %d: list_policies default is not a summary: spec=%s counts=%v", want.id, list[i].Spec, list[i].Counts)
+		}
+		if list[i].Name == "" || list[i].Mode == "" {
+			t.Fatalf("policy %d: summary missing name or mode: %+v", want.id, list[i])
+		}
 		if want.assigned {
 			found := false
 			for _, as := range *list[i].Apps {
@@ -96,6 +107,47 @@ func TestListPoliciesFieldsMCP(t *testing.T) {
 		} else if len(*list[i].Apps) != 0 {
 			t.Fatalf("policy %d: unexpected applications %v", want.id, *list[i].Apps)
 		}
+	}
+	fullResult, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_policies", Arguments: map[string]any{"input": map[string]any{"detail": "full"}}})
+	if e != nil || fullResult.IsError {
+		t.Fatalf("list_policies detail full %v %+v", e, fullResult)
+	}
+	var fullList []struct {
+		ID   int64           `json:"id"`
+		Spec json.RawMessage `json:"spec"`
+	}
+	fullContent, ok := fullResult.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("list_policies detail full returned %T", fullResult.Content[0])
+	}
+	if e := json.Unmarshal([]byte(fullContent.Text), &fullList); e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []int64{baselineID, custom} {
+		found := false
+		for _, item := range fullList {
+			if item.ID == want && len(item.Spec) > 0 {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("policy %d missing its spec from list_policies detail full", want)
+		}
+	}
+	oneResult, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_policy", Arguments: map[string]any{"id": custom}})
+	if e != nil || oneResult.IsError {
+		t.Fatalf("get_policy %v %+v", e, oneResult)
+	}
+	var one struct {
+		ID   int64           `json:"id"`
+		Spec json.RawMessage `json:"spec"`
+	}
+	oneContent, ok := oneResult.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("get_policy returned %T", oneResult.Content[0])
+	}
+	if e := json.Unmarshal([]byte(oneContent.Text), &one); e != nil || one.ID != custom || len(one.Spec) == 0 {
+		t.Fatalf("get_policy returned %s err=%v", oneContent.Text, e)
 	}
 }
 

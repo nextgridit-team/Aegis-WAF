@@ -91,7 +91,7 @@ def _find_rule(session, context):
 def _enable_rule(session, context, entry):
     technologies = (entry.get("metadata") or {}).get("technology") or []
     policy_id = context["policy_id"]
-    policy = next(p for p in session.call("list_policies") if p["id"] == policy_id)
+    policy = next(p for p in lib.full_policies(session) if p["id"] == policy_id)
     assignment = [{"site_id": context["build"]["id"], "source_cidrs": [], "priority": 10000}]
     body = lib.trial().policy_save_input(policy, assignment)
     body["spec"]["community_mitigations"] = {"enabled": True, "mode": "inherit",

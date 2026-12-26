@@ -126,7 +126,7 @@ def _tighten(session, context):
         session.friction("standalone_rule_ignored",
             "activating a custom source-block rule did not pass simulation for a policy-bound "
             "application: the assigned policy replaces standalone rule activation")
-    policies = session.call("list_policies")
+    policies = lib.full_policies(session)
     baseline = lib.baseline_policy(policies)
     applications = session.call("list_applications")
     assignments = [{"site_id": app["id"], "source_cidrs": [], "priority": 10000}
@@ -147,7 +147,7 @@ def _emergency_policy(session, context, rule_id, tests):
     applications = session.call("list_applications")
     portal = context["portal"]
     build = next(app for app in applications if HOST in app["hostnames"])
-    policies = session.call("list_policies")
+    policies = lib.full_policies(session)
     baseline = lib.baseline_policy(policies)
     assignment = [{"site_id": build["id"], "source_cidrs": [], "priority": 10000}]
     body = lib.policy_body(baseline, assignment, name="Emergency attack mitigation",

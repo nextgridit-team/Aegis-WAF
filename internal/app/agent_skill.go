@@ -6,6 +6,7 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	bundled "github.com/nextgridit-team/Aegis-WAF/skills"
@@ -59,12 +60,27 @@ func (a *App) downloadAgentSkill(w http.ResponseWriter, r *http.Request, _ ident
 	_, e = w.Write(archive.Bytes())
 	return e
 }
+
+type agentSkillInput struct {
+	IncludeLicense bool `json:"include_license,omitempty"`
+}
+
 func (a *App) addAgentSkill(server *mcp.Server) {
-	mcp.AddTool(server, &mcp.Tool{Name: "get_agent_skill", Description: "Read the bundled portable Aegis WAF SKILL.md and supporting permissions/playbook references. Import into a skill-capable agent, or adapt to your operator's own playbook. Documentation grants no permissions and contains no credentials or executable scripts.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, input struct{}) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "get_agent_skill", Description: "Read the bundled portable Aegis WAF SKILL.md and supporting permissions/playbook references. Import into a skill-capable agent, or adapt to your operator's own playbook. Pass include_license true for the bundled LICENSE text. Documentation grants no permissions and contains no credentials or executable scripts.", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(_ context.Context, _ *mcp.CallToolRequest, input agentSkillInput) (*mcp.CallToolResult, any, error) {
 		files, e := agentSkillFiles()
 		if e != nil {
 			return agentError("skill bundle unavailable"), nil, nil
 		}
-		return nil, map[string]any{"name": "aegis-waf", "version": "1.0.0", "files": files}, nil
+		// The recommended start reads the entry point, permissions and
+		// playbooks; the LICENSE text stays readable on request and in the
+		// directory zip.
+		docs := make([]agentSkillFile, 0, len(files))
+		for _, file := range files {
+			if !input.IncludeLicense && strings.HasSuffix(file.Path, "/LICENSE") {
+				continue
+			}
+			docs = append(docs, file)
+		}
+		return nil, map[string]any{"name": "aegis-waf", "version": "1.0.0", "files": docs}, nil
 	})
 }

@@ -1,6 +1,10 @@
 package app
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+)
 
 // Published input shapes for the MCP tools whose input is not a management
 // API payload (#267): the access-log filters, the rule activation body and
@@ -27,8 +31,69 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: liveSummaryFilterSchema(), optional: true}
 	case "activate_rule":
 		return agentInputSpec{schema: ruleActivationSchema()}
+	case "list_policies":
+		return agentInputSpec{schema: listDetailSchema("policy definitions (the present full list)"), optional: true}
+	case "list_applications":
+		return agentInputSpec{schema: listDetailSchema("application configuration (the present full list)"), optional: true}
+	case "list_rules":
+		return agentInputSpec{schema: listDetailSchema("rule definitions (the present full list)"), optional: true}
 	}
 	return agentInputSpec{schema: map[string]any{"type": "object"}}
+}
+
+// listDetailSchema publishes the summary/detail switch shared by the list
+// tools that default to summarizing: detail full returns the complete list.
+func listDetailSchema(full string) map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"detail": map[string]any{
+				"type":        "string",
+				"enum":        []string{"summary", "full"},
+				"description": "summary (default) returns compact rows; full returns the complete " + full,
+			},
+		},
+	}
+}
+
+// listReadPath maps one summary-default list tool to its management read.
+func listReadPath(tool string) string {
+	switch tool {
+	case "list_policies":
+		return "/api/policies"
+	case "list_applications":
+		return "/api/sites"
+	case "list_rules":
+		return "/api/rules"
+	}
+	return ""
+}
+
+// listDetailQuery turns one list tool input into the endpoint query: the
+// summary form by default, no query for detail full. Unknown keys and values
+// are refused rather than silently ignored.
+func listDetailQuery(tool string, input json.RawMessage) (string, error) {
+	var body struct {
+		Detail string `json:"detail"`
+	}
+	if len(input) > 0 {
+		decoder := json.NewDecoder(bytes.NewReader(input))
+		decoder.DisallowUnknownFields()
+		if e := decoder.Decode(&body); e != nil {
+			return "", invalid("invalid " + tool + " input: provide only detail as summary or full")
+		}
+		if e := decoder.Decode(new(any)); e != io.EOF {
+			return "", invalid("invalid " + tool + " input: provide one object")
+		}
+	}
+	switch body.Detail {
+	case "", "summary":
+		return "?summary=true", nil
+	case "full":
+		return "", nil
+	}
+	return "", invalid("detail must be summary or full")
 }
 
 // agentInputAccepted reports whether one body tool's raw input is

@@ -127,7 +127,7 @@ func (p *gatewayTelemetry) observeEvent(event accessEvent) {
 }
 func boundedAgentTool(name string) string {
 	switch name {
-	case "list_signature_sets", "get_dashboard", "list_applications", "list_policies", "list_rules", "get_rule_schema", "list_access_logs", "get_request_details", "list_evidence", "replay_rule", "propose_rule", "activate_rule", "disable_rule", "save_policy", "list_management_operations", "management_operation", "get_management_contract", "get_agent_skill", "simulate_rule_impact":
+	case "list_signature_sets", "get_dashboard", "list_applications", "list_policies", "get_policy", "list_rules", "get_rule_schema", "list_access_logs", "get_request_details", "list_evidence", "replay_rule", "propose_rule", "activate_rule", "disable_rule", "save_policy", "list_management_operations", "management_operation", "get_management_contract", "get_agent_skill", "simulate_rule_impact":
 		return name
 	}
 	return "unknown"
