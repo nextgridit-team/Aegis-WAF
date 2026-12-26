@@ -78,6 +78,7 @@ func managedInterruption(interruption *types.Interruption) (bool, int) {
 // transaction, the response handoff and the reservation state live here too,
 // so the late phases and the defers read one context.
 type managedInspection struct {
+	app             *App
 	runtime         *managedSignatureRuntime
 	options         managedSignatureOptions
 	request         *http.Request
@@ -88,6 +89,7 @@ type managedInspection struct {
 	responseState   *managedResponseState
 	originalBody    io.ReadCloser
 	release         func()
+	waitRelease     func()
 	retained        bool
 	rawContentTypes map[string]bool
 	collectors      []func()
@@ -107,7 +109,7 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 		return result, blocked, status
 	}
 	var releaseOnce sync.Once
-	d := &managedInspection{runtime: runtime, options: options, request: r, ip: ip, reliable: len(resolved) > 0 && resolved[0], result: &result, originalBody: r.Body, release: func() { releaseOnce.Do(func() { <-a.managedSlots }) }}
+	d := &managedInspection{app: a, runtime: runtime, options: options, request: r, ip: ip, reliable: len(resolved) > 0 && resolved[0], result: &result, originalBody: r.Body, release: func() { releaseOnce.Do(func() { <-a.managedSlots }) }}
 	defer func() {
 		if p := recover(); p != nil {
 			result.Inspection = "error"
@@ -134,6 +136,11 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 	if reject {
 		return result, true, code
 	}
+	if result.Inspection == "busy" {
+		// Observe past the body-wait bound records the busy inspection and
+		// forwards the request uninspected, as it does for a full pool.
+		return result, false, 0
+	}
 	if _, reject, code := d.inspectFindings(inspected); reject {
 		return result, true, code
 	}
@@ -150,12 +157,20 @@ func (a *App) reserveManagedSlot(options managedSignatureOptions, result *manage
 	case a.managedSlots <- struct{}{}:
 		return true, false, 0
 	default:
-		result.Inspection = "busy"
-		if options.Mode == "observe" {
-			return false, false, 0
-		}
-		return false, true, http.StatusServiceUnavailable
+		blocked, status = managedSlotBusy(options, result)
+		return false, blocked, status
 	}
+}
+
+// managedSlotBusy applies the saturated-inspection outcome every reservation
+// refusal shares: Observe records the busy inspection and continues, Block
+// fails closed with 503.
+func managedSlotBusy(options managedSignatureOptions, result *managedSignatureResult) (bool, int) {
+	result.Inspection = "busy"
+	if options.Mode == "observe" {
+		return false, 0
+	}
+	return true, http.StatusServiceUnavailable
 }
 
 // newManagedTransaction opens the inspection transaction on the shared
@@ -212,6 +227,7 @@ func (d *managedInspection) unwind(blocked *bool) {
 	if !d.retained {
 		d.release()
 	}
+	d.releaseBodyWait()
 }
 
 // retain keeps the inspected prefix replayable and, for buffered response
@@ -396,10 +412,21 @@ func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 // inspected slice (truncated to the body limit when the request ran long).
 func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected []byte, blocked bool, status int) {
 	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
+		d.releaseBodyWait()
 		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
 		return nil, nil, false, 0
 	}
+	// The body-wait share is taken right before the read that can block and
+	// returned as soon as the body ends, so a request whose body is already
+	// over holds it only for the instant of the read.
+	release, allowed := d.app.acquireManagedBodyWait(d.request, managedResolvedClient{ip: d.ip, reliable: d.reliable})
+	if !allowed {
+		blocked, status = managedSlotBusy(d.options, d.result)
+		return nil, nil, blocked, status
+	}
+	d.waitRelease = release
 	prefix, inspected, status, failed := d.readInspectedBody()
+	d.releaseBodyWait()
 	if failed {
 		return prefix, nil, true, status
 	}
