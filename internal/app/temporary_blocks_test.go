@@ -351,6 +351,11 @@ func TestTemporaryBlockValidationAndMatcher(t *testing.T) {
 	if e != nil || len(normalized.SourceCIDRs) != 1 || normalized.SourceCIDRs[0] != "203.0.113.0/24" || normalized.Reason != "live attack" {
 		t.Fatalf("normalize = %+v, %v", normalized, e)
 	}
+	hosts := temporaryBlockInput{SiteID: 1, SourceCIDRs: []string{"203.0.113.7", "2001:db8::7", "::ffff:203.0.113.8"}, TTLSeconds: 60, Reason: "single hosts"}
+	normalizedHosts, e := normalizeTemporaryBlockInput(hosts)
+	if e != nil || len(normalizedHosts.SourceCIDRs) != 3 || normalizedHosts.SourceCIDRs[0] != "203.0.113.7/32" || normalizedHosts.SourceCIDRs[1] != "2001:db8::7/128" || normalizedHosts.SourceCIDRs[2] != "203.0.113.8/32" {
+		t.Fatalf("bare address normalize = %+v, %v", normalizedHosts, e)
+	}
 	for _, mutate := range []func(*temporaryBlockInput){
 		func(v *temporaryBlockInput) { v.SiteID = 0 },
 		func(v *temporaryBlockInput) { v.TTLSeconds = 59 },
@@ -358,6 +363,7 @@ func TestTemporaryBlockValidationAndMatcher(t *testing.T) {
 		func(v *temporaryBlockInput) { v.Reason = "   " },
 		func(v *temporaryBlockInput) { v.Reason = strings.Repeat("x", 501) },
 		func(v *temporaryBlockInput) { v.SourceCIDRs = []string{"not-a-cidr"} },
+		func(v *temporaryBlockInput) { v.SourceCIDRs = []string{"fe80::1%eth0"} },
 		func(v *temporaryBlockInput) { v.SourceCIDRs = nil },
 		func(v *temporaryBlockInput) { v.PathPrefix = "login" },
 		func(v *temporaryBlockInput) { v.PathPrefix = "/" + strings.Repeat("x", 1024) },
@@ -390,6 +396,19 @@ func TestTemporaryBlockValidationAndMatcher(t *testing.T) {
 	}
 	if matched, unknown := block.matches(netip.MustParseAddr("203.0.113.9"), Fact{State: "unknown"}, now); matched || !unknown {
 		t.Fatal("missing path evidence must be unknown, not a match")
+	}
+	hostBlock, e := compileTemporaryBlock(2, 1, []string{"203.0.113.7", "2001:db8::7"}, "/secret", now.Add(time.Minute))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if matched, _ := hostBlock.matches(netip.MustParseAddr("203.0.113.7"), Fact{State: "present", Values: []string{"/secret/x"}}, now); !matched {
+		t.Fatal("bare IPv4 address did not match its host")
+	}
+	if matched, _ := hostBlock.matches(netip.MustParseAddr("203.0.113.8"), Fact{State: "present", Values: []string{"/secret/x"}}, now); matched {
+		t.Fatal("bare IPv4 host matched a neighbouring address")
+	}
+	if matched, _ := hostBlock.matches(netip.MustParseAddr("2001:db8::7"), Fact{State: "present", Values: []string{"/secret/x"}}, now); !matched {
+		t.Fatal("bare IPv6 address did not match its host")
 	}
 }
 

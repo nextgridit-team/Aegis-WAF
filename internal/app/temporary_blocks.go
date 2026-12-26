@@ -135,12 +135,21 @@ func normalizeTemporaryCIDRs(raw []string) ([]string, error) {
 	return out, nil
 }
 
-// parseTemporaryPrefix parses one CIDR and normalizes mapped IPv4 prefixes to
-// plain IPv4, matching the rule compiler's client_ip condition semantics.
+// parseTemporaryPrefix parses one CIDR or bare address and normalizes mapped
+// IPv4 prefixes to plain IPv4, matching the exemption-list parser and the rule
+// compiler's client_ip condition semantics. A bare address is its host prefix.
 func parseTemporaryPrefix(value string) (netip.Prefix, error) {
 	prefix, e := netip.ParsePrefix(value)
 	if e != nil {
-		return netip.Prefix{}, e
+		ip, err := netip.ParseAddr(value)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		if ip.Zone() != "" {
+			return netip.Prefix{}, errors.New("address zone is not allowed")
+		}
+		ip = ip.Unmap()
+		prefix = netip.PrefixFrom(ip, ip.BitLen())
 	}
 	if prefix.Addr().Is4In6() {
 		if prefix.Bits() < 96 {

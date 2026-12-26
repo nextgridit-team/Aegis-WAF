@@ -21,6 +21,7 @@ const (
 	liveBlockTypeRisk  = "Client risk"
 	liveBlockTypeAPI   = "API contract"
 	liveBlockTypeRule  = "Custom rule"
+	liveBlockTypeTemp  = "Temporary block"
 )
 
 type liveBlockReasonType struct {
@@ -34,6 +35,7 @@ type liveBlockReasonType struct {
 func liveBlockReasonTypeList() []liveBlockReasonType {
 	return []liveBlockReasonType{
 		{"other", liveBlockTypeOther},
+		{"temporary_block", liveBlockTypeTemp},
 		{"application_auth", liveBlockTypeLogin},
 		{"network:cidr_block", liveBlockTypeACL},
 		{"network:geo_block", liveBlockTypeGeo},
@@ -81,6 +83,9 @@ type liveBlockReasonStep struct {
 // the refusal is decided. Conditions read only stored access-row metadata.
 func liveBlockReasonSteps() []liveBlockReasonStep {
 	return []liveBlockReasonStep{
+		{"temporary_block", func(a string) string {
+			return a + ".signals ? 'temporary_block'"
+		}},
 		{"application_auth", func(a string) string {
 			return a + ".response_source = 'application_auth'"
 		}},

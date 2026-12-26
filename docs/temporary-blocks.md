@@ -6,14 +6,14 @@ A temporary block is a short-lived enforcement overlay for one application. Use 
 
 Each block has one or more conditions; a request matches when every supplied condition matches:
 
-- **Source CIDRs** — up to 16 addresses or prefixes, matched against the application's resolved client address (the same direct-peer or trusted-proxy client identity the policy uses).
+- **Source CIDRs** — up to 16 addresses or prefixes, matched against the application's resolved client address (the same direct-peer or trusted-proxy client identity the policy uses). A single address matches that host only.
 - **Path prefix** — an optional normalized prefix such as `/login` or `/api/`, up to 1024 bytes. Dot segments and duplicate slashes are normalized before comparison.
 
 At least one condition is required. `ttl_seconds` is 60–86400 (24 hours at most). `reason` is required (1–500 bytes after trimming) and is shown with the creator in the dashboard. An application can hold at most 20 active temporary blocks.
 
 ## Create, observe, stop
 
-From the dashboard, open **Policies → Temporary blocks**, choose **Create temporary block**, pick the application, enter the condition, lifetime and reason, then save. The table shows each block's application, condition, creator, reason and remaining time. **Cancel** stops an active block early.
+From the dashboard, open **Policies → Temporary blocks**, choose **Create block**, pick the application, enter the condition, lifetime and reason, then save. The table shows each block's application, condition, creator, reason and remaining time. **Cancel** stops an active block early.
 
 The management API serves the same checks and permissions:
 

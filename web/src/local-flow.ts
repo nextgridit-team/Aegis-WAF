@@ -170,6 +170,7 @@ const DETAIL_HEADLINES: Record<string, string> = {
   "Client risk": "A repeat client is being blocked",
   "API contract": "Requests do not match the API contract",
   "Custom rule": "A custom rule is blocking requests",
+  "Temporary block": "An active temporary block is stopping requests",
   Other: "More requests are blocked than usual",
 };
 const DETAIL_SENTENCES: Record<string, string> = {
@@ -190,6 +191,7 @@ const DETAIL_SENTENCES: Record<string, string> = {
   "Client risk": "A client with a rising risk score is being blocked.",
   "API contract": "Requests outside the declared API shape are being rejected.",
   "Custom rule": "Traffic matching one of your rules is being blocked.",
+  "Temporary block": "Traffic matching an active temporary block is being refused.",
   Other: "No single kind of request stands out.",
 };
 

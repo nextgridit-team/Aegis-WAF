@@ -51,7 +51,7 @@ export function makeTemporaryBlocks(c: C) {
     const blocks = await api<TemporaryBlock[]>("/temporary-blocks");
     const canManage = c.canManage() && c.sites().length > 0;
     const createButton = canManage
-      ? '<button type="button" class="secondary compact" data-action="new-temporary-block">Create temporary block</button>'
+      ? '<div class="heading-actions"><button type="button" class="secondary compact" data-action="new-temporary-block">Create block</button></div>'
       : "";
     const rows = blocks.map((b) => {
       const active = b.status === "active";
