@@ -493,16 +493,16 @@ func (d *managedInspection) feedRequestHeaders(tx types.Transaction) {
 }
 
 // inspectHeaders runs the header phase and applies the engine deny rules
-// that interrupt there (200004/200009, both deny,status:400) so a shared
-// DetectionOnly engine rejects exactly where the compiled engine did, and
-// the body-limit rejection a policy can pin. Observe keeps the completed
-// inspection the non-disrupting match produced.
+// that interrupt there (the phase-1 deny rules, all deny,status:400) so a
+// shared DetectionOnly engine rejects exactly where the compiled engine
+// did, and the body-limit rejection a policy can pin. Observe keeps the
+// completed inspection the non-disrupting match produced.
 func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 	if reject, code := managedInterruption(tx.ProcessRequestHeaders()); reject {
 		d.result.Inspection = "headers"
 		return true, code
 	}
-	if id := matchedEngineDeny(tx); id == 200004 || id == 200009 {
+	if engineHeaderDenyRules[matchedEngineDeny(tx)] {
 		if d.options.Mode == "block" {
 			d.result.Inspection = "headers"
 			return true, http.StatusBadRequest
