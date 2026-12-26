@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -26,21 +25,9 @@ func (tr agentTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	return tr.base.RoundTrip(r)
 }
 
-// mcpCallTimeout is the test client's own bound for one MCP call. It is not
-// the product's limit: the product keeps its simulation deadline. Every call
-// gets this budget on its own instead of the whole test sharing one deadline,
-// so a slow or loaded host cannot turn a permitted call into a client-side
-// deadline. The race detector runs the suite several times slower.
-func mcpCallTimeout() time.Duration {
-	if raceDetectorEnabled {
-		return 5 * time.Minute
-	}
-	return 2 * time.Minute
-}
-
 // mcpCallContext returns a fresh context for one MCP client call.
 func mcpCallContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), mcpCallTimeout())
+	return context.WithTimeout(context.Background(), mcpCallTimeout)
 }
 
 // mcpListTools lists the tools of one MCP client session under its own call
