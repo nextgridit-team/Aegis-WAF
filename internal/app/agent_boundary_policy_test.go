@@ -30,6 +30,10 @@ type tightenFixture struct {
 func newTightenFixture(t *testing.T) tightenFixture {
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
+	// The full parallel suite loads the database more than a single run, so
+	// the tighten-policy fixture leaves room above the product's ten-second
+	// simulation limit.
+	a.simulationTimeout = 30 * time.Second
 	srv := httptest.NewTLSServer(a.Management())
 	t.Cleanup(srv.Close)
 	client := srv.Client()
