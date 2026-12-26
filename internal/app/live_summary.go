@@ -128,10 +128,11 @@ type liveSummaryApplication struct {
 	Status string   `json:"status"`
 	Usual  *float64 `json:"usual"`
 	liveSummaryCounts
-	Internet     liveSummaryCounts `json:"internet"`
-	LAN          liveSummaryCounts `json:"lan"`
-	TrendBlocked []int64           `json:"trend_blocked"`
-	TrendLAN     []int64           `json:"trend_lan_blocked"`
+	Internet      liveSummaryCounts `json:"internet"`
+	LAN           liveSummaryCounts `json:"lan"`
+	TrendBlocked  []int64           `json:"trend_blocked"`
+	TrendLAN      []int64           `json:"trend_lan_blocked"`
+	TrendRequests []int64           `json:"trend_requests"`
 }
 
 // liveSummaryApps is the capped application list plus the idle applications.

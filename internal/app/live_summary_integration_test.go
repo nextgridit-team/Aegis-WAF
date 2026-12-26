@@ -165,6 +165,12 @@ func TestLiveSummaryAttackAndObservedIntegration(t *testing.T) {
 	if len(apps[cloud].TrendBlocked) != 30 || apps[cloud].TrendBlocked[29] != 22 || apps[cloud].TrendLAN[29] != 0 {
 		t.Fatalf("cloud trend = %+v", apps[cloud].TrendBlocked)
 	}
+	if len(apps[cloud].TrendRequests) != 30 || apps[cloud].TrendRequests[29] != 28 {
+		t.Fatalf("cloud request trend = %+v, want 28 requests in the last minute", apps[cloud].TrendRequests)
+	}
+	if len(apps[search].TrendRequests) != 30 || apps[search].TrendRequests[29] != 12 {
+		t.Fatalf("search request trend = %+v, want 12 requests in the last minute", apps[search].TrendRequests)
+	}
 	countries := map[string]liveSummaryCountry{}
 	for _, country := range summary.Sources.Countries {
 		countries[country.Country] = country
