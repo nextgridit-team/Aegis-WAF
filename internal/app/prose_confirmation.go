@@ -450,6 +450,21 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 	}
 }
 
+// inboundAnomalyScore reads CRS's inbound anomaly score from the transaction
+// state when the engine exposes it. The live threshold decision and the
+// explanation both report this one value.
+func inboundAnomalyScore(tx types.Transaction) (int, bool) {
+	state, ok := tx.(plugintypes.TransactionState)
+	if !ok {
+		return 0, false
+	}
+	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
+	if e != nil {
+		return 0, false
+	}
+	return score, true
+}
+
 // proseDecision applies the anomaly threshold with unconfirmed weight
 // removed: prose weight and 942550 weight on quoted placeholders (issue #308)
 // when prose confirmation is set, grammar weight on
@@ -479,8 +494,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	if !ok {
 		return true, true, outcome
 	}
-	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
-	if e != nil {
+	score, ok := inboundAnomalyScore(tx)
+	if !ok {
 		return true, true, outcome
 	}
 	ctx := waiverContext{

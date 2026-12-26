@@ -102,31 +102,71 @@ func (a *App) botContext(p *protectionPolicy, site int64, policyID, revision int
 	scope := hash(strconv.FormatInt(site, 10) + ":" + requestHost(r.Host) + ":" + strconv.FormatInt(policyID, 10) + ":" + strconv.FormatInt(revision, 10) + ":" + p.botFingerprint)
 	return botRequest{site: site, scope: scope, binding: a.botMAC("binding", scope+":"+ip.String()+":"+r.UserAgent()), bucket: a.botMAC("bucket", strconv.FormatInt(site, 10)+":"+ip.String()), secure: secure, result: botResult{Threshold: p.BotChallenge.Threshold}}
 }
-func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time, profile ...string) botResult {
+
+// botRequestHeuristics computes the request-local bot suspicion score and
+// reasons. The live path adds the shared request-frequency signal on top; the
+// offline explanation uses the same heuristics and names the frequency counter
+// unknown.
+func botRequestHeuristics(p *protectionPolicy, r *http.Request, profile ...string) botResult {
 	result := botResult{Threshold: p.BotChallenge.Threshold, Decision: "allow"}
-	add := func(score int, reason string) { result.Score += score; result.Reasons = append(result.Reasons, reason) }
+	addBotScore(&result, botUserAgentScore(p, r, profile...)...)
+	addBotScore(&result, botBrowserShapeScore(p, r, profile...)...)
+	return result
+}
+
+type botSignal struct {
+	score  int
+	reason string
+}
+
+func addBotScore(result *botResult, signals ...botSignal) {
+	for _, signal := range signals {
+		if signal.score == 0 {
+			continue
+		}
+		result.Score += signal.score
+		if signal.reason != "" {
+			result.Reasons = append(result.Reasons, signal.reason)
+		}
+	}
+}
+
+func botUserAgentScore(p *protectionPolicy, r *http.Request, _ ...string) []botSignal {
 	ua := strings.ToLower(r.UserAgent())
+	out := []botSignal{}
 	for _, v := range []string{"sqlmap", "nikto", "nuclei", "masscan", "zgrab"} {
 		if strings.Contains(ua, v) {
-			add(80, "scanner_user_agent")
+			out = append(out, botSignal{80, "scanner_user_agent"})
 			break
 		}
 	}
 	if strings.Contains(ua, "headlesschrome") || strings.Contains(ua, "phantomjs") {
-		add(60, "headless_user_agent")
+		out = append(out, botSignal{60, "headless_user_agent"})
 	}
 	if ua == "" && p.BlockEmptyUA {
-		add(60, "empty_user_agent")
+		out = append(out, botSignal{60, "empty_user_agent"})
 	}
+	return out
+}
+
+func botBrowserShapeScore(_ *protectionPolicy, r *http.Request, profile ...string) []botSignal {
+	out := []botSignal{}
+	ua := strings.ToLower(r.UserAgent())
 	if (len(profile) == 0 || !(Site{TrafficProfile: profile[0]}).machineEndpoint()) && strings.Contains(ua, "mozilla/") && r.Header.Get("Accept") == "" && r.Header.Get("Accept-Language") == "" {
-		add(25, "browser_header_mismatch")
+		out = append(out, botSignal{25, "browser_header_mismatch"})
 	}
 	// The probe list is scored against the normalized spelling (see matchPath):
 	// /x/../.env resolves to /.env, so dot segments cannot step around it.
 	// Access logging keeps the raw path the client sent.
 	if sensitivePathProbe(r.URL.Path) {
-		add(35, "sensitive_path_probe")
+		out = append(out, botSignal{35, "sensitive_path_probe"})
 	}
+	return out
+}
+
+//nolint:revive // bot scoring takes the request context fields explicitly
+func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip netip.Addr, now time.Time, profile ...string) botResult {
+	result := botRequestHeuristics(p, r, profile...)
 	key := rateKey{site, "bot:" + strconv.FormatInt(p.budgetScope, 10) + ":" + ip.String()}
 	var decisions [1]bool
 	saturated, err := takeRateState(r.Context(), &a.botRates, []rateLimit{{key, p.BotChallenge.RequestsPerSecond, p.BotChallenge.Burst}}, decisions[:], now)
@@ -143,7 +183,8 @@ func (a *App) botScore(p *protectionPolicy, site int64, r *http.Request, ip neti
 			result.Reasons = append(result.Reasons, "bot_rate_capacity_exceeded")
 		}
 		if !decisions[0] {
-			add(40, "request_frequency")
+			result.Score += 40
+			result.Reasons = append(result.Reasons, "request_frequency")
 		}
 	}
 	result.Score = min(result.Score, 100)
