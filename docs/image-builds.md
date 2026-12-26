@@ -15,6 +15,16 @@ including direct HTTPS management, before publishing. The race tests keep the
 complete case sets in the `Complete matrix tests without race` pull-request and
 merge-queue job and in the local full gate's `tests/go-integration.py` run.
 
+On a push to `main` without a release tag the build does not repeat those two
+test suites when the merge queue already passed them for the exact same commit:
+a run of the **PR integration** workflow started by `merge_group`, with this
+commit as its head, whose job for that suite ended with success. Each of the
+two is decided on its own; a skipped, cancelled, missing, unfinished or
+unreadable answer runs the suite again, and an incomplete run list or job list
+counts as unreadable. Releases, the nightly build and manual runs always run
+every check. The run summary records for each suite whether it ran in this
+build or was already passed, with the merge-queue run it relies on.
+
 Image: `ghcr.io/nextgridit-team/aegis-waf:latest`. `latest` follows main: it is
 published for every merged change whose build passes, and the nightly rebuild
 also refreshes the base image. Each run also publishes a unique
