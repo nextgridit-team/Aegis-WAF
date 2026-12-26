@@ -14,8 +14,12 @@ concurrency:
   group: pr-integration-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
   integration:
     name: PostgreSQL integration and race checks
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     # The suite's own timeout is 45 minutes; leave time for it to report.
     timeout-minutes: 55
