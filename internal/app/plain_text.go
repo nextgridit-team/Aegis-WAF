@@ -229,12 +229,7 @@ func plainTextFieldName(name string) string {
 	if !strings.ContainsAny(name, "\r\n") {
 		return name
 	}
-	return strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' {
-			return -1
-		}
-		return r
-	}, name)
+	return strings.ReplaceAll(strings.ReplaceAll(name, "\r", ""), "\n", "")
 }
 
 func init() {
