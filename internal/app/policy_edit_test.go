@@ -367,7 +367,7 @@ func TestPolicyNamedEditMCP(t *testing.T) {
 	if !strings.Contains(catalog, `"POST /api/policies/{id}/edits"`) || !strings.Contains(catalog, `"required_scope":"enforce"`) {
 		t.Fatalf("operation catalog lacks the named-edit route: %.400s", catalog)
 	}
-	tools, e := agent.session.ListTools(agent.ctx, nil)
+	tools, e := mcpListTools(agent.session)
 	if e != nil {
 		t.Fatal(e)
 	}
