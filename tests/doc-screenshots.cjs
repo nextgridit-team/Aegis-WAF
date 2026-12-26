@@ -571,6 +571,27 @@ const liveFixture = {
     { country: "DE", name: "Germany", allowed: 1, blocked: 11, observed: 0, map_point: { latitude: 51, longitude: 10.4 } },
     { country: "US", name: "United States of America", allowed: 7, blocked: 0, observed: 0, map_point: { latitude: 40, longitude: -100 } },
   ],
+  // Stopped addresses with the country each one geolocates to, so the list can
+  // be checked against the countries and the network total it comes from. Both
+  // lists are in server order (blocked count, then address); the minute list is
+  // the last minute of the same addresses.
+  stoppedAddresses: [
+    { address: "203.0.113.42", country: "NL", lan: false, blocked: 34, observed: 1 },
+    { address: "203.0.113.17", country: "DE", lan: false, blocked: 19, observed: 0 },
+    { address: "203.0.113.9", country: "NL", lan: false, blocked: 12, observed: 0 },
+    { address: "203.0.113.77", country: "FR", lan: false, blocked: 10, observed: 0 },
+    { address: "198.51.100.24", country: "US", lan: false, blocked: 8, observed: 0 },
+    { address: "203.0.113.30", country: "DE", lan: false, blocked: 6, observed: 0 },
+    { address: "203.0.113.61", country: "NL", lan: false, blocked: 6, observed: 0 },
+    { address: "192.168.50.54", country: "", lan: true, blocked: 2, observed: 0 },
+  ],
+  minuteStoppedAddresses: [
+    { address: "203.0.113.42", country: "NL", lan: false, blocked: 20, observed: 1 },
+    { address: "203.0.113.17", country: "DE", lan: false, blocked: 9, observed: 0 },
+    { address: "203.0.113.9", country: "NL", lan: false, blocked: 4, observed: 0 },
+    { address: "203.0.113.30", country: "DE", lan: false, blocked: 2, observed: 0 },
+    { address: "203.0.113.61", country: "NL", lan: false, blocked: 2, observed: 0 },
+  ],
 };
 
 // Each event in the last-minute log: the blocked rows are Aegis refusals,
@@ -719,6 +740,83 @@ function liveWindowTimeline(totals) {
   return { allowed, blocked, observed };
 }
 
+// Only the Remote team address object (203.0.113.0/24) holds a stopped
+// address in this sample.
+const liveAddressNames = (address) => (address.startsWith("203.0.113.") ? ["Remote team"] : []);
+
+const liveAddressSum = (list, key) => list.reduce((total, item) => total + (item[key] || 0), 0);
+
+// liveStoppedAddress turns one fixture entry into the response shape; the
+// country stays in the fixture only.
+function liveStoppedAddress(entry) {
+  return {
+    address: entry.address,
+    names: liveAddressNames(entry.address),
+    lan: entry.lan,
+    blocked: entry.blocked,
+    observed: entry.observed,
+  };
+}
+
+// checkLiveStopped requires the stopped addresses to partition the blocked and
+// observed counts they come from: each internet address counts under its
+// country, and the local-network addresses count under the network total.
+function checkLiveStopped(entries, countries, lan, label) {
+  for (const entry of entries) {
+    if (!entry.lan && !countries.some((country) => country.country === entry.country))
+      throw new Error(`live ${label} stopped address ${entry.address} is not in a listed country`);
+  }
+  for (const country of countries) {
+    const own = entries.filter((entry) => !entry.lan && entry.country === country.country);
+    if (liveAddressSum(own, "blocked") !== country.blocked || liveAddressSum(own, "observed") !== country.observed)
+      throw new Error(`live ${label} stopped addresses disagree with ${country.name}`);
+  }
+  const local = entries.filter((entry) => entry.lan);
+  if (liveAddressSum(local, "blocked") !== lan.blocked || liveAddressSum(local, "observed") !== lan.observed)
+    throw new Error(`live ${label} stopped addresses disagree with the network total`);
+}
+
+// checkLiveMinuteStopped requires every last-minute address to be one of the
+// window's addresses with no larger count.
+function checkLiveMinuteStopped(minute, window) {
+  for (const entry of minute) {
+    const whole = window.find((item) => item.address === entry.address);
+    if (!whole || whole.country !== entry.country || whole.lan !== entry.lan)
+      throw new Error(`live minute stopped address ${entry.address} is missing from the window sample`);
+    if (entry.blocked > whole.blocked || entry.observed > whole.observed)
+      throw new Error(`live minute stopped address ${entry.address} exceeds its window count`);
+  }
+}
+
+// livePortalDetail is the open-row breakdown of Customer portal's last minute:
+// its Netherlands login-guessing addresses, the two busiest named and the rest
+// in the `other` entry the endpoint adds for a remainder.
+function livePortalDetail() {
+  const portal = liveFixture.apps.find((app) => app.site_id === 1);
+  const minute = liveFixture.minuteStoppedAddresses
+    .filter((entry) => entry.country === "NL")
+    .sort((left, right) => right.blocked - left.blocked || left.address.localeCompare(right.address));
+  if (liveAddressSum(minute, "blocked") !== portal.minute.internet.blocked)
+    throw new Error("live portal detail disagrees with the minute application count");
+  const sources = minute
+    .slice(0, 2)
+    .map((entry) => ({ address: entry.address, names: liveAddressNames(entry.address), count: entry.blocked }));
+  const rest = liveAddressSum(minute.slice(2), "blocked");
+  if (rest > 0) sources.push({ other: true, count: rest });
+  return {
+    site_id: 1,
+    at: NOW,
+    window_seconds: 60,
+    blocked: portal.minute.internet.blocked,
+    stopped: portal.minute.internet.blocked,
+    lan_blocked: portal.minute.lan.blocked,
+    internet_blocked: portal.minute.internet.blocked,
+    types: [{ name: "Login guessing", count: portal.minute.internet.blocked }],
+    sources,
+    recent: [],
+  };
+}
+
 function liveSummaryFixture(minutes) {
   const appTrends = new Map(liveFixture.apps.map((app) => [app.site_id, liveAppTrends(app)]));
   const windowItems = liveFixture.apps.map((app) => liveAppItem(app, false, appTrends.get(app.site_id)));
@@ -733,6 +831,7 @@ function liveSummaryFixture(minutes) {
   const sum = (list, key) => list.reduce((total, item) => total + item[key], 0);
   if (sum(countries, "allowed") !== totals.internet.allowed || sum(countries, "blocked") !== totals.internet.blocked || sum(countries, "observed") !== totals.internet.observed)
     throw new Error("live summary fixture country counts disagree with internet totals");
+  checkLiveStopped(liveFixture.stoppedAddresses, countries, totals.lan, "window");
   const incident = {
     kind: "login_guessing",
     kind_name: "Login guessing",
@@ -802,11 +901,7 @@ function liveSummaryFixture(minutes) {
         { kind: "scanner_probes", name: "Scanner probes", blocked: 35, observed: 1 },
       ],
       kinds_omitted: 0,
-      stopped_addresses: [
-        { address: "203.0.113.42", names: ["Remote team"], lan: false, blocked: 60, observed: 1 },
-        { address: "203.0.113.17", names: ["Remote team"], lan: false, blocked: 22, observed: 0 },
-        { address: "203.0.113.9", names: ["Remote team"], lan: false, blocked: 15, observed: 0 },
-      ],
+      stopped_addresses: liveFixture.stoppedAddresses.map(liveStoppedAddress),
       stopped_addresses_omitted: 0,
       rules: [{ rule_id: 913100, blocked: 35, observed: 1 }],
       rules_omitted: 0,
@@ -837,6 +932,8 @@ function docMinuteSummary(base, minuteItems, minuteTotals) {
   const sum = (list, key) => list.reduce((total, item) => total + item[key], 0);
   if (sum(countries, "allowed") !== minuteTotals.internet.allowed || sum(countries, "blocked") !== minuteTotals.internet.blocked || sum(countries, "observed") !== minuteTotals.internet.observed)
     throw new Error("live minute summary countries disagree with internet totals");
+  checkLiveStopped(liveFixture.minuteStoppedAddresses, countries, minuteTotals.lan, "minute");
+  checkLiveMinuteStopped(liveFixture.minuteStoppedAddresses, liveFixture.stoppedAddresses);
   const minuteIncidents = base.incidents.items.map((item) => ({
     ...item,
     count: item.per_minute,
@@ -856,11 +953,7 @@ function docMinuteSummary(base, minuteItems, minuteTotals) {
         { kind: "scanner_probes", name: "Scanner probes", blocked: 11, observed: 1 },
       ],
       kinds_omitted: 0,
-      stopped_addresses: [
-        { address: "203.0.113.42", names: ["Remote team"], lan: false, blocked: 20, observed: 1 },
-        { address: "203.0.113.17", names: ["Remote team"], lan: false, blocked: 9, observed: 0 },
-        { address: "203.0.113.9", names: ["Remote team"], lan: false, blocked: 8, observed: 0 },
-      ],
+      stopped_addresses: liveFixture.minuteStoppedAddresses.map(liveStoppedAddress),
       stopped_addresses_omitted: 0,
       rules: [{ rule_id: 913100, blocked: 11, observed: 1 }],
       rules_omitted: 0,
@@ -987,7 +1080,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
         events: liveEvents,
         gateway_location: { country: "US", public_ip: "198.51.100.10", region: "Oregon", map_point: { latitude: 44, longitude: -120.5 } },
       };
-      else if (/^\/api\/live-traffic\/applications\/\d+$/.test(p)) json = { site_id: 1, at: NOW, window_seconds: 60, blocked: 26, stopped: 26, lan_blocked: 0, internet_blocked: 26, types: [{ name: "Login guessing", count: 26 }], sources: [{ address: "203.0.113.42", count: 20 }], recent: [] };
+      else if (/^\/api\/live-traffic\/applications\/\d+$/.test(p)) json = livePortalDetail();
       else if (/^\/api\/application-declarations\/\d+$/.test(p)) json = { site_id: Number(p.split("/").pop()), revision: 1, declarations: [{ path_prefix: "/kb/articles", location: "form", field_name: "body", content_type: "rich-text" }] };
       else {
         unknown.add(p);
