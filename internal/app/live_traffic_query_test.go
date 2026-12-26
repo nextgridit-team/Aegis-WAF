@@ -58,6 +58,8 @@ func TestLiveTrafficQueryRejectsUnknownParameters(t *testing.T) {
 		{"", true},
 		{"?site_id=3&country=nl&source=lan&client_ip=203.0.113.0%2F24&kind=sql_injection&rule_id=942100&result=blocked&q=Cloud", true},
 		{"?exclude_local=true", true},
+		{"?site_id=0", true},
+		{"?site_id=-1", false},
 		{"?minutes=5", false},
 		{"?unknown=1", false},
 		{"?rezult=blocked", false},

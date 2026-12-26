@@ -55,7 +55,7 @@ func (a *App) regionReader() *maxminddb.Reader {
 func (a *App) liveTrafficEvents(ctx context.Context, filter liveTrafficFilter) ([]byte, string, error) {
 	where, args := filter.where("l", []any{})
 	var raw []byte
-	e := a.db.QueryRow(ctx, `SELECT coalesce(jsonb_agg(x ORDER BY x.id),'[]') FROM (SELECT l.id,l.at,l.site_id,CASE WHEN l.site_id=0 THEN '`+liveUnmatchedSiteName+`' ELSE s.name END site_name,l.method,l.status,l.blocked,l.peer,l.country,l.region_code,l.region_name,l.response_source,l.observed_country,l.location_source,l.location_reference_ip FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id WHERE l.at>=now()-interval '1 minute' AND `+where+` ORDER BY l.id DESC LIMIT 200) x`, args...).Scan(&raw)
+	e := a.db.QueryRow(ctx, `SELECT coalesce(jsonb_agg(x ORDER BY x.id),'[]') FROM (SELECT l.id,l.at,l.site_id,CASE WHEN l.site_id=0 THEN '`+liveUnmatchedSiteName+`' ELSE s.name END site_name,l.method,l.status,l.blocked,l.peer,l.country,l.region_code,l.region_name,l.path_class,(`+liveKindReasonSQL("l")+`) AS kind_reason,(`+liveRuleSetSQL("l")+`) AS rule_set,(`+liveResultSQL("l")+`) AS result,l.response_source,l.observed_country,l.location_source,l.location_reference_ip FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id WHERE l.at>=now()-interval '1 minute' AND `+where+` ORDER BY l.id DESC LIMIT 200) x`, args...).Scan(&raw)
 	if e != nil {
 		return nil, "", e
 	}
@@ -64,6 +64,10 @@ func (a *App) liveTrafficEvents(ctx context.Context, filter liveTrafficFilter) (
 		return nil, "", e
 	}
 	raw, e = names.annotateList(raw)
+	if e != nil {
+		return nil, "", e
+	}
+	raw, e = liveEventClassify(raw)
 	if e != nil {
 		return nil, "", e
 	}
@@ -85,7 +89,7 @@ func (a *App) liveTraffic(w http.ResponseWriter, r *http.Request, who identity) 
 		return e
 	}
 	filter := query.filter.withScope(who.ApplicationScope)
-	if filter.site != 0 && !filter.scopeCoversSite(filter.site) {
+	if filter.siteSet && ((filter.site == 0 && filter.hasScope) || (filter.site != 0 && !filter.scopeCoversSite(filter.site))) {
 		return apiError{403, "application is outside this caller's application scope"}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
@@ -100,6 +104,7 @@ func (a *App) liveTraffic(w http.ResponseWriter, r *http.Request, who identity) 
 	}
 	totalsFilter := filter
 	totalsFilter.site = 0
+	totalsFilter.siteSet = false
 	totals, e := a.liveTotals.totals(ctx, totalsFilter.activeKeys(), func(ctx context.Context) ([]liveAppTotal, error) {
 		return a.liveTrafficTotals(ctx, totalsFilter)
 	})
