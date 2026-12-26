@@ -1,9 +1,11 @@
 # Published application image
 
-GitHub Actions builds the single application image on every pull request and every push to main
-whose changed files include something other than documentation, nightly
+GitHub Actions builds and tests the single application image on every merge-queue entry and every
+push to main whose changed files include something other than documentation, nightly
 at 07:17 UTC, and through Actions > Build and publish application image > Run
-workflow. A documentation-only change skips the image build
+workflow. A pull request reports the `pr-image` check as skipped: the image build and its runtime
+checks run once, on the merged result in the merge queue, so a pull request does not wait for
+them. A documentation-only change skips the image build
 ([documentation-only changes](agent-workflow.md#documentation-only-changes)); a push to main whose
 diff is documentation only also skips it unless the published image was built before the last code
 change. The job runs formatting/vet, PostgreSQL race tests, the complete
@@ -156,6 +158,6 @@ choose an image or roll back. Keep the current PostgreSQL data and secret files.
 The optional compose.build.yaml overlay is for development source builds; it is
 not required for normal deployment.
 
-Every push to main that changes files other than documentation runs the image build and publish pipeline, including rule-only changes; a documentation-only merge leaves `latest` alone unless the published image predates the last code change. **Community rule validation** also runs for rule changes. Running installations discover accepted feed releases through scheduled or manual sync; adopting them in a policy still requires an explicit save/refresh. Changes to workflow files alone are verified by the pull request run.
+Every push to main that changes files other than documentation runs the image build and publish pipeline, including rule-only changes; a documentation-only merge leaves `latest` alone unless the published image predates the last code change. **Community rule validation** also runs for rule changes. Running installations discover accepted feed releases through scheduled or manual sync; adopting them in a policy still requires an explicit save/refresh. Changes to workflow files alone are verified by the merge-queue run.
 
 Nightly/manual/application builds still bundle the current reviewed catalogue for offline first startup. Until such a build, an existing image contains its previous bundled snapshot and downloads newer catalogue releases after startup. Existing policy selections remain pinned; publishing a rule does not silently enable it.

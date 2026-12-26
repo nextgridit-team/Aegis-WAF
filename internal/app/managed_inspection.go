@@ -539,6 +539,7 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
 		d.releaseBodyWait()
 		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
+		selectGrpcWebTextProcessor(tx, nil)
 		return nil, nil, false, 0
 	}
 	// The body-wait share is taken right before the read that can block and
@@ -566,12 +567,18 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	// plain fields (issue #296): the processor selection reads the body, so it
 	// runs per transaction before the body is written.
 	inspected = selectPlainTextProcessor(tx, d.request, inspected, d.options.BodyLimit)
+	selectGrpcWebTextProcessor(tx, inspected)
 	if d.rawContentTypes[requestContentType(d.request)] {
 		// Allowed types outside the parsed families are forwarded as raw
 		// bytes: the engine never decodes them into arguments, so the
 		// UTF-8, byte-range and header-injection rules cannot fire on
 		// non-text bodies. Phase 2 still runs for every other collection.
 		return prefix, inspected, false, 0
+	}
+	if isURLEncodedForm(d.request) && d.unparseableInspectedForm(prefix, inspected) {
+		if reject, code := d.noteUnparseableForm(); reject {
+			return prefix, nil, true, code
+		}
 	}
 	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
 		return d.rejectMultipartLimit(prefix)
@@ -666,10 +673,11 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 	}
 	if d.options.Mode == "block" {
 		if id := matchedEngineDeny(tx); id != 0 {
-			// The plain-text refusal is a security denial the rule itself
-			// answers with 403 on main; the setup denials (unparseable
-			// bodies, multipart strictness, argument limits) stay 400.
-			if id == plainRefusedRule {
+			// The plain-text and gRPC-Web text refusals are security denials
+			// the rules themselves answer with 403; the setup denials
+			// (unparseable bodies, multipart strictness, argument limits)
+			// stay 400.
+			if id == plainRefusedRule || id == grpcWebTextRefusedRule {
 				return true, http.StatusForbidden
 			}
 			return true, http.StatusBadRequest
