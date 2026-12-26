@@ -6,7 +6,7 @@ Aegis writes JSON to container stdout and exposes Prometheus metrics on the **ma
 
 Open `/metrics` using your authenticated dashboard session, or configure a scraper with a source-restricted **Read** API key created in Agent access. Remote bearer authentication requires HTTPS and uses the socket peer, not forwarded headers. The MCP endpoint can remain disabled; revoking/expiring the key immediately removes metrics access too. Keys are shown once and stored as hashes. Session/key authorization requires PostgreSQL; database failure returns 503 rather than exposing metrics without authorization.
 
-`/api/metrics` exposes the same format to authenticated sessions and permitted MCP `management_operation` reads. Protected application listeners do not expose gateway metrics: an application's own `/metrics` path follows its normal routing and policy. Exposition uses no-store responses, limits concurrent scrapes to four per replica and bounds scrape handling to five seconds.
+`/api/metrics` exposes the same format to authenticated sessions and permitted MCP `management_read` reads. Protected application listeners do not expose gateway metrics: an application's own `/metrics` path follows its normal routing and policy. Exposition uses no-store responses, limits concurrent scrapes to four per replica and bounds scrape handling to five seconds.
 
 Example Prometheus scrape configuration (use a read key with the scraper's source address allowed):
 

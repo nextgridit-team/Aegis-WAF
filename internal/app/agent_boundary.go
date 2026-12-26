@@ -485,7 +485,7 @@ func (a *App) agentRefuseScope(ctx context.Context, p agentPrincipal, tool, mess
 // anything wider is refused with guidance toward what works.
 func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	if len(p.ApplicationScope) != 1 {
-		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_operation on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
+		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_read on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
 	}
 	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
 }

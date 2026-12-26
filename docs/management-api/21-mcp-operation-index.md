@@ -1,6 +1,6 @@
 ## MCP operation index
 
-Every route below is available through `management_operation` with the listed required key scope. Administrator-only routes — setup, login, sessions, administrators, MFA, password reset and the configuration export/import pair — are permanently outside the catalog. Payloads and limits are documented in the sections above and the linked guides; `get_management_contract` accepts an optional `operation` pattern (for example `"POST /api/policies/{id}/rollback"`) to return only that operation's documentation.
+Every route below is available through the management tools with the listed required key scope: GET routes through `management_read` (which refuses every other method and carries the read-only hint for every key), and every route for changes through `management_operation` (which also keeps accepting GET for existing clients). Administrator-only routes — setup, login, sessions, administrators, MFA, password reset and the configuration export/import pair — are permanently outside the catalog. Payloads and limits are documented in the sections above and the linked guides; `get_management_contract` accepts an optional `operation` pattern (for example `"POST /api/policies/{id}/rollback"`) to return only that operation's documentation.
 
 | Operation | Required MCP scope |
 | --- | --- |
@@ -142,3 +142,5 @@ Every route below is available through `management_operation` with the listed re
 | `PUT /api/saved-searches/{id}` | configuration |
 | `PUT /api/sites/{id}` | configuration |
 | `PUT /api/traffic-settings/{id}` | configuration |
+
+`GET /api/acme/directory` is an interacting operation, not a read: it contacts the CA directory named in its `url` parameter, so `management_read` refuses it and it is available only through `management_operation`. The read tool carries every other GET row.
