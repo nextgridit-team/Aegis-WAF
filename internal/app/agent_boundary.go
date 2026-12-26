@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +72,7 @@ var agentTightenWriteRoutes = map[string]bool{
 	"POST /api/rules/{id}/disable":  true, // retire own rule (ownership checked in the handler)
 	"POST /api/rules/{id}/rollback": true, // roll back own rule (ownership checked in the handler)
 	"PUT /api/policies/{id}":        true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/policies/{id}/edits": true, // named policy edit (non-loosening delta checked in the handler)
 }
 
 // agentRefusedError marks a boundary refusal with the audit action to record.
@@ -430,13 +433,57 @@ func exclusionShortened(prior, next *time.Time) bool {
 	return next != nil && !next.After(*prior)
 }
 
-// exclusionKey identities an exclusion by its scope, ignoring its expiry.
+// exclusionKey identities an exclusion by its canonical scope, ignoring its
+// expiry. A save normalizes the stored entry (sorting and canonicalizing its
+// client CIDRs), so the key sorts every scope list and canonicalizes CIDRs to
+// compare equal regardless of the order or spelling the caller used.
 func exclusionKey(e signatureException) string {
-	ruleIDs := make([]string, 0, len(e.RuleIDs))
-	for _, id := range e.RuleIDs {
-		ruleIDs = append(ruleIDs, fmt.Sprintf("%d", id))
+	ruleIDs := append([]int{}, e.RuleIDs...)
+	sort.Ints(ruleIDs)
+	ruleText := make([]string, 0, len(ruleIDs))
+	for _, id := range ruleIDs {
+		ruleText = append(ruleText, fmt.Sprintf("%d", id))
 	}
-	return strings.Join(ruleIDs, ",") + "|" + e.PathPrefix + "|" + strings.Join(e.Parameters, ",") + "|" + strings.Join(e.ClientCIDRs, ",")
+	parameters := append([]string{}, e.Parameters...)
+	sort.Strings(parameters)
+	cidrs := make([]string, 0, len(e.ClientCIDRs))
+	for _, cidr := range e.ClientCIDRs {
+		cidrs = append(cidrs, canonicalExclusionCIDR(cidr))
+	}
+	cidrs = uniqueSorted(cidrs)
+	return strings.Join(ruleText, ",") + "|" + e.PathPrefix + "|" + strings.Join(parameters, ",") + "|" + strings.Join(cidrs, ",")
+}
+
+// canonicalExclusionCIDR returns the form a policy save stores for one client
+// CIDR, so the key does not depend on the caller's spelling.
+func canonicalExclusionCIDR(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	prefix, e := netip.ParsePrefix(trimmed)
+	if e != nil {
+		ip, err := netip.ParseAddr(trimmed)
+		if err != nil || ip.Zone() != "" {
+			return trimmed
+		}
+		ip = ip.Unmap()
+		prefix = netip.PrefixFrom(ip, ip.BitLen())
+	}
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	return prefix.Masked().String()
+}
+
+// uniqueSorted returns the distinct values in ascending order.
+func uniqueSorted(values []string) []string {
+	sorted := append([]string{}, values...)
+	sort.Strings(sorted)
+	kept := sorted[:0]
+	for n, value := range sorted {
+		if n == 0 || value != sorted[n-1] {
+			kept = append(kept, value)
+		}
+	}
+	return kept
 }
 
 // agentToolBoundary enforces a key's boundary for one named tool call
@@ -467,7 +514,7 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentCheckPayloadSite(ctx, p, tool, payload)
 	case "activate_rule", "disable_rule":
 		return a.agentCheckRuleSite(ctx, p, tool, id, payload)
-	case "save_policy":
+	case "save_policy", "edit_policy":
 		return a.agentCheckPolicySite(ctx, p, tool, id, payload)
 	}
 	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")

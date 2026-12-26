@@ -67,6 +67,7 @@ var adminObjectSiteRoutes = map[string]string{
 	"POST /api/rules/{id}/disable":                              "SELECT site_id FROM rules WHERE id=$1",
 	"POST /api/rules/{id}/rollback":                             "SELECT site_id FROM rules WHERE id=$1",
 	"PUT /api/policies/{id}":                                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/edits":                             "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/client-risk-zero-weights/keep-off": "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"DELETE /api/policies/{id}":                                 "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"GET /api/policies/{id}/history":                            "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
