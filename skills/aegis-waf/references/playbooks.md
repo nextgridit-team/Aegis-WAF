@@ -27,24 +27,13 @@ Replace example IDs and ranges with discovered resources. Fetch one operation's 
 
 3. Confirm the combination matches operator intent.
 4. For custom rules, replay retained suspicious and benign samples first; missing facts produce unknown. For CRS settings use approved isolated transaction tests; fact replay cannot reconstruct a full CRS transaction.
-5. Simulate the exact mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the identical change with that receipt and the current revision. For one named change — a scoped exclusion, the mode, a managed threshold or one group rule — use `POST /api/policies/{id}/edits` or `edit_policy` with only the change, for example:
+5. Simulate the exact mutation with representative tests, review known/unknown outcomes and obtain `simulation_id`. Apply the identical change with that receipt and the current revision. For one named change (a scoped exclusion, mode, managed threshold or one group rule) use `edit_policy` or `POST /api/policies/{id}/edits` instead:
 
 ```json
-{
-  "revision": 3,
-  "edit": {
-    "kind": "add_scoped_exclusion",
-    "scoped_exclusion": {
-      "rule_ids": [942100],
-      "path_prefix": "/search",
-      "parameters": ["q"],
-      "client_cidrs": ["192.168.10.0/24"]
-    }
-  }
-}
+{"revision":3,"edit":{"kind":"set_mode","mode":"observe"}}
 ```
 
-Other edits use `add_scoped_exclusion`, `remove_scoped_exclusion`, `set_mode` with `mode`, `set_threshold` with `threshold` (`inbound_threshold` or `outbound_threshold`) and `value`, or `add_rule`/`remove_rule` with `group` and `rule_id`. The answer returns the new revision and changed fields only; every other field keeps its stored value against the base revision. Otherwise send the complete intended policy and assignment list with `save_policy`. Verify readback, observe later traffic and retain rollback information.
+Kinds: `add_scoped_exclusion`, `remove_scoped_exclusion`, `set_mode` (`mode`), `set_threshold` (`threshold`, `value`), `add_rule`/`remove_rule` (`group`, `rule_id`). Otherwise send the whole policy and assignments with `save_policy`. Verify readback, observe later traffic and retain rollback information.
 
 ## Propose a custom rule from evidence
 
