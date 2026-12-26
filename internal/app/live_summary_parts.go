@@ -785,8 +785,7 @@ func livePlural(n int, word string) string {
 // whether the access log lost anything in that window or the answer left
 // anything out.
 func (a *App) liveSummaryCoveragePart(data *liveSummaryData) liveSummaryCoverage {
-	now := time.Now()
-	loss := a.loss.window(now.Add(-data.at.Sub(data.from)), now)
+	loss := a.loss.window(data.from, data.at)
 	retentionLimited := data.from.Before(data.at.Add(-time.Duration(data.retentionHours) * time.Hour))
 	return liveSummaryCoverage{
 		At: data.at, From: data.from, To: data.at, LostEvents: loss.Total,
