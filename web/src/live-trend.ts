@@ -182,15 +182,17 @@ export function renderTops(
 ): void {
   const top = summary.top;
   const sources = summary.sources;
-  const where: TopRow[] = [];
-  if (sources.lan.requests > 0)
-    where.push({
+  // Countries rank by the number each row shows; the two named rows that are
+  // not countries stay after them, so neither is ranked into the middle.
+  const where: TopRow[] = sources.countries
+    .map((country) => ({
       key: "src",
-      value: "LAN",
-      name: "Your network",
-      count: sources.lan.requests,
-      blocked: sources.lan.blocked,
-    });
+      value: country.country,
+      name: country.name || country.country,
+      count: country.allowed + country.blocked + country.observed,
+      blocked: country.blocked,
+    }))
+    .sort((a, b) => b.count - a.count || b.blocked - a.blocked);
   if (sources.unknown.requests > 0)
     where.push({
       key: "src",
@@ -200,15 +202,14 @@ export function renderTops(
       blocked: sources.unknown.blocked,
       disabled: true,
     });
-  for (const country of sources.countries)
+  if (sources.lan.requests > 0)
     where.push({
       key: "src",
-      value: country.country,
-      name: country.name || country.country,
-      count: country.allowed + country.blocked + country.observed,
-      blocked: country.blocked,
+      value: "LAN",
+      name: "Your network",
+      count: sources.lan.requests,
+      blocked: sources.lan.blocked,
     });
-  where.sort((a, b) => b.blocked - a.blocked || b.count - a.count);
   const kinds: TopRow[] = top.kinds.map((kind) => ({
     key: "kind",
     value: kind.kind,

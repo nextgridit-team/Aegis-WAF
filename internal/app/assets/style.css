@@ -2546,13 +2546,14 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .live-duo { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(400px,1fr); gap:16px; align-items:stretch; }
 .live-panel { background:var(--surface); border:1px solid var(--line); border-radius:12px; overflow:hidden; min-width:0; }
 .live-map-panel, .live-reach { display:flex; flex-direction:column; }
+.live-map-panel { align-self:start; }
 .live-ph { display:flex; flex-wrap:wrap; gap:6px 14px; align-items:center; justify-content:space-between; padding:12px 18px; border-bottom:1px solid var(--line); }
 #live-log .live-ph { flex-wrap:nowrap; }
 #live-log .live-ph h2 { flex:none; }
 #live-log-state { flex:1 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #live-log .live-seg { flex:none; }
 .live-ph p { font-size:13px; color:var(--muted); }
-.live-map { position:relative; background:var(--lsea); min-height:clamp(220px,24vw,360px); height:auto; flex:1 1 auto; overflow:hidden; touch-action:pan-y; }
+.live-map { position:relative; background:var(--lsea); aspect-ratio:1000 / 435; min-height:clamp(220px,24vw,360px); flex:none; overflow:hidden; touch-action:pan-y; }
 .live-map > svg, .live-map > canvas { position:absolute; inset:0; width:100%; height:100%; }
 .live-map > canvas, #live-map-svg { pointer-events:none; }
 .live-map.drag { cursor:grabbing; }
@@ -2672,5 +2673,18 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   #live-log .live-seg { flex:1 1 100%; }
   #live-log .live-seg button { flex:1; }
   #live-log-state { flex:1 1 100%; order:3; }
+  /* Analyst rows restack into cards so no column is cut off on a phone. */
+  .live-page.analyst .live-scroll table { min-width:0; }
+  .live-page.analyst .live-scroll table, .live-page.analyst .live-scroll tbody { display:block; }
+  .live-page.analyst .live-scroll thead { display:block; position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+  .live-page.analyst .live-scroll tr.live-e { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 12px; padding:10px 12px; border-bottom:1px solid var(--line); }
+  .live-page.analyst .live-scroll tr.live-e > td { display:block; padding:0; border:0; line-height:1.35; overflow-wrap:anywhere; }
+  .live-page.analyst .live-scroll tr.live-e > td::before { content:attr(data-label); display:block; font-size:13px; font-weight:600; color:var(--muted); }
+  .live-page.analyst .live-scroll tr.live-e > td code { overflow-wrap:anywhere; }
+  .live-page.analyst .live-scroll tr.live-e > td[data-label="App"],
+  .live-page.analyst .live-scroll tr.live-e > td[data-label="Request"],
+  .live-page.analyst .live-scroll tr.live-e > td[data-label=""] { grid-column:1 / -1; }
+  .live-page.analyst .live-scroll tr.live-det { display:block; }
+  .live-page.analyst .live-scroll tr.live-det > td { display:block; }
 }
 @media(prefers-reduced-motion:reduce) { .live-page *, .live-page *::before, .live-page *::after { animation:none !important; transition:none !important; } }

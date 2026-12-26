@@ -695,6 +695,35 @@ function feedFrom(params) {
     await page.getByRole("heading", { name: "Aegis live", exact: true }).waitFor();
     await page.locator("#live-vh").filter({ hasText: /.+/ }).waitFor();
   };
+  // Geometry of the map panel: its height, the map drawing area inside it and
+  // the height of the world the projection draws at the current scale.
+  const mapFit = () =>
+    page.evaluate(() => {
+      const panel = document.querySelector(".live-map-panel").getBoundingClientRect();
+      const map = document.querySelector("#live-map").getBoundingClientRect();
+      const reach = document.querySelector(".live-reach").getBoundingClientRect();
+      const land = document.querySelector("#live-land");
+      const scale = Number((/scale\(([\d.]+)\)/.exec(land.getAttribute("transform") || "") || [])[1] || 0);
+      return {
+        panel: Math.round(panel.height),
+        map: Math.round(map.height),
+        band: Math.round(land.getBBox().height * scale),
+        reach: Math.round(reach.height),
+      };
+    });
+  const assertMapFits = async (label) => {
+    const fit = await mapFit();
+    assert.ok(fit.panel <= 720, `the map panel keeps its height beside a taller list in ${label} (${fit.panel}px)`);
+    assert.ok(
+      fit.band >= fit.map * 0.75,
+      `the world fills the map area in ${label} (${fit.band}px of ${fit.map}px)`,
+    );
+    assert.ok(
+      fit.reach > fit.panel,
+      `the applications list continues below the map panel in ${label} (${fit.reach}px against ${fit.panel}px)`,
+    );
+    return fit;
+  };
   try {
     await goto();
     // Status first and figures
@@ -809,6 +838,28 @@ function feedFrom(params) {
     assert.match(mapTone.us.host, /accent/, "mostly allowed country is green");
     assert.match(mapTone.nl.host, /danger/, "mostly blocked country is red");
     assert.notEqual(mapTone.nl.fill, mapTone.plain, "shaded country differs from unshaded land");
+    // Where-from rows rank by the number each row shows; the named network row stays last.
+    const whereRows = await page.locator('#live-tops .live-t[data-f="src"]').evaluateAll((nodes) =>
+      nodes.map((node) => ({
+        name: (node.querySelector("span")?.textContent || "").trim(),
+        value: node.dataset.v || "",
+        count: Number((node.querySelectorAll("span")[1]?.textContent || "").replace(/[^0-9]/g, "")),
+      })),
+    );
+    assert.ok(whereRows.length >= 5, "the where-from list is shown");
+    assert.equal(whereRows.at(-1).name, "Your network", "the network row is pinned after the ranked places");
+    assert.equal(whereRows.at(-1).value, "LAN", "the pinned network row filters your network");
+    for (let index = 1; index < whereRows.length - 1; index++)
+      assert.ok(
+        whereRows[index - 1].count >= whereRows[index].count,
+        `where-from rows rank by the count they show (${whereRows.map((row) => `${row.name} ${row.count}`).join(", ")})`,
+      );
+    // Map drawing area and the world drawn in it.
+    const mapFitMain = await mapFit();
+    assert.ok(
+      mapFitMain.band >= mapFitMain.map * 0.75,
+      `the world fills the map area at 1440px (${mapFitMain.band}px of ${mapFitMain.map}px)`,
+    );
     // Log is newest first and names France rather than its code.
     const rowIds = await page.locator("#live-tbody [data-row-toggle]").evaluateAll((nodes) => nodes.map((node) => Number(node.getAttribute("data-row-toggle"))));
     assert.deepEqual(rowIds, [...rowIds].sort((a, b) => b - a), "log ids descend newest first");
@@ -1145,6 +1196,41 @@ function feedFrom(params) {
       await shot(`live-${width}-light`);
       await page.getByRole("button", { name: "Analyst", exact: true }).click();
       await page.getByRole("columnheader", { name: "Rule", exact: true }).waitFor();
+      if (width === 390) {
+        // On a phone the Analyst log restacks into labelled cards rather than
+        // clipping columns, so nothing scrolls sideways and every field stays.
+        const analyst = await page.evaluate(() => {
+          const scroller = document.querySelector("#live-scroll");
+          const region = scroller.getBoundingClientRect();
+          const cells = [...document.querySelectorAll("#live-tbody tr.live-e > td")];
+          return {
+            overflow: scroller.scrollWidth - scroller.clientWidth,
+            tableWidth: Math.round(scroller.querySelector("table").getBoundingClientRect().width),
+            regionWidth: Math.round(region.width),
+            clipped: cells.filter((cell) => {
+              const box = cell.getBoundingClientRect();
+              return box.width < 1 || box.left < region.left - 1 || box.right > region.right + 1;
+            }).length,
+            squeezed: cells.filter((cell) => cell.scrollWidth > cell.clientWidth + 1).length,
+            labelled: cells.filter((cell) => cell.hasAttribute("data-label")).length,
+            labels: [...new Set(cells.map((cell) => cell.getAttribute("data-label")).filter(Boolean))],
+            cells: cells.length,
+          };
+        });
+        assert.ok(analyst.overflow <= 1, `the Analyst log fits its panel at 390px (${analyst.overflow}px wider)`);
+        assert.ok(analyst.tableWidth <= analyst.regionWidth + 1, "the Analyst table is no wider than its scroll region at 390px");
+        assert.equal(analyst.clipped, 0, "no Analyst cell is cut off at 390px");
+        assert.equal(analyst.squeezed, 0, "no Analyst cell clips its own text at 390px");
+        assert.equal(analyst.labelled, analyst.cells, "every Analyst cell names its column at 390px");
+        for (const label of ["Time", "Result", "App", "Client", "Location", "Request", "Status", "Rule"])
+          assert.ok(analyst.labels.includes(label), `the ${label} field stays readable at 390px`);
+        assert.ok(analyst.cells >= 9, "an Analyst row keeps its fields at 390px");
+        const caption = await page.evaluate(() => {
+          const cell = document.querySelector('#live-tbody tr.live-e > td[data-label="Location"]');
+          return cell ? getComputedStyle(cell, "::before").content : "";
+        });
+        assert.match(caption, /Location/, "the column label is drawn on the card");
+      }
       await audit("light-analyst");
       await shot(`live-${width}-light-analyst`);
       await page.getByRole("button", { name: "Simple", exact: true }).click();
@@ -1221,12 +1307,13 @@ function feedFrom(params) {
       }
       if (name === "apps-60") {
         assert.ok((await page.locator(".live-app").count()) >= 60);
-        const longName = page.locator(".live-app b", { hasText: "very long descriptive name" });
-        await longName.waitFor();
+        assert.match(await page.locator(".live-app b", { hasText: "very long descriptive name" }).textContent(), /very long descriptive name/);
+        await assertMapFits(name);
       }
       if (name === "apps-12") {
         assert.equal(await page.locator(".live-app").count(), 12);
         await page.locator(".live-app b", { hasText: "very long descriptive name" }).waitFor();
+        await assertMapFits(name);
       }
       if (name === "apps-1") assert.equal(await page.locator(".live-app").count(), 1);
       if (name === "apps-0") {
