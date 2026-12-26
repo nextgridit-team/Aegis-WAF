@@ -106,6 +106,20 @@ python3 tests/ai-operator-trial.py down --state-dir <dir>    # remove everything
 
 The trial uses `example.com` names and documentation fixtures only. Every hostname, address and key exists inside the throwaway stack, and the whole thing is removed by `down`.
 
+### Release-time trial with a real agent
+
+Run `tests/ai-operator-release-trial.py` before each release with a real model. It starts its own throwaway stack from the release candidate image, runs six operator tasks — route and protect an application, explain a blocked request, add a narrow exception, block an address for a limited time, find out what changed, and undo a change — through the bundled skill and the trial's MCP tools, and prints a JSON report with pass or fail for each task, the MCP calls made, the bytes read and the refusals. A task that fails, or that passed in the previous report and fails now, exits non-zero and stops the release. The [release gate rehearsal](operator-verification.md) names this step.
+
+```sh
+AEGIS_TRIAL_MODEL=<model> AEGIS_TRIAL_MODEL_API_KEY=<key> \
+python3 tests/ai-operator-release-trial.py \
+  --image 'ghcr.io/nextgridit-team/aegis-waf@sha256:<candidate digest>' \
+  --previous-report /path/to/previous-release-report.json \
+  --report /path/to/release-report.json
+```
+
+The person who runs it supplies the model name in `AEGIS_TRIAL_MODEL` (or `--model`), the bearer key in `AEGIS_TRIAL_MODEL_API_KEY` (never on the command line) and, when not OpenAI's endpoint, the OpenAI-compatible base in `AEGIS_TRIAL_MODEL_BASE_URL`. The key is read from the environment, redacted from every message and never written to the report; the trial key stays in harness memory. The model sees only the bundled skill text and the trial stack's MCP tools, and every harness request targets the loopback trial stack, which is removed when the command exits. `--max-calls` bounds the tool calls per task. Pass the previous release's saved report with `--previous-report`; the comparison records any task that no longer succeeds. The first release has no previous report, so that option is optional until a report exists.
+
 The [agent defence drills](agent-defence-drills.md) apply the same harness pattern to five time-pressured scenarios — a new CVE with no rule, a new CVE with a community rule, a live attack campaign, a false-positive storm after an agent change, and an unattended deployment — with the rerunnable drivers checked in at `tests/agent-defence-drills.py`.
 
 ## Configure application identity providers

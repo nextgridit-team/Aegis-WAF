@@ -45,7 +45,11 @@ format and the required upgrade order, and link [updates](updating.md).
 A named release is one commit. A tag push is the only way to start the release
 workflow: it resolves the tag once, refuses anything that is not a
 `v<major>.<minor>.<patch>` tag (or a release candidate tag, below) naming the
-checked-out commit, and then hands that commit to every later job. The image is
+checked-out commit, and then hands that commit to every later job. Before
+pushing the tag, run the real-agent AI-operator trial against the candidate
+digest as described in the [release gate rehearsal](operator-verification.md)
+(section 8); a task that fails, or that passed in the previous release and no
+longer succeeds, stops the release. The image is
 built from the tag commit rather than from the ref that triggered the run, the
 packaged rules and the signed descriptor are checked out at the same commit, and
 the `release/vX.Y.Z` branch is created at it, so the image, the rule package, the
