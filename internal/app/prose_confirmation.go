@@ -44,7 +44,9 @@ import (
 // confirmation (issue #231, markup_confirmation.go) removes HTML-tag weight
 // on inert markup. 930120 does not count on text that mentions a file (issue
 // #371, file_mentions.go), and 932280 not on the counts of regular
-// expressions (issue #397, regex_counts.go). 942100, 942151 and 933160 do not
+// expressions (issue #397, regex_counts.go). 600010 and the Unix command rules
+// 932230, 932235 and 932250 do not count on a directory distinguished name or
+// configurable filter (issue #570, directory_settings.go). 942100, 942151 and 933160 do not
 // count on calculations (issue #432, calculation_confirmation.go), 942100
 // not on a percentage in front of a bracket (issue #483,
 // percentage_confirmation.go), and 942100 and 942151 not on ordinary function
@@ -300,6 +302,8 @@ type waiverContext struct {
 func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
+	case directorySettingRule(id) && directorySetting(state, data):
+		return true
 	case w.calculationArgument(state, id, data):
 		return true
 	case w.geometryArgument(state, id, data):
