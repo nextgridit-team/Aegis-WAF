@@ -12,8 +12,7 @@ import (
 
 // Statements behind a semicolon (issue #602), part of structured text
 // confirmation. The tests here mirror semicolon_verbs_test.go for the
-// detection pack rule that reads a statement verb behind a semicolon with
-// any mix of white space and SQL comments between the words.
+// detection pack rule that reads a statement verb behind a semicolon.
 
 // TestSemicolonStatements: values with a verb behind a semicolon are ordinary
 // sentences when no text behind a semicolon begins a complete statement.
@@ -216,7 +215,7 @@ func semicolonStatementPattern(t testing.TB) *regexp.Regexp {
 }
 
 // TestSemicolonRuleMatchesEveryCheckVerb: the bundled rule and the shared
-// check read the same verbs behind a semicolon, whatever separates the words.
+// check read the same verbs behind a semicolon.
 func TestSemicolonRuleMatchesEveryCheckVerb(t *testing.T) {
 	t.Parallel()
 	rule := semicolonStatementPattern(t)
@@ -243,8 +242,8 @@ func TestSemicolonRuleMatchesEveryCheckVerb(t *testing.T) {
 }
 
 // TestSemicolonRuleReadsEveryStatement: the shared statement check reads the
-// same text behind every semicolon the rule matches, whatever separates the
-// words, so a complete statement never loses its weight.
+// same text behind every semicolon the rule matches, so a complete statement
+// never loses its weight.
 func TestSemicolonRuleReadsEveryStatement(t *testing.T) {
 	t.Parallel()
 	rule := semicolonStatementPattern(t)

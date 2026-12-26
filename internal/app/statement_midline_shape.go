@@ -249,8 +249,7 @@ func isWordStart(b byte) bool {
 // word bytes, not separators: the supported databases accept them inside
 // identifiers (MySQL and MariaDB in unquoted names, the others in quoted
 // ones), so a word that continues with one can still be the name of a table,
-// a column or a grantee, and text that holds one is judged rather than read
-// as the end of the statement.
+// a column or a grantee.
 func isWordByte(b byte) bool {
 	return isWordStart(b) || b >= '0' && b <= '9' || b == '$' || b >= 0x80
 }
