@@ -28,6 +28,9 @@ type agentOperation struct {
 
 func agentScopeFor(pattern string) string {
 	method, path, _ := strings.Cut(pattern, " ")
+	if pattern == "POST /api/request-explanations" {
+		return "evidence"
+	}
 	if pattern == "GET /api/access-logs" || pattern == "GET /api/access-logs/export" || pattern == "GET /api/access-logs/{id}" || path == "/api/traffic-events" || path == "/api/rules/replay" || pattern == "GET /api/client-risk" || pattern == "GET /api/client-risk/{id}" || path == "/api/live-traffic" || strings.HasPrefix(path, "/api/live-traffic/") {
 		return "evidence"
 	}
@@ -150,6 +153,7 @@ func agentOperations() []agentOperation {
 		"POST /api/rule-feeds/{id}/sync",
 		"POST /api/rules",
 		"POST /api/rules/replay",
+		"POST /api/request-explanations",
 		"POST /api/rules/{id}/activate",
 		"POST /api/rules/{id}/disable",
 		"POST /api/rules/{id}/rollback",

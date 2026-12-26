@@ -57,6 +57,12 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(by_id["frame-dup-cl-same"]["expected"], "rejected")
         self.assertEqual(by_id["frame-dup-cl-conflict"]["expected"], "rejected")
 
+    def test_unparseable_query_cases_are_rejected(self):
+        by_id = {case["id"]: case for case in cases.all_cases()}
+        for case_id in ("field-semicolon-query", "field-mixed-percent-query"):
+            self.assertEqual(by_id[case_id]["expected"], "rejected", case_id)
+        self.assertEqual(by_id["field-encoded-semicolon-query"]["expected"], "normalised")
+
 
 class H2EncodingTest(unittest.TestCase):
     def test_hpack_length_prefixes(self):
