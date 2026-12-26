@@ -38,7 +38,14 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	spec.Scope.SiteID = site
 	spec.Name = "Recorded block rule"
 	rule := mustID(t, api.call("POST", "/api/rules", spec, 200))
-	api.call("POST", "/api/policies", policyInput{Spec: policySpecInput{Name: "Recorded policy", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{{Name: "Recorded", RuleIDs: []int64{rule}}}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}, 200)
+	basePolicy := policyInput{Spec: policySpecInput{Name: "Recorded policy", Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{{Name: "Recorded", RuleIDs: []int64{rule}}}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
+	policyResponse := api.call("POST", "/api/policies", basePolicy, 200)
+	var createdPolicy struct {
+		ID int64 `json:"id"`
+	}
+	if e := json.Unmarshal(policyResponse, &createdPolicy); e != nil {
+		t.Fatal(e)
+	}
 	if e := a.refresh(ctx); e != nil {
 		t.Fatal(e)
 	}
@@ -82,6 +89,9 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	simSpec.Scope.SiteID = site
 	simSpec.Name = "Simulated block rule"
 	simRule := mustID(t, api.call("POST", "/api/rules", simSpec, 200))
+	candidate := basePolicy
+	candidate.Revision = 1
+	candidate.Spec.Groups = []policyGroupInput{{Name: "Recorded", RuleIDs: []int64{rule, simRule}}}
 	obj := mustID(t, api.call("POST", "/api/address-objects", map[string]string{"name": "Explain agent peer", "value": "127.0.0.1"}, 200))
 	api.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
 	secret := boundaryKey(t, api, map[string]any{
@@ -92,8 +102,8 @@ func TestExplainRequestRecordedAndMCP(t *testing.T) {
 	simulateInvoke := func(payload map[string]any) (simulationSummary, string) {
 		t.Helper()
 		text := bc.mustCall("simulate_rule_impact", map[string]any{
-			"method": "POST", "path": fmt.Sprintf("/api/rules/%d/activate", simRule),
-			"input":         map[string]any{"action": "block", "ttl_seconds": 300},
+			"method": "PUT", "path": fmt.Sprintf("/api/policies/%d", createdPolicy.ID),
+			"input":         candidate,
 			"test_payloads": []any{payload},
 		})
 		var summary simulationSummary
