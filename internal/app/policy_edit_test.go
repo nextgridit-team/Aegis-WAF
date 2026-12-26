@@ -488,6 +488,46 @@ func TestPolicyNamedEditScopeAndTightenOnly(t *testing.T) {
 	}
 }
 
+// A removal body matches the stored scope even when the caller sends client
+// CIDRs in a different order or spelling than the save stored them.
+func TestPolicyNamedEditExclusionScopeOrder(t *testing.T) {
+	t.Parallel()
+	_, _, api, site, _ := captchaFixture(t)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	input := policyInput{Spec: policySpecInput{
+		Name: "Ordered exclusion edits", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000,
+		ManagedSignatures: managedSignatureOptions{SetID: set.ID, Mode: "off", ScopedExclusions: []signatureException{}},
+		Groups:            []policyGroupInput{},
+	}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
+	id := mustID(t, api.call("POST", "/api/policies", input, 200))
+	exclusion := map[string]any{
+		"rule_ids":     []int{942100, 920120},
+		"path_prefix":  "/search",
+		"parameters":   []string{"z", "a"},
+		"client_cidrs": []string{"203.0.113.9/24", "198.51.100.0/24"},
+	}
+	runPolicyEdit(t, api, id, map[string]any{"kind": "add_scoped_exclusion", "scoped_exclusion": exclusion}, policyEditExpectation{
+		prefix: "managed_signatures", changed: []string{"managed_signatures"},
+		check: func(t *testing.T, spec policySpec) {
+			entries := spec.ManagedSignatures.ScopedExclusions
+			if len(entries) != 1 || len(entries[0].ClientCIDRs) != 2 || entries[0].ClientCIDRs[0] != "198.51.100.0/24" || entries[0].ClientCIDRs[1] != "203.0.113.0/24" {
+				t.Fatalf("scoped exclusion not stored normalized: %+v", entries)
+			}
+		},
+	})
+	runPolicyEdit(t, api, id, map[string]any{"kind": "remove_scoped_exclusion", "scoped_exclusion": exclusion}, policyEditExpectation{
+		prefix: "managed_signatures", changed: []string{"managed_signatures"},
+		check: func(t *testing.T, spec policySpec) {
+			if len(spec.ManagedSignatures.ScopedExclusions) != 0 {
+				t.Fatalf("scoped exclusion not removed: %+v", spec.ManagedSignatures.ScopedExclusions)
+			}
+		},
+	})
+}
+
 // adminTestPolicyWithSite builds one minimal policy assigned to a site.
 func adminTestPolicyWithSite(name string, site int64) policyInput {
 	return policyInput{Spec: policySpecInput{Name: name, Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}}, Applications: []policyAssignment{{SiteID: site}}}

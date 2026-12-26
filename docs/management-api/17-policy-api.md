@@ -22,7 +22,7 @@ The upstream probe can return public `certificate:{pem,sha256,subject,issuer,not
 
 `POST /api/policies/{id}/edits` changes one named field of a stored policy without sending the whole policy back. The body is `{revision, edit}`: `revision` is the stored revision the edit is based on (a missing, zero or stale revision returns 409 `policy changed; reload before saving`; an unknown id returns 404 `policy not found`), and `edit` names only the change:
 
-- `add_scoped_exclusion` or `remove_scoped_exclusion` with `scoped_exclusion` (one entry in the same shape as `managed_signatures.scoped_exclusions`; removal matches the stored scope of rule IDs, path prefix, parameters and client CIDRs, ignoring its expiry).
+- `add_scoped_exclusion` or `remove_scoped_exclusion` with `scoped_exclusion` (one entry in the same shape as `managed_signatures.scoped_exclusions`; removal matches the stored scope of rule IDs, path prefix, parameters and client CIDRs in any order and spelling, ignoring its expiry).
 - `set_mode` with `mode` (`off`, `observe` or `block`) for the policy mode.
 - `set_threshold` with `threshold` (`inbound_threshold` or `outbound_threshold`) and `value` (1–100) for the managed-signature anomaly thresholds.
 - `add_rule` or `remove_rule` with `group` (the stored group name) and `rule_id` (a library rule ID).
