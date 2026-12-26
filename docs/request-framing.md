@@ -14,7 +14,9 @@ handshake on the decrypted HTTP/1.1 stream. A connection that negotiates h2
 through ALPN passes unchanged only while it opens with the HTTP/2 client
 preface; an HTTP/1.1 fallback on the same connection still goes through the
 guard. HTTP/2 connections pass to the HTTP/2 implementation, which applies its
-own framing checks.
+own framing checks; the guard still watches the client's frame stream for the
+per-connection stream-reset budget (100 `RST_STREAM` frames in a 10 s window,
+then `GOAWAY` `ENHANCE_YOUR_CALM` and close; see [resource limits](resource-limits.md#http-listeners)).
 
 A request is answered with `400 Bad Request` (`ambiguous request framing
 declined`) and the connection is closed without forwarding when it carries:
