@@ -515,6 +515,15 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("Merge the `release/v1.0.0` branch", result.stdout)
         self.assertNotIn("not for production", result.stdout)
 
+    def test_notes_say_verifying_the_image_needs_cosign_3(self):
+        for prerelease, tag in (("true", "v1.0.0-rc1"), ("false", "v1.0.0")):
+            with self.subTest(prerelease=prerelease):
+                result = self.notes("--tag", tag, "--prerelease", prerelease)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Verifying the image needs cosign 3", result.stdout)
+                self.assertIn("no signatures found", result.stdout)
+                self.assertIn("does not mean the release is unsigned", result.stdout)
+
     def test_release_kind_must_be_exactly_true_or_false(self):
         for extra in ((), ("--prerelease", "True"), ("--prerelease", "1"), ("--prerelease", "")):
             with self.subTest(extra=extra):

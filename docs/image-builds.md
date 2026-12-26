@@ -104,7 +104,10 @@ stored as a repository secret. The image digest, the community rule package and
 the signed release descriptor are signed by the repository's GitHub Actions
 identity and verified inside the workflow right after signing. Verify a
 published image yourself (replace `<version>` with a published version tag;
-version tags start with `v1.0.0`):
+version tags start with `v1.0.0`). Verification needs cosign 3: the release
+workflow signs with cosign 3, and cosign 2.x answers `no signatures found`
+for a signed image because it does not read the signature format cosign 3
+writes — that message does not mean the release is unsigned:
 
 ```sh
 cosign verify \

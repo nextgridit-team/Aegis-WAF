@@ -105,6 +105,8 @@ def verify_block(identity: str, issuer: str, image_tag: str) -> str:
 cosign verify --certificate-identity-regexp '{identity}' --certificate-oidc-issuer '{issuer}' {image_tag}
 ```
 
+Verifying the image needs cosign 3: the release workflow signs with cosign 3, and cosign 2.x answers `no signatures found` for a signed image because it does not read the signature format cosign 3 writes. That message does not mean the release is unsigned.
+
 Download `community-rules.zip` and `community-rules.zip.bundle` from this release's assets, then:
 
 ```sh
