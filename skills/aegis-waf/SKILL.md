@@ -29,7 +29,7 @@ Example: read current policies:
 {"method":"GET","path":"/api/policies"}
 ```
 
-Example: create a reusable subnet object with Configuration permission:
+Example: create a reusable subnet object with `POST /api/address-objects` (Configuration):
 
 ```json
 {"method":"POST","path":"/api/address-objects","input":{"name":"Office network","description":"Approved office clients","value":"192.168.10.0/24"}}
