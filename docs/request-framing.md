@@ -93,9 +93,10 @@ then forwards it through the shared reverse proxy:
   invalid percent escape, or more parameters than Go accepts (10,000) — is
   answered with `400 Bad Request` (`unparseable_query`) before forwarding,
   with the `unparseable_query` signal on a blocked access row. The reverse
-  proxy re-encodes those shapes and would otherwise drop the entire query
-  string before forwarding; refusing them keeps the inspected and forwarded
-  query consistent.
+  proxy re-encodes those shapes and would otherwise drop the offending
+  segments — the whole query when every segment is affected — with the
+  surviving parameters re-encoded and reordered; refusing them keeps the
+  inspected and forwarded query consistent.
 - **Field views.** Query parameters and urlencoded forms are decoded once with
   Go rules. A `;` separator or invalid percent escape makes a query unparseable
   for Go, so the request is refused before forwarding as described above. In a
