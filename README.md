@@ -224,9 +224,9 @@ The [change history](CHANGELOG.md) carries the earlier false-positive runs and t
 
 _Actual application screens with isolated test traffic and example domains. [Screenshot provenance](docs/screenshots/README.md) covers the set and the one command that retakes it._
 
-![Live traffic flow panel with request totals, the Internet, LAN and Aegis flow, and a status row per application](docs/screenshots/live-traffic-flow/live-traffic-flow-1440-light-closed.png)
+![Live page with status first, the world map, what traffic reaches, the trend, ranked lists and the request log](docs/screenshots/live-page/live-page-1440-light.png)
 
-Open **Dashboard → Live traffic map** to follow recorded traffic on the world map and in the **Live traffic flow** panel, which shows what is reaching your applications and what Aegis is stopping. The dashboard supports light and dark themes. See more screens for [certificates](docs/screenshots/certificates-current.png), [signature sets](docs/screenshots/signature-sets.png), [community rule catalogue](docs/screenshots/rule-catalogue.png), [policies](docs/screenshots/policies.png), [agent access](docs/screenshots/agent-access.png), [System and metrics](docs/screenshots/system.png), [self-hosted verification](docs/screenshots/bot-challenge.png), and [alerts](docs/screenshots/alerts.png).
+Open **Dashboard → Live traffic** to answer, in order, whether everything is all right, where traffic comes from, what it reaches and what happened, with one filter for everything. The dashboard supports light and dark themes. See more screens for [certificates](docs/screenshots/certificates-current.png), [signature sets](docs/screenshots/signature-sets.png), [community rule catalogue](docs/screenshots/rule-catalogue.png), [policies](docs/screenshots/policies.png), [agent access](docs/screenshots/agent-access.png), [System and metrics](docs/screenshots/system.png), [self-hosted verification](docs/screenshots/bot-challenge.png), and [alerts](docs/screenshots/alerts.png).
 
 ![Curated signature set builder with a selected CRS SQL detection rule](docs/screenshots/curated-set-builder.png)
 
