@@ -5,7 +5,7 @@ Aegis exposes an optional **Streamable HTTP MCP endpoint at `/mcp` on the manage
 ## Setup
 
 1. In **Address objects**, create one object for the agent's source IP/CIDR/subnet, optionally add it to a group. When NAT or a management proxy is involved, use the address that actually connects to Aegis. Forwarded headers are ignored for agent authorization. On the default Docker Compose deployment, a client on the Docker host reaches the management listener through the published port and appears as the Docker bridge network's gateway address (for example `172.31.0.1`), not the host's loopback — find it with `docker network inspect <compose project>_default` (the `Gateway` under `IPAM.Config`); an agent sharing the app container's network namespace appears as the loopback address instead. See [MCP agents and the Docker bridge](deployment.md#mcp-agents-and-the-docker-bridge-network) for the transport implications.
-2. Open **Agent access**, enable the endpoint and save. This is independent of public proxy hosts.
+2. Open **Agent access**, enable the endpoint and save. This is independent of public applications.
 3. Create a named API key, select allowed source objects/groups, permissions and expiry (default 90 days; 1–365 days). Save the key in your agent's secret store: it is displayed once. PostgreSQL retains a SHA-256 hash of the random 256-bit credential, not the usable key.
 4. Configure your MCP client with `https://your-management-host:9090/mcp` and an `Authorization: Bearer <API key>` header. Use native management TLS for remote access. Loopback HTTP is supported for local development only — loopback means the management listener's socket peer is a loopback address, which never happens through a Docker published port (the peer is the bridge network's gateway); see [MCP agents and the Docker bridge](deployment.md#mcp-agents-and-the-docker-bridge-network) for the two supported paths on Docker deployments.
 
@@ -45,7 +45,7 @@ Tool calls use `id` for an existing resource and `input` for the corresponding m
 
 ## Required simulation before live protection changes
 
-`simulate_rule_impact` is an offline safety check. MCP changes to rules, policies/assignments, proxy hosts, application access assignments, protection settings, existing address objects/groups and feed imports require its receipt. Dashboard administrators retain their existing interactive workflow. Draft creation and unused address creation do not require a receipt.
+`simulate_rule_impact` is an offline safety check. MCP changes to rules, policies/assignments, applications, application access assignments, protection settings, existing address objects/groups and feed imports require its receipt. Dashboard administrators retain their existing interactive workflow. Draft creation and unused address creation do not require a receipt.
 
 1. Read the current definition, revision and complete intended assignments. Choose the exact management method, relative path and input object.
 2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 20 `test_payloads`.
