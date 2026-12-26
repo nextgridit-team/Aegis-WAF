@@ -432,7 +432,7 @@ func (a *App) proposalPolicyUpdateDiff(ctx context.Context, _ string, path strin
 // it changes what the policy enforces even when the spec itself is unchanged.
 func proposalPolicyRefreshChanges(body map[string]any) map[string]any {
 	out := map[string]any{}
-	if refresh, _ := body["refresh_rules"].(bool); refresh {
+	if refresh, ok := body["refresh_rules"].(bool); ok && refresh {
 		out["refresh_rules"] = true
 	}
 	ids, ok := body["refresh_rule_ids"].([]any)
