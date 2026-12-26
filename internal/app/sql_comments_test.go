@@ -10,7 +10,7 @@ import (
 
 // sqlCommentRule is the detection pack rule for a SQL comment sign directly
 // behind a quote that ends a value.
-const sqlCommentRule = 600160
+const sqlCommentRule = 600170
 
 // sqlCommentAttacks are values whose quote is directly followed by a SQL
 // comment sign, in the spellings the rule reads: dashes with anything behind
