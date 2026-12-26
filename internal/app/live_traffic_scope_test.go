@@ -135,7 +135,7 @@ func TestScopedAgentKeyLiveTrafficApplicationReports(t *testing.T) {
 
 	c.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
 	base := map[string]any{"name": "Live scope key", "allowed_addresses": addressSelection{ObjectIDs: []int64{boundaryPeer}}}
-	secret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read"}, "application_scope": []int64{siteA}}))
+	secret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read", "evidence"}, "application_scope": []int64{siteA}}))
 	bc := boundaryKeySession(t, srv, secret)
 
 	// The generic management operation reaches the same handler and its
