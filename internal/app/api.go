@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -331,8 +330,7 @@ func (a *App) Management() http.Handler {
 	addressAPI(a, m)
 	ruleAPI(a, m)
 	dnsAPI(a, m)
-	f, _ := fs.Sub(assets, "assets")
-	m.Handle("GET /", http.FileServer(http.FS(f)))
+	m.Handle("GET /", embeddedConsole())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
