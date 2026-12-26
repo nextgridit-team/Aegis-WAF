@@ -553,7 +553,9 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		frozen := map[int64]policyRule{}
+		var priorFrozen map[int64]policyRule
 		var priorSpec policySpec
+		var priorRaw []byte
 		hasPrior := false
 		if id != 0 {
 			var version int64
@@ -570,7 +572,7 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if e := json.Unmarshal(raw, &prior); e != nil {
 				return e
 			}
-			priorSpec, hasPrior = prior, true
+			priorSpec, priorRaw, hasPrior = prior, raw, true
 			if input.Spec.Community == nil && prior.Community != nil {
 				input.Spec.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
 				for _, r := range prior.Community.Rules {
@@ -589,12 +591,12 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if input.Spec.Community != nil && input.Spec.Community.Technologies == nil && prior.Community != nil {
 				input.Spec.Community.Technologies = prior.Community.Technologies
 			}
+			// The stored side always resolves from the policy's own
+			// snapshots; the incoming side may drop entries from its map
+			// through refresh input, so the two maps stay separate.
+			priorFrozen = storedPolicyRuleSnapshots(prior)
 			if !input.RefreshRules {
-				for _, g := range storedPolicyGroups(prior) {
-					for _, rule := range g.Rules {
-						frozen[rule.RuleID] = rule
-					}
-				}
+				frozen = storedPolicyRuleSnapshots(prior)
 			}
 		}
 		if len(input.RefreshRuleIDs) > 100 {
@@ -614,8 +616,16 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			// #224: a tighten-only key's policy save must not loosen
 			// protection — the delta classifier runs inside this
 			// transaction, against the spec and assignments the key
-			// actually sees.
-			if e := a.tightenPolicySave(ctx, tx, tightenPolicyCheck{policyID: id, actor: i.Username, caps: i.AgentCaps, prior: priorSpec, next: spec, assignments: input.Applications}); e != nil {
+			// actually sees. The stored spec is re-resolved through
+			// the same normalization the incoming spec passes, from
+			// the policy's own stored rule snapshots, so the comparison
+			// sees the policy's settings, not the shape either spec was
+			// stored in.
+			priorCanon, e := a.canonicalPolicySpec(ctx, tx, priorRaw, priorFrozen)
+			if e != nil {
+				return e
+			}
+			if e := a.tightenPolicySave(ctx, tx, tightenPolicyCheck{policyID: id, actor: i.Username, caps: i.AgentCaps, prior: priorCanon, next: spec, assignments: input.Applications}); e != nil {
 				return e
 			}
 		}
