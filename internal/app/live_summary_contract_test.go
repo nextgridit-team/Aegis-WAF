@@ -164,8 +164,17 @@ func TestLivePageFieldsAreDocumented(t *testing.T) {
 		file  string
 		types []string
 	}{
-		{"live-map.ts", []string{"Event", "MapPoint", "GatewayLocation", "AppTotal", "AppStatus"}},
-		{"local-flow.ts", []string{"FlowEvent", "PairCount", "AppTotal", "AppStatus", "FlowDetailType", "FlowDetailSource", "FlowDetailRequest", "FlowDetail"}},
+		{
+			"live-types.ts",
+			[]string{
+				"LiveMapPoint", "LiveCounts", "LiveAdvice", "LiveStatus", "LiveNameID",
+				"LiveSourceCount", "LiveAddressCount", "LiveIncident", "LiveIncidents",
+				"LiveTotals", "LiveApplication", "LiveApplications", "LiveGateway",
+				"LiveCountry", "LiveSources", "LiveTimeline", "LiveKindCount",
+				"LiveRuleCount", "LiveTop", "LiveLoss", "LiveCoverage", "LiveFilters",
+				"LiveSummary", "LiveEvent", "LiveFeed",
+			},
+		},
 	}
 	seen := 0
 	for _, source := range sources {
