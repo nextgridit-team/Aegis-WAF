@@ -125,6 +125,7 @@ var nonPackClasses = map[string]bool{
 	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
 	"percentages":          true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
 	"route-path-patterns":  true, // #499 route path patterns that 600010 and 932130 read as an LDAP filter and a shell expression, not pack rules
+	"directory-settings":   true, // #570 directory distinguished names and filters that 600010 and 932235 read as an LDAP filter and a shell command, not pack rules
 	"function-calls":       true, // #484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules
 	"geometry":             true, // #485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules
 	"graphql-vars":         true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
