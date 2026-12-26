@@ -25,6 +25,8 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: accessLogFilterSchema(), optional: true}
 	case "get_attack_summary":
 		return agentInputSpec{schema: liveSummaryFilterSchema(), optional: true}
+	case "get_changes":
+		return agentInputSpec{schema: changesFilterSchema(), optional: true}
 	case "activate_rule":
 		return agentInputSpec{schema: ruleActivationSchema()}
 	}
@@ -62,15 +64,17 @@ func accessLogFilterSchema() map[string]any {
 				"type": "string",
 				"enum": []string{"log", "challenge", "block", "long_block"},
 			},
-			"country": map[string]any{"type": "string", "description": "Two-letter country code"},
-			"source":  map[string]any{"type": "string", "enum": []string{liveSourceLAN, liveSourceInternet}},
-			"kind":    map[string]any{"type": "string", "description": "Block kind code, for example sql_injection"},
-			"result":  map[string]any{"type": "string", "enum": []string{"allowed", "blocked", "observed"}},
-			"q":       map[string]any{"type": "string", "maxLength": 128, "description": "Text search over application, host, method, path class, address, country, kind, rule and result"},
-			"from":    map[string]any{"type": "string", "description": "RFC3339 timestamp"},
-			"to":      map[string]any{"type": "string", "description": "RFC3339 timestamp"},
-			"limit":   map[string]any{"type": "integer", "minimum": 1, "maximum": accessPageSizeMax},
-			"cursor":  map[string]any{"type": "string"},
+			"country":  map[string]any{"type": "string", "description": "Two-letter country code"},
+			"source":   map[string]any{"type": "string", "enum": []string{liveSourceLAN, liveSourceInternet}},
+			"kind":     map[string]any{"type": "string", "description": "Block kind code, for example sql_injection"},
+			"result":   map[string]any{"type": "string", "enum": []string{"allowed", "blocked", "observed"}},
+			"q":        map[string]any{"type": "string", "maxLength": 128, "description": "Text search over application, host, method, path class, address, country, kind, rule and result"},
+			"from":     map[string]any{"type": "string", "description": "RFC3339 timestamp"},
+			"to":       map[string]any{"type": "string", "description": "RFC3339 timestamp"},
+			"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": accessPageSizeMax},
+			"cursor":   map[string]any{"type": "string"},
+			"method":   map[string]any{"type": "string", "maxLength": 16, "description": "HTTP request method, for example GET or POST"},
+			"after_id": map[string]any{"type": "integer", "minimum": 0, "description": "Only rows newer than this row id, oldest first; pass the greatest returned id on the next call"},
 		},
 	}
 }

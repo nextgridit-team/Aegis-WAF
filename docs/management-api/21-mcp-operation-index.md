@@ -43,6 +43,7 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/application-sessions` | read |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
+| `GET /api/changes` | read |
 | `GET /api/client-risk` | evidence |
 | `GET /api/client-risk/{id}` | evidence |
 | `GET /api/dashboard` | read |

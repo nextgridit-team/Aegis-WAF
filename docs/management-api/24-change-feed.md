@@ -1,0 +1,12 @@
+## Change feed
+
+`GET /changes` (MCP tool `get_changes`, required scope `read`) is one bounded, cursor-based read that answers what changed since the caller's last check, in time order, with the cursor for the next call. It reads records the gateway already keeps — the administrative audit trail and the alert inbox — and stores no bookmark.
+
+- Parameters: `cursor` (opaque, returned by the previous answer), `minutes` (1–1440, default 60; the starting window when no cursor is given, refused together with a cursor), `limit` (1–200, default 20; the most entries returned from each source) and `site_id` (one application). Unknown or malformed parameters return 400.
+- Response: `{cursor,from,to,changes,more}`. `from` and `to` are the database-clock window the answer covers; `more` is true while a source has entries beyond the page. Every entry carries `type`, `at`, the row `id` in its source and `site_id` when the change belongs to one application:
+  - `config`: a configuration change from the audit trail, with `actor`, `action` and `resource` (the object the action names). Sign-in and session bookkeeping, per-call agent records, personal credential changes, private saved searches and alert acknowledgements are not changes and never appear.
+  - `rule`: a rule, feed or managed-signature update (`rule.*`, `feed.*`, `policy.feed_*`, `signature_set.*`), with `actor`, `action` and `resource`. A feed sync is `feed.synced`; rule definitions added or revised by it are named by the sync's own result and audit trail.
+  - `upstream`: a certificate, ACME, DNS-credential or geolocation state change, with `actor`, `action` and `resource`.
+  - `incident`: a new inbox alert, with `kind`, `title`, `count` and the alert's `site_id`.
+- Cursor: an opaque per-source row-id watermark. Two calls with the returned cursor never repeat or skip an entry, entries written by any replica are covered by one cursor, and any replica answers a cursor. A cursor older than the shorter of the audit retention window and 30 days (alert retention) is refused with 410 and a message naming the window, never an incomplete list; read again without a cursor. An answer with nothing to report stays far below 1 KB.
+- Permissions and applications: the route requires Read. An application-scoped caller (an administrator's application scope or a key's `application_scope`) sees only entries attributed to its applications; workspace-wide entries and objects that belong to several applications are left out, and a named `site_id` outside the scope returns 403.

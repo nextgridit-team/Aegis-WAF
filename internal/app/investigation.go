@@ -48,6 +48,9 @@ type accessLogQuery struct {
 	kind         string
 	result       string
 	search       string
+	method       string
+	afterID      int64
+	hasAfterID   bool
 }
 
 // riskTierSignalLadder maps one tier name to the access-row signals that
@@ -84,7 +87,7 @@ func parseAccessLogQuery(r *http.Request) (accessLogQuery, error) {
 	for name := range query {
 		switch name {
 		case "from", "to", "site_id", "client_ip", "blocked", "status", "rule_id", "request_id", "host", "policy_id", "path_class", "min_risk_tier", "limit", "cursor",
-			"country", "source", "kind", "result", "q":
+			"country", "source", "kind", "result", "q", "method", "after_id":
 		default:
 			return q, invalid("unknown filter " + name)
 		}
@@ -169,7 +172,54 @@ func parseAccessLogQuery(r *http.Request) (accessLogQuery, error) {
 		}
 		q.minRiskTier = v
 	}
+	if v := strings.TrimSpace(query.Get("method")); v != "" {
+		method, e := parseMethodFilter(v)
+		if e != nil {
+			return q, e
+		}
+		q.method = method
+	}
+	if v := strings.TrimSpace(query.Get("after_id")); v != "" {
+		id, e := parseAfterID(v)
+		if e != nil {
+			return q, e
+		}
+		q.afterID, q.hasAfterID = id, true
+	}
 	return q, nil
+}
+
+// parseMethodFilter reads one HTTP method filter. Methods are recorded in the
+// upper case an HTTP method is written in; the filter is case-insensitive and
+// accepts letters only, plus '-' and '_' after the first letter.
+func parseMethodFilter(value string) (string, error) {
+	method := strings.ToUpper(value)
+	if len(method) == 0 || len(method) > 16 {
+		return "", invalid("method must be an HTTP method name of 1–16 characters")
+	}
+	for i, r := range method {
+		letter := r >= 'A' && r <= 'Z'
+		tail := r == '-' || r == '_'
+		if !letter && (i == 0 || !tail) {
+			return "", invalid("method must be letters, with '-' or '_' after the first")
+		}
+	}
+	return method, nil
+}
+
+// parseAfterID reads the "newer than this row id" filter. Zero means every
+// row, matching GET /api/alerts?after_id=0.
+func parseAfterID(value string) (int64, error) {
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return 0, invalid("after_id must be a non-negative integer")
+		}
+	}
+	id, e := strconv.ParseInt(value, 10, 64)
+	if e != nil {
+		return 0, invalid("after_id is out of range")
+	}
+	return id, nil
 }
 
 // parseClientFilter accepts one IP address or CIDR and returns its canonical
@@ -234,6 +284,12 @@ func (q accessLogQuery) where(args []any) (string, []any) {
 		// Any-of over the tier's signal ladder: a row whose client reached
 		// at least this tier carries one of its signals.
 		add("signals ?| $%d", signals)
+	}
+	if q.method != "" {
+		add("method = $%d", q.method)
+	}
+	if q.hasAfterID {
+		add("id > $%d", q.afterID)
 	}
 	return strings.Join(conds, " AND "), args
 }
@@ -332,13 +388,22 @@ func (a *App) listAccess(w http.ResponseWriter, r *http.Request, _ identity) err
 	if e != nil {
 		return e
 	}
+	if hasCursor && q.hasAfterID {
+		return invalid("after_id and cursor cannot be combined")
+	}
 	where, args := q.where(nil)
 	if hasCursor {
 		args = append(args, cursor.at, cursor.id)
 		where += fmt.Sprintf(" AND (at,id) < ($%d,$%d)", len(args)-1, len(args))
 	}
 	args = append(args, limit+1)
-	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT * FROM access_logs WHERE " + where + " ORDER BY at DESC, id DESC LIMIT $" + itoa(int64(len(args))) + ") t"
+	// Rows newer than a known row are read forward from that row's id, so a
+	// poll repeats nothing; the ordinary listing is newest first.
+	order := "at DESC, id DESC"
+	if q.hasAfterID {
+		order = "id ASC"
+	}
+	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT * FROM access_logs WHERE " + where + " ORDER BY " + order + " LIMIT $" + itoa(int64(len(args))) + ") t"
 	var raw []byte
 	if e := a.db.QueryRow(r.Context(), sql, args...).Scan(&raw); e != nil {
 		return e
@@ -347,8 +412,13 @@ func (a *App) listAccess(w http.ResponseWriter, r *http.Request, _ identity) err
 	if e := json.Unmarshal(raw, &rows); e != nil {
 		return e
 	}
-	rows, next, e := trimPage(rows, limit)
-	if e != nil {
+	next := ""
+	if q.hasAfterID {
+		// The next poll passes the greatest returned id as after_id.
+		if len(rows) > limit {
+			rows = rows[:limit]
+		}
+	} else if rows, next, e = trimPage(rows, limit); e != nil {
 		return e
 	}
 	names, e := loadAddressNames(r.Context(), a.db)
@@ -617,7 +687,7 @@ func accessLogQueryFromInput(input json.RawMessage) (string, error) {
 		return "", e
 	}
 	allowed := map[string]bool{"site_id": true, "blocked": true, "status": true, "rule_id": true, "request_id": true, "host": true, "client_ip": true, "policy_id": true, "path_class": true, "min_risk_tier": true, "from": true, "to": true, "limit": true, "cursor": true,
-		"country": true, "source": true, "kind": true, "result": true, "q": true}
+		"country": true, "source": true, "kind": true, "result": true, "q": true, "method": true, "after_id": true}
 	values := url.Values{}
 	for key, value := range filters {
 		if !allowed[key] {
