@@ -110,4 +110,6 @@ func TestLiveSummaryFalsePositiveAndFiltersIntegration(t *testing.T) {
 	c.call("GET", "/api/live-traffic/summary?unknown=1", nil, 400)
 	c.call("GET", "/api/live-traffic/summary?minutes=2", nil, 400)
 	c.call("GET", "/api/live-traffic/summary?parts=everything", nil, 400)
+	c.call("GET", "/api/live-traffic?unknown=1", nil, 400)
+	c.call("GET", "/api/live-traffic?minutes=5", nil, 400)
 }

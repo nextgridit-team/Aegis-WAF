@@ -94,7 +94,9 @@ func (s *liveSummaryShare) query(ctx context.Context, key string, flight *liveSu
 			if s.results == nil {
 				s.results = map[string]liveSummaryShareResult{}
 			}
-			s.results[key] = liveSummaryShareResult{at: time.Now(), body: body}
+			now := time.Now()
+			s.results[key] = liveSummaryShareResult{at: now, body: body}
+			boundLiveShareCache(s.results, func(result liveSummaryShareResult) time.Time { return result.at }, now, s.lifetime())
 		}
 		delete(s.flights, key)
 		s.mu.Unlock()
