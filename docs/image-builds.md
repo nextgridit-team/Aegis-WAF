@@ -1,6 +1,6 @@
 # Published application image
 
-GitHub Actions rebuilds the single application image when application/build inputs change on main, nightly
+GitHub Actions builds the single application image on every pull request and every push to main, nightly
 at 07:17 UTC, and through Actions > Build and publish application image > Run
 workflow. It runs formatting/vet, PostgreSQL race tests, the dashboard build
 and dependency audit, then verifies the exact image with the container smoke
@@ -142,6 +142,6 @@ choose an image or roll back. Keep the current PostgreSQL data and secret files.
 The optional compose.build.yaml overlay is for development source builds; it is
 not required for normal deployment.
 
-Rule-only pushes run **Community rule validation** without rebuilding or publishing an image. This includes the individual rule JSON, generated ZIP/release metadata and rule documentation. Running installations discover accepted feed releases through scheduled or manual sync; adopting them in a policy still requires an explicit save/refresh. Application/backend, dashboard, embedded skill, dependency, Docker build, license and Go embed changes trigger the image pipeline. Changes to workflow files alone can be verified with a manual run.
+Every push to main runs the image build and publish pipeline, including rule-only changes; **Community rule validation** also runs for rule changes. Running installations discover accepted feed releases through scheduled or manual sync; adopting them in a policy still requires an explicit save/refresh. Changes to workflow files alone are verified by the pull request run.
 
 Nightly/manual/application builds still bundle the current reviewed catalogue for offline first startup. Until such a build, an existing image contains its previous bundled snapshot and downloads newer catalogue releases after startup. Existing policy selections remain pinned; publishing a rule does not silently enable it.

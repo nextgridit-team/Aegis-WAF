@@ -76,7 +76,7 @@ Every compile-relevant managed-signature configuration compiles one Coraza CRS e
 | 16 | 724 ms | 870.0 MiB | 6,298,661 |
 | 32 | 1,452 ms | 1,740.2 MiB | 12,597,313 |
 
-Cost is linear at roughly 45 ms and 54 MiB of transient allocation per engine: compiling the full budget of 8 takes about 350 ms per replica refresh, while a hypothetical 32 would take about 1.5 s and 1.7 GiB of allocation churn. Steady-state memory is separate — a live deployment measured about 25 MiB per resident engine (388 MiB total at 8 engines). Compile time, not memory, is the constraint to re-measure before raising the cap.
+Cost is linear at roughly 45 ms and 54 MiB of transient allocation per engine: compiling all eight engines of the measured set takes about 350 ms, while a hypothetical 32 would take about 1.5 s and 1.7 GiB of allocation churn. Steady-state memory is separate — a live deployment measured about 25 MiB per resident engine (388 MiB total at 8 engines). The per-replica bound today is the `MANAGED_ENGINE_MEMORY` budget with least-recently-used eviction, not an engine count; compile time still grows with the number of distinct engines a configuration set compiles ([engine budget](policies.md#managed-signature-engines-and-posture-sharing)).
 
 ## Client risk scoring cost (2026-12-21)
 
