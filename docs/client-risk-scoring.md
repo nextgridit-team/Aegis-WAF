@@ -87,11 +87,11 @@ systems; it does not rebuild them.
   fingerprint. The investigation view filters these strictly with a stable
   cursor; exports are capped at 10,000 rows.
 - **AI-operator surface.** MCP exposes `list_management_operations` /
-  `management_operation` over an explicit route catalogue with per-route scopes
-  (`agentScopeFor`: traffic-data reads at `evidence`, policy writes at
-  `enforce`), simulation receipts for mutations, and the management contract
-  (byte-identical docs twins). New routes must be added to the catalogue and
-  both contract files or the parity test fails.
+  `management_read` / `management_operation` over an explicit route catalogue
+  with per-route scopes (`agentScopeFor`: traffic-data reads at `evidence`,
+  policy writes at `enforce`), simulation receipts for mutations, and the
+  management contract (byte-identical docs twins). New routes must be added to
+  the catalogue and both contract files or the parity test fails.
 
 ## Part 1 — Identity
 
