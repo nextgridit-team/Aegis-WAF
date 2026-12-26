@@ -101,7 +101,9 @@ then forwards it through the shared reverse proxy:
   literal value. For an `application/x-www-form-urlencoded` body, managed
   signature inspection refuses that shape with `400 Bad Request` before
   forwarding in Block mode: the inspected prefix is checked under the policy's
-  body limit, and the access row records `inspection: unparseable_form`,
+  body limit, where a percent escape the limit cuts in half at the end of the
+  prefix is not treated as invalid because it can complete in the uninspected
+  tail, and the access row records `inspection: unparseable_form`,
   rule `200002`, the `request_body_parse_error` signal and the reason
   `urlencoded form body has a raw semicolon or an invalid percent escape`.
   Observe records the same denial and forwards the body unchanged after the

@@ -20,7 +20,7 @@ func TestUnparseableFormBodyMatchesGoParser(t *testing.T) {
 	var check func(prefix string, depth int)
 	check = func(prefix string, depth int) {
 		_, err := url.ParseQuery(prefix)
-		if got := unparseableFormBody([]byte(prefix)); got != (err != nil) {
+		if got := unparseableFormBody([]byte(prefix), false); got != (err != nil) {
 			t.Fatalf("unparseableFormBody(%q) = %v, url.ParseQuery error = %v", prefix, got, err)
 		}
 		if depth == 0 {
@@ -47,7 +47,7 @@ func TestUnparseableFormBodyMatchesGoParser(t *testing.T) {
 		"a=%4g":             true,
 		"a=%3B%25%26b":      false,
 	} {
-		if got := unparseableFormBody([]byte(body)); got != want {
+		if got := unparseableFormBody([]byte(body), false); got != want {
 			t.Errorf("unparseableFormBody(%q) = %v, want %v", body, got, want)
 		}
 	}
@@ -206,5 +206,57 @@ func TestUnparseableFormBodyPrefixBound(t *testing.T) {
 	}
 	if event.managed.Inspection != "partial" {
 		t.Fatalf("partial inspection not recorded: %q", event.managed.Inspection)
+	}
+}
+
+// A body limit that cuts a valid percent escape in half does not manufacture
+// an unparseable form: the escape can complete in the uninspected tail, so
+// the truncated prefix is forwarded. Shapes invalid inside the prefix keep
+// being refused.
+func TestUnparseableFormBodyTruncatedPrefixBoundary(t *testing.T) {
+	t.Parallel()
+	const limit = 4096
+	for _, test := range []struct {
+		name     string
+		trailer  string
+		tail     string
+		rejected bool
+	}{
+		{"escape split after percent", "%", "41", false},
+		{"escape split after one hex digit", "%4", "1", false},
+		{"invalid escape inside prefix", "%4z", "1", true},
+		{"semicolon inside prefix", ";", "1", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			body := "a=" + strings.Repeat("x", limit-2-len(test.trailer)) + test.trailer + test.tail
+			if len(body) <= limit {
+				t.Fatalf("test body %d bytes does not exceed the limit %d", len(body), limit)
+			}
+			upstream := &formCaptureUpstream{}
+			server := upstream.server(t)
+			defer server.Close()
+			a := managedPublicFixture(t, server.URL, managedSignatureOptions{Mode: "block", BodyLimit: limit, BodyLimitAction: "process_partial"})
+			response, event := postBody(t, a, "application/x-www-form-urlencoded", body)
+			if test.rejected {
+				if response.Code != http.StatusBadRequest || !event.blocked || event.managed.Inspection != unparseableFormInspection {
+					t.Fatalf("truncated invalid shape not refused: status=%d blocked=%v inspection=%q",
+						response.Code, event.blocked, event.managed.Inspection)
+				}
+				if got := upstream.take(); len(got) != 0 {
+					t.Fatalf("rejected body reached the upstream: %q", got)
+				}
+				return
+			}
+			if response.Code != http.StatusOK || event.blocked || hasRuleID(event, unparseableFormRule) {
+				t.Fatalf("truncated prefix refused: status=%d blocked=%v rules=%v", response.Code, event.blocked, event.managed.RuleIDs)
+			}
+			if event.managed.Inspection != "partial" {
+				t.Fatalf("partial inspection not recorded: %q", event.managed.Inspection)
+			}
+			if got := upstream.take(); len(got) != 1 || got[0] != body {
+				t.Fatalf("truncated prefix body not forwarded unchanged: got %d bodies", len(got))
+			}
+		})
 	}
 }

@@ -24,8 +24,14 @@ func isURLEncodedForm(r *http.Request) bool {
 // unparseableFormBody reports whether a urlencoded form body is one Go's
 // url.ParseQuery rejects: a raw semicolon anywhere in the body, or a percent
 // sign not followed by two hexadecimal digits. An escaped "%3B" or "%25" is a
-// valid value and passes.
-func unparseableFormBody(body []byte) bool {
+// valid value and passes. When truncated reports that body is only the
+// inspected prefix of a longer body, a percent escape the limit cuts in half
+// at the end of the prefix is dropped: the escape can complete in the
+// uninspected tail, so the truncation must not manufacture an invalid one.
+func unparseableFormBody(body []byte, truncated bool) bool {
+	if truncated {
+		body = trimPartialEscape(body)
+	}
 	for i := 0; i < len(body); i++ {
 		switch body[i] {
 		case ';':
@@ -44,6 +50,22 @@ func unparseableFormBody(body []byte) bool {
 		}
 	}
 	return false
+}
+
+// trimPartialEscape removes a trailing percent escape that the body limit cut
+// after its "%" or after one hex digit. Any other trailing shape is left for
+// the scan to judge.
+func trimPartialEscape(body []byte) []byte {
+	n := len(body)
+	if n >= 1 && body[n-1] == '%' {
+		return body[:n-1]
+	}
+	if n >= 2 && body[n-2] == '%' {
+		if _, ok := hexDigit(body[n-1]); ok {
+			return body[:n-2]
+		}
+	}
+	return body
 }
 
 // noteUnparseableForm records the engine setup denial on the inspection
