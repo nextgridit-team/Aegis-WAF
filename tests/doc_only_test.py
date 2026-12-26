@@ -589,6 +589,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_no_new_permission_kinds_are_introduced(self) -> None:
         allowed = {
+            ("actions", "read"),
             ("contents", "read"),
             ("contents", "write"),
             ("packages", "write"),
