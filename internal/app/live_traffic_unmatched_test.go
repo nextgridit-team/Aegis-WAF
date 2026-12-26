@@ -7,6 +7,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -152,6 +153,13 @@ func TestLiveTrafficUnmatchedEntryIntegration(t *testing.T) {
 		if event.SiteID == liveUnmatchedSiteID {
 			t.Fatalf("application-scoped key saw an unmatched event: %+v", event)
 		}
+	}
+	// The unmatched filter is refused to the scoped key on both live reads.
+	scoped.mustRefuse("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic?site_id=0"}, "application scope")
+	scoped.mustRefuse("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic/summary?site_id=0&parts=applications"}, "application scope")
+	// The unscoped key selects the unmatched entry through the summary.
+	if text := unscoped.mustCall("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic/summary?site_id=0&parts=applications"}); !strings.Contains(text, liveUnmatchedSiteName) {
+		t.Fatalf("unscoped summary site_id=0 lacks the unmatched entry: %.200s", text)
 	}
 }
 

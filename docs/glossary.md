@@ -66,6 +66,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Application presets](#application-presets)
 - [Saved searches](#saved-searches)
 - [Configuration backup and recovery](#bundle-restore)
+- [Live traffic page](#live-page)
 - [Agent change proposals](#change-proposals)
 
 <a id="policy"></a>
@@ -687,6 +688,16 @@ A configuration bundle restores settings without secrets. An application restore
 Download a bundle from System, then restore it on another deployment with Check bundle before Restore bundle. The result lists the missing item for each application. Restoring the private key or reconfiguring the access gate clears that item; waiving an item enables the application without it and is recorded in the audit log with your name and reason. A full PostgreSQL backup plus the original encryption key remains the complete recovery method.
 
 [Configuration guide](deployment.md)
+
+<a id="live-page"></a>
+
+## Live traffic page
+
+The Live page answers whether everything is all right, where traffic comes from, what it reaches and what happened, and one filter narrows every part together.
+
+Status and figures come from the server's live traffic summary. Selecting a country, your network, an application, an address, a kind, a rule or a result filters the map, applications, trend chart, ranked lists and request log together; Escape clears the filters and / moves to the search field. Moving dots are a sample of recent requests. Observed requests are let in but would have been blocked by a policy in Observe. The log shows the newest requests from the last minute with a bounded path class and no query string; open a row for details and the link to retained request evidence. Pause freezes the page and counts waiting requests; Wall view fills the screen and Escape leaves it.
+
+[Configuration guide](dashboard.md)
 
 <a id="change-proposals"></a>
 
