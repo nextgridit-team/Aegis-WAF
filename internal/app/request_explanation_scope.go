@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // scopeExplainRequestTargets resolves the applications a request explanation
@@ -64,12 +67,29 @@ func (a *App) explainHostScope(ctx context.Context, host string) ([]int64, bool)
 	if host == "" {
 		return nil, false
 	}
-	var site int64
-	e := a.db.QueryRow(ctx, "SELECT site_id FROM site_hosts WHERE hostname=$1", host).Scan(&site)
+	site, found, e := explainHostSite(ctx, a.db, host)
 	if e != nil {
+		return nil, false
+	}
+	if !found {
 		return nil, true
 	}
 	return []int64{site}, true
+}
+
+// explainHostSite resolves a described request's host to its application.
+// found=false means the host routes no application; any lookup failure is
+// returned as an error so callers fail closed.
+func explainHostSite(ctx context.Context, q rowQuerierAgent, host string) (int64, bool, error) {
+	var site int64
+	e := q.QueryRow(ctx, "SELECT site_id FROM site_hosts WHERE hostname=$1", host).Scan(&site)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if e != nil {
+		return 0, false, e
+	}
+	return site, true, nil
 }
 
 // agentCheckExplainRequest enforces an agent key's application scope on the
@@ -99,9 +119,11 @@ func (a *App) agentCheckExplainApplicationScope(ctx context.Context, p agentPrin
 	if host == "" {
 		return nil, "", invalid("input must name an application")
 	}
-	var site int64
-	e := a.db.QueryRow(ctx, "SELECT site_id FROM site_hosts WHERE hostname=$1", host).Scan(&site)
-	if e == nil && !scopeCovers(p.ApplicationScope, []int64{site}) {
+	site, found, e := explainHostSite(ctx, a.db, host)
+	if e != nil {
+		return nil, "", e
+	}
+	if found && !scopeCovers(p.ApplicationScope, []int64{site}) {
 		return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
 	}
 	return payload, "", nil

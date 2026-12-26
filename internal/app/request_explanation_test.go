@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type explainFixture struct {
@@ -278,5 +282,119 @@ func TestSimulationTestPayloadExplanationMatchesCall(t *testing.T) {
 	outcome, ids, e := simulatePayload(context.Background(), &App{}, f.snapshot, payload)
 	if e != nil || outcome != "block" || len(ids) != 1 || ids[0] != f.ruleID {
 		t.Fatalf("simulatePayload compatibility: %q %v %v", outcome, ids, e)
+	}
+}
+
+func explainBotChallengePolicy(t *testing.T, f *explainFixture, settings ProtectionSettings) {
+	t.Helper()
+	policy, e := compileProtection(settings)
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy.connectionMode = "block"
+	binding := f.snapshot.policyBindings[1][0]
+	binding.Protection = policy
+	f.snapshot.policyBindings[1] = []compiledPolicyBinding{binding}
+	f.snapshot.protection[1] = policy
+	f.policy = policy
+}
+
+// TestExplainRequestBotExemptMatchesLive proves an exempt client address is
+// not challenged by the explanation, matching the live request path.
+func TestExplainRequestBotExemptMatchesLive(t *testing.T) {
+	f := newExplainFixture(t)
+	settings := defaultProtection()
+	settings.Mode = "block"
+	settings.RequestsPerSecond = 1000
+	settings.Burst = 2000
+	settings.BotMode = "block"
+	settings.BotChallenge = botChallengeSettings{Enabled: true, Threshold: 50}
+	settings.BotExemptCIDRs = []string{"198.51.100.0/24"}
+	explainBotChallengePolicy(t, f, settings)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://explain.test/allowed", nil)
+	request.Host = "explain.test"
+	request.RemoteAddr = "198.51.100.5:1234"
+	request.Header.Set("User-Agent", "sqlmap/1.8")
+	w := httptest.NewRecorder()
+	f.app.Public(w, request)
+	if w.Code != 200 || len(f.app.access) == 0 {
+		t.Fatalf("live exempt client got %d: %s", w.Code, w.Body.String())
+	}
+	<-f.app.access
+	explained := explainRequestFor(t, f.app, explainRequestInput{Request: &explainRequestSpec{Host: "explain.test", Path: "/allowed", ClientIP: "198.51.100.5", Headers: map[string]string{"User-Agent": "sqlmap/1.8"}}})
+	if explained.Decision != "allow" || hasExplanationLayer(explained, "bot", "challenge") {
+		t.Fatalf("exempt client explanation: %+v", explained)
+	}
+}
+
+// TestSimulationBotChallengeSkippedAfterRateBlock proves a synthetic
+// rate-limit block stops bot scoring, matching the live bot eligibility gate.
+func TestSimulationBotChallengeSkippedAfterRateBlock(t *testing.T) {
+	f := newExplainFixture(t)
+	settings := defaultProtection()
+	settings.Mode = "block"
+	settings.RequestsPerSecond = 1
+	settings.Burst = 1
+	settings.BotMode = "block"
+	settings.BotChallenge = botChallengeSettings{Enabled: true, Threshold: 50}
+	explainBotChallengePolicy(t, f, settings)
+	app := &App{}
+	payload := simulationPayload{Host: "explain.test", Method: "GET", Path: "/allowed", ClientIP: "198.51.100.5", Headers: map[string]string{"User-Agent": "sqlmap/1.8"}}
+	first, e := simulatePayloadExplanation(context.Background(), app, f.snapshot, payload)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if first.Decision != "challenge" || !hasExplanationLayer(first, "bot", "challenge") {
+		t.Fatalf("first synthetic request was not challenged: %+v", first)
+	}
+	second, e := simulatePayloadExplanation(context.Background(), app, f.snapshot, payload)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if second.Decision != "block" || second.Layer != "rate_limit" {
+		t.Fatalf("second synthetic request was not rate limited: %+v", second)
+	}
+	for _, layer := range second.Layers {
+		if layer.Layer == "bot" {
+			t.Fatalf("bot layer evaluated after a rate-limit block: %+v", second)
+		}
+	}
+}
+
+type explainScopeStub struct{ err error }
+
+func (s explainScopeStub) QueryRow(context.Context, string, ...any) pgx.Row {
+	return explainScopeRow{s.err}
+}
+
+type explainScopeRow struct{ err error }
+
+func (r explainScopeRow) Scan(...any) error { return r.err }
+
+// TestExplainHostScopeFailsClosedOnLookupError proves a host lookup failure
+// refuses scope resolution for scoped administrators and agent keys, while a
+// host with no row still passes through to the unroutable answer.
+func TestExplainHostScopeFailsClosedOnLookupError(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	site, found, e := explainHostSite(ctx, explainScopeStub{err: pgx.ErrNoRows}, "missing.test")
+	if e != nil || found || site != 0 {
+		t.Fatalf("missing host lookup: site=%d found=%v err=%v", site, found, e)
+	}
+	if _, _, e := explainHostSite(ctx, explainScopeStub{err: errors.New("connection reset")}, "app.test"); e == nil {
+		t.Fatal("host lookup failure was not returned")
+	}
+	pool, e := pgxpool.New(ctx, "postgres://aegis_waf@127.0.0.1:1/explain-scope?sslmode=disable&connect_timeout=1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pool.Close()
+	a := &App{db: pool}
+	if _, ok := a.explainHostScope(ctx, "app.test"); ok {
+		t.Fatal("administrator host scope resolved through a failed lookup")
+	}
+	p := agentPrincipal{ApplicationScope: []int64{1}}
+	if _, _, e := a.agentCheckExplainRequest(ctx, p, "explain_request", json.RawMessage(`{"request":{"host":"app.test"}}`)); e == nil {
+		t.Fatal("agent host scope resolved through a failed lookup")
 	}
 }

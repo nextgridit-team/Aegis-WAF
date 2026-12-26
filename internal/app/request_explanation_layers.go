@@ -223,8 +223,15 @@ func (b *decisionBuilder) applyBotChallenge() {
 	b.applyBotCrossedThreshold(policy, layer, matched)
 }
 
+// botChallengeActive mirrors the live bot eligibility gate: the challenge
+// policy must be active, an earlier protection block (a synthetic rate-limit
+// verdict) must not already have settled the request, and the client address
+// must not be in the policy's bot exemption list.
 func (b *decisionBuilder) botChallengeActive(policy *protectionPolicy) bool {
-	return policy != nil && policy.BotChallenge.Enabled && policy.BotMode != "off"
+	if policy == nil || !policy.BotChallenge.Enabled || policy.BotMode == "off" || b.protectionBlocked {
+		return false
+	}
+	return !matchesCIDRs(policy.botExempt, b.ev.clientIP)
 }
 
 func (b *decisionBuilder) applyBotCrossedThreshold(policy *protectionPolicy, layer explainLayer, matched []explainMatch) {
