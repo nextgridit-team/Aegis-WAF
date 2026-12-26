@@ -661,6 +661,27 @@ func liveSummaryIncidentMainAddress(in liveIncidentMainAddressInput) *liveSummar
 		Names: liveSummaryAddressNames(in.data.names, bestPeer), LAN: in.lan || liveLocalAddress(bestPeer), Blocked: bestCount}
 }
 
+// liveQuietFacts are the quiet-window figures the status message names.
+type liveQuietFacts struct {
+	totals           liveSummaryTotals
+	blockedAddresses int
+	answered         int64
+}
+
+// liveQuietFactsOf collects the quiet message figures from the completed
+// parts. It reads the untrimmed stopped-address list because the status is
+// built before list trimming.
+func liveQuietFactsOf(summary *liveSummary) liveQuietFacts {
+	seen := map[string]bool{}
+	for _, entry := range summary.Top.StoppedAddresses {
+		if entry.Blocked > 0 {
+			seen[entry.Address] = true
+		}
+	}
+	return liveQuietFacts{totals: summary.Totals, blockedAddresses: len(seen),
+		answered: summary.Groups.AllowedFromBlockedPeers}
+}
+
 // liveSummaryStatusPart builds the plain-language conclusion of the answer.
 // Conclusions and advice use only codes, configured application names,
 // country names and counts, never host, path or client text.
@@ -670,7 +691,7 @@ func liveSummaryStatusPart(summary *liveSummary, minutes int) liveSummaryStatus 
 	status := liveSummaryStatus{State: state, Code: code}
 	if len(incidents) == 0 {
 		status.Headline = "All quiet"
-		status.Message = liveQuietMessage(summary.Totals, minutes)
+		status.Message = liveQuietMessage(liveQuietFactsOf(summary), minutes)
 		status.Advice = liveQuietAdvice()
 		return status
 	}
@@ -698,20 +719,51 @@ func liveIncidentHeadline(top liveSummaryIncident, state string) string {
 }
 
 // liveQuietMessage describes a window without an incident using counts only.
-func liveQuietMessage(totals liveSummaryTotals, minutes int) string {
+// A window where requests were blocked names them as attack attempts and says
+// what else their addresses did; "Nothing unusual" appears only when nothing
+// was blocked.
+func liveQuietMessage(facts liveQuietFacts, minutes int) string {
 	window := itoa(int64(minutes)) + " minute"
 	if minutes != 1 {
 		window += "s"
 	}
-	if totals.Requests == 0 {
+	if facts.totals.Requests == 0 {
 		return "No requests matched in the last " + window + "."
 	}
+	if facts.totals.Blocked > 0 {
+		return liveQuietBlockedMessage(facts)
+	}
 	requests := "requests"
-	if totals.Requests == 1 {
+	if facts.totals.Requests == 1 {
 		requests = "request"
 	}
-	return itoa(totals.Requests) + " " + requests + " in the last " + window + ": " +
-		itoa(totals.Blocked) + " blocked, " + itoa(totals.Observed) + " watched only. Nothing unusual."
+	return itoa(facts.totals.Requests) + " " + requests + " in the last " + window + ": 0 blocked, " +
+		itoa(facts.totals.Observed) + " watched only. Nothing unusual."
+}
+
+// liveQuietBlockedMessage names the blocked attempts and the addresses they
+// came from, plus what the rest of those addresses' requests did.
+func liveQuietBlockedMessage(facts liveQuietFacts) string {
+	sentence := fmtCount(facts.totals.Blocked, "attack attempt", "attack attempts") + " from " +
+		fmtCount(int64(facts.blockedAddresses), "address", "addresses") + " " +
+		liveWasWere(facts.totals.Blocked) + " blocked"
+	source := "from them"
+	if facts.blockedAddresses == 1 {
+		source = "from the same address"
+	}
+	if facts.answered == 0 {
+		return sentence + "; no other request " + source + " was answered."
+	}
+	return sentence + "; " + fmtCount(facts.answered, "other request", "other requests") + " " +
+		source + " " + liveWasWere(facts.answered) + " answered."
+}
+
+// liveWasWere agrees with a count of attempts or requests.
+func liveWasWere(n int64) string {
+	if n == 1 {
+		return "was"
+	}
+	return "were"
 }
 
 // liveIncidentMessage describes one incident with counts and safe names.

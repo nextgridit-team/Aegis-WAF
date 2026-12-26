@@ -216,11 +216,40 @@ func TestLiveSummaryMessagesUseCountsAndSafeNames(t *testing.T) {
 	if got := liveIncidentMessage(lan, 0); got != "1 request from your network in the last minute. Nothing from those addresses got in." {
 		t.Fatalf("LAN message = %q", got)
 	}
-	if got := liveQuietMessage(liveSummaryTotals{liveSummaryCounts: liveSummaryCounts{Requests: 1, Blocked: 1}}, 1); got != "1 request in the last 1 minute: 1 blocked, 0 watched only. Nothing unusual." {
+	if got := liveQuietMessage(liveQuietFacts{totals: liveSummaryTotals{liveSummaryCounts: liveSummaryCounts{Requests: 1}}}, 1); got != "1 request in the last 1 minute: 0 blocked, 0 watched only. Nothing unusual." {
 		t.Fatalf("quiet message = %q", got)
 	}
-	if got := liveQuietMessage(liveSummaryTotals{}, 30); got != "No requests matched in the last 30 minutes." {
+	if got := liveQuietMessage(liveQuietFacts{totals: liveSummaryTotals{liveSummaryCounts: liveSummaryCounts{Requests: 1, Blocked: 1}}, blockedAddresses: 1}, 1); got != "1 attack attempt from 1 address was blocked; no other request from the same address was answered." {
+		t.Fatalf("one blocked attempt message = %q", got)
+	}
+	if got := liveQuietMessage(liveQuietFacts{totals: liveSummaryTotals{liveSummaryCounts: liveSummaryCounts{Requests: 11, Blocked: 6}},
+		blockedAddresses: 2, answered: 5}, 5); got != "6 attack attempts from 2 addresses were blocked; 5 other requests from them were answered." {
+		t.Fatalf("small attack message = %q", got)
+	}
+	if got := liveQuietMessage(liveQuietFacts{totals: liveSummaryTotals{liveSummaryCounts: liveSummaryCounts{Requests: 2}}}, 30); got != "2 requests in the last 30 minutes: 0 blocked, 0 watched only. Nothing unusual." {
+		t.Fatalf("quiet message with requests = %q", got)
+	}
+	if got := liveQuietMessage(liveQuietFacts{}, 30); got != "No requests matched in the last 30 minutes." {
 		t.Fatalf("empty quiet message = %q", got)
+	}
+}
+
+func TestLiveSummaryQuietStatusNamesSmallAttack(t *testing.T) {
+	summary := &liveSummary{
+		Totals: liveSummaryTotals{liveSummaryCounts: liveSummaryCounts{Requests: 15, Blocked: 6, Allowed: 9}},
+		Top: liveSummaryTop{StoppedAddresses: []liveSummaryAddressCount{
+			{Address: "198.51.100.1", Blocked: 4}, {Address: "198.51.100.2", Blocked: 2}}},
+		Groups: liveSummaryGroups{AllowedFromBlockedPeers: 5},
+	}
+	status := liveSummaryStatusPart(summary, 5)
+	if status.State != liveStatusStateQuiet || status.Code != liveStatusQuiet || status.Headline != "All quiet" {
+		t.Fatalf("small attack must stay quiet: %+v", status)
+	}
+	if status.Message != "6 attack attempts from 2 addresses were blocked; 5 other requests from them were answered." {
+		t.Fatalf("small attack message = %q", status.Message)
+	}
+	if strings.Contains(status.Message, "Nothing unusual") {
+		t.Fatalf("blocked attempts must not read as nothing unusual: %q", status.Message)
 	}
 }
 
