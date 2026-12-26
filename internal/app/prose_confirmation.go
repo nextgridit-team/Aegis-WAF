@@ -58,7 +58,8 @@ import (
 // allergen legends whose whole field is a menu document (issue #568,
 // menu_legends.go). 944130 does not count on a Java exception report in a
 // request argument or a form or text request body (issue #492,
-// java_exceptions.go).
+// java_exceptions.go). 941170 does not count on a theme custom CSS stylesheet
+// with a font or theme import (issue #569, css_stylesheet.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -272,6 +273,8 @@ type waiverContext struct {
 	structured structuredArguments
 	// percentages is the per-argument memo of percentage_confirmation.go.
 	percentages percentageArguments
+	// stylesheets is the per-argument memo of css_stylesheet.go.
+	stylesheets stylesheetArguments
 	// expressions is the per-argument memo of function_call_confirmation.go.
 	expressions expressionArguments
 	markup      waiverFamily
@@ -333,6 +336,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
 	case id == filterRule:
 		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
+	case id == cssImportRule && w.cssStylesheetClaimed(state, data):
+		return true
 	case !proseConfirmable(id):
 		return false
 	case xmlMatchVariable(data.Variable().Name()):
@@ -493,6 +498,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		search:         waiverFamily{seen: map[int]bool{}},
 		structured:     structuredArguments{},
 		percentages:    percentageArguments{},
+		stylesheets:    stylesheetArguments{},
 		expressions:    expressionArguments{},
 		quoted:         waiverFamily{seen: map[int]bool{}},
 		quotedArgs:     placeholderArguments{},
