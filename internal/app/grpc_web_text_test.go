@@ -167,6 +167,31 @@ func TestGrpcWebTextOptions(t *testing.T) {
 	}
 }
 
+// TestGrpcWebTextPartialCut pins the partial-action boundary: a cut inside a
+// frame is refused with rule 200101, while a cut exactly at a frame boundary
+// inspects the frames under the limit and records partial inspection.
+func TestGrpcWebTextPartialCut(t *testing.T) {
+	t.Parallel()
+	// A 3,075-byte frame encodes to exactly 4,100 Base64 characters, so a
+	// limit of 4,100 divides the frames and 4,099 cuts inside the first one.
+	first := `{"text":"` + strings.Repeat("a", 3059) + `"}`
+	body := grpcWebTextBody(first, `{"text":"Hello!"}`)
+	result, blocked := inspectGrpcWebText(t, func(o *managedSignatureOptions) {
+		o.BodyLimit = 4100
+		o.BodyLimitAction = "process_partial"
+	}, grpcTestContentType, body)
+	if blocked || result.Inspection != "partial" {
+		t.Errorf("cut at frame boundary: blocked=%v inspection=%q rules=%v", blocked, result.Inspection, result.RuleIDs)
+	}
+	result, blocked = inspectGrpcWebText(t, func(o *managedSignatureOptions) {
+		o.BodyLimit = 4099
+		o.BodyLimitAction = "process_partial"
+	}, grpcTestContentType, body)
+	if !blocked || result.Inspection != "partial" || !slices.Contains(result.RuleIDs, grpcTestRefusedRule) {
+		t.Errorf("cut inside frame: blocked=%v inspection=%q rules=%v", blocked, result.Inspection, result.RuleIDs)
+	}
+}
+
 // TestDecodeGrpcWebText pins the frame decoder itself: the header layout, the
 // strict Base64 alphabet and padding, flag refusal and the bounds.
 func TestDecodeGrpcWebText(t *testing.T) {
