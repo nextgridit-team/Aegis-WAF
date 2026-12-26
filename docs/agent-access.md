@@ -41,7 +41,7 @@ Scopes grant authority to whole management domains, not isolated safety guarante
 
 Typical workflow: read rule schema and metadata → inspect approved retained evidence → draft a typed rule → replay against attack **and legitimate** samples → review unknowns and false positives → activate using an operator or separately authorized enforcement key. Aegis validates normal rule/policy limits and preserves transactional audits; it does not enforce your external agent's human-approval workflow. Granting Enforce allows autonomous changes.
 
-Tool calls use `id` for an existing resource and `input` for the corresponding management API payload. `propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `save_policy` requires the current policy revision and complete intended assignments. Consult [the management API reference](management-api/README.md). SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
+Tool calls use `id` for an existing resource and `input` for the corresponding management API payload. `propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id,source_cidrs,path_prefix,ttl_seconds,reason}` and `cancel_temporary_block` takes an `id`; `save_policy` requires the current policy revision and complete intended assignments. Consult [the management API reference](management-api/README.md). SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
 
 ## Required simulation before live protection changes
 

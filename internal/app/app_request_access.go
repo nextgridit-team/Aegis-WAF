@@ -39,7 +39,7 @@ func (f *requestFlow) observeFieldLearning() {
 // action still records that the operator's rule matched), so a request whose
 // field carries suspicious content never teaches.
 func (f *requestFlow) requestTeachesNothing() bool {
-	return f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked ||
+	return f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked ||
 		f.network.Blocked || f.botDecision.Score > 0 || len(f.managedResult.RuleIDs) > 0 || len(f.results) > 0
 }
 
@@ -96,7 +96,7 @@ func (f *requestFlow) appendConnectionSignals() {
 // buildAccessEvent assembles the access row for the completed request,
 // applies the capture policy's evidence settings, and observes it.
 func (f *requestFlow) buildAccessEvent() accessEvent {
-	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint}
+	event := accessEvent{host: hostField(f.r.Host), siteName: f.rt.site.Name, localGeo: f.s.localGeo, responseSource: f.rec.responseSource, regions: f.app.regions.Load(), network: f.network, at: time.Now(), site: f.rt.site.ID, method: f.r.Method, status: f.rec.status, duration: time.Since(f.start).Milliseconds(), upstreamUS: f.upstreamUS, peer: f.clientIP.String(), pathClass: f.app.pathClasses.classify(f.rt.site.ID, f.path), results: f.results, violations: f.violations, geo: f.s.geo, clientIP: f.clientIP, blocked: f.network.Blocked || f.blocked || f.temporaryBlocked || f.protectionBlocked || f.managedBlocked || f.botBlocked || f.methodBlocked, bot: f.botDecision, signals: f.signals, exemptions: f.exemptions, policyID: f.policyID, policyRevision: f.policyRevision, policyName: f.policyName, managed: f.managedResult, requestID: f.requestID, fingerprint: f.fingerprint}
 	f.app.prom.observeEvent(event)
 	f.app.assignAccessSequence(&event)
 	if capture := f.s.capture[f.rt.site.ID]; capture != nil {

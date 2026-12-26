@@ -144,6 +144,9 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-declarations/{id}" {
 		return true
 	}
+	if strings.HasPrefix(path, "/api/temporary-blocks") {
+		return true
+	}
 	if strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/sites") || strings.HasPrefix(path, "/api/protection-settings") || pattern == "PUT /api/rate-state" {
 		return true
 	}
@@ -570,6 +573,12 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 	if e != nil {
 		return "unknown", nil
 	}
+	unknown := false
+	if matched, uncertain := temporaryBlockMatchesPath(snapshot.temporaryBlocks[site], ip, get, time.Now()); matched {
+		return "block", nil
+	} else if uncertain {
+		unknown = true
+	}
 	policy := snapshot.protection[site]
 	rules := snapshot.rules[site]
 	selected := selectPolicy(snapshot.policyBindings[site], ip, true)
@@ -586,7 +595,6 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 			return "allow", nil
 		}
 	}
-	unknown := false
 	ids := []int64{}
 	for _, rule := range rules {
 		if rule.PolicyID == 0 && !time.Now().Before(rule.Expires) {
@@ -654,6 +662,16 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 	if e != nil {
 		return "", nil, invalid("invalid test request")
 	}
+	site := route.site.ID
+	pathFact := Fact{State: "present", Values: []string{parsed.Path}}
+	if matched, _ := temporaryBlockMatchesPath(snapshot.temporaryBlocks[site], ip, func(field, _ string) Fact {
+		if field == "path" {
+			return pathFact
+		}
+		return Fact{State: "missing"}
+	}, time.Now()); matched {
+		return "block", nil, nil
+	}
 	for k, v := range payload.Headers {
 		if len(k) > 128 || len(v) > 4096 {
 			return "", nil, invalid("test header too large")
@@ -665,7 +683,6 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 			request.Body.Close()
 		}
 	}()
-	site := route.site.ID
 	policy := snapshot.protection[site]
 	rules := snapshot.rules[site]
 	var managed *managedSignatureRuntime

@@ -1,0 +1,8 @@
+---
+category: Added
+title: Temporary per-application blocks apply over any assigned policy
+---
+- **Short-lived per-application overlay.** `POST /api/temporary-blocks` places a scoped source-CIDR and/or path-prefix block on one application for 60 seconds to 24 hours with a required reason. It applies over the application's assigned policy without changing the policy revision, rule groups or community selection, and another application sharing the policy is unaffected. `GET /api/temporary-blocks` lists blocks with creator, condition, reason, status and remaining time; `POST /api/temporary-blocks/{id}/cancel` stops one early.
+- **Automatic expiry and audit.** Blocks stop matching at their TTL on the request path; the background sweep records a `temporary_block.expired` audit event once per block and drops it from the next snapshot. Creation and cancellation audit `temporary_block.created` and `temporary_block.cancelled`. MCP agents use `block_temporary` / `cancel_temporary_block` or the management operation routes with the existing simulation receipt gate.
+- **Dashboard and management isolation.** Policies shows temporary blocks with application, condition, creator, reason, remaining time and a cancel action. The separate management listener never evaluates application overlays, so management, dashboard, sign-in and the management API stay reachable whatever address or path a block names.
+- **Truthful standalone activation response.** `POST /api/rules/{id}/activate` now reports `in_effect`, `policy_bound`, `effective_source` and, for a policy-bound application, a message saying the assigned policy replaces standalone rule activation.

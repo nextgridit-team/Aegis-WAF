@@ -24,6 +24,11 @@ func httpsRedirectLocation(r *http.Request) string {
 // block it: network access, managed signatures, gateway protection, policy
 // rules or the method allowlist. It reports whether the request was answered.
 func (f *requestFlow) rejectEnforced() bool {
+	if f.temporaryBlocked {
+		f.rec.Header().Set("Cache-Control", "no-store")
+		f.rt.site.rejectRequest(f.rec, f.r, http.StatusForbidden, "temporary_block_denied")
+		return true
+	}
 	if f.network.Blocked {
 		f.rec.Header().Set("Cache-Control", "no-store")
 		f.rt.site.rejectRequest(f.rec, f.r, http.StatusForbidden, "network_access_denied")

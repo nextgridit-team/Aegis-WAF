@@ -62,14 +62,16 @@ func validateAgentCaps(c agentCaps) error {
 // always permitted subject to the key's application scope. Everything not
 // listed is refused before any handler runs.
 var agentTightenWriteRoutes = map[string]bool{
-	"POST /api/rules":               true, // propose a rule (always a disabled draft)
-	"PUT /api/rules/{id}":           true, // edit own rule (ownership checked in the handler)
-	"DELETE /api/rules/{id}":        true, // remove own rule (ownership checked in the handler)
-	"POST /api/rules/replay":        true, // offline evaluation
-	"POST /api/rules/{id}/activate": true, // activate protection (TTL and caps checked in the handler)
-	"POST /api/rules/{id}/disable":  true, // retire own rule (ownership checked in the handler)
-	"POST /api/rules/{id}/rollback": true, // roll back own rule (ownership checked in the handler)
-	"PUT /api/policies/{id}":        true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/rules":                        true, // propose a rule (always a disabled draft)
+	"PUT /api/rules/{id}":                    true, // edit own rule (ownership checked in the handler)
+	"DELETE /api/rules/{id}":                 true, // remove own rule (ownership checked in the handler)
+	"POST /api/rules/replay":                 true, // offline evaluation
+	"POST /api/rules/{id}/activate":          true, // activate protection (TTL and caps checked in the handler)
+	"POST /api/rules/{id}/disable":           true, // retire own rule (ownership checked in the handler)
+	"POST /api/rules/{id}/rollback":          true, // roll back own rule (ownership checked in the handler)
+	"PUT /api/policies/{id}":                 true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/temporary-blocks":             true, // place a bounded block (caps checked in the handler)
+	"POST /api/temporary-blocks/{id}/cancel": true, // stop own block (ownership checked in the handler)
 }
 
 // agentRefusedError marks a boundary refusal with the audit action to record.
@@ -448,10 +450,44 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentCheckPayloadSite(ctx, p, tool, payload)
 	case "activate_rule", "disable_rule":
 		return a.agentCheckRuleSite(ctx, p, tool, id, payload)
+	case "block_temporary":
+		return a.agentCheckTemporaryBlockPayloadSite(ctx, p, tool, payload)
+	case "cancel_temporary_block":
+		return a.agentCheckTemporaryBlockSite(ctx, p, tool, id, payload)
 	case "save_policy":
 		return a.agentCheckPolicySite(ctx, p, tool, id, payload)
 	}
 	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")
+}
+
+// agentCheckTemporaryBlockPayloadSite refuses a temporary block creation for
+// another application.
+func (a *App) agentCheckTemporaryBlockPayloadSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	var input temporaryBlockInput
+	if e := json.Unmarshal(payload, &input); e != nil || input.SiteID < 1 {
+		return nil, "", invalid("input must name an application")
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{input.SiteID}) {
+		return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckTemporaryBlockSite refuses cancelling a temporary block that
+// belongs to another application.
+func (a *App) agentCheckTemporaryBlockSite(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	var site int64
+	e := a.db.QueryRow(ctx, "SELECT site_id FROM temporary_blocks WHERE id=$1", id).Scan(&site)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return payload, "", nil // the handler answers 404
+	}
+	if e != nil {
+		return nil, "", e
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{site}) {
+		return a.agentRefuseScope(ctx, p, tool, "temporary block is outside this key's application scope")
+	}
+	return payload, "", nil
 }
 
 // agentRefuseScope records and returns a scope refusal for one tool call.

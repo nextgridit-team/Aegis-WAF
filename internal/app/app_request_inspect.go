@@ -59,7 +59,7 @@ func (f *requestFlow) applyClientFingerprint(r *http.Request) {
 // runProtection applies the resolved protection policy to the request when
 // neither the network decision nor a WAF bypass already settled it.
 func (f *requestFlow) runProtection() {
-	if f.network.Blocked || f.network.BypassWAF {
+	if f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF {
 		return
 	}
 	f.signals, f.protectionBlocked, f.protectionStatus = f.app.protectResolved(f.policy, f.rt.site.ID, f.r, f.clientIP, f.start, f.reliableIdentity)
@@ -84,7 +84,7 @@ func (f *requestFlow) evaluateBotPolicy(r *http.Request) {
 // the request already.
 func (f *requestFlow) botEligible() bool {
 	policy := f.policy
-	if policy == nil || !policy.BotChallenge.Enabled || policy.BotMode == "off" || f.botEndpoint {
+	if policy == nil || !policy.BotChallenge.Enabled || policy.BotMode == "off" || f.botEndpoint || f.temporaryBlocked {
 		return false
 	}
 	if f.network.Blocked || f.network.BypassWAF || f.protectionBlocked {
@@ -146,7 +146,7 @@ func (f *requestFlow) routeRiskChallenge(policy *protectionPolicy) {
 // per-request rules, method or managed signatures) never reaches the tier
 // evaluation — it does not contribute to the record.
 func (f *requestFlow) riskEligible() bool {
-	return !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.botBlocked && !f.botRequired && !f.blocked && !f.methodBlocked && !f.managedBlocked
+	return !f.botEndpoint && !f.temporaryBlocked && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.botBlocked && !f.botRequired && !f.blocked && !f.methodBlocked && !f.managedBlocked
 }
 
 // applyBotDecision turns the bot score into a decision: observe it, block it
@@ -248,7 +248,7 @@ func (f *requestFlow) evaluateRequestRules() {
 	f.results = []RuleResult{}
 	f.blocked = false
 	f.deception = ""
-	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF {
+	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF && !f.temporaryBlocked {
 		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.start)
 		f.deception = deceptionActionFor(f.results)
 	}
@@ -267,7 +267,7 @@ func (f *requestFlow) capturePolicy() *capturePolicy {
 // methodPolicyApplies reports whether the selected policy's method allowlist
 // owns this request.
 func (f *requestFlow) methodPolicyApplies() bool {
-	return !f.botEndpoint && f.selected != nil && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.blocked && methodDisallowed(f.selected, f.r.Method)
+	return !f.botEndpoint && !f.temporaryBlocked && f.selected != nil && !f.network.Blocked && !f.network.BypassWAF && !f.protectionBlocked && !f.blocked && methodDisallowed(f.selected, f.r.Method)
 }
 
 // evaluateMethodPolicy enforces the selected policy's method allowlist. The
@@ -296,7 +296,7 @@ func (f *requestFlow) evaluateMethodPolicy() {
 // answerTrap; clients with a WAF bypass never match traps, because the
 // bypass promises no interference.
 func (f *requestFlow) evaluateTrapPolicy() {
-	if f.network.BypassWAF {
+	if f.network.BypassWAF || f.temporaryBlocked {
 		return
 	}
 	policy := f.policy
@@ -314,7 +314,7 @@ func (f *requestFlow) evaluateTrapPolicy() {
 // signatures: bot and trap endpoints answer themselves, and network,
 // protection or trap verdicts have already decided the request.
 func (f *requestFlow) skipManagedInspection() bool {
-	return f.botEndpoint || f.trapHit || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked
+	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked
 }
 
 // answerCompilingEngine answers a request whose engine is not ready yet
