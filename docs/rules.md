@@ -4,7 +4,7 @@ Aegis evaluates administrator-authored JSON signatures in Go. The native engine 
 
 ## Workflow
 
-1. Create a proxy host and verify its certificate and upstream.
+1. Create an application and verify its certificate and upstream.
 2. In **Traffic**, optionally configure sampling for that application. Capture is disabled by default. Select only the fields you need.
 3. In **Rules**, create a rule with the editor or import JSON. Every condition must match. New and edited rules are drafts, including edits to an active rule.
 4. **Test** evaluates selected stored evidence locally. No requests are sent to an upstream. Inspect the matched, not-matched, and unknown counts.

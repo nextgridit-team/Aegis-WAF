@@ -4,7 +4,7 @@
 
 Ground rules that apply to every use case here:
 
-1. No model on the request path. The data plane stays deterministic (208ns). AI runs on the
+1. No model on the request path. The data plane stays deterministic (local protection checks measured at about 186–208 ns in the lab; see [benchmarks](benchmarks.md) for full request measurements). AI runs on the
    evidence plane (batch, over stored data) and the management plane (operator copilot) only.
 2. The AI judges, the policy engine acts. Model output is always a *draft* — structured JSON,
    schema-validated, then either replay-validated or human-approved before it affects anything.
