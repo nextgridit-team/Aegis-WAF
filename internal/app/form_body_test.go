@@ -20,7 +20,7 @@ func TestUnparseableFormBodyMatchesGoParser(t *testing.T) {
 	var check func(prefix string, depth int)
 	check = func(prefix string, depth int) {
 		_, err := url.ParseQuery(prefix)
-		if got := unparseableFormBody([]byte(prefix), false); got != (err != nil) {
+		if got := unparseableFormBody([]byte(prefix)); got != (err != nil) {
 			t.Fatalf("unparseableFormBody(%q) = %v, url.ParseQuery error = %v", prefix, got, err)
 		}
 		if depth == 0 {
@@ -47,7 +47,7 @@ func TestUnparseableFormBodyMatchesGoParser(t *testing.T) {
 		"a=%4g":             true,
 		"a=%3B%25%26b":      false,
 	} {
-		if got := unparseableFormBody([]byte(body), false); got != want {
+		if got := unparseableFormBody([]byte(body)); got != want {
 			t.Errorf("unparseableFormBody(%q) = %v, want %v", body, got, want)
 		}
 	}
