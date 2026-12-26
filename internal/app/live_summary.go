@@ -345,7 +345,7 @@ func (a *App) liveSummary(w http.ResponseWriter, r *http.Request, who identity) 
 		return e
 	}
 	filter := query.filter.withScope(who.ApplicationScope)
-	if filter.site != 0 && !filter.scopeCoversSite(filter.site) {
+	if filter.siteSet && ((filter.site == 0 && filter.hasScope) || (filter.site != 0 && !filter.scopeCoversSite(filter.site))) {
 		return apiError{403, "application is outside this caller's application scope"}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
