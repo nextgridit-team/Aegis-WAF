@@ -160,6 +160,23 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
         self.assertIn("digest=$published", publish)
         self.assertIn("value: ${{ jobs.publish.outputs.digest }}", self.image)
 
+    def test_every_job_that_runs_a_repository_script_checks_out_the_repository(self):
+        for name, block in self.jobs.items():
+            commands = [line for line in block.splitlines() if "python3 scripts/" in line or "python3 tests/" in line]
+            if not commands:
+                continue
+            with self.subTest(job=name):
+                self.assertIn("actions/checkout@", block, f"{name} runs a repository script without checking it out")
+                self.assertIn("persist-credentials: false", block)
+                self.assertLess(
+                    block.index("actions/checkout@"),
+                    block.index(commands[0].strip()),
+                    f"{name} must check out before running the script",
+                )
+        for name in ("build-image", "arm-build", "publish"):
+            with self.subTest(job=name):
+                self.assertIn("ref: ${{ inputs.release_sha || github.sha }}", self.jobs[name])
+
     def test_arm_smoke_script_checks_health_sign_in_proxy_and_blocked_attack(self):
         script = ARM_SMOKE.read_text(encoding="utf-8")
         for marker in (

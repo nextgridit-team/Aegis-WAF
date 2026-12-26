@@ -436,6 +436,12 @@ jobs:
     env:
       IMAGE: ghcr.io/nextgridit-team/aegis-waf
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The index verification below runs the script from the released
+          # commit, the same one the two builds were made from.
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
