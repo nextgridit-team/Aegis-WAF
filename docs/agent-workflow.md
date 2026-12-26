@@ -8,7 +8,7 @@ account. See [CONTRIBUTING](../CONTRIBUTING.md) for community rule submissions.
 
 ## Agents: read the summary first
 
-An agent connected over MCP starts with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
+An agent connected over MCP starts with `list_management_operations`, then `list_applications` and `list_policies`, which return compact summaries by default; `get_policy` reads one complete policy by id and `{"detail":"full"}` returns a complete list when needed. Read one operation's payload with `get_management_contract` and its `operation` pattern instead of loading the whole contract. For traffic, start with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
 
 ## From issue to pull request
 
@@ -47,7 +47,7 @@ flowchart LR
    keywords inside code spans; the issue closes only at the final stage's PR.
 5. **Work.** Tests come with the change. Before leaving draft, run the full local gate (gofmt,
    `go vet`, race-enabled tests, the disposable-PostgreSQL integration suite and its complete
-   generated matrix tests without the race detector, plus the dashboard build or the rule-feed check
+   matrix and large-input tests without the race detector, plus the dashboard build or the rule-feed check
    when those areas change) and paste the summary into the PR. See the
    [development guide](development.md).
 6. **Review.** A reviewer who did not write the change reviews it against the issue's acceptance

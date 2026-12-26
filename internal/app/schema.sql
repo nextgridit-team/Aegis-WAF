@@ -626,7 +626,12 @@ ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency jsonb NOT NULL D
 ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency_digest text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;
 
--- Version 51: database storage pressure samples and alert cleared state (#226).
+-- Version 51: record which public listener produced a pre-handler access row
+-- (#577). Rows written before this version keep the empty default.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS listener text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
+
+-- Version 52: database storage pressure samples and alert cleared state (#226).
 -- Samples are shared by every replica and bounded to the newest 1440 rows
 -- (24 hours at one sample a minute); nothing here changes log retention.
 ALTER TABLE alerts ADD COLUMN IF NOT EXISTS cleared_at timestamptz;
@@ -638,4 +643,4 @@ CREATE TABLE IF NOT EXISTS storage_samples(
   volume_free_bytes bigint CHECK(volume_free_bytes>=0)
 );
 CREATE INDEX IF NOT EXISTS storage_samples_at ON storage_samples(at DESC,id DESC);
-INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (52) ON CONFLICT DO NOTHING;
