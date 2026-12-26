@@ -9,6 +9,8 @@ const path = require("node:path");
   fs.mkdirSync(artifacts, { recursive: true });
   const shotDir = process.env.PROTECTION_SCREENSHOT_DIR;
   if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
+  const tabletShotDir = process.env.TABLET_SCREENSHOT_DIR;
+  if (tabletShotDir) fs.mkdirSync(tabletShotDir, { recursive: true });
   const server = http.createServer((req, res) => {
     const file = path.join(
       __dirname,
@@ -765,6 +767,14 @@ const path = require("node:path");
         ...options,
       });
     };
+    const tabletShot = async (name) => {
+      if (!tabletShotDir) return;
+      await page.screenshot({
+        path: path.join(tabletShotDir, name + ".png"),
+        fullPage: true,
+        animations: "disabled",
+      });
+    };
     for (const state of ["Protected", "Watching", "Partly protected", "Not protected", "Off"]) {
       assert.match(await page.locator("#application-list").innerText(), new RegExp(state));
     }
@@ -1280,6 +1290,223 @@ const path = require("node:path");
         .evaluate((el) => getComputedStyle(el).flexDirection),
       "row",
     );
+    // Tablet widths (#548): below about 900 px of content width the filters
+    // wrap so the search field keeps its own line (at least 240 px) and the
+    // list uses the phone cards, two side by side when they fit.
+    const tabletSites = sites.slice();
+    const longTabletApp = {
+      ...app(
+        90,
+        "A very long application name that wraps across a tablet card without overflowing",
+        protectionStatus(
+          "partial",
+          "Some clients block attacks while others only record matches.",
+        ),
+      ),
+      hostnames: [
+        "a".repeat(63) + ".example.test",
+        "second-long-hostname-for-tablet-layout.example.test",
+      ],
+      upstream: "http://a-long-upstream-hostname.example.test:8000",
+    };
+    const tabletFixture = (count) =>
+      Array.from({ length: count }, (_, i) =>
+        i === 0
+          ? longTabletApp
+          : app(
+              100 + i,
+              `Application ${i + 1}`,
+              protectionStatus(
+                i % 2 ? "protected" : "unprotected",
+                "Request inspection blocks attacks for every client.",
+              ),
+            ),
+      );
+    const separated = (a, b) =>
+      a.right <= b.left + 1 ||
+      b.right <= a.left + 1 ||
+      a.bottom <= b.top + 1 ||
+      b.bottom <= a.top + 1;
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((t) => localStorage.setItem("aegis-theme", t), theme);
+      for (const count of [0, 1, 60]) {
+        sites =
+          count === 0
+            ? []
+            : count === 1
+              ? [longTabletApp]
+              : tabletFixture(count);
+        for (const width of [720, 820, 900, 1024]) {
+          await page.setViewportSize({ width, height: 1050 });
+          await go("applications");
+          assert.equal(
+            await page.evaluate(() => document.documentElement.dataset.theme),
+            theme,
+          );
+          if (count === 0) {
+            await page
+              .getByRole("heading", {
+                name: "Connect it. Choose protection. Verify traffic.",
+              })
+              .waitFor();
+            assert.equal(await page.locator(".application-list-region").count(), 0);
+            assert.ok(
+              await page.evaluate(
+                () => document.documentElement.scrollWidth <= innerWidth + 1,
+              ),
+              `empty page scroll at ${width} ${theme}`,
+            );
+            continue;
+          }
+          await page.locator("#application-list tbody tr").first().waitFor();
+          const layout = await page.evaluate(() => {
+            const rect = (el) => {
+              if (!el) return null;
+              const r = el.getBoundingClientRect();
+              return {
+                left: r.left,
+                right: r.right,
+                top: r.top,
+                bottom: r.bottom,
+                width: r.width,
+                height: r.height,
+              };
+            };
+            const view = rect(document.querySelector("#view"));
+            const wrap = document.querySelector("#application-list .table-wrap");
+            const list = document.querySelector("#application-list");
+            const rows = [
+              ...document.querySelectorAll("#application-list tbody tr"),
+            ];
+            const field = (id) =>
+              rect(document.querySelector(id)?.closest("label"));
+            return {
+              view,
+              documentWidth: document.documentElement.scrollWidth,
+              wrapScroll: wrap.scrollWidth,
+              wrapWidth: wrap.clientWidth,
+              listScroll: list.scrollWidth,
+              listWidth: list.clientWidth,
+              table: getComputedStyle(wrap.querySelector("table")).display,
+              head: getComputedStyle(wrap.querySelector("thead")).display,
+              rows: rows.slice(0, 3).map(rect),
+              rowCount: rows.length,
+              searchLabel: rect(document.querySelector(".application-search")),
+              search: rect(document.querySelector("#application-search")),
+              show: field("#application-filter"),
+              protection: field("#protection-filter"),
+              count: rect(document.querySelector("#application-result-count")),
+              resultCount: document.querySelector(
+                "#application-result-count",
+              ).textContent,
+            };
+          });
+          const where = `${width} ${theme} ${count}`;
+          assert.ok(layout.view.width <= 900, `content width at ${where}`);
+          assert.equal(layout.table, "block", `cards at ${where}`);
+          assert.equal(layout.head, "none", `card heading hidden at ${where}`);
+          assert.ok(
+            layout.documentWidth <= width + 1,
+            `no page scroll at ${where}`,
+          );
+          assert.ok(
+            layout.wrapScroll <= layout.wrapWidth + 1,
+            `no list scroll at ${where}`,
+          );
+          assert.ok(
+            layout.listScroll <= layout.listWidth + 1,
+            `no list overflow at ${where}`,
+          );
+          assert.equal(layout.rowCount, count, `all cards rendered at ${where}`);
+          assert.equal(
+            layout.resultCount,
+            `${count} of ${count} applications`,
+            `result count at ${where}`,
+          );
+          assert.ok(
+            layout.search.width >= 240,
+            `search at least 240 px at ${where}`,
+          );
+          for (const key of ["searchLabel", "show", "protection", "count"]) {
+            const box = layout[key];
+            assert.ok(
+              box.left >= layout.view.left - 1 &&
+                box.right <= layout.view.right + 1,
+              `${key} inside content at ${where}`,
+            );
+          }
+          for (const key of ["show", "protection", "count"]) {
+            assert.ok(
+              layout.searchLabel.bottom <= layout[key].top + 1,
+              `${key} below the search field at ${where}`,
+            );
+          }
+          assert.ok(
+            separated(layout.show, layout.protection),
+            `filters do not overlap at ${where}`,
+          );
+          assert.ok(
+            separated(layout.protection, layout.count),
+            `count does not overlap filters at ${where}`,
+          );
+          assert.ok(
+            separated(layout.show, layout.count),
+            `count does not overlap Show at ${where}`,
+          );
+          const first = layout.rows[0];
+          assert.ok(
+            first.left >= layout.view.left - 1 &&
+              first.right <= layout.view.right + 1,
+            `card inside content at ${where}`,
+          );
+          if (count > 1) {
+            const second = layout.rows[1];
+            const twoFit = layout.view.width >= 280 * 2 + 12;
+            if (twoFit) {
+              assert.ok(
+                Math.abs(second.top - first.top) <= 1,
+                `cards side by side at ${where}`,
+              );
+              assert.ok(
+                second.left >= first.right,
+                `cards do not overlap at ${where}`,
+              );
+            } else {
+              assert.ok(
+                second.top >= first.bottom,
+                `cards stack at ${where}`,
+              );
+            }
+            assert.ok(
+              second.right <= layout.view.right + 1,
+              `second card inside content at ${where}`,
+            );
+          }
+        }
+      }
+    }
+    // Long names stay readable, and the two target widths are captured.
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((t) => localStorage.setItem("aegis-theme", t), theme);
+      sites = tabletFixture(6);
+      for (const width of [820, 1024]) {
+        await page.setViewportSize({ width, height: 1050 });
+        await go("applications");
+        await page.locator("#application-list tbody tr").first().waitFor();
+        assert.match(
+          await page.locator("#application-list").innerText(),
+          /A very long application name that wraps across a tablet card without overflowing/,
+        );
+        await tabletShot(`applications-tablet-${width}-${theme}`);
+      }
+    }
+    sites = tabletSites;
+    await page.evaluate(() => localStorage.setItem("aegis-theme", "light"));
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    await go("applications/1");
+    await page
+      .getByRole("heading", { name: "Recent traffic", exact: true })
+      .waitFor();
     await page.getByRole("button", { name: "Switch color theme" }).click();
     await page.waitForTimeout(200);
     await page.screenshot({

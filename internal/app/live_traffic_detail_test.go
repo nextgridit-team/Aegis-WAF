@@ -257,6 +257,7 @@ func TestLiveApplicationDetailReasonsAndLANIntegration(t *testing.T) {
 		{"protection:bot", liveBlockTypeBot, func(e *accessEvent) { e.signals = []string{"bot_suspicion_blocked"} }},
 		{"rule:custom", liveBlockTypeRule, func(e *accessEvent) { e.results = []RuleResult{{RuleID: 12, Action: "block", Result: "matched"}} }},
 		{"policy:method", liveBlockTypeHTTP, func(e *accessEvent) { e.signals = []string{"method_not_allowed"} }},
+		{"policy:query", liveBlockTypeHTTP, func(e *accessEvent) { e.signals = []string{"unparseable_query"} }},
 		{"api:contract", liveBlockTypeAPI, func(e *accessEvent) { e.signals = []string{"api_contract_violation"} }},
 		{"other", liveBlockTypeOther, func(e *accessEvent) { e.status = 403 }},
 		// A recorded would-block decision from an Observe policy is not an

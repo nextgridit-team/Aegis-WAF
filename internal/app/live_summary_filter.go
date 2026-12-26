@@ -16,6 +16,7 @@ import (
 // every reader.
 type liveTrafficFilter struct {
 	site      int64
+	siteSet   bool
 	country   string
 	source    string
 	client    netip.Prefix
@@ -73,10 +74,11 @@ func parseLiveFilter(values url.Values) (liveTrafficFilter, error) {
 func parseLiveSiteCountry(f liveTrafficFilter, values url.Values) (liveTrafficFilter, error) {
 	if v := strings.TrimSpace(values.Get("site_id")); v != "" {
 		site, e := strconv.ParseInt(v, 10, 64)
-		if e != nil || site < 1 {
+		if e != nil || site < 0 {
 			return f, invalid("site_id must be a positive integer")
 		}
 		f.site = site
+		f.siteSet = true
 	}
 	v := strings.ToUpper(strings.TrimSpace(values.Get("country")))
 	if v == "" {
@@ -195,7 +197,11 @@ func (f liveTrafficFilter) scopeCoversSite(site int64) bool {
 // activeKeys lists the filter parameters that are set, for the share key.
 func (f liveTrafficFilter) activeKeys() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "s=%d;c=%s;src=%s;ip=%s;k=%s;r=%d;res=%s;q=%s;sc=", f.site, f.country, f.source,
+	site := "-"
+	if f.siteSet {
+		site = fmt.Sprintf("%d", f.site)
+	}
+	fmt.Fprintf(&b, "s=%s;c=%s;src=%s;ip=%s;k=%s;r=%d;res=%s;q=%s;sc=", site, f.country, f.source,
 		f.client.String(), f.kind, f.ruleID, f.result, f.q)
 	if f.hasScope {
 		for _, id := range f.scope {
@@ -227,7 +233,7 @@ func (f liveTrafficFilter) whereApplication(a string, conds []string, args []any
 		args = append(args, f.scope)
 		conds = append(conds, fmt.Sprintf(a+".site_id = ANY($%d)", len(args)))
 	}
-	if f.site != 0 {
+	if f.siteSet {
 		args = append(args, f.site)
 		conds = append(conds, fmt.Sprintf(a+".site_id = $%d", len(args)))
 	}

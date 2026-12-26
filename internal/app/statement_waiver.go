@@ -50,10 +50,14 @@ func statementDecisionRule(id int) bool {
 // rule id on the matched value: only when no verb at a place the rule matches
 // can begin a statement. It is the one decision every exception asks, so none
 // can waive this rule differently again. Values of the argument are checked
-// as a whole, like the prose and task checks.
+// as a whole, like the prose and task checks. The semicolon statement rule
+// answers through its own decision (semicolon_statements.go).
 func (w *waiverContext) statementWaivable(state plugintypes.TransactionState, id int, data types.MatchData) bool {
-	if !w.modes.prose || !statementFamilyRule(id) && !statementDecisionRule(id) {
+	if !w.modes.prose || !statementFamilyRule(id) && !statementDecisionRule(id) && id != semicolonStatementRule {
 		return true
+	}
+	if id == semicolonStatementRule {
+		return w.semicolonStatementWaivable(state, data)
 	}
 	name := data.Variable().Name()
 	if xmlMatchVariable(name) {
