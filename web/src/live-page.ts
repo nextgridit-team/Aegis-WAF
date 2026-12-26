@@ -20,6 +20,7 @@ import {
   renderChart,
   bindChartTooltip,
   renderTops,
+  toggleTopList,
 } from "./live-trend";
 import {
   renderLog,
@@ -257,6 +258,7 @@ export function makeLivePage(c: C) {
           waiting: state.waiting.size,
           analyst: state.analyst,
           at: state.minute.coverage.at,
+          window: state.window || state.minute,
         });
     };
 
@@ -270,6 +272,7 @@ export function makeLivePage(c: C) {
         waiting: state.waiting.size,
         analyst: state.analyst,
         at: minute.coverage.at,
+        window: windowSummary,
       });
       const chips = filterChips(
         {
@@ -420,6 +423,7 @@ export function makeLivePage(c: C) {
             waiting: state.waiting.size,
             analyst: state.analyst,
             at: state.minute.coverage.at,
+            window: state.window || state.minute,
           });
       } catch {
         /* Pause keeps the last view; the next poll retries. */
@@ -490,7 +494,17 @@ export function makeLivePage(c: C) {
       }
     });
     root.querySelector("#live-tops")!.addEventListener("click", (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLElement>("button[data-f]");
+      const target = event.target as HTMLElement;
+      const more = target.closest<HTMLElement>("button[data-more]");
+      if (more) {
+        const key = more.dataset.more || "";
+        toggleTopList(key);
+        paint(true);
+        for (const button of root.querySelectorAll<HTMLElement>("#live-tops button[data-more]"))
+          if (button.dataset.more === key) button.focus({ preventScroll: true });
+        return;
+      }
+      const button = target.closest<HTMLElement>("button[data-f]");
       if (!button) return;
       const key = button.dataset.f as keyof LiveFilters;
       toggleFilter(key, button.dataset.v || "");

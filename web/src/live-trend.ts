@@ -130,6 +130,20 @@ type TopRow = {
   disabled?: boolean;
 };
 
+// Lists longer than the six shown rows open on request, so every entry the
+// server sent is reachable from the keyboard.
+const TOP_SHOWN = 6;
+const expandedTops = new Set<string>();
+
+export function toggleTopList(key: string): boolean {
+  if (expandedTops.has(key)) {
+    expandedTops.delete(key);
+    return false;
+  }
+  expandedTops.add(key);
+  return true;
+}
+
 function topList(
   title: string,
   key: string,
@@ -138,8 +152,9 @@ function topList(
   pro: boolean,
   omitted: number,
 ): string {
-  const shown = rows.slice(0, 6);
-  const rest = rows.length - shown.length + omitted;
+  const open = expandedTops.has(key);
+  const shown = open ? rows : rows.slice(0, TOP_SHOWN);
+  const hidden = rows.length - shown.length;
   const max = Math.max(1, ...shown.map((row) => row.count));
   return `<div class="${pro ? "pro" : ""}"><h3>${esc(title)}</h3>${
     shown
@@ -153,7 +168,11 @@ function topList(
         return `<${tag} class="live-t" ${attrs} style="--w:${width}%;--b:${blockedShare}%" title="${n0(row.count - row.blocked)} let in, ${n0(row.blocked)} blocked"><span>${esc(row.name)}</span><span>${n0(row.count)}</span><i></i></${tag}>`;
       })
       .join("") || `<small>${key === "ip" || key === "rule" ? "Nothing blocked here." : "No traffic here."}</small>`
-  }${rest > 0 ? `<small>${n0(rest)} more</small>` : ""}</div>`;
+  }${
+    rows.length > TOP_SHOWN
+      ? `<button type="button" class="live-more-t" data-more="${esc(key)}" aria-expanded="${open}">${open ? "Show fewer" : `${n0(hidden)} more`}</button>`
+      : ""
+  }${omitted > 0 ? `<small>${n0(omitted)} more not listed</small>` : ""}</div>`;
 }
 
 export function renderTops(
@@ -181,7 +200,7 @@ export function renderTops(
       blocked: sources.unknown.blocked,
       disabled: true,
     });
-  for (const country of top.countries)
+  for (const country of sources.countries)
     where.push({
       key: "src",
       value: country.country,

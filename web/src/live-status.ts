@@ -15,6 +15,7 @@ export type VerdictOptions = {
   waiting: number;
   analyst: boolean;
   at: string;
+  window: LiveSummary;
 };
 
 export function updateVerdict(
@@ -53,14 +54,20 @@ export function updateVerdict(
   const totals = minute.totals;
   const blocked = totals.blocked;
   const requests = totals.requests;
-  const check = minute.applications.items.filter(
-    (app) => app.status !== "normal" && app.status !== "disabled",
+  // The application list renders the selected window with each application's
+  // last-minute status, so its figure counts the same rows.
+  const windowApps = options.window.applications;
+  const statuses = new Map(
+    minute.applications.items.map((app) => [app.site_id, app.status]),
   );
+  const check = windowApps.items.filter((app) => {
+    const status = statuses.get(app.site_id) || app.status;
+    return status !== "normal" && status !== "disabled";
+  });
   const badNames = check
     .filter((app) => app.site_id !== 0)
     .map((app) => app.name);
-  const known =
-    minute.applications.items.length + minute.applications.idle.length;
+  const known = windowApps.items.length + windowApps.idle.length;
   const figures: [string, string, string][] = [
     [
       "Requests a minute",

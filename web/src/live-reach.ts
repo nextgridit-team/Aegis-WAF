@@ -26,7 +26,7 @@ function statusTone(status: string): string {
 }
 
 function sparkline(values: number[], tone: string): string {
-  const list = values.length ? values : new Array(30).fill(0);
+  const list = values && values.length ? values : new Array(30).fill(0);
   const max = Math.max(1, ...list);
   const bars = list
     .map((value, index) =>
@@ -51,7 +51,7 @@ function appRow(
     : status === "normal" && app.observed > 0
       ? "Watching only"
       : statusWord(status);
-  return `<li><button type="button" class="live-app ${tone}" id="live-app-${app.site_id}" data-app-id="${app.site_id}" data-status="${quoteAttr(status)}" aria-pressed="${activeApp === String(app.site_id)}"><span class="live-app-name"><b>${esc(app.name)}</b><span class="st">${esc(sub)}</span></span>${sparkline(app.trend_blocked, tone)}<span class="num"><strong>${n0(letIn)}</strong>let in</span><span class="num${app.blocked ? " bad" : ""}"><strong>${n0(app.blocked)}</strong>blocked</span></button></li>`;
+  return `<li><button type="button" class="live-app ${tone}" id="live-app-${app.site_id}" data-app-id="${app.site_id}" data-status="${quoteAttr(status)}" aria-pressed="${activeApp === String(app.site_id)}"><span class="live-app-name"><b>${esc(app.name)}</b><span class="st">${esc(sub)}</span></span>${sparkline(app.trend_requests, tone)}<span class="num"><strong>${n0(letIn)}</strong>let in</span><span class="num${app.blocked ? " bad" : ""}"><strong>${n0(app.blocked)}</strong>blocked</span></button></li>`;
 }
 
 export function mountLiveReach(container: HTMLElement, options: ReachOptions) {

@@ -82,6 +82,7 @@ export type LiveApplication = {
   lan: LiveCounts;
   trend_blocked: number[];
   trend_lan_blocked: number[];
+  trend_requests: number[];
 };
 export type LiveApplications = {
   items: LiveApplication[];
