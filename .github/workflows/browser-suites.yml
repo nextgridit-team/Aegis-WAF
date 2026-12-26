@@ -26,8 +26,11 @@ jobs:
           tests/node_modules/.bin/playwright install --with-deps chromium
       - name: Dashboard dev dependencies for the local-flow fixture
         run: npm --prefix web ci --no-audit --no-fund
-      - name: Contextual help mirrors stay current
-        run: node web/scripts/build-help.mjs --check
+      - name: Contextual help, links, anchors and pictures stay current
+        run: |
+          python3 scripts/check-docs.py --root .
+          python3 tests/check_docs_test.py
+          node web/scripts/build-help.mjs --check
       - name: Fixture suites over the built dashboard bundle
         run: |
           set -eu
