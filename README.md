@@ -224,9 +224,15 @@ The [change history](CHANGELOG.md) carries the earlier false-positive runs and t
 
 _Actual application screens with isolated test traffic and example domains. [Screenshot provenance](docs/screenshots/README.md) covers the set and the one command that retakes it._
 
-![Live page with status first, the world map, what traffic reaches, the trend, ranked lists and the request log](docs/screenshots/live-page/live-page-1440-light.png)
+![Live page in Simple view with status first, the world map, what traffic reaches, the trend, ranked lists and the request log](docs/screenshots/live-page/live-page-simple-1440-light.png)
 
-Open **Dashboard → Live traffic** to answer, in order, whether everything is all right, where traffic comes from, what it reaches and what happened, with one filter for everything. The dashboard supports light and dark themes. See more screens for [certificates](docs/screenshots/certificates-current.png), [signature sets](docs/screenshots/signature-sets.png), [community rule catalogue](docs/screenshots/rule-catalogue.png), [policies](docs/screenshots/policies.png), [agent access](docs/screenshots/agent-access.png), [System and metrics](docs/screenshots/system.png), [self-hosted verification](docs/screenshots/bot-challenge.png), and [alerts](docs/screenshots/alerts.png).
+Open **Dashboard → Live traffic** to answer, in order, whether everything is all right, where traffic comes from, what it reaches and what happened, with one filter for everything. Switch between **Simple** and **Analyst**; Analyst adds the rules that fired, the full request table and the copy actions.
+
+![Live page in Analyst view with copy summary, the rules that fired and the full request table](docs/screenshots/live-page/live-page-analyst-1440-light.png)
+
+![Live page in Simple view at phone width, with status, incidents and the figures stacked above the map and log](docs/screenshots/live-page/live-page-390-light.png)
+
+The dashboard supports light and dark themes. See more screens for [certificates](docs/screenshots/certificates-current.png), [signature sets](docs/screenshots/signature-sets.png), [community rule catalogue](docs/screenshots/rule-catalogue.png), [policies](docs/screenshots/policies.png), [agent access](docs/screenshots/agent-access.png), [System and metrics](docs/screenshots/system.png), [self-hosted verification](docs/screenshots/bot-challenge.png), and [alerts](docs/screenshots/alerts.png).
 
 ![Curated signature set builder with a selected CRS SQL detection rule](docs/screenshots/curated-set-builder.png)
 
