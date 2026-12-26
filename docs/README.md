@@ -1,6 +1,6 @@
 # Aegis documentation
 
-[Project overview and quickstart](../README.md) · [Change history](../CHANGELOG.md) · [Current limitations](limitations.md) · [Limitations review](limitations-review.md) · [Security model](security.md)
+[Project overview and quickstart](../README.md) · [Change history](../CHANGELOG.md) · [Current limitations](limitations.md) · [Security model](security.md)
 
 New to the terminology? Open the dashboard’s **Help & glossary**, or read the [plain-language glossary](glossary.md). Click **?** beside a setting for a short explanation and its detailed guide.
 
@@ -33,9 +33,8 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Tune inspection bounds and false positives              | [Body inspection controls](body-inspection.md) · [Security tuning](security-tuning.md)                                                                                                                                                      |
 | Configure trusted proxies, headers and CIDR exemptions  | [Headers and client identity](headers-and-cidrs.md)                                                                                                                                                                                         |
 | Configure selective local CAPTCHA and scoped clearance  | [Bot protection](bot-protection.md)                                                                                                                                                                                                         |
-| Understand client risk scoring and its enforcement tiers | [Client risk scoring](client-risk-scoring.md)                                                                                                                                                                                              |
-| Understand the proposed AI-operator toolkit design     | [AI-operator toolkit](ai-operator-toolkit.md)                                                                                                                                                                                             |
-| Reuse addresses and groups                              | [Address objects](address-objects.md)                                                                                                                                                                                                       |
+| Understand client risk scoring and its enforcement tiers | [Client risk scoring design record](client-risk-scoring.md)                                                                                                                                                                                                |
+| Reuse addresses and groups                              | [Address objects](address-objects.md)                                                                                                                                                                                                                      |
 | Download Geo data and apply geographical decisions      | [Geolocation](geolocation.md)                                                                                                                                                                                                               |
 
 ## Observe and investigate
@@ -61,7 +60,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Report a vulnerability privately                               | [Security policy](../SECURITY.md)                                              |
 | Connect your own agent                                         | [Management MCP, scoped keys and portable skill](agent-access.md)              |
 | Use the management API                                         | [API reference](management-api/README.md)                                      |
-| Build, test and inspect verification results                   | [Development](development.md) · [Verification](verification.md)                |
+| Build, test and inspect verification results                   | [Development](development.md)                                                                                  |
 | List every resource limit, its default and how to change it    | [Resource limits](resource-limits.md)                                          |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
@@ -69,16 +68,22 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Maintain accurate public documentation                         | [Documentation guidelines](maintaining-documentation.md)                       |
 | Follow how issues become reviewed, merged changes              | [Contributor workflow](agent-workflow.md)                                      |
 
-## Proposals and research
+## History, design records and proposals
 
-These documents record ideas or design research; their inclusion does not mean the features are implemented. Use the project README and current feature guides to assess available behavior.
+These documents record past reviews, measurements, design decisions and proposals. They are not current configuration guides; the guides above and the README describe current behavior. Design records for shipped features keep their dated status header and are read with [current limitations](limitations.md).
 
-- [Proposed AI endpoint and external MCP protection profiles](ai-gateway-proposal.md), including Ollama and the **LiteLLM gateway**.
-- [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
-- [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.
-- [Cloudflare rule design research](cloudflare-rule-design.md).
+- [Verification evidence](verification.md): dated records of checks performed during development, not a description of current behavior or a guarantee.
+- [Limitations review](limitations-review.md): the dated capability review behind the current limitations page.
 - [Dashboard redesign stage 1](dashboard-redesign.md): task-flow audit of the six operator jobs with screenshots, information architecture, design-system tokens, the WCAG 2.2 AA target and the stack decision, followed by the staged rebuild plan.
 - [Client risk scoring design](client-risk-scoring.md): signals, decay, tiers, storage, management API and staging for cross-request client reputation; stages 2–5 (Observe, Enforce, operator tools and measured efficacy) are shipped.
 - [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.
 - [Agent defence drills](agent-defence-drills.md): five rerunnable MCP-only scenarios (new CVE with and without a community rule, live attack, false-positive storm, unattended), their measured results and the ranked gaps filed from them.
 - [Protocol coverage investigation](protocol-coverage.md): what body-inspecting WebSocket frames, binary gRPC and HTTP/3 would cost, priced against the current engine.
+- [Rule retirement metadata and selection policy](rule-feed-retirement.md): a design proposal for retiring catalogue rules; not implemented.
+- [AI endpoint and external MCP protection profiles](ai-gateway-proposal.md) (proposed), including Ollama and the **LiteLLM gateway**.
+- [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
+- [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.
+- [Cloudflare rule design research](cloudflare-rule-design.md).
+- [README and guide graphics](graphics/README.md): the illustrations used in the README and guides, their scope, and the earlier [overview illustration](graphics/aegis-overview.png) and [hand-authored gateway diagram](graphics/aegis-gateway.svg) kept as history.
+- [Research notes and inventories](research/kev-20261026/README.md).
+- [Community release research (November 10, 2026)](research/community-20261110.md): the five guards added in release 9 against the then 95-rule catalogue; a dated research record, not the current catalogue.

@@ -1,5 +1,7 @@
 # Limitations review
 
+> **Review record.** This page records the capability review of 2026-10-26 and its dated status notes. Live status changes are recorded here with dates; [current limitations](limitations.md) is the operator-facing boundary list.
+
 Reviewed against release `ccdc48e` on 2026-10-26, including the real-PostgreSQL/Redis race suite, focused catalogue/MCP checks and two-replica browser/Pebble acceptance. This is a documentation and capability review, not a new independent penetration test. [Current limitations](limitations.md) contains the remaining operator-facing boundaries.
 
 Logging/retention updated on 2026-10-27: all-request stdout export, committed audit export, global configurable retention and bounded coordinated cleanup are now implemented. Retention default updated on 2026-12-25: new installations keep traffic logs for 24 hours by default, and existing installations keep their stored value, including the former six-hour default.
@@ -29,11 +31,13 @@ Most of the earlier feature gaps have been addressed. They should no longer be d
 
 Detailed execution evidence and its scope are in [verification](verification.md). The current catalogue browser flow verified that applying a selected rule preserves an existing policy's assignments/groups and enforces on both replicas. Header-match tests demonstrate that behavior; they do not prove complete PHP/Node.js vulnerability mitigation. The shipped baseline now enables all bundled community mitigations; custom policies choose their own selection. Feed sync leaves pinned definitions unchanged and applies validated releases to following policies.
 
-## Remaining feature gaps
+**Remaining feature gaps**
 
-1. **Per-application/resource authority.** Current MCP scopes restrict management domains across the workspace; administrator roles are owner/operator/read-only but not resource-scoped. Enforce any future resource scope consistently through direct APIs and generic MCP operations.
-2. **Verified-bot identity.** Challenge clearance is available; authenticated crawler identity is not. Provider verification or bounded forward-confirmed reverse DNS would need an explicit trust/failure design.
-3. **Online encryption-key rotation.** Ciphertexts have key identifiers, but there is no overlapping keyring and transactional resealing/recovery workflow. Changing one external key while old ciphertext remains is not rotation.
+None of the three gaps listed in the 2026-10-26 review remain open; each is now implemented and covered by the current limitation wording:
+
+1. **Per-application/resource authority.** Administrators and MCP keys can be limited to chosen applications with `application_scope`; a scoped administrator is enforced fail-closed on every request, and workspace-wide authorities such as administrator management, keys, certificates, alerting and log settings stay unavailable to it. [Administrator accounts](management-api/01-administrator-accounts.md) · [Agent permissions](agent-access.md).
+2. **Verified-crawler identity.** Known crawlers (Googlebot, Bingbot, PetalBot) are verified against published vendor ranges and forward-confirmed reverse DNS, bounded by the policy's `verified_crawler_mode` (`off`, `signal` or `allow`). [Bot verification](bot-protection.md#verified-crawlers).
+3. **Online encryption-key rotation.** Every sealed secret records its key identifier; `ENCRYPTION_KEY_PREVIOUS` keeps old keys readable while a background worker re-seals rows onto the new key in bounded batches. [Encryption key rotation](deployment.md#encryption-key-rotation).
 
 Administrator MFA and recovery are implemented: TOTP enrollment with a QR code and manual key, single-use recovery codes, host-side password-reset tokens, session revocation on every credential change, and transactional audits. Protocol-specific protections for AI/MCP traffic and upstream API-key brokerage are separate proposed capabilities, not implied by the existing API/SSE endpoint profiles.
 
