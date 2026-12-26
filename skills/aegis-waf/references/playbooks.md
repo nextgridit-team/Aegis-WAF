@@ -4,6 +4,8 @@ Replace example IDs and ranges with discovered resources. Fetch one operation's 
 
 ## Management tool examples
 
+Tool names may have a client-added server prefix; use the advertised names.
+
 Example: read current policies with `management_read` (summary; omit `?summary=true` for the complete list):
 
 ```json

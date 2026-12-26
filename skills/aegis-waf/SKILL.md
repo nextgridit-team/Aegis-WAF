@@ -61,6 +61,6 @@ Read current policy/rule history and revision before changing anything. Roll bac
 
 Give the affected application, policy and object IDs, the change and reason, verification/readback evidence, propagation status, remaining uncertainty and a practical rollback route. Reference audit/request IDs where available. Do not include API keys, passwords, private keys or unnecessary sample content. If blocked by missing permissions or data, state what is needed without attempting to mint accounts or keys.
 
-## Network semantics worth remembering
+## Network and policy semantics
 
-Policy order is verified identity → policy selection → CIDR block → CIDR allow → Geo → remaining WAF checks; block wins overlaps, and CIDR allow scope is explicitly Geo-only or all-WAF bypass per policy. Each address object holds one IP, CIDR or subnet; groups collect objects and have no action themselves. Proxy trust authorizes sanitized identity headers, not a visitor allowlist; component exemptions bypass only that component. Geo uses local cached databases with approximate region/state telemetry and old records unknown. Rate-state budgets use the selected backend (Local memory per replica, or shared Redis/Dragonfly) and never switch implicitly; enforcing shared-state failures return 503. Details are in `references/playbooks.md`.
+Read the "Network and policy semantics" section of `references/playbooks.md` before changing routing, proxy trust, Geo, exemptions or rate-state settings.
