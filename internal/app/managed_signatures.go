@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -391,6 +392,8 @@ type signatureIDMemo struct {
 var signatureIDCache = &signatureIDMemo{ids: map[[32]byte]map[int]bool{}}
 
 // signatureFilesKey digests the file names and contents in a stable order.
+// Each name and content is length-prefixed so the encoding is injective even
+// when a file's bytes hold NUL separators.
 func signatureFilesKey(files signatureFS) [32]byte {
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -398,10 +401,15 @@ func signatureFilesKey(files signatureFS) [32]byte {
 	}
 	sort.Strings(names)
 	hash := sha256.New()
+	var size [8]byte
 	for _, name := range names {
+		content := files[name]
+		binary.BigEndian.PutUint64(size[:], uint64(len(name)))
+		nameSize := size
+		binary.BigEndian.PutUint64(size[:], uint64(len(content)))
 		// Unreachable: sha256's Write never fails. Fail loudly rather than
 		// key two different sets alike if that ever changed.
-		if e := hashWrite(hash, []byte(name), []byte{0}, files[name], []byte{0}); e != nil {
+		if e := hashWrite(hash, nameSize[:], []byte(name), size[:], content); e != nil {
 			panic(e)
 		}
 	}

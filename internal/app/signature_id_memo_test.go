@@ -52,3 +52,26 @@ func TestSignatureIDsMemoIsBounded(t *testing.T) {
 		t.Fatalf("ids=%v", ids)
 	}
 }
+
+// TestSignatureIDsMemoKeySeparatesNULBytes proves the memo key is injective:
+// a file whose content holds the old NUL separators must not share another
+// set's key or ids.
+func TestSignatureIDsMemoKeySeparatesNULBytes(t *testing.T) {
+	t.Parallel()
+	two := signatureFS{
+		"@owasp_crs/a.conf": []byte("#"),
+		"@owasp_crs/y.conf": []byte("SecRule ARGS \"@rx z\" \"id:942200,phase:2\"\n"),
+	}
+	one := signatureFS{
+		"@owasp_crs/a.conf": []byte("#\x00@owasp_crs/y.conf\x00SecRule ARGS \"@rx z\" \"id:942200,phase:2\"\n"),
+	}
+	if signatureFilesKey(two) == signatureFilesKey(one) {
+		t.Fatal("two different file sets share a memo key")
+	}
+	if ids := signatureIDs(two); !ids[942200] {
+		t.Fatalf("two-file set ids=%v", ids)
+	}
+	if ids := signatureIDs(one); ids[942200] {
+		t.Fatalf("single file whose content holds the separator reused the other set's ids: %v", ids)
+	}
+}
