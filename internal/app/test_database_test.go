@@ -146,6 +146,7 @@ func cleanupTestDatabaseServer() {
 func TestMain(m *testing.M) {
 	code := m.Run()
 	cleanupTestDatabaseServer()
+	cleanupTestRuntimes()
 	os.Exit(code)
 }
 
