@@ -20,8 +20,9 @@ from resource_exhaustion_lib import (
 )
 import resource_exhaustion_h2 as h2
 
-# One HTTP/2 connection opening and resetting streams with no per-connection budget
-# burns CPU on every cycle; above this measured average the case is a finding.
+# One HTTP/2 connection opening and resetting streams past its per-connection
+# reset budget is refused with GOAWAY ENHANCE_YOUR_CALM; above this measured
+# average the case is a finding.
 RAPID_RESET_CPU_CEILING_CORES = 0.5
 
 
@@ -239,8 +240,8 @@ def _h2_rapid_reset_attack(ctx: CaseContext, case_id: str) -> dict:
     cost = _cpu_cost_since(ctx.api, ctx.app.service, before, started)
     refused = result["closed_early"] or result["goaway"] != "none" or bool(result["rst_stream"])
     if refused:
-        limit = (f"server refused the reset stream flood (GOAWAY {result['goaway']}, "
-                 f"RST_STREAM {result['rst_stream']})")
+        limit = ("HTTP/2 per-connection stream-reset budget 100 resets / 10 s "
+                 f"(GOAWAY {result['goaway']}, RST_STREAM {result['rst_stream']})")
     else:
         limit = ("none: Go http2 keeps no per-connection stream-reset budget; "
                  "each reset stream is released")
