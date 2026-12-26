@@ -6617,6 +6617,905 @@
       "headers": {"Content-Type": "application/json"},
       "body_json": {"question": "What is the difference between model A200 and A200+? Only the colour or also the battery (4000 vs. 5000 mAh)?"},
       "note": "Question about a comparison."
+    },
+    {
+      "id": "mqr-001",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/orders",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "order.created", "id": "evt-1001", "occurred_at": "2026-12-19T09:12:44Z", "data": {"order_id": "ORD-2291", "total": 79.9, "currency": "EUR", "customer": {"name": "Mira Lindqvist", "email": "mira@example.com"}}},
+      "note": "Order event delivered to the shop's queue."
+    },
+    {
+      "id": "mqr-002",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/payments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "payment.settled", "id": "evt-1002", "payment": {"id": "PAY-778", "amount": 79.9, "method": "invoice", "reference": "ORD-2291"}},
+      "note": "Payment settlement event."
+    },
+    {
+      "id": "mqr-003",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/shipments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "shipment.updated", "id": "evt-1003", "shipment": {"id": "SHP-5521", "status": "in_transit", "carrier": "Example Post", "tracking": "EX123456789DE", "eta": "2026-12-22"}},
+      "note": "Shipment status event from the warehouse service."
+    },
+    {
+      "id": "mqr-004",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/customers",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "customer.registered", "id": "evt-1004", "data": {"customer_id": "CUS-4410", "locale": "de-AT", "marketing_consent": false, "signup_source": "newsletter (footer)"}},
+      "note": "Customer registration event."
+    },
+    {
+      "id": "mqr-005",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/reviews",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "review.published", "id": "evt-1005", "data": {"product_id": 912, "rating": 5, "text": "Quick delivery, item as described. Would order again!"}},
+      "note": "Review event for the catalogue indexer."
+    },
+    {
+      "id": "mqr-006",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/inventory",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "inventory.low", "id": "evt-1006", "data": {"sku": "SKU-10042", "warehouse": "Exampleton North", "available": 3, "threshold": 10, "note": "Reorder before Friday."}},
+      "note": "Low-stock alert from the inventory service."
+    },
+    {
+      "id": "mqr-007",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/batch",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"messages": [{"event": "order.created", "id": "evt-1007", "data": {"order_id": "ORD-2292", "total": 24.5}}, {"event": "order.paid", "id": "evt-1008", "data": {"order_id": "ORD-2292", "total": 24.5}}]},
+      "note": "Two order events in one batch delivery."
+    },
+    {
+      "id": "mqr-008",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/tickets",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "ticket.escalated", "id": "evt-1009", "data": {"ticket": 4120, "queue": "second line", "reason": "The customer cannot upload a PDF larger than 5 MB."}},
+      "note": "Help-desk escalation event."
+    },
+    {
+      "id": "mqr-009",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/events/subscriptions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "subscription.cancelled", "id": "evt-1010", "data": {"subscription": "SUB-901", "effective": "2027-01-01", "comment": "Moving abroad, thanks for the service."}},
+      "note": "Subscription cancellation event."
+    },
+    {
+      "id": "mqr-010",
+      "category": "Message brokers and events",
+      "method": "POST",
+      "path": "/api/consumers/hooks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "webhook.ack", "delivery": "WH-77", "status": 200, "attempts": 1, "latency_ms": 84},
+      "note": "Delivery acknowledgement written back by a consumer."
+    },
+    {
+      "id": "grp-001",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/example.orders.v1.OrderService/CreateOrder",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"parent": "customers/CUS-4410", "order": {"items": [{"sku": "SKU-10042", "quantity": 2}], "currency": "EUR"}},
+      "note": "gRPC-JSON transcoded call that creates an order."
+    },
+    {
+      "id": "grp-002",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/example.orders.v1.OrderService/GetOrder",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "orders/ORD-2291"},
+      "note": "gRPC-JSON call that reads one order."
+    },
+    {
+      "id": "grp-003",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/example.orders.v1.OrderService/ListOrders",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"parent": "customers/CUS-4410", "pageSize": 20, "pageToken": "cGFnZS0y"},
+      "note": "gRPC-JSON list call with a page token."
+    },
+    {
+      "id": "grp-004",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/v1/catalog/products:search",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "noise cancelling headphones", "pageSize": 10},
+      "note": "Transcoded custom method on a product catalogue."
+    },
+    {
+      "id": "grp-005",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/v1/customers:batchGet",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"names": ["customers/CUS-4410", "customers/CUS-4412"]},
+      "note": "Transcoded batch read."
+    },
+    {
+      "id": "grp-006",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/v1/customers/CUS-4410:update",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"customer": {"displayName": "Mira Lindqvist", "locale": "de-AT"}, "updateMask": "displayName,locale"},
+      "note": "Transcoded update with a field mask."
+    },
+    {
+      "id": "grp-007",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"listServices": ""},
+      "note": "Reflection call of a gRPC-Web client."
+    },
+    {
+      "id": "grp-008",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/SendMessage",
+      "headers": {"Content-Type": "application/grpc-web-text"},
+      "body": "AAAAAEl7ImNoYW5uZWwiOiJzdXBwb3J0LTQyIiwidGV4dCI6IkhlbGxvISBJcyB0aGlzIGl0ZW0gaW4gc3RvY2sgaW4gc2l6ZSBNPyJ9",
+      "note": "gRPC-Web text-encoded chat message."
+    },
+    {
+      "id": "grp-009",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/example.chat.v1.ChatService/GetMessages",
+      "headers": {"Content-Type": "application/grpc-web-text"},
+      "body": "AAAAACZ7ImNoYW5uZWwiOiJzdXBwb3J0LTQyIiwicGFnZVNpemUiOjIwfQ==",
+      "note": "gRPC-Web text-encoded message list."
+    },
+    {
+      "id": "grp-010",
+      "category": "gRPC JSON APIs",
+      "method": "POST",
+      "path": "/v1/orders:batchCreate",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"requests": [{"order": {"sku": "SKU-10042", "quantity": 1}}, {"order": {"sku": "SKU-10051", "quantity": 3}}]},
+      "note": "Transcoded batch create of two orders."
+    },
+    {
+      "id": "cfg-001",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/deployments/7/manifests",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "checkout-web", "manifest": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: checkout-web\n  labels:\n    app: checkout\nspec:\n  replicas: 3\n  template:\n    spec:\n      containers:\n      - name: web\n        image: registry.example.com/shop/checkout:2.4.13\n        env:\n        - name: LOG_LEVEL\n          value: info\n"},
+      "note": "Deployment manifest of the checkout service, saved by the deployment console."
+    },
+    {
+      "id": "cfg-002",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/pipelines/12/definition",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"pipeline": "build-and-test", "yaml": "name: build and test\non:\n  push:\n    branches: [main]\njobs:\n  test:\n    runs-on: linux\n    steps:\n    - uses: example/checkout@v4\n    - run: make test\n"},
+      "note": "Pipeline definition saved from the CI settings page."
+    },
+    {
+      "id": "cfg-003",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/environments/staging/variables",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"variables": "LOG_LEVEL: info\nFEATURE_NEW_SEARCH: false\n# Set by the platform team, see runbook RB-14\nCACHE_TTL: 300\n"},
+      "note": "Environment variables of the staging deployment."
+    },
+    {
+      "id": "cfg-004",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/helm/values",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"release": "shop", "chart": "web", "values": "replicaCount: 3\nresources:\n  limits:\n    cpu: 500m\n    memory: 512Mi\n  requests:\n    cpu: 100m\n    memory: 256Mi\n"},
+      "note": "Helm values of the shop release."
+    },
+    {
+      "id": "cfg-005",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/config/compose",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"file": "compose.yaml", "content": "services:\n  web:\n    image: registry.example.com/shop/web:2.4.13\n    ports:\n    - \"8080:8080\"\n    depends_on:\n    - db\n  db:\n    image: registry.example.com/shop/db:16\n    volumes:\n    - db-data:/var/lib/postgresql/data\n"},
+      "note": "Local development stack definition."
+    },
+    {
+      "id": "cfg-006",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/applications/9/settings",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "[server]\nport = 8080\ntimeout = \"15s\"\n\n[logging]\nlevel = \"info\"\nformat = \"json\"\n",
+      "note": "TOML settings of an application, saved as text."
+    },
+    {
+      "id": "cfg-007",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/settings/nginx",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"serverName": "www.example.com", "site": "location / {\n  proxy_pass http://app:8080;\n  proxy_set_header Host $host;\n  client_max_body_size 8m;\n}\n"},
+      "note": "Reverse proxy site block saved by the hosting console."
+    },
+    {
+      "id": "cfg-008",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/deployments/7/manifests",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "shop-ingress", "manifest": "apiVersion: networking.k8s.io/v1\nkind: Ingress\nmetadata:\n  name: shop\n  annotations:\n    cert.example.com/issuer: internal\nspec:\n  rules:\n  - host: shop.example.com\n    http:\n      paths:\n      - path: /\n        pathType: Prefix\n"},
+      "note": "Ingress manifest with a certificate annotation."
+    },
+    {
+      "id": "cfg-009",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/settings/ansible",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"inventory": "[web]\nweb1.example.com ansible_user=deploy\nweb2.example.com ansible_user=deploy\n\n[db]\ndb1.example.com\n"},
+      "note": "Ansible inventory of the deployment fleet."
+    },
+    {
+      "id": "cfg-010",
+      "category": "Configuration editors",
+      "method": "POST",
+      "path": "/api/settings/cache-policy",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "[cache]\nttl = 300\nmax_items = 10000\n\n[headers]\nimmutable = true\n",
+      "note": "INI settings of the cache layer."
+    },
+    {
+      "id": "rss-001",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/blog/rebuild",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"feed": "blog-rss", "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel><title>Example Blog</title><link>https://www.example.com/blog</link><description>Notes on our products and events.</description><item><title>Open day on Saturday</title><link>https://www.example.com/blog/open-day</link><description>&lt;p&gt;Free coffee &amp;amp; cake from 10:00.&lt;/p&gt;</description></item></channel></rss>\n"},
+      "note": "RSS feed rebuilt after a post was published."
+    },
+    {
+      "id": "rss-002",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/atom/rebuild",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"feed": "blog-atom", "xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>Example Blog</title><id>https://www.example.com/blog/</id><updated>2026-12-19T09:00:00Z</updated><entry><title>Open day on Saturday</title><id>https://www.example.com/blog/open-day</id><updated>2026-12-19T09:00:00Z</updated><summary>Free coffee and cake from 10:00.</summary></entry></feed>\n"},
+      "note": "Atom feed of the blog."
+    },
+    {
+      "id": "rss-003",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/podcast",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel><title>Exampleton Talks</title><item><title>Episode 7: Behind the counter</title><enclosure url=\"https://cdn.example.com/podcast/ep7.mp3\" length=\"18345678\" type=\"audio/mpeg\"/><description><![CDATA[<p>We talk about the new shop and answer listener questions (12:30).</p>]]></description></item></channel></rss>\n",
+      "note": "Podcast feed with a CDATA description."
+    },
+    {
+      "id": "rss-004",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/import",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "url=https%3A%2F%2Fwww.example.com%2Ffeeds%2Fnews.xml&format=auto&validate=1",
+      "note": "Feed import from a site's own address."
+    },
+    {
+      "id": "rss-005",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/blog/items",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Open day on Saturday", "link": "https://www.example.com/blog/open-day", "summary": "<p>Free coffee &amp; cake from 10:00. Parking (A, B) is free.</p>", "published": "2026-12-19T09:00:00Z"},
+      "note": "Feed item saved in the feed editor."
+    },
+    {
+      "id": "rss-006",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/validate",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"url": "https://www.example.com/feeds/news.xml", "status": "valid", "warnings": ["description is 512 characters (ok)", "no self link"]},
+      "note": "Result of a feed validation check."
+    },
+    {
+      "id": "rss-007",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/blog/rebuild",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"feed": "blog-rss", "items": 42, "checked": "2026-12-20T06:00:00Z", "text": "Build finished: 42 items, 0 errors, 1 item skipped (missing title)."},
+      "note": "Build report of the nightly feed rebuild."
+    },
+    {
+      "id": "rss-008",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/newsletters/rss",
+      "headers": {"Content-Type": "application/xml"},
+      "body": "<?xml version=\"1.0\"?>\n<rss version=\"2.0\"><channel><title>Exampleton Weekly</title><link>https://news.example.org/</link><item><title>Issue 120</title><description><![CDATA[This week: the bridge reopens on Friday (17:00) and the market moves to the old square.]]></description></item></channel></rss>\n",
+      "note": "Newsletter feed of the local paper."
+    },
+    {
+      "id": "rss-009",
+      "category": "Syndication feeds",
+      "method": "POST",
+      "path": "/api/feeds/blog/items/88/update",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Open day is sold out", "summary": "Thanks to everyone: all 60 places are taken. The next date is in March."},
+      "note": "Feed item text corrected after the event."
+    },
+    {
+      "id": "rss-010",
+      "category": "Syndication feeds",
+      "method": "GET",
+      "path": "/feeds/blog?format=atom&limit=20",
+      "headers": {"Accept": "application/atom+xml"},
+      "note": "Browser fetching the blog feed as Atom."
+    },
+    {
+      "id": "rdf-001",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/sparql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "query=SELECT+%3Fname+%3Femail+WHERE+%7B+%3Fperson+a+%3Chttps%3A%2F%2Fwww.example.com%2Fns%23Person%3E+.+%3Fperson+%3Chttps%3A%2F%2Fwww.example.com%2Fns%23name%3E+%3Fname+.+OPTIONAL+%7B+%3Fperson+%3Chttps%3A%2F%2Fwww.example.com%2Fns%23email%3E+%3Femail+%7D+%7D+LIMIT+25",
+      "note": "SPARQL query sent from the query page."
+    },
+    {
+      "id": "rdf-002",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/sparql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "PREFIX ex: <https://example.com/ns#> SELECT ?sensor ?unit WHERE { ?sensor a ex:Sensor ; ex:unit ?unit . FILTER(?unit = \"ug/m3\") } ORDER BY ?sensor", "defaultGraph": "https://data.example.com/graph/readings"},
+      "note": "SPARQL query with a prefix and a filter."
+    },
+    {
+      "id": "rdf-003",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/datasets/catalogue",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"@context": {"@vocab": "https://www.example.com/ns#"}, "@type": "Dataset", "name": "Exampleton air quality 2026", "description": "Hourly readings of the city's air quality stations (PM10, PM2.5, NO2).", "creator": {"@type": "Organization", "name": "City of Exampleton"}, "license": "https://example.org/licences/odbl", "temporalCoverage": "2026-01-01/2026-12-31"},
+      "note": "Dataset description published as JSON-LD."
+    },
+    {
+      "id": "rdf-004",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/pages/12/structured-data",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"@context": {"@vocab": "https://www.example.com/ns#"}, "@type": "Article", "headline": "Open day on Saturday", "datePublished": "2026-12-19", "author": {"@type": "Person", "name": "Mira Lindqvist"}, "publisher": {"@type": "Organization", "name": "Exampleton Market"}},
+      "note": "Article structured data of a page."
+    },
+    {
+      "id": "rdf-005",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/graphs/import",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "@prefix ex: <https://example.com/ns#> .\nex:lambda-3 a ex:Sensor ;\n  ex:label \"Lambda 3 (north wing)\" ;\n  ex:unit \"ug/m3\" ;\n  ex:installed \"2025-04-12\" .\n",
+      "note": "Turtle file imported into the graph store."
+    },
+    {
+      "id": "rdf-006",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/sparql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "query=ASK+%7B+%3Chttps%3A%2F%2Fdata.example.com%2Fsensor%2Flambda-3%3E+%3Chttps%3A%2F%2Fexample.com%2Fns%23unit%3E+%3Funit+%7D",
+      "note": "SPARQL ASK query."
+    },
+    {
+      "id": "rdf-007",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/sparql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "query=CONSTRUCT+%7B+%3Fs+%3Chttps%3A%2F%2Fwww.example.com%2Fns%23name%3E+%3Fname+%7D+WHERE+%7B+%3Fs+a+%3Chttps%3A%2F%2Fexample.com%2Fns%23Sensor%3E+%3B+%3Chttps%3A%2F%2Fwww.example.com%2Fns%23name%3E+%3Fname+%7D",
+      "note": "SPARQL CONSTRUCT query used by the export page."
+    },
+    {
+      "id": "rdf-008",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/products/912/structured-data",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"@context": {"@vocab": "https://www.example.com/ns#"}, "@type": "Product", "name": "Travel mug 350 ml", "sku": "SKU-10042", "offers": {"@type": "Offer", "price": "19.90", "priceCurrency": "EUR", "availability": "https://www.example.com/ns#InStock"}, "aggregateRating": {"@type": "AggregateRating", "ratingValue": "4.6", "reviewCount": 128}},
+      "note": "Product structured data."
+    },
+    {
+      "id": "rdf-009",
+      "category": "Semantic data and SPARQL",
+      "method": "POST",
+      "path": "/api/graphs/import",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "<https://data.example.com/sensor/lambda-3> <https://example.com/ns#label> \"Lambda 3 (north wing)\" .\n<https://data.example.com/sensor/lambda-3> <https://example.com/ns#unit> \"ug/m3\" .\n",
+      "note": "N-Triples file imported into the graph store."
+    },
+    {
+      "id": "rdf-010",
+      "category": "Semantic data and SPARQL",
+      "method": "GET",
+      "path": "/api/sparql?query=SELECT+%3Flabel+WHERE+%7B+%3Fs+%3Chttps%3A%2F%2Fexample.com%2Fns%23label%3E+%3Flabel+%7D&format=json",
+      "headers": {"Accept": "application/sparql-results+json"},
+      "note": "SPARQL query in the query string."
+    },
+    {
+      "id": "ptc-001",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/documents/12/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "replace", "path": "/title", "value": "Shipping policy 2027"}],
+      "note": "JSON Patch that renames a document."
+    },
+    {
+      "id": "ptc-002",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/carts/9/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "add", "path": "/items/-", "value": {"sku": "SKU-10042", "quantity": 1}}],
+      "note": "JSON Patch that appends an item to a cart."
+    },
+    {
+      "id": "ptc-003",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/drafts/77/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "test", "path": "/status", "value": "draft"}, {"op": "replace", "path": "/status", "value": "published"}],
+      "note": "JSON Patch with a test guard before publishing."
+    },
+    {
+      "id": "ptc-004",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/teams/4",
+      "headers": {"Content-Type": "application/merge-patch+json"},
+      "body_json": {"title": "Team", "members": ["Ana", "Pedro", "Lee"], "archived": false},
+      "note": "Merge-patch document that updates a team."
+    },
+    {
+      "id": "ptc-005",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/profile/partial",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "email=mira%40example.com&locale=de-AT&newsletter=false",
+      "note": "Form-based partial update of a profile."
+    },
+    {
+      "id": "ptc-006",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/settings/9/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "replace", "path": "/notifications/email/enabled", "value": true}],
+      "note": "JSON Patch that enables a notification."
+    },
+    {
+      "id": "ptc-007",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/orders/ORD-2292/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "remove", "path": "/discount_code"}],
+      "note": "JSON Patch that removes an optional field."
+    },
+    {
+      "id": "ptc-008",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/notebooks/3/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "move", "from": "/draft/notes", "path": "/archive/notes"}],
+      "note": "JSON Patch that moves a note."
+    },
+    {
+      "id": "ptc-009",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/keys/7/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "copy", "from": "/labels/primary", "path": "/labels/backup"}],
+      "note": "JSON Patch that copies a label."
+    },
+    {
+      "id": "ptc-010",
+      "category": "Partial updates and JSON Patch",
+      "method": "POST",
+      "path": "/api/documents/12/patch",
+      "headers": {"Content-Type": "application/json-patch+json"},
+      "body_json": [{"op": "add", "path": "/tags/0", "value": "shipping"}, {"op": "replace", "path": "/summary", "value": "Delivery times within the EU."}],
+      "note": "JSON Patch with two operations."
+    },
+    {
+      "id": "crn-001",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/schedules",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Nightly export", "cron": "0 2 * * 1-5", "timezone": "Europe/Berlin"},
+      "note": "Scheduled report of the export service."
+    },
+    {
+      "id": "crn-002",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/schedules",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Weekly report", "cron": "30 7 * * 1", "recipients": ["ops@example.com"]},
+      "note": "Weekly e-mail report."
+    },
+    {
+      "id": "crn-003",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/schedules/preview",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"cron": "*/15 * * * *", "start": "2026-12-20T00:00:00Z", "count": 5},
+      "note": "Preview of the next run times."
+    },
+    {
+      "id": "crn-004",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/events/standup",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Team stand-up", "start": "2026-12-21T09:00:00+01:00", "rrule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=40"},
+      "note": "Recurring calendar event with a recurrence rule."
+    },
+    {
+      "id": "crn-005",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/subscriptions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"schedule": "At 08:00 on Monday and Friday", "rrule": "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR"},
+      "note": "Recurring digest subscription."
+    },
+    {
+      "id": "crn-006",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/jobs/backup/schedule",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "expression=0+3+%2A+%2A+%2A&enabled=1&note=Nightly+database+backup",
+      "note": "Cron expression of a backup job."
+    },
+    {
+      "id": "crn-007",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/schedules",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"cron": "@daily", "mode": "utc"},
+      "note": "Schedule set with a named shortcut."
+    },
+    {
+      "id": "crn-008",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/schedules",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"cron": "0 0 1 * *", "description": "Monthly invoice run on the first"},
+      "note": "Monthly invoice run."
+    },
+    {
+      "id": "crn-009",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/schedules/validate",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"expression": "45 23 * * 6", "next": ["2026-12-26T23:45:00Z"]},
+      "note": "Validation result of a cron expression."
+    },
+    {
+      "id": "crn-010",
+      "category": "Scheduling and cron expressions",
+      "method": "POST",
+      "path": "/api/reminders",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Water the plants", "rrule": "FREQ=DAILY;INTERVAL=3"},
+      "note": "Reminder with a daily recurrence."
+    },
+    {
+      "id": "dns-001",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.com/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "TXT", "name": "@", "ttl": 3600, "value": "v=spf1 include:_spf.example.com ip4:203.0.113.0/24 ~all"},
+      "note": "SPF record of a domain."
+    },
+    {
+      "id": "dns-002",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.com/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "TXT", "name": "_dmarc", "ttl": 3600, "value": "v=DMARC1; p=none; rua=mailto:dmarc-reports@example.com; ruf=mailto:dmarc@example.com; pct=100"},
+      "note": "DMARC record of a domain."
+    },
+    {
+      "id": "dns-003",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.com/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "TXT", "name": "selector1._domainkey", "ttl": 3600, "value": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv3examplekeyplaceholder0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000IDAQAB"},
+      "note": "DKIM public key record of the mail selector."
+    },
+    {
+      "id": "dns-004",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.com/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "MX", "name": "@", "value": "10 mail.example.com.", "ttl": 3600},
+      "note": "Mail exchanger record."
+    },
+    {
+      "id": "dns-005",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.org/records",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "type=TXT&name=_dmarc&value=v%3DDMARC1%3B+p%3Dquarantine%3B+rua%3Dmailto%3Admarc%40example.org%3B+adkim%3Ds%3B+aspf%3Dr",
+      "note": "DMARC record saved from the form view."
+    },
+    {
+      "id": "dns-006",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.org/records",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAexamplekeyplaceholder0IDAQAB\n",
+      "note": "DKIM record imported as a text line."
+    },
+    {
+      "id": "dns-007",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.com/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "SRV", "name": "_sip._tcp", "value": "10 60 5061 sip.example.com."},
+      "note": "Service record of the telephone system."
+    },
+    {
+      "id": "dns-008",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.com/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "TXT", "name": "@", "value": "example-verify=7f3c9a2b1d4e5f60", "ttl": 300},
+      "note": "Domain verification record for a third-party service."
+    },
+    {
+      "id": "dns-009",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/api/domains/example.com/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "CAA", "name": "@", "value": "0 issue \"ca.example.net\"", "ttl": 3600},
+      "note": "Certificate authority authorisation record."
+    },
+    {
+      "id": "dns-010",
+      "category": "DNS and mail authentication",
+      "method": "POST",
+      "path": "/admin/mail/dns-check",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"domain": "example.com", "notes": "SPF: v=spf1 -all (the domain sends no mail); DMARC: p=reject; rua=mailto:postmaster@example.com"},
+      "note": "Mail authentication notes saved in the admin panel."
+    },
+    {
+      "id": "nlp-001",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/proofread",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Teh parcel arrived yesterday (two days early!) and everything was fine.", "language": "en-GB"},
+      "note": "Proofreading request with a misspelling."
+    },
+    {
+      "id": "nlp-002",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/proofread/suggestions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "We was very happy with the service.", "suggestions": [{"offset": 3, "length": 4, "replacements": ["were"]}]},
+      "note": "Grammar suggestion saved for a corpus of patterns."
+    },
+    {
+      "id": "nlp-003",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/sentiment",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "The opening hours changed without notice; I waited 20 minutes at the door.", "score": -0.4, "label": "negative"},
+      "note": "Sentiment result of a review."
+    },
+    {
+      "id": "nlp-004",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/ocr/result",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"document": "receipt-2291", "text": "Exampleton Market\n450 Main Street\nTotal EUR 79,90\nThank you for shopping with us!\n19.12.2026 09:12"},
+      "note": "Text recognised from a scanned receipt."
+    },
+    {
+      "id": "nlp-005",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/summaries",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"source": "ticket-4120", "summary": "The customer cannot upload a PDF over 5 MB; the limit comes from the proxy setting."},
+      "note": "Summary written for a ticket."
+    },
+    {
+      "id": "nlp-006",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/keywords",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Delivery was fast, the invoice arrived by e-mail and the warranty card was in the box.", "keywords": ["delivery", "invoice", "warranty"]},
+      "note": "Keyword extraction result."
+    },
+    {
+      "id": "nlp-007",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/spell/suggest",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"word": "recieve", "suggestions": ["receive", "relieve"]},
+      "note": "Spelling suggestion for a single word."
+    },
+    {
+      "id": "nlp-008",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/moderation/review",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"comment": "Great shop! (Best prices in town) - will come back.", "verdict": "approved", "reason": "no rule matched"},
+      "note": "Moderation result for a short comment."
+    },
+    {
+      "id": "nlp-009",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/text/detect-language",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"text": "Votre commande est arrivee. Merci !", "language": "fr", "confidence": 0.98},
+      "note": "Language detection result."
+    },
+    {
+      "id": "nlp-010",
+      "category": "Proofreading and text analysis",
+      "method": "POST",
+      "path": "/api/grammar/fix",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"before": "The meeting was moved to Thursday, because Sam is on holiday.", "after": "The meeting was moved to Thursday because Sam is on holiday."},
+      "note": "Grammar correction applied to a meeting note."
+    },
+    {
+      "id": "spt-001",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/matches/4412/report",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "home=FC+Exampleton&away=SV+Springfield&score=2%3A1&report=FC+Exampleton+won+2%3A1+at+home.+Goals%3A+Lee+Park+%2812%27%29%2C+Ana+Ruiz+%2858%27%3B+from+a+corner%29.+The+visitors+scored+from+a+penalty+in+the+80th+minute.",
+      "note": "Match report of the club's website."
+    },
+    {
+      "id": "spt-002",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/leagues/7/standings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"league": "Exampleton District League", "table": [{"team": "FC Exampleton", "played": 14, "won": 10, "drawn": 3, "lost": 1, "points": 33}, {"team": "SV Springfield", "played": 14, "won": 9, "drawn": 2, "lost": 3, "points": 29}]},
+      "note": "League table sent by the league manager."
+    },
+    {
+      "id": "spt-003",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/matches",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"home": "FC Exampleton", "away": "SV Springfield", "kickoff": "2026-12-20T15:30:00+01:00", "venue": "Stadium on the Park"},
+      "note": "Fixture created by the club secretary."
+    },
+    {
+      "id": "spt-004",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/matches/4412/events",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"events": [{"minute": 12, "type": "goal", "player": "Lee Park"}, {"minute": 58, "type": "goal", "player": "Ana Ruiz"}, {"minute": 80, "type": "penalty", "player": "Tomas Berg", "team": "away"}]},
+      "note": "Goal list of a match."
+    },
+    {
+      "id": "spt-005",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/training/notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-17&session=Session%3A+60+min+intervals.+Focus+on+pressing+after+losing+the+ball+%286+vs+4%29.+Keepers%3A+reaction+drills.",
+      "note": "Training note of the coach."
+    },
+    {
+      "id": "spt-006",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/races/9/result",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"race": "Exampleton Half Marathon", "distance": "21.1 km", "runners": [{"name": "Lee Park", "time": "1:38:12", "place": 41}, {"name": "Mira Lindqvist", "time": "1:52:40", "place": 118}]},
+      "note": "Race results of a running club."
+    },
+    {
+      "id": "spt-007",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/teams/3/roster",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"team": "FC Exampleton", "season": "2026/27", "players": [{"name": "Lee Park", "number": 9, "position": "forward"}, {"name": "Ana Ruiz", "number": 8, "position": "midfield"}]},
+      "note": "Team roster of the season."
+    },
+    {
+      "id": "spt-008",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/matches/4412/commentary",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"minute": 67, "text": "Corner from the left; header hits the bar (67')."},
+      "note": "Live commentary line."
+    },
+    {
+      "id": "spt-009",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/swim/meet",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "100 m freestyle", "swimmer": "Ana Ruiz", "time": "58.41", "place": 2},
+      "note": "Result of the district swimming meet."
+    },
+    {
+      "id": "spt-010",
+      "category": "Sports and league results",
+      "method": "POST",
+      "path": "/api/club/newsletter",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=This+weekend+at+the+club&text=This+weekend%3A+the+first+team+plays+at+home+on+Sunday+at+14%3A00%3B+the+youth+team+travels+to+Springfield+%28bus+leaves+11%3A15%29.",
+      "note": "Club newsletter paragraph."
     }
+
   ]
 }
