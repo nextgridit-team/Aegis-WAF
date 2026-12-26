@@ -95,13 +95,13 @@ def request(p):
     return o+tx(64,556,1152,22,p['mu'],'Both show up in the live view, for you and for your agent.',400,'center')
 def results(p):
     o=tx(64,44,1150,44,p['ink'],'Measured, including where it falls short',700,tag='h1',lh=1.1,ex='letter-spacing: -0.015em')
-    R=[('97.2%','of attack tests blocked','656 of 675','Goal: 90% or more',97.2,90,p['ac']),('5.0%','of harmless test requests blocked','7 of 141','Goal: 5% or less',4.96*8,5*8,p['ac']),('5.6%','false alarms on everyday requests','32 of 567','Goal: 3% or less. Not there yet',5.6*8,3*8,p['wa']),('0.45 ms','added to each request','1.03 ms without, 1.47 with','Small requests, one PC',None,None,p['ac'])]
+    R=[('99.6%','of attack tests blocked','672 of 675','Goal: 90% or more',99.6,90,p['ac']),('5.0%','of harmless test requests blocked','7 of 141','Goal: 5% or less',4.96*8,5*8,p['ac']),('5.4%','false alarms on everyday requests','40 of 747','Goal: 3% or less. Not met yet',5.4*8,3*8,p['wa']),('0.45 ms','added to each request','1.03 ms without, 1.47 with','Small requests, one PC',None,None,p['ac'])]
     for i,(v,t,s,g,b,m,c) in enumerate(R):
         x=64+i*296
         if b is None: bar=''.join(f'<span style="display: block; height: 8px; margin-bottom: 4px; border-radius: 4px; width: {w}%; background: {k}"></span>' for w,k in((70,p['mu']),(100,c)))
         else: bar=f'<span style="display: block; position: relative; height: 12px; margin: 4px 0; border-radius: 6px; background: {p["tr"]}"><span style="position: absolute; left: 0; top: 0; height: 12px; border-radius: 6px; width: {b:.1f}%; background: {c}"></span><span style="position: absolute; left: {m}%; top: -6px; width: 4px; height: 24px; margin-left: -2px; background: {p["ink"]}"></span></span>'
         o+=f'<div style="position: absolute; left: {x}px; top: 122px; width: 264px"><div style="font-size: 58px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; color: {c}">{v}</div><div style="margin-top: 10px; height: 56px; font-size: 21px; font-weight: 600; line-height: 1.3; color: {p["ink"]}">{t}</div><div style="margin: 14px 0; height: 20px">{bar}</div><div style="font-size: 18px; line-height: 1.4; color: {p["mu"]}">{s}<br>{g}</div></div>\n'
-    return o+tx(64,378,1152,18,p['mu'],'Default protection. Accuracy tested December\u00a023,\u00a02026 with GoTestWAF and our own set of everyday requests. Speed tested October\u00a025,\u00a02026.')
+    return o+tx(64,378,1152,18,p['mu'],'Default protection. Accuracy tested December\u00a025,\u00a02026 with GoTestWAF and our own set of everyday requests. Speed tested October\u00a025,\u00a02026.')
 OUT = pathlib.Path(__file__).resolve().parent.parent
 GRAPHICS = [('banner', banner, 400), ('agent-loop', agent, 650), ('request-path', request, 620), ('results', results, 450), ('social-preview', social, 640)]
 HEAD = ('<!doctype html><meta charset="utf-8"><link rel="stylesheet" '

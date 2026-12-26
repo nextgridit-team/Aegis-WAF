@@ -1,5 +1,7 @@
 # AI-operator toolkit: what an agent defending an application needs from the gateway
 
+> **Design proposal — no behavior change, owner decision required.** Follow-up issues were filed from the ranked gaps; [Agent access](agent-access.md) describes the tools that currently ship.
+
 Status: **design proposal — no behavior change, owner decision required.** Written
 2026-12-22 for issue #200 (stage 1 of epic #199). Everything in this document is
 measured against `origin/main` at `e553f91` with the AI-operator trial harness

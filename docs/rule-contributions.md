@@ -59,7 +59,7 @@ touch the release artifacts. The builder collects `detections/*.conf`
 automatically and bumps the release descriptor to schema 4 when the community
 feed rebuild regenerates the package.
 
-Authoring constraints, enforced at parse time on every load:
+Authoring constraints (the loader enforces the ID band, phase 2, a `msg` action, no disruptive actions, kebab-case `.conf` names and the 64 KiB file size at parse time; the remaining conventions are required by review and the community checks):
 
 - IDs live in the 600000–609999 band, one stable ID per rule, kebab-case file
   names (`[a-z0-9][a-z0-9-]*.conf`), at most 32 files of 64 KiB each per pack.
@@ -100,7 +100,7 @@ pull request; do not auto-merge submissions solely because tests pass. Merged
 individual JSON files and detection sources are picked up when the community
 feed rebuild PR regenerates the package and release descriptor, after which they
 become available at the main-branch
-community URL; main's freshness check enforces that regeneration. Rule-only merges run community validation without rebuilding the application image; running installations use feed sync. Application, nightly and manual image builds still depend on community validation. Rejected,
+community URL; main's freshness check enforces that regeneration. Rule-only merges run community validation and the normal main build, which rebuilds and publishes the application image; running installations use feed sync. Application, nightly and manual image builds still depend on community validation. Rejected,
 open and unmerged PRs never enter that feed. Fork owners can publish a separate
 feed, but that is not the reviewed Aegis community source.
 

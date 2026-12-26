@@ -1,5 +1,7 @@
 # Agent defence drills: real-time CVE and live-attack scenarios over MCP
 
+> **Measurement and design record.** The results below are one dated measured run; they are not a description of current tool coverage or a guarantee. Current agent setup is in [Agent access](agent-access.md).
+
 Status: measurement and design record for #413, measured on 2026-12-24 against the branch base `8ec035f`. The scenarios are checked in at `tests/agent-defence-drills.py`; this page records one measured run and the ranked gaps filed from it. It ships the drills, results and issues, not new tools.
 
 Every claim below is measured against the isolated drill stack with a scripted reference driver that uses only the documented MCP tools and the bundled agent skill (the same technique as the operator trial in [agent-access.md](agent-access.md)). The driver makes the minimum a competent agent would make, so calls and bytes are lower bounds; local wall times understate production latency.
