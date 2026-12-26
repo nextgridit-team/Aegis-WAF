@@ -275,8 +275,13 @@ def field_cases():
     both_body = multipart_body(BASIC_BOUNDARY, [
         (["Content-Disposition: form-data; name=\"upload\"; filename=\"cafe.txt\"; filename*=UTF-8''caf%C3%A9.txt"], b"filedata"),
     ])
-    cases.append(http_case("field-multipart-filename-both", "field", "multipart filename and RFC 5987 filename* together", multipart_request(
+    cases.append(http_case("field-multipart-filename-both", "field", "multipart filename and RFC 5987 filename* together: documented difference, Aegis inspects the decoded name and the plain reading", multipart_request(
         f"{MULTIPART_TYPE}; boundary={BASIC_BOUNDARY}", both_body), "differential", severity="low", finding="#512"))
+    extended_attack_body = multipart_body(BASIC_BOUNDARY, [
+        (["Content-Disposition: form-data; name=\"upload\"; filename=\"report.txt\"; filename*=UTF-8''a%27%20OR%201%3D1--%20.sql"], b"filedata"),
+    ])
+    cases.append(http_case("field-multipart-filename-star-payload", "field", "payload in an RFC 5987 filename* beside a plain filename is inspected", multipart_request(
+        f"{MULTIPART_TYPE}; boundary={BASIC_BOUNDARY}", extended_attack_body), "rejected"))
     cases.append(http_case("field-multipart-missing-boundary", "field", "multipart Content-Type without a boundary", multipart_request(
         MULTIPART_TYPE, BASIC_MULTIPART), "rejected"))
     lf_body = multipart_body(BASIC_BOUNDARY, [

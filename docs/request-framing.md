@@ -112,22 +112,44 @@ then forwards it through the shared reverse proxy:
   character.
 - **Multipart.** Boundaries are parsed from `Content-Type` (quoted and extra
   parameters accepted); a missing boundary is rejected. Bare LF line endings in
-  the body are accepted. A part whose file name is given only as an RFC 5987
-  `filename*=UTF-8''...` parameter is refused by managed-signature inspection,
-  since RFC 7578 does not allow that form. A part with both `filename` and
-  `filename*` is accepted; Go's multipart parser decodes the extended parameter
-  (`café.txt`), while a plain Node parser that reads only `filename=` sees the
-  plain name. Aegis therefore inspects a filename the plain Node application
-  does not act on; tracked as a low documentation and alignment item in
-  [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512).
+  the body are accepted. File names are decoded and inspected as described
+  under [Multipart filename decoding](#multipart-filename-decoding).
 - **Charsets.** A media type whose declared charset is not UTF-8 is rejected by
   the managed signatures (rule 920480) before forwarding on the baseline
   policy.
 
+## Multipart filename decoding
+
+The managed-signature engine parses a multipart body with Go's multipart
+reader and its own `Content-Disposition` parameter parser. A file name given
+in the RFC 5987 extended parameter (`filename*=UTF-8''caf%C3%A9.txt`) is
+decoded and inspected as the part's file name (`café.txt`).
+
+When a part carries both `filename` and `filename*`, Aegis inspects both
+readings: the decoded extended name and the plain `filename` value. A rule
+therefore matches whichever name an application acts on — a Go-based upstream
+uses the decoded name, while a plain Node parser that reads only `filename=`
+uses the plain one. Aegis keeps this decoding (decided in
+[#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512)): the decoded
+name is the one a Go upstream uses, and inspecting both readings is an
+inspection superset, where aligning with the plain Node reading would hide a
+name an application may act on. The `field-multipart-filename-both` harness
+case records this documented difference (Aegis and the Go reference inspect
+`café.txt`, the Node reference reads `cafe.txt`), and
+`field-multipart-filename-star-payload` pins the guarantee by refusing a
+payload in the extended name beside a benign plain name.
+
+A part whose file name is given only as `filename*`, with no plain `filename`,
+is refused by managed-signature inspection (rule 200003, multipart strict
+validation): RFC 7578 section 4.2 does not allow `filename*` in
+`multipart/form-data`, and parsers disagree on whether such a part is a file or
+a form field. The `field-multipart-filename-star` harness case records that
+refusal.
+
 ## The differential harness
 
-`tests/request-smuggling.py` sends 79 recorded raw cases (37 framing, 13
-HTTP/2 downgrade, 29 field differentials) through a running gateway image to
+`tests/request-smuggling.py` sends 80 recorded raw cases (37 framing, 13
+HTTP/2 downgrade, 30 field differentials) through a running gateway image to
 three reference upstreams in an isolated Compose project: Go `net/http`, a
 Node `http` server, and nginx forwarding to the Go echo upstream. All three use only
 documentation hosts under `*.framing.example`; no case contacts a live target.
@@ -154,7 +176,7 @@ severity and follow-up issue:
 | --- | --- | --- | --- |
 | `field-semicolon-query`, `field-mixed-percent-query` | Unparseable query string dropped before forwarding | Medium | [#510](https://github.com/nextgridit-team/Aegis-WAF/issues/510) |
 | `field-form-semicolon`, `field-form-invalid-percent` | urlencoded form value parses differently in Go/Aegis and WHATWG/Node | Medium | [#511](https://github.com/nextgridit-team/Aegis-WAF/issues/511) |
-| `field-multipart-filename-both` | RFC 5987 `filename*` decoded by Aegis, plain `filename` used by a plain Node parser | Low | [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512) |
+| `field-multipart-filename-both` | RFC 5987 `filename*` decoded by Aegis, plain `filename` used by a plain Node parser (kept and documented, see [Multipart filename decoding](#multipart-filename-decoding)) | Low | [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512) |
 
 Run it locally against a built image:
 

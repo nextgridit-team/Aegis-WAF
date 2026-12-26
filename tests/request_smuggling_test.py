@@ -57,6 +57,16 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(by_id["frame-dup-cl-same"]["expected"], "rejected")
         self.assertEqual(by_id["frame-dup-cl-conflict"]["expected"], "rejected")
 
+    def test_multipart_filename_star_decision_pinned(self):
+        # Aegis keeps decoding RFC 5987 filename*: a part named only through it
+        # is refused, a payload in it beside a plain filename is refused, and
+        # the Go/Node reading difference for a benign part stays recorded.
+        by_id = {case["id"]: case for case in cases.all_cases()}
+        self.assertEqual(by_id["field-multipart-filename-star"]["expected"], "rejected")
+        self.assertEqual(by_id["field-multipart-filename-star-payload"]["expected"], "rejected")
+        both = by_id["field-multipart-filename-both"]
+        self.assertEqual((both["expected"], both["severity"], both["finding"]), ("differential", "low", "#512"))
+
 
 class H2EncodingTest(unittest.TestCase):
     def test_hpack_length_prefixes(self):
