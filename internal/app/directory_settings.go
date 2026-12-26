@@ -56,7 +56,7 @@ var directoryTypes = map[string]bool{
 	"department": true, "departmentnumber": true, "description": true,
 	"displayname": true, "dn": true, "employeenumber": true, "employeetype": true,
 	"facsimiletelephonenumber": true, "gecos": true, "gidnumber": true,
-	"givenname": true, "homemountedirectory": true, "initials": true, "l": true,
+	"givenname": true, "homedirectory": true, "initials": true, "l": true,
 	"labeleduri": true, "loginshell": true, "mail": true, "manager": true,
 	"member": true, "memberof": true, "mobile": true, "name": true, "o": true,
 	"objectclass": true, "ou": true, "physicaldeliveryofficename": true,

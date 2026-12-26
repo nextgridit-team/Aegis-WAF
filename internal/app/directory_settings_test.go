@@ -31,6 +31,7 @@ var directoryFilters = []string{
 	"(&(objectClass=person)(cn=Directory Admins))",
 	"(&(memberOf=%s)(objectClass=groupOfNames))",
 	"(&(objectClass=person)(userPrincipalName=%s))",
+	"(&(objectClass=posixAccount)(homeDirectory=x))",
 	"(&(uid=%s))",
 }
 
