@@ -31,6 +31,8 @@ jobs:
           python3 scripts/check-docs.py --root .
           python3 tests/check_docs_test.py
           node web/scripts/build-help.mjs --check
+      - name: Nightly browser suite stays scheduled, pinned and non-blocking
+        run: python3 tests/nightly-browser_test.py
       - name: Fixture suites over the built dashboard bundle
         run: |
           set -eu
