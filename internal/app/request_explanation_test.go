@@ -364,7 +364,7 @@ func TestSimulationBotChallengeSkippedAfterRateBlock(t *testing.T) {
 type explainScopeStub struct{ err error }
 
 func (s explainScopeStub) QueryRow(context.Context, string, ...any) pgx.Row {
-	return explainScopeRow{s.err}
+	return explainScopeRow(s)
 }
 
 type explainScopeRow struct{ err error }
