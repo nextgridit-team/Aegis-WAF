@@ -395,3 +395,17 @@ A release candidate tag `v<major>.<minor>.<patch>-rc<N>` (N a whole number from 
 - `docs/image-builds.md`, `docs/rule-feed-distribution.md`, `docs/updating.md` and `changelog.d/92-release-tag-binding.md` state what a candidate does and does not do, and that the practice run does not cover the changelog and the `release/` branch.
 
 `tests/release-integrity.py` passes 42 tests at this head: the resolver zoo over lightweight, annotated, final and candidate tags; evidence records with the release kind; notes rendering; the changelog refusal; the workflow bindings; and a step-shell harness that runs the publishing steps' shell with stand-ins for `gh` and `docker` for one candidate (`v1.0.0-rc1`), one final tag (`v1.0.0`) and a main build, checking the exact `gh release create` arguments and the exact `docker push` tags. Red proofs: dropping the candidate flags fails the candidate release test; dropping the changelog condition fails the candidate-skip test; dropping the `prerelease` job output fails the resolver-output test; pushing `latest` on a release fails both release image tests; removing the image kind guard fails two tests; refusing `-rc` in the resolver fails four tests; dropping the candidate notice fails the notes test. All resolver and shell work used disposable temporary repositories and stand-ins; no tag was created, no registry push and no release publication was performed.
+
+## Nightly browser suite — 2026-12-25
+
+The full browser suite (`python3 tests/acme-browser.py`) runs every night at 03:43 UTC on `main` in the **Nightly browser suite** workflow, and can be started by hand from Actions > Nightly browser suite > Run workflow. The job builds its own image, has a 20-minute time limit, read-only permissions and no repository secrets, and every action is pinned to a commit. A failed run is red and keeps its screenshots and logs as an artifact for seven days. It is not a merge check and does not block image publication.
+
+Run it locally:
+
+```sh
+npm --prefix tests ci
+(cd tests && npx playwright install chromium) # or set BROWSER_EXECUTABLE
+make browser-test
+```
+
+`make browser-test` builds `aegis-waf:ui-verification` and runs `tests/acme-browser.py`; a prebuilt image can be passed directly with `python3 tests/acme-browser.py <built-image>`.
