@@ -38,4 +38,5 @@ This directory is the **single source of truth** for the management API referenc
 | `21-mcp-operation-index.md` | The MCP operation index |
 | `22-canary-credentials.md` | Canary credentials: per-policy minted decoy secrets, harvest trips and alerts |
 | `23-restored-applications.md` | Recovery-pending applications restored from a configuration bundle and the waiver route |
-| `24-temporary-blocks.md` | Temporary per-application blocks: create, list, cancel, expiry and management-listener isolation |
+| `24-request-explanations.md` | Read-only request decision explanation for a described or recorded request |
+| `25-temporary-blocks.md` | Temporary per-application blocks: create, list, cancel, expiry and management-listener isolation |

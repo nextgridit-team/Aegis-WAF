@@ -266,6 +266,36 @@ func temporaryBlockMatchesPath(blocks []compiledTemporaryBlock, ip netip.Addr, g
 	return false, unknown
 }
 
+// applyTemporaryBlock evaluates the application's temporary block overlay for
+// a request decision explanation or simulation payload. It sits after the
+// application access gate and before the policy layers, matching the live
+// request path's evaluateTemporaryBlock stage: a matched block answers 403
+// whatever policy is selected, and a path condition the evidence cannot
+// decide is reported unknown.
+func (b *decisionBuilder) applyTemporaryBlock() bool {
+	blocks := b.ev.snapshot.temporaryBlocks[b.ev.route.site.ID]
+	if len(blocks) == 0 {
+		return false
+	}
+	get := func(field, _ string) Fact {
+		if field == "path" && b.ev.pathKnown {
+			return Fact{State: "present", Values: []string{b.ev.path}}
+		}
+		return Fact{State: "missing"}
+	}
+	matched, uncertain := temporaryBlockMatchesPath(blocks, b.ev.clientIP, get, time.Now())
+	if matched {
+		b.addLayer(explainLayer{Layer: "temporary_block", Outcome: "block", Reason: "temporary_block"})
+		b.addBlock("temporary_block", "temporary_block", http.StatusForbidden)
+		return true
+	}
+	if uncertain {
+		b.addLayer(explainLayer{Layer: "temporary_block", Outcome: "unknown", Reason: "path_unknown"})
+		b.addUnknown("temporary_block", "the request path is not available to decide the block condition")
+	}
+	return false
+}
+
 func temporaryBlockAuditResource(id, site int64) string {
 	return fmt.Sprintf("temporary_block:%d site:%d", id, site)
 }

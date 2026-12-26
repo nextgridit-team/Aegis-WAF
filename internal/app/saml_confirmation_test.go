@@ -107,6 +107,11 @@ func TestSAMLContentKeepsUnusualDeclarations(t *testing.T) {
 func samlInspect(t testing.TB, message string, mutate func(*managedSignatureOptions)) (managedSignatureResult, bool) {
 	t.Helper()
 	a, runtime, options := proseRuntime(t, "block", mutate)
+	return samlInspectWith(a, runtime, options, message)
+}
+
+// samlInspectWith posts one message through a runtime the caller compiled.
+func samlInspectWith(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, message string) (managedSignatureResult, bool) {
 	r := proseRequest("POST", "/saml/acs", "SAMLResponse="+url.QueryEscape(base64.StdEncoding.EncodeToString([]byte(message))))
 	defer func() { _ = r.Body.Close() }()
 	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
@@ -130,6 +135,7 @@ func TestSAMLSignInPassesWithEvidence(t *testing.T) {
 // as SAML, so only the detectors can stop them.
 func TestSAMLContentIsStillInspected(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, message := range map[string]string{
 		"escaped markup": samlMessage("", samlAttributeValue("&lt;img src=x onerror=alert(1)&gt;")),
 		"script":         samlMessage("", `<script xmlns="`+samlAssertion+`">alert(1)</script>`),
@@ -139,7 +145,7 @@ func TestSAMLContentIsStillInspected(t *testing.T) {
 		"script URL":     samlMessage(` Destination="javascript:alert(1)"`, ""),
 		"traversal":      samlMessage("", samlAttributeValue("../../../../etc/passwd")),
 	} {
-		result, blocked := samlInspect(t, message, nil)
+		result, blocked := samlInspectWith(a, runtime, options, message)
 		if !blocked || len(result.SAMLConfirmed) == 0 || len(result.Decoded) == 0 {
 			t.Errorf("%s: blocked=%v confirmed=%v decoded=%v", name, blocked, result.SAMLConfirmed, result.Decoded)
 		}
@@ -149,13 +155,14 @@ func TestSAMLContentIsStillInspected(t *testing.T) {
 // TestSAMLUnconfirmedKeepsBlocking sends messages that the parser refuses.
 func TestSAMLUnconfirmedKeepsBlocking(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, message := range map[string]string{
 		"external entity":  strings.Replace(samlMessage("", "&f;"), "?>", `?><!DOCTYPE r [<!ENTITY f SYSTEM "file:///etc/hostname">]>`, 1),
 		"remote reference": samlMessage("", samlSignature("http://internal.example.org/", "")),
 		"XSLT transform":   samlMessage("", samlSignature("#_r1", `<ds:Transform Algorithm="http://www.w3.org/TR/1999/REC-xslt-19991116"/>`)),
 		"comment":          samlMessage("", "<saml:NameID>admin<!-- -->.example.org</saml:NameID>"),
 	} {
-		if result, blocked := samlInspect(t, message, nil); !blocked || len(result.SAMLConfirmed) != 0 {
+		if result, blocked := samlInspectWith(a, runtime, options, message); !blocked || len(result.SAMLConfirmed) != 0 {
 			t.Errorf("%s: blocked=%v confirmed=%v", name, blocked, result.SAMLConfirmed)
 		}
 	}

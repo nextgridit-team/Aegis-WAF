@@ -67,7 +67,7 @@ func decodeRuntime(t testing.TB, mode string, mutate func(*managedSignatureOptio
 	if mutate != nil {
 		mutate(&options)
 	}
-	runtime, validated, e := compileManagedSignatures(set, options)
+	runtime, validated, e := testRuntimeFor(set, options, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

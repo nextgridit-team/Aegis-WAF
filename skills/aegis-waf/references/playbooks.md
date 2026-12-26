@@ -7,8 +7,9 @@ Replace example IDs and ranges with discovered resources. Read the current contr
 1. Call `get_attack_summary` for the current picture: status, grouped attacks, sources and what got through, within 8 KB by default. Name a part in `parts` when a larger part is needed.
 2. Read the dashboard and latest access logs, identify the application and request ID. The summary, `list_access_logs` and the event tail share the same filters (site, country or LAN, address, kind, rule, result and text search).
 3. With Evidence permission, call `get_request_details` for that ID. Separate the recorded policy/version and matches from any explicitly labeled current-library fallback.
-4. Explain the rule/signature, decision, verified client identity, source-policy selection, exemptions and Geo decision. Quote only approved redacted facts.
-5. If samples are unavailable, report the metadata and uncertainty. Do not silently enable broader collection or claim to have seen the raw request.
+4. With Evidence permission, call `explain_request` to answer whether that recorded request (by `{id}`) or a described request would be blocked now, and by which layer/rule; review its `unknowns` (live rate state, client risk, connection limits, response, missing retained facts) instead of treating an allow as proof.
+5. Explain the rule/signature, decision, verified client identity, source-policy selection, exemptions and Geo decision. Quote only approved redacted facts.
+6. If samples are unavailable, report the metadata and uncertainty. Do not silently enable broader collection or claim to have seen the raw request.
 
 ## Tune a false positive
 
