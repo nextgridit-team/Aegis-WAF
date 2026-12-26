@@ -112,6 +112,7 @@ var nonPackClasses = map[string]bool{
 	"formulas":             true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
 	"image-data-urls":      true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
 	"semicolon-verbs":      true, // #445 sentences with a verb behind a semicolon beside stacked SQL statements, {{url:...}} templates, not pack rules
+	"semicolon-statements": true, // #602 complete SQL statements behind a semicolon beside ordinary sentences with one, {{url:...}} templates
 	"domain-paths":         true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"command-mentions":     true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
 	"file-mentions":        true, // #371 file names in text beside names and paths as values, not pack rules
