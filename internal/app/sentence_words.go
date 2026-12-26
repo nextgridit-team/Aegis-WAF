@@ -107,7 +107,10 @@ func sentenceWordNameSet(pattern *regexp.Regexp, files signatureFS) *sentenceTim
 		return nil
 	}
 	if cached, ok := sentenceWordNames.Load(pattern); ok {
-		set, _ := cached.(*sentenceTimeNameSet)
+		set, ok := cached.(*sentenceTimeNameSet)
+		if !ok {
+			return nil
+		}
 		return set
 	}
 	names := sentenceTimeShellNames(files)
@@ -166,20 +169,53 @@ func neutralSentenceWords(pattern *regexp.Regexp, files signatureFS, value strin
 	if set == nil {
 		return value
 	}
+	candidates := sentenceWordCandidates(value)
+	if len(candidates) == 0 {
+		return value
+	}
+	chosen := make([]bool, len(candidates))
+	spans := make([]sentenceWordSpan, 0, len(candidates))
+	for i := len(candidates) - 1; i >= 0; i-- {
+		if !sentenceWordChosen(value, candidates[i], spans, set, pattern) {
+			continue
+		}
+		chosen[i] = true
+		spans = append(spans, sentenceWordSpan{start: candidates[i].start, end: candidates[i].end})
+	}
+	return sentenceReplaceSpans(value, candidates, chosen)
+}
+
+// sentenceWordChosen reports whether one candidate reads as an ordinary
+// sentence word whose rest of the line is plain.
+func sentenceWordChosen(value string, candidate sentenceWordCandidate, spans []sentenceWordSpan, set *sentenceTimeNameSet, pattern *regexp.Regexp) bool {
+	if candidate.risk {
+		return false
+	}
+	if candidate.place == sentenceWordPunctuation && !sentencePunctuationContext(value, candidate.sign, set) {
+		return false
+	}
+	rest := sentenceTransformed(value, candidate.end, sentenceLineEnd(value, candidate.end), spans)
+	safe, firstWord, words := sentenceRestSafe(rest, set, pattern)
+	if !safe {
+		return false
+	}
+	if candidate.place == sentenceWordClause {
+		return sentenceClauseContext(value, candidate.sign) && words >= sentenceClauseMinRest && !sentenceClauseStopSet[firstWord]
+	}
+	return true
+}
+
+// sentenceWordCandidates finds the ordinary words that stand in a sentence
+// position, with the risk of command syntax before each.
+func sentenceWordCandidates(value string) []sentenceWordCandidate {
 	matches := sentenceWordMatch.FindAllStringIndex(value, -1)
 	if len(matches) == 0 {
-		return value
+		return nil
 	}
 	reads := newSentenceTimeReadings(value)
 	candidates := make([]sentenceWordCandidate, 0, len(matches))
 	for _, at := range matches {
-		if !sentenceWordBoundary(value, at[0], at[1]) {
-			continue
-		}
-		if at[1] >= len(value) || (value[at[1]] != ' ' && value[at[1]] != '	') {
-			continue
-		}
-		place, sign, ok := sentenceWordPosition(value, at[0])
+		place, sign, ok := sentenceWordAt(value, at)
 		if !ok {
 			continue
 		}
@@ -192,33 +228,19 @@ func neutralSentenceWords(pattern *regexp.Regexp, files signatureFS, value strin
 			risk:  reads.riskAt(at[0]),
 		})
 	}
-	if len(candidates) == 0 {
-		return value
+	return candidates
+}
+
+// sentenceWordAt reports whether the match at stands as a whole word followed
+// by a space, behind sentence punctuation or a clause sign.
+func sentenceWordAt(value string, at []int) (sentenceWordPlace, int, bool) {
+	if !sentenceWordBoundary(value, at[0], at[1]) {
+		return sentenceWordNone, 0, false
 	}
-	chosen := make([]bool, len(candidates))
-	spans := make([]sentenceWordSpan, 0, len(candidates))
-	for i := len(candidates) - 1; i >= 0; i-- {
-		candidate := candidates[i]
-		if candidate.risk {
-			continue
-		}
-		if candidate.place == sentenceWordPunctuation && !sentencePunctuationContext(value, candidate.sign, set) {
-			continue
-		}
-		rest := sentenceTransformed(value, candidate.end, sentenceLineEnd(value, candidate.end), spans)
-		safe, firstWord, words := sentenceRestSafe(rest, set, pattern)
-		if !safe {
-			continue
-		}
-		if candidate.place == sentenceWordClause {
-			if !sentenceClauseContext(value, candidate.sign) || words < sentenceClauseMinRest || sentenceClauseStopSet[firstWord] {
-				continue
-			}
-		}
-		chosen[i] = true
-		spans = append(spans, sentenceWordSpan{start: candidate.start, end: candidate.end})
+	if at[1] >= len(value) || (value[at[1]] != ' ' && value[at[1]] != '	') {
+		return sentenceWordNone, 0, false
 	}
-	return sentenceReplaceSpans(value, candidates, chosen)
+	return sentenceWordPosition(value, at[0])
 }
 
 // sentenceWordBoundary reports whether the word at start..end stands on its
@@ -315,27 +337,12 @@ func sentenceReplaceSpans(value string, candidates []sentenceWordCandidate, chos
 // bracket or assignment, and no word that is a command name or that the rule
 // pattern reads as one. It returns the first word and the number of words.
 func sentenceRestSafe(rest string, set *sentenceTimeNameSet, pattern *regexp.Regexp) (bool, string, int) {
-	if sentenceCommand.MatchString(rest) {
+	if sentenceRestSyntax(rest) {
 		return false, "", 0
-	}
-	for i := 0; i < len(rest); i++ {
-		switch rest[i] {
-		case '&', '"', '=', '(', ')', '[', ']', '{', '}':
-			return false, "", 0
-		case '\'':
-			if i == 0 || i+1 >= len(rest) || !sentenceRestLetter(rest[i-1]) || !sentenceRestLetter(rest[i+1]) {
-				return false, "", 0
-			}
-		}
 	}
 	firstWord, words := "", 0
 	for _, field := range strings.Fields(rest) {
-		folded := sentenceTimeFolded(field)
-		if sentenceTimeFieldCommand(folded, set) {
-			return false, "", 0
-		}
-		word := strings.Trim(field, sentenceTimePunctuation+`"'`)
-		if word != "" && sentencePatternNamesField(pattern, word) {
+		if sentenceRestFieldCommand(field, set, pattern) {
 			return false, "", 0
 		}
 		core := sentenceRestCore(field)
@@ -348,6 +355,38 @@ func sentenceRestSafe(rest string, set *sentenceTimeNameSet, pattern *regexp.Reg
 		}
 	}
 	return true, firstWord, words
+}
+
+// sentenceRestFieldCommand reports whether one field of the rest is a command
+// name, or is read as one by the rule pattern.
+func sentenceRestFieldCommand(field string, set *sentenceTimeNameSet, pattern *regexp.Regexp) bool {
+	if sentenceTimeFieldCommand(sentenceTimeFolded(field), set) {
+		return true
+	}
+	word := strings.Trim(field, sentenceTimePunctuation)
+	return word != "" && sentencePatternNamesField(pattern, word)
+}
+
+// sentenceRestSyntax reports whether the rest holds command syntax.
+func sentenceRestSyntax(rest string) bool {
+	if sentenceCommand.MatchString(rest) {
+		return true
+	}
+	if strings.ContainsAny(rest, "&\"=()[]{}") {
+		return true
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '\'' && !sentenceRestApostrophe(rest, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// sentenceRestApostrophe reports whether the apostrophe at i stands inside a
+// word.
+func sentenceRestApostrophe(rest string, i int) bool {
+	return i > 0 && i+1 < len(rest) && sentenceRestLetter(rest[i-1]) && sentenceRestLetter(rest[i+1])
 }
 
 // sentencePatternNamesField reports whether the rule pattern reads word as a
@@ -395,23 +434,8 @@ func sentenceClauseContext(value string, sign int) bool {
 // own sentence check), so a word behind a comma is not read as the rest of a
 // command prefix.
 func sentencePunctuationContext(value string, sign int, set *sentenceTimeNameSet) bool {
-	if sign <= 0 {
-		return true
-	}
-	end := sign - 1
-	for end >= 0 && (value[end] == ' ' || value[end] == '	') {
-		end--
-	}
-	if end < 0 {
-		return true
-	}
-	r, _ := utf8.DecodeLastRuneInString(value[:end+1])
-	if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-		return true
-	}
-	wordStart := sentencePreviousWordStart(value, end)
-	word := value[wordStart : end+1]
-	if set == nil {
+	word, wordStart, ok := sentenceWordBefore(value, sign)
+	if !ok || set == nil {
 		return true
 	}
 	folded := sentenceTimeFolded(word)
@@ -421,10 +445,37 @@ func sentencePunctuationContext(value string, sign int, set *sentenceTimeNameSet
 	if folded == "time" {
 		return sentenceTimeAfterWord(value, wordStart)
 	}
-	if place, _, behind := sentenceWordPosition(value, wordStart); behind && place == sentenceWordPunctuation {
+	if sentenceWordBehindPunctuation(value, wordStart) {
 		return false
 	}
 	return !sentencePrefixWrappers[folded]
+}
+
+// sentenceWordBefore returns the word directly before the punctuation at sign.
+func sentenceWordBefore(value string, sign int) (string, int, bool) {
+	if sign <= 0 {
+		return "", 0, false
+	}
+	end := sign - 1
+	for end >= 0 && (value[end] == ' ' || value[end] == '	') {
+		end--
+	}
+	if end < 0 {
+		return "", 0, false
+	}
+	r, _ := utf8.DecodeLastRuneInString(value[:end+1])
+	if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		return "", 0, false
+	}
+	wordStart := sentencePreviousWordStart(value, end)
+	return value[wordStart : end+1], wordStart, true
+}
+
+// sentenceWordBehindPunctuation reports whether the word at start itself
+// stands behind sentence punctuation.
+func sentenceWordBehindPunctuation(value string, start int) bool {
+	place, _, ok := sentenceWordPosition(value, start)
+	return ok && place == sentenceWordPunctuation
 }
 
 // sentenceTimeAfterWord reports whether the word at wordStart stands after an
@@ -470,54 +521,95 @@ func sentenceTimeTokenStart(value string, start int) int {
 func sentenceTimeTokenPosition(value string, start int, set *sentenceTimeNameSet) (int, bool) {
 	tokenStart := sentenceTimeTokenStart(value, start)
 	if tokenStart == 0 {
-		if tokenStart < start {
-			return 0, true
-		}
+		return 0, tokenStart < start
+	}
+	i, c := sentenceCharBefore(value, tokenStart)
+	if i < 0 {
 		return 0, false
 	}
+	switch sentenceTimeCharRole(c, tokenStart, start) {
+	case sentenceTimeCharPunct:
+		return tokenStart, true
+	case sentenceTimeCharWord:
+		return sentenceTimePreviousWordContext(value, i, set)
+	case sentenceTimeCharNone:
+		return 0, false
+	}
+	return 0, false
+}
+
+// sentenceTimeCharKind is what a byte in front of "time" means for a sentence
+// position.
+type sentenceTimeCharKind int
+
+const (
+	sentenceTimeCharNone sentenceTimeCharKind = iota
+	sentenceTimeCharPunct
+	sentenceTimeCharWord
+)
+
+// sentenceCharBefore returns the last non-space byte in front of tokenStart.
+func sentenceCharBefore(value string, tokenStart int) (int, byte) {
 	i := tokenStart - 1
-	c := value[i]
-	if c == ' ' || c == '\t' {
-		for i >= 0 && (value[i] == ' ' || value[i] == '\t') {
-			i--
-		}
-		if i < 0 {
-			return 0, false
-		}
-		c = value[i]
+	if value[i] != ' ' && value[i] != '	' {
+		return i, value[i]
 	}
+	for i >= 0 && (value[i] == ' ' || value[i] == '	') {
+		i--
+	}
+	if i < 0 {
+		return -1, 0
+	}
+	return i, value[i]
+}
+
+// sentenceTimeCharRole reads one byte in front of "time": sentence
+// punctuation, the end of a word, or neither.
+func sentenceTimeCharRole(c byte, tokenStart, start int) sentenceTimeCharKind {
 	if c == '\n' || c == '\r' {
-		return 0, false
+		return sentenceTimeCharNone
 	}
 	if strings.IndexByte(",.?!:)", c) >= 0 {
-		return tokenStart, true
+		return sentenceTimeCharPunct
 	}
 	if c == '(' && tokenStart < start {
-		return tokenStart, true
+		return sentenceTimeCharPunct
 	}
-	if !sentenceRestLetter(c) && (c < '0' || c > '9') {
-		return 0, false
+	if sentenceRestLetter(c) || (c >= '0' && c <= '9') {
+		return sentenceTimeCharWord
 	}
-	wordStart := sentencePreviousWordStart(value, i)
-	word := value[wordStart : i+1]
+	return sentenceTimeCharNone
+}
+
+// sentenceTimePreviousWordContext checks the word before "time" and the
+// command syntax in front of it.
+func sentenceTimePreviousWordContext(value string, end int, set *sentenceTimeNameSet) (int, bool) {
+	wordStart := sentencePreviousWordStart(value, end)
+	word := value[wordStart : end+1]
 	if set == nil || sentenceTimeNameSetHas(set, word) && !sentenceTimeOrdinary[sentenceTimeFolded(word)] {
 		return 0, false
 	}
-	if wordStart > 0 {
-		before := value[wordStart-1]
-		if before == ' ' || before == '	' {
-			j := wordStart - 1
-			for j >= 0 && (value[j] == ' ' || value[j] == '	') {
-				j--
-			}
-			if j >= 0 && sentenceTimePrefixSyntax(value[j]) {
-				return 0, false
-			}
-		} else if sentenceTimePrefixSyntax(before) {
-			return 0, false
-		}
+	if !sentenceTimePrefixOK(value, wordStart) {
+		return 0, false
 	}
 	return wordStart, true
+}
+
+// sentenceTimePrefixOK reports whether no command syntax stands directly
+// before the word at wordStart.
+func sentenceTimePrefixOK(value string, wordStart int) bool {
+	if wordStart <= 0 {
+		return true
+	}
+	before := value[wordStart-1]
+	if before != ' ' && before != '	' {
+		return !sentenceTimePrefixSyntax(before)
+	}
+	j := wordStart - 1
+	for j >= 0 && (value[j] == ' ' || value[j] == '	') {
+		j--
+	}
+	return j < 0 || !sentenceTimePrefixSyntax(value[j])
 }
 
 // sentenceTimePrefixSyntax reports whether c is command syntax rather than
