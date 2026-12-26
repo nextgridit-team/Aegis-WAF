@@ -1,0 +1,381 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #681 (SQL comment signs directly behind a closed quote). Self-authored, synthetic, example.com only; not derived from GoTestWAF payload strings. Attack cases (expect=block) end a quoted value with a quote directly followed by a SQL comment sign (--, # or /*) across query, form, JSON and multipart values; benign cases (expect=allow) are the close ordinary-text look-alikes: quoted colours, tickets and labels, markup attributes and structured values that open the quote in front of the sign, prose with white space around dashes, Markdown headings and contractions. Recorded with the fix; never tune against these cases, add new ones instead. A comment sign behind a quote that follows white space or one of the characters that open a quoted value in markup and structured text (=, :, comma, [, {), or behind a quote at the start of a value, reads like an opening quote in ordinary text and stays uncovered: the documented limit of this class.",
+  "cases": [
+    {
+      "id": "atk-query-dashes",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin%27--%20&pass=x",
+      "note": "Query value: quote then dashes and a space."
+    },
+    {
+      "id": "atk-query-dashes-word",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin%27--x",
+      "note": "Query value: quote then dashes and a word."
+    },
+    {
+      "id": "atk-query-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin%27%23",
+      "note": "Query value: quote then a hash sign."
+    },
+    {
+      "id": "atk-query-hash-word",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin%27%23note",
+      "note": "Query value: quote then a hash sign and a word."
+    },
+    {
+      "id": "atk-query-double-quote",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin%22--%20",
+      "note": "Query value: double quote then dashes."
+    },
+    {
+      "id": "atk-query-double-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin%22%23",
+      "note": "Query value: double quote then a hash sign."
+    },
+    {
+      "id": "atk-query-block-comment",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user=admin%27%2F%2A",
+      "note": "Query value: quote then a block comment opener."
+    },
+    {
+      "id": "atk-query-digit",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?id=123%27%23",
+      "note": "Query value: digits, quote, hash sign."
+    },
+    {
+      "id": "atk-form-dashes",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "user=admin%27--%20&pass=x",
+      "note": "Form value: quote then dashes and a space."
+    },
+    {
+      "id": "atk-form-dashes-word",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "user=admin%27--note&pass=x",
+      "note": "Form value: quote then dashes and a word."
+    },
+    {
+      "id": "atk-form-hash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "user=admin%27%23&pass=x",
+      "note": "Form value: quote then a hash sign."
+    },
+    {
+      "id": "atk-form-close-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "user=admin%29%27%23&pass=x",
+      "note": "Form value: value ending in a parenthesis, quote, hash sign."
+    },
+    {
+      "id": "atk-form-underscore",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "user=a_b%27--%20&pass=x",
+      "note": "Form value: identifier, quote, dashes."
+    },
+    {
+      "id": "atk-json-dashes",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "user": "admin'-- ",
+        "pass": "x"
+      },
+      "note": "JSON value: quote then dashes and a space."
+    },
+    {
+      "id": "atk-json-hash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "user": "admin'#x"
+      },
+      "note": "JSON value: quote then a hash sign and a word."
+    },
+    {
+      "id": "atk-json-double-quote",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "user": "admin\"-- "
+      },
+      "note": "JSON value: double quote then dashes."
+    },
+    {
+      "id": "atk-json-later-line",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "hello\nadmin'#"
+      },
+      "note": "JSON value: the shape on a later line."
+    },
+    {
+      "id": "atk-multipart-dashes",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "user",
+          "content": "admin'-- "
+        }
+      ],
+      "note": "Multipart part: quote then dashes and a space."
+    },
+    {
+      "id": "atk-multipart-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "user",
+          "content": "admin%27--%20"
+        }
+      ],
+      "note": "Multipart part carrying the value percent-encoded, as a client that encodes it sends it."
+    },
+    {
+      "id": "atk-multipart-hash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {
+          "name": "user",
+          "content": "admin'#"
+        }
+      ],
+      "note": "Multipart part: quote then a hash sign."
+    },
+    {
+      "id": "ben-css-quoted",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/theme",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "color=%27%23fff%27",
+      "note": "A quoted colour label opens the quote in front of the hash sign."
+    },
+    {
+      "id": "ben-css-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/theme",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "color": "#fff"
+      },
+      "note": "A colour value in JSON."
+    },
+    {
+      "id": "ben-ticket",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=see+%27%23123",
+      "note": "A quoted ticket reference after a word."
+    },
+    {
+      "id": "ben-ticket-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/search",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "ref": "'#123'"
+      },
+      "note": "A quoted ticket reference as the whole value."
+    },
+    {
+      "id": "ben-quoted-dash-spaced",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "msg=she+said+%27wait%27+--+then+left",
+      "note": "Quotation followed by dashes with white space around them."
+    },
+    {
+      "id": "ben-markdown-heading",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "doc=%23+heading",
+      "note": "A Markdown heading."
+    },
+    {
+      "id": "ben-markdown-anchor",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "doc=%23%23+subheading+%23anchor",
+      "note": "A Markdown subheading with an anchor."
+    },
+    {
+      "id": "ben-apostrophe-tag",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "msg=don%27t+%23tag+me",
+      "note": "A contraction before a hash sign, with a space."
+    },
+    {
+      "id": "ben-90s",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=the+%2790s+were+great",
+      "note": "A decade with a leading apostrophe."
+    },
+    {
+      "id": "ben-emdash-word",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "msg=rock+%27n%27+roll--great+song",
+      "note": "Dashes directly behind a word, the quote earlier."
+    },
+    {
+      "id": "ben-contraction-dashes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "msg=it%27s--fine",
+      "note": "A contraction with dashes directly behind the word."
+    },
+    {
+      "id": "ben-quote-start",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "msg=%27--+and+then+it+happened",
+      "note": "A quotation that begins with a dash: the documented limit shape."
+    },
+    {
+      "id": "ben-css-inline",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/theme",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note=colour%3A+%27%23ff0000%27",
+      "note": "A quoted colour inside a sentence."
+    },
+    {
+      "id": "ben-markup-anchor",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/notes",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "doc=%3Cp%3ESee%20%3Ca%20href%3D%22%23returns%22%3Ereturns%3C%2Fa%3E.%3C%2Fp%3E",
+      "note": "A page fragment link: the attribute opens the quote in front of the hash sign."
+    },
+    {
+      "id": "ben-json-colour-array",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/theme",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "colors=%5B%22%23fff%22%2C%22%23000%22%5D",
+      "note": "A structured value whose array opens the quote in front of the hash sign."
+    },
+    {
+      "id": "ben-json-colour-object",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/theme",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "theme=%7B%22color%22%3A%22%23fff%22%7D",
+      "note": "A structured value whose key opens the quote in front of the hash sign."
+    }
+  ]
+}
