@@ -62,12 +62,20 @@ func configDenyRuleIDs(t *testing.T) map[int]bool {
 	return rules
 }
 
+// locallyDefinedDenyRule reports whether id is a refusal rule this package
+// adds beside the bundled engine configuration rather than one of its rules:
+// the text/plain refusal and the gRPC-Web text refusal.
+func locallyDefinedDenyRule(id int) bool {
+	return id == plainRefusedRule || id == grpcWebTextRefusedRule
+}
+
 // TestEngineDenyRulesCoverBundledConfig keeps the enforced deny-rule list
 // in step with the bundled engine configuration: every rule the
 // configuration rejects a request with is enforced, and the list carries
 // no rule the configuration does not define (beyond the locally defined
-// text/plain refusal). An engine upgrade that adds or removes a deny rule
-// fails here instead of silently changing what is enforced.
+// text/plain and gRPC-Web text refusals). An engine upgrade that adds or
+// removes a deny rule fails here instead of silently changing what is
+// enforced.
 func TestEngineDenyRulesCoverBundledConfig(t *testing.T) {
 	t.Parallel()
 	configured := configDenyRuleIDs(t)
@@ -80,7 +88,7 @@ func TestEngineDenyRulesCoverBundledConfig(t *testing.T) {
 		}
 	}
 	for id := range engineDenyRules {
-		if !configured[id] && id != plainRefusedRule {
+		if !configured[id] && !locallyDefinedDenyRule(id) {
 			t.Errorf("enforced deny rule %d is not a deny rule of the bundled engine configuration", id)
 		}
 	}

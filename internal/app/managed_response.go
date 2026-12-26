@@ -151,14 +151,15 @@ func managedDenyRule(tx types.Transaction, runtime *managedSignatureRuntime, res
 }
 
 // engineDenyRules are the @coraza.conf-recommended rules, and the
-// text/plain rule beside them, that reject a request themselves: every
-// rule the bundled configuration denies with is enforced, with its id
-// recorded and a reason on the denial. The remaining engine rules
-// (200000/200001/200006 body processor selectors) are pass rules that
-// match every request of their content type and must not be read as
-// denials; they are the only intentional omissions. 200012 (response
-// argument limit, phase 4) is applied by the response path, which
-// records the response_inspection state argument_limit.
+// text/plain and gRPC-Web text rules beside them, that reject a request
+// themselves: every rule the bundled configuration denies with is
+// enforced, with its id recorded and a reason on the denial. The
+// remaining engine rules (200000/200001/200006 body processor
+// selectors) are pass rules that match every request of their content
+// type and must not be read as denials; they are the only intentional
+// omissions. 200012 (response argument limit, phase 4) is applied by the
+// response path, which records the response_inspection state
+// argument_limit.
 var engineDenyRules = map[int]bool{
 	200002: true, // request body failed to parse
 	200003: true, // multipart body failed strict validation
@@ -173,6 +174,8 @@ var engineDenyRules = map[int]bool{
 	200016: true, // filename parameter inside a quoted multipart part name
 
 	plainRefusedRule: true, // text/plain body is cross-site or another format
+
+	grpcWebTextRefusedRule: true, // gRPC-Web text body is malformed, compressed or over a bound
 }
 
 // engineHeaderDenyRules are the engine deny rules that interrupt in the
@@ -205,6 +208,8 @@ func engineRuleReason(id, argumentLimit int) string {
 		return "multipart part name carries a filename parameter"
 	case plainRefusedRule:
 		return "text/plain body is cross-site or not plain text"
+	case grpcWebTextRefusedRule:
+		return "gRPC-Web text body is malformed, compressed or over a bound"
 	default:
 		return "request body failed to parse"
 	}

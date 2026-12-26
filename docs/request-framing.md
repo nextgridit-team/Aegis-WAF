@@ -28,9 +28,24 @@ declined`) and the connection is closed without forwarding when it carries:
 - an obsolete folded header line (a header continuation line starting with a
   space or tab), which could otherwise hide or split a framing header.
 
-Requests rejected by the guard reach neither the application nor the access
-log: the decision happens at the listener, before `net/http` parses the
-request. The guard forwards every byte it accepts. When a rejected request is
+Requests rejected by the guard reach neither the application nor its protection
+policy: the decision happens at the listener, before `net/http` parses the
+request. Each refused request writes one pre-application access row with the
+time, the listener (`http` or `https`), the client address, status `400` and
+the fixed signal `ambiguous_request_framing`, and it counts as blocked in the
+dashboard and metrics. The client address comes from a PROXY protocol header
+only when the application named by the host has a trusted-proxy policy that
+trusts the transport peer and the header carries an address; an unassigned row
+with no configured host keeps the transport peer. The stored host is a single Host header value checked and shortened to
+the shared 253-byte host budget; the row names an application only when that
+single Host line covers the whole header block, matches a configured
+application and, on TLS, agrees with the handshake SNI. Every other refused
+row is stored unassigned (site id 0), where only administrators with access to
+all applications see it. No raw request bytes, header values or bodies are
+stored. Refused rows use the existing access queue and loss counters, so a
+flood drops rows instead of slowing traffic and the drops are counted.
+
+The guard forwards every byte it accepts. When a rejected request is
 pipelined behind accepted requests on the same connection, the accepted
 requests complete normally with their request contexts intact, and their
 responses are completed and flushed before the rejection is written. The
@@ -99,16 +114,23 @@ then forwards it through the shared reverse proxy:
   segments — the whole query when every segment is affected — with the
   surviving parameters re-encoded and reordered; refusing them keeps the
   inspected and forwarded query consistent.
-- **Field views.** Query parameters and urlencoded forms are decoded once with
-  Go rules. A `;` separator or invalid percent escape makes a query unparseable
-  for Go, so the request is refused before forwarding as described above. In a
-  urlencoded form body it makes the form unparseable for Go, while a
-  WHATWG/Node parser keeps the offending text as a literal value. The raw body
-  is forwarded unchanged, so a Node application can act on a value that
-  Go-based form inspection does not expose as an argument; managed signatures
-  still inspect the body and block markup payloads (observed for `941100`,
-  `941110`, `941160`, `941390`, `949110`). Tracked in
-  [#511](https://github.com/nextgridit-team/Aegis-WAF/issues/511).
+- **Field views.** Go's `url.ParseQuery` rejects a whole query string or
+  urlencoded form that holds a raw `;` separator or a percent sign not followed
+  by two hex digits, while a WHATWG/Node parser keeps the offending text as a
+  literal value. A query Go cannot parse is refused before forwarding as
+  described above. For an `application/x-www-form-urlencoded` body, managed
+  signature inspection refuses that shape with `400 Bad Request` before
+  forwarding in Block mode: the inspected prefix is checked under the policy's
+  body limit, where a percent escape the limit cuts in half at the end of the
+  prefix is not treated as invalid because it can complete in the uninspected
+  tail, and the access row records `inspection: unparseable_form`,
+  rule `200002`, the `request_body_parse_error` signal and the reason
+  `urlencoded form body has a raw semicolon or an invalid percent escape`.
+  Observe records the same denial and forwards the body unchanged after the
+  engine's lenient reader still scores its arguments. A raw `;` anywhere in the
+  body is refused, including inside a value, while an escaped `%3B` or `%25` is
+  accepted. Managed signatures still inspect the body and block markup payloads
+  (observed for `941100`, `941110`, `941160`, `941390`, `949110`).
 - **JSON.** Invalid JSON and trailing content are rejected by inspection.
   Duplicate JSON keys are accepted: managed signature inspection and the Go and
   Node reference parsers take the last value, while custom-rule `json_body`
@@ -180,8 +202,12 @@ severity and follow-up issue:
 
 | Case(s) | Differential | Severity | Follow-up |
 | --- | --- | --- | --- |
-| `field-form-semicolon`, `field-form-invalid-percent` | urlencoded form value parses differently in Go/Aegis and WHATWG/Node | Medium | [#511](https://github.com/nextgridit-team/Aegis-WAF/issues/511) |
 | `field-multipart-filename-both` | RFC 5987 `filename*` decoded by Aegis, plain `filename` used by a plain Node parser (kept and documented, see [Multipart filename decoding](#multipart-filename-decoding)) | Low | [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512) |
+
+The unparseable query and urlencoded-form shapes (`field-semicolon-query`,
+`field-mixed-percent-query`, `field-form-semicolon`,
+`field-form-invalid-percent`) are recorded as rejected: the gateway refuses
+them before forwarding, as described under Query string and Field views.
 
 Run it locally against a built image:
 
