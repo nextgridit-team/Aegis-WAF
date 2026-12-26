@@ -479,112 +479,271 @@ const alertsFixture = [
   { id: 1, rule_id: 1, at: "2026-12-25T12:10:00Z", kind: "certificate_expiry", site_id: 5, title: "Certificate Legacy console TLS is expired", count: 1, window_start: "2026-12-25T12:00:00Z", window_end: "2026-12-25T12:10:00Z", acknowledged_at: "2026-12-25T12:30:00Z", acknowledged_by: "operator" },
 ];
 
-const flowData = {
-  sites: sites.map((s) => ({ id: s.id, name: s.name, hostnames: s.hostnames, enabled: s.enabled })),
-  totals: [
-    { site_id: 1, allowed: 6, blocked: 71, internet: { allowed: 4, blocked: 71 }, lan: { allowed: 2, blocked: 0 } },
-    { site_id: 2, allowed: 9, blocked: 24, internet: { allowed: 8, blocked: 24 }, lan: { allowed: 1, blocked: 0 } },
-    { site_id: 3, allowed: 960, blocked: 2, internet: { allowed: 350, blocked: 0 }, lan: { allowed: 610, blocked: 2 } },
-    { site_id: 4, allowed: 140, blocked: 0, internet: { allowed: 50, blocked: 0 }, lan: { allowed: 90, blocked: 0 } },
-    { site_id: 5, allowed: 12, blocked: 0, internet: { allowed: 3, blocked: 0 }, lan: { allowed: 9, blocked: 0 } },
+const liveSpread = (total, length) => {
+  const out = Array(length).fill(0);
+  if (!length) return out;
+  const base = Math.floor(total / length);
+  let rest = total - base * length;
+  for (let i = 0; i < length; i++) {
+    out[i] = base + (rest > 0 ? 1 : 0);
+    if (rest > 0) rest--;
+  }
+  return out;
+};
+
+const liveCurve = (total, length, mode) => {
+  if (!length) return [];
+  const weights = Array.from({ length }, (_, i) => {
+    const t = length === 1 ? 1 : i / (length - 1);
+    if (mode === "rising") return 0.2 + t * t * 3.8;
+    if (mode === "falling") return 2.4 - t * 1.8;
+    return 1;
+  });
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+  const out = weights.map((w) => Math.floor((total * w) / weightSum));
+  let rest = total - out.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < length && rest > 0; i++, rest--) out[length - 1 - i] += 1;
+  return out;
+};
+
+// The Live page sample: one 30-minute window with last-minute counts derived
+// from the same requests, so every tile, row, list, chart and log entry agrees.
+const liveFixture = {
+  idle: [{ site_id: 4, name: "Paused workspace" }],
+  apps: [
+    {
+      site_id: 1,
+      name: "Customer portal",
+      status: "under_attack",
+      usual: 2,
+      internet: { requests: 79, allowed: 7, blocked: 71, observed: 1 },
+      lan: { requests: 2, allowed: 2, blocked: 0, observed: 0 },
+      minute: {
+        internet: { requests: 32, allowed: 5, blocked: 26, observed: 1 },
+        lan: { requests: 1, allowed: 1, blocked: 0, observed: 0 },
+      },
+    },
+    {
+      site_id: 2,
+      name: "Billing API",
+      status: "above_usual",
+      usual: 2,
+      internet: { requests: 33, allowed: 9, blocked: 24, observed: 0 },
+      lan: { requests: 0, allowed: 0, blocked: 0, observed: 0 },
+      minute: {
+        internet: { requests: 15, allowed: 4, blocked: 11, observed: 0 },
+        lan: { requests: 0, allowed: 0, blocked: 0, observed: 0 },
+      },
+    },
+    {
+      site_id: 3,
+      name: "New application",
+      status: "normal",
+      usual: 1,
+      internet: { requests: 350, allowed: 350, blocked: 0, observed: 0 },
+      lan: { requests: 612, allowed: 610, blocked: 2, observed: 0 },
+      minute: {
+        internet: { requests: 0, allowed: 0, blocked: 0, observed: 0 },
+        lan: { requests: 3, allowed: 3, blocked: 0, observed: 0 },
+      },
+    },
+    {
+      site_id: 5,
+      name: "Legacy console",
+      status: "normal",
+      usual: 1,
+      internet: { requests: 3, allowed: 3, blocked: 0, observed: 0 },
+      lan: { requests: 9, allowed: 9, blocked: 0, observed: 0 },
+      minute: {
+        internet: { requests: 0, allowed: 0, blocked: 0, observed: 0 },
+        lan: { requests: 1, allowed: 1, blocked: 0, observed: 0 },
+      },
+    },
   ],
-  statuses: [
-    { site_id: 1, status: "under_attack", usual: 3, trend_blocked: [2, 3, 4, 6, 9, 18, 31, 44, 52, 60, 64, 68, 71], trend_lan_blocked: new Array(13).fill(0) },
-    { site_id: 2, status: "above_usual", usual: 8, trend_blocked: [8, 6, 9, 7, 10, 8, 7, 9, 12, 14, 17, 19, 24], trend_lan_blocked: new Array(13).fill(0) },
-    { site_id: 3, status: "blocked_from_lan", usual: 0, trend_blocked: [0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1, 2], trend_lan_blocked: [0, 0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1, 2] },
-    { site_id: 4, status: "normal", usual: 1, trend_blocked: [0, 1, 0, 0, 2, 1, 0, 0, 1, 0, 0, 1, 0], trend_lan_blocked: new Array(13).fill(0) },
-    { site_id: 5, status: "normal", usual: 1, trend_blocked: [1, 0, 0, 1, 0, 0, 0, 2, 0, 1, 0, 0, 0], trend_lan_blocked: new Array(13).fill(0) },
+  countries: [
+    { country: "US", name: "United States of America", allowed: 255, blocked: 8, observed: 0, map_point: { latitude: 40, longitude: -100 } },
+    { country: "DE", name: "Germany", allowed: 90, blocked: 25, observed: 0, map_point: { latitude: 51, longitude: 10.4 } },
+    { country: "NL", name: "Netherlands", allowed: 18, blocked: 52, observed: 1, map_point: { latitude: 52.1, longitude: 5.1 } },
+    { country: "FR", name: "France", allowed: 6, blocked: 10, observed: 0, map_point: { latitude: 48.85, longitude: 2.35 } },
+  ],
+  minuteCountries: [
+    { country: "NL", name: "Netherlands", allowed: 1, blocked: 26, observed: 1, map_point: { latitude: 52.1, longitude: 5.1 } },
+    { country: "DE", name: "Germany", allowed: 1, blocked: 11, observed: 0, map_point: { latitude: 51, longitude: 10.4 } },
+    { country: "US", name: "United States of America", allowed: 7, blocked: 0, observed: 0, map_point: { latitude: 40, longitude: -100 } },
   ],
 };
 
-function liveSummaryFixture(minutes) {
-  const statusOf = new Map(flowData.statuses.map((s) => [s.site_id, s]));
-  const items = flowData.totals.map((t) => {
-    const site = sites.find((s) => s.id === t.site_id);
-    const status = statusOf.get(t.site_id) || { status: "normal", usual: 1, trend_blocked: [], trend_lan_blocked: [] };
-    const trend = Array(30).fill(0);
-    status.trend_blocked.forEach((v, i) => (trend[30 - status.trend_blocked.length + i] = v));
-    const lanTrend = Array(30).fill(0);
-    status.trend_lan_blocked.forEach((v, i) => (lanTrend[30 - status.trend_lan_blocked.length + i] = v));
-    const observed = t.site_id === 4 ? 4 : 0;
-    return {
-      site_id: t.site_id,
-      name: site?.name || "No matching application",
-      status: status.status,
-      usual: status.usual,
-      requests: t.allowed + t.blocked + observed,
-      allowed: t.allowed,
-      blocked: t.blocked,
-      observed,
-      internet: { requests: t.internet.allowed + t.internet.blocked + observed, allowed: t.internet.allowed, blocked: t.internet.blocked, observed },
-      lan: { requests: t.lan.allowed + t.lan.blocked, allowed: t.lan.allowed, blocked: t.lan.blocked, observed: 0 },
-      trend_blocked: trend,
-      trend_lan_blocked: lanTrend,
-    };
-  });
-  const sum = (list, key) => list.reduce((total, item) => total + (key ? item[key] || 0 : item || 0), 0);
-  const observed = sum(items, "observed");
-  const appTotal = { requests: sum(items, "requests"), allowed: sum(items, "allowed"), blocked: sum(items, "blocked"), observed };
-  const internet = { requests: sum(items.map((item) => item.internet), "requests"), allowed: sum(items.map((item) => item.internet), "allowed"), blocked: sum(items.map((item) => item.internet), "blocked"), observed };
-  const lan = { requests: sum(items.map((item) => item.lan), "requests"), allowed: sum(items.map((item) => item.lan), "allowed"), blocked: sum(items.map((item) => item.lan), "blocked"), observed: 0 };
-  const totals = { ...appTotal, internet, lan };
-  for (const key of ["requests", "allowed", "blocked", "observed"]) {
-    if (internet[key] + lan[key] !== totals[key]) throw new Error(`live summary fixture disagrees on ${key}`);
+// Each event in the last-minute log: the blocked rows are Aegis refusals,
+// login guessing comes from the application sign-in gate with no matched rule
+// id, and scanner probes record the real CRS scanner rule 913100.
+const liveEvents = [
+  { id: 999, ago: 3, site_id: 1, method: "POST", status: 403, blocked: true, peer: "203.0.113.42", country: "NL", path_class: "/login", kind: "login_guessing", kind_name: "Login guessing", rule_ids: [], result: "blocked", observed: false, response_source: "waf", source_network: "internet" },
+  { id: 998, ago: 9, site_id: 2, method: "GET", status: 403, blocked: true, peer: "203.0.113.17", country: "DE", path_class: "/admin", kind: "scanner_probes", kind_name: "Scanner probes", rule_ids: ["913100"], result: "blocked", observed: false, response_source: "waf", source_network: "internet" },
+  { id: 997, ago: 15, site_id: 1, method: "POST", status: 403, blocked: true, peer: "203.0.113.42", country: "NL", path_class: "/login", kind: "login_guessing", kind_name: "Login guessing", rule_ids: [], result: "blocked", observed: false, response_source: "waf", source_network: "internet" },
+  { id: 996, ago: 21, site_id: 1, method: "GET", status: 200, blocked: false, peer: "203.0.113.42", country: "NL", path_class: "/", kind: "", kind_name: "", rule_ids: [], result: "allowed", observed: false, response_source: "upstream", source_network: "internet" },
+  { id: 995, ago: 27, site_id: 1, method: "GET", status: 200, blocked: false, peer: "203.0.113.42", country: "NL", path_class: "/server-status", kind: "scanner_probes", kind_name: "Scanner probes", rule_ids: ["913100"], result: "observed", observed: true, response_source: "upstream", source_network: "internet" },
+  { id: 994, ago: 33, site_id: 2, method: "GET", status: 403, blocked: true, peer: "203.0.113.17", country: "DE", path_class: "/.env", kind: "scanner_probes", kind_name: "Scanner probes", rule_ids: ["913100"], result: "blocked", observed: false, response_source: "waf", source_network: "internet" },
+  { id: 993, ago: 39, site_id: 1, method: "POST", status: 403, blocked: true, peer: "203.0.113.42", country: "NL", path_class: "/login", kind: "login_guessing", kind_name: "Login guessing", rule_ids: [], result: "blocked", observed: false, response_source: "waf", source_network: "internet" },
+  { id: 992, ago: 45, site_id: 3, method: "GET", status: 200, blocked: false, peer: "192.168.50.54", country: "US", path_class: "/", kind: "", kind_name: "", rule_ids: [], result: "allowed", observed: false, response_source: "upstream", source_network: "lan" },
+  { id: 991, ago: 51, site_id: 2, method: "GET", status: 403, blocked: true, peer: "203.0.113.17", country: "DE", path_class: "/wp-login.php", kind: "scanner_probes", kind_name: "Scanner probes", rule_ids: ["913100"], result: "blocked", observed: false, response_source: "waf", source_network: "internet" },
+  { id: 990, ago: 57, site_id: 1, method: "POST", status: 403, blocked: true, peer: "203.0.113.42", country: "NL", path_class: "/login", kind: "login_guessing", kind_name: "Login guessing", rule_ids: [], result: "blocked", observed: false, response_source: "waf", source_network: "internet" },
+].map((event) => {
+  const site = sites.find((s) => s.id === event.site_id);
+  const lan = event.source_network === "lan";
+  const point = lan ? undefined : liveFixture.countries.find((c) => c.country === event.country)?.map_point;
+  return {
+    ...event,
+    at: new Date(Date.parse(NOW) - event.ago * 1000).toISOString(),
+    site_name: site?.name || "No matching application",
+    region_code: "",
+    region_name: "",
+    client_objects: lan ? ["Office laptop"] : event.peer.startsWith("203.0.113.") ? ["Remote team"] : [],
+    location_source: lan ? "local_unlocated" : "geoip",
+    map_point: point,
+  };
+});
+
+function liveAppTrends(app) {
+  const minuteInternet = app.minute.internet;
+  const minuteLan = app.minute.lan;
+  const minuteBlocked = minuteInternet.blocked + minuteLan.blocked;
+  const minuteLanBlocked = minuteLan.blocked;
+  const minuteObserved = minuteInternet.observed + minuteLan.observed;
+  const minuteRequests = minuteInternet.requests + minuteLan.requests;
+  const windowBlocked = app.internet.blocked + app.lan.blocked;
+  const headBlocked =
+    app.site_id === 3
+      ? Array.from({ length: 29 }, (_, i) => ([9, 18].includes(i) ? 1 : 0))
+      : liveCurve(windowBlocked - minuteBlocked, 29, "flat");
+  const headLanBlocked =
+    app.site_id === 3
+      ? headBlocked.slice()
+      : Array(29).fill(0);
+  const headAllowedInternet = liveCurve(app.internet.allowed - minuteInternet.allowed, 29, app.site_id === 1 ? "falling" : "flat");
+  const headObservedInternet = liveSpread(app.internet.observed - minuteInternet.observed, 29);
+  const headAllowedLan = liveCurve(app.lan.allowed - minuteLan.allowed, 29, "flat");
+  const headRequests = headBlocked.map((value, i) => value + headAllowedInternet[i] + headObservedInternet[i] + headAllowedLan[i]);
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+  const total = {
+    requests: app.internet.requests + app.lan.requests,
+    allowed: app.internet.allowed + app.lan.allowed,
+    blocked: windowBlocked,
+    observed: app.internet.observed + app.lan.observed,
+    lanBlocked: app.lan.blocked,
+  };
+  if (sum(headBlocked) + minuteBlocked !== total.blocked) throw new Error(`live app ${app.name} blocked trend disagrees`);
+  if (sum(headLanBlocked) + minuteLanBlocked !== total.lanBlocked) throw new Error(`live app ${app.name} LAN blocked trend disagrees`);
+  if (sum(headAllowedInternet) + minuteInternet.allowed !== app.internet.allowed) throw new Error(`live app ${app.name} internet allowed trend disagrees`);
+  if (sum(headObservedInternet) + minuteObserved !== total.observed) throw new Error(`live app ${app.name} observed trend disagrees`);
+  if (sum(headAllowedLan) + minuteLan.allowed !== app.lan.allowed) throw new Error(`live app ${app.name} LAN allowed trend disagrees`);
+  if (sum(headRequests) + minuteRequests !== total.requests) throw new Error(`live app ${app.name} request trend disagrees`);
+  const trendBlocked = [...headBlocked, minuteBlocked];
+  const trendRequests = [...headRequests, minuteRequests];
+  for (let i = 0; i < 30; i++) {
+    if (trendBlocked[i] > trendRequests[i]) throw new Error(`live app ${app.name} trend has more blocked than requests`);
   }
-  const spread = (total, length) => {
-    const out = Array(length).fill(0);
-    const base = Math.floor(total / length);
-    let rest = total - base * length;
-    for (let i = 0; i < length; i++) {
-      out[i] = base + (rest > 0 ? 1 : 0);
-      if (rest > 0) rest--;
-    }
-    return out;
+  return {
+    trend_blocked: trendBlocked,
+    trend_lan_blocked: [...headLanBlocked, minuteLanBlocked],
+    trend_requests: trendRequests,
   };
-  const countries = [
-    { country: "US", name: "United States of America", allowed: 261, blocked: 8, observed: 4, map_point: { latitude: 40, longitude: -100 } },
-    { country: "DE", name: "Germany", allowed: 90, blocked: 25, observed: 0, map_point: { latitude: 51, longitude: 10.4 } },
-    { country: "NL", name: "Netherlands", allowed: 18, blocked: 52, observed: 0, map_point: { latitude: 52.1, longitude: 5.1 } },
-    { country: "FR", name: "France", allowed: 46, blocked: 10, observed: 0, map_point: { latitude: 48.85, longitude: 2.35 } },
-  ];
-  const knownInternet = { allowed: sum(countries, "allowed"), blocked: sum(countries, "blocked"), observed: sum(countries, "observed") };
-  if (knownInternet.allowed !== internet.allowed || knownInternet.blocked !== internet.blocked || knownInternet.observed !== internet.observed)
+}
+
+function liveAppItem(app, minute, trends) {
+  const part = minute ? app.minute : { internet: app.internet, lan: app.lan };
+  const internet = { ...part.internet };
+  const lan = { ...part.lan };
+  const requests = internet.requests + lan.requests;
+  const allowed = internet.allowed + lan.allowed;
+  const blocked = internet.blocked + lan.blocked;
+  const observed = internet.observed + lan.observed;
+  if (requests !== allowed + blocked + observed) throw new Error(`live app ${app.name} counts disagree`);
+  return {
+    site_id: app.site_id,
+    name: app.name,
+    status: app.status,
+    usual: app.usual,
+    requests,
+    allowed,
+    blocked,
+    observed,
+    internet,
+    lan,
+    ...trends,
+  };
+}
+
+function liveTotals(items) {
+  const sum = (list, key) => list.reduce((total, item) => total + (key ? item[key] || 0 : item || 0), 0);
+  const totals = {
+    requests: sum(items, "requests"),
+    allowed: sum(items, "allowed"),
+    blocked: sum(items, "blocked"),
+    observed: sum(items, "observed"),
+    internet: {
+      requests: sum(items.map((item) => item.internet), "requests"),
+      allowed: sum(items.map((item) => item.internet), "allowed"),
+      blocked: sum(items.map((item) => item.internet), "blocked"),
+      observed: sum(items.map((item) => item.internet), "observed"),
+    },
+    lan: {
+      requests: sum(items.map((item) => item.lan), "requests"),
+      allowed: sum(items.map((item) => item.lan), "allowed"),
+      blocked: sum(items.map((item) => item.lan), "blocked"),
+      observed: sum(items.map((item) => item.lan), "observed"),
+    },
+  };
+  for (const key of ["requests", "allowed", "blocked", "observed"]) {
+    if (totals.internet[key] + totals.lan[key] !== totals[key]) throw new Error(`live summary fixture disagrees on ${key}`);
+  }
+  return totals;
+}
+
+// 60 half-minute bars for the 30-minute chart. The last two bars are the
+// last minute and match the tiles: 52 requests, 37 blocked, 14 allowed and 1
+// watched only; the blocked bars rise sharply into that last minute.
+function liveWindowTimeline(totals) {
+  const allowedLast = [8, 6];
+  const blockedLast = [17, 20];
+  const observedLast = [0, 1];
+  const allowed = [...liveCurve(totals.allowed - 14, 58, "falling"), ...allowedLast];
+  const blocked = [...liveCurve(totals.blocked - 37, 58, "rising"), ...blockedLast];
+  const observed = [...liveSpread(totals.observed - 1, 58), ...observedLast];
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+  const tail = (list) => list.slice(-2).reduce((a, b) => a + b, 0);
+  if (allowed.length !== 60 || blocked.length !== 60 || observed.length !== 60) throw new Error("live timeline must have 60 steps");
+  if (sum(allowed) !== totals.allowed || sum(blocked) !== totals.blocked || sum(observed) !== totals.observed)
+    throw new Error("live summary fixture timeline disagrees with totals");
+  if (tail(allowed) !== 14 || tail(blocked) !== 37 || tail(observed) !== 1)
+    throw new Error("live summary fixture last minute disagrees with the tiles");
+  return { allowed, blocked, observed };
+}
+
+function liveSummaryFixture(minutes) {
+  const appTrends = new Map(liveFixture.apps.map((app) => [app.site_id, liveAppTrends(app)]));
+  const windowItems = liveFixture.apps.map((app) => liveAppItem(app, false, appTrends.get(app.site_id)));
+  const minuteItems = liveFixture.apps.map((app) => liveAppItem(app, true, appTrends.get(app.site_id)));
+  const totals = liveTotals(windowItems);
+  const minuteTotals = liveTotals(minuteItems);
+  if (totals.requests !== 1088 || totals.allowed !== 990 || totals.blocked !== 97 || totals.observed !== 1)
+    throw new Error("live summary fixture window totals changed");
+  if (minuteTotals.requests !== 52 || minuteTotals.allowed !== 14 || minuteTotals.blocked !== 37 || minuteTotals.observed !== 1)
+    throw new Error("live summary fixture minute totals changed");
+  const countries = liveFixture.countries;
+  const sum = (list, key) => list.reduce((total, item) => total + item[key], 0);
+  if (sum(countries, "allowed") !== totals.internet.allowed || sum(countries, "blocked") !== totals.internet.blocked || sum(countries, "observed") !== totals.internet.observed)
     throw new Error("live summary fixture country counts disagree with internet totals");
-  const curve = (total, length, mode) => {
-    const weights = Array.from({ length }, (_, i) => {
-      const t = length === 1 ? 1 : i / (length - 1);
-      if (mode === "rising") return 0.2 + t * t * 3.8;
-      if (mode === "falling") return 2.4 - t * 1.8;
-      return 1;
-    });
-    const weightSum = weights.reduce((a, b) => a + b, 0);
-    const out = weights.map((w) => Math.floor((total * w) / weightSum));
-    let rest = total - out.reduce((a, b) => a + b, 0);
-    for (let i = 0; i < length && rest > 0; i++, rest--) out[length - 1 - i] += 1;
-    return out;
-  };
-  for (const item of items)
-    item.trend_requests = curve(item.requests, 30, item.status === "under_attack" ? "rising" : "flat");
-  const requestTrendTotal = items.reduce((total, item) => total + item.trend_requests.reduce((a, b) => a + b, 0), 0);
-  if (requestTrendTotal !== appTotal.requests)
-    throw new Error("live summary fixture request trends disagree with application requests");
-  const steps = minutes === 1 ? 2 : 60;
-  const allowed = curve(totals.allowed, steps, "falling");
-  const blocked = curve(totals.blocked, steps, "rising");
-  const observedTimeline = spread(totals.observed, steps);
-  if (sum(allowed, null) !== totals.allowed || sum(blocked, null) !== totals.blocked || sum(observedTimeline, null) !== totals.observed)
-    throw new Error("live summary fixture trend disagrees with totals");
   const incident = {
     kind: "login_guessing",
     kind_name: "Login guessing",
     level: "attack",
     count: 62,
-    per_minute: 37,
+    per_minute: 26,
     applications: [{ site_id: 1, name: sites[0]?.name || "Cloud" }],
     applications_omitted: 0,
-    sources: [{ country: "NL", name: "Netherlands", count: 34 }],
+    sources: [{ country: "NL", name: "Netherlands", count: 26 }],
     sources_omitted: 0,
-    main_address: { address: "203.0.113.42", names: ["Office egress"], lan: false, blocked: 26 },
+    main_address: { address: "203.0.113.42", names: ["Remote team"], lan: false, blocked: 20 },
     first_seen: "2026-12-25T14:40:00Z",
     last_seen: NOW,
     got_through: 4,
@@ -596,18 +755,20 @@ function liveSummaryFixture(minutes) {
     kind_name: "Scanner probes",
     level: "raised",
     count: 35,
-    per_minute: 15,
+    per_minute: 11,
     applications: [{ site_id: 2, name: sites[1]?.name || "API" }],
     applications_omitted: 0,
-    sources: [{ country: "DE", name: "Germany", count: 15 }],
+    sources: [{ country: "DE", name: "Germany", count: 11 }],
     sources_omitted: 0,
-    main_address: { address: "203.0.113.17", lan: false, blocked: 22 },
+    main_address: { address: "203.0.113.17", names: ["Remote team"], lan: false, blocked: 9 },
     first_seen: "2026-12-25T14:41:00Z",
     last_seen: NOW,
     got_through: 0,
     got_through_observed: 0,
     advice: { code: "monitor_scanner", text: "Scanner probes are common on a public address. Keep the applications up to date." },
   };
+  if (incident.per_minute + secondIncident.per_minute !== minuteTotals.blocked)
+    throw new Error("live summary fixture incidents do not add up to blocked a minute");
   const result = {
     minutes,
     filters: {},
@@ -615,82 +776,93 @@ function liveSummaryFixture(minutes) {
       state: "attack",
       code: "under_attack",
       headline: "Login guessing on Customer portal. Aegis is stopping it.",
-      message: "37 attempts in the last minute, mostly from Netherlands. 4 requests from the same addresses got in (1 watched only), so check them. 1 other incident to look at.",
+      message: "26 attempts in the last minute, mostly from Netherlands. 4 requests from the same addresses got in (1 watched only), so check them. 1 other incident to look at.",
       got_through: 4,
       advice: incident.advice,
     },
     incidents: { items: [incident, secondIncident], omitted: 0 },
     totals,
-    applications: { items, omitted: 0, idle: [], idle_omitted: 0 },
+    applications: { items: windowItems, omitted: 0, idle: liveFixture.idle, idle_omitted: 0 },
     sources: {
       gateway: { public_ip: "198.51.100.10", country: "US", region: "Oregon", map_point: { latitude: 44, longitude: -120.5 } },
       countries,
       omitted: 0,
-      lan,
+      lan: totals.lan,
       unknown: { requests: 0, allowed: 0, blocked: 0, observed: 0 },
     },
-    timeline: { step_seconds: 30, from: new Date(Date.parse(NOW) - minutes * 60000).toISOString(), to: NOW, allowed, blocked, observed: observedTimeline },
+    timeline: {
+      step_seconds: 30,
+      from: new Date(Date.parse(NOW) - minutes * 60000).toISOString(),
+      to: NOW,
+      ...liveWindowTimeline(totals),
+    },
     top: {
-      kinds: [{ kind: "login_guessing", name: "Login guessing", blocked: 62, observed: 0 }, { kind: "scanner_probes", name: "Scanner probes", blocked: 35, observed: 0 }],
+      kinds: [
+        { kind: "login_guessing", name: "Login guessing", blocked: 62, observed: 0 },
+        { kind: "scanner_probes", name: "Scanner probes", blocked: 35, observed: 1 },
+      ],
       kinds_omitted: 0,
-      stopped_addresses: [{ address: "203.0.113.42", names: ["Office egress"], lan: false, blocked: 60 }, { address: "203.0.113.17", lan: false, blocked: 22 }, { address: "203.0.113.9", lan: false, blocked: 15 }],
+      stopped_addresses: [
+        { address: "203.0.113.42", names: ["Remote team"], lan: false, blocked: 60, observed: 1 },
+        { address: "203.0.113.17", names: ["Remote team"], lan: false, blocked: 22, observed: 0 },
+        { address: "203.0.113.9", names: ["Remote team"], lan: false, blocked: 15, observed: 0 },
+      ],
       stopped_addresses_omitted: 0,
-      rules: [{ rule_id: 942100, blocked: 60, observed: 0 }, { rule_id: 949110, blocked: 30, observed: 0 }, { rule_id: 941100, blocked: 7, observed: 0 }],
+      rules: [{ rule_id: 913100, blocked: 35, observed: 1 }],
       rules_omitted: 0,
       countries,
       countries_omitted: 0,
     },
-    coverage: { at: NOW, from: new Date(Date.parse(NOW) - minutes * 60000).toISOString(), to: NOW, complete: true, lost_events: 0, lost_by_cause: { queue_full: 0, database_unavailable: 0, crash_recovery: 0 }, retained_hours: 24, retention_limited: false, truncated: false },
+    coverage: {
+      at: NOW,
+      from: new Date(Date.parse(NOW) - minutes * 60000).toISOString(),
+      to: NOW,
+      complete: true,
+      lost_events: 0,
+      lost_by_cause: { queue_full: 0, database_unavailable: 0, crash_recovery: 0 },
+      retained_hours: 24,
+      retention_limited: false,
+      truncated: false,
+    },
   };
-  if (minutes === 1) return docMinuteSummary(result);
+  if (minutes === 1) return docMinuteSummary(result, minuteItems, minuteTotals);
   return result;
 }
 
-// Last-minute answer for the documentation sample: figures, application,
-// countries and two-bar timeline all add up to the same 52 requests.
-function docMinuteSummary(base) {
-  const totals = {
-    requests: 52,
-    allowed: 14,
-    blocked: 37,
-    observed: 1,
-    internet: { requests: 47, allowed: 11, blocked: 35, observed: 1 },
-    lan: { requests: 5, allowed: 3, blocked: 2, observed: 0 },
-  };
-  const app = {
-    ...base.applications.items[0],
-    requests: 52,
-    allowed: 14,
-    blocked: 37,
-    observed: 1,
-    status: "under_attack",
-    internet: { ...totals.internet },
-    lan: { ...totals.lan },
-  };
-  const countries = [
-    { country: "NL", name: "Netherlands", allowed: 2, blocked: 34, observed: 1, map_point: { latitude: 52.1, longitude: 5.1 } },
-    { country: "US", name: "United States of America", allowed: 9, blocked: 1, observed: 0, map_point: { latitude: 40, longitude: -100 } },
-  ];
+// Last-minute answer for the documentation sample: the same requests as the
+// last two chart bars, split across four applications, three countries and two
+// incidents (login guessing 26 + scanner probes 11 = 37 blocked of 52).
+function docMinuteSummary(base, minuteItems, minuteTotals) {
+  const countries = liveFixture.minuteCountries;
+  const sum = (list, key) => list.reduce((total, item) => total + item[key], 0);
+  if (sum(countries, "allowed") !== minuteTotals.internet.allowed || sum(countries, "blocked") !== minuteTotals.internet.blocked || sum(countries, "observed") !== minuteTotals.internet.observed)
+    throw new Error("live minute summary countries disagree with internet totals");
+  const minuteIncidents = base.incidents.items.map((item) => ({
+    ...item,
+    count: item.per_minute,
+    first_seen: item.kind === "login_guessing" ? "2026-12-25T14:59:03Z" : "2026-12-25T14:59:09Z",
+  }));
   return {
     ...base,
     minutes: 1,
-    totals,
-    applications: { ...base.applications, items: [app], idle: [], idle_omitted: 0 },
-    sources: { ...base.sources, countries, lan: { ...totals.lan }, unknown: { requests: 0, allowed: 0, blocked: 0, observed: 0 } },
-    timeline: {
-      step_seconds: 30,
-      from: new Date(Date.parse(NOW) - 60000).toISOString(),
-      to: NOW,
-      allowed: [7, 7],
-      blocked: [18, 19],
-      observed: [0, 1],
-    },
+    incidents: { items: minuteIncidents, omitted: 0 },
+    totals: minuteTotals,
+    applications: { items: minuteItems, omitted: 0, idle: liveFixture.idle, idle_omitted: 0 },
+    sources: { ...base.sources, countries, lan: minuteTotals.lan, unknown: { requests: 0, allowed: 0, blocked: 0, observed: 0 } },
+    timeline: { step_seconds: 30, from: new Date(Date.parse(NOW) - 60000).toISOString(), to: NOW, allowed: [8, 6], blocked: [17, 20], observed: [0, 1] },
     top: {
-      kinds: [{ kind: "login_guessing", name: "Login guessing", blocked: 30, observed: 0 }, { kind: "scanner_probes", name: "Scanner probes", blocked: 7, observed: 0 }],
+      kinds: [
+        { kind: "login_guessing", name: "Login guessing", blocked: 26, observed: 0 },
+        { kind: "scanner_probes", name: "Scanner probes", blocked: 11, observed: 1 },
+      ],
       kinds_omitted: 0,
-      stopped_addresses: [{ address: "203.0.113.42", names: ["Office egress"], lan: false, blocked: 30 }, { address: "203.0.113.17", lan: false, blocked: 7 }],
+      stopped_addresses: [
+        { address: "203.0.113.42", names: ["Remote team"], lan: false, blocked: 20, observed: 1 },
+        { address: "203.0.113.17", names: ["Remote team"], lan: false, blocked: 9, observed: 0 },
+        { address: "203.0.113.9", names: ["Remote team"], lan: false, blocked: 8, observed: 0 },
+      ],
       stopped_addresses_omitted: 0,
-      rules: [{ rule_id: 942100, blocked: 30, observed: 1 }, { rule_id: 949110, blocked: 7, observed: 0 }],
+      rules: [{ rule_id: 913100, blocked: 11, observed: 1 }],
       rules_omitted: 0,
       countries,
       countries_omitted: 0,
@@ -698,7 +870,6 @@ function docMinuteSummary(base) {
     coverage: { ...base.coverage, from: new Date(Date.parse(NOW) - 60000).toISOString() },
   };
 }
-
 const challengeHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Verify your request · Aegis WAF</title><style>*{box-sizing:border-box}body{margin:0;background:#10181e;color:#e4edf1;font:16px/1.6 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}main{max-width:460px;width:100%;padding:32px;border:1px solid #30414b;border-radius:16px;background:#18232b}h1{font-size:25px;margin-top:0}.muted{color:#a3b4be}label{display:block;margin:16px 0 8px}input,button{font:inherit;border-radius:8px;padding:12px;width:100%}input{background:#10181e;color:#fff;border:1px solid #58716d}button{margin-top:16px;background:#78d8bc;color:#10211e;border:0;cursor:pointer;font-weight:650}.secondary{background:transparent;color:#a3b4be;border:1px solid #30414b}img,audio{max-width:100%;display:block;margin:16px auto}small{display:block;margin-top:24px;overflow-wrap:anywhere}a{color:#78d8bc}</style></head><body><main><h1>Verify your request</h1><p role="status">Enter the six digits shown in the image.</p><p class="muted">This request needs a quick check before reaching the application.</p><img src="/challenge-image" width="240" height="80" alt="Six-digit verification image. An audio alternative is available below."><audio controls preload="none" aria-label="Listen to the six verification digits"><source src="/challenge-audio" type="audio/wav"></audio><form action="/verify" method="post"><input type="hidden" name="csrf" value="example-csrf"><label for="answer">Enter the six digits</label><input id="answer" name="answer" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="off"><button type="submit">Verify and continue</button><button class="secondary" type="submit" name="refresh" value="1" formnovalidate>Get a new challenge</button></form><small class="muted">Self-hosted verification by Aegis WAF. No external CAPTCHA service is contacted. Verification does not exempt requests from other security checks.</small></main></body></html>`;
 
 const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80"><rect width="240" height="80" rx="8" fill="#10181e"/><path d="M8 54C40 20 76 66 112 30s72 44 120 6" stroke="#58716d" stroke-width="2" fill="none"/><text x="120" y="50" font-family="monospace" font-size="34" font-weight="700" letter-spacing="6" text-anchor="middle" fill="#e4edf1">482913</text></svg>`;
@@ -813,33 +984,10 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
         limit: 200,
         window_seconds: 60,
         refresh_seconds: 1,
-        events: accessRows.slice(0, 5).map((r, i) => ({
-          id: 900 + i,
-          at: NOW,
-          site_id: r.site_id,
-          site_name: sites.find((s) => s.id === r.site_id)?.name || "No matching application",
-          method: r.method,
-          status: r.status,
-          blocked: r.blocked,
-          peer: r.peer,
-          country: r.country || "US",
-          region_code: r.region_code || "",
-          region_name: r.region_name || "",
-          path_class: r.path_class || "/",
-          kind: r.blocked ? "login_guessing" : "",
-          kind_name: r.blocked ? "Login guessing" : "",
-          rule_ids: r.blocked ? ["942100"] : [],
-          result: r.blocked ? "blocked" : "allowed",
-          observed: false,
-          client_objects: r.client_objects || [],
-          response_source: r.response_source || "upstream",
-          location_source: r.location_source || "geoip",
-          source_network: i === 0 ? "lan" : "internet",
-          map_point: { latitude: 40.7, longitude: -74 },
-        })),
+        events: liveEvents,
         gateway_location: { country: "US", public_ip: "198.51.100.10", region: "Oregon", map_point: { latitude: 44, longitude: -120.5 } },
       };
-      else if (/^\/api\/live-traffic\/applications\/\d+$/.test(p)) json = { site_id: 1, at: NOW, window_seconds: 60, blocked: 71, stopped: 71, lan_blocked: 0, internet_blocked: 71, types: [{ name: "Login guessing", count: 44 }], sources: [{ address: "203.0.113.42", count: 44 }], recent: [] };
+      else if (/^\/api\/live-traffic\/applications\/\d+$/.test(p)) json = { site_id: 1, at: NOW, window_seconds: 60, blocked: 26, stopped: 26, lan_blocked: 0, internet_blocked: 26, types: [{ name: "Login guessing", count: 26 }], sources: [{ address: "203.0.113.42", count: 20 }], recent: [] };
       else if (/^\/api\/application-declarations\/\d+$/.test(p)) json = { site_id: Number(p.split("/").pop()), revision: 1, declarations: [{ path_prefix: "/kb/articles", location: "form", field_name: "body", content_type: "rich-text" }] };
       else {
         unknown.add(p);
