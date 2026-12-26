@@ -63,6 +63,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
 | `GET /api/policies` | read |
+| `GET /api/policies/{id}` | read |
 | `GET /api/policy-capacity` | read |
 | `GET /api/protection-settings` | read |
 | `GET /api/rate-state` | read |
@@ -108,6 +109,7 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/policies/{id}/canary-credentials` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/rate-state/test` | configuration |
+| `POST /api/request-explanations` | evidence |
 | `POST /api/rule-feeds` | enforce |
 | `POST /api/rule-feeds/{id}/import` | enforce |
 | `POST /api/rule-feeds/{id}/sync` | enforce |

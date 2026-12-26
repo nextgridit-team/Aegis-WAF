@@ -2,12 +2,14 @@ package app
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Percentages in front of a bracket (issue #483), part of prose confirmation.
@@ -34,7 +36,9 @@ import (
 //     letters stands in front of the first bracketed percentage, so the value
 //     is text and not an expression of its own.
 //   - No word can begin a statement, change data, call a function with an
-//     effect or form an operator or clause in SQL.
+//     effect or form an operator or clause in SQL, neither in the value as it
+//     stands nor in the folded image of it that an application which folds
+//     characters reads.
 //
 // Such a value has no quote to end a string, no comparison, no comment, no
 // nested bracket, no operator beside a percentage and no clause to continue a
@@ -107,23 +111,80 @@ var percentageReserved = wordSet(`
 	unhex union unique unknown until update updatexml using uuid value values
 	version waitfor when where while window with within without xor`)
 
-// percentageArguments remembers, per request, whether all raw values of an
-// argument are percentage texts, so a repeated parameter is parsed once.
-type percentageArguments map[proseVerdict]bool
+// percentageArguments remembers, per request, the raw values of an argument
+// and whether they are all percentage texts, so a repeated parameter is
+// parsed once. The matched text is checked on every match, because the
+// engine can match one argument on several forms of its value.
+type percentageArguments map[proseVerdict]*percentageMemo
+
+// percentageMemo is the remembered verdict on one request argument.
+type percentageMemo struct {
+	// values are the argument's raw values, as the collection holds them.
+	values []string
+	// only reports whether every value is a text with a percentage in front
+	// of a bracket.
+	only bool
+}
 
 // confirmed reports whether every raw value of the matched argument and the
-// transformed text the rule matched are percentage texts.
+// text the rule matched are percentage texts. The memo covers the raw values
+// only; the matched text is checked on every match, because the engine can
+// match one argument on several values, each in the form of that match.
 func (m percentageArguments) confirmed(state plugintypes.TransactionState, data types.MatchData) bool {
 	if m == nil || state == nil {
 		return false
 	}
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
-	verdict, known := m[argument]
+	remembered, known := m[argument]
 	if !known {
-		verdict = onlyPercentages(argumentValues(state, data)) && isPercentageText(data.Value())
-		m[argument] = verdict
+		values := argumentValues(state, data)
+		remembered = &percentageMemo{values: values, only: onlyPercentages(values)}
+		m[argument] = remembered
 	}
-	return verdict
+	return remembered.only && percentageMatchedText(remembered.values, data.Value())
+}
+
+// percentageMatchedText reports whether the text a rule matched is a
+// percentage text, either as it stands or as the engine's escaped image of
+// one of the argument's values. The engine escapes every character outside
+// ASCII into %u form before it decodes those escapes again, and a value the
+// raw check accepted holds no such escape, so a stage value that carries the
+// escapes is accepted only as the image of one of the argument's values,
+// which the raw check already read. A form that is neither percentage text
+// as it stands nor such an image keeps the rule's weight.
+func percentageMatchedText(values []string, value string) bool {
+	if isPercentageText(value) {
+		return true
+	}
+	if !strings.Contains(value, "%u") {
+		return false
+	}
+	for _, raw := range values {
+		if value == percentageEscaped(raw) {
+			return true
+		}
+	}
+	return false
+}
+
+// percentageEscaped writes a value as the engine's unicode escaping writes
+// it: every character outside ASCII as %u followed by the character's code
+// point in lowercase hexadecimal, padded to four digits.
+func percentageEscaped(value string) string {
+	var b strings.Builder
+	for _, r := range value {
+		if r < utf8.RuneSelf {
+			b.WriteRune(r)
+			continue
+		}
+		digits := strconv.FormatUint(uint64(r), 16)
+		b.WriteString("%u")
+		for i := len(digits); i < 4; i++ {
+			b.WriteByte('0')
+		}
+		b.WriteString(digits)
+	}
+	return b.String()
 }
 
 // onlyPercentages reports whether there is a value and every value is a text
@@ -139,7 +200,9 @@ func onlyPercentages(values []string) bool {
 }
 
 // isPercentageText reports whether a value is ordinary text with a percentage
-// in front of a bracket and no SQL operator or clause beside or inside it.
+// in front of a bracket and no SQL operator or clause beside or inside it,
+// also in the folded image of the value that an application which folds
+// characters reads.
 func isPercentageText(value string) bool {
 	if len(value) > percentageMaxBytes || !utf8.ValidString(value) || strings.ContainsAny(value, "\x00\x0b\x0c\r\n") {
 		return false
@@ -150,7 +213,17 @@ func isPercentageText(value string) bool {
 	if !percentageNumbers(value) || !percentageSigns(value) || !percentageBracketsOK(value) {
 		return false
 	}
-	return !percentageSQLWord(value)
+	return !percentageSQLWord(value) && !percentageFoldedSQLWord(value)
+}
+
+// percentageFoldedSQLWord reports whether folding the value, as applications
+// that fold characters do, reveals a word that can begin a statement, change
+// data, call a function with an effect or form an operator or clause in SQL.
+// A value whose characters are already such words is caught by
+// percentageSQLWord; folding only matters where it changes the text.
+func percentageFoldedSQLWord(value string) bool {
+	folded := norm.NFKC.String(value)
+	return folded != value && percentageSQLWord(folded)
 }
 
 // percentageNumbers reports whether every percent sign of a value belongs to

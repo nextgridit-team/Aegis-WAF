@@ -23,7 +23,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | Request line + header bytes (`MaxHeaderBytes`) | 1 MiB | fixed |
 | HTTP/2 concurrent streams (`SETTINGS_MAX_CONCURRENT_STREAMS`) | 250 per connection (Go `http2` default); further streams get `RST_STREAM REFUSED_STREAM` | fixed |
 | HTTP/2 header-list size (HPACK output, CONTINUATION and HPACK bombs) | 1 MiB decoded header-list budget following `MaxHeaderBytes`; a header block that decodes past the budget is truncated and answered 431, and encoded frames past it close the connection with `GOAWAY PROTOCOL_ERROR` (a malformed HPACK block gets `GOAWAY COMPRESSION_ERROR`) | fixed |
-| HTTP/2 rapid reset | no per-connection reset budget: each opened-and-reset stream is released (Go `http2`); the harness measures about 0.3 ms CPU per cycle (13.3 CPU-seconds for 50,000 cycles), bounded only by connection and CPU resources (see #517) | fixed |
+| HTTP/2 rapid reset | 100 client `RST_STREAM` frames per connection in a 10 s window: past the budget the connection is closed, with `GOAWAY` `ENHANCE_YOUR_CALM` (11) when the server is between frames, and the reset stream is not processed | fixed |
 | Request `Content-Encoding` decompression | none: Aegis decodes no compressed request bodies; a compressed body is inspected as opaque bytes within the body limit (and rejected by the content-type or parse rules when it does not parse) | fixed |
 | TLS ClientHello peek for opt-in fingerprinting | 64 KiB | fixed |
 | Internal proxy copy buffer | 32 KiB per direction | fixed |
@@ -144,10 +144,9 @@ with attacker-chosen cardinality.
 
 ## Known gaps found by the harness
 
-Two gaps from the adversarial runs are tracked as separate fixes, not relaxed here:
+One gap from the adversarial runs is tracked as a separate fix, not relaxed here:
 
 - Slow request bodies hold the shared 64 inspection reservations, so one client issuing 64+ slow streams returns 503 to concurrent legitimate requests (#515).
-- HTTP/2 rapid reset has no per-connection reset budget (#517): 50,000 opened-and-reset streams cost about 13 CPU-seconds and are not refused, so the harness records the case as a finding while the measured average stays above 0.5 CPU cores.
 
 ## Measuring the bounds
 

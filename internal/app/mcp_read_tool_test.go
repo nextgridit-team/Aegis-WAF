@@ -100,7 +100,7 @@ func TestAgentSkillMentionsManagementRead(t *testing.T) {
 func TestManagementReadToolHints(t *testing.T) {
 	f := newManagementReadFixture(t)
 	for name, session := range map[string]boundaryClient{"read": f.read, "full": f.full, "scoped": f.scoped} {
-		tools, e := session.session.ListTools(session.ctx, nil)
+		tools, e := mcpListTools(session.session)
 		if e != nil {
 			t.Fatal(e)
 		}
