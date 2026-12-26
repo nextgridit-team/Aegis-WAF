@@ -20,6 +20,7 @@ func samlNamedAttribute(attributes, value string) string {
 // them turns into a command.
 func TestSAMLOrdinaryValuesPass(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, message := range map[string]string{
 		"attribute mail":       samlMessage("", samlNamedAttribute(`Name="mail"`, "dana@example.com")),
 		"friendly name":        samlMessage("", samlNamedAttribute(`Name="urn:oid:0.9.2342.19200300.100.1.3" FriendlyName="mail"`, "dana@example.com")),
@@ -28,7 +29,7 @@ func TestSAMLOrdinaryValuesPass(t *testing.T) {
 		"numeric reference":    samlMessage("", samlAttributeValue("Parts &#38; service")),
 		"address of a network": samlMessage(` Destination="https://192.0.2.7/saml/acs?"`, samlAttributeValue("https://192.0.2.7/idp?")),
 	} {
-		if result, blocked := samlInspect(t, message, nil); blocked || len(result.SAMLConfirmed) == 0 {
+		if result, blocked := samlInspectWith(a, runtime, options, message); blocked || len(result.SAMLConfirmed) == 0 {
 			t.Errorf("%s: blocked=%v confirmed=%v ids=%v", name, blocked, result.SAMLConfirmed, result.RuleIDs)
 		}
 	}
@@ -51,8 +52,9 @@ func TestSAMLValuesAreInspected(t *testing.T) {
 	for attribute := range samlValueAttributes {
 		messages[attribute] = samlMessage("", `<saml:Attribute `+attribute+`="x; cat /etc/passwd"/>`)
 	}
+	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, message := range messages {
-		if result, blocked := samlInspect(t, message, nil); !blocked || len(result.SAMLConfirmed) == 0 || len(result.Decoded) == 0 {
+		if result, blocked := samlInspectWith(a, runtime, options, message); !blocked || len(result.SAMLConfirmed) == 0 || len(result.Decoded) == 0 {
 			t.Errorf("%s: blocked=%v confirmed=%v decoded=%v", name, blocked, result.SAMLConfirmed, result.Decoded)
 		}
 	}
@@ -71,14 +73,20 @@ func TestSAMLValuesBeyondTheBounds(t *testing.T) {
 		return samlMessage("", content.String()+samlAttributeValue(last))
 	}
 	low := func(o *managedSignatureOptions) { o.ArgumentLimit = 10 }
+	a, runtime, options := proseRuntime(t, "block", nil)
+	lowA, lowRuntime, lowOptions := proseRuntime(t, "block", low)
 	for name, tc := range map[string]struct {
 		values int
-		mutate func(*managedSignatureOptions)
-	}{"within": {20, nil}, "many values": {samlMaxValues, nil}, "argument limit": {20, low}} {
-		if result, blocked := samlInspect(t, groups(tc.values, "Dana"), tc.mutate); blocked {
+		low    bool
+	}{"within": {20, false}, "many values": {samlMaxValues, false}, "argument limit": {20, true}} {
+		inspector, inspectorRuntime, inspectorOptions := a, runtime, options
+		if tc.low {
+			inspector, inspectorRuntime, inspectorOptions = lowA, lowRuntime, lowOptions
+		}
+		if result, blocked := samlInspectWith(inspector, inspectorRuntime, inspectorOptions, groups(tc.values, "Dana")); blocked {
 			t.Errorf("%s: an ordinary message was blocked: %v", name, result.RuleIDs)
 		}
-		if _, blocked := samlInspect(t, groups(tc.values, "x; cat /etc/passwd"), tc.mutate); !blocked {
+		if _, blocked := samlInspectWith(inspector, inspectorRuntime, inspectorOptions, groups(tc.values, "x; cat /etc/passwd")); !blocked {
 			t.Errorf("%s: the attack in the last value passed", name)
 		}
 	}

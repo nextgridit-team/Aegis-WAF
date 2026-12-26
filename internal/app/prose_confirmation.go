@@ -47,7 +47,9 @@ import (
 // well-formed XML document and inspects its element text and attribute values
 // on their own. 930120 does not count on text that mentions a file (issue
 // #371, file_mentions.go), and 932280 not on the counts of regular
-// expressions (issue #397, regex_counts.go). 942100, 942151 and 933160 do not
+// expressions (issue #397, regex_counts.go). 600010 and the Unix command rules
+// 932230, 932235 and 932250 do not count on a directory distinguished name or
+// configurable filter (issue #570, directory_settings.go). 942100, 942151 and 933160 do not
 // count on calculations (issue #432, calculation_confirmation.go), 942100
 // not on a percentage in front of a bracket (issue #483,
 // percentage_confirmation.go), and 942100 and 942151 not on ordinary function
@@ -61,7 +63,8 @@ import (
 // allergen legends whose whole field is a menu document (issue #568,
 // menu_legends.go). 944130 does not count on a Java exception report in a
 // request argument or a form or text request body (issue #492,
-// java_exceptions.go).
+// java_exceptions.go). 941170 does not count on a theme custom CSS stylesheet
+// with a font or theme import (issue #569, css_stylesheet.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -280,6 +283,8 @@ type waiverContext struct {
 	structured structuredArguments
 	// percentages is the per-argument memo of percentage_confirmation.go.
 	percentages percentageArguments
+	// stylesheets is the per-argument memo of css_stylesheet.go.
+	stylesheets stylesheetArguments
 	// expressions is the per-argument memo of function_call_confirmation.go.
 	expressions expressionArguments
 	markup      waiverFamily
@@ -313,6 +318,8 @@ type waiverContext struct {
 func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
+	case directorySettingRule(id) && directorySetting(state, data):
+		return true
 	case w.calculationArgument(state, id, data):
 		return true
 	case w.geometryArgument(state, id, data):
@@ -346,6 +353,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
 	case id == filterRule:
 		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
+	case id == cssImportRule && w.cssStylesheetClaimed(state, data):
+		return true
 	case !proseConfirmable(id):
 		return false
 	case xmlMatchVariable(data.Variable().Name()):
@@ -463,6 +472,21 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 	}
 }
 
+// inboundAnomalyScore reads CRS's inbound anomaly score from the transaction
+// state when the engine exposes it. The live threshold decision and the
+// explanation both report this one value.
+func inboundAnomalyScore(tx types.Transaction) (int, bool) {
+	state, ok := tx.(plugintypes.TransactionState)
+	if !ok {
+		return 0, false
+	}
+	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
+	if e != nil {
+		return 0, false
+	}
+	return score, true
+}
+
 // proseDecision applies the anomaly threshold with unconfirmed weight
 // removed: prose weight and 942550 weight on quoted placeholders (issue #308)
 // when prose confirmation is set, grammar weight on
@@ -492,8 +516,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	if !ok {
 		return true, true, outcome
 	}
-	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
-	if e != nil {
+	score, ok := inboundAnomalyScore(tx)
+	if !ok {
 		return true, true, outcome
 	}
 	ctx := waiverContext{
@@ -506,6 +530,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		search:         waiverFamily{seen: map[int]bool{}},
 		structured:     structuredArguments{},
 		percentages:    percentageArguments{},
+		stylesheets:    stylesheetArguments{},
 		expressions:    expressionArguments{},
 		quoted:         waiverFamily{seen: map[int]bool{}},
 		quotedArgs:     placeholderArguments{},
