@@ -17,7 +17,7 @@ type liveTrafficQuery struct {
 
 // liveTrafficParamNames are the query parameters the bounded event tail
 // accepts. A mistyped parameter is refused rather than silently widening the
-// tail, as it is on the summary.
+// tail, as on the summary.
 var liveTrafficParamNames = map[string]bool{
 	"site_id": true, "country": true, "source": true, "exclude_local": true, "client_ip": true,
 	"kind": true, "rule_id": true, "result": true, "q": true,
@@ -25,12 +25,14 @@ var liveTrafficParamNames = map[string]bool{
 
 // parseLiveTrafficQuery reads the request's filters: the Hide LAN traffic
 // switch, the optional application selection and the same country, source,
-// address, kind, rule, result and text filters the summary takes.
+// address, kind, rule, result and text filters the summary takes. Unknown
+// parameters are refused by name, as on the access-log listing, so a mistyped
+// filter cannot silently widen the view.
 func parseLiveTrafficQuery(r *http.Request) (liveTrafficQuery, error) {
 	values := r.URL.Query()
 	for name := range values {
 		if !liveTrafficParamNames[name] {
-			return liveTrafficQuery{}, invalid("unknown parameter " + name)
+			return liveTrafficQuery{}, invalid("unknown filter " + name)
 		}
 	}
 	filter, e := parseLiveFilter(values)
