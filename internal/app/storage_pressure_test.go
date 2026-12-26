@@ -483,6 +483,74 @@ func TestStoragePressureLeavesRetentionUnchanged(t *testing.T) {
 	}
 }
 
+// A failed storage sample increments a metrics gauge so a scraper can tell a
+// held gauge reading from a fresh one; the count survives recovery.
+func TestStorageSampleFailureExposed(t *testing.T) {
+	t.Parallel()
+	cfg := testDB(t)
+	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
+	a := newTestReplica(t, cfg)
+	ctx := context.Background()
+	if _, e := a.db.Exec(ctx, "ALTER TABLE storage_samples RENAME TO storage_samples_broken"); e != nil {
+		t.Fatal(e)
+	}
+	restore := func() {
+		if _, e := a.db.Exec(ctx, "ALTER TABLE IF EXISTS storage_samples_broken RENAME TO storage_samples"); e != nil {
+			t.Error(e)
+		}
+	}
+	t.Cleanup(restore)
+	a.sampleStorage(ctx)
+	if value, ok := metricGauge(t, a.prom, "aegis_storage_sample_failures"); !ok || value != 1 {
+		t.Fatalf("storage sample failure gauge = %v found=%v", value, ok)
+	}
+	restore()
+	a.sampleStorage(ctx)
+	if value, ok := metricGauge(t, a.prom, "aegis_storage_sample_failures"); !ok || value != 1 {
+		t.Fatalf("failure count not retained after recovery: %v found=%v", value, ok)
+	}
+}
+
+// A failed storage read never fails GET /api/status: the rest of the payload
+// stays available, storage falls back to the worker's last snapshot, and
+// without a snapshot the state is reported unavailable.
+func TestStatusSurvivesStorageReadFailure(t *testing.T) {
+	t.Parallel()
+	cfg := testDB(t)
+	cfg.SnapshotCacheFile = filepath.Join(t.TempDir(), "snapshot")
+	a := newTestReplica(t, cfg)
+	ctx := context.Background()
+	api := storageTestManagement(t, a, cfg)
+	if _, e := a.db.Exec(ctx, "ALTER TABLE storage_samples RENAME TO storage_samples_broken"); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() {
+		if _, e := a.db.Exec(ctx, "ALTER TABLE IF EXISTS storage_samples_broken RENAME TO storage_samples"); e != nil {
+			t.Error(e)
+		}
+	})
+	snap := storageStatus{DatabaseBytes: 4242, Volume: storageVolumeAvailable, State: storageStateWarning}
+	a.storageSnapshot.Store(&snap)
+	var payload struct {
+		ConfigurationVersion int64         `json:"configuration_version"`
+		DatabaseAvailable    bool          `json:"database_available"`
+		Storage              storageStatus `json:"storage"`
+	}
+	if e := json.Unmarshal(api.call("GET", "/api/status", nil, 200), &payload); e != nil {
+		t.Fatal(e)
+	}
+	if !payload.DatabaseAvailable || payload.Storage.DatabaseBytes != snap.DatabaseBytes || payload.Storage.State != snap.State {
+		t.Fatalf("status did not fall back to the snapshot: %+v", payload)
+	}
+	a.storageSnapshot.Store(nil)
+	if e := json.Unmarshal(api.call("GET", "/api/status", nil, 200), &payload); e != nil {
+		t.Fatal(e)
+	}
+	if !payload.DatabaseAvailable || payload.Storage.Volume != "unavailable" || payload.Storage.State != "unavailable" || payload.Storage.DatabaseBytes != 0 {
+		t.Fatalf("status without snapshot wrong: %+v", payload)
+	}
+}
+
 func TestReadVolumeSpace(t *testing.T) {
 	if _, _, ok := readVolumeSpace(""); ok {
 		t.Fatal("unset volume path reported a volume")

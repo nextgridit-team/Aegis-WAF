@@ -294,10 +294,7 @@ func (a *App) Management() http.Handler {
 		if s := a.active.Load(); s != nil {
 			v = s.version
 		}
-		storage, err := a.storageStatus(r.Context())
-		if err != nil {
-			return err
-		}
+		storage := a.storageStatusForEndpoint(r.Context())
 		respond(w, 200, map[string]any{"configuration_version": v, "database_available": a.dbOK.Load(), "propagation_seconds": a.cfg.Refresh.Seconds(), "dropped_evidence_samples": a.evidenceDropped.Load(), "background_worker_panics": a.workerPanics.Load(), "snapshot_cache_enabled": a.cfg.SnapshotCacheFile != "", "snapshot_cache_available": a.cacheAvailable.Load(), "snapshot_cache_restored": a.cacheRestored.Load(), "dropped_access_logs": a.loss.total(), "dropped_access_logs_by_cause": a.loss.snapshot(), "access_events_generated": a.accessSequence.Load(), "dropped_stdout_logs": a.stdoutDropped.Load(), "access_spool": a.spool.Snapshot(), "dropped_spool_overflow": a.spoolOverflow.Load(), "dropped_spool_expired": a.spoolExpired.Load(), "dropped_spool_corrupt": a.spoolCorrupt.Load(), "dropped_spool_write_failed": a.spoolWriteFailed.Load(), "management_plaintext_non_loopback": a.cfg.ManagementPlaintextNonLoopback(), "storage": storage})
 		return nil
 	}))

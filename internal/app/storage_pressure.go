@@ -81,6 +81,22 @@ func (a *App) storageStatus(ctx context.Context) (storageStatus, error) {
 	return loadStorageStatus(work, a.db, a.cfg.DatabaseVolumePath)
 }
 
+// storageStatusForEndpoint answers the storage section without letting a
+// failed or slow storage read fail the rest of the status payload. It falls
+// back to the worker's last in-memory snapshot and, before any snapshot
+// exists, reports the state unavailable. The error is logged, never dropped.
+func (a *App) storageStatusForEndpoint(ctx context.Context) storageStatus {
+	status, err := a.storageStatus(ctx)
+	if err == nil {
+		return status
+	}
+	slog.Warn("storage status read failed; serving last snapshot", "error", truncateUTF8(err.Error(), 180))
+	if cached := a.storageSnapshot.Load(); cached != nil {
+		return *cached
+	}
+	return storageStatus{Volume: storageVolumeUnavailable, State: storageVolumeUnavailable}
+}
+
 // loadStorageStatus reads the newest shared sample and derives growth and
 // state. With no sample yet it falls back to a live one-shot reading so the
 // database size is reported from the first request.
