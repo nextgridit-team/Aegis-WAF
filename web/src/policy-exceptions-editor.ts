@@ -100,7 +100,11 @@ export function mountPolicyExceptions(form: HTMLFormElement, c: Context) {
         ruleIDs.some(
           (id) =>
             !Number.isInteger(id) ||
-            !((id >= 910000 && id < 949000) || (id >= 950000 && id < 959000)),
+            !(
+              (id >= 600000 && id < 610000) ||
+              (id >= 910000 && id < 949000) ||
+              (id >= 950000 && id < 959000)
+            ),
         );
       ids.setCustomValidity(
         badIDs

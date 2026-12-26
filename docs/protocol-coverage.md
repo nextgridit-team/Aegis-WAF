@@ -1,5 +1,7 @@
 # Protocol coverage investigation: WebSocket frames, binary gRPC and HTTP/3
 
+> **Investigation record.** This is a dated investigation, not an implementation or current coverage claim. See [Body inspection](body-inspection.md) and [Current limitations](limitations.md).
+
 Issue #241. This is an investigation, not an implementation: for each protocol it covers the
 attacks carried in practice, what inspecting it would need in this architecture, the measured or
 estimated cost, the failure modes, and a recommendation with its follow-up issue's scope. The

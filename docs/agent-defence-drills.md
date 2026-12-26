@@ -1,6 +1,8 @@
 # Agent defence drills: real-time CVE and live-attack scenarios over MCP
 
-Status: measurement and design record for #413, measured on 2026-12-24 against the branch base `8ec035f`. The scenarios are checked in at `tests/agent-defence-drills.py`; this page records one measured run and the ranked gaps filed from it. It ships the drills, results and issues, not new tools.
+> **Measurement and design record.** The results below are dated measured runs; they are not a description of current tool coverage or a guarantee. Current agent setup is in [Agent access](agent-access.md).
+
+Status: measurement and design record for #413. The five scenarios were measured on 2026-12-24 against the branch base `8ec035f`; the `live-attack` scenario was run again over Compose on 2026-12-25 with the shared summary of #556. The scenarios are checked in at `tests/agent-defence-drills.py`; this page records the measured runs and the ranked gaps filed from them. It ships the drills, results and issues, not new tools.
 
 Every claim below is measured against the isolated drill stack with a scripted reference driver that uses only the documented MCP tools and the bundled agent skill (the same technique as the operator trial in [agent-access.md](agent-access.md)). The driver makes the minimum a competent agent would make, so calls and bytes are lower bounds; local wall times understate production latency.
 
@@ -28,11 +30,11 @@ The harness builds one image when `--image` is omitted and removes it at the end
 | ------------------------------- | -----------------: | ---------------------: | ---------: | --------: | --------: | -----------: | -------------------------------- |
 | `cve-no-rule`                   |                  — |                   8.05 |         25 |   530,777 |         5 |            1 | Virtual patch blocked, rolled back |
 | `cve-feed-rule`                 |                  — |                   2.39 |          8 |   348,992 |         4 |            0 | Community rule enabled for one app |
-| `live-attack`                   |              10.07 |                  12.37 |         16 |   164,126 |         5 |            1 | Source blocked for one app       |
+| `live-attack`                   |              10.27 |                  13.31 |         14 |   251,058 |         4 |            1 | Source blocked for one app       |
 | `false-positive-storm`          |              10.02 |                  12.41 |         11 |   137,561 |         2 |            0 | Guard rolled back                |
 | `unattended`                    |                  — |                      — |         12 |     1,423 |         3 |            0 | No wake path by default          |
 
-Dashes mean the scenario has no notice or no mitigation: CVE scenarios start when the CVE is announced, not from traffic, and the unattended scenario has no agent running to notice or act.
+Dashes mean the scenario has no notice or no mitigation: CVE scenarios start when the CVE is announced, not from traffic, and the unattended scenario has no agent running to notice or act. The `live-attack` row and scenario 3 below use the repeat Compose run of 2026-12-25 on the #556 branch (`--scenario live-attack --poll-seconds 10`); the other rows are the 2026-12-24 run.
 
 ## Scenario results
 
@@ -96,21 +98,22 @@ A persistent helper container (one documentation-range peer) sent six scanner pr
 
 | Metric                 | Result                                                                 |
 | ---------------------- | ---------------------------------------------------------------------- |
-| Time to notice         | 10.07 s (first scheduled poll after the attack window)                  |
-| Time to mitigation     | 12.37 s from first attack to confirmed source block and legitimate 200  |
-| Tool calls / MCP bytes | 16 / 164,126                                                           |
+| Time to notice         | 10.27 s (first scheduled poll after the attack window)                  |
+| Time to mitigation     | 13.31 s from first attack to confirmed source block and legitimate 200  |
+| Tool calls / MCP bytes | 14 / 251,058                                                           |
 | Guesses                | none                                                                   |
 | Failures               | 1 rejected simulation (baseline policy full)                           |
-| Frictions              | 5 (no default alert, no grouped view, standalone rule, full baseline, no temporary block) |
+| Frictions              | 4 (no default alert, standalone rule, full baseline, no temporary block) |
 
-What happened: `get_dashboard` returned 15,491 bytes of global totals; `GET /api/dashboard?site_id=..&minutes=15` returned 12,543 bytes with signals only (`managed_signature: 6`). `GET /api/alerts` and `GET /api/alert-rules` were empty. `list_access_logs` returned 5,460 bytes for five blocked rows and 8,215 bytes for allowed rows. The blocked rows grouped (client-side) into four rule sets across `/file` (`930100, 930110, 930120, 932160, 949110`), `/search` (`941100, 941110, 941160, 941390, 949110`), `/.env` and `/config.json` (`930130, 949110`) and `/item` (`942100, 949110`). One request detail took 1,328 bytes. Four allowed scanner rows from the attacker peer were only visible by reading all unblocked rows and knowing the peer.
+What happened on 2026-12-24: `get_dashboard` returned 15,491 bytes of global totals; `GET /api/dashboard?site_id=..&minutes=15` returned 12,543 bytes with signals only (`managed_signature: 6`). `GET /api/alerts` and `GET /api/alert-rules` were empty. `list_access_logs` returned 5,460 bytes for five blocked rows and 8,215 bytes for allowed rows. The blocked rows grouped (client-side) into four rule sets across `/file` (`930100, 930110, 930120, 932160, 949110`), `/search` (`941100, 941110, 941160, 941390, 949110`), `/.env` and `/config.json` (`930130, 949110`) and `/item` (`942100, 949110`). One request detail took 1,328 bytes. Four allowed scanner rows from the attacker peer were only visible by reading all unblocked rows and knowing the peer.
+
+What happened on 2026-12-25, on #556: the driver calls `get_attack_summary` first, and that call returned 5,196 bytes with the status, the attacking addresses, the four rule sets and five allowed requests from blocked addresses. Two `list_policies` calls at 117,396 bytes each while the block was prepared account for most of the total; reading less there is #613 and #610, not #556. The status said "quiet": six blocked requests are below the limits of #520, which #556 keeps. The one-call path is also covered by the Go integration replay `TestLiveAttackDrillOneCallIntegration` and the driver self-test `python3 tests/agent_defence_drills_test.py`.
 
 For mitigation the agent proposed a source-block rule for the attacker `/32` with `ttl_seconds: 900`. Standalone activation failed simulation (`outcome: allow, passed: false`, no receipt); adding it to the baseline failed the 100-rule cap. The driver created a stacked emergency policy from the baseline without community rules, with the source-block rule in a group; simulation passed, the attacker then received `403`, the legitimate client `200`, and the second application `200`. The policy-group rule compiled without activation expiry — the requested 900-second TTL is ignored in a policy.
 
 Friction points:
 
-- `no_default_alert_rule` — nothing fired; notice came only from polling the access log.
-- `no_grouped_attack_summary` — five blocked rows and four allowed scanner rows required raw pages and client-side grouping; the dashboard exposes totals and one signal count only.
+- `no_default_alert_rule` — nothing fired; notice came only from polling the live summary.
 - `standalone_rule_ignored` — standalone source block does not apply to a policy-bound application.
 - `baseline_policy_full` — baseline cannot take the rule without a new policy.
 - `no_temporary_block` — a policy-group rule carries no activation expiry; the block is permanent until another policy edit or rollback.
@@ -164,7 +167,7 @@ Ranked by how directly each point stops an agent defending an application. Miles
 | ---: | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- | ----- | --------- |
 | 1    | Baseline policy is full at 100 rules                                  | Virtual patch and source block both rejected: `at most 10 groups and 100 rules per policy`; workaround needed a new stacked policy (530,777 bytes) | Reserve emergency-rule headroom or an expiring per-application overlay outside the community rule count (owner choice)                          | Policy capacity for new protection     | #553  | v1.1      |
 | 2    | No temporary per-application block for a policy-bound app             | Standalone activation simulation `outcome: allow`; policy-group rule gave 403 but ignores `ttl_seconds: 900`; only a full policy change worked | Temporary rule overlay with bounded TTL and audit on expiry, composed on top of any policy without rewriting it                                 | A short-lived live-traffic action      | #554  | v1.1      |
-| 3    | No grouped view of attacks, false positives or what got through        | 5 blocked rows / 4 rule sets plus 4 allowed scanner rows read as raw pages (13.7 KB logs); 6 false positives from 2 peers only seen after manual grouping | Bounded `get_attack_summary` grouped read with false-positive split; `signals`/rule filter on access logs for observe and allowed matches       | Aggregate over gateway access rows     | #556  | v1.2      |
+| 3    | No grouped view of attacks, false positives or what got through        | 5 blocked rows / 4 rule sets plus 4 allowed scanner rows read as raw pages (13.7 KB logs); 6 false positives from 2 peers only seen after manual grouping | Bounded `get_attack_summary` grouped read with false-positive split; `signals`/rule filter on access logs for observe and allowed matches       | Aggregate over gateway access rows     | #556  | v1.0      |
 | 4    | Unattended attack raises no alert and wakes nobody                     | 0 alerts / 0 rules / 0 destinations after a 5-request attack; manual rule alert appeared only by polling after 2.2 s; 0 deliveries              | Conservative default trigger rule or one-call template, documented webhook destination; MCP stays stateless                                      | Gateway alerting and handoff           | #558  | v1.2      |
 | 5    | Applications carry no technology stack                                 | `list_applications` has no technology field (1,572 bytes); exposed app guessed from display name in both CVE scenarios                           | Per-application bounded technology labels on site reads/writes and a filter in `list_applications`                                                | Application inventory for exposure     | #551  | v1.2      |
 | 6    | New CVE rule search and feed freshness are blind                       | Catalogue 100 rules / 216,463 bytes with no CVE filter; `last_success: null`, `next_sync` hours ahead, no new-rule notice; sync contract exists but unverified | Catalogue CVE/technology filters and summary form; catalogue build time and added rule ids on sync; notice or change cursor for new rules         | Feed and catalogue protection state    | #552  | v1.2      |

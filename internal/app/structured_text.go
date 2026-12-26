@@ -37,6 +37,10 @@ import (
 //
 // Words such as user in front of a remark in parentheses are in
 // function_words.go (issue #452).
+//
+// Sentences with a verb behind a semicolon beside complete statements behind
+// one are in semicolon_verbs.go (issue #445) and semicolon_statements.go
+// (issue #602). CRS 942350 and detection pack rule 600152 are waived on them.
 
 const (
 	// searchMaxBytes and searchMaxTokens bound a Boolean search.
@@ -256,6 +260,9 @@ func (w *waiverContext) waiveStructured(state plugintypes.TransactionState, id i
 		w.removed += weight
 		w.prose.add(id)
 	case id == stackedRule && w.structured.all(state, data, "clauses", onlySentenceVerbs):
+		w.removed += weight
+		w.prose.add(id)
+	case id == semicolonStatementRule && w.semicolonStatementWaived(state, data):
 		w.removed += weight
 		w.prose.add(id)
 	case searchConfirmable(id) && w.structured.all(state, data, "search", isBooleanSearch):

@@ -17,7 +17,7 @@ The shipped **Baseline protection** policy enables every shipped community mitig
 
 The catalogue contains 93 KEV-researched rules covering request patterns or endpoint containment for 100 distinct CVEs, alongside the .NET/Node.js Brotli and PHP multipart guards and five [November 10 guards](research/community-20261110.md). The catalogue sits at the 100-rule per-policy selection ceiling, so the next rule needs a retirement; the [retirement and selection design](rule-feed-retirement.md) sets out how a rule is retired with a named successor and how the default selection should be chosen. These are **partial mitigations, not substitutes for vendor fixes**. Review coverage and false-positive notes in the policy picker; inclusion in KEV does not prove that a WAF can prevent every exploitation path.
 
-For **CVE-2026-111497**, select **.NET and Node.js Brotli request guard** (stable ID `node-brotli-request-guard`, revision 2). It matches declared `Content-Encoding: br` uploads, including case variants and encoding lists, without matching `Accept-Encoding` response negotiation. This broad guard also matches legitimate Brotli uploads; it does not identify exploit bytes or cover outbound downloads and unlabelled compressed files. The existing revision 1 matcher already covers the same request pattern; revision 2 adds explicit .NET applicability and regression cases. Sync the feed, review and refresh the selected policy copy, then save with the intended community/policy enforcement mode. See [research and coverage](research/cve-2026-111497.md).
+For **CVE-2026-111497**, select **.NET and Node.js Brotli request guard** (stable ID `node-brotli-request-guard`, revision 3). It matches declared `Content-Encoding: br` uploads, including case variants and encoding lists, without matching `Accept-Encoding` response negotiation. The guard is technology-scoped: it enforces only when the policy's **Application technologies** includes `dotnet`, `aspnetcore`, `nodejs` or `brotli`, and observes otherwise. This broad guard also matches legitimate Brotli uploads; it does not identify exploit bytes or cover outbound downloads and unlabelled compressed files. Revision 3 adds the technology scope; earlier revisions covered the same request pattern. Sync the feed, review and refresh the selected policy copy, then save with the intended technology selection and community/policy enforcement mode. See [research and coverage](research/cve-2026-111497.md).
 
 Public subscription URL:
 
@@ -43,19 +43,22 @@ Choose **Add source**, a name and public HTTPS URL, and **Workspace catalogue ·
 
 ```json
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "name": "Example application guards",
   "revision": 1,
   "package": {
     "path": "community-rules.zip",
     "sha256": "<64 lowercase hexadecimal SHA-256 characters>",
     "rule_count": 100,
-    "size_bytes": 133447
+    "size_bytes": 155281,
+    "detections": {
+      "file_count": 1
+    }
   }
 }
 ```
 
-The package has individual `rules/<id>.json` files, optionally organized into subdirectories. Supported license notices are `LICENSE` and `LICENSES/nuclei-templates.txt`. Aegis reads the archive in memory without extracting files or running scripts. IDs must be unique across directories. A changed release costs two HTTP requests: descriptor plus package. An unchanged ETag costs one.
+The package has individual `rules/<id>.json` files, optionally organized into subdirectories, and may carry `detections/*.conf` detection-pack files counted by `package.detections.file_count`. Supported license notices are `LICENSE` and `LICENSES/nuclei-templates.txt`. Aegis reads the archive in memory without extracting files or running scripts. IDs must be unique across directories. A changed release costs two HTTP requests: descriptor plus package. An unchanged ETag costs one.
 
 Every rule file contains `schema_version: 1`, stable `id`, increasing `revision`, `pack`, `technology`, `cves`, `description`, `affected_versions`, `coverage`, `limitations`, `false_positive_risk`, public HTTPS `references`, a native declarative `rule`, and `tests`. Tests include at least one matching and one nonmatching case, with bounded method/path/headers/body and `expected_match`. All cases must pass before a sync commits. The download normalizes action to Observe, clears external evidence IDs and replaces the placeholder application scope when compiling into assigned policies. The policy’s Community enforcement setting determines the requested action, capped by policy mode.
 
@@ -67,7 +70,7 @@ Checksums verify package bytes against the downloaded descriptor. The official r
 
 ## Upgrade compatibility
 
-Upgrade the application before using a schema 3 URL. The exact official workspace subscription is migrated from `manifest.json` to `release.json`, preserving its ID, name and pinned policy copies. Custom URLs and deleted subscriptions are preserved. New binaries retain custom version 2 manifest support (100 entries, 1 MiB manifest, one request/file). The official version 2 manifest is a frozen compatibility snapshot, not the ongoing update channel; older clients should upgrade. Runtime last-good configuration remains available if an older replica cannot read a new feed format.
+Upgrade the application before relying on schema 3 or schema 4 feeds. The exact official workspace subscription is migrated from `manifest.json` to `release.json`, preserving its ID, name and pinned policy copies. Custom URLs and deleted subscriptions are preserved. New binaries retain custom version 2 manifest support (100 entries, 1 MiB manifest, one request/file). The official version 2 manifest is a frozen compatibility snapshot, not the ongoing update channel; older clients should upgrade. Runtime last-good configuration remains available if an older replica cannot read a new feed format.
 
 ## Legacy application feeds
 

@@ -1,5 +1,7 @@
 # Verification evidence
 
+> **Historical record.** This page records checks performed on the dates shown. It is not a description of current behavior and does not imply that later changes were verified by the same runs. Current guides are indexed in [docs/README.md](README.md).
+
 Verified locally on 2026-10-20 using Go 1.26.2, Node 22.23.3, PostgreSQL 18.4, and a headless Chromium-family browser. PostgreSQL was an isolated local test instance; no public CA accounts or production certificates were created.
 
 | Check                                                                                                           | Result                                                                                                                                                                |
@@ -67,11 +69,11 @@ make container-test
 python3 tests/container-smoke.py aegis-waf:verification
 ```
 
-Public ACME staging/production issuance also remains unverified. The local CA fixture establishes application protocol flow and database coordination, but cannot establish public DNS, external load-balancer behavior, CA policy, or real-world HTTP-01 reachability. Run a staging issuance through the target load balancer before requesting production certificates. Online encryption-key rotation, automated log retention, MFA and additional administrator roles are explicitly outside the implemented foundation.
+Public ACME staging/production issuance also remains unverified. The local CA fixture establishes application protocol flow and database coordination, but cannot establish public DNS, external load-balancer behavior, CA policy, or real-world HTTP-01 reachability. Run a staging issuance through the target load balancer before requesting production certificates. At the date of this record, online encryption-key rotation, automated log retention, administrator MFA and additional administrator roles were outside the implemented foundation; all four have since shipped. See [current limitations](limitations.md).
 
 ## Repository import verification
 
-The Aegis WAF branding import was rebuilt and checked with TypeScript, `go build`, `go vet`, real-PostgreSQL race-enabled tests, and the browser acceptance suite. The Go module uses `github.com/nextgridit-team/Aegis-WAF`; the executable is `aegis-waf`. The repository’s original MIT license and initial commit were preserved. Docker runtime verification has since passed as documented above; public-CA issuance remains unverified.
+The Aegis WAF branding import was rebuilt and checked with TypeScript, `go build`, `go vet`, real-PostgreSQL race-enabled tests, and the browser acceptance suite. The Go module uses `github.com/nextgridit-team/Aegis-WAF`; the executable is `aegis-waf`. The repository’s original MIT license and initial commit were preserved at that time; the project is now licensed under AGPL-3.0 with the terms in [NOTICE.md](../NOTICE.md) and versions up to `fa03188` stay available under MIT. Docker runtime verification has since passed as documented above; public-CA issuance remains unverified.
 
 ## Certificate-first console and real ACME verification — 2026-10-23
 
@@ -103,7 +105,7 @@ Race-enabled tests against isolated PostgreSQL passed, including the original ce
 
 The production image built successfully and strict TypeScript checks passed. The container smoke suite passed with the new backend: default/arbitrary non-root UIDs, read-only root, tmpfs, secret/CA readability, no capabilities/privilege/socket/application volume, shared sessions, HTTP/TLS, a real PostgreSQL outage, fresh-replica readiness, restart persistence and graceful shutdown. Repeat with `python3 tests/container-smoke.py aegis-waf:ui-verification` after building that tag.
 
-Use `python3 tests/go-integration.py` for a disposable PostgreSQL container plus Dockerized Go race tests and vet. It publishes no database port and removes its isolated resources. See [rules documentation](rules.md) for inspection, privacy, propagation, retention and replay limitations. HTTP-01 remains the implemented ACME method; automated DNS-01 still needs a selected DNS provider/integration.
+Use `python3 tests/go-integration.py` for a disposable PostgreSQL container plus Dockerized Go race tests and vet. It publishes no database port and removes its isolated resources. See [rules documentation](rules.md) for inspection, privacy, propagation, retention and replay limitations. At that time HTTP-01 was the implemented ACME method; Cloudflare DNS-01 shipped on 2026-10-24 (see the next record).
 
 The real Pebble/two-replica browser suite passed with the new dashboard. It verified redacted bounded capture, draft creation, observe/block/disable/rollback, edit-to-draft behavior, scoped offline replay, JSON export/import (including invalid-input preservation), visible observe results in Activity, and 24 responsive page/viewport checks at 320/390/768/1440 pixels. It also reverified the complete account/HTTP-01/certificate-to-proxy workflow and trusted HTTPS through both replicas. Import testing exposed an accessible-label issue that was fixed; dialog titles now escape user-provided names, with a literal-HTML-name regression check. A final unit check rejects null capture allowlists so API settings round-trip through the dashboard. Desktop/mobile screenshots were inspected, and a synthetic rules capture is checked in as `docs/screenshots/rules.png`.
 
@@ -154,8 +156,7 @@ survival, fresh-replica readiness, restart persistence and graceful shutdown.
 These checks use disposable databases/projects and leave user data intact.
 
 Natural Earth map boundaries are public domain. Synthetic local test
-screenshots are included as traffic-dashboard.png and
-traffic-dashboard-mobile.png. Basic user-agent bot signatures are not
+screenshots are included as [traffic-dashboard.png](screenshots/traffic-dashboard.png) and [traffic-dashboard-mobile.png](screenshots/traffic-dashboard-mobile.png). Basic user-agent bot signatures are not
 advanced bot classification. Flood budgets are per replica and statistics
 are derived from best-effort access logs; the dashboard exposes dropped-log
 warnings. See dashboard.md and rule-feeds.md for operational limits.

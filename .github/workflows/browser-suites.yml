@@ -2,13 +2,15 @@ name: Browser interface suites
 on:
   pull_request:
   merge_group:
-  push:
-    branches-ignore: [main]
   workflow_call:
 permissions:
   contents: read
 jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
   browser-suites:
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,8 +28,11 @@ jobs:
           tests/node_modules/.bin/playwright install --with-deps chromium
       - name: Dashboard dev dependencies for the local-flow fixture
         run: npm --prefix web ci --no-audit --no-fund
-      - name: Contextual help mirrors stay current
-        run: node web/scripts/build-help.mjs --check
+      - name: Contextual help, links, anchors and pictures stay current
+        run: |
+          python3 scripts/check-docs.py --root .
+          python3 tests/check_docs_test.py
+          node web/scripts/build-help.mjs --check
       - name: Fixture suites over the built dashboard bundle
         run: |
           set -eu

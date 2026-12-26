@@ -251,7 +251,7 @@ export function makeDashboardUI(d: Deps) {
       heading(
         "Dashboard",
         "A live view of your applications and the traffic reaching them.",
-        '<button class="primary" data-action="live-map">Live traffic map</button><button class="secondary" data-action="protection">Protection settings</button>',
+        '<button class="primary" data-action="live-map">Live traffic</button><button class="secondary" data-action="protection">Protection settings</button>',
       ) +
       (managementPlaintextNonLoopback
         ? `<div class="notice error" role="alert"><span><strong>Management connection is not encrypted.</strong> This replica serves the management listener over plaintext HTTP on a non-loopback address, so administrator credentials, session cookies and agent keys can be read on the network. Keep the listener on loopback, front it with a TLS-terminating proxy, or enable MANAGEMENT_TLS with a stored certificate.</span></div>`
@@ -450,7 +450,7 @@ export function makeDashboardUI(d: Deps) {
      ),
      "Add a proxy host to see protection status.",
    )}${protectionRows.length ? '<p class="protection-all"><a class="text-button" href="#applications">View all applications</a></p>' : ""}<p class="muted">Rate limits, bot checks and other local settings stay local to each application and never change this status.</p></section>
-   ${resources}<section class="dashboard-panel"><div class="section-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic map</a><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div>${rateChart}${!t.requests ? '<p class="dashboard-empty">No traffic in this time range. Connect a proxy host to start seeing requests.</p>' : ""}</section>
+   ${resources}<section class="dashboard-panel"><div class="section-heading"><h2>Traffic over time</h2><a class="text-button" href="#live-map">Open live traffic</a><div class="chart-legend"><span>● Requests</span><span>● Blocked</span></div></div>${rateChart}${!t.requests ? '<p class="dashboard-empty">No traffic in this time range. Connect a proxy host to start seeing requests.</p>' : ""}</section>
    <div class="dashboard-columns"><section class="dashboard-panel world-panel">${regions ? regions.mapPanel : `<div class="section-heading"><h2>Incoming traffic</h2><small>Select a country for regional detail</small></div><svg class="world-map" viewBox="0 5 360 160" role="group" aria-label="World map of incoming requests by country">${map}</svg>`}<div class="map-caption"><span>Lower <span class="map-scale" aria-hidden="true">▁▃▅▇</span> Higher</span><small>${hideLocal ? "LAN traffic hidden · " : ""}Country estimates, not precise visitor locations</small></div><div class="geo-status">${r.geo_updated_at ? `Country database updated ${esc(new Date(r.geo_updated_at).toLocaleDateString())}.` : "Enable the country database to locate public client IPs."} <button class="text-button" data-action="geo-update">${r.geo_updated_at ? "Update database" : "Enable map locations"}</button></div>${geoSyncStatus(r.geo_sources || [], esc)}<button class="text-button" data-action="geo-sync">Database sync & regions</button><small>IP geolocation by <a href="https://db-ip.com" target="_blank" rel="noreferrer">DB-IP</a> · Map boundaries: Natural Earth</small></section>
    <section class="dashboard-panel"><h2>${regions ? "Regional traffic" : "Traffic origins"}</h2>${
      regions

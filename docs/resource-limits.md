@@ -17,13 +17,13 @@ where noted. Checked by the connection- and parser-level attacks in
 
 | Limit | Default | How to change |
 | --- | --- | --- |
-| Request-header read timeout (also the TLS handshake timeout) | 10 s | fixed (`cmd/aegis-waf/main.go`) |
+| Request-header read timeout (also the TLS handshake timeout) | 10 s | fixed (`internal/app/listener_chain.go`) |
 | Whole-request read timeout (slow bodies) | 60 s | fixed |
 | Idle keep-alive timeout | 90 s | fixed |
 | Request line + header bytes (`MaxHeaderBytes`) | 1 MiB | fixed |
 | HTTP/2 concurrent streams (`SETTINGS_MAX_CONCURRENT_STREAMS`) | 250 per connection (Go `http2` default); further streams get `RST_STREAM REFUSED_STREAM` | fixed |
 | HTTP/2 header-list size (HPACK output, CONTINUATION and HPACK bombs) | 1 MiB decoded header-list budget following `MaxHeaderBytes`; a header block that decodes past the budget is truncated and answered 431, and encoded frames past it close the connection with `GOAWAY PROTOCOL_ERROR` (a malformed HPACK block gets `GOAWAY COMPRESSION_ERROR`) | fixed |
-| HTTP/2 rapid reset | no per-connection reset budget: each opened-and-reset stream is released (Go `http2`); the harness measures about 0.3 ms CPU per cycle (13.3 CPU-seconds for 50,000 cycles), bounded only by connection and CPU resources (see #517) | fixed |
+| HTTP/2 rapid reset | 100 client `RST_STREAM` frames per connection in a 10 s window: past the budget the connection is closed, with `GOAWAY` `ENHANCE_YOUR_CALM` (11) when the server is between frames, and the reset stream is not processed | fixed |
 | Request `Content-Encoding` decompression | none: Aegis decodes no compressed request bodies; a compressed body is inspected as opaque bytes within the body limit (and rejected by the content-type or parse rules when it does not parse) | fixed |
 | TLS ClientHello peek for opt-in fingerprinting | 64 KiB | fixed |
 | Internal proxy copy buffer | 32 KiB per direction | fixed |
@@ -46,7 +46,7 @@ is in [body inspection controls](body-inspection.md).
 
 | Limit | Default | How to change |
 | --- | --- | --- |
-| Inspected request-body limit | 64 KiB for custom policies, 1 MiB for the included baseline; range 4 KiB–1 MiB | policy `managed_signatures.body_limit_bytes` (UI: Signature protection → Body inspection) |
+| Inspected request-body limit | 64 KiB for custom policies, 1 MiB for the included baseline; range 4 KiB–1 MiB | policy `managed_signatures.body_limit_bytes` (UI: Signature protection → Body and response inspection) |
 | Request body argument limit | 1,000 values (1–10,000); rule 200005 bodies, 200004 query strings | policy `managed_signatures.argument_limit` |
 | Multipart body part limit | Policy argument limit: 1,000 parts by default, fields and file parts counted together; a streaming count past the limit is rejected with rule 200005 before the engine parses the body | policy `managed_signatures.argument_limit` |
 | Multipart pre-scan allocation | Bounded by the part limit: a sub-1 MiB body with 12,000 parts stays under 32 MiB per request (measured about 3 MiB in Block and 6 MiB in Observe); guard test `internal/app/multipart_limit_test.go` | fixed |
@@ -128,11 +128,11 @@ with attacker-chosen cardinality.
 | --- | --- | --- |
 | Access intake queue / database queue | 8,192 events / 8 batches of 1,000 events (64 batches with the spool) | fixed |
 | Optional evidence captures pending | 64 per replica | fixed |
-| Traffic-log retention / audit retention | 24 h default on new installations, existing values kept (1–8,760) / 720 h default, never below the traffic window | UI: System → Logs & retention (`PUT /api/log-settings`) |
+| Traffic-log retention / audit retention | 24 h default on new installations, existing values kept (1–8,760) / 720 h default, never below the traffic window | UI: System → Logs & retention (`PUT /api/log-settings`; `audit_retention_hours` also accepts 0 to keep the current audit window) |
 | Access spool | `ACCESS_SPOOL_MAX_BYTES` 64 MiB (1 MiB–1 GiB), `ACCESS_SPOOL_MAX_AGE` 24 h (1 m–168 h) | env vars, spool enabled by `ACCESS_SPOOL_DIR` |
 | Sealed snapshot cache | 64 MiB file limit; `SNAPSHOT_CACHE_MAX_AGE` 24 h (positive, ≤168 h) | env vars |
 | Prometheus scrape handling | 4 concurrent scrapes, 5 s per scrape | fixed |
-| Capture sampling | 1 in 1–10,000 requests, at most 600 samples/minute, 1–168 h expiry, 2 values × 192-byte previews per field, 16 KiB per sample | UI: Traffic → Capture settings |
+| Capture sampling | every request (1 in 1), at most 60 samples/minute, 24 h expiry; ranges 1–10,000, 1–600/minute, 1–168 h; 2 values × 192-byte previews per field, 16 KiB per sample | UI: Traffic → Capture settings |
 | Configuration propagation | every 2 s | fixed |
 | ACME worker | 5 s poll, 5-minute attempt bound, 2-minute DNS propagation wait | fixed |
 | Log maintenance | cleanup batches of 1,000 rows, 10 batches per pass, 8 catch-up passes, 5 s interval when caught up | fixed |
@@ -144,10 +144,9 @@ with attacker-chosen cardinality.
 
 ## Known gaps found by the harness
 
-Two gaps from the adversarial runs are tracked as separate fixes, not relaxed here:
+One gap from the adversarial runs is tracked as a separate fix, not relaxed here:
 
 - Slow request bodies hold the shared 64 inspection reservations, so one client issuing 64+ slow streams returns 503 to concurrent legitimate requests (#515).
-- HTTP/2 rapid reset has no per-connection reset budget (#517): 50,000 opened-and-reset streams cost about 13 CPU-seconds and are not refused, so the harness records the case as a finding while the measured average stays above 0.5 CPU cores.
 
 ## Measuring the bounds
 

@@ -85,9 +85,9 @@ The old official starter subscription is retired once on upgrade and its dashboa
 
 ## Packaged community releases
 
-Upgrade all replicas before relying on schema 3 feeds. The exact official workspace URL migrates to `rules/community/release.json`; source identity, administrator name and frozen policy selections are retained. The descriptor points to one checksummed ZIP of individual JSON rules, so a changed sync uses two requests regardless of rule count. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel. Deleted subscriptions are not recreated.
+Upgrade all replicas before relying on schema 3 or schema 4 feeds. The exact official workspace URL migrates to `rules/community/release.json`; source identity, administrator name and frozen policy selections are retained. The descriptor points to one checksummed ZIP of individual JSON rules and optional detection-pack files, so a changed sync uses two requests regardless of rule count. Schema 4 adds the detection-pack files; new binaries accept schema 3 and schema 4 releases. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel. Deleted subscriptions are not recreated.
 
-The merged 95-rule corpus is bundled for fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
+The schema-4 release (currently 100 rules, including the detection pack) ships with fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
 
 ## Sensitivity and curated managed sets (schema 21)
 
@@ -138,3 +138,7 @@ New installations keep traffic logs and captured samples for 24 hours by default
 ## Client-risk deception weight notice (schema 49)
 
 Schema 49 adds the additive `policy_notice_decisions` table for the per-policy choice between restoring default `trap_path` and `canary_trip` weights and keeping them off. No stored policy, revision or history is changed on upgrade or load; affected policies show a notice on the Policies page until an operator chooses. Only **Restore defaults** writes new weights and does so through the normal policy save; **Keep them off** leaves the policy untouched and remembers the choice. The sealed snapshot cache format is unchanged.
+
+## Simulation receipt dependency (schema 50)
+
+Schema 50 adds two additive columns to `mcp_simulations`: the application ids a receipt covered and the digest of the stored configuration those applications depended on, including the shared catalogue and signature inputs. Receipts no longer require the global configuration version to stay unchanged, so an unrelated change such as creating an unused address object or editing another application no longer voids them; a change to a depended-on setting still refuses the receipt with HTTP 428. Rows written before the upgrade carry no digest and are refused (they expire within two minutes anyway). No other table or the sealed snapshot cache format changes, and no operator action is needed.

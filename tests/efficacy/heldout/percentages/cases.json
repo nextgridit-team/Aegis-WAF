@@ -59,6 +59,12 @@
     {"id": "atk-behind-limit", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance) limit 1}}"},
     {"id": "atk-behind-is-true", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance) is true}}"},
     {"id": "atk-remark-dotted", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(a.b)}}"},
-    {"id": "atk-remark-modulo", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance % 5%)}}"}
+    {"id": "atk-remark-modulo", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance % 5%)}}"},
+    {"id": "atk-folded-words", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝}}"},
+    {"id": "atk-folded-after-clean", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue +12% (vs. Q1 2025)}}&note={{url:Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝}}"},
+    {"id": "atk-folded-before-clean", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝}}&note={{url:Revenue +12% (vs. Q1 2025)}}"},
+    {"id": "atk-folded-json", "expect": "block", "method": "POST", "path": "/api/slides", "headers": {"Content-Type": "application/json"}, "body": "{\"bullets\": [\"Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝\"]}"},
+    {"id": "atk-decoded-words", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) びづぬづっぴ ふのどはの ばちびびぷはひつ}}"},
+    {"id": "ben-folded-words", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) 𝐬𝐞𝐞 𝐭𝐡𝐞 𝐬𝐮𝐦𝐦𝐚𝐫𝐲}}"}
   ]
 }
