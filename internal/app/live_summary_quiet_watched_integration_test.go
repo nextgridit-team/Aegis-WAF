@@ -42,8 +42,8 @@ func TestLiveSummaryQuietMessageCountsWatchedRequestsIntegration(t *testing.T) {
 		query string
 		want  string
 	}{
-		{"?client_ip=" + watchedOnly, "2 attack attempts from 1 address were blocked; 3 other requests from the same address were answered (3 watched only)."},
-		{"?client_ip=" + mixed, "2 attack attempts from 1 address were blocked; 3 other requests from the same address were answered (2 watched only)."},
+		{"&client_ip=" + watchedOnly, "2 attack attempts from 1 address were blocked; 3 other requests from the same address were answered (3 watched only)."},
+		{"&client_ip=" + mixed, "2 attack attempts from 1 address were blocked; 3 other requests from the same address were answered (2 watched only)."},
 		{"", "4 attack attempts from 2 addresses were blocked; 6 other requests from them were answered (5 watched only)."},
 	}
 	for _, tc := range cases {
