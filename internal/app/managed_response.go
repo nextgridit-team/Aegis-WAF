@@ -68,7 +68,7 @@ func collectManagedMatches(tx types.Transaction, options managedSignatureOptions
 		result.RuleIDs = result.RuleIDs[:128]
 	}
 	result.RuleParts = collectManagedRuleParts(tx, result.RuleIDs)
-	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
+	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 && engineRule != responseArgumentLimitRule {
 		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
 	}
 }
@@ -151,17 +151,40 @@ func managedDenyRule(tx types.Transaction, runtime *managedSignatureRuntime, res
 }
 
 // engineDenyRules are the @coraza.conf-recommended rules, and the
-// text/plain rule beside them, that reject a request themselves. The remaining engine rules (200000/200001/200006 body
-// processor selectors) are pass rules that match every request of their
-// content type and must not be read as denials.
+// text/plain and gRPC-Web text rules beside them, that reject a request
+// themselves: every rule the bundled configuration denies with is
+// enforced, with its id recorded and a reason on the denial. The
+// remaining engine rules (200000/200001/200006 body processor
+// selectors) are pass rules that match every request of their content
+// type and must not be read as denials; they are the only intentional
+// omissions. 200012 (response argument limit, phase 4) is applied by the
+// response path, which records the response_inspection state
+// argument_limit.
 var engineDenyRules = map[int]bool{
 	200002: true, // request body failed to parse
 	200003: true, // multipart body failed strict validation
 	200004: true, // argument limit reached (GET/path)
 	200005: true, // argument limit reached (POST body)
+	200007: true, // multipart filename charset outside the allowed list
 	200009: true, // request URI failed to parse
+	200010: true, // request body charset outside the allowed list
+	200011: true, // request body charset declared more than once
+	200012: true, // response argument limit reached (phase 4)
+	200013: true, // more than one Content-Type request header
+	200016: true, // filename parameter inside a quoted multipart part name
 
 	plainRefusedRule: true, // text/plain body is cross-site or another format
+
+	grpcWebTextRefusedRule: true, // gRPC-Web text body is malformed, compressed or over a bound
+}
+
+// engineHeaderDenyRules are the engine deny rules that interrupt in the
+// header phase; the request path applies them there, before any body read,
+// preserving the phase the compiled engine denied in.
+var engineHeaderDenyRules = map[int]bool{
+	200004: true, // argument limit reached (GET/path)
+	200009: true, // request URI failed to parse
+	200013: true, // more than one Content-Type request header
 }
 
 // engineRuleReason explains an engine setup denial without recording any
@@ -173,8 +196,20 @@ func engineRuleReason(id, argumentLimit int) string {
 		return fmt.Sprintf("argument limit %d exceeded", argumentLimit)
 	case 200003:
 		return "multipart request body failed strict validation"
+	case 200007:
+		return "multipart filename charset is not allowed"
+	case 200010:
+		return "request body charset is not allowed"
+	case 200011:
+		return "request body charset is declared more than once"
+	case 200013:
+		return "more than one Content-Type request header"
+	case 200016:
+		return "multipart part name carries a filename parameter"
 	case plainRefusedRule:
 		return "text/plain body is cross-site or not plain text"
+	case grpcWebTextRefusedRule:
+		return "gRPC-Web text body is malformed, compressed or over a bound"
 	default:
 		return "request body failed to parse"
 	}
@@ -294,7 +329,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 	// (959100, phase 4) matches without disrupting, and the per-transaction
 	// outbound threshold set before phase 3 made its comparison carry this
 	// policy's threshold. Apply its denial here, exactly where the compiled
-	// engine's deny interrupted.
+	// engine's deny interrupted. The response-side argument limit (200012,
+	// phase 4) is applied before it, in the order the rules are compiled.
+	if matchedResponseArgumentLimit(tx) {
+		if enforce {
+			return s.reject("argument_limit")
+		}
+		s.result.ResponseInspection = "argument_limit"
+	}
 	if enforce && matchedOutboundThreshold(tx) {
 		return s.reject("match")
 	}

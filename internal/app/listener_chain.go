@@ -67,6 +67,10 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 	} else {
 		srv.ConnState = a.ConnectionState
 	}
+	options := []FramingOption{WithFramingMaxHeaderBytes(maxHeader)}
+	if label := framingListenerLabel(cfg.Role); label != "" && a != nil {
+		options = append(options, withFramingAccessLog(a, label))
+	}
 	var tlsConfig *tls.Config
 	switch {
 	case cfg.Role == RolePublicHTTPS:
@@ -76,12 +80,26 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 		tlsConfig = a.ManagementTLSConfig()
 	}
 	if tlsConfig == nil {
-		return NewRequestFramingListener(base, WithFramingMaxHeaderBytes(maxHeader)), srv
+		return NewRequestFramingListener(base, options...), srv
 	}
 	tlsConfig.NextProtos = []string{"h2", "http/1.1"}
 	srv.TLSConfig = tlsConfig
 	srv.Protocols = negotiatedProtocols()
-	return NewTLSRequestFramingListener(base, tlsConfig, WithFramingMaxHeaderBytes(maxHeader)), srv
+	return NewTLSRequestFramingListener(base, tlsConfig, options...), srv
+}
+
+// framingListenerLabel names the public listener whose framing refusals are
+// written to the access log. The management listener has no label and writes
+// no access rows.
+func framingListenerLabel(role ListenerRole) string {
+	switch role {
+	case RolePublicHTTP:
+		return framingListenerHTTP
+	case RolePublicHTTPS:
+		return framingListenerHTTPS
+	default:
+		return ""
+	}
 }
 
 // negotiatedProtocols enables HTTP/1.1 and HTTP/2 on a listener that
