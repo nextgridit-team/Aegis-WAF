@@ -300,7 +300,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		if e != nil {
 			return policySpec{}, e
 		}
-		if _, _, e = compileManagedSignatures(set, managed); e != nil {
+		if e = a.validateManagedSignatures(set, managed); e != nil {
 			return policySpec{}, e
 		}
 	}

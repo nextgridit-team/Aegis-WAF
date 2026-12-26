@@ -34,6 +34,9 @@ func newTightenFixture(t *testing.T) tightenFixture {
 	// the tighten-policy fixture leaves room above the product's ten-second
 	// simulation limit.
 	a.simulationTimeout = 30 * time.Second
+	// Tests share the replica's compiled engines between policy simulations so
+	// repeated saves do not recompile the same configuration.
+	a.simulationEngines = a.engines
 	srv := httptest.NewTLSServer(a.Management())
 	t.Cleanup(srv.Close)
 	client := srv.Client()

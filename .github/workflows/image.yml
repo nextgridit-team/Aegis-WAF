@@ -34,6 +34,8 @@ concurrency:
   group: application-image-${{ inputs.release_tag || (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'merge_group' && format('queue-{0}', github.event.merge_group.head_sha)) || 'main' }}
   cancel-in-progress: false
 jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
   main-security-regressions:
     uses: ./.github/workflows/security-checks.yml
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
@@ -44,7 +46,8 @@ jobs:
     uses: ./.github/workflows/browser-suites.yml
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
   pr-image:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    needs: scope
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     # Build-only check for pull requests (issue #153): the same image build
     # and runtime verification the main job performs, so a Dockerfile that
@@ -90,9 +93,9 @@ jobs:
     needs: [main-security-regressions, main-community-rules, main-browser-suites]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Allow the 45-minute Go race timeout to report before the runner stops,
-    # with time left for the dashboard, image checks and registry upload.
-    timeout-minutes: 75
+    # The suite is measured under 15 minutes; the 25-minute Go timeout leaves
+    # time for the goroutine dump, dashboard, image checks and registry upload.
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -153,6 +156,7 @@ jobs:
           # A release builds the commit its tag names, never the branch that
           # happened to start the run.
           ref: ${{ inputs.release_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Confirm the checked-out commit is the release commit
         if: inputs.release_sha != ''
@@ -163,32 +167,73 @@ jobs:
           fi
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # A documentation-only merge to main leaves latest alone unless the
+      # published image was built before the last code change. Release tags,
+      # the nightly build, manual runs and any unreadable answer build in full.
+      - name: Decide whether the image needs building
+        id: rebuild
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/main ] && [ -z "$RELEASE_TAG" ]; then
+            published="$(docker buildx imagetools inspect "$IMAGE:latest" \
+              --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)"
+            if [ "$published" = "$GITHUB_SHA" ]; then
+              build=false
+            elif [ -n "$published" ]; then
+              answer="$(python3 scripts/doc-only.py --base "$published" --head "$GITHUB_SHA" 2>/dev/null || true)"
+              if [ "$answer" = "documentation-only=true" ]; then
+                build=false
+              fi
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Application image build needed: $build" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         with:
           go-version-file: go.mod
           cache: true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Formatting and static checks
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: |
           test -z "$(gofmt -l cmd internal skills rules/community)"
           go test -count=1 -run TestAgentManagementContractMatchesAreaFiles ./internal/app/
           go vet ./...
       - name: PostgreSQL integration and race checks
-        run: go test -race -count=1 -timeout=45m ./...
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+        run: go test -race -count=1 -timeout=25m ./...
+      - name: Complete matrix tests without race
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+        run: python3 tests/matrix_tests.py run
       - name: Check and build dashboard
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: |
           npm --prefix web ci
           npm --prefix web audit --audit-level=high
           npm --prefix web run build
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build tag
         id: image
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: echo "build_tag=sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         with:
           context: .
           load: true
@@ -205,16 +250,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Verify exact runtime image before publishing
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: python3 tests/ci-runtime.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
       - name: Request smuggling and parser-differential harness
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: python3 tests/request-smuggling.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
-      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the immutable build tag and this build's moving tag
         id: publish
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
         env:
           BUILD_TAG: ${{ steps.image.outputs.build_tag }}
           RELEASE_TAG: ${{ inputs.release_tag }}

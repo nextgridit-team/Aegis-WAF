@@ -19,16 +19,11 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/bcrypt"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type testAPI struct {
@@ -73,64 +68,10 @@ func (c *testAPI) call(method, path string, body any, want int) []byte {
 	return data
 }
 
-// dbTestSlots bounds how many database-backed tests run concurrently: the
-// testSchemaSequence makes every test schema name unique even when two
-// parallel tests read the same wall-clock nanosecond under load.
-var testSchemaSequence atomic.Uint64
-
-// suite parallelizes across the host's cores, but every replica keeps its
-// own connection pool and the postgres behind TEST_DATABASE_URL caps
-// concurrent connections. Serial tests acquire and release immediately.
-var dbTestSlots = make(chan struct{}, 12)
-
-func testDB(t *testing.T) Config {
-	t.Helper()
-	raw := os.Getenv("TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set TEST_DATABASE_URL to run real PostgreSQL integration tests")
-	}
-	dbTestSlots <- struct{}{}
-	t.Cleanup(func() { <-dbTestSlots })
-	ctx := context.Background()
-	admin, e := pgxpool.New(ctx, raw)
-	if e != nil {
-		t.Fatal(e)
-	}
-	schemaSeq := testSchemaSequence.Add(1)
-	schemaName := fmt.Sprintf("test_%d_%d", time.Now().UnixNano(), schemaSeq)
-	if _, e = admin.Exec(ctx, "CREATE SCHEMA "+schemaName); e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { admin.Exec(ctx, "DROP SCHEMA "+schemaName+" CASCADE"); admin.Close() })
-	u, e := url.Parse(raw)
-	if e != nil {
-		t.Fatal(e)
-	}
-	q := u.Query()
-	q.Set("search_path", schemaName)
-	u.RawQuery = q.Encode()
-	return Config{DatabaseURL: u.String(), BootstrapSecret: strings.Repeat("b", 40), Key: bytes.Repeat([]byte{1}, 32), KeyID: "test", Refresh: 25 * time.Millisecond, FeedInterval: 50 * time.Millisecond,
-		// A race-enabled build on a small runner multiplies the bcrypt
-		// hashing time past the test clients' timeout (#378); the cheapest
-		// sound cost keeps the tests fast without touching production.
-		BcryptCost: bcrypt.MinCost}
-}
-func newTestReplica(t *testing.T, cfg Config) *App {
-	t.Helper()
-	a, e := New(context.Background(), cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = a.initialize(context.Background()); e != nil {
-		t.Fatal(e)
-	}
-	if e = a.refresh(context.Background()); e != nil {
-		t.Fatal(e)
-	}
-	a.dbOK.Store(true)
-	t.Cleanup(a.Close)
-	return a
-}
+// dbTestSlots bounds how many database-backed tests run concurrently; suite
+// parallelizes across the host's cores, but every replica keeps its own
+// connection pool and the postgres behind TEST_DATABASE_URL caps concurrent
+// connections. Serial tests acquire and release immediately.
 func mustID(t *testing.T, data []byte) int64 {
 	t.Helper()
 	var v struct {
@@ -588,7 +529,7 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestConcurrentBootstrap(t *testing.T) {
-	cfg := testDB(t)
+	cfg := emptyTestDB(t)
 	ctx := context.Background()
 	a, e := New(ctx, cfg)
 	if e != nil {
