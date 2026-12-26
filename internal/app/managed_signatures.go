@@ -366,7 +366,80 @@ func effectiveManagedOptions(o managedSignatureOptions, policyMode string) manag
 	}
 	return o
 }
+
+// signatureIDMemoSize bounds the memo of rule ids parsed from one signature
+// set's files. A signature set is immutable content, so its id list is a pure
+// function of the files; every policy save, snapshot build, validation and
+// engine compile scans the same set again, and matching the files once per
+// distinct content is far cheaper than repeating the scan.
+const signatureIDMemoSize = 8
+
+// signatureIDMemo holds the id lists of the most recent distinct signature
+// file sets, keyed by a digest of their names and contents.
+type signatureIDMemo struct {
+	mu  sync.Mutex
+	ids map[[32]byte]map[int]bool
+}
+
+var signatureIDCache = &signatureIDMemo{ids: map[[32]byte]map[int]bool{}}
+
+// signatureFilesKey digests the file names and contents in a stable order.
+func signatureFilesKey(files signatureFS) [32]byte {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	hash := sha256.New()
+	for _, name := range names {
+		// hashWrite only fails on a hash whose Write reports an error, which
+		// sha256 never does.
+		_ = hashWrite(hash, []byte(name), []byte{0}, files[name], []byte{0})
+	}
+	var key [32]byte
+	copy(key[:], hash.Sum(nil))
+	return key
+}
+
+// cloneSignatureIDs returns a copy the caller owns.
+func cloneSignatureIDs(ids map[int]bool) map[int]bool {
+	out := make(map[int]bool, len(ids))
+	for id := range ids {
+		out[id] = true
+	}
+	return out
+}
+
+// lookup returns a caller-owned copy of the memoized ids for key.
+func (m *signatureIDMemo) lookup(key [32]byte) map[int]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cached := m.ids[key]
+	if cached == nil {
+		return nil
+	}
+	return cloneSignatureIDs(cached)
+}
+
+// store remembers a copy of ids for key, starting a fresh memo when it is
+// full: the entries are rebuildable, so dropping all of them keeps the bound
+// simple.
+func (m *signatureIDMemo) store(key [32]byte, ids map[int]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.ids) >= signatureIDMemoSize {
+		m.ids = map[[32]byte]map[int]bool{}
+	}
+	m.ids[key] = cloneSignatureIDs(ids)
+}
+
+// signatureIDs returns the rule ids named in the non-comment lines of the
+// set's .conf files. Callers own the returned map.
 func signatureIDs(files signatureFS) map[int]bool {
+	key := signatureFilesKey(files)
+	if cached := signatureIDCache.lookup(key); cached != nil {
+		return cached
+	}
 	out := map[int]bool{}
 	for name, data := range files {
 		if !strings.HasSuffix(name, ".conf") {
@@ -383,6 +456,7 @@ func signatureIDs(files signatureFS) map[int]bool {
 			out[id] = true
 		}
 	}
+	signatureIDCache.store(key, out)
 	return out
 }
 func validateSignatureFiles(files signatureFS) (string, int, error) {
