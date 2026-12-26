@@ -1,0 +1,262 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #706: out-of-band callback hosts under the further public interaction services Webhook.site (webhook.site), RequestBin (requestbin.net) and Pipedream request endpoints (pipedream.net). Self-authored and synthetic; labels are made up. Per the owner decision on #391, this detection fixture may name the real public interaction-service domains as plain text so the rule can be tested, and nothing ever contacts them. Every other fixture keeps to reserved example names. Attack cases (expect=block) place a long random-looking label under one of those domains in the query string, a form body, a JSON body, a multipart part or an XML body element or attribute, including percent-encoded, double-percent-encoded, uppercase, trailing-dot, hyphenated, dotted, subdomain-prefixed and tab/CR/LF-separated spellings. Benign cases (expect=allow) are prose naming the services, the service home pages, short labels under the domains, long labels under reserved names, and the domains as inner labels of other hosts. Recorded on the default branch before the detection change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "ocs-a1",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url:https://madeuplabel0123456789abcdef.webhook.site/token}}",
+      "note": "Callback URL under Webhook.site in a redirect argument."
+    },
+    {
+      "id": "ocs-a2",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "callback=madeuplabel0123456789abcdef.requestbin.net",
+      "note": "Bare callback host under RequestBin in a form value."
+    },
+    {
+      "id": "ocs-a3",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/webhooks",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "callback": "http://madeuplabel0123456789abcdef.pipedream.net/report"
+      },
+      "note": "Callback URL under Pipedream in a JSON body value."
+    },
+    {
+      "id": "ocs-a4",
+      "expect": "block",
+      "method": "POST",
+      "path": "/profile",
+      "multipart": [
+        {
+          "name": "bio",
+          "content": "madeuplabel0123456789abcdef.webhook.site"
+        }
+      ],
+      "note": "Bare callback host in a multipart part."
+    },
+    {
+      "id": "ocs-a5",
+      "expect": "block",
+      "method": "POST",
+      "path": "/soap/dns",
+      "headers": {
+        "Content-Type": "text/xml"
+      },
+      "body": "<env:Envelope xmlns:env=\"urn:example:envelope\"><env:Body><resolve><host>madeuplabel0123456789abcdef.requestbin.net</host></resolve></env:Body></env:Envelope>",
+      "note": "Callback host under RequestBin in XML element text."
+    },
+    {
+      "id": "ocs-a6",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/items",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<items><item ref=\"madeuplabel0123456789abcdef.pipedream.net\">widget</item></items>",
+      "note": "Callback host under Pipedream in an XML attribute value."
+    },
+    {
+      "id": "ocs-a7",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb={{url:madeuplabel0123456789abcdef.webhook.site}}",
+      "note": "Percent-encoded bare callback host in a form value."
+    },
+    {
+      "id": "ocs-a8",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb={{url:madeuplabel0123456789abcdef%2Ewebhook%2Esite}}",
+      "note": "Double-percent-encoded dots in the callback host."
+    },
+    {
+      "id": "ocs-a9",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=MADEUPLABEL0123456789ABCDEF.WEBHOOK.SITE",
+      "note": "Uppercase spelling of the callback host."
+    },
+    {
+      "id": "ocs-a10",
+      "expect": "block",
+      "method": "GET",
+      "path": "/lookup?host=madeuplabel0123456789abcdef.requestbin.net.",
+      "note": "Callback host with a trailing root dot."
+    },
+    {
+      "id": "ocs-a11",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=made-up-label-0123456789abcdef.pipedream.net",
+      "note": "Hyphenated label under the service domain."
+    },
+    {
+      "id": "ocs-a12",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=madeup.label0123456789abcde.webhook.site",
+      "note": "Label split across dots under the service domain."
+    },
+    {
+      "id": "ocs-a13",
+      "expect": "block",
+      "method": "GET",
+      "path": "/lookup?host=client.madeuplabel0123456789abcdef.requestbin.net",
+      "note": "Ordinary subdomain in front of the callback label."
+    },
+    {
+      "id": "ocs-a14",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=madeuplabel01234\t56789abcdef.webhook.site",
+      "note": "Tab glue between label characters."
+    },
+    {
+      "id": "ocs-a15",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=madeuplabel0123456789abcdef.w\tebhook.site",
+      "note": "Tab glue between the letters of the service domain."
+    },
+    {
+      "id": "ocs-a16",
+      "expect": "block",
+      "method": "POST",
+      "path": "/soap/dns",
+      "headers": {
+        "Content-Type": "text/xml"
+      },
+      "body": "<env:Envelope xmlns:env=\"urn:example:envelope\"><env:Body><resolve><host>madeuplabel0123456789abcdef\r\n.pipedream.net</host></resolve></env:Body></env:Envelope>",
+      "note": "CR/LF glue in front of the dot before the service domain."
+    },
+    {
+      "id": "ocs-b1",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text=register the endpoint at webhook site today",
+      "note": "Prose naming the service as two words."
+    },
+    {
+      "id": "ocs-b2",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "docs": "https://webhook.site/docs"
+      },
+      "note": "Service home page URL without a callback label."
+    },
+    {
+      "id": "ocs-b3",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=integration%20services%20such%20as%20requestbin.net%20and%20pipedream.net",
+      "note": "Prose naming the service domains without a label."
+    },
+    {
+      "id": "ocs-b4",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=abc.webhook.site",
+      "note": "Short ordinary label under the domain."
+    },
+    {
+      "id": "ocs-b5",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=madeuplabel0123456789abcdef.example.com",
+      "note": "Long label under a reserved domain."
+    },
+    {
+      "id": "ocs-b6",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=madeuplabel0123456789abcdef.webhook.example.com",
+      "note": "Service-domain word as an inner label of another host."
+    },
+    {
+      "id": "ocs-b7",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "url": "https://example.com/pipedream/requestbin/comparisons"
+      },
+      "note": "Service names as path words of an ASCII-host URL."
+    },
+    {
+      "id": "ocs-b8",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text=the%20request%20bin%20arrived%20piped%20ream%20fast%20today",
+      "note": "Ordinary prose containing fragments of the service names."
+    }
+  ]
+}

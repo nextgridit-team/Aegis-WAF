@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a25, hg-b10 to hg-b14). Recorded on main before the detection change; never tune against these cases, add new ones instead.",
   "cases": [
     {
       "id": "hg-a1",
@@ -241,6 +241,165 @@
         "Content-Type": "application/x-www-form-urlencoded"
       },
       "note": "A URL followed by space-separated prose with decorative circled words: the space ends the authority span."
+    },
+    {
+      "id": "hg-a16",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "host={{url:ｍａｄｅｕｐｌａｂｅｌ123456789.webhook.site}}",
+      "note": "Fullwidth label in front of an ASCII service domain, scheme-less, percent-encoded form value."
+    },
+    {
+      "id": "hg-a17",
+      "expect": "block",
+      "method": "GET",
+      "path": "/lookup?host={{url:Ⓜⓐⓓⓔⓤⓟⓛⓐⓑⓔⓛ.example.com}}",
+      "note": "Circled label in front of ASCII labels, scheme-less."
+    },
+    {
+      "id": "hg-a18",
+      "expect": "block",
+      "method": "POST",
+      "path": "/soap/dns",
+      "headers": {
+        "Content-Type": "text/xml"
+      },
+      "body": "<env:Envelope xmlns:env=\"urn:example:envelope\"><env:Body><resolve><host>callback1234567890ab.ｂｕｒｐｃｏｌｌａｂｏｒａｔｏｒ.net</host></resolve></env:Body></env:Envelope>",
+      "note": "ASCII label in front of a fullwidth service domain, scheme-less, XML element text."
+    },
+    {
+      "id": "hg-a19",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/items",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<items><item ref=\"madeuplabel0123456789abcdef.webhook.ｓｉｔｅ\">widget</item></items>",
+      "note": "Fullwidth letters inside the last label of an otherwise ASCII host, XML attribute value."
+    },
+    {
+      "id": "hg-a20",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "dns": "madeuplabel0123456789abcdef.example.ｃｏｍ"
+      },
+      "note": "Fullwidth last label behind ASCII labels in a JSON value."
+    },
+    {
+      "id": "hg-a21",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "host={{url:ｍａｄｅｕｐ\tｌａｂｅｌ.example.com}}",
+      "note": "Tab glue inside a fullwidth label in a scheme-less host."
+    },
+    {
+      "id": "hg-a22",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "host={{url:ｍａｄｅｕｐｌａｂｅｌ\t.example.com}}",
+      "note": "Tab glue in front of the dot of a scheme-less host."
+    },
+    {
+      "id": "hg-a23",
+      "expect": "block",
+      "method": "GET",
+      "path": "/lookup?host={{url:client.ｍａｄｅｕｐｌａｂｅｌ.pipedream.net}}",
+      "note": "ASCII subdomain in front of a fullwidth label in front of an ASCII service domain."
+    },
+    {
+      "id": "hg-a24",
+      "expect": "block",
+      "method": "POST",
+      "path": "/profile",
+      "multipart": [
+        {
+          "name": "bio",
+          "content": "abｃdef0123456789.example.com"
+        }
+      ],
+      "note": "Homoglyph letter inside the first label of a multipart value."
+    },
+    {
+      "id": "hg-a25",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "host={{url:ｍａｄｅｕｐｌａｂｅｌ123456789.example.com}}",
+      "note": "Fullwidth label whose tail continues in ASCII digits, scheme-less."
+    },
+    {
+      "id": "hg-b10",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:詳細は Ｗｅｂ example.com を参照してください}}",
+      "note": "Fullwidth word separated from an ASCII domain by a space."
+    },
+    {
+      "id": "hg-b11",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "cfg": "Ｗｅｂ\r\nexample.com"
+      },
+      "note": "Fullwidth word on its own line above an ASCII domain, no dot between."
+    },
+    {
+      "id": "hg-b12",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:ｖ1.2.3 と Ｘ1.2 を比較}}",
+      "note": "Stylized letter in front of dotted version numbers."
+    },
+    {
+      "id": "hg-b13",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:ｌａｂｅｌ.123 はバージョン}}",
+      "note": "Fullwidth word in front of a dotted number pair."
+    },
+    {
+      "id": "hg-b14",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:sub.example.com と client.example.org}}",
+      "note": "Ordinary ASCII hosts only."
     }
   ]
 }
