@@ -27,7 +27,10 @@ var liveTrafficParamNames = map[string]bool{
 // switch, the optional application selection and the same country, source,
 // address, kind, rule, result and text filters the summary takes.
 func parseLiveTrafficQuery(r *http.Request) (liveTrafficQuery, error) {
-	values := r.URL.Query()
+	values, e := strictQueryValues(r)
+	if e != nil {
+		return liveTrafficQuery{}, e
+	}
 	for name := range values {
 		if !liveTrafficParamNames[name] {
 			return liveTrafficQuery{}, invalid("unknown parameter " + name)

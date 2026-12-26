@@ -337,7 +337,10 @@ func escapeLikePattern(value string) string {
 
 // parseLiveSummaryQuery validates one summary read's query parameters.
 func parseLiveSummaryQuery(r *http.Request) (liveSummaryQuery, error) {
-	values := r.URL.Query()
+	values, e := strictQueryValues(r)
+	if e != nil {
+		return liveSummaryQuery{}, e
+	}
 	for name := range values {
 		if !liveSummaryParamNames[name] {
 			return liveSummaryQuery{}, invalid("unknown parameter " + name)
