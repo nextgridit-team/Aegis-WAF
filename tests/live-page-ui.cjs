@@ -472,7 +472,46 @@ function summaryFrom(params) {
     coverage: { at: NOW, from: new Date(Date.now() - minutes * 60000).toISOString(), to: NOW, complete: true, lost_events: 0, lost_by_cause: { queue_full: 0, database_unavailable: 0, crash_recovery: 0 }, retained_hours: 24, retention_limited: false, truncated: false },
   };
   if (minutes === 1 && scenario === "attack") return minuteSummary(result);
+  if (minutes === 1 && quiet) return quietMinuteSummary(result);
   return result;
+}
+
+// Last-minute answer of the quiet scenario: calm figures below the window's
+// busiest half minute, every application working normally.
+function quietMinuteSummary(base) {
+  const totals = {
+    requests: 39,
+    allowed: 39,
+    blocked: 0,
+    observed: 0,
+    internet: { requests: 32, allowed: 32, blocked: 0, observed: 0 },
+    lan: { requests: 7, allowed: 7, blocked: 0, observed: 0 },
+  };
+  const app = {
+    ...base.applications.items[0],
+    status: "normal",
+    requests: 39,
+    allowed: 39,
+    blocked: 0,
+    observed: 0,
+    internet: { ...totals.internet },
+    lan: { ...totals.lan },
+  };
+  return {
+    ...base,
+    minutes: 1,
+    totals,
+    status: {
+      state: "quiet",
+      code: "quiet",
+      headline: "All quiet",
+      message: "39 requests in the last 1 minute: none blocked, 0 watched only. Nothing unusual.",
+      got_through: 0,
+      advice: { code: "none", text: "No action needed." },
+    },
+    incidents: { items: [], omitted: 0 },
+    applications: { ...base.applications, items: [app], idle: [], idle_omitted: 0 },
+  };
 }
 
 // The last-minute answer is a real subset: its figures, applications,
@@ -1008,6 +1047,24 @@ function feedFrom(params) {
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         `live page overflows at ${width}`,
       );
+      // The log header keeps its title, result control and state line inside the panel.
+      const logHead = await page.evaluate(() => {
+        const ph = document.querySelector("#live-log .live-ph");
+        const seg = document.querySelector("#live-log .live-seg");
+        const state = document.querySelector("#live-log-state");
+        const box = ph.getBoundingClientRect();
+        return {
+          overflow: ph.scrollWidth - ph.clientWidth,
+          segRight: Math.round(seg.getBoundingClientRect().right),
+          panelRight: Math.round(box.right),
+          clipped: [...seg.querySelectorAll("button")].filter((b) => b.scrollWidth > b.clientWidth + 1).length,
+          stateWidth: Math.round(state.getBoundingClientRect().width),
+        };
+      });
+      assert.ok(logHead.overflow <= 1, `the log header fits its panel at ${width}px`);
+      assert.ok(logHead.segRight <= logHead.panelRight + 1, `the log result control stays inside its panel at ${width}px`);
+      assert.equal(logHead.clipped, 0, `no log result button clips its label at ${width}px`);
+      assert.ok(logHead.stateWidth > 0, `the log state line keeps its width at ${width}px`);
       if (width === 390) {
         const sizes = await page.evaluate(() => {
           const pick = (selector) => {
@@ -1148,6 +1205,7 @@ function feedFrom(params) {
         // A quiet answer carries no attack-styled row and mostly allowed countries.
         assert.match(await page.locator("#live-figs").textContent(), /Apps to check\s*0 of 5/);
         assert.match(await page.locator("#live-figs").textContent(), /All working normally/);
+        assert.match(await page.locator("#live-figs").textContent(), /Requests a minute\s*39/, "a quiet minute answer stays below the window's busiest half minute");
         assert.equal(await page.locator(".live-app.attack, .live-app.raised").count(), 0, "a quiet scenario shows no raised or attacking row");
         const quietShade = await page.evaluate(() => {
           const node = document.querySelector('.live-c[data-c="NL"]');

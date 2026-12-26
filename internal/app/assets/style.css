@@ -2668,5 +2668,9 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   .live-figs div { padding:12px 14px; }
   .live-scroll td, .live-scroll th { padding:8px 6px; }
   .live-tools input { flex-basis:100%; }
+  #live-log .live-ph { flex-wrap:wrap; }
+  #live-log .live-seg { flex:1 1 100%; }
+  #live-log .live-seg button { flex:1; }
+  #live-log-state { flex:1 1 100%; order:3; }
 }
 @media(prefers-reduced-motion:reduce) { .live-page *, .live-page *::before, .live-page *::after { animation:none !important; transition:none !important; } }
