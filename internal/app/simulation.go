@@ -19,6 +19,19 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// defaultSimulationTimeout bounds one live rule simulation. The product limit
+// is ten seconds; a test fixture that needs more raises the app's field and
+// nothing else changes it.
+const defaultSimulationTimeout = 10 * time.Second
+
+// simulationDeadline is the limit one simulation runs under.
+func (a *App) simulationDeadline() time.Duration {
+	if a.simulationTimeout <= 0 {
+		return defaultSimulationTimeout
+	}
+	return a.simulationTimeout
+}
+
 type simulationTransactionKey struct{}
 type simulationResponse struct {
 	Status  int               `json:"status"`
@@ -294,7 +307,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, a.simulationDeadline())
 	defer cancel()
 	select {
 	case a.simulationWork <- struct{}{}:

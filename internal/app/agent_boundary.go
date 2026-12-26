@@ -461,6 +461,8 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentSingleSite(ctx, p, tool, payload)
 	case "list_access_logs":
 		return a.agentNarrowAccessLogs(ctx, p, tool, payload)
+	case "get_attack_summary":
+		return a.agentSummaryPayload(ctx, p, tool, payload)
 	case "get_request_details":
 		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
 	case "replay_rule", "propose_rule":
@@ -522,6 +524,23 @@ func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string
 		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_operation on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
 	}
 	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
+}
+
+// agentSummaryPayload checks one get_attack_summary input against the key's
+// application scope. A named site_id must be inside the scope; an absent one
+// is allowed because the summary handler narrows every part to the scope.
+func (a *App) agentSummaryPayload(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	var body map[string]json.RawMessage
+	if e := json.Unmarshal(payload, &body); e != nil {
+		return nil, "", invalid("input must be an object")
+	}
+	if raw, ok := body["site_id"]; ok && len(raw) > 0 {
+		var site int64
+		if e := json.Unmarshal(raw, &site); e != nil || !scopeCovers(p.ApplicationScope, []int64{site}) {
+			return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+		}
+	}
+	return payload, "", nil
 }
 
 // agentNarrowAccessLogs narrows list_access_logs to one application: an

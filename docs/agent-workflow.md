@@ -6,6 +6,10 @@ applies to every change regardless of who or what wrote it — much of the day-t
 automated, it is supervised by the maintainer, and all of it is published under the maintainer's
 account. See [CONTRIBUTING](../CONTRIBUTING.md) for community rule submissions.
 
+## Agents: read the summary first
+
+An agent connected over MCP starts with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
+
 ## From issue to pull request
 
 ```mermaid

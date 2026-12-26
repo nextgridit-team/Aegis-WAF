@@ -100,6 +100,13 @@ var adminQuerySiteRoutes = map[string]bool{
 	"GET /api/temporary-blocks": true,
 }
 
+// adminScopedReadRoutes are reads that apply the caller's application scope
+// to every part themselves. A named site_id must still be inside the scope;
+// an absent one reads the caller's own applications only.
+var adminScopedReadRoutes = map[string]bool{
+	"GET /api/live-traffic/summary": true,
+}
+
 // parseApplicationScope decodes an administrator's stored application scope.
 // nil means "all applications". Any value that is not the string "all" or an
 // array of positive ids yields an empty set, which denies everything except
@@ -201,6 +208,12 @@ func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string)
 	}
 	if adminBodySiteRoutes[pattern] {
 		return scopeBodySiteTargets(r, pattern)
+	}
+	if adminScopedReadRoutes[pattern] {
+		if r.URL.Query().Get("site_id") == "" {
+			return nil, true // the handler narrows every part to the caller's scope
+		}
+		return scopeQuerySiteTargets(r)
 	}
 	if adminQuerySiteRoutes[pattern] {
 		return scopeQuerySiteTargets(r)
