@@ -18,9 +18,19 @@ type liveTrafficQuery struct {
 }
 
 // parseLiveTrafficQuery reads the request's view switches: the Hide LAN
-// traffic filter and the optional application selection.
+// traffic filter and the optional application selection. Unknown parameters
+// are refused by name, as on the access-log listing, so a mistyped filter
+// cannot silently widen the view.
 func parseLiveTrafficQuery(r *http.Request) (liveTrafficQuery, error) {
 	query := liveTrafficQuery{}
+	values := r.URL.Query()
+	for name := range values {
+		switch name {
+		case "exclude_local", "site_id":
+		default:
+			return query, invalid("unknown filter " + name)
+		}
+	}
 	excludeLocal, e := localMapFilter(r, "exclude_local")
 	if e != nil {
 		return query, e
@@ -29,7 +39,7 @@ func parseLiveTrafficQuery(r *http.Request) (liveTrafficQuery, error) {
 	if excludeLocal {
 		query.localFilter = liveLANExcludeSQL("l")
 	}
-	if raw := r.URL.Query().Get("site_id"); raw != "" {
+	if raw := values.Get("site_id"); raw != "" {
 		site, e := strconv.ParseInt(raw, 10, 64)
 		if e != nil || site < 1 {
 			return query, invalid("invalid site_id")
