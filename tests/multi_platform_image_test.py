@@ -10,6 +10,7 @@ evidence and revision metadata on the whole index.
 import re
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = ROOT / "Dockerfile"
@@ -44,6 +45,25 @@ def job_blocks(workflow_text):
         if current:
             blocks[current].append(line)
     return {name: "\n".join(body) for name, body in blocks.items()}
+
+
+def service_env(block, service):
+    """Return {NAME: value} for one service's env in a job block."""
+    lines = block.splitlines()
+    start = lines.index(f"      {service}:")
+    values = {}
+    in_env = False
+    for line in lines[start + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) <= 6:
+            break
+        if line.strip() == "env:":
+            in_env = True
+            continue
+        if in_env:
+            match = re.match(r"^ {10}([A-Z_]+):\s*(\S+)\s*$", line)
+            if match:
+                values[match.group(1)] = match.group(2)
+    return values
 
 
 class DockerfileCrossCompileTests(unittest.TestCase):
@@ -176,6 +196,17 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
         for name in ("build-image", "arm-build", "publish"):
             with self.subTest(job=name):
                 self.assertIn("ref: ${{ inputs.release_sha || github.sha }}", self.jobs[name])
+
+    def test_database_url_matches_the_postgres_service_credentials(self):
+        block = self.jobs["build-image"]
+        match = re.search(r"^\s+TEST_DATABASE_URL:\s*(\S+)\s*$", block, re.MULTILINE)
+        self.assertIsNotNone(match, "build-image sets TEST_DATABASE_URL")
+        url = urlsplit(match.group(1))
+        env = service_env(block, "postgres")
+        self.assertEqual(url.username, env.get("POSTGRES_USER"))
+        self.assertTrue(url.password, "the database URL carries a password")
+        self.assertNotIn("*", url.password, "the database URL password must not be a masked value")
+        self.assertEqual(url.password, env.get("POSTGRES_PASSWORD"))
 
     def test_arm_smoke_script_checks_health_sign_in_proxy_and_blocked_attack(self):
         script = ARM_SMOKE.read_text(encoding="utf-8")

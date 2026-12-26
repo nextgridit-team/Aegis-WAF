@@ -149,7 +149,7 @@ jobs:
     env:
       IMAGE: ghcr.io/nextgridit-team/aegis-waf
       TEST_REDIS_ADDRESS: 127.0.0.1:6379
-      TEST_DATABASE_URL: postgres://aegis_ci:***@127.0.0.1:5432/aegis_ci?sslmode=disable
+      TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
     services:
       redis:
         image: redis:8-alpine
