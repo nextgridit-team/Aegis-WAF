@@ -50,7 +50,7 @@ Replicas check configuration versions every **2 seconds**; compilation/loading c
 
 ## Investigate and tune
 
-Open **Dashboard → Live traffic** for the Live page: status first, then the world map, what traffic reaches, the trend, ranked lists and the request log. Select a country, your network, an application, an address, a kind or a rule to filter everything together. LAN means private, loopback or link-local client addresses after trusted proxies, or networks marked as [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
+Open **Dashboard → Live traffic** for the Live page: status first, then the world map, what traffic reaches, the trend, ranked lists and the request log. Switch between **Simple** and **Analyst** for the rules that fired and the full request table; [the Live page guide](dashboard.md#live-page) shows both views and the phone layout. Select a country, your network, an application, an address, a kind or a rule to filter everything together. LAN means private, loopback or link-local client addresses after trusted proxies, or networks marked as [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
 
 In **Applications → Open → Recent traffic**, Dashboard or Activity, choose **View details** on any listed request to inspect its recorded outcome, policy and signature matches. Request-content evidence is opt-in and cannot reconstruct traffic that was not captured. See [request investigation](request-investigation.md), [policy tuning](policies.md) and [evidence privacy](evidence-privacy.md).
 
