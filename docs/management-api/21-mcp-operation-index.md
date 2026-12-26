@@ -63,6 +63,7 @@ Every route below is available through `management_operation` with the listed re
 | `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
 | `GET /api/policies` | read |
+| `GET /api/policies/{id}` | read |
 | `GET /api/policy-capacity` | read |
 | `GET /api/protection-settings` | read |
 | `GET /api/rate-state` | read |
