@@ -192,6 +192,13 @@ type managedSignatureResult struct {
 	// belowThreshold: CRS evaluated the threshold but the request stayed
 	// below it once prose weight was removed, so 949110 is not reported.
 	belowThreshold bool
+	// AnomalyScore is CRS's inbound anomaly score observed for this
+	// transaction when the blocking evaluation ran; zero when unavailable.
+	AnomalyScore      int  `json:"anomaly_score,omitempty"`
+	AnomalyScoreKnown bool `json:"-"`
+	// RuleParts names the request locations (variable and key, never the
+	// value) each matched reportable rule matched, for explanation output.
+	RuleParts map[int][]string `json:"rule_parts,omitempty"`
 }
 
 // declarationWaiver names one application field declaration that waived

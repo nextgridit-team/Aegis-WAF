@@ -5,7 +5,7 @@ An administrator enables **Agent access**, creates a named expiring key, and cho
 | Scope                | Authority                                                                                                                                                 |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Read                 | Always available: application/policy/rule/certificate metadata, aggregates, status and audit/history; no request records or client addresses               |
-| Evidence             | Live traffic summary and event tail (request records and client addresses), retained samples, details containing samples, offline replay                   |
+| Evidence             | Live traffic summary and event tail (request records and client addresses), retained samples, details containing samples, offline replay, read-only request decision explanations   |
 | Draft                | Create disabled custom rule proposals                                                                                                                     |
 | Enforce              | Modify/activate/disable/rollback rules, policies, signatures and feeds                                                                                    |
 | Configuration        | Applications, routing/headers/proxy trust/exemptions, address objects/groups, Geo, shared rate-state and traffic settings; can affect security boundaries |

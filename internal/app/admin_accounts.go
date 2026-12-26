@@ -56,7 +56,8 @@ func adminRouteRole(pattern string) string {
 	switch pattern {
 	case "GET /api/me", "GET /api/status", "GET /api/metrics", "POST /api/logout",
 		"POST /api/password", "POST /api/mfa/enroll", "POST /api/mfa/confirm", "POST /api/mfa/disable",
-		"GET /api/sessions", "DELETE /api/sessions", "DELETE /api/sessions/{id}":
+		"GET /api/sessions", "DELETE /api/sessions", "DELETE /api/sessions/{id}",
+		"POST /api/request-explanations":
 		return adminRouteReadOnly
 	}
 	if path == "/api/administrators" || strings.HasPrefix(path, "/api/administrators/") {

@@ -197,6 +197,9 @@ func (a *App) authorizeAdminScope(ctx context.Context, r *http.Request, who iden
 // whose application targets cannot be resolved — all denied to a scoped
 // administrator.
 func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string) ([]int64, bool) {
+	if pattern == "POST /api/request-explanations" {
+		return a.scopeExplainRequestTargets(ctx, r)
+	}
 	if adminPathSiteRoutes[pattern] {
 		return scopePathSiteTargets(r)
 	}

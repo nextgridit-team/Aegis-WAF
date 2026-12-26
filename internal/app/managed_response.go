@@ -67,9 +67,63 @@ func collectManagedMatches(tx types.Transaction, options managedSignatureOptions
 	if len(result.RuleIDs) > 128 {
 		result.RuleIDs = result.RuleIDs[:128]
 	}
+	result.RuleParts = collectManagedRuleParts(tx, result.RuleIDs)
 	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
 		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
 	}
+}
+
+// collectManagedRuleParts records where each reported matched rule matched:
+// the rule variable and its key (such as ARGS:q or REQUEST_HEADERS:user-agent),
+// never the matched value. Bounds keep a hostile request from inflating the
+// explanation: at most eight locations per rule and 160 bytes each.
+func collectManagedRuleParts(tx types.Transaction, ruleIDs []int) map[int][]string {
+	if len(ruleIDs) == 0 {
+		return nil
+	}
+	wanted := make(map[int]bool, len(ruleIDs))
+	for _, id := range ruleIDs {
+		wanted[id] = true
+	}
+	parts := map[int][]string{}
+	seen := map[int]map[string]bool{}
+	for _, match := range tx.MatchedRules() {
+		id := match.Rule().ID()
+		if !wanted[id] {
+			continue
+		}
+		for _, data := range match.MatchedDatas() {
+			addManagedRulePart(id, data.Variable().Name(), data.Key(), parts, seen)
+			if len(parts[id]) >= 8 {
+				break
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return parts
+}
+
+func addManagedRulePart(id int, name, key string, parts map[int][]string, seen map[int]map[string]bool) {
+	if name == "" || len(parts[id]) >= 8 {
+		return
+	}
+	part := name
+	if key != "" {
+		part += ":" + key
+	}
+	if len(part) > 160 {
+		part = part[:160]
+	}
+	if seen[id] == nil {
+		seen[id] = map[string]bool{}
+	}
+	if seen[id][part] {
+		return
+	}
+	seen[id][part] = true
+	parts[id] = append(parts[id], part)
 }
 
 // managedDenyRule folds the matched rules into the reportable id set and

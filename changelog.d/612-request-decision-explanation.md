@@ -1,0 +1,7 @@
+---
+category: Added
+title: Explain whether a request would be blocked now, and by which rule
+---
+- **Read-only request decision explanation.** `POST /api/request-explanations` and the MCP `explain_request` tool (Evidence permission, same application limits as request details) evaluate a described request or a recorded request id against the present configuration and return `allow`, `block`, `challenge` or `unroutable`, the deciding layer, rule ids with names, score and threshold, the matched request part and any offline-unknown parts such as live rate state, client risk, connection limits, browser clearance or upstream response. Nothing is sent to the application, stored or counted, and live rate, bot and risk state is not consumed.
+- **One explanation vocabulary.** The live request path and the explanation share the layer evaluators, including network access, custom rules, managed signatures, method allowance and bot scoring; a test compares live and explained blocked and allowed requests. `simulate_rule_impact` test payload results include the same `explanation` object alongside their existing `outcome` and `rule_ids`.
+- **Evidence.** Recorded and described requests are covered by unit and PostgreSQL integration tests for rule names, matched parts, unknown offline parts, read-only behavior, MCP permission and application scope, recorded request loading, and simulation test payload explanations; the existing simulation, endpoint-rate and bot-profile suites still pass.
