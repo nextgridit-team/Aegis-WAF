@@ -39,7 +39,7 @@ _Example with made-up numbers. The agent is your own and connects over MCP; Aegi
 
 ## Quickstart
 
-Use a Linux/amd64 Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The commands below use the `latest` image; [Choose an image tag and update](#choose-an-image-tag-and-update) below explains the choices and how to update. A version tag is the steady choice for production.
+Use a Linux/amd64 or 64-bit ARM (`linux/arm64`) Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The same published image and commands run on 64-bit ARM hosts — Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker — which is experimental until [#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708) has measured it on a Raspberry Pi. The commands below use the `latest` image; [Choose an image tag and update](#choose-an-image-tag-and-update) below explains the choices and how to update. A version tag is the steady choice for production.
 
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Self-test for the merge-queue test skip in the image workflow (issue #711).
 
-On a push to the default branch, build-publish skips the PostgreSQL race
+On a push to the default branch, build-image skips the PostgreSQL race
 suite and the matrix suite only when a merge_group run of pr-integration.yml
 for that exact commit passed them. The lookup step in image.yml is run here
 against a local stand-in for the GitHub API, and the workflow wiring around it
@@ -687,7 +687,7 @@ class WorkflowWiringTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.image = IMAGE.read_text(encoding="utf-8")
         cls.jobs = job_blocks(cls.image)
-        cls.build = cls.jobs["build-publish"]
+        cls.build = cls.jobs["build-image"]
         cls.lookup = cls.jobs["merge-queue-passed"]
 
     def test_lookup_job_has_only_actions_read_and_checks_nothing_out(self) -> None:
@@ -698,17 +698,17 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn(
             "continue-on-error: true",
             step_block(block, LOOKUP_STEP),
-            "a failed lookup step must not skip build-publish; its empty outputs run the suites",
+            "a failed lookup step must not skip build-image; its empty outputs run the suites",
         )
 
-    def test_lookup_runs_whenever_build_publish_could(self) -> None:
+    def test_lookup_runs_whenever_build_image_could(self) -> None:
         self.assertEqual(
             job_if(self.lookup),
             job_if(self.build),
-            "a skipped lookup job would skip build-publish; the two conditions must match",
+            "a skipped lookup job would skip build-image; the two conditions must match",
         )
 
-    def test_build_publish_needs_the_lookup(self) -> None:
+    def test_build_image_needs_the_lookup(self) -> None:
         needs = [
             line.strip()
             for line in self.build.splitlines()
@@ -743,15 +743,17 @@ class WorkflowWiringTests(unittest.TestCase):
             "Check and build dashboard",
             "Verify exact runtime image before publishing",
             "Request smuggling and parser-differential harness",
-            "Publish the immutable build tag and this build's moving tag",
         )
         for name in unchanged:
             with self.subTest(step=name):
                 self.assertEqual(
                     step_if(self.build, name), "${{ steps.rebuild.outputs.build == 'true' }}"
                 )
+        publish = self.jobs["publish"]
+        self.assertEqual(step_if(publish, "Publish the immutable build tag and this build's moving tag"), "")
+        self.assertNotIn("merge-queue-passed", publish)
 
-    def test_the_lookup_answers_flow_to_build_publish(self) -> None:
+    def test_the_lookup_answers_flow_to_build_image(self) -> None:
         lookup = self.lookup
         for key in ("integration", "integration-run", "matrices", "matrices-run"):
             with self.subTest(output=key):

@@ -33,6 +33,20 @@ immutable build identifier because base images can change. The workflow
 refreshes base images and uses official actions pinned to immutable commits.
 There is no `edge` tag.
 
+Every tag is one OCI image index covering `linux/amd64` and `linux/arm64`. The
+ARM image builds in its own job, in parallel with the amd64 build and its
+checks: the dashboard and Go stages run on the builder platform and the ARM
+binary is cross-compiled, so only the small final stage runs under emulation.
+The merge queue builds the `linux/arm64` variant natively and runs the same ARM
+checks before a change enters main; on main and release builds the ARM variant
+is started with PostgreSQL on an ARM runner and checked for health, sign-in, a
+proxied request and a blocked attack, and the attack regression suite runs
+there. Publishing waits for the amd64 and ARM checks and a failure stops
+publishing; ARM builds and checks never run on pull requests. The same tag and
+installation steps work on 64-bit ARM hosts (Raspberry Pi 4 and 5 with a
+64-bit system, and Macs with Apple silicon through Docker), which is
+experimental until #708 has measured it on a Raspberry Pi.
+
 ## Tag choices
 
 | Tag | What you get |
@@ -118,9 +132,9 @@ The practice run therefore does not cover the changelog assembly and the
 
 Each release publishes `release-evidence.json` alongside the other assets. It
 records the tag, whether the release is a candidate, the expected source commit,
-the signed image digest and the SHA-256 of every artifact, and the same record
-appears in the run summary, so a release can be checked against the image and
-rules before the tag is adopted.
+the image platforms, the signed multi-platform image digest and the SHA-256 of
+every artifact, and the same record appears in the run summary, so a release
+can be checked against the image and rules before the tag is adopted.
 
 The release workflow signs with cosign keyless OIDC, so no signing key is
 stored as a repository secret. The image digest, the community rule package and
