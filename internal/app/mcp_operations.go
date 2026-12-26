@@ -20,6 +20,10 @@ type agentInvocation struct {
 	Principal                   agentPrincipal
 	Pattern, Scope              string
 	SimulationID, CandidateHash string
+	// Proposed is set on a rolled-back candidate evaluation for the proposal
+	// workflow: a key holding the propose scope may simulate an operation
+	// outside its other scopes because the evaluation changes nothing.
+	Proposed bool
 }
 type agentOperation struct {
 	Pattern string `json:"operation"`

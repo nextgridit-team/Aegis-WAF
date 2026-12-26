@@ -258,7 +258,14 @@ func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, m
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
 	})
 }
+
+// simulationNoReceiptKey marks a candidate evaluation that must not persist a
+// single-use receipt: proposal creation and approval re-evaluation run the
+// same evaluation against the present configuration without issuing one.
+type simulationNoReceiptKey struct{}
+
 func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipal, mux *http.ServeMux, input simulationInput) (result simulationSummary, err error) {
+	noReceipt := parent.Value(simulationNoReceiptKey{}) != nil
 	result = simulationSummary{Harness: []simulationHarnessResult{}, Warnings: []string{"Recorded allowed requests are not verified legitimate traffic. Uncaptured/redacted facts remain unknown.", "Rate state, live connection counts, streaming duration/idle limits, browser clearance, upstream behavior and uncaptured CRS payloads cannot be reconstructed from access metadata."}}
 	if input.LookbackMinutes == 0 {
 		input.LookbackMinutes = 60
@@ -319,12 +326,25 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	request.Header.Set("Content-Type", "application/json")
 	_, pattern = mux.Handler(request)
 	allowed := false
+	proposed := false
 	scope := ""
 	for _, operation := range agentOperations() {
 		if operation.Pattern == pattern && principal.has(operation.Scope) {
 			allowed = true
 			scope = operation.Scope
 			break
+		}
+	}
+	if !allowed && principal.has("propose") && proposalRouteAllowed(pattern) {
+		// A key holding the propose scope may simulate any catalog operation
+		// that requires a receipt; the evaluation is rolled back and never
+		// applies anything. Credential-bearing operations are excluded from
+		// proposals, so they are not simulated under the propose scope either.
+		for _, operation := range agentOperations() {
+			if operation.Pattern == pattern {
+				allowed, scope, proposed = true, operation.Scope, true
+				break
+			}
 		}
 	}
 	if !allowed || !requiresRuleSimulation(pattern) {
@@ -361,7 +381,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e != nil {
 		return result, e
 	}
-	invocation := agentInvocation{Principal: principal, Pattern: pattern, Scope: scope, CandidateHash: digest}
+	invocation := agentInvocation{Principal: principal, Pattern: pattern, Scope: scope, CandidateHash: digest, Proposed: proposed}
 	simulated := context.WithValue(ctx, simulationTransactionKey{}, tx)
 	request = request.WithContext(context.WithValue(simulated, agentInvocationKey{}, invocation))
 	output := &agentOutput{header: http.Header{}, status: 200}
@@ -510,6 +530,9 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	result.Eligible = known > 0 && allPassed
 	if !result.Eligible {
 		result.Warnings = append(result.Warnings, "No receipt issued: provide evaluable traffic/test payloads and resolve failed expected outcomes.")
+		return result, nil
+	}
+	if noReceipt {
 		return result, nil
 	}
 	result.ID = token()

@@ -2688,3 +2688,12 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   .live-page.analyst .live-scroll tr.live-det > td { display:block; }
 }
 @media(prefers-reduced-motion:reduce) { .live-page *, .live-page *::before, .live-page *::after { animation:none !important; transition:none !important; } }
+
+
+.proposal-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.proposal-section {
+  margin: 20px 0 8px;
+}

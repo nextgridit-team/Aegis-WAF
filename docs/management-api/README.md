@@ -18,9 +18,9 @@ This directory is the **single source of truth** for the management API referenc
 | `02-additional-resources.md` | Pointers to feature guides for policies, signature sets, feeds |
 | `03-address-objects.md` | Address objects and groups, selection fields |
 | `04-geolocation.md` | Geolocation endpoints, regional and overview dashboards |
-| `05-agent-access.md` | Agent access, agent keys, the /mcp transport |
+| `05-agent-access.md` | Agent access, agent keys, change proposal routes, the /mcp transport |
 | `06-managed-signatures.md` | Managed-signature options: exclusions, presets, bot challenge, verified crawlers, fingerprinting, HSTS, body limits, decode inspection, prose confirmation and its rule-specific classes, engine capacity, policy stacking |
-| `07-agent-scopes.md` | Agent scopes and the portable skill bundle |
+| `07-agent-scopes.md` | Agent scopes, change proposals and the portable skill bundle |
 | `08-dashboards.md` | Dashboard payloads, live traffic, endpoint costs |
 | `09-mcp-simulation-gate.md` | The required offline simulation before MCP protection changes |
 | `10-streaming-profiles.md` | Website / API / SSE per-host profiles |
