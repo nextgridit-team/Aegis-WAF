@@ -92,8 +92,11 @@ func TestLiveAttackDrillOneCallIntegration(t *testing.T) {
 	if us := sources["US"]; us.Allowed != 2 || us.Blocked != 0 {
 		t.Fatalf("US source = %+v", us)
 	}
-	if summary.Status.State != liveStatusStateQuiet {
+	if summary.Status.State != liveStatusStateQuiet || summary.Status.Code != liveStatusQuiet {
 		t.Fatalf("five small-kind blocks are below the status limits: %+v", summary.Status)
+	}
+	if summary.Status.Message != "5 attack attempts from 1 address were blocked; 4 other requests from the same address were answered." {
+		t.Fatalf("drill quiet message = %q", summary.Status.Message)
 	}
 	// The one call also names the blocked peer and what got through from it
 	// through the text search, without reading raw rows.

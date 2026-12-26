@@ -52,6 +52,9 @@ func TestLiveSummaryFalsePositiveAndFiltersIntegration(t *testing.T) {
 	if summary.Status.Code != liveStatusQuiet || len(summary.Incidents.Items) != 0 {
 		t.Fatalf("six blocks over two peers is not an incident: %+v %+v", summary.Status, summary.Incidents)
 	}
+	if summary.Status.Message != "6 attack attempts from 2 addresses were blocked; no other request from them was answered." {
+		t.Fatalf("quiet message = %q", summary.Status.Message)
+	}
 	kinds := map[string]liveSummaryKindCount{}
 	for _, kind := range summary.Top.Kinds {
 		kinds[kind.Kind] = kind
