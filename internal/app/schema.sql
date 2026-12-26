@@ -626,7 +626,12 @@ ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency jsonb NOT NULL D
 ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency_digest text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;
 
--- Version 51: cautious default alert rule for new installations (#558). A new
+-- Version 51: record which public listener produced a pre-handler access row
+-- (#577). Rows written before this version keep the empty default.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS listener text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
+
+-- Version 52: cautious default alert rule for new installations (#558). A new
 -- installation seeds one enabled blocked-volume rule at initialization; an
 -- existing installation is not changed, and instead records a one-click offer
 -- that the dashboard can create or dismiss for good in the PII-free table
@@ -637,4 +642,4 @@ CREATE TABLE IF NOT EXISTS alert_rule_offers(
   decided_at timestamptz NOT NULL DEFAULT now(),
   decided_by text NOT NULL DEFAULT ''
 );
-INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (52) ON CONFLICT DO NOTHING;

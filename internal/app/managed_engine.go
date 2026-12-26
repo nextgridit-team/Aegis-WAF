@@ -246,6 +246,16 @@ func (c *engineCache) compileSignal(key string) <-chan struct{} {
 	return c.compiling[key]
 }
 
+// compileManagedEngine compiles one engine family through the test seam when
+// one is set (nil in production) and through compileManagedSignatures
+// otherwise.
+func (a *App) compileManagedEngine(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, managedSignatureOptions, error) {
+	if a.testCompileEngine != nil {
+		return a.testCompileEngine(set, options)
+	}
+	return compileManagedSignatures(set, options)
+}
+
 // acquire resolves the engine for a binding: the cached engine when present,
 // nil when the engine is currently compiling (the caller fails closed for
 // Block with 503 and allows for Observe — inspection is never skipped), and
@@ -254,7 +264,7 @@ func (a *App) acquireManagedEngine(set *signatureSet, key string, options manage
 	if a.engines == nil {
 		// Ad-hoc App literals (test fixtures) never initialize the engine
 		// cache; compile without sharing rather than panicking.
-		runtime, _, e := compileManagedSignatures(*set, options)
+		runtime, _, e := a.compileManagedEngine(*set, options)
 		return runtime, e
 	}
 	if runtime := a.engines.lookup(key); runtime != nil {
@@ -283,7 +293,7 @@ func (a *App) acquireManagedEngine(set *signatureSet, key string, options manage
 		}
 		a.engines.mu.Unlock()
 	}()
-	runtime, _, e := compileManagedSignatures(*set, options)
+	runtime, _, e := a.compileManagedEngine(*set, options)
 	if e != nil {
 		return nil, e
 	}

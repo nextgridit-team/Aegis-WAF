@@ -116,12 +116,12 @@ func TestDefaultAlertRuleOnNewInstallation(t *testing.T) {
 	}
 }
 
-// simulateAlertSetupUpgrade removes the schema-51 marker and offer table,
+// simulateAlertSetupUpgrade removes the schema-52 marker and offer table,
 // leaving a pre-upgrade installation with its alert rules intact.
 func simulateAlertSetupUpgrade(t *testing.T, a *App) {
 	t.Helper()
 	ctx := context.Background()
-	for _, statement := range []string{"DROP TABLE alert_rule_offers", "DELETE FROM schema_version WHERE version=51"} {
+	for _, statement := range []string{"DROP TABLE alert_rule_offers", "DELETE FROM schema_version WHERE version=52"} {
 		if _, e := a.db.Exec(ctx, statement); e != nil {
 			t.Fatal(e)
 		}

@@ -69,7 +69,7 @@ Configuration reloads use atomic snapshots without restarting listeners. Updatin
 
 ## Alerting upgrade
 
-Schema 19 adds encrypted notification destinations, alert rules, an inbox and delivery leases. No destinations or external sends are created automatically (schema 51 adds one cautious inbox-only trigger rule on new installations; existing installations get a one-click offer). Update all replicas before configuring Alerts; a prior binary does not run the new workers. Notification acknowledgement/configuration is independent of the WAF configuration version and does not invalidate protection simulations. The existing database/external-key backup covers notification configuration too. [Setup and retention](alerts.md).
+Schema 19 adds encrypted notification destinations, alert rules, an inbox and delivery leases. No destinations or external sends are created automatically (schema 52 adds one cautious inbox-only trigger rule on new installations; existing installations get a one-click offer). Update all replicas before configuring Alerts; a prior binary does not run the new workers. Notification acknowledgement/configuration is independent of the WAF configuration version and does not invalidate protection simulations. The existing database/external-key backup covers notification configuration too. [Setup and retention](alerts.md).
 
 ## Shared rule catalogue (schema 20)
 
@@ -143,6 +143,6 @@ Schema 49 adds the additive `policy_notice_decisions` table for the per-policy c
 
 Schema 50 adds two additive columns to `mcp_simulations`: the application ids a receipt covered and the digest of the stored configuration those applications depended on, including the shared catalogue and signature inputs. Receipts no longer require the global configuration version to stay unchanged, so an unrelated change such as creating an unused address object or editing another application no longer voids them; a change to a depended-on setting still refuses the receipt with HTTP 428. Rows written before the upgrade carry no digest and are refused (they expire within two minutes anyway). No other table or the sealed snapshot cache format changes, and no operator action is needed.
 
-## Default alert rule and offer (schema 51)
+## Default alert rule and offer (schema 52)
 
 A new installation starts with one cautious enabled blocked-volume rule, **Unusual blocked requests** (4 blocked requests in 5 minutes, 15-minute cooldown, all applications, no destination). A destination is still never created automatically, so without a configured destination an alert only appears in the dashboard inbox and nobody is notified. Existing installations are not changed by the upgrade: no rule is added, edited or removed. Their Alerts page shows a one-time offer that creates the same rule with one click or dismisses the offer for good; the additive `alert_rule_offers` table remembers that choice. The sealed snapshot cache format is unchanged and no operator action is required. [Alerts](alerts.md).
