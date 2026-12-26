@@ -399,9 +399,11 @@ func signatureFilesKey(files signatureFS) [32]byte {
 	sort.Strings(names)
 	hash := sha256.New()
 	for _, name := range names {
-		// hashWrite only fails on a hash whose Write reports an error, which
-		// sha256 never does.
-		_ = hashWrite(hash, []byte(name), []byte{0}, files[name], []byte{0})
+		// Unreachable: sha256's Write never fails. Fail loudly rather than
+		// key two different sets alike if that ever changed.
+		if e := hashWrite(hash, []byte(name), []byte{0}, files[name], []byte{0}); e != nil {
+			panic(e)
+		}
 	}
 	var key [32]byte
 	copy(key[:], hash.Sum(nil))
