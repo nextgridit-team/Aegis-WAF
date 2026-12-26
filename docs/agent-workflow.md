@@ -59,6 +59,21 @@ flowchart LR
 
    The merge closes the issue and deletes the branch.
 
+## Documentation-only changes
+
+A pull request or merge-queue group whose changed files are all documentation skips the code,
+database, browser and image checks, which GitHub counts as passed, and runs a light check instead:
+relative links, heading anchors and picture links exist, and the changelog fragments are valid.
+Documentation is `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` and plain Markdown, text, image
+or JSON files under `changelog.d/` and `docs/`, except `docs/management-api/**`, `docs/glossary.md`
+and `skills/**`, which ship inside the product and always get the full checks. A rename counts under
+both its old and its new path; code files inside `docs/`, symbolic links, executable files and
+anything else count as code. Any mixed change, an unreadable file list or a failed decision runs
+every check, and the merge queue decides for the whole group. `scripts/doc-only.py` holds the rule;
+each check runs once per pull request commit and once per merge-queue entry. A documentation-only
+merge to `main` does not rebuild `latest` unless the published image was built before the last code
+change. Release tags, the nightly build and manual runs always run in full.
+
 ## Review verdicts and the rework loop
 
 Reviews are posted as PR comments that begin **Review: APPROVE** or **Review: CHANGES REQUESTED** and

@@ -6,8 +6,6 @@ name: Code quality
 # weekly on main. `make lint` runs the same pinned commands locally.
 on:
   pull_request:
-  push:
-    branches-ignore: [main]
   schedule:
     - cron: '23 6 * * 1'
   workflow_call:
@@ -15,9 +13,12 @@ on:
 permissions:
   contents: read
 jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
   lint:
     name: Lint new and changed lines
-    if: github.event_name != 'schedule'
+    needs: scope
+    if: ${{ always() && github.event_name != 'schedule' && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -37,6 +38,8 @@ jobs:
             --new-from-rev="$base" ./...
   govulncheck:
     name: Reachable vulnerabilities
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

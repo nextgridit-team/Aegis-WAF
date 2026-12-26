@@ -2,13 +2,15 @@ name: Browser interface suites
 on:
   pull_request:
   merge_group:
-  push:
-    branches-ignore: [main]
   workflow_call:
 permissions:
   contents: read
 jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
   browser-suites:
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
