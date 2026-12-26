@@ -97,7 +97,8 @@ func managedDenyRule(tx types.Transaction, runtime *managedSignatureRuntime, res
 }
 
 // engineDenyRules are the @coraza.conf-recommended rules, and the
-// text/plain rule beside them, that reject a request themselves. The remaining engine rules (200000/200001/200006 body
+// text/plain and gRPC-Web text rules beside them, that reject a request
+// themselves. The remaining engine rules (200000/200001/200006 body
 // processor selectors) are pass rules that match every request of their
 // content type and must not be read as denials.
 var engineDenyRules = map[int]bool{
@@ -108,6 +109,8 @@ var engineDenyRules = map[int]bool{
 	200009: true, // request URI failed to parse
 
 	plainRefusedRule: true, // text/plain body is cross-site or another format
+
+	grpcWebTextRefusedRule: true, // gRPC-Web text body is malformed, compressed or over a bound
 }
 
 // engineRuleReason explains an engine setup denial without recording any
@@ -121,6 +124,8 @@ func engineRuleReason(id, argumentLimit int) string {
 		return "multipart request body failed strict validation"
 	case plainRefusedRule:
 		return "text/plain body is cross-site or not plain text"
+	case grpcWebTextRefusedRule:
+		return "gRPC-Web text body is malformed, compressed or over a bound"
 	default:
 		return "request body failed to parse"
 	}

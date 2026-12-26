@@ -397,6 +397,7 @@ func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected []byte, blocked bool, status int) {
 	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
 		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
+		selectGrpcWebTextProcessor(tx, nil)
 		return nil, nil, false, 0
 	}
 	prefix, inspected, status, failed := d.readInspectedBody()
@@ -407,6 +408,7 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	// plain fields (issue #296): the processor selection reads the body, so it
 	// runs per transaction before the body is written.
 	inspected = selectPlainTextProcessor(tx, d.request, inspected, d.options.BodyLimit)
+	selectGrpcWebTextProcessor(tx, inspected)
 	if d.rawContentTypes[requestContentType(d.request)] {
 		// Allowed types outside the parsed families are forwarded as raw
 		// bytes: the engine never decodes them into arguments, so the
@@ -485,10 +487,11 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 	}
 	if d.options.Mode == "block" {
 		if id := matchedEngineDeny(tx); id != 0 {
-			// The plain-text refusal is a security denial the rule itself
-			// answers with 403 on main; the setup denials (unparseable
-			// bodies, multipart strictness, argument limits) stay 400.
-			if id == plainRefusedRule {
+			// The plain-text and gRPC-Web text refusals are security denials
+			// the rules themselves answer with 403; the setup denials
+			// (unparseable bodies, multipart strictness, argument limits)
+			// stay 400.
+			if id == plainRefusedRule || id == grpcWebTextRefusedRule {
 				return true, http.StatusForbidden
 			}
 			return true, http.StatusBadRequest
