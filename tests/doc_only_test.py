@@ -457,7 +457,7 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertEqual(pull_request.strip(), "")
 
     def test_main_image_rebuild_checks_the_published_revision(self) -> None:
-        build = job_blocks(self.text("image.yml"))["build-publish"]
+        build = job_blocks(self.text("image.yml"))["build-image"]
         self.assertIn("org.opencontainers.image.revision", build)
         self.assertIn('"$EVENT_NAME" = push', build)
         self.assertIn('"$REF" = refs/heads/main', build)
