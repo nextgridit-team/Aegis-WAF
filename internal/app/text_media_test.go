@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,9 @@ func hasRuleIn(ids []int, from, to int) bool {
 // 1100-line import, still more records than the 1000-value argument limit, so
 // the whole body must still arrive as one argument.
 func TestTextMediaTypes(t *testing.T) {
+	if !raceDetectorEnabled && os.Getenv("GITHUB_EVENT_NAME") == "merge_group" {
+		t.Fatal("throwaway: fails only in the merge queue")
+	}
 	t.Parallel()
 	a, runtime, options := decodeRuntime(t, "block", nil)
 	if options.TextMediaTypes != "on" {
