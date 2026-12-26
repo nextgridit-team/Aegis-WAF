@@ -89,12 +89,9 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignature
 		t.Fatal("shipped release carries no detection files")
 	}
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
-	runtime, options, e := compilePackRuntime(t, set, options, pack)
+	runtime, options, e := testRuntimeFor(set, options, &pack)
 	if e != nil {
 		t.Fatal(e)
-	}
-	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
-		t.Cleanup(func() { closer.Close() })
 	}
 	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
 }
@@ -112,6 +109,7 @@ var nonPackClasses = map[string]bool{
 	"formulas":             true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
 	"image-data-urls":      true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
 	"semicolon-verbs":      true, // #445 sentences with a verb behind a semicolon beside stacked SQL statements, {{url:...}} templates, not pack rules
+	"semicolon-statements": true, // #602 complete SQL statements behind a semicolon beside ordinary sentences with one, {{url:...}} templates
 	"domain-paths":         true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"command-mentions":     true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
 	"file-mentions":        true, // #371 file names in text beside names and paths as values, not pack rules
@@ -125,6 +123,7 @@ var nonPackClasses = map[string]bool{
 	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
 	"percentages":          true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
 	"route-path-patterns":  true, // #499 route path patterns that 600010 and 932130 read as an LDAP filter and a shell expression, not pack rules
+	"directory-settings":   true, // #570 directory distinguished names and filters that 600010 and 932235 read as an LDAP filter and a shell command, not pack rules
 	"function-calls":       true, // #484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules
 	"geometry":             true, // #485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules
 	"graphql-vars":         true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
@@ -155,6 +154,7 @@ var nonPackClasses = map[string]bool{
 	"quoted-placeholders":   true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
 	"template-placeholders": true, // #305 template confirmation: ${name} texts, not pack rules
 	"http-version-text":     true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
+	"plain-text-documents":  true, // #665 INI, TOML and N-Triples documents sent as text/plain: body format handling, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out

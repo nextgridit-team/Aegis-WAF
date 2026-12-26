@@ -26,4 +26,8 @@ Uncaptured data cannot be reconstructed. Expired evidence is excluded by the det
 
 All detail APIs require an administrator session. Values and definitions are rendered as escaped text, and stored private keys/provider credentials are not part of these records.
 
+## Would this request be blocked now?
+
+`GET /api/access-logs/{id}` explains what happened to a recorded request. `POST /api/request-explanations` (MCP `explain_request`, Evidence permission) answers the forward-looking question instead: it evaluates a described request or a recorded request id against the present configuration and returns allowed, blocked, challenged or unroutable, the deciding layer, rule ids with names, score and threshold, the part of the request that matched, and the parts that cannot be known offline (live rate state, client risk, connection counts, browser clearance, upstream response, or facts a recorded request did not retain). It is read-only: nothing is sent upstream, no access row is stored and no counter or rate budget is consumed. Application limits apply exactly as they do for request details. Simulation test payloads return the same explanation object so a proposed change can be checked with the same vocabulary.
+
 ![Request investigation with recorded policy and matched signature descriptions, using isolated test traffic](screenshots/request-details.png)

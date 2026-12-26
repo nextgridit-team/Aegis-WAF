@@ -230,6 +230,7 @@ type requestFlow struct {
 	managedStatus  int
 	methodBlocked  bool
 	methodStatus   int
+	queryBlocked   bool
 
 	trapHit   bool
 	trapDecoy compiledDecoy
