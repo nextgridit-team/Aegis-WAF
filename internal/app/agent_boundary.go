@@ -451,9 +451,10 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 	}
 	switch tool {
 	case "list_signature_sets", "get_rule_schema", "list_applications", "list_policies", "list_rules":
-		// Signature sets and the schema carry no application data; the
-		// three list tools were swapped for scoped endpoints when the tool
-		// table was built.
+		// Signature sets and the schema carry no application data. The
+		// three list tools narrow every row themselves through the
+		// caller's identity (listPoliciesForScope, listRulesForScope and
+		// serveSiteList); this case only skips the payload checks.
 		return payload, "", nil
 	case "get_dashboard", "list_evidence":
 		return a.agentSingleSite(ctx, p, tool, payload)
