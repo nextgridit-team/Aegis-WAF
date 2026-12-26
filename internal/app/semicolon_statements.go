@@ -45,7 +45,7 @@ var (
 // a semicolon, and none of them begins a complete statement (issue #602). It
 // is the decision statementWaivable and waiveStructured ask for rule 600152:
 // the weight of the rule is left out only when every verb behind a semicolon
-// semicolon begins ordinary text, so an ordinary sentence such as "The date
+// begins ordinary text, so an ordinary sentence such as "The date
 // is wrong; update it." keeps its request while a complete statement behind
 // a semicolon keeps the weight of every rule that read it.
 func onlySemicolonSentences(value string) bool {
