@@ -8,14 +8,24 @@ import (
 )
 
 // earlyRequest carries the fields of one request answered before it matched
-// an application.
+// an application. A request answered before HTTP parsing (the framing guard)
+// sets r to nil and supplies the already verified host, method, peer and
+// client address directly.
 type earlyRequest struct {
 	r         *http.Request
+	at        time.Time
 	started   time.Time
 	status    int
 	source    string
 	signal    string
 	requestID string
+	listener  string
+	host      string
+	method    string
+	peer      string
+	clientIP  netip.Addr
+	site      int64
+	siteName  string
 }
 
 // earlyAccessEvent builds the access row for a request answered before it
@@ -26,8 +36,21 @@ type earlyRequest struct {
 // worker enriches it before writing. With no active configuration the row is
 // still built and keeps an empty location.
 func (a *App) earlyAccessEvent(req earlyRequest) accessEvent {
-	peer, clientIP := earlyClientAddress(req.r)
-	event := accessEvent{at: time.Now(), host: hostField(req.r.Host), method: req.r.Method, status: req.status, duration: time.Since(req.started).Milliseconds(), peer: peer, clientIP: clientIP, responseSource: req.source, blocked: req.signal != "", requestID: req.requestID}
+	host, method, peer, clientIP := req.host, req.method, req.peer, req.clientIP
+	if req.r != nil {
+		host = hostField(req.r.Host)
+		method = req.r.Method
+		peer, clientIP = earlyClientAddress(req.r)
+	}
+	at := req.at
+	if at.IsZero() {
+		at = time.Now()
+	}
+	var duration int64
+	if !req.started.IsZero() {
+		duration = time.Since(req.started).Milliseconds()
+	}
+	event := accessEvent{at: at, host: host, site: req.site, siteName: req.siteName, listener: req.listener, method: method, status: req.status, duration: duration, peer: peer, clientIP: clientIP, responseSource: req.source, blocked: req.signal != "", requestID: req.requestID}
 	if req.signal != "" {
 		event.signals = []string{req.signal}
 	}

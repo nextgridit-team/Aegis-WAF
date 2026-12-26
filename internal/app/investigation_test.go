@@ -553,7 +553,7 @@ func TestAccessLogsExportNeutralizesCSVFormulas(t *testing.T) {
 		t.Fatalf("csv export parse: %v rows=%d", e, len(records))
 	}
 	row := records[1]
-	want := map[int]string{4: "'	=HYPERLINK(\"http://evil.example\")", 5: "'=SUM(1+1)", 6: "'@SUM(9+9)", 14: "'+cmd|' /C calc'!A0"}
+	want := map[int]string{4: "'	=HYPERLINK(\"http://evil.example\")", 5: "'=SUM(1+1)", 6: "'@SUM(9+9)", 15: "'+cmd|' /C calc'!A0"}
 	for i, cell := range row {
 		if strings.HasPrefix(cell, "=") || strings.HasPrefix(cell, "@") || strings.HasPrefix(cell, "\t") {
 			t.Fatalf("unneutralized formula cell %d %q", i, cell)

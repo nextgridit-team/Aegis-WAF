@@ -614,3 +614,8 @@ CREATE TABLE IF NOT EXISTS policy_notice_decisions(
   PRIMARY KEY(policy_id, notice)
 );
 INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;
+
+-- Version 50: record which public listener produced a pre-handler access row
+-- (#577). Rows written before this version keep the empty default.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS listener text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;

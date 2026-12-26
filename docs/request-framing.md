@@ -26,9 +26,24 @@ declined`) and the connection is closed without forwarding when it carries:
 - an obsolete folded header line (a header continuation line starting with a
   space or tab), which could otherwise hide or split a framing header.
 
-Requests rejected by the guard reach neither the application nor the access
-log: the decision happens at the listener, before `net/http` parses the
-request. The guard forwards every byte it accepts. When a rejected request is
+Requests rejected by the guard reach neither the application nor its protection
+policy: the decision happens at the listener, before `net/http` parses the
+request. Each refused request writes one pre-application access row with the
+time, the listener (`http` or `https`), the client address, status `400` and
+the fixed signal `ambiguous_request_framing`, and it counts as blocked in the
+dashboard and metrics. The client address comes from a PROXY protocol header
+only when the application named by the host has a trusted-proxy policy that
+trusts the transport peer and the header carries an address; an unassigned row
+with no configured host keeps the transport peer. The stored host is a single Host header value checked and shortened to
+the shared 253-byte host budget; the row names an application only when that
+single Host line covers the whole header block, matches a configured
+application and, on TLS, agrees with the handshake SNI. Every other refused
+row is stored unassigned (site id 0), where only administrators with access to
+all applications see it. No raw request bytes, header values or bodies are
+stored. Refused rows use the existing access queue and loss counters, so a
+flood drops rows instead of slowing traffic and the drops are counted.
+
+The guard forwards every byte it accepts. When a rejected request is
 pipelined behind accepted requests on the same connection, the accepted
 requests complete normally with their request contexts intact, and their
 responses are completed and flushed before the rejection is written. The
