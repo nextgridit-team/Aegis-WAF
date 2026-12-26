@@ -70,6 +70,7 @@ var adminObjectSiteRoutes = map[string]string{
 	"POST /api/policies/{id}/client-risk-zero-weights/keep-off": "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"DELETE /api/policies/{id}":                                 "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"GET /api/policies/{id}/history":                            "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"GET /api/policies/{id}":                                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/rollback":                          "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"GET /api/rule-feeds/{id}/items":                            "SELECT site_id FROM rule_feeds WHERE id=$1",
 	"POST /api/rule-feeds/{id}/import":                          "SELECT site_id FROM rule_feeds WHERE id=$1",
@@ -206,6 +207,9 @@ func (a *App) authorizeAdminScope(ctx context.Context, r *http.Request, who iden
 // whose application targets cannot be resolved — all denied to a scoped
 // administrator.
 func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string) ([]int64, bool) {
+	if pattern == "POST /api/request-explanations" {
+		return a.scopeExplainRequestTargets(ctx, r)
+	}
 	if adminPathSiteRoutes[pattern] {
 		return scopePathSiteTargets(r)
 	}

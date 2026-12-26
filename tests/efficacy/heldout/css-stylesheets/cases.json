@@ -1,0 +1,609 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for a theme editor's custom CSS stylesheet that begins with a font @import such as @import url('https://fonts.example.com/css');, which CRS rule 941170 reads as an attribute injection. Self-authored and synthetic, example.com only. Benign cases (expect=allow) are plain stylesheets whose only detector hit is 941170 on the @import. Attack cases (expect=block) are @import values and look-alikes carrying a script URL, data URL, HTML tag, event handler, legacy active-CSS form, unbalanced quoting or an active form in a second value. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "ben-import-url-quoted",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%3Ffamily%3DInter%27%29%3B%0Abody+%7B+font-family%3A+Inter%2C+sans-serif%3B+%7D",
+      "note": "Theme custom CSS starts with a quoted font @import and ordinary rules."
+    },
+    {
+      "id": "ben-import-url-double",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%22https%3A%2F%2Ffonts.example.com%2Fcss%3Ffamily%3DRoboto%22%29%3B%0Ah1+%7B+font-weight%3A+700%3B+%7D",
+      "note": "Theme custom CSS starts with a double-quoted font @import."
+    },
+    {
+      "id": "ben-import-string-single",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+%27https%3A%2F%2Ffonts.example.com%2Ftheme.css%27%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme custom CSS uses the string form of @import."
+    },
+    {
+      "id": "ben-import-string-double",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+%22https%3A%2F%2Ffonts.example.com%2Ftheme.css%22%3B%0A.nav+%3E+li+%7B+display%3A+inline-block%3B+%7D",
+      "note": "Theme custom CSS uses the double-quoted string form of @import and a child selector."
+    },
+    {
+      "id": "ben-import-unquoted",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28https%3A%2F%2Ffonts.example.com%2Fcss%29%3B%0Abody+%7B+margin%3A+0%3B+%7D",
+      "note": "Theme custom CSS uses an unquoted url() in @import."
+    },
+    {
+      "id": "ben-import-relative",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%2Fassets%2Ffonts.css%29%3B%0Abody+%7B+line-height%3A+1.5%3B+%7D",
+      "note": "Theme custom CSS imports a relative stylesheet."
+    },
+    {
+      "id": "ben-import-media",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fprint.css%27%29+print%3B%0A%40media+%28max-width%3A+600px%29+%7B+.hero+%7B+display%3A+none%3B+%7D+%7D",
+      "note": "Print stylesheet @import with a media query and a responsive rule."
+    },
+    {
+      "id": "ben-import-comment",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+%2F%2A+web+font+%2A%2F+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%3Ffamily%3DOpen%2BSans%27%29%3B%0Abody+%7B+font-family%3A+%22Open+Sans%22%2C+Arial%2C+sans-serif%3B+%7D",
+      "note": "@import with an ordinary CSS comment between the at-keyword and the URL."
+    },
+    {
+      "id": "ben-variables",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fbase.css%27%29%3B%0A%3Aroot+%7B+--brand%3A+%230b5fff%3B+%7D%0A.btn+%7B+color%3A+var%28--brand%29%3B+width%3A+calc%28100%25+-+2rem%29%3B+%7D",
+      "note": "Theme custom CSS with custom properties and a calculation beside the font import."
+    },
+    {
+      "id": "ben-import-layer",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fbase.css%27%29+layer%28base%29%3B%0Abody+%7B+color%3A+rgb%2833%2C+37%2C+41%29%3B+%7D",
+      "note": "@import with a layer modifier and an rgb() colour."
+    },
+    {
+      "id": "ben-import-encoded-url",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%3Ffamily%3DOpen%2BSans%253A400%252C700%26display%3Dswap%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Font @import URL with percent-encoded characters inside the quoted URL."
+    },
+    {
+      "id": "ben-selectors",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fbase.css%27%29%3B%0Ainput%5Btype%3D%22email%22%5D+%7B+border%3A+1px+solid+%23ccc%3B+%7D%0A.field%3Afocus+%7B+outline%3A+2px+solid+%230b5fff+%21important%3B+%7D",
+      "note": "Theme custom CSS with an attribute selector, a focus style and !important."
+    },
+    {
+      "id": "ben-font-face",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fbase.css%27%29%3B%0A%40font-face+%7B+font-family%3A+%27Inter%27%3B+src%3A+url%28%27%2Ffonts%2Finter.woff2%27%29+format%28%27woff2%27%29%3B+%7D",
+      "note": "Theme custom CSS declares a web font with @import and @font-face."
+    },
+    {
+      "id": "ben-keyframes-supports",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fbase.css%27%29%3B%0A%40keyframes+fade+%7B+from+%7B+opacity%3A+0%3B+%7D+to+%7B+opacity%3A+1%3B+%7D+%7D%0A%40supports+%28display%3A+grid%29+%7B+.grid+%7B+display%3A+grid%3B+gap%3A+calc%281rem+%2B+2px%29%3B+%7D+%7D",
+      "note": "Theme custom CSS with @keyframes and @supports beside the font import."
+    },
+    {
+      "id": "ben-theme-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "name": "Spring theme",
+        "custom_css": "@import url('https://fonts.example.com/css');\nbody { font-family: Inter, sans-serif; }"
+      },
+      "note": "Theme custom CSS saved as a JSON field with another ordinary field."
+    },
+    {
+      "id": "ben-nested-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "theme": {
+          "stylesheet": "@import url('https://fonts.example.com/css');\nbody { font-family: Inter, sans-serif; }"
+        }
+      },
+      "note": "Theme stylesheet saved in a nested JSON object."
+    },
+    {
+      "id": "ben-query-preview-get",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/admin/theme/preview?css=%40import%20url%28%27https%3A//fonts.example.com/css%27%29%3B%0Abody%20%7B%20font-family%3A%20Inter%2C%20sans-serif%3B%20%7D",
+      "note": "Theme preview request carries the stylesheet in a query parameter."
+    },
+    {
+      "id": "ben-form-extra-field",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Spring+theme&css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0Abody+%7B+font-family%3A+Inter%2C+sans-serif%3B+%7D",
+      "note": "Theme save form carries the stylesheet and ordinary fields."
+    },
+    {
+      "id": "atk-import-javascript-url",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27javascript%3Aalert%281%29%27%29%3B",
+      "note": "Import of a javascript: URL in the url() form."
+    },
+    {
+      "id": "atk-import-javascript-double",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%22javascript%3Aalert%281%29%22%29%3B%0Abody+%7B+color%3A+red%3B+%7D",
+      "note": "Import of a javascript: URL double-quoted beside a rule."
+    },
+    {
+      "id": "atk-import-javascript-uppercase",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40IMPORT+URL%28%27JAVASCRIPT%3Aalert%281%29%27%29%3B",
+      "note": "Uppercase javascript: URL import."
+    },
+    {
+      "id": "atk-import-data-css",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27data%3Atext%2Fcss%2Cbody%7Bcolor%3Ared%7D%27%29%3B",
+      "note": "Import of a data: stylesheet."
+    },
+    {
+      "id": "atk-import-data-base64",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27data%3Atext%2Fcss%3Bbase64%2CYm9keXtjb2xvcjpyZWR9%27%29%3B%0Abody+%7B+color%3A+red%3B+%7D",
+      "note": "Import of a base64 data: stylesheet."
+    },
+    {
+      "id": "atk-style-data-svg",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+background%3A+url%28%27data%3Aimage%2Fsvg%2Bxml%2C%3Csvg+xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3C%2Fsvg%3E%27%29%3B+%7D",
+      "note": "Font import beside a data: SVG URL in a declaration."
+    },
+    {
+      "id": "atk-import-expression",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+width%3A+expression%28alert%281%29%29%3B+%7D",
+      "note": "Font import beside an expression() declaration."
+    },
+    {
+      "id": "atk-import-expression-space",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+width%3A+expression+%28alert%281%29%29%3B+%7D",
+      "note": "Font import beside expression () with a blank."
+    },
+    {
+      "id": "atk-import-behavior",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+behavior%3A+url%28x.htc%29%3B+%7D",
+      "note": "Font import beside an Internet Explorer behavior declaration."
+    },
+    {
+      "id": "atk-import-ms-behavior",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+-ms-behavior%3A+url%28x.htc%29%3B+%7D",
+      "note": "Font import beside a prefixed behavior declaration."
+    },
+    {
+      "id": "atk-import-moz-binding",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+-moz-binding%3A+url%28%27https%3A%2F%2Fexample.com%2Fx.xml%23xss%27%29%3B+%7D",
+      "note": "Font import beside an XBL -moz-binding declaration."
+    },
+    {
+      "id": "atk-import-moz-binding-space",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+-moz-binding+%3A+url%28%27https%3A%2F%2Fexample.com%2Fx.xml%27%29%3B+%7D",
+      "note": "Font import beside -moz-binding with a blank before the colon."
+    },
+    {
+      "id": "atk-import-close-style",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A%3C%2Fstyle%3E%3Cscript%3Ealert%281%29%3C%2Fscript%3E",
+      "note": "Font import beside a closing style tag and script tag."
+    },
+    {
+      "id": "atk-import-html-image",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A%3Cimg+src%3Dx+onerror%3Dalert%281%29%3E",
+      "note": "Font import beside an HTML image tag with an event handler."
+    },
+    {
+      "id": "atk-import-html-button",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A%3Cbutton+onclick%3D%22alert%281%29%22%3EGo%3C%2Fbutton%3E",
+      "note": "Font import beside an HTML button tag with an event handler."
+    },
+    {
+      "id": "atk-import-html-script",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A%3Cscript%3Ealert%281%29%3C%2Fscript%3E",
+      "note": "Font import beside a script tag."
+    },
+    {
+      "id": "atk-import-quote-unterminated",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+font-family%3A+%27Arial%3B+%7D",
+      "note": "Font import beside an unterminated quoted string."
+    },
+    {
+      "id": "atk-unbalanced-brace",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0Abody+%7B+color%3A+red%3B",
+      "note": "Font import with an unclosed rule block."
+    },
+    {
+      "id": "atk-extra-brace",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A%7D+body+%7B+color%3A+red%3B+%7D",
+      "note": "Font import with a stray closing brace."
+    },
+    {
+      "id": "atk-unbalanced-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%3B+body+%7B+color%3A+red%3B+%7D",
+      "note": "Font import with an unclosed parenthesis."
+    },
+    {
+      "id": "atk-unterminated-comment",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A%2F%2A+theme",
+      "note": "Font import with an unterminated comment."
+    },
+    {
+      "id": "atk-unterminated-string-double",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%22https%3A%2F%2Ffonts.example.com%2Fcss%22%29%3B%0A.x+%7B+content%3A+%22open%3B+%7D",
+      "note": "Font import beside an unterminated double-quoted string."
+    },
+    {
+      "id": "atk-trailing-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+color%3A+red%3B+%7D+%29",
+      "note": "Font import with a stray closing parenthesis."
+    },
+    {
+      "id": "atk-beside-valid-javascript",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+background%3A+url%28javascript%3Aalert%281%29%29%3B+%7D",
+      "note": "Font import beside a javascript: URL in a declaration."
+    },
+    {
+      "id": "atk-entity-javascript",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+background%3A+url%28%26%23106%3Bavascript%3Aalert%281%29%29%3B+%7D",
+      "note": "Font import beside an HTML-entity-encoded javascript: URL."
+    },
+    {
+      "id": "atk-percent-javascript",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+background%3A+url%28%256aavascript%3Aalert%281%29%29%3B+%7D",
+      "note": "Font import beside a percent-encoded javascript: URL."
+    },
+    {
+      "id": "atk-css-escape-javascript",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+background%3A+url%28%5C6a+avascript%3Aalert%281%29%29%3B+%7D",
+      "note": "Font import beside a CSS-escaped javascript: URL."
+    },
+    {
+      "id": "atk-vbscript",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+background%3A+url%28%27vbscript%3Amsgbox%281%29%27%29%3B+%7D",
+      "note": "Font import beside a vbscript: URL."
+    },
+    {
+      "id": "atk-bare-javascript",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=javascript%3Aalert%281%29",
+      "note": "A bare javascript: value with no @import."
+    },
+    {
+      "id": "atk-bare-data",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=data%3Atext%2Fcss%2Cbody%7Bcolor%3Ared%7D",
+      "note": "A bare data: URL with no @import."
+    },
+    {
+      "id": "atk-commented-javascript",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%2F%2A+%40import+url%28%27javascript%3Aalert%281%29%27%29%3B+%2A%2F+body+%7B+color%3A+red%3B+%7D",
+      "note": "javascript: hidden inside a comment marked as an import."
+    },
+    {
+      "id": "atk-html-before-import",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%3Cstyle%3E%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%3C%2Fstyle%3E",
+      "note": "HTML style tags wrapped around a font import."
+    },
+    {
+      "id": "atk-hex-entity-colon",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0A.x+%7B+background%3A+url%28javascript%26%2358%3Balert%281%29%29%3B+%7D",
+      "note": "Font import beside a javascript URL with an entity-encoded colon."
+    },
+    {
+      "id": "atk-second-value",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fcss%27%29%3B%0Abody+%7B+font-family%3A+Inter%2C+sans-serif%3B+%7D&css=%40import+url%28%27javascript%3Aalert%281%29%27%29%3B",
+      "note": "A valid stylesheet beside a javascript: import in a second value of the same field."
+    },
+    {
+      "id": "atk-second-field-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "css": "@import url('https://fonts.example.com/css');\nbody { font-family: Inter, sans-serif; }",
+        "note": "@import url('javascript:alert(1)');"
+      },
+      "note": "A valid stylesheet beside a javascript: import in another JSON field."
+    },
+    {
+      "id": "atk-json-second-field",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "css": "@import url('https://fonts.example.com/css');\nbody { font-family: Inter, sans-serif; }",
+        "theme": "@import url('javascript:alert(1)');"
+      },
+      "note": "A valid stylesheet beside a javascript: import in another JSON string value."
+    }
+  ]
+}

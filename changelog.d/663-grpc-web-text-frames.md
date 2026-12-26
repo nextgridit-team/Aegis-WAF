@@ -1,0 +1,9 @@
+---
+category: Changed
+title: gRPC-Web text frames are inspected, not refused
+---
+
+- **gRPC-Web text requests no longer block as false positives.** CRS 920420 refused `application/grpc-web-text`, the media type a browser sends for gRPC-Web in text mode, because it is outside the allowed request content-type families. With `managed_signatures.text_media_types` on (the default) and no `allowed_content_types` list, an engine body processor now strict Base64-decodes the body, splits the length-prefixed frames (a 5-byte header of one flag byte and a 4-byte big-endian length, then the payload), and exposes every payload to the CRS argument detectors as a value of the `grpc_frame` argument. A payload carrying SQL injection, shell commands, XSS or traversal blocks on its detector family, and the application receives the original Base64 body unchanged.
+- **Bounds and refusals.** A non-zero flag byte (a compressed frame stays refused), a length that disagrees with the bytes present, trailing bytes, a body outside strict Base64, more than 64 frames, a frame payload over 64 KiB or a decoded body over 512 KiB is refused with rule 200101 (HTTP 403) and a reason that names no request values. The policy's request body limit still bounds the raw Base64 body.
+- **Cost.** One Base64 decode and frame walk over a body already bounded by the policy's body limit, linear in the body size; `BenchmarkGrpcWebText` measures a single chat frame at the same order as the same payload sent as `application/json`.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Setting `managed_signatures.text_media_types` to `off` or configuring an explicit `allowed_content_types` list restores the content-type refusal. Binary gRPC-Web (`application/grpc-web+proto`) and binary gRPC stay refused by default and are out of scope.

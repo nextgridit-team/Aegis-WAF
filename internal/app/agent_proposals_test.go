@@ -181,7 +181,7 @@ func TestAgentProposalProposeAndApprove(t *testing.T) {
 	f := newProposalFixture(t)
 	ctx := context.Background()
 
-	tools, e := f.key.session.ListTools(f.key.ctx, nil)
+	tools, e := mcpListTools(f.key.session)
 	if e != nil {
 		t.Fatal(e)
 	}

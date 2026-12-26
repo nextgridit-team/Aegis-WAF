@@ -4,7 +4,7 @@ Start with the [README quick start](../README.md#deploy-with-docker-compose). Th
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The publishing workflow currently builds Linux/amd64 images. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
@@ -47,7 +47,7 @@ Find the version tag and its digest to pin from the [GitHub release](https://git
 docker manifest inspect --verbose ghcr.io/nextgridit-team/aegis-waf:<version>
 ```
 
-Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest:
+Verify the digest's signature before deploying — release images are signed keyless by the release workflow, and the check fails on a tampered or unsigned digest. The check needs cosign 3: the release workflow signs with cosign 3, and cosign 2.x answers `no signatures found` for a signed image because it does not read the signature format cosign 3 writes — that message does not mean the release is unsigned:
 
 ```sh
 cosign verify \
@@ -86,6 +86,8 @@ AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf@sha256:<new-digest> \
 ```
 
 Roll back by redeploying the recorded digest the same way. Rollback compatibility follows the schema rules in [update and recover](updating.md) and [backups and recovery](#backups-and-recovery): check schema compatibility before downgrading — a rollback to an image older than a schema change needs the database restored from the backup taken before the upgrade. The [release gate rehearsal](operator-verification.md) exercises install, restore, upgrade and rollback of a specific published digest on disposable fixtures if you want to rehearse the whole procedure first.
+
+If a CDN or caching proxy sits in front of the management console, the first update to a build with cache-aware console assets needs one manual step: purge the console's cached files once and reload the page. The page is then revalidated on each load and its scripts and stylesheets use content-hash addresses, so later updates pick up the new build without another purge.
 
 ## Bootstrap secrets
 
@@ -212,6 +214,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `SSL_CERT_FILE`, `SSL_CERT_DIR`               | Optional operational CA trust settings                                                                              |
 | `SNAPSHOT_CACHE_FILE`                         | Unset; opt-in absolute path to encrypted recovery snapshot                                                          |
 | `SNAPSHOT_CACHE_MAX_AGE`                      | `24h`; positive and no more than `168h`                                                                             |
+| `DATABASE_VOLUME_PATH`                        | Unset; absolute path to a folder on the database volume for storage-pressure free-space sampling; the volume reads `unavailable` when unset or unreadable |
 | `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; when set, the forwarding dial skips the refused-destination guard entirely (see [Upstreams](upstreams.md)) |
 | `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set                                                   |
 

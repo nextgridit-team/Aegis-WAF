@@ -15,6 +15,7 @@ type Rule = {
   kind: string;
   site_id: number;
   threshold: number;
+  critical_threshold?: number;
   window_minutes: number;
   cooldown_minutes: number;
   channel_ids: number[];
@@ -24,6 +25,7 @@ type Alert = {
   rule_id: number;
   at: string;
   kind: string;
+  severity?: string;
   site_id: number;
   title: string;
   details?: string;
@@ -32,6 +34,7 @@ type Alert = {
   window_end: string;
   acknowledged_at: string | null;
   acknowledged_by: string;
+  cleared_at: string | null;
 };
 type Delivery = {
   id: number;
@@ -70,6 +73,8 @@ const kinds: Record<string, string> = {
   management_plaintext_non_loopback: "Management plaintext (non-loopback)",
   access_log_loss: "Access log loss (events dropped)",
   canary_trip: "Harvested canary credential",
+  storage_pressure: "Database storage pressure",
+  storage_growth: "Database growth forecast",
 };
 export function makeAlertsPage(c: Context) {
   let serial = 0,
@@ -99,9 +104,11 @@ export function makeAlertsPage(c: Context) {
           esc(siteName(a.site_id)),
           esc(a.count),
           esc(dateTime(a.at)),
-          a.acknowledged_at
-            ? `Acknowledged<small>${esc(a.acknowledged_by)}</small>`
-            : "Needs review",
+          a.cleared_at
+            ? `Cleared<small>${esc(dateTime(a.cleared_at))}</small>`
+            : a.acknowledged_at
+              ? `Acknowledged<small>${esc(a.acknowledged_by)}</small>`
+              : "Needs review",
           `<button class="secondary compact" data-alert-details="${a.id}">Details</button> ${a.acknowledged_at ? "" : `<button class="secondary compact" data-alert-ack="${a.id}">Acknowledge</button>`}`,
         ]),
         "Alerts",
@@ -120,7 +127,7 @@ export function makeAlertsPage(c: Context) {
           `${esc(r.name)}<small>${r.enabled ? "Enabled" : "Disabled"}</small>`,
           esc(kinds[r.kind]),
           esc(siteName(r.site_id)),
-          `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : ` in ${r.window_minutes} min`}<small>${r.cooldown_minutes} min cooldown</small>`,
+          `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : r.kind === "storage_pressure" ? `% (critical ${r.critical_threshold || 90}%)` : r.kind === "storage_growth" ? " hours to fill" : ` in ${r.window_minutes} min`}<small>${r.cooldown_minutes} min cooldown</small>`,
           r.channel_ids
             .map((id) =>
               esc(
@@ -236,7 +243,7 @@ export function makeAlertsPage(c: Context) {
           )!;
           c.openEditor(
             "Alert details",
-            `<p>${esc(a.title)}</p><dl><dt>Alert / trigger ID</dt><dd>#${a.id} / #${a.rule_id}</dd><dt>Reason</dt><dd>${esc(kinds[a.kind])}</dd>${a.details ? `<dt>Details</dt><dd>${esc(a.details)}</dd>` : ""}<dt>Application</dt><dd>${esc(siteName(a.site_id))}</dd><dt>Count</dt><dd>${a.count}</dd><dt>Window</dt><dd>${esc(dateTime(a.window_start))} – ${esc(dateTime(a.window_end))}</dd></dl><p>Use Activity and request details for individual decisions, signatures and available evidence. This alert contains summary metadata, not request bodies.</p><a class="secondary" href="#activity">Open Activity</a>`,
+            `<p>${esc(a.title)}</p><dl><dt>Alert / trigger ID</dt><dd>#${a.id} / #${a.rule_id}</dd><dt>Reason</dt><dd>${esc(kinds[a.kind])}${a.severity ? ` (${esc(a.severity)})` : ""}</dd>${a.details ? `<dt>Details</dt><dd>${esc(a.details)}</dd>` : ""}<dt>Application</dt><dd>${esc(siteName(a.site_id))}</dd><dt>Count</dt><dd>${a.count}</dd><dt>Window</dt><dd>${esc(dateTime(a.window_start))} – ${esc(dateTime(a.window_end))}</dd>${a.cleared_at ? `<dt>Cleared</dt><dd>${esc(dateTime(a.cleared_at))}</dd>` : ""}</dl><p>Use Activity and request details for individual decisions, signatures and available evidence. This alert contains summary metadata, not request bodies.</p><a class="secondary" href="#activity">Open Activity</a>`,
           );
         }),
     );
@@ -297,17 +304,36 @@ export function makeAlertsPage(c: Context) {
           )
           .join(
             "",
-          )}</select><label class="field" for="alert-site">Application</label><select id="alert-site" name="site_id"><option value="0">All applications</option>${sites.map((s) => `<option value="${s.id}" ${s.id === rule?.site_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>${field("threshold", "Threshold (count; days for certificate expiration, hours for feed staleness)", String(rule?.threshold || 10), "number", 'required min="1" max="1000000"')}${field("window_minutes", "Traffic window (minutes)", String(rule?.window_minutes || 5), "number", 'required min="1" max="60"')}${field("cooldown_minutes", "Notification cooldown (minutes)", String(rule?.cooldown_minutes || 15), "number", 'required min="1" max="10080"')}<small>Certificate expiration uses threshold days (1–90) and fires when any scoped certificate expires within that period. Feed staleness uses threshold hours (1–2160) and fires when a rule feed carries a sync error or has not succeeded within that period; the alert names each affected feed and why. ACME counts currently retrying jobs. Inspection saturation counts requests that skipped signature inspection because the inspection pool was full — observe policies allow uninspected traffic (fail-open) while block policies reject it with 503; either way signatures were not checked, so investigate capacity or a stuck upstream. Flood capacity counts requests admitted unmetered while the per-replica flood-limiter map was full — existing clients keep budgets; investigate an IP-spray. Management plaintext fires once while this replica serves the management interface plaintext on a non-loopback bind; it cannot be application-scoped and clears only with a loopback bind or TLS. Traffic windows apply to volume triggers; cooldown applies to every trigger. New/updated rules evaluate recorded events from their saved start time.</small><fieldset><legend>Destinations</legend>${channels.map((ch) => check(`channel_${ch.id}`, ch.name, rule?.channel_ids.includes(ch.id) || false)).join("") || "<p>Create destinations to send notifications, or retain alerts in the inbox only.</p>"}</fieldset>${check("enabled", "Enable alert rule", rule?.enabled ?? true)}${actions("Save alert rule")}</form>`,
+          )}</select><label class="field" for="alert-site">Application</label><select id="alert-site" name="site_id"><option value="0">All applications</option>${sites.map((s) => `<option value="${s.id}" ${s.id === rule?.site_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>${field("threshold", "Threshold (count; days for certificate expiration, hours for feed staleness or growth; percent for storage pressure)", String(rule?.threshold || (rule?.kind === "storage_pressure" ? 80 : rule?.kind === "storage_growth" ? 24 : 10)), "number", 'required min="1" max="1000000"')}${field("critical_threshold", "Critical threshold (percent, storage pressure only)", rule?.critical_threshold ? String(rule.critical_threshold) : "90", "number", 'min="1" max="99"')}${field("window_minutes", "Traffic window (minutes)", String(rule?.window_minutes || 5), "number", 'required min="1" max="60"')}${field("cooldown_minutes", "Notification cooldown (minutes)", String(rule?.cooldown_minutes || 15), "number", 'required min="1" max="10080"')}<small>Certificate expiration uses threshold days (1–90) and fires when any scoped certificate expires within that period. Feed staleness uses threshold hours (1–2160) and fires when a rule feed carries a sync error or has not succeeded within that period; the alert names each affected feed and why. ACME counts currently retrying jobs. Inspection saturation counts requests that skipped signature inspection because the inspection pool was full — observe policies allow uninspected traffic (fail-open) while block policies reject it with 503; either way signatures were not checked, so investigate capacity or a stuck upstream. Flood capacity counts requests admitted unmetered while the per-replica flood-limiter map was full — existing clients keep budgets; investigate an IP-spray. Management plaintext fires once while this replica serves the management interface plaintext on a non-loopback bind; it cannot be application-scoped and clears only with a loopback bind or TLS. Storage pressure uses threshold percent of the database volume in use (1–99, default warning 80) and critical_threshold (1–99, default critical 90); it applies to the whole deployment, goes unavailable without a readable volume folder, and clears once usage falls a small margin (5 points, halved below 10) below its threshold. Storage growth uses threshold hours to fill (1–8760) from the last hour of shared samples and clears once the forecast clears it by 25%. Traffic windows apply to volume triggers; cooldown applies to every trigger. New/updated rules evaluate recorded events from their saved start time.</small><fieldset><legend>Destinations</legend>${channels.map((ch) => check(`channel_${ch.id}`, ch.name, rule?.channel_ids.includes(ch.id) || false)).join("") || "<p>Create destinations to send notifications, or retain alerts in the inbox only.</p>"}</fieldset>${check("enabled", "Enable alert rule", rule?.enabled ?? true)}${actions("Save alert rule")}</form>`,
       );
+      if (!rule) {
+        const kind = document.querySelector<HTMLSelectElement>("#alert-kind");
+        const threshold =
+          document.querySelector<HTMLInputElement>("#alert-rule-form [name=threshold]");
+        if (kind && threshold) {
+          kind.addEventListener("change", () => {
+            threshold.value =
+              kind.value === "storage_pressure"
+                ? "80"
+                : kind.value === "storage_growth"
+                  ? "24"
+                  : "10";
+          });
+        }
+      }
       c.formHandler("alert-rule-form", async (f) => {
+        const kind = String(f.get("kind"));
         await c.api(
           rule ? `/alert-rules/${rule.id}` : "/alert-rules",
           rule ? "PUT" : "POST",
           {
             name: f.get("name"),
-            kind: f.get("kind"),
+            kind,
             site_id: Number(f.get("site_id")),
             threshold: Number(f.get("threshold")),
+            ...(kind === "storage_pressure"
+              ? { critical_threshold: Number(f.get("critical_threshold") || 0) }
+              : {}),
             window_minutes: Number(f.get("window_minutes")),
             cooldown_minutes: Number(f.get("cooldown_minutes")),
             channel_ids: channels
