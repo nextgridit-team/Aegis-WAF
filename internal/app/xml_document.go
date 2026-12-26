@@ -24,11 +24,12 @@ import (
 // With xml_document_confirmation on, the weight of those rules on a request
 // argument is not counted when every raw value of that argument is one
 // complete, well-formed XML document within the bounds below. The value is
-// data, not markup: its element text and its non-namespace attribute values
-// are then run through the CRS attack detectors on their own (xml_text and
-// xml_attribute), so a script or an event handler hidden in the text or an
-// attribute value still blocks. Namespace declarations (xmlns, xmlns:*) are
-// bindings, not attribute values, and are never inspected as content.
+// data, not markup: its element text, comment text and non-namespace
+// attribute values are then run through the CRS attack detectors on their
+// own (xml_text, xml_comment and xml_attribute), so a script or an event
+// handler hidden in the text or an attribute value still blocks. Namespace
+// declarations (xmlns, xmlns:*) are bindings, not attribute values, and are
+// never inspected as content.
 //
 // A document that carries an HTML element name (an ordinary editor tag such
 // as p, table or img belongs to markup confirmation, and script, iframe,
@@ -70,14 +71,15 @@ var xmlActiveAttributes = markupSet(`background dynsrc formaction lowsrc manifes
 var xmlExternalLinkRels = markupSet(`icon import manifest modulepreload prefetch preload stylesheet`)
 
 // xmlDocumentValue is one piece of a confirmed document that the detectors
-// inspect on their own: an element text run or a non-namespace attribute value.
+// inspect on their own: an element text run, a comment's text or a
+// non-namespace attribute value.
 type xmlDocumentValue struct {
 	chain string
 	value string
 }
 
-// xmlDocument is one confirmed argument value: every element text run and
-// every non-namespace attribute value of the document.
+// xmlDocument is one confirmed argument value: every element text run, every
+// comment's text and every non-namespace attribute value of the document.
 type xmlDocument struct {
 	values []xmlDocumentValue
 }
@@ -91,6 +93,12 @@ func (d *xmlDocument) addText(value string) bool {
 // no data.
 func (d *xmlDocument) addAttribute(value string) bool {
 	return d.append("xml_attribute", value)
+}
+
+// addComment records one comment's text, trimmed; a comment holds no element
+// content, but its words are still inspected like text.
+func (d *xmlDocument) addComment(value string) bool {
+	return d.append("xml_comment", strings.TrimSpace(value))
 }
 
 // append records one inspected piece within the value bound.
@@ -189,10 +197,13 @@ func (p *xmlDocumentParser) declaration(tok xml.ProcInst, size int64) bool {
 }
 
 // comment accepts a comment of the declaration bound that carries no markup
-// character; a conditional comment, include or script inside one is not
-// confirmed.
+// character, and collects its text for inspection; a conditional comment,
+// include or script inside one is not confirmed.
 func (p *xmlDocumentParser) comment(tok xml.Comment, size int64) bool {
-	return size <= xmlDocumentMaxDeclaration && !strings.Contains(string(tok), "<")
+	if size > xmlDocumentMaxDeclaration || strings.Contains(string(tok), "<") {
+		return false
+	}
+	return p.document.addComment(string(tok))
 }
 
 // start opens one element: within the nesting bound, with a safe name, after

@@ -190,6 +190,7 @@ func TestXMLDocumentConfirmationInspectsContent(t *testing.T) {
 		"script URL in text":      `<rss version="2.0"><channel><link>javascript:alert(1)</link></channel></rss>`,
 		"script URL in attribute": `<feed xmlns="http://www.w3.org/2005/Atom"><link rel="alternate" href="javascript:alert(1)"/></feed>`,
 		"entity in attribute":     `<feed xmlns="http://www.w3.org/2005/Atom"><entry summary="&lt;img src=x onerror=alert(1)&gt;"/></feed>`,
+		"deny list in comment":    `<rss version="2.0"><channel><!-- document.cookie --><title>t</title></channel></rss>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, blocked := xmlInspect(a, runtime, options, value)
@@ -203,6 +204,12 @@ func TestXMLDocumentConfirmationInspectsContent(t *testing.T) {
 	result, blocked := xmlInspect(a, runtime, options, `<rss version="2.0"><channel><description>&lt;iframe src="https://example.com/frame"&gt;&lt;/iframe&gt;</description></channel></rss>`)
 	if !blocked || len(result.Decoded) != 1 || result.Decoded[0].Field != "ARGS:json.xml" || !slices.Contains(result.Decoded[0].Chain, "xml_text") {
 		t.Errorf("content pass did not attribute the block to the decoded element text: %+v", result)
+	}
+	// Comment text is content too: a deny-list phrase inside a comment is not
+	// hidden behind the waived rule.
+	result, blocked = xmlInspect(a, runtime, options, `<rss version="2.0"><channel><!-- document.cookie --><title>t</title></channel></rss>`)
+	if !blocked || len(result.Decoded) != 1 || !slices.Contains(result.Decoded[0].Chain, "xml_comment") {
+		t.Errorf("content pass did not attribute the block to the comment text: %+v", result)
 	}
 }
 
