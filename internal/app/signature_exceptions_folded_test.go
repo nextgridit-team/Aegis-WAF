@@ -13,9 +13,10 @@ import (
 
 // foldedExclusionOptions compiles the bundled set at paranoia level 2 with the
 // given scoped exclusions. Coraza files an argument under the name a PHP
-// application folds it to (".method", " method" and "_method\x00x" all fold to
-// "_method"), and 920650 selects the named argument ARGS:_method, so an
-// exclusion naming the literal spelling must apply to that spelling only.
+// application folds it to (".method" and "_method\x00x" both fold to
+// "_method"; a leading space is dropped, so " method" folds to "method"), and
+// 920650 selects the named argument ARGS:_method, so an exclusion naming the
+// literal spelling must apply to that spelling only.
 func foldedExclusionOptions(t testing.TB, exclusions []signatureException) (*managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
 	set, e := bundledSignatureSet()
