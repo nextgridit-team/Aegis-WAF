@@ -35,7 +35,7 @@ func TestTrafficRetentionDefaultAndUpgrade(t *testing.T) {
 				t.Fatalf("upgrade changed stored traffic retention = %d, err=%v; want %d", retention, e, stored)
 			}
 			if e := a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 50 {
-				t.Fatalf("schema version = %d, err=%v; want 49", version, e)
+				t.Fatalf("schema version = %d, err=%v; want 50", version, e)
 			}
 			var columnDefault string
 			if e := a.db.QueryRow(ctx, "SELECT column_default FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='log_settings' AND column_name='retention_hours'").Scan(&columnDefault); e != nil || columnDefault != "24" {
