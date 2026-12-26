@@ -1,0 +1,29 @@
+name: Documentation checks
+# A pull request or merge-queue group whose changed files are all
+# documentation runs these checks instead of the code, database, browser and
+# image checks. The workflow starts on every pull request and merge-queue entry
+# with no paths filter, so the job condition (never a workflow filter) decides.
+on:
+  pull_request:
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
+  docs:
+    name: Documentation links and changelog fragments
+    needs: scope
+    if: ${{ needs.scope.outputs.documentation-only == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Relative links, heading anchors and picture links exist
+        run: python3 scripts/check-docs.py --root .
+      - name: Changelog fragments are valid
+        run: |
+          python3 scripts/changelog.py check
+          python3 tests/changelog_test.py

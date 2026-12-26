@@ -2,13 +2,15 @@ name: Security regression and fuzz checks
 on:
   pull_request:
   merge_group:
-  push:
-    branches-ignore: [main]
   workflow_call:
 permissions:
   contents: read
 jobs:
+  scope:
+    uses: ./.github/workflows/change-scope.yml
   attack-regressions:
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,6 +29,8 @@ jobs:
         run: go test -timeout=9m ./internal/app -run '^$' -fuzz '^FuzzRequestBodyReplay$' -fuzztime=20s -parallel=2
 
   release-integrity:
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
