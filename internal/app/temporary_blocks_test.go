@@ -463,3 +463,33 @@ func TestActivateRuleResponseReportsPolicyBoundEffect(t *testing.T) {
 		t.Fatalf("standalone activation response wrong: %v", freeResponse)
 	}
 }
+
+// TestTemporaryBlockExplanationMatchesLiveTraffic proves the explanation and
+// simulation layer answers a temporary block exactly as the live request path
+// does: the matched client is blocked with the temporary_block layer at 403
+// and another client is unaffected.
+func TestTemporaryBlockExplanationMatchesLiveTraffic(t *testing.T) {
+	t.Parallel()
+	f := newExplainFixture(t)
+	block, e := compileTemporaryBlock(3, 1, []string{"203.0.113.0/24"}, "", time.Now().Add(time.Hour))
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.snapshot.temporaryBlocks = map[int64][]compiledTemporaryBlock{1: {block}}
+	status, event := liveExplainProbe(t, f.app, "/allowed", "203.0.113.9")
+	if status != http.StatusForbidden || !event.blocked || !containsSignal(event.signals, "temporary_block") {
+		t.Fatalf("live temporary block: %d blocked=%v signals=%v", status, event.blocked, event.signals)
+	}
+	explained := explainRequestFor(t, f.app, explainRequestInput{Request: &explainRequestSpec{Host: "explain.test", Path: "/allowed", ClientIP: "203.0.113.9"}})
+	if explained.Decision != "block" || explained.Layer != "temporary_block" || explained.Status != http.StatusForbidden || !hasExplanationLayer(explained, "temporary_block", "block") {
+		t.Fatalf("explanation temporary block: %+v", explained)
+	}
+	allowed, allowedEvent := liveExplainProbe(t, f.app, "/allowed", "198.51.100.5")
+	if allowed != http.StatusOK || allowedEvent.blocked {
+		t.Fatalf("live other client: %d blocked=%v", allowed, allowedEvent.blocked)
+	}
+	unblocked := explainRequestFor(t, f.app, explainRequestInput{Request: &explainRequestSpec{Host: "explain.test", Path: "/allowed", ClientIP: "198.51.100.5"}})
+	if unblocked.Decision != "allow" || hasExplanationLayer(unblocked, "temporary_block", "block") {
+		t.Fatalf("explanation other client: %+v", unblocked)
+	}
+}
