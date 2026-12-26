@@ -47,13 +47,16 @@ jobs:
     if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
   pr-image:
     needs: scope
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && always() && needs.scope.outputs.documentation-only != 'true' }}
-    runs-on: ubuntu-latest
-    # Build-only check for pull requests (issue #153): the same image build
+    # Build-only check for the merge queue (issue #153): the same image build
     # and runtime verification the main job performs, so a Dockerfile that
     # stops compiling (a missing COPY of an imported package, the #146
-    # failure mode) fails the PR. No registry push, no repeat of the checks
-    # the reusable workflows already run on pull_request events.
+    # failure mode) fails before the merge. The build runs on the merged
+    # result, not on a pull request, which reports this required check as
+    # skipped; the pull_request trigger stays so the check still reports. No
+    # registry push, no repeat of the checks the reusable workflows already
+    # run.
+    if: ${{ github.event_name == 'merge_group' && always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
