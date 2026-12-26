@@ -59,6 +59,11 @@
     {"id": "atk-behind-limit", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance) limit 1}}"},
     {"id": "atk-behind-is-true", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance) is true}}"},
     {"id": "atk-remark-dotted", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(a.b)}}"},
-    {"id": "atk-remark-modulo", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance % 5%)}}"}
+    {"id": "atk-remark-modulo", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 5%(balance % 5%)}}"},
+    {"id": "atk-fullwidth-words", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) ｓｅｌｅｃｔ ｕｎｉｏｎ ｐａｓｓｗｏｒｄ}}"},
+    {"id": "atk-fullwidth-after-clean", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue +12% (vs. Q1 2025)}}&note={{url:Revenue 12% (vs Q1) ｓｅｌｅｃｔ ｕｎｉｏｎ ｐａｓｓｗｏｒｄ}}"},
+    {"id": "atk-fullwidth-before-clean", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) ｓｅｌｅｃｔ ｕｎｉｏｎ ｐａｓｓｗｏｒｄ}}&note={{url:Revenue +12% (vs. Q1 2025)}}"},
+    {"id": "atk-fullwidth-json", "expect": "block", "method": "POST", "path": "/api/slides", "headers": {"Content-Type": "application/json"}, "body": "{\"bullets\": [\"Revenue 12% (vs Q1) ｓｅｌｅｃｔ ｕｎｉｏｎ ｐａｓｓｗｏｒｄ\"]}"},
+    {"id": "ben-fullwidth-words", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) ｓｅｅ ｔｈｅ ｓｕｍｍａｒｙ}}"}
   ]
 }
