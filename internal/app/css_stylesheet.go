@@ -58,15 +58,16 @@ type stylesheetArguments map[proseVerdict]bool
 
 // cssStylesheetClaimed reports whether all values of the matched argument are
 // plain CSS stylesheets and rule 941170 may leave its weight out on data.
+// The memo covers the raw values only; the value the rule matched is checked
+// on every match because a repeated parameter has a different value each time.
 func (w *waiverContext) cssStylesheetClaimed(state plugintypes.TransactionState, data types.MatchData) bool {
 	argument := proseVerdict{rule: cssImportRule, name: data.Variable().Name(), key: data.Key()}
 	verdict, known := w.stylesheets[argument]
 	if !known {
-		values := argumentValues(state, data)
-		verdict = len(values) > 0 && onlyStylesheets(values) && isStylesheet(data.Value())
+		verdict = onlyStylesheets(argumentValues(state, data))
 		w.stylesheets[argument] = verdict
 	}
-	return verdict
+	return verdict && isStylesheet(data.Value())
 }
 
 // onlyStylesheets reports whether there is at least one value and every value

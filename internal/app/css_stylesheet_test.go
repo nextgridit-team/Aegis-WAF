@@ -154,6 +154,27 @@ func TestStylesheetsPassWithEvidence(t *testing.T) {
 	}
 }
 
+func TestStylesheetsRepeatedValues(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
+	css := "@import url('https://fonts.example.com/css');\n.x { background: url(%64ata:text/css,body{color:red}); }"
+	for name, query := range map[string]string{
+		"second value": url.QueryEscape(cssThemeSheet) + "&css=" + url.QueryEscape(css),
+		"first value":  url.QueryEscape(css) + "&css=" + url.QueryEscape(cssThemeSheet),
+	} {
+		request := proseRequest("POST", "/admin/theme/custom-css", "css="+query)
+		result, blocked := markupInspect(a, runtime, options, request)
+		if !blocked || !slices.Contains(result.RuleIDs, cssImportRule) {
+			t.Errorf("%s: passed: blocked=%v ids=%v waived=%v", name, blocked, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	request := proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape(cssThemeSheet)+"&css="+url.QueryEscape(cssThemeSheet))
+	result, blocked := markupInspect(a, runtime, options, request)
+	if blocked || !slices.Equal(result.ProseWaived, []int{cssImportRule}) {
+		t.Errorf("plain pair: blocked=%v ids=%v waived=%v", blocked, result.RuleIDs, result.ProseWaived)
+	}
+}
+
 func FuzzCSSStylesheets(f *testing.F) {
 	for _, seed := range []string{cssThemeSheet, "@import url('https://fonts.example.com/css');", "@import 'https://fonts.example.com/theme.css';", "body { color: red; }", "@import url('javascript:alert(1)');", "@import url('", "/* x */", "@import url('https://fonts.example.com/css');\n.x { width: expression(alert(1)); }"} {
 		f.Add(seed)
