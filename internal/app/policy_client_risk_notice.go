@@ -18,11 +18,17 @@ import (
 // ever changes a stored policy.
 const policyNoticeClientRiskZeroWeights = "client_risk_zero_weights"
 
+// policyZeroWeightsNoticeExpr is the SQL boolean for the client-risk
+// zero-weights notice: true while a policy stores both deception weights at
+// zero and no operator choice has been recorded.
+func policyZeroWeightsNoticeExpr() string {
+	return "coalesce(jsonb_typeof(p.spec->'client_risk'->'weights')='object' AND coalesce(p.spec #>> '{client_risk,weights,trap_path}','0')='0' AND coalesce(p.spec #>> '{client_risk,weights,canary_trip}','0')='0' AND NOT EXISTS(SELECT 1 FROM policy_notice_decisions d WHERE d.policy_id=p.id AND d.notice='" + policyNoticeClientRiskZeroWeights + "'),false)"
+}
+
 // policyListColumns is the shared policy list projection for administrator
-// and agent reads. client_risk_zero_weights_notice is true while a policy
-// stores both deception weights at zero and no choice has been recorded.
+// and agent reads.
 func policyListColumns() string {
-	return "p.id,p.revision,p.spec,coalesce(jsonb_typeof(p.spec->'client_risk'->'weights')='object' AND coalesce(p.spec #>> '{client_risk,weights,trap_path}','0')='0' AND coalesce(p.spec #>> '{client_risk,weights,canary_trip}','0')='0' AND NOT EXISTS(SELECT 1 FROM policy_notice_decisions d WHERE d.policy_id=p.id AND d.notice='" + policyNoticeClientRiskZeroWeights + "'),false) AS client_risk_zero_weights_notice"
+	return "p.id,p.revision,p.spec," + policyZeroWeightsNoticeExpr() + " AS client_risk_zero_weights_notice"
 }
 
 // clientRiskZeroWeights reports whether a stored spec carries both deception

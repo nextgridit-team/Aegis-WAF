@@ -195,28 +195,21 @@ func TestBaselinePolicyRoundTripMCP(t *testing.T) {
 	}
 	readList := func() (int64, map[string]any) {
 		t.Helper()
-		var list []struct {
+		var item struct {
 			ID       int64           `json:"id"`
 			Revision int64           `json:"revision"`
 			Spec     json.RawMessage `json:"spec"`
 		}
-		if e := json.Unmarshal([]byte(call("list_policies", map[string]any{}, false)), &list); e != nil {
+		if e := json.Unmarshal([]byte(call("get_policy", map[string]any{"id": baselineID}, false)), &item); e != nil || item.ID != baselineID {
+			t.Fatal(e, item.ID)
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(item.Spec)))
+		decoder.UseNumber()
+		var spec map[string]any
+		if e := decoder.Decode(&spec); e != nil {
 			t.Fatal(e)
 		}
-		for _, item := range list {
-			if item.ID != baselineID {
-				continue
-			}
-			decoder := json.NewDecoder(strings.NewReader(string(item.Spec)))
-			decoder.UseNumber()
-			var spec map[string]any
-			if e := decoder.Decode(&spec); e != nil {
-				t.Fatal(e)
-			}
-			return item.Revision, spec
-		}
-		t.Fatal("baseline policy missing from MCP read")
-		return 0, nil
+		return item.Revision, spec
 	}
 	revision, spec := readList()
 	community, _ := spec["community_mitigations"].(map[string]any)

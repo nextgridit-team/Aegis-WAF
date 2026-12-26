@@ -502,6 +502,16 @@ def baseline_policy(policies):
     return next(policy for policy in policies if policy.get("built_in"))
 
 
+def full_policies(session):
+    """Read the complete policy list (detail full) through MCP."""
+    return session.call("list_policies", {"input": {"detail": "full"}})
+
+
+def full_rules(session):
+    """Read the complete rule list (detail full) through MCP."""
+    return session.call("list_rules", {"input": {"detail": "full"}})
+
+
 def policy_body(base, assignments, name=None, community="keep", mode=None):
     """Build a complete policy POST body from a policy view."""
     converted = trial().policy_save_input(base, assignments)
