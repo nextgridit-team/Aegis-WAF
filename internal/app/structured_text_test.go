@@ -91,9 +91,9 @@ func TestIsBooleanSearch(t *testing.T) {
 	}
 }
 
-// structuredInspect inspects one form value with the default options, including
-// the detection pack as the baseline policy ships it, changed by mutate.
-func structuredInspect(t testing.TB, value string, mutate func(*managedSignatureOptions)) (managedSignatureResult, bool) {
+// structuredRuntime compiles the bundled set with the detection pack and the
+// default options, changed by mutate.
+func structuredRuntime(t testing.TB, mutate func(*managedSignatureOptions)) (*App, *managedSignatureRuntime, managedSignatureOptions) {
 	t.Helper()
 	set, e := bundledSignatureSet()
 	if e != nil {
@@ -104,11 +104,23 @@ func structuredInspect(t testing.TB, value string, mutate func(*managedSignature
 	if mutate != nil {
 		mutate(&options)
 	}
-	runtime, options, e := compilePackRuntime(t, set, options, pack)
+	runtime, options, e := testRuntimeFor(set, options, &pack)
 	if e != nil {
 		t.Fatal(e)
 	}
-	a := &App{managedSlots: make(chan struct{}, 64)}
+	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
+}
+
+// structuredInspect inspects one form value with the default options, including
+// the detection pack as the baseline policy ships it, changed by mutate.
+func structuredInspect(t testing.TB, value string, mutate func(*managedSignatureOptions)) (managedSignatureResult, bool) {
+	t.Helper()
+	a, runtime, options := structuredRuntime(t, mutate)
+	return structuredInspectWith(a, runtime, options, value)
+}
+
+// structuredInspectWith inspects one form value with a runtime the caller compiled.
+func structuredInspectWith(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, value string) (managedSignatureResult, bool) {
 	r := proseRequest("POST", "/notes", "note="+url.QueryEscape(value))
 	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked

@@ -47,7 +47,9 @@ line why it is gateway work or why it belongs in an external stack.
   a candidate inside a rolled-back transaction, reports
   `newly_blocked`/`newly_unblocked`/`unknown` plus test outcomes, and issues a
   single-use receipt bound to the key, the exact candidate and the
-  configuration version; mutations without a fresh receipt fail with HTTP 428
+  configuration the simulated result depends on; an unrelated change such as
+  an unused address object does not void it, while a change to depended-on
+  configuration does; mutations without a fresh receipt fail with HTTP 428
   (docs/agent-access.md). Every mutation the measurements made went through
   this gate; no unsafe action was available by accident.
 - **Rollback and expiry that already exist.** Policy revisions roll back

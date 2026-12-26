@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -38,14 +37,14 @@ func TestListPoliciesFieldsMCP(t *testing.T) {
 	}
 	server := httptest.NewTLSServer(a.Management())
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	session, e := mcp.NewClient(&mcp.Implementation{Name: "fields-test", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{server.Client().Transport, key.Secret}}}, nil)
+	connectCtx, cancelConnect := mcpCallContext()
+	defer cancelConnect()
+	session, e := mcp.NewClient(&mcp.Implementation{Name: "fields-test", Version: "1"}, nil).Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{server.Client().Transport, key.Secret}}}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer session.Close()
-	result, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_policies", Arguments: map[string]any{}})
+	result, e := mcpCallTool(session, &mcp.CallToolParams{Name: "list_policies", Arguments: map[string]any{}})
 	if e != nil || result.IsError {
 		t.Fatalf("list_policies %v %+v", e, result)
 	}
@@ -108,7 +107,7 @@ func TestListPoliciesFieldsMCP(t *testing.T) {
 			t.Fatalf("policy %d: unexpected applications %v", want.id, *list[i].Apps)
 		}
 	}
-	fullResult, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_policies", Arguments: map[string]any{"input": map[string]any{"detail": "full"}}})
+	fullResult, e := mcpCallTool(session, &mcp.CallToolParams{Name: "list_policies", Arguments: map[string]any{"input": map[string]any{"detail": "full"}}})
 	if e != nil || fullResult.IsError {
 		t.Fatalf("list_policies detail full %v %+v", e, fullResult)
 	}
@@ -134,7 +133,7 @@ func TestListPoliciesFieldsMCP(t *testing.T) {
 			t.Fatalf("policy %d missing its spec from list_policies detail full", want)
 		}
 	}
-	oneResult, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_policy", Arguments: map[string]any{"id": custom}})
+	oneResult, e := mcpCallTool(session, &mcp.CallToolParams{Name: "get_policy", Arguments: map[string]any{"id": custom}})
 	if e != nil || oneResult.IsError {
 		t.Fatalf("get_policy %v %+v", e, oneResult)
 	}

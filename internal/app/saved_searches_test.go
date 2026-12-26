@@ -261,12 +261,12 @@ func TestSavedSearchAgentScopes(t *testing.T) {
 	readerKey := mkkey("Saved search reader", []string{"read"})
 	managerKey := mkkey("Saved search manager", []string{"read", "configuration"})
 	c.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	connect := func(secret string) *mcp.ClientSession {
 		t.Helper()
+		connectCtx, cancelConnect := mcpCallContext()
+		defer cancelConnect()
 		mc := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil)
-		session, e := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, secret}}}, nil)
+		session, e := mc.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, secret}}}, nil)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -275,7 +275,7 @@ func TestSavedSearchAgentScopes(t *testing.T) {
 	}
 	call := func(session *mcp.ClientSession, name string, args map[string]any) (string, bool) {
 		t.Helper()
-		result, e := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		result, e := mcpCallTool(session, &mcp.CallToolParams{Name: name, Arguments: args})
 		if e != nil {
 			t.Fatalf("%s failed: %v", name, e)
 		}
