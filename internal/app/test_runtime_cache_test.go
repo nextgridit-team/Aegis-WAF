@@ -112,3 +112,66 @@ func TestTestRuntimeSharesByEngineKey(t *testing.T) {
 		t.Fatal("a different engine key shared one compiled runtime")
 	}
 }
+
+// testCompileEngineShared is the test seam a replica gets from
+// newTestReplica: every replica in one test binary compiles each engine key
+// once, the same sharing one replica already does across the policies bound
+// to it, while each replica keeps its own engine cache, counters and
+// validated options.
+func testCompileEngineShared(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, managedSignatureOptions, error) {
+	return testRuntimeFor(set, options, nil)
+}
+
+// testTinySignatureSet is a signature set whose engine compiles in
+// microseconds, for tests about the compile seam itself.
+func testTinySignatureSet() signatureSet {
+	return signatureSet{ID: "tiny-seam-set", Digest: "tiny-seam-digest", Name: "Tiny seam set", Version: "0", RuleCount: 1, Files: signatureFS{
+		"@coraza.conf-recommended":                               []byte(""),
+		"@crs-setup.conf.example":                                []byte(""),
+		"@owasp_crs/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf": []byte("SecRule ARGS \"@rx needle\" \"id:900001,phase:1,deny\"\n"),
+	}}
+}
+
+// TestCompileManagedEngineSeam proves the test compile seam shares one
+// compiled family per engine key across replicas, keeps validated options per
+// caller, and that an App without the seam (production) compiles its own
+// engine on every call.
+func TestCompileManagedEngineSeam(t *testing.T) {
+	t.Parallel()
+	set := testTinySignatureSet()
+	options := managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20}
+	production := &App{}
+	firstProduction, _, e := production.compileManagedEngine(set, options)
+	if e != nil {
+		t.Fatal(e)
+	}
+	secondProduction, _, e := production.compileManagedEngine(set, options)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if firstProduction == secondProduction {
+		t.Fatal("an App without the test seam reused a compiled engine")
+	}
+	seamed := &App{testCompileEngine: testCompileEngineShared}
+	first, firstOptions, e := seamed.compileManagedEngine(set, options)
+	if e != nil {
+		t.Fatal(e)
+	}
+	second, _, e := seamed.compileManagedEngine(set, options)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if first != second || first == firstProduction {
+		t.Fatal("replicas with the test seam did not share one compiled runtime")
+	}
+	if firstOptions.Mode != "block" || firstOptions.SetID != set.ID {
+		t.Fatalf("validated options not returned per caller: %+v", firstOptions)
+	}
+	other, _, e := seamed.compileManagedEngine(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 1 << 20, Paranoia: 2})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if other == first {
+		t.Fatal("a different engine key shared one compiled runtime")
+	}
+}

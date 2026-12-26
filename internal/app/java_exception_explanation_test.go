@@ -2,6 +2,7 @@ package app
 
 import (
 	"slices"
+	"sort"
 	"testing"
 )
 
@@ -142,11 +143,76 @@ func TestJavaMessageClassBracketsThroughEngine(t *testing.T) {
 	}
 }
 
+// javaSurfaceNames lists the request surfaces javaSurfaces builds, sorted so
+// a rotation sample can cover every one of them.
+func javaSurfaceNames(value string) []string {
+	names := make([]string, 0, len(javaSurfaces(value)))
+	for name := range javaSurfaces(value) {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// javaBadCastExplanationNames lists the bad-cast cases, sorted by name.
+func javaBadCastExplanationNames() []string {
+	bad := javaBadCastExplanations()
+	names := make([]string, 0, len(bad))
+	for name := range bad {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// TestJavaCastExplanationsThroughEngine drives the cast explanations through
+// every request surface, with and without a stack trace, in both the
+// confirmation-on and confirmation-off policies. That complete cross product
+// runs without the race detector; the race job runs a fixed rotation that
+// still holds every explanation, every bad-cast case, every surface and both
+// trace variants at least once.
 func TestJavaCastExplanationsThroughEngine(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := javaPackRuntime(t, nil)
 	offApp, offRuntime, offOptions := javaPackRuntime(t, func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	for _, value := range javaCastExplanations() {
+	values := javaCastExplanations()
+	bad := javaBadCastExplanations()
+	surfaces := javaSurfaceNames(values[0])
+	if raceDetectorEnabled {
+		for i, value := range values {
+			full := value
+			if i%2 == 1 {
+				full = javaWithTrace(value)
+			}
+			surface := surfaces[i%len(surfaces)]
+			request := javaSurfaces(full)[surface]
+			if result, blocked := markupInspect(a, runtime, options, request()); blocked || !slices.Equal(result.ProseWaived, []int{javaClassRule}) || !slices.Contains(result.RuleIDs, javaClassRule) {
+				t.Errorf("%q %s: blocked=%v waived=%v ids=%v", full, surface, blocked, result.ProseWaived, result.RuleIDs)
+			}
+			if result, blocked := markupInspect(offApp, offRuntime, offOptions, request()); !blocked || !slices.Contains(result.RuleIDs, javaClassRule) {
+				t.Errorf("%q %s: the default behaviour must refuse it: blocked=%v ids=%v", full, surface, blocked, result.RuleIDs)
+			}
+		}
+		for i, name := range javaBadCastExplanationNames() {
+			value := bad[name]
+			full := value
+			if i%2 == 1 {
+				full = javaWithTrace(value)
+			}
+			surface := surfaces[i%len(surfaces)]
+			request := javaSurfaces(full)[surface]
+			offResult, offBlocked := markupInspect(offApp, offRuntime, offOptions, request())
+			if !offBlocked || !slices.Contains(offResult.RuleIDs, javaClassRule) {
+				t.Errorf("%s %s: the default behaviour must refuse it: blocked=%v ids=%v", name, surface, offBlocked, offResult.RuleIDs)
+			}
+			result, blocked := markupInspect(a, runtime, options, request())
+			if !blocked || !slices.Contains(result.RuleIDs, javaClassRule) || slices.Contains(result.ProseWaived, javaClassRule) {
+				t.Errorf("%s %s: passed or waived 944130: blocked=%v ids=%v waived=%v", name, surface, blocked, result.RuleIDs, result.ProseWaived)
+			}
+		}
+		return
+	}
+	for _, value := range values {
 		for _, full := range []string{value, javaWithTrace(value)} {
 			for surface, request := range javaSurfaces(full) {
 				if result, blocked := markupInspect(a, runtime, options, request()); blocked || !slices.Equal(result.ProseWaived, []int{javaClassRule}) || !slices.Contains(result.RuleIDs, javaClassRule) {
@@ -158,7 +224,7 @@ func TestJavaCastExplanationsThroughEngine(t *testing.T) {
 			}
 		}
 	}
-	for name, value := range javaBadCastExplanations() {
+	for name, value := range bad {
 		for _, full := range []string{value, javaWithTrace(value)} {
 			for surface, request := range javaSurfaces(full) {
 				offResult, offBlocked := markupInspect(offApp, offRuntime, offOptions, request())

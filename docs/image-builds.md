@@ -7,10 +7,10 @@ workflow. A documentation-only change skips the image build
 ([documentation-only changes](agent-workflow.md#documentation-only-changes)); a push to main whose
 diff is documentation only also skips it unless the published image was built before the last code
 change. The job runs formatting/vet, PostgreSQL race tests, the complete
-generated matrix tests without the race detector, the dashboard build and
+matrix and large-input tests without the race detector, the dashboard build and
 dependency audit, then verifies the exact image with the container smoke suite,
 including direct HTTPS management, before publishing. The race tests keep the
-complete matrix in the `Complete matrix tests without race` pull-request and
+complete case sets in the `Complete matrix tests without race` pull-request and
 merge-queue job and in the local full gate's `tests/go-integration.py` run.
 
 Image: `ghcr.io/nextgridit-team/aegis-waf:latest`. `latest` follows main: it is

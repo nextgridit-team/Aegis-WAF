@@ -47,7 +47,7 @@ flowchart LR
    keywords inside code spans; the issue closes only at the final stage's PR.
 5. **Work.** Tests come with the change. Before leaving draft, run the full local gate (gofmt,
    `go vet`, race-enabled tests, the disposable-PostgreSQL integration suite and its complete
-   generated matrix tests without the race detector, plus the dashboard build or the rule-feed check
+   matrix and large-input tests without the race detector, plus the dashboard build or the rule-feed check
    when those areas change) and paste the summary into the PR. See the
    [development guide](development.md).
 6. **Review.** A reviewer who did not write the change reviews it against the issue's acceptance

@@ -237,6 +237,8 @@ func TestMarkupScriptCoversTheKeywordRule(t *testing.T) {
 }
 
 // Repeating one parameter must not make each hit parse every value again.
+// The full 50-to-500 size step runs without the race detector; the race job
+// compares 20 values with 200, the same 10x step.
 func TestMarkupConfirmationRepeatedValuesStayLinear(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := proseRuntime(t, "block", nil)
@@ -253,9 +255,13 @@ func TestMarkupConfirmationRepeatedValuesStayLinear(t *testing.T) {
 		}
 		return best
 	}
-	small, large := elapsed(50), elapsed(500)
+	smallCount, largeCount := 50, 500
+	if raceDetectorEnabled {
+		smallCount, largeCount = 20, 200
+	}
+	small, large := elapsed(smallCount), elapsed(largeCount)
 	if large > 40*small {
-		t.Fatalf("10x the values took %v against %v; the cost must stay about linear", large, small)
+		t.Fatalf("10x the values (%d against %d) took %v against %v; the cost must stay about linear", largeCount, smallCount, large, small)
 	}
 }
 
