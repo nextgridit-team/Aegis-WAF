@@ -216,11 +216,13 @@ def field_cases():
     cases.append(http_case("field-dup-query", "field", "duplicate query parameters", lambda host, cid: single(
         "GET", "/probe?q=alpha&q=beta", host, cid), "normalised"))
     cases.append(http_case("field-semicolon-query", "field", "semicolon query separator", lambda host, cid: single(
-        "GET", "/probe?a=1;b=2", host, cid), "differential", severity="medium", finding="#510"))
+        "GET", "/probe?a=1;b=2", host, cid), "rejected"))
     cases.append(http_case("field-double-encoded-query", "field", "double percent-encoded query value", lambda host, cid: single(
         "GET", "/probe?q=%2527", host, cid), "normalised"))
     cases.append(http_case("field-mixed-percent-query", "field", "query with valid and invalid percent escapes", lambda host, cid: single(
-        "GET", "/probe?q=%41%zz", host, cid), "differential", severity="medium", finding="#510"))
+        "GET", "/probe?q=%41%zz", host, cid), "rejected"))
+    cases.append(http_case("field-encoded-semicolon-query", "field", "percent-encoded semicolon in query value", lambda host, cid: single(
+        "GET", "/probe?a=1%3Bb=2", host, cid), "normalised"))
     cases.append(http_case("field-plus-space-query", "field", "plus and percent space in query", lambda host, cid: single(
         "GET", "/probe?q=hello+world%20again", host, cid), "normalised"))
     cases.append(http_case("field-brackets-query", "field", "bracketed query parameter names", lambda host, cid: single(

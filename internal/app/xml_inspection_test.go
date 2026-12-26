@@ -89,9 +89,13 @@ const xmlEntityBody = `<?xml version="1.0"?><!DOCTYPE m [<!ENTITY e SYSTEM "http
 
 func TestXMLInspectionBlocksDeclarations(t *testing.T) {
 	ip := netip.MustParseAddr("203.0.113.4")
+	// A SYSTEM DOCTYPE without an internal subset: the engine XML reader
+	// accepts it (an internal subset is now a parse error there), so only
+	// this layer refuses it.
+	const xmlSystemBody = `<?xml version="1.0"?><!DOCTYPE m SYSTEM "https://dtd.example.com/m.dtd"><m/>`
 	off, offRuntime, offOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) { o.XMLInspection = "off" })
-	if result, blocked, _ := off.inspectManaged(offRuntime, offOptions, decodeRequest("POST", "/api", "application/xml", xmlEntityBody, nil), ip); blocked || result.XML != nil {
-		t.Fatalf("precondition: CRS alone passes the entity and off skips the layer: %v %+v", blocked, result)
+	if result, blocked, _ := off.inspectManaged(offRuntime, offOptions, decodeRequest("POST", "/api", "application/xml", xmlSystemBody, nil), ip); blocked || result.XML != nil {
+		t.Fatalf("precondition: CRS alone passes the SYSTEM DTD and off skips the layer: %v %+v", blocked, result)
 	}
 	a, runtime, options := decodeRuntime(t, "block", nil)
 	if options.XMLInspection != "on" {
@@ -100,29 +104,40 @@ func TestXMLInspectionBlocksDeclarations(t *testing.T) {
 	observer, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
 	for _, test := range []struct {
 		name, contentType, body, field, kind string
+		engineParse                          bool
 	}{
-		{"xml body", "application/xml", xmlEntityBody, "REQUEST_BODY", "entity_declaration"},
-		{"soap body", "application/soap+xml; charset=utf-8", `<!DOCTYPE e SYSTEM "https://dtd.example.com/e.dtd"><e/>`, "REQUEST_BODY", "external_dtd"},
-		{"sniffed text body", "text/plain", xmlEntityBody, "REQUEST_BODY", "entity_declaration"},
-		{"sniffed binary body", "application/octet-stream", xmlEntityBody, "REQUEST_BODY", "entity_declaration"},
-		{"utf-16 body", "text/plain", string(utf16Bytes(xmlEntityBody, true, true)), "REQUEST_BODY", "entity_declaration"},
-		{"xinclude", "text/xml", `<m xmlns:i="http://www.w3.org/2001/XInclude"><i:include href="https://files.example.com/x"/></m>`, "REQUEST_BODY", "xinclude"},
-		{"form field", "application/x-www-form-urlencoded", "kind=a&doc=" + url.QueryEscape(xmlEntityBody), "ARGS:doc", "entity_declaration"},
-		{"json leaf", "application/json", `{"t":{"doc":"<!DOCTYPE m [<!ENTITY e SYSTEM \"https://files.example.com/x\">]><m>&e;</m>"}}`, "ARGS:json.t.doc", "entity_declaration"},
+		// The engine XML reader refuses an internal subset (and with it
+		// the undeclared entity) as an unparseable body in Block, so the
+		// layer's own refusal is the SOAP, XInclude and non-XML cases below;
+		// Observe still records the declaration evidence for this body.
+		{"xml body", "application/xml", xmlEntityBody, "REQUEST_BODY", "entity_declaration", true},
+		{"soap body", "application/soap+xml; charset=utf-8", `<!DOCTYPE e SYSTEM "https://dtd.example.com/e.dtd"><e/>`, "REQUEST_BODY", "external_dtd", false},
+		{"sniffed text body", "text/plain", xmlEntityBody, "REQUEST_BODY", "entity_declaration", false},
+		{"sniffed binary body", "application/octet-stream", xmlEntityBody, "REQUEST_BODY", "entity_declaration", false},
+		{"utf-16 body", "text/plain", string(utf16Bytes(xmlEntityBody, true, true)), "REQUEST_BODY", "entity_declaration", false},
+		{"xinclude", "text/xml", `<m xmlns:i="http://www.w3.org/2001/XInclude"><i:include href="https://files.example.com/x"/></m>`, "REQUEST_BODY", "xinclude", false},
+		{"form field", "application/x-www-form-urlencoded", "kind=a&doc=" + url.QueryEscape(xmlEntityBody), "ARGS:doc", "entity_declaration", false},
+		{"json leaf", "application/json", `{"t":{"doc":"<!DOCTYPE m [<!ENTITY e SYSTEM \"https://files.example.com/x\">]><m>&e;</m>"}}`, "ARGS:json.t.doc", "entity_declaration", false},
 		// The tokenizer-error fallback (#171): the malformed prolog stops
 		// the tokenizer, and the SYSTEM DTD sits in the remaining bytes.
-		{"malformed prolog then SYSTEM DTD", "text/plain", `<0><?xml version="1.0"?><!DOCTYPE m SYSTEM "https://dtd.example.com/m.dtd"><m/>`, "REQUEST_BODY", "external_dtd"},
+		{"malformed prolog then SYSTEM DTD", "text/plain", `<0><?xml version="1.0"?><!DOCTYPE m SYSTEM "https://dtd.example.com/m.dtd"><m/>`, "REQUEST_BODY", "external_dtd", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// Block: refused, by this layer or by CRS first (CRS's
 			// libinjection XSS check already flags DOCTYPE markup in
 			// fields and raw text bodies; real XML bodies pass it).
 			result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
-			if !blocked || status != http.StatusForbidden {
-				t.Fatalf("declaration passed: %v %d %+v", blocked, status, result)
-			}
-			if strings.Contains(test.contentType, "xml") && (result.XML == nil || len(result.RuleIDs) != 0) {
-				t.Fatalf("XML body must be refused by this layer alone: %+v", result)
+			if test.engineParse {
+				if !blocked || status != http.StatusBadRequest || len(result.RuleIDs) != 1 || result.RuleIDs[0] != 200002 {
+					t.Fatalf("internal-subset body not refused by the XML reader as unparseable: %v %d %+v", blocked, status, result)
+				}
+			} else {
+				if !blocked || status != http.StatusForbidden {
+					t.Fatalf("declaration passed: %v %d %+v", blocked, status, result)
+				}
+				if strings.Contains(test.contentType, "xml") && (result.XML == nil || len(result.RuleIDs) != 0) {
+					t.Fatalf("XML body must be refused by this layer alone: %+v", result)
+				}
 			}
 			// Observe runs every layer: the evidence names field and kind.
 			result, _, _ = observer.inspectManaged(observeRuntime, observeOptions, decodeRequest("POST", "/api", test.contentType, test.body, nil), ip)
@@ -233,7 +248,10 @@ func TestXMLInspectionStrictOption(t *testing.T) {
 func TestXMLInspectionBoundsFailClosed(t *testing.T) {
 	a, runtime, options := decodeRuntime(t, "block", nil)
 	ip := netip.MustParseAddr("203.0.113.4")
-	long := `<!DOCTYPE m [` + `<!ATTLIST m a CDATA "` + strings.Repeat("p", xmlMaxDirectiveBytes) + `">` + `]><m/>`
+	// A directive without an internal subset: the engine XML reader refuses
+	// an internal subset as a parse error before this layer runs, so the
+	// oversized directive is a DOCTYPE the reader accepts.
+	long := `<!DOCTYPE m SYSTEM "` + strings.Repeat("p", xmlMaxDirectiveBytes) + `"><m/>`
 	many := make([]string, xmlMaxValues+1)
 	for i := range many {
 		many[i] = fmt.Sprintf("f%03d=%s", i, url.QueryEscape("<a><![CDATA[n]]></a>"))

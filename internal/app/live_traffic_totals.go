@@ -59,11 +59,12 @@ func liveLocalSQLPredicate(peer, source string) string {
 // liveTotalsQuery counts every recorded request of the last minute per
 // application and source, so a flood on one application cannot push another
 // application's numbers out of the 200-event feed.
-func liveTotalsQuery(localFilter string) string {
+func liveTotalsQuery(filter liveTrafficFilter) (string, []any) {
+	where, args := filter.where("l", []any{})
 	return `SELECT site_id, lan, blocked, count(*) FROM (SELECT l.site_id, l.blocked, ` +
 		liveLANRowSQL("l.peer", "l.location_source", "l.source_network") +
-		` AS lan FROM access_logs l WHERE l.at >= now() - interval '1 minute'` + localFilter +
-		`) recent GROUP BY site_id, lan, blocked ORDER BY site_id, lan, blocked`
+		` AS lan FROM access_logs l WHERE l.at >= now() - interval '1 minute' AND ` + where +
+		`) recent GROUP BY site_id, lan, blocked ORDER BY site_id, lan, blocked`, args
 }
 
 // liveTotalsForScope keeps the totals of the applications inside a caller's
@@ -83,10 +84,11 @@ func liveTotalsForScope(totals []liveAppTotal, scope []int64) []liveAppTotal {
 }
 
 // liveTrafficTotals returns per-application last-minute totals for every
-// application, ignoring any selected application and following the view's
-// local-traffic filter.
-func (a *App) liveTrafficTotals(ctx context.Context, localFilter string) ([]liveAppTotal, error) {
-	rows, e := a.db.Query(ctx, liveTotalsQuery(localFilter))
+// application, ignoring any selected application and following the live
+// traffic filters.
+func (a *App) liveTrafficTotals(ctx context.Context, filter liveTrafficFilter) ([]liveAppTotal, error) {
+	query, args := liveTotalsQuery(filter)
+	rows, e := a.db.Query(ctx, query, args...)
 	if e != nil {
 		return nil, e
 	}

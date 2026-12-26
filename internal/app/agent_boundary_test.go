@@ -24,14 +24,17 @@ import (
 type boundaryClient struct {
 	t       *testing.T
 	session *mcp.ClientSession
-	ctx     context.Context
 }
 
-// boundaryKeySession starts an MCP client session for one key secret.
+// boundaryKeySession starts an MCP client session for one key secret. The
+// connect gets its own budget and every call afterwards gets its own again
+// (see mcpCallContext), so a long workflow of engine-compiling calls under
+// the race detector on a loaded host is not bounded by one deadline for the
+// whole test.
 func boundaryKeySession(t *testing.T, srv *httptest.Server, secret string) boundaryClient {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
+	ctx, cancel := mcpCallContext()
+	defer cancel()
 	mc := mcp.NewClient(&mcp.Implementation{Name: "boundary-test", Version: "1"}, nil)
 	session, e := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, secret}}}, nil)
 	if e != nil {
@@ -42,14 +45,21 @@ func boundaryKeySession(t *testing.T, srv *httptest.Server, secret string) bound
 			t.Log(e)
 		}
 	})
-	return boundaryClient{t: t, session: session, ctx: ctx}
+	return boundaryClient{t: t, session: session}
+}
+
+// callContext returns a fresh context for one MCP call, bounded on its own.
+func (c boundaryClient) callContext() (context.Context, context.CancelFunc) {
+	return mcpCallContext()
 }
 
 // call invokes a tool and returns its text, failing on transport errors.
 // Tool-level refusals are the caller's business.
 func (c boundaryClient) call(name string, arguments map[string]any) (string, bool) {
 	c.t.Helper()
-	result, e := c.session.CallTool(c.ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+	ctx, cancel := c.callContext()
+	defer cancel()
+	result, e := c.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
 	if e != nil {
 		c.t.Fatalf("%s transport: %v", name, e)
 	}
@@ -361,8 +371,11 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	refusedCandidate(policyBody(5, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload"}}), "must give every added scoped exclusion an expiry")
 	refusedCandidate(policyBody(5, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)}}), "at most 600 seconds")
 
-	// A tightening save with a bounded, expiring exclusion lands.
-	tightened := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)}})
+	// A tightening save with a bounded, expiring exclusion lands. The
+	// exclusion's expiry is reused verbatim by the saves below so the
+	// tighten diff sees only the intended change.
+	exclusionExpiry := time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)
+	tightened := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": exclusionExpiry}})
 	bc.mustCall("management_operation", map[string]any{"method": "PUT", "path": fmt.Sprintf("/api/policies/%d", policyID), "input": tightened, "simulation_id": simulate("PUT", fmt.Sprintf("/api/policies/%d", policyID), tightened, "/x", "allow")})
 	var saved int
 	if e := a.db.QueryRow(context.Background(), "SELECT (spec->'managed_signatures'->'inbound_threshold')::int FROM policies WHERE id=$1", policyID).Scan(&saved); e != nil || saved != 2 {
@@ -376,7 +389,7 @@ func TestAgentKeyTightenOnlyAndCaps(t *testing.T) {
 	}
 
 	// The key still cannot drop an application from the policy.
-	dropped := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": time.Now().Add(5 * time.Minute).UTC().Format(time.RFC3339)}})
+	dropped := policyBody(2, []any{map[string]any{"rule_ids": []int{920100}, "path_prefix": "/upload", "expires_at": exclusionExpiry}})
 	dropped["applications"] = []any{}
 	refusedCandidate(dropped, "cannot remove applications from a policy")
 }

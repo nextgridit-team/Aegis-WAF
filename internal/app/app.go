@@ -154,6 +154,8 @@ type App struct {
 	notificationTests             chan struct{}
 	botWork                       chan struct{}
 	simulationWork                chan struct{}
+	simulationTimeout             time.Duration
+	explanationWork               chan struct{}
 	botClearances                 botClearanceCache
 	riskScores                    riskLimiter
 	riskChallengeFailures         botClearanceCache
@@ -187,6 +189,14 @@ type App struct {
 	backlogSampleFailures         atomic.Int64
 	backlogSampleFailing          atomic.Bool
 	liveTotals                    liveTotalsShare
+	liveSummaryShare              liveSummaryShare
+	// simulationEngines is a test seam: production leaves it nil so a
+	// simulation compiles its own short-lived harness engines exactly as
+	// before; tests may share an engine cache without changing the product.
+	simulationEngines *engineCache
+	// testValidationCache memoizes repeated policy compatibility checks in
+	// tests only; production leaves it nil and compiles on every save.
+	testValidationCache *managedValidationCache
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -201,7 +211,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.AccessSpoolDir != "" {
 		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
@@ -233,8 +243,14 @@ func (a *App) initialize(ctx context.Context) error {
 		return e
 	}
 	defer tx.Rollback(ctx)
+	lockStart := time.Now()
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700010)"); e != nil {
 		return e
+	}
+	if wait := time.Since(lockStart); wait >= time.Second {
+		slog.Warn("schema initialization waited for the migration lock", "wait", wait.Round(time.Millisecond))
+	} else {
+		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
 	}
 	if _, e = tx.Exec(ctx, schema); e != nil {
 		return e

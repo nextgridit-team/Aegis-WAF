@@ -7,6 +7,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -123,7 +124,7 @@ func TestLiveTrafficUnmatchedEntryIntegration(t *testing.T) {
 
 	c.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
 	base := map[string]any{"name": "Live unmatched key", "allowed_addresses": addressSelection{ObjectIDs: []int64{boundaryPeer}}}
-	unscopedSecret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read"}}))
+	unscopedSecret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read", "evidence"}}))
 	unscoped := boundaryKeySession(t, srv, unscopedSecret)
 	mcpReport := parseUnmatchedLive(t, []byte(unscoped.mustCall("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic"})))
 	if total, count = unmatchedTotal(mcpReport.Totals); count != 1 || total != wantUnmatched {
@@ -142,7 +143,7 @@ func TestLiveTrafficUnmatchedEntryIntegration(t *testing.T) {
 		t.Fatalf("API and MCP disagree on unmatched events: api=%d mcp=%d", apiUnmatchedEvents, mcpUnmatchedEvents)
 	}
 
-	scopedSecret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read"}, "application_scope": []int64{siteA}}))
+	scopedSecret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read", "evidence"}, "application_scope": []int64{siteA}}))
 	scoped := boundaryKeySession(t, srv, scopedSecret)
 	scopedReport := parseUnmatchedLive(t, []byte(scoped.mustCall("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic?site_id=" + fmt.Sprint(siteA)})))
 	if _, count = unmatchedTotal(scopedReport.Totals); count != 0 {
@@ -152,6 +153,13 @@ func TestLiveTrafficUnmatchedEntryIntegration(t *testing.T) {
 		if event.SiteID == liveUnmatchedSiteID {
 			t.Fatalf("application-scoped key saw an unmatched event: %+v", event)
 		}
+	}
+	// The unmatched filter is refused to the scoped key on both live reads.
+	scoped.mustRefuse("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic?site_id=0"}, "application scope")
+	scoped.mustRefuse("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic/summary?site_id=0&parts=applications"}, "application scope")
+	// The unscoped key selects the unmatched entry through the summary.
+	if text := unscoped.mustCall("management_operation", map[string]any{"method": "GET", "path": "/api/live-traffic/summary?site_id=0&parts=applications"}); !strings.Contains(text, liveUnmatchedSiteName) {
+		t.Fatalf("unscoped summary site_id=0 lacks the unmatched entry: %.200s", text)
 	}
 }
 
