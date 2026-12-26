@@ -389,6 +389,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			return a.list(w, r, "SELECT id,name,version,digest,rule_count FROM signature_sets ORDER BY id")
 		}, false, false},
 		{"get_dashboard", "Read global traffic aggregates for the last 15 minutes.", "read", "GET", a.dashboard, false, false},
+		{"get_attack_summary", "Read the live traffic summary for the last 1, 5, 15, 30 or 60 minutes (default 5): status, incidents, totals, applications, sources, timeline, top lists, grouped blocks and coverage. Input keys: minutes, site_id, country, source (lan or internet), client_ip, kind, rule_id, result (allowed, blocked or observed), q, exclude_local, parts (incidents, applications, sources, top, groups). Read this first, then open single requests with list_access_logs or get_request_details. Requires evidence permission because it includes client addresses.", "evidence", "GET", a.liveSummary, false, true},
 		{"list_applications", "Read protected applications and their configuration.", "read", "GET", applications, false, false},
 		{"list_policies", "Read policy definitions and revisions with each policy's built_in flag and applications assignments, mirroring GET /api/policies.", "read", "GET", policies, false, false},
 		{"list_rules", "Read custom rule definitions and activation status.", "read", "GET", rules, false, false},
@@ -480,6 +481,12 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 					return agentError(err.Error()), nil
 				}
 				path = "/api/access-logs" + query
+			case "get_attack_summary":
+				query, err := liveSummaryQueryFromInput(payload)
+				if err != nil {
+					return agentError(err.Error()), nil
+				}
+				path = "/api/live-traffic/summary" + query
 			case "get_request_details":
 				if args.IncludePolicySnapshot {
 					path = "/api?include_policy_snapshot=true"

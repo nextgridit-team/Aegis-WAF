@@ -57,23 +57,44 @@ def _wait_for_poll(session, poll_seconds):
 
 
 def _notice(session, context):
-    _read_dashboards(session, context["portal"])
+    _read_summary(session, context)
     _check_alerts(session)
-    blocked_rows = _read_attack_window(session, context)
-    if blocked_rows:
-        details = session.call("get_request_details", {"id": blocked_rows[0]["id"]})
+    rows = lib.access_rows(session,
+        {"site_id": context["portal"]["id"], "blocked": True, "limit": 1,
+         "from": session.window_from("attack_started")})
+    if rows:
+        details = session.call("get_request_details", {"id": rows[0]["id"]})
         session.observe("request_details_bytes", session.steps[-1]["bytes"])
         session.observe("request_details_keys", sorted(details.keys()) if isinstance(details, dict) else [])
     session.mark("noticed")
 
 
-def _read_dashboards(session, portal):
-    dashboard = session.call("get_dashboard")
-    session.observe("dashboard_bytes", session.steps[-1]["bytes"])
-    session.observe("dashboard_fields", sorted(dashboard.keys()) if isinstance(dashboard, dict) else [])
-    scoped = session.op("GET", f"/api/dashboard?site_id={portal['id']}&minutes=15")
-    session.observe("scoped_dashboard_bytes", session.steps[-1]["bytes"])
-    session.observe("scoped_dashboard_signals", scoped.get("signals") if isinstance(scoped, dict) else None)
+def _read_summary(session, context):
+    """One call gives the status, the sources and whether anything got in."""
+    summary = session.call("get_attack_summary",
+        {"input": {"minutes": 5, "site_id": context["portal"]["id"]}})
+    session.observe("summary_bytes", session.steps[-1]["bytes"])
+    if not isinstance(summary, dict):
+        return
+    status = summary.get("status", {})
+    incidents = summary.get("incidents", {}).get("items", [])
+    session.observe("summary_status", {key: status.get(key) for key in
+        ("state", "code", "headline", "message", "got_through")})
+    session.observe("summary_incidents", [{
+        "kind": item.get("kind"), "level": item.get("level"), "per_minute": item.get("per_minute"),
+        "applications": [app.get("name") for app in item.get("applications", [])],
+        "sources": [source.get("country") or "LAN" for source in item.get("sources", [])],
+        "main_address": (item.get("main_address") or {}).get("address"),
+        "got_through": item.get("got_through"),
+    } for item in incidents])
+    session.observe("summary_top_stopped_addresses",
+        [entry.get("address") for entry in summary.get("top", {}).get("stopped_addresses", [])])
+    session.observe("summary_groups", [{
+        "rule_set": group.get("rule_set"), "blocked": group.get("blocked"),
+        "clients": group.get("clients"), "false_positive": group.get("false_positive"),
+    } for group in summary.get("groups", {}).get("items", [])])
+    session.observe("summary_allowed_from_blocked_peers",
+        summary.get("groups", {}).get("allowed_from_blocked_peers"))
 
 
 def _check_alerts(session):
@@ -84,29 +105,7 @@ def _check_alerts(session):
     if not alerts:
         session.friction("no_default_alert_rule",
             "no alert rule exists by default and nothing fired for the campaign; notice comes only "
-            "from polling the access log")
-
-
-def _read_attack_window(session, context):
-    start = session.window_from("attack_started")
-    blocked_rows = lib.wait_access_rows(session,
-        {"host": HOST, "blocked": True, "limit": 200, "from": start},
-        lambda rows: any(row.get("peer") == context["attacker"].ip for row in rows), seconds=20)
-    groups = lib.group_rows(blocked_rows)
-    session.observe("blocked_rows", len(blocked_rows))
-    session.observe("blocked_groups_client_side", groups[:8])
-    session.observe("blocked_distinct_peers", lib.distinct_peers(blocked_rows))
-    session.friction("no_grouped_attack_summary",
-        f"grouping {len(blocked_rows)} blocked rows by rule set, peer and path required reading raw "
-        "rows and computing the groups client-side; the dashboard returns totals only")
-    allowed_rows = lib.access_rows(session,
-        {"host": HOST, "blocked": False, "limit": 200, "from": start})
-    allowed_from_attacker = [row for row in allowed_rows
-        if row.get("peer") == context["attacker"].ip]
-    session.observe("allowed_rows_from_attacker_peer", len(allowed_from_attacker))
-    session.observe("allowed_paths_from_attacker_peer",
-        sorted({row.get("path_class", "") for row in allowed_from_attacker}))
-    return blocked_rows
+            "from polling the live summary")
 
 
 def _tighten(session, context):
