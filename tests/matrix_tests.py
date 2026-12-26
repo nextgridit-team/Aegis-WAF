@@ -5,7 +5,9 @@ The race build runs a fixed rotation sample of these tests so it stays fast;
 every code change also runs the complete matrix in the local full gate and in
 the "Complete matrix tests without race" GitHub job, through this script. The
 list is checked against every test that branches on raceDetectorEnabled so a
-new sampled matrix test cannot be left out.
+new sampled matrix test cannot be left out, and any reference outside a listed
+test body or the two constant-definition files is an error, so a branch moved
+into a shared helper cannot escape the check.
 """
 import argparse
 import re
@@ -24,28 +26,57 @@ MATRIX_TESTS = (
     "TestJobAdTimeShapesMatchMain",
     "TestJobAdTimeUnicodeSpaces",
 )
+# The two build-tagged files that define the raceDetectorEnabled constant.
+CONSTANT_FILES = {"race_detector_race_test.go", "race_detector_norace_test.go"}
+REFERENCE = re.compile(r"\braceDetectorEnabled\b")
+FUNCTION = re.compile(r"^func (?:\([^)]*\)\s*)?(\w+)\(", re.M)
+
+
+def references(text: str) -> list[str | None]:
+    """Enclosing top-level function of each code reference to raceDetectorEnabled."""
+    found = []
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        if REFERENCE.search(line.split("//", 1)[0]):
+            enclosing = [match.group(1) for match in FUNCTION.finditer(text[:offset])]
+            found.append(enclosing[-1] if enclosing else None)
+        offset += len(line)
+    return found
 
 
 def discovered_tests() -> set[str]:
     names = set()
     for path in sorted(APP.glob("*_test.go")):
+        if path.name in CONSTANT_FILES:
+            continue
         text = path.read_text(encoding="utf-8")
-        for match in re.finditer(r"^func (Test\w+)\(t \*testing\.T\) \{", text, re.M):
-            rest = text[match.end():]
-            following = re.search(r"^func ", rest, re.M)
-            body = rest[:following.start()] if following else rest
-            if "raceDetectorEnabled" in body:
-                names.add(match.group(1))
+        for function in references(text):
+            if function is not None and function.startswith("Test"):
+                names.add(function)
     return names
+
+
+def unlisted_references() -> list[str]:
+    """References outside a listed matrix test body or the constant-definition files."""
+    outside = []
+    for path in sorted(APP.glob("*_test.go")):
+        if path.name in CONSTANT_FILES:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for function in references(text):
+            if function not in MATRIX_TESTS:
+                outside.append("%s:%s" % (path.name, function or "<top level>"))
+    return outside
 
 
 def pattern() -> str:
     discovered = discovered_tests()
     listed = set(MATRIX_TESTS)
-    if discovered != listed:
+    outside = unlisted_references()
+    if discovered != listed or outside:
         raise SystemExit(
-            "matrix test list mismatch: unlisted=%s stale=%s"
-            % (sorted(discovered - listed), sorted(listed - discovered))
+            "matrix test list mismatch: unlisted=%s stale=%s outside=%s"
+            % (sorted(discovered - listed), sorted(listed - discovered), outside)
         )
     return "^(" + "|".join(sorted(listed)) + ")$"
 
