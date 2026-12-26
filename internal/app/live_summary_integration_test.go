@@ -165,6 +165,12 @@ func TestLiveSummaryAttackAndObservedIntegration(t *testing.T) {
 	if len(apps[cloud].TrendBlocked) != 30 || apps[cloud].TrendBlocked[29] != 22 || apps[cloud].TrendLAN[29] != 0 {
 		t.Fatalf("cloud trend = %+v", apps[cloud].TrendBlocked)
 	}
+	if len(apps[cloud].TrendRequests) != 30 || apps[cloud].TrendRequests[29] != 28 {
+		t.Fatalf("cloud request trend = %+v, want 28 requests in the last minute", apps[cloud].TrendRequests)
+	}
+	if len(apps[search].TrendRequests) != 30 || apps[search].TrendRequests[29] != 12 {
+		t.Fatalf("search request trend = %+v, want 12 requests in the last minute", apps[search].TrendRequests)
+	}
 	countries := map[string]liveSummaryCountry{}
 	for _, country := range summary.Sources.Countries {
 		countries[country.Country] = country
@@ -405,7 +411,9 @@ func TestLiveSummaryNoMatchingApplicationAndScopeIntegration(t *testing.T) {
 	// carry request records and client addresses.
 	readSecret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read"}}))
 	rc := boundaryKeySession(t, srv, readSecret)
-	tools, e := rc.session.ListTools(rc.ctx, nil)
+	listCtx, cancelList := rc.callContext()
+	defer cancelList()
+	tools, e := rc.session.ListTools(listCtx, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -659,7 +667,9 @@ func TestLiveSummaryShareIntegration(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, e := bc.session.CallTool(bc.ctx, &mcp.CallToolParams{Name: "get_attack_summary", Arguments: map[string]any{"input": map[string]any{"minutes": 5}}})
+			callCtx, cancelCall := bc.callContext()
+			defer cancelCall()
+			result, e := bc.session.CallTool(callCtx, &mcp.CallToolParams{Name: "get_attack_summary", Arguments: map[string]any{"input": map[string]any{"minutes": 5}}})
 			if e != nil {
 				failures <- e
 				return

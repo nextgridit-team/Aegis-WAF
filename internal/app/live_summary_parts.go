@@ -199,7 +199,8 @@ func liveSummaryAppCounts(data *liveSummaryData) map[int64]*liveSummaryApplicati
 		app := bySite[row.siteID]
 		if app == nil {
 			app = &liveSummaryApplication{SiteID: row.siteID, Name: liveSummarySiteNameOf(data, row.siteID),
-				TrendBlocked: make([]int64, liveSummaryTrendMinutes), TrendLAN: make([]int64, liveSummaryTrendMinutes)}
+				TrendBlocked: make([]int64, liveSummaryTrendMinutes), TrendLAN: make([]int64, liveSummaryTrendMinutes),
+				TrendRequests: make([]int64, liveSummaryTrendMinutes)}
 			bySite[row.siteID] = app
 		}
 		if row.lan {
@@ -215,7 +216,8 @@ func liveSummaryAppCounts(data *liveSummaryData) map[int64]*liveSummaryApplicati
 	return bySite
 }
 
-// liveSummaryAppTrends fills each application's 30-minute blocked trend.
+// liveSummaryAppTrends fills each application's 30-minute request and
+// blocked trends.
 func liveSummaryAppTrends(bySite map[int64]*liveSummaryApplication, trends []liveSummaryTrendPoint) {
 	for _, point := range trends {
 		app := bySite[point.siteID]
@@ -228,7 +230,8 @@ func liveSummaryAppTrends(bySite map[int64]*liveSummaryApplication, trends []liv
 		}
 		if index >= 0 && index < liveSummaryTrendMinutes {
 			app.TrendBlocked[index] = point.blocked
-			app.TrendLAN[index] = point.lanBlocked
+			app.TrendLAN[index] = point.lanBlock
+			app.TrendRequests[index] = point.requests
 		}
 	}
 }
