@@ -95,14 +95,22 @@ then forwards it through the shared reverse proxy:
   the original query, so this is a known differential tracked in
   [#510](https://github.com/nextgridit-team/Aegis-WAF/issues/510); it reveals
   less to the upstream than to Aegis, never more.
-- **Field views.** Query parameters and urlencoded forms are decoded once with
-  Go rules. A `;` separator or invalid percent escape makes that form or query
-  unparseable for Go, while a WHATWG/Node parser keeps the offending text as a
-  literal value. The raw body is forwarded unchanged, so a Node application can
-  act on a value that Go-based form inspection does not expose as an argument;
-  managed signatures still inspect the body and block markup payloads
-  (observed for `941100`, `941110`, `941160`, `941390`, `949110`). Tracked in
-  [#511](https://github.com/nextgridit-team/Aegis-WAF/issues/511).
+- **Field views.** Go's `url.ParseQuery` rejects a whole query string or
+  urlencoded form that holds a raw `;` separator or a percent sign not followed
+  by two hex digits, while a WHATWG/Node parser keeps the offending text as a
+  literal value. For an `application/x-www-form-urlencoded` body, managed
+  signature inspection refuses that shape with `400 Bad Request` before
+  forwarding in Block mode: the inspected prefix is checked under the policy's
+  body limit, where a percent escape the limit cuts in half at the end of the
+  prefix is not treated as invalid because it can complete in the uninspected
+  tail, and the access row records `inspection: unparseable_form`,
+  rule `200002`, the `request_body_parse_error` signal and the reason
+  `urlencoded form body has a raw semicolon or an invalid percent escape`.
+  Observe records the same denial and forwards the body unchanged after the
+  engine's lenient reader still scores its arguments. A raw `;` anywhere in the
+  body is refused, including inside a value, while an escaped `%3B` or `%25` is
+  accepted. Managed signatures still inspect the body and block markup payloads
+  (observed for `941100`, `941110`, `941160`, `941390`, `949110`).
 - **JSON.** Invalid JSON and trailing content are rejected by inspection.
   Duplicate JSON keys are accepted: managed signature inspection and the Go and
   Node reference parsers take the last value, while custom-rule `json_body`
@@ -153,8 +161,11 @@ severity and follow-up issue:
 | Case(s) | Differential | Severity | Follow-up |
 | --- | --- | --- | --- |
 | `field-semicolon-query`, `field-mixed-percent-query` | Unparseable query string dropped before forwarding | Medium | [#510](https://github.com/nextgridit-team/Aegis-WAF/issues/510) |
-| `field-form-semicolon`, `field-form-invalid-percent` | urlencoded form value parses differently in Go/Aegis and WHATWG/Node | Medium | [#511](https://github.com/nextgridit-team/Aegis-WAF/issues/511) |
 | `field-multipart-filename-both` | RFC 5987 `filename*` decoded by Aegis, plain `filename` used by a plain Node parser | Low | [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512) |
+
+The urlencoded-form shapes (`field-form-semicolon`,
+`field-form-invalid-percent`) are recorded as rejected: signature inspection
+refuses them before forwarding, as described under Field views.
 
 Run it locally against a built image:
 
