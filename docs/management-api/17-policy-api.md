@@ -33,4 +33,4 @@ A policy edit can be applied in Observe first: `POST /api/policies/{id}/canary` 
 - `POST /api/policies/{id}/canary/cancel`: drop the canary without applying it; `policy.canary_cancelled` is audited.
 - With `auto_promote`, the background refresh loop promotes at window end (audited as `policy.canary_auto_promoted`); an early automatic promotion is refused. Without it, nothing promotes without the explicit step.
 
-Starting a canary audits `policy.canary_started`. All four routes require the MCP `enforce` scope; MCP mutation calls follow the usual simulation-receipt rules. The automatic rollback trigger on baseline-route error rates (rolling a promoted edit back when the 403 or 5xx rate rises past a configured multiple of its baseline) is tracked separately and is not part of this surface yet.
+Starting a canary audits `policy.canary_started`. All four routes are administrator-session only and are absent from the MCP operation catalog. The automatic rollback trigger on baseline-route error rates (rolling a promoted edit back when the 403 or 5xx rate rises past a configured multiple of its baseline) is tracked separately and is not part of this surface yet.
