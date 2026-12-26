@@ -561,6 +561,11 @@ function liveSummaryFixture(minutes) {
     for (let i = 0; i < length && rest > 0; i++, rest--) out[length - 1 - i] += 1;
     return out;
   };
+  for (const item of items)
+    item.trend_requests = curve(item.requests, 30, item.status === "under_attack" ? "rising" : "flat");
+  const requestTrendTotal = items.reduce((total, item) => total + item.trend_requests.reduce((a, b) => a + b, 0), 0);
+  if (requestTrendTotal !== appTotal.requests)
+    throw new Error("live summary fixture request trends disagree with application requests");
   const steps = minutes === 1 ? 2 : 60;
   const allowed = curve(totals.allowed, steps, "falling");
   const blocked = curve(totals.blocked, steps, "rising");

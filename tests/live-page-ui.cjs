@@ -27,6 +27,7 @@ const OLD = new Date(Date.now() - 20000).toISOString();
 let scenario = "attack";
 let counter = 0;
 let addEvents = false;
+let mutateAttack = false;
 let lastRequests = [];
 
 const counts = (requests, allowed, blocked, observed) => ({
@@ -46,6 +47,7 @@ const appItem = (id, name, status, data) => ({
   lan: data.lan || empty(),
   trend_blocked: Array.from({ length: 30 }, (_, i) => (i > 24 ? data.blocked : 0)),
   trend_lan_blocked: Array(30).fill(0),
+  trend_requests: curve(data.requests, 30, data.blocked > 0 ? "rising" : "flat"),
 });
 const baseApps = () => [
   appItem(1, "Cloud", "under_attack", {
@@ -174,7 +176,21 @@ function summaryFrom(params) {
   let quiet = scenario === "quiet";
   let lanOnly = scenario === "lan-only";
   let markup = scenario === "markup";
-  if (scenario === "apps-60" || scenario === "apps-12") {
+  if (quiet) {
+    apps = [
+      appItem(1, "Cloud", "normal", { requests: 80, allowed: 79, blocked: 1, observed: 0, internet: counts(70, 69, 1, 0), lan: counts(10, 10, 0, 0) }),
+      appItem(2, "Search", "normal", { requests: 30, allowed: 30, blocked: 0, observed: 0, internet: counts(30, 30, 0, 0), lan: empty() }),
+      appItem(3, "Jellyfin", "normal", { requests: 960, allowed: 960, blocked: 0, observed: 0, internet: counts(350, 350, 0, 0), lan: counts(610, 610, 0, 0) }),
+      appItem(4, "Home Assistant", "normal", { requests: 142, allowed: 142, blocked: 0, observed: 0, internet: counts(52, 52, 0, 0), lan: counts(90, 90, 0, 0) }),
+    ];
+    countries = [];
+  } else if (scenario === "disabled-app") {
+    apps = [
+      ...baseApps(),
+      appItem(6, "Archived", "disabled", { requests: 12, allowed: 12, blocked: 0, observed: 0, internet: counts(12, 12, 0, 0), lan: empty() }),
+    ];
+    countries = baseCountries().map((country, index) => (index === 4 ? { ...country, allowed: country.allowed + 12 } : country));
+  } else if (scenario === "apps-60" || scenario === "apps-12") {
     const total = scenario === "apps-60" ? 60 : 12;
     apps = [];
     for (let index = 1; index <= total; index++)
@@ -224,6 +240,26 @@ function summaryFrom(params) {
     countries = [];
   }
   let totals = sumApps(apps);
+  if (quiet) {
+    const places = [
+      ["NL", "Netherlands", 52.1, 5.1],
+      ["DE", "Germany", 51, 10.4],
+      ["FR", "France", 48.85, 2.35],
+      ["US", "United States of America", 40, -100],
+    ];
+    const allowedParts = spread(totals.internet.allowed, places.length);
+    const blockedParts = spread(totals.internet.blocked, places.length);
+    const observedParts = spread(totals.internet.observed, places.length);
+    countries = places.map(([country, name, latitude, longitude], index) => ({
+      country,
+      name,
+      allowed: allowedParts[index],
+      blocked: blockedParts[index],
+      observed: observedParts[index],
+      map_point: { latitude, longitude },
+    }));
+  }
+  if (mutateAttack) apps = apps.map((app, index) => (index === 0 ? { ...app, name: "Cloud B" } : app));
   const appOverride = ["apps-60", "apps-12", "heavy", "thousand", "apps-1", "apps-0"].includes(scenario);
   if (appOverride) {
     countries =
@@ -628,6 +664,14 @@ function feedFrom(params) {
     assert.match(await page.locator("#live-figs").textContent(), /Requests a minute\s*52/);
     assert.match(await page.locator("#live-figs").textContent(), /Blocked a minute\s*37/);
     assert.match(await page.locator("#live-figs").textContent(), /From the internet\s*47/);
+    // The applications-to-check figure counts the rows the list beside it marks,
+    // not the smaller last-minute answer.
+    assert.match(await page.locator("#live-figs").textContent(), /Apps to check\s*3 of 5/);
+    assert.equal(
+      await page.locator(".live-app").evaluateAll((nodes) => nodes.filter((node) => !["normal", "disabled"].includes(node.dataset.status)).length),
+      3,
+      "the applications-to-check figure and the application rows agree",
+    );
     assert.equal(await page.getByRole("button", { name: "Filter to Login guessing" }).count(), 1);
     assert.equal(await page.getByRole("button", { name: "Filter to Scanner probes" }).count(), 1);
     assert.match(await page.locator("#live-incident-0").textContent(), /^Login guessing, 37$/);
@@ -691,6 +735,10 @@ function feedFrom(params) {
     await page.locator(".live-pin").first().waitFor();
     assert.ok((await page.locator(".live-app").count()) >= 4);
     assert.equal(await page.locator(".live-app .st").first().textContent(), "Under attack");
+    assert.equal(await page.locator("#live-g1").textContent(), "1,155", "the gate shows the requests it let in");
+    assert.equal(await page.locator("#live-g2").textContent(), "90", "the gate shows the requests it stopped");
+    assert.ok((await page.locator("#live-app-4 .live-spark rect").count()) > 0, "a normal application draws its request trend");
+    assert.ok((await page.locator("#live-app-1 .live-spark rect").count()) > 0, "an application under attack draws its request trend");
     assert.ok((await page.locator("#live-bars rect").count()) > 0);
     assert.ok((await page.locator("#live-tops .live-t").count()) > 0);
     assert.ok((await page.locator("#live-tbody tr").count()) > 0);
@@ -843,6 +891,42 @@ function feedFrom(params) {
     await page.locator(".live-page.wall").waitFor({ state: "detached" }).catch(() => {});
     assert.equal(await page.locator(".live-page.wall").count(), 0);
     assert.equal(await page.locator("#live-wall").isVisible(), true);
+
+    // An update must not swallow a click: hold the pointer on an application
+    // row across a poll that changes the page, then release.
+    await goto("#live-map", true);
+    await page.locator(".live-app").first().waitFor();
+    mutateAttack = true;
+    await page.locator("#live-app-1").hover();
+    await page.mouse.down();
+    await page.waitForTimeout(1500);
+    mutateAttack = false;
+    await page.mouse.up();
+    await page.locator("#live-chips").filter({ hasText: "App: Cloud" }).waitFor({ timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await page.locator("#live-chips").waitFor({ state: "hidden" });
+
+    // The log holds still while someone reads it, then catches up afterwards.
+    await page.mouse.move(5, 5);
+    await goto("#live-map", true);
+    addEvents = true;
+    await page.locator("#live-scroll").scrollIntoViewIfNeeded();
+    await page.locator("#live-scroll").hover();
+    await page.locator("#live-log-state").filter({ hasText: "Holding still while you read" }).waitFor({ timeout: 5000 });
+    const heldFirst = await page.locator("#live-tbody tr.live-e").first().getAttribute("data-id");
+    await page.waitForTimeout(1600);
+    assert.equal(await page.locator("#live-tbody tr.live-e").first().getAttribute("data-id"), heldFirst, "the log holds still while the pointer is over it");
+    await page.mouse.move(5, 5);
+    await page.waitForFunction(
+      (before) => {
+        const first = document.querySelector("#live-tbody tr.live-e");
+        return !!first && Number(first.getAttribute("data-id")) > Number(before);
+      },
+      heldFirst,
+      { timeout: 5000 },
+    );
+    addEvents = false;
+    await page.locator("#live-log-state").filter({ hasText: /^12[01] requests, newest first$/ }).waitFor({ timeout: 5000 });
 
     // Updates keep focus, zoom, search text and scroll position.
     await goto("#live-map", true);
@@ -1053,7 +1137,7 @@ function feedFrom(params) {
     assert.equal(await page.locator("#live-more").isVisible(), false, "Show more hides at the end of the bounded tail");
 
     // Scenarios
-    for (const name of ["quiet", "apps-60", "apps-12", "apps-1", "apps-0", "countries-100", "countries-1", "countries-0", "lan-only", "unknown-only", "no-location", "gateway-unknown", "markup", "heavy", "thousand"]) {
+    for (const name of ["quiet", "apps-60", "apps-12", "apps-1", "apps-0", "countries-100", "countries-1", "countries-0", "lan-only", "unknown-only", "no-location", "gateway-unknown", "markup", "disabled-app", "heavy", "thousand"]) {
       scenario = name;
       await goto("#live-map", true);
       await page.waitForTimeout(300);
@@ -1061,6 +1145,21 @@ function feedFrom(params) {
       if (name === "quiet") {
         assert.equal(await page.locator("#live-vh").textContent(), "All quiet");
         assert.equal(await page.locator("#live-verdict").getAttribute("class"), "live-verdict quiet");
+        // A quiet answer carries no attack-styled row and mostly allowed countries.
+        assert.match(await page.locator("#live-figs").textContent(), /Apps to check\s*0 of 5/);
+        assert.match(await page.locator("#live-figs").textContent(), /All working normally/);
+        assert.equal(await page.locator(".live-app.attack, .live-app.raised").count(), 0, "a quiet scenario shows no raised or attacking row");
+        const quietShade = await page.evaluate(() => {
+          const node = document.querySelector('.live-c[data-c="NL"]');
+          return node ? node.style.getPropertyValue("--h") : "";
+        });
+        assert.match(quietShade, /accent/, "a mostly allowed country is shaded green in the quiet scenario");
+      }
+      if (name === "disabled-app") {
+        const archived = page.locator("#live-app-6");
+        assert.equal(await archived.getAttribute("data-status"), "disabled");
+        assert.equal(await archived.locator(".st").textContent(), "Disabled");
+        assert.ok(!/attack|raised/.test((await archived.getAttribute("class")) || ""), "a disabled application carries no warning style");
       }
       if (name === "apps-60") {
         assert.ok((await page.locator(".live-app").count()) >= 60);
@@ -1087,6 +1186,29 @@ function feedFrom(params) {
       }
       if (name === "countries-100") {
         assert.ok((await page.locator(".live-c.has").count()) >= 10);
+        // Every country the summary sent is reachable from the keyboard
+        // through the list, not only the first six rows.
+        const srcRows = page.locator('#live-tops .live-t[data-f="src"]');
+        assert.equal(await srcRows.count(), 6, "the where-from list starts with six rows");
+        const more = page.locator('#live-tops button[data-more="src"]');
+        await more.waitFor();
+        assert.match(await more.textContent(), /more$/);
+        await more.focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => document.querySelectorAll('#live-tops .live-t[data-f="src"]').length > 6);
+        assert.equal(await srcRows.count(), 101, "opening the list shows every country plus the network row");
+        assert.equal(await page.locator('#live-tops button[data-more="src"]').getAttribute("aria-expanded"), "true");
+        assert.equal(await page.evaluate(() => (document.activeElement?.getAttribute("data-more") || "")), "src", "focus stays on the list control");
+        const twentieth = page.locator('#live-tops .live-t[data-f="src"]', { hasText: "Example country 020" });
+        await twentieth.focus();
+        await page.keyboard.press("Enter");
+        await page.locator("#live-chips").filter({ hasText: "From: Example country 020" }).waitFor();
+        assert.ok(lastRequests.some((r) => r.includes("country=BA")), "a country past the sixth row filters the page from the keyboard");
+        await page.keyboard.press("Escape");
+        await page.locator("#live-chips").waitFor({ state: "hidden" });
+        await page.locator('#live-tops button[data-more="src"]').focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => document.querySelectorAll('#live-tops .live-t[data-f="src"]').length === 6);
       }
       if (name === "apps-60") {
         const overlaps = await page.evaluate(() => {
@@ -1144,7 +1266,7 @@ function feedFrom(params) {
     scenario = "attack";
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: Live page matches the design at 1440/1024/820/390 px in light and dark, with status, figures, map, applications, chart, lists and log; Simple/Analyst, incident and chip filters, search and Escape, range, pause with waiting count, wall view, open-row persistence, keyboard-only flows, focus/zoom/search/scroll persistence, agreement across all parts, text size and contrast, escaped text, formula-safe CSV, reduced motion, show more, heavy and thousand-request traffic, markup, and the application/country/LAN/unknown/location scenarios.",
+      "PASS: Live page matches the design at 1440/1024/820/390 px in light and dark, with status, figures agreeing with the application rows, map, applications and their request trends, the gate figures, chart, lists and log; Simple/Analyst, incident and chip filters, search and Escape, range, pause with waiting count, wall view, open-row persistence, click safety across updates, the log holding still while read, keyboard-only flows, focus/zoom/search/scroll persistence, agreement across all parts, text size and contrast, escaped text, formula-safe CSV, reduced motion, show more, heavy and thousand-request traffic, markup, and the application/country/LAN/unknown/location/quiet/disabled scenarios with the full country list reachable by keyboard.",
     );
   } finally {
     await browser.close();
