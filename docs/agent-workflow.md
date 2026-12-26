@@ -74,10 +74,11 @@ or JSON files under `changelog.d/` and `docs/`, except `docs/management-api/**`,
 and `skills/**`, which ship inside the product and always get the full checks. A rename counts under
 both its old and its new path; code files inside `docs/`, symbolic links, executable files and
 anything else count as code. Any mixed change, an unreadable file list or a failed decision runs
-every check, and the merge queue decides for the whole group. `scripts/doc-only.py` holds the rule;
-each check runs once per pull request commit and once per merge-queue entry. A documentation-only
-merge to `main` does not rebuild `latest` unless the published image was built before the last code
-change. Release tags, the nightly build and manual runs always run in full.
+every check, and the merge queue decides for the whole group. `scripts/doc-only.py` holds the rule.
+Every check but the image build runs once per pull request commit and once per merge-queue entry;
+the image build runs once per merge-queue entry, and a pull request reports it as skipped. A
+documentation-only merge to `main` does not rebuild `latest` unless the published image was built
+before the last code change. Release tags, the nightly build and manual runs always run in full.
 
 ## Review verdicts and the rework loop
 

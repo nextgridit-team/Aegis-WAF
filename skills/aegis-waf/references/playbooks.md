@@ -102,7 +102,7 @@ Read `/api/rule-feeds` and `/api/rule-catalog`; sync the workspace source if nee
 
 ## Connect an application's OIDC or LDAP provider
 
-1. Discover identity-provider presets, providers and application-access settings through `management_operation`. Use operation contract entries for write payloads and revisions. Configuration creates/tests a provider or browses LDAP groups; Enforce edits providers, access assignments and sessions.
+1. Discover identity-provider presets, providers and application-access settings through `management_read`. Use operation contract entries for write payloads and revisions. Configuration creates/tests a provider or browses LDAP groups; Enforce edits providers, access assignments and sessions.
 2. Obtain the operator-approved issuer/client or TLS directory/service-bind credentials through the approved secret mechanism. Create the provider, run `/test` and inspect the result; never infer interactive login from a connection test. Reuse saved secrets on ordinary edits; supply them again only when changing their destination or trust settings.
 3. Choose the application's HTTPS origin and register its `/__aegis/auth/callback` with the OIDC provider. Configure the required group/role claim. For LDAP, browse groups and select complete DNs. Google does not supply Workspace groups in an ID token; never replace a group requirement with all authenticated users.
 4. Simulate the exact `/api/application-access/{id}` PUT with anonymous, wrong-group and allowed-group cases. Test payload `identity:{subject,groups:[...]}` is synthetic and never grants a live session. Acceptance also depends on the application's WAF policy. Historical traffic lacks identity claims and remains unknown.
