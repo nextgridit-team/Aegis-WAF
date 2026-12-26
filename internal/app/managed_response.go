@@ -67,9 +67,63 @@ func collectManagedMatches(tx types.Transaction, options managedSignatureOptions
 	if len(result.RuleIDs) > 128 {
 		result.RuleIDs = result.RuleIDs[:128]
 	}
-	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 {
+	result.RuleParts = collectManagedRuleParts(tx, result.RuleIDs)
+	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 && engineRule != responseArgumentLimitRule {
 		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
 	}
+}
+
+// collectManagedRuleParts records where each reported matched rule matched:
+// the rule variable and its key (such as ARGS:q or REQUEST_HEADERS:user-agent),
+// never the matched value. Bounds keep a hostile request from inflating the
+// explanation: at most eight locations per rule and 160 bytes each.
+func collectManagedRuleParts(tx types.Transaction, ruleIDs []int) map[int][]string {
+	if len(ruleIDs) == 0 {
+		return nil
+	}
+	wanted := make(map[int]bool, len(ruleIDs))
+	for _, id := range ruleIDs {
+		wanted[id] = true
+	}
+	parts := map[int][]string{}
+	seen := map[int]map[string]bool{}
+	for _, match := range tx.MatchedRules() {
+		id := match.Rule().ID()
+		if !wanted[id] {
+			continue
+		}
+		for _, data := range match.MatchedDatas() {
+			addManagedRulePart(id, data.Variable().Name(), data.Key(), parts, seen)
+			if len(parts[id]) >= 8 {
+				break
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return parts
+}
+
+func addManagedRulePart(id int, name, key string, parts map[int][]string, seen map[int]map[string]bool) {
+	if name == "" || len(parts[id]) >= 8 {
+		return
+	}
+	part := name
+	if key != "" {
+		part += ":" + key
+	}
+	if len(part) > 160 {
+		part = part[:160]
+	}
+	if seen[id] == nil {
+		seen[id] = map[string]bool{}
+	}
+	if seen[id][part] {
+		return
+	}
+	seen[id][part] = true
+	parts[id] = append(parts[id], part)
 }
 
 // managedDenyRule folds the matched rules into the reportable id set and
@@ -98,19 +152,39 @@ func managedDenyRule(tx types.Transaction, runtime *managedSignatureRuntime, res
 
 // engineDenyRules are the @coraza.conf-recommended rules, and the
 // text/plain and gRPC-Web text rules beside them, that reject a request
-// themselves. The remaining engine rules (200000/200001/200006 body
-// processor selectors) are pass rules that match every request of their
-// content type and must not be read as denials.
+// themselves: every rule the bundled configuration denies with is
+// enforced, with its id recorded and a reason on the denial. The
+// remaining engine rules (200000/200001/200006 body processor
+// selectors) are pass rules that match every request of their content
+// type and must not be read as denials; they are the only intentional
+// omissions. 200012 (response argument limit, phase 4) is applied by the
+// response path, which records the response_inspection state
+// argument_limit.
 var engineDenyRules = map[int]bool{
 	200002: true, // request body failed to parse
 	200003: true, // multipart body failed strict validation
 	200004: true, // argument limit reached (GET/path)
 	200005: true, // argument limit reached (POST body)
+	200007: true, // multipart filename charset outside the allowed list
 	200009: true, // request URI failed to parse
+	200010: true, // request body charset outside the allowed list
+	200011: true, // request body charset declared more than once
+	200012: true, // response argument limit reached (phase 4)
+	200013: true, // more than one Content-Type request header
+	200016: true, // filename parameter inside a quoted multipart part name
 
 	plainRefusedRule: true, // text/plain body is cross-site or another format
 
 	grpcWebTextRefusedRule: true, // gRPC-Web text body is malformed, compressed or over a bound
+}
+
+// engineHeaderDenyRules are the engine deny rules that interrupt in the
+// header phase; the request path applies them there, before any body read,
+// preserving the phase the compiled engine denied in.
+var engineHeaderDenyRules = map[int]bool{
+	200004: true, // argument limit reached (GET/path)
+	200009: true, // request URI failed to parse
+	200013: true, // more than one Content-Type request header
 }
 
 // engineRuleReason explains an engine setup denial without recording any
@@ -122,6 +196,16 @@ func engineRuleReason(id, argumentLimit int) string {
 		return fmt.Sprintf("argument limit %d exceeded", argumentLimit)
 	case 200003:
 		return "multipart request body failed strict validation"
+	case 200007:
+		return "multipart filename charset is not allowed"
+	case 200010:
+		return "request body charset is not allowed"
+	case 200011:
+		return "request body charset is declared more than once"
+	case 200013:
+		return "more than one Content-Type request header"
+	case 200016:
+		return "multipart part name carries a filename parameter"
 	case plainRefusedRule:
 		return "text/plain body is cross-site or not plain text"
 	case grpcWebTextRefusedRule:
@@ -245,7 +329,14 @@ func (s *managedResponseState) inspect(response *http.Response) (err error) {
 	// (959100, phase 4) matches without disrupting, and the per-transaction
 	// outbound threshold set before phase 3 made its comparison carry this
 	// policy's threshold. Apply its denial here, exactly where the compiled
-	// engine's deny interrupted.
+	// engine's deny interrupted. The response-side argument limit (200012,
+	// phase 4) is applied before it, in the order the rules are compiled.
+	if matchedResponseArgumentLimit(tx) {
+		if enforce {
+			return s.reject("argument_limit")
+		}
+		s.result.ResponseInspection = "argument_limit"
+	}
 	if enforce && matchedOutboundThreshold(tx) {
 		return s.reject("match")
 	}

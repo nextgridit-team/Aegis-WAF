@@ -411,7 +411,9 @@ func TestLiveSummaryNoMatchingApplicationAndScopeIntegration(t *testing.T) {
 	// carry request records and client addresses.
 	readSecret := boundaryKey(t, c, boundaryInput(base, map[string]any{"scopes": []string{"read"}}))
 	rc := boundaryKeySession(t, srv, readSecret)
-	tools, e := rc.session.ListTools(rc.ctx, nil)
+	listCtx, cancelList := rc.callContext()
+	defer cancelList()
+	tools, e := rc.session.ListTools(listCtx, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -665,7 +667,9 @@ func TestLiveSummaryShareIntegration(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, e := bc.session.CallTool(bc.ctx, &mcp.CallToolParams{Name: "get_attack_summary", Arguments: map[string]any{"input": map[string]any{"minutes": 5}}})
+			callCtx, cancelCall := bc.callContext()
+			defer cancelCall()
+			result, e := bc.session.CallTool(callCtx, &mcp.CallToolParams{Name: "get_attack_summary", Arguments: map[string]any{"input": map[string]any{"minutes": 5}}})
 			if e != nil {
 				failures <- e
 				return
