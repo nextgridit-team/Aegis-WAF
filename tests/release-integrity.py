@@ -39,6 +39,8 @@ IMAGE = ROOT / ".github/workflows/image.yml"
 
 IMAGE_NAME = "ghcr.io/nextgridit-team/aegis-waf"
 FAKE_DIGEST = "sha256:" + "b" * 64
+ARM64_DIGEST = "sha256:" + "c" * 64
+REVISION = "a" * 40
 RELEASE_ASSETS = [
     "release-assets/release.json",
     "release-assets/community-rules.zip",
@@ -788,34 +790,43 @@ class PublishShellTests(unittest.TestCase):
         self.assertNotIn("--prerelease", call)
         self.assertNotIn("--latest=false", call)
 
-    def image_publish(self, release_tag, release_prerelease, digest=FAKE_DIGEST):
+    def image_publish(self, release_tag, release_prerelease, amd64_digest=FAKE_DIGEST,
+                      arm64_digest=ARM64_DIGEST, revision=REVISION):
         step = find_step(IMAGE.read_text(), "Publish the immutable build tag and this build's moving tag")
         result = self.run_step(
             step,
             {
                 "IMAGE": IMAGE_NAME,
                 "BUILD_TAG": "sha-abc123-1-1",
-                "DIGEST": digest,
+                "REVISION": revision,
+                "AMD64_DIGEST": amd64_digest,
+                "ARM64_DIGEST": arm64_digest,
                 "RELEASE_TAG": release_tag,
                 "RELEASE_PRERELEASE": release_prerelease,
             },
         )
         return result
 
-    def publish_ok(self, release_tag, release_prerelease, digest=FAKE_DIGEST):
-        result = self.image_publish(release_tag, release_prerelease, digest)
+    def publish_ok(self, release_tag, release_prerelease, amd64_digest=FAKE_DIGEST,
+                   arm64_digest=ARM64_DIGEST, revision=REVISION):
+        result = self.image_publish(release_tag, release_prerelease, amd64_digest, arm64_digest, revision)
         self.assertEqual(result.returncode, 0, result.stderr)
         return self.calls()
 
-    def published_tags(self, calls):
+    def published_tags(self, calls, revision=REVISION):
         tags = []
         for call in calls:
             if call[:4] != ["docker", "buildx", "imagetools", "create"]:
                 continue
-            self.assertIn("-t", call, "imagetools create must name a tag")
-            tag = call[call.index("-t") + 1]
-            self.assertIn(f"{IMAGE_NAME}@{FAKE_DIGEST}", call, "imagetools create must tag the verified digest")
-            tags.append(tag.rsplit(":", 1)[1])
+            self.assertIn(f"{IMAGE_NAME}@{FAKE_DIGEST}", call, "imagetools create must combine the amd64 digest")
+            self.assertIn(f"{IMAGE_NAME}@{ARM64_DIGEST}", call, "imagetools create must combine the arm64 digest")
+            self.assertIn(
+                f"index:org.opencontainers.image.revision={revision}", call,
+                "the image index must record the source revision",
+            )
+            for index, argument in enumerate(call):
+                if argument == "-t":
+                    tags.append(call[index + 1].rsplit(":", 1)[1])
         return tags
 
     def test_candidate_release_publishes_only_its_version_and_immutable_tags(self):
@@ -839,18 +850,23 @@ class PublishShellTests(unittest.TestCase):
     def test_publish_uses_the_whole_multi_platform_index_digest(self):
         calls = self.publish_ok("", "")
         create_calls = [call for call in calls if call[:4] == ["docker", "buildx", "imagetools", "create"]]
-        self.assertTrue(create_calls, "publish must tag the staged image index")
-        for call in create_calls:
-            self.assertIn(f"{IMAGE_NAME}@{FAKE_DIGEST}", call)
+        self.assertEqual(len(create_calls), 1, "publish must create one multi-platform index")
+        for digest in (FAKE_DIGEST, ARM64_DIGEST):
+            self.assertIn(f"{IMAGE_NAME}@{digest}", create_calls[0])
         self.assertTrue(
             any(call[:4] == ["docker", "buildx", "imagetools", "inspect"] for call in calls),
-            "publish must verify the published tag still names the verified digest",
+            "publish must read the published index digest",
         )
 
-    def test_publish_refuses_a_missing_digest(self):
-        result = self.image_publish("", "", digest="")
+    def test_publish_refuses_a_missing_amd64_digest(self):
+        result = self.image_publish("", "", amd64_digest="")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no verified multi-platform image digest", result.stdout + result.stderr)
+        self.assertIn("AMD64_DIGEST is missing or malformed", result.stdout + result.stderr)
+
+    def test_publish_refuses_a_missing_arm64_digest(self):
+        result = self.image_publish("", "", arm64_digest="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ARM64_DIGEST is missing or malformed", result.stdout + result.stderr)
 
     def test_image_guard_refuses_a_release_tag_without_its_kind(self):
         step = find_step(IMAGE.read_text(), "Refuse a release tag without its release kind")

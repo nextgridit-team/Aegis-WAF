@@ -140,13 +140,13 @@ jobs:
       contents: read
       packages: write
     outputs:
-      digest: ${{ steps.multi.outputs.digest }}
+      digest: ${{ steps.amd64.outputs.digest }}
       build: ${{ steps.rebuild.outputs.build }}
       build_tag: ${{ steps.image.outputs.build_tag }}
     env:
       IMAGE: ghcr.io/nextgridit-team/aegis-waf
       TEST_REDIS_ADDRESS: 127.0.0.1:6379
-      TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
+      TEST_DATABASE_URL: postgres://aegis_ci:***@127.0.0.1:5432/aegis_ci?sslmode=disable
     services:
       redis:
         image: redis:8-alpine
@@ -241,6 +241,10 @@ jobs:
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "Application image build needed: $build" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build tag
+        id: image
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+        run: echo "build_tag=sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         if: ${{ steps.rebuild.outputs.build == 'true' }}
         with:
@@ -270,55 +274,32 @@ jobs:
           npm --prefix web ci
           npm --prefix web audit --audit-level=high
           npm --prefix web run build
-      - name: Build tag
-        id: image
-        if: ${{ steps.rebuild.outputs.build == 'true' }}
-        run: echo "build_tag=sha-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
-      # Only the final Alpine stage runs under emulation; the dashboard and Go
-      # stages run on the builder platform and cross-compile for linux/arm64.
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-        if: ${{ steps.rebuild.outputs.build == 'true' }}
-      - name: Build and stage the multi-platform image by digest
-        id: multi
+      - name: Build and stage the amd64 image by digest
+        id: amd64
         if: ${{ steps.rebuild.outputs.build == 'true' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           pull: true
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/amd64
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
             org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only
-          annotations: |
-            index:org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
-            index:org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}
-            index:org.opencontainers.image.licenses=AGPL-3.0-only
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Confirm the staged digest covers both platforms and the source revision
-        if: ${{ steps.rebuild.outputs.build == 'true' }}
-        env:
-          DIGEST: ${{ steps.multi.outputs.digest }}
-          REVISION: ${{ inputs.release_sha || github.sha }}
-        run: |
-          python3 scripts/check-image-index.py \
-            --image "$IMAGE@$DIGEST" \
-            --revision "$REVISION" \
-            --platform linux/amd64 \
-            --platform linux/arm64
       - name: Load the amd64 build for the existing runtime checks
         if: ${{ steps.rebuild.outputs.build == 'true' }}
         env:
-          DIGEST: ${{ steps.multi.outputs.digest }}
+          DIGEST: ${{ steps.amd64.outputs.digest }}
           BUILD_TAG: ${{ steps.image.outputs.build_tag }}
         run: |
           set -euo pipefail
           case "$DIGEST" in
             sha256:*) ;;
             *)
-              echo "::error::the image build reported no multi-platform digest (got '$DIGEST')"
+              echo "::error::the amd64 image build reported no digest (got '$DIGEST')"
               exit 1
               ;;
           esac
@@ -330,11 +311,79 @@ jobs:
       - name: Request smuggling and parser-differential harness
         if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: python3 tests/request-smuggling.py "$IMAGE:${{ steps.image.outputs.build_tag }}"
-  verify-arm:
-    needs: build-image
-    if: ${{ needs.build-image.outputs.build == 'true' }}
-    # GitHub-hosted 64-bit ARM runner: the published linux/arm64 variant runs
-    # natively here, with PostgreSQL, before any tag is published.
+  arm-build:
+    needs: [main-security-regressions, main-community-rules, main-browser-suites]
+    if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.arm.outputs.digest }}
+    env:
+      IMAGE: ghcr.io/nextgridit-team/aegis-waf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # A documentation-only merge to main leaves latest alone unless the
+      # published image was built before the last code change. Release tags,
+      # the nightly build, manual runs and any unreadable answer build in full.
+      - name: Decide whether the image needs building
+        id: rebuild
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT_NAME" = push ] && [ "$REF" = refs/heads/main ] && [ -z "$RELEASE_TAG" ]; then
+            published="$(docker buildx imagetools inspect "$IMAGE:latest" \
+              --format '{{if .Manifest.Annotations}}{{index .Manifest.Annotations "org.opencontainers.image.revision"}}{{else}}{{index .Image.Config.Labels "org.opencontainers.image.revision"}}{{end}}' 2>/dev/null || true)"
+            if [ "$published" = "$GITHUB_SHA" ]; then
+              build=false
+            elif [ -n "$published" ]; then
+              answer="$(python3 scripts/doc-only.py --base "$published" --head "$GITHUB_SHA" 2>/dev/null || true)"
+              if [ "$answer" = "documentation-only=true" ]; then
+                build=false
+              fi
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Application image build needed: $build" >> "$GITHUB_STEP_SUMMARY"
+      # Only the final Alpine stage runs under emulation; the dashboard and Go
+      # stages run on the builder platform and cross-compile for linux/arm64.
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+      - name: Build and stage the arm64 image by digest
+        id: arm
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          pull: true
+          platforms: linux/arm64
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
+            org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha,scope=arm
+          cache-to: type=gha,scope=arm,mode=max
+  arm-checks:
+    needs: arm-build
+    if: ${{ needs.arm-build.outputs.digest != '' }}
+    # Runs in parallel with the amd64 build and checks; publishing waits for both.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
@@ -345,21 +394,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Pull the staged image on 64-bit ARM
+      - name: Pull the staged ARM image on 64-bit ARM
         env:
-          DIGEST: ${{ needs.build-image.outputs.digest }}
+          DIGEST: ${{ needs.arm-build.outputs.digest }}
         run: |
           set -euo pipefail
           case "$DIGEST" in
             sha256:*) ;;
             *)
-              echo "::error::the image build reported no multi-platform digest (got '$DIGEST')"
+              echo "::error::the arm64 image build reported no digest (got '$DIGEST')"
               exit 1
               ;;
           esac
           docker pull "$IMAGE@$DIGEST"
       - name: Start the ARM image with PostgreSQL and check health, sign-in, proxy and blocked attack
-        run: python3 tests/arm-image-smoke.py "$IMAGE@${{ needs.build-image.outputs.digest }}"
+        run: python3 tests/arm-image-smoke.py "$IMAGE@${{ needs.arm-build.outputs.digest }}"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
@@ -370,7 +419,7 @@ jobs:
         run: |
           go test -race -count=1 -timeout=25m ./internal/app -run 'TestAttackRegressionMatrix|TestScopedSignatureExceptions|TestBodyInspectionBoundsAndReplay|TestSecurityTelemetryPrivacy|TestCommunityCatalogue|TestCatalogue'
   publish:
-    needs: [build-image, verify-arm]
+    needs: [build-image, arm-build, arm-checks]
     if: ${{ needs.build-image.outputs.build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -392,30 +441,54 @@ jobs:
         id: publish
         env:
           BUILD_TAG: ${{ needs.build-image.outputs.build_tag }}
-          DIGEST: ${{ needs.build-image.outputs.digest }}
+          REVISION: ${{ inputs.release_sha || github.sha }}
+          AMD64_DIGEST: ${{ needs.build-image.outputs.digest }}
+          ARM64_DIGEST: ${{ needs.arm-build.outputs.digest }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          case "$DIGEST" in
-            sha256:*) ;;
+          for name in AMD64_DIGEST ARM64_DIGEST; do
+            value="${!name}"
+            case "$value" in
+              sha256:*) ;;
+              *)
+                echo "::error::$name is missing or malformed (got '$value')"
+                exit 1
+                ;;
+            esac
+          done
+          case "$BUILD_TAG" in
+            sha-*) ;;
             *)
-              echo "::error::no verified multi-platform image digest to publish (got '$DIGEST')"
+              echo "::error::no build tag to publish (got '$BUILD_TAG')"
               exit 1
               ;;
           esac
           # Only builds of main move latest. A release run, candidate or
           # final, pushes its own version tag and the immutable build tag and
           # never latest: a version tag can name a commit older than main.
-          docker buildx imagetools create -t "$IMAGE:$BUILD_TAG" "$IMAGE@$DIGEST"
+          tags=(-t "$IMAGE:$BUILD_TAG")
           if [ -n "$RELEASE_TAG" ]; then
-            docker buildx imagetools create -t "$IMAGE:$RELEASE_TAG" "$IMAGE@$DIGEST"
+            tags+=(-t "$IMAGE:$RELEASE_TAG")
           else
-            docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+            tags+=(-t "$IMAGE:latest")
           fi
+          docker buildx imagetools create \
+            --annotation "index:org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF" \
+            --annotation "index:org.opencontainers.image.revision=$REVISION" \
+            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only" \
+            "${tags[@]}" \
+            "$IMAGE@$AMD64_DIGEST" "$IMAGE@$ARM64_DIGEST"
           published="$(docker buildx imagetools inspect "$IMAGE:$BUILD_TAG" --format '{{.Manifest.Digest}}')"
-          if [ "$published" != "$DIGEST" ]; then
-            echo "::error::published image digest $published does not match the verified multi-platform digest $DIGEST"
-            exit 1
-          fi
           echo "digest=$published" >> "$GITHUB_OUTPUT"
           echo "Published $IMAGE:$BUILD_TAG ($published, linux/amd64 and linux/arm64)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Confirm the published digest covers both image platforms and the source revision
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          REVISION: ${{ inputs.release_sha || github.sha }}
+        run: |
+          python3 scripts/check-image-index.py \
+            --image "$IMAGE@$DIGEST" \
+            --revision "$REVISION" \
+            --platform linux/amd64 \
+            --platform linux/arm64

@@ -457,20 +457,26 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertEqual(pull_request.strip(), "")
 
     def test_main_image_rebuild_checks_the_published_revision(self) -> None:
-        build = job_blocks(self.text("image.yml"))["build-image"]
-        self.assertIn("org.opencontainers.image.revision", build)
-        self.assertIn('"$EVENT_NAME" = push', build)
-        self.assertIn('"$REF" = refs/heads/main', build)
-        self.assertIn('-z "$RELEASE_TAG"', build)
-        self.assertIn('python3 scripts/doc-only.py --base "$published" --head "$GITHUB_SHA"', build)
-        self.assertIn("documentation-only=true", build)
+        blocks = job_blocks(self.text("image.yml"))
+        for job in ("build-image", "arm-build"):
+            with self.subTest(job=job):
+                build = blocks[job]
+                self.assertIn("org.opencontainers.image.revision", build)
+                self.assertIn('"$EVENT_NAME" = push', build)
+                self.assertIn('"$REF" = refs/heads/main', build)
+                self.assertIn('-z "$RELEASE_TAG"', build)
+                self.assertIn('python3 scripts/doc-only.py --base "$published" --head "$GITHUB_SHA"', build)
+                self.assertIn("documentation-only=true", build)
+                self.assertIn("fetch-depth: 0", build)
+        build = blocks["build-image"]
         gated = [
             line
             for line in build.splitlines()
             if line.strip() == "if: ${{ steps.rebuild.outputs.build == 'true' }}"
         ]
         self.assertGreaterEqual(len(gated), 10, "every build, test and publish step stays gated")
-        self.assertIn("fetch-depth: 0", build)
+        self.assertIn("needs: [main-security-regressions, main-community-rules, main-browser-suites]", build)
+        self.assertIn("if: inputs.release_tag != '' || github.ref == 'refs/heads/main'", build)
 
     def test_docs_explain_the_documentation_only_rule(self) -> None:
         workflow_doc = (_ROOT / "docs" / "agent-workflow.md").read_text(encoding="utf-8")

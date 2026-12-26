@@ -86,40 +86,45 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
         self.assertIn("tests/production-deploy.py", pr_image)
         self.assertIn("needs: scope", pr_image)
 
-    def test_build_job_stages_one_index_for_both_platforms(self):
+    def test_amd64_and_arm_builds_run_in_parallel_own_jobs(self):
         build = self.jobs["build-image"]
-        self.assertIn("platforms: linux/amd64,linux/arm64", build)
-        self.assertIn("push-by-digest=true", build)
-        self.assertIn("name-canonical=true", build)
-        self.assertIn("docker/setup-qemu-action@", build)
-        self.assertIn("index:org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}", build)
-        self.assertIn("org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}", build)
-        self.assertIn("scripts/check-image-index.py", build)
-        for platform in PLATFORMS:
-            self.assertIn(f"--platform {platform}", build)
+        arm_build = self.jobs["arm-build"]
+        for name, block in (("build-image", build), ("arm-build", arm_build)):
+            with self.subTest(job=name):
+                self.assertIn("needs: [main-security-regressions, main-community-rules, main-browser-suites]", block)
+                self.assertIn("if: inputs.release_tag != '' || github.ref == 'refs/heads/main'", block)
+                self.assertIn("Decide whether the image needs building", block)
+                self.assertIn("Manifest.Annotations", block)
+                self.assertIn("Image.Config.Labels", block)
+                self.assertIn("scripts/doc-only.py", block)
+                self.assertIn("push-by-digest=true", block)
+                self.assertIn("name-canonical=true", block)
+                self.assertIn("org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}", block)
+        self.assertIn("build: ${{ steps.rebuild.outputs.build }}", build)
+        self.assertIn("build_tag: ${{ steps.image.outputs.build_tag }}", build)
+        self.assertIn("platforms: linux/amd64\n", build)
+        self.assertNotIn("platforms: linux/arm64", build)
         self.assertIn("tests/ci-runtime.py", build)
         self.assertIn("tests/request-smuggling.py", build)
-        qemu = re.search(r"docker/setup-qemu-action@(\S+)", build)
-        self.assertIsNotNone(qemu, "the multi-platform build needs QEMU for the final stage")
+        self.assertIn("platforms: linux/arm64\n", arm_build)
+        self.assertNotIn("platforms: linux/amd64", arm_build)
+        self.assertNotIn("needs: build-image", arm_build)
+        qemu = re.search(r"docker/setup-qemu-action@(\S+)", arm_build)
+        self.assertIsNotNone(qemu, "the ARM cross-build needs QEMU for the final stage")
         self.assertRegex(qemu.group(0), PINNED_ACTION)
 
-    def test_rebuild_decision_reads_the_index_annotation_with_a_label_fallback(self):
-        build = self.jobs["build-image"]
-        self.assertIn("Manifest.Annotations", build)
-        self.assertIn("org.opencontainers.image.revision", build)
-        self.assertIn("Image.Config.Labels", build)
-
     def test_arm_runner_checks_the_arm_variant_and_attack_regressions_before_publishing(self):
-        verify = self.jobs["verify-arm"]
-        self.assertIn("runs-on: ubuntu-24.04-arm", verify)
-        self.assertIn("needs: build-image", verify)
-        self.assertIn("needs.build-image.outputs.build == 'true'", verify)
-        self.assertIn('docker pull "$IMAGE@$DIGEST"', verify)
-        self.assertIn("python3 tests/arm-image-smoke.py", verify)
-        self.assertIn("TestAttackRegressionMatrix", verify)
-        self.assertIn("TestSecurityTelemetryPrivacy", verify)
-        self.assertIn("permissions:\n      contents: read", verify)
-        self.assertNotIn("packages: write", verify)
+        checks = self.jobs["arm-checks"]
+        self.assertIn("runs-on: ubuntu-24.04-arm", checks)
+        self.assertIn("needs: arm-build", checks)
+        self.assertIn('docker pull "$IMAGE@$DIGEST"', checks)
+        self.assertIn("needs.arm-build.outputs.digest", checks)
+        self.assertIn("python3 tests/arm-image-smoke.py", checks)
+        self.assertIn("TestAttackRegressionMatrix", checks)
+        self.assertIn("TestSecurityTelemetryPrivacy", checks)
+        self.assertIn("permissions:\n      contents: read", checks)
+        self.assertNotIn("packages: write", checks)
+        self.assertNotIn("pull_request", checks)
 
     def test_merge_queue_builds_and_checks_arm_without_pull_requests(self):
         merge = self.jobs["merge-arm"]
@@ -136,13 +141,19 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
         self.assertIn("TestAttackRegressionMatrix", merge)
         self.assertIn("permissions:\n      contents: read", merge)
         self.assertNotIn("packages: write", merge)
-        self.assertNotIn("pull_request", self.jobs["verify-arm"])
+        self.assertNotIn("verify-arm", self.jobs)
         self.assertNotIn("merge_group", self.jobs["build-image"])
+        self.assertNotIn("merge_group", self.jobs["arm-build"])
+        self.assertNotIn("merge_group", self.jobs["arm-checks"])
 
     def test_publish_waits_for_both_checks_and_tags_the_verified_index(self):
         publish = self.jobs["publish"]
-        self.assertIn("needs: [build-image, verify-arm]", publish)
-        self.assertIn("docker buildx imagetools create -t", publish)
+        self.assertIn("needs: [build-image, arm-build, arm-checks]", publish)
+        self.assertIn("needs.build-image.outputs.build == 'true'", publish)
+        self.assertIn("docker buildx imagetools create", publish)
+        self.assertIn('"$IMAGE@$AMD64_DIGEST" "$IMAGE@$ARM64_DIGEST"', publish)
+        self.assertIn("index:org.opencontainers.image.revision=$REVISION", publish)
+        self.assertIn("scripts/check-image-index.py", publish)
         self.assertNotIn("docker push", publish)
         self.assertIn("published", publish)
         self.assertIn("digest=$published", publish)
