@@ -125,7 +125,7 @@ ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS bot jsonb NOT NULL DEFAULT '{}'
 INSERT INTO schema_version VALUES(15) ON CONFLICT DO NOTHING;
 
 -- Version 16: single-use, configuration-bound MCP dry-run receipts.
-CREATE TABLE IF NOT EXISTS mcp_simulations(token_hash text PRIMARY KEY,agent_id bigint NOT NULL REFERENCES agent_keys ON DELETE CASCADE,candidate_hash text NOT NULL,config_version bigint NOT NULL,expires_at timestamptz NOT NULL,used boolean NOT NULL DEFAULT false,summary jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_simulations(token_hash text PRIMARY KEY,agent_id bigint NOT NULL REFERENCES agent_keys ON DELETE CASCADE,candidate_hash text NOT NULL,config_version bigint NOT NULL,expires_at timestamptz NOT NULL,used boolean NOT NULL DEFAULT false,summary jsonb NOT NULL,dependency jsonb NOT NULL DEFAULT '{}',dependency_digest text NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS mcp_simulations_expiry ON mcp_simulations(expires_at);
 INSERT INTO schema_version VALUES(16) ON CONFLICT DO NOTHING;
 
@@ -614,3 +614,14 @@ CREATE TABLE IF NOT EXISTS policy_notice_decisions(
   PRIMARY KEY(policy_id, notice)
 );
 INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;
+
+-- Version 50: simulation receipts depend on the configuration the simulation
+-- evaluated (#609), not the global configuration version. The receipt stores
+-- the covered applications and resolved inputs (library rules, address
+-- objects and groups) with the digest of their compiled dependency; a change
+-- to anything in that dependency still voids it, while an unrelated change
+-- such as an unused address object leaves it valid. Rows written before this
+-- version carry no digest and cannot be proved current.
+ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency_digest text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;
