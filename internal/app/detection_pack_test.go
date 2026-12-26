@@ -89,12 +89,9 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignature
 		t.Fatal("shipped release carries no detection files")
 	}
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
-	runtime, options, e := compilePackRuntime(t, set, options, pack)
+	runtime, options, e := testRuntimeFor(set, options, &pack)
 	if e != nil {
 		t.Fatal(e)
-	}
-	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
-		t.Cleanup(func() { closer.Close() })
 	}
 	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
 }

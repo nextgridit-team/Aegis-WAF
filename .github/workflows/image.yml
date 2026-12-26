@@ -93,9 +93,9 @@ jobs:
     needs: [main-security-regressions, main-community-rules, main-browser-suites]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Allow the 45-minute Go race timeout to report before the runner stops,
-    # with time left for the dashboard, image checks and registry upload.
-    timeout-minutes: 75
+    # The suite is measured under 15 minutes; the 25-minute Go timeout leaves
+    # time for the goroutine dump, dashboard, image checks and registry upload.
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -218,7 +218,10 @@ jobs:
           go vet ./...
       - name: PostgreSQL integration and race checks
         if: ${{ steps.rebuild.outputs.build == 'true' }}
-        run: go test -race -count=1 -timeout=45m ./...
+        run: go test -race -count=1 -timeout=25m ./...
+      - name: Complete matrix tests without race
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+        run: python3 tests/matrix_tests.py run
       - name: Check and build dashboard
         if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: |

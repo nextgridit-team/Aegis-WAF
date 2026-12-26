@@ -189,6 +189,13 @@ type App struct {
 	backlogSampleFailing          atomic.Bool
 	liveTotals                    liveTotalsShare
 	liveSummaryShare              liveSummaryShare
+	// simulationEngines is a test seam: production leaves it nil so a
+	// simulation compiles its own short-lived harness engines exactly as
+	// before; tests may share an engine cache without changing the product.
+	simulationEngines *engineCache
+	// testValidationCache memoizes repeated policy compatibility checks in
+	// tests only; production leaves it nil and compiles on every save.
+	testValidationCache *managedValidationCache
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -235,8 +242,14 @@ func (a *App) initialize(ctx context.Context) error {
 		return e
 	}
 	defer tx.Rollback(ctx)
+	lockStart := time.Now()
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700010)"); e != nil {
 		return e
+	}
+	if wait := time.Since(lockStart); wait >= time.Second {
+		slog.Warn("schema initialization waited for the migration lock", "wait", wait.Round(time.Millisecond))
+	} else {
+		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
 	}
 	if _, e = tx.Exec(ctx, schema); e != nil {
 		return e
