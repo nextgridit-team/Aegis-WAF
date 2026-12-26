@@ -189,7 +189,7 @@ func validateAddressConsumers(ctx context.Context, tx pgx.Tx) error {
 		}
 		if e != nil {
 			rows.Close()
-			return apiError{409, "address change would invalidate a proxy host: " + e.Error()}
+			return apiError{409, "address change would invalidate an application: " + e.Error()}
 		}
 	}
 	e = rows.Err()
