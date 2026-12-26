@@ -109,7 +109,7 @@ def _write_patch(session, context):
         session.friction("standalone_rule_ignored",
             "simulate_rule_impact for activating the custom rule could not prove a block on a "
             "policy-bound application: the assigned policy replaces standalone rule activation")
-    policies = session.call("list_policies")
+    policies = lib.full_policies(session)
     baseline = lib.baseline_policy(policies)
     applications = session.call("list_applications")
     assignments = [{"site_id": app["id"], "source_cidrs": [], "priority": 10000}
@@ -136,7 +136,7 @@ def _block_after_observe(session, context, rule_id):
 def _create_emergency_policy(session, context, rule_id):
     applications = session.call("list_applications")
     build = next(app for app in applications if HOST in app["hostnames"])
-    policies = session.call("list_policies")
+    policies = lib.full_policies(session)
     baseline = lib.baseline_policy(policies)
     assignment = [{"site_id": build["id"], "source_cidrs": [], "priority": 10000}]
     body = lib.policy_body(baseline, assignment, name=f"Emergency {CVE} virtual patch",
@@ -176,7 +176,7 @@ def _promote_to_block(session, context, rule_id, policy_id):
 
 
 def _edit_rule_to_block(session, rule_id):
-    rule = next(r for r in session.call("list_rules") if r["id"] == rule_id)
+    rule = next(r for r in lib.full_rules(session) if r["id"] == rule_id)
     blocked_spec = dict(rule["spec"], action="block")
     allow_test = [{"host": HOST, "method": "GET", "path": BENIGN_PATH, "client_ip": CLIENT,
         "expected": "allow"}]
@@ -190,7 +190,7 @@ def _edit_rule_to_block(session, rule_id):
 
 
 def _refresh_policy_block(session, context, policy_id):
-    policies = session.call("list_policies")
+    policies = lib.full_policies(session)
     policy = next(p for p in policies if p["id"] == policy_id)
     assignment = [{"site_id": context["build"]["id"], "source_cidrs": [], "priority": 10000}]
     refreshed = lib.trial().policy_save_input(policy, assignment)

@@ -62,6 +62,15 @@ type liveSummaryPeerResult struct {
 	allowed, observed int64
 }
 
+// liveSummaryBlockedPeerThrough is the not-blocked traffic from addresses that
+// also had a blocked request in the window and filter: every not-blocked
+// request split into allowed and observed, plus the rule-free subset that
+// groups.allowed_from_blocked_peers reports.
+type liveSummaryBlockedPeerThrough struct {
+	ruleFree          int64
+	allowed, observed int64
+}
+
 // liveSummaryTrendPoint is one application's request and blocked counts in
 // one minute.
 type liveSummaryTrendPoint struct {
@@ -115,7 +124,7 @@ type liveSummaryData struct {
 	incidents            []liveSummaryIncidentRow
 	spans                []liveSummaryIncidentSpan
 	groupRows            []liveSummaryGroupRow
-	allowedFromBlocked   int64
+	blockedPeerThrough   liveSummaryBlockedPeerThrough
 	sharedPrivate        string
 	sharedPrivatePeers   []string
 	names                addressNames
@@ -461,34 +470,60 @@ func (a *App) liveSummaryGroups(ctx context.Context, filter liveTrafficFilter, f
 	return out, rows.Err()
 }
 
-// liveSummaryAllowedFromBlockedPeers counts not-blocked requests in the window
-// that matched no rule but came from an address that also had a blocked
-// request in the same window and filter.
-func (a *App) liveSummaryAllowedFromBlockedPeers(ctx context.Context, filter liveTrafficFilter, from, at time.Time) (int64, error) {
+// liveSummaryBlockedPeers lists the distinct addresses with a blocked request
+// in the window and filter.
+func (a *App) liveSummaryBlockedPeers(ctx context.Context, filter liveTrafficFilter, from, at time.Time) ([]string, error) {
 	where, args := filter.where("l", []any{from, at})
 	rows, e := a.db.Query(ctx, `SELECT DISTINCT l.peer FROM access_logs l WHERE l.at >= $1 AND l.at <= $2 AND `+where+` AND l.blocked`, args...)
 	if e != nil {
-		return 0, e
+		return nil, e
 	}
+	defer rows.Close()
 	peers := []string{}
 	for rows.Next() {
 		var peer string
 		if e = rows.Scan(&peer); e != nil {
-			rows.Close()
-			return 0, e
+			return nil, e
 		}
 		peers = append(peers, peer)
 	}
-	e = rows.Err()
-	rows.Close()
+	return peers, rows.Err()
+}
+
+// liveSummaryBlockedPeerCounts counts the not-blocked requests in the window
+// from addresses that also had a blocked request, regardless of whether a
+// rule matched them, split into allowed and observed. The rule-free subset
+// matches groups.allowed_from_blocked_peers so callers keep one definition.
+func (a *App) liveSummaryBlockedPeerCounts(ctx context.Context, filter liveTrafficFilter, from, at time.Time) (liveSummaryBlockedPeerThrough, error) {
+	var out liveSummaryBlockedPeerThrough
+	peers, e := a.liveSummaryBlockedPeers(ctx, filter, from, at)
 	if e != nil || len(peers) == 0 {
-		return 0, e
+		return out, e
 	}
+	where, args := filter.where("l", []any{from, at})
 	args = append(args, peers)
-	var count int64
-	e = a.db.QueryRow(ctx, `SELECT count(*) FROM access_logs l WHERE l.at >= $1 AND l.at <= $2 AND `+where+
-		` AND NOT l.blocked AND (`+liveRuleSetSQL("l")+`) = '' AND l.peer = ANY($`+itoa(int64(len(args)))+`)`, args...).Scan(&count)
-	return count, e
+	rows, e := a.db.Query(ctx, `SELECT (`+liveResultSQL("l")+`) AS result, count(*),
+		count(*) FILTER (WHERE (`+liveRuleSetSQL("l")+`) = '')
+		FROM access_logs l WHERE l.at >= $1 AND l.at <= $2 AND `+where+`
+		AND NOT l.blocked AND l.peer = ANY($`+itoa(int64(len(args)))+`) GROUP BY 1`, args...)
+	if e != nil {
+		return out, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var result string
+		var n, ruleFree int64
+		if e = rows.Scan(&result, &n, &ruleFree); e != nil {
+			return out, e
+		}
+		if result == "observed" {
+			out.observed += n
+		} else {
+			out.allowed += n
+		}
+		out.ruleFree += ruleFree
+	}
+	return out, rows.Err()
 }
 
 // liveSummaryRecentPeers returns the newest filtered peers of the last minute
