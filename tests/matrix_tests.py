@@ -26,6 +26,7 @@ MATRIX_TESTS = (
     "TestJobAdTimeLetterVariantsMatchMain",
     "TestJobAdTimeShapesMatchMain",
     "TestJobAdTimeUnicodeSpaces",
+    "TestJobAdWordSentencesMatchMain",
 )
 # The two build-tagged files that define the raceDetectorEnabled constant.
 CONSTANT_FILES = {"race_detector_race_test.go", "race_detector_norace_test.go"}
