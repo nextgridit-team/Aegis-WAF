@@ -6,9 +6,12 @@ at 07:17 UTC, and through Actions > Build and publish application image > Run
 workflow. A documentation-only change skips the image build
 ([documentation-only changes](agent-workflow.md#documentation-only-changes)); a push to main whose
 diff is documentation only also skips it unless the published image was built before the last code
-change. The job runs formatting/vet, PostgreSQL race tests, the dashboard build
-and dependency audit, then verifies the exact image with the container smoke
-suite, including direct HTTPS management, before publishing.
+change. The job runs formatting/vet, PostgreSQL race tests, the complete
+generated matrix tests without the race detector, the dashboard build and
+dependency audit, then verifies the exact image with the container smoke suite,
+including direct HTTPS management, before publishing. The race tests keep the
+complete matrix in the `Complete matrix tests without race` pull-request and
+merge-queue job and in the local full gate's `tests/go-integration.py` run.
 
 Image: `ghcr.io/nextgridit-team/aegis-waf:latest`. `latest` follows main: it is
 published for every merged change whose build passes, and the nightly rebuild
@@ -108,7 +111,10 @@ stored as a repository secret. The image digest, the community rule package and
 the signed release descriptor are signed by the repository's GitHub Actions
 identity and verified inside the workflow right after signing. Verify a
 published image yourself (replace `<version>` with a published version tag;
-version tags start with `v1.0.0`):
+version tags start with `v1.0.0`). Verification needs cosign 3: the release
+workflow signs with cosign 3, and cosign 2.x answers `no signatures found`
+for a signed image because it does not read the signature format cosign 3
+writes — that message does not mean the release is unsigned:
 
 ```sh
 cosign verify \
