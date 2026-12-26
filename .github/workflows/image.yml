@@ -285,6 +285,7 @@ jobs:
           context: .
           pull: true
           platforms: linux/amd64
+          provenance: false
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF
@@ -376,6 +377,7 @@ jobs:
           context: .
           pull: true
           platforms: linux/arm64
+          provenance: false
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/nextgridit-team/Aegis-WAF

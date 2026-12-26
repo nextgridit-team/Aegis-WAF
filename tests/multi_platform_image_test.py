@@ -99,6 +99,7 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
                 self.assertIn("scripts/doc-only.py", block)
                 self.assertIn("push-by-digest=true", block)
                 self.assertIn("name-canonical=true", block)
+                self.assertIn("provenance: false", block)
                 self.assertIn("org.opencontainers.image.revision=${{ inputs.release_sha || github.sha }}", block)
         self.assertIn("build: ${{ steps.rebuild.outputs.build }}", build)
         self.assertIn("build_tag: ${{ steps.image.outputs.build_tag }}", build)
