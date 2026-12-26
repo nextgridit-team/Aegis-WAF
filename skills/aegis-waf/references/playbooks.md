@@ -2,6 +2,26 @@
 
 Replace example IDs and ranges with discovered resources. Fetch one operation's contract entry (`get_management_contract` with its `operation` pattern) before supplying a body. These are workflow templates, not standing authorization to alter production.
 
+## Management tool examples
+
+Example: read current policies with `management_read` (summary; omit `?summary=true` for the complete list):
+
+```json
+{"method":"GET","path":"/api/policies?summary=true"}
+```
+
+Example: create a reusable subnet object with Configuration permission through `management_operation`:
+
+```json
+{"method":"POST","path":"/api/address-objects","input":{"name":"Office network","description":"Approved office clients","value":"192.168.10.0/24"}}
+```
+
+## Network and policy semantics
+
+Each address object stores one IP, CIDR or subnet. Groups collect objects and have no action by themselves. Proxy trust belongs to the proxy host and authorizes sanitized identity headers; it is not a visitor allowlist. Component exemptions bypass only that component.
+
+Policy order is verified identity → policy selection → CIDR block → CIDR allow → Geo → remaining WAF checks. Block wins overlaps. CIDR allow behavior is explicitly Geo-only or all-WAF bypass per policy; do not broaden it implicitly. Geo uses local cached databases; region/state telemetry is approximate and old records remain unknown. Flood and bot-frequency budgets use the selected System rate-state backend: Local memory is per replica; optional Redis/Dragonfly coordinates shared counters. Do not switch backends implicitly; enforcing shared-state failures return 503. Backend settings live in PostgreSQL and credentials are write-only.
+
 ## Investigate a flagged or allowed request
 
 1. Call `get_attack_summary` for status, grouped attacks, sources and what got through, within 8 KB by default; name a part in `parts` for a larger part.
