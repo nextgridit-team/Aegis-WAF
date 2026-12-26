@@ -2110,12 +2110,14 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .application-overview-stats strong { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .application-overview-stats span,
 .application-traffic-totals span { color: var(--muted); font-size: 12px; }
+.application-list-region { container-type: inline-size; }
 .application-toolbar { display: flex; align-items: end; gap: 20px; margin-bottom: 20px; }
 .application-toolbar label { display: grid; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 600; }
-.application-search { flex: 1; max-width: 460px; }
+.application-search { flex: 1 1 240px; min-width: 240px; max-width: 460px; }
 .application-toolbar input,
 .application-toolbar select { margin: 0; width: 100%; font-size: 14px; }
 #application-result-count { margin-left: auto; padding-bottom: 12px; }
+#application-clear-filter:empty { display: none; }
 .application-name { font-weight: 650; font-size: 14px; text-decoration: none; }
 .application-name:hover { text-decoration: underline; }
 .application-link { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -2180,8 +2182,6 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 @media (max-width: 600px) {
   .application-overview-stats { gap: 24px; flex-wrap: wrap; }
   .application-overview-stats strong { font-size: 24px; }
-  .application-toolbar { flex-wrap: wrap; gap: 16px; }
-  .application-search { min-width: 100%; }
   .application-panel { padding: 18px; }
   .application-components { grid-template-columns: 1fr; }
   .application-facts > div { grid-template-columns: 1fr; gap: 6px; }
@@ -2384,7 +2384,19 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .protection-all {
   margin: 12px 0 0;
 }
-@media (max-width: 700px) {
+@container (max-width: 900px) {
+  .application-toolbar {
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 16px 20px;
+  }
+  .application-search {
+    flex: 1 0 100%;
+    max-width: none;
+  }
+  #application-result-count {
+    margin-left: 0;
+  }
   #application-list .table-wrap {
     overflow-x: visible;
     border: 0;
@@ -2402,6 +2414,7 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   }
   #application-list tbody {
     display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
     gap: 12px;
   }
   #application-list tr {
