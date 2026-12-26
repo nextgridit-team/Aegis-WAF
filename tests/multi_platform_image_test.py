@@ -77,7 +77,7 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
         cls.release = RELEASE.read_text(encoding="utf-8")
         cls.jobs = job_blocks(cls.image)
 
-    def test_required_amd64_pull_request_check_stays_as_it_was(self):
+    def test_required_amd64_merge_queue_check_stays_as_it_was(self):
         pr_image = self.jobs["pr-image"]
         self.assertIn("platforms: linux/amd64", pr_image)
         self.assertIn("load: true", pr_image)

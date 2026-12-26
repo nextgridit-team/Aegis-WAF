@@ -476,7 +476,7 @@ class WorkflowWiringTests(unittest.TestCase):
                 self.assertIn(trigger, triggers)
         condition = if_line(job_blocks(text)["pr-image"])
         self.assertTrue(condition, "pr-image is skipped by a condition on the job")
-        build = job_blocks(text)["build-publish"]
+        build = job_blocks(text)["build-image"]
         self.assertEqual(if_line(build), "inputs.release_tag != '' || github.ref == 'refs/heads/main'")
         cases = (
             ("pull_request", "false", False),
