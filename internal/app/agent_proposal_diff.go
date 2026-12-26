@@ -60,28 +60,26 @@ func (a *App) proposalDiffBuilders() map[string]proposalDiffBuilder {
 		return map[string]any{}, after, e
 	}
 	return map[string]proposalDiffBuilder{
-		"POST /api/rules":                                           create,
-		"PUT /api/rules/{id}":                                       a.proposalRuleUpdateDiff,
-		"DELETE /api/rules/{id}":                                    a.proposalRuleDeleteDiff,
-		"POST /api/rules/{id}/activate":                             a.proposalRuleStateDiff,
-		"POST /api/rules/{id}/disable":                              a.proposalRuleStateDiff,
-		"POST /api/rules/{id}/rollback":                             a.proposalRuleRollbackDiff,
-		"POST /api/policies":                                        create,
-		"PUT /api/policies/{id}":                                    a.proposalPolicyUpdateDiff,
-		"POST /api/policies/{id}/rollback":                          a.proposalPolicyRollbackDiff,
-		"DELETE /api/policies/{id}":                                 a.proposalPolicyDeleteDiff,
-		"POST /api/policies/{id}/client-risk-zero-weights/keep-off": a.proposalNoticeChoiceDiff,
-		"POST /api/sites":                                           create,
-		"PUT /api/sites/{id}":                                       a.proposalSiteUpdateDiff,
-		"DELETE /api/sites/{id}":                                    a.proposalSiteDeleteDiff,
-		"PUT /api/protection-settings/{id}":                         a.proposalProtectionDiff,
-		"PUT /api/application-access/{id}":                          a.proposalApplicationAccessDiff,
-		"PUT /api/application-declarations/{id}":                    a.proposalDeclarationsDiff,
-		"PUT /api/address-objects/{id}":                             a.proposalAddressDiff,
-		"DELETE /api/address-objects/{id}":                          a.proposalAddressDiff,
-		"PUT /api/address-groups/{id}":                              a.proposalAddressDiff,
-		"DELETE /api/address-groups/{id}":                           a.proposalAddressDiff,
-		"POST /api/rule-feeds/{id}/import":                          a.proposalFeedImportDiff,
+		"PUT /api/rules/{id}":                    a.proposalRuleUpdateDiff,
+		"DELETE /api/rules/{id}":                 a.proposalRuleDeleteDiff,
+		"POST /api/rules/{id}/activate":          a.proposalRuleStateDiff,
+		"POST /api/rules/{id}/disable":           a.proposalRuleStateDiff,
+		"POST /api/rules/{id}/rollback":          a.proposalRuleRollbackDiff,
+		"POST /api/policies":                     create,
+		"PUT /api/policies/{id}":                 a.proposalPolicyUpdateDiff,
+		"POST /api/policies/{id}/rollback":       a.proposalPolicyRollbackDiff,
+		"DELETE /api/policies/{id}":              a.proposalPolicyDeleteDiff,
+		"POST /api/sites":                        create,
+		"PUT /api/sites/{id}":                    a.proposalSiteUpdateDiff,
+		"DELETE /api/sites/{id}":                 a.proposalSiteDeleteDiff,
+		"PUT /api/protection-settings/{id}":      a.proposalProtectionDiff,
+		"PUT /api/application-access/{id}":       a.proposalApplicationAccessDiff,
+		"PUT /api/application-declarations/{id}": a.proposalDeclarationsDiff,
+		"PUT /api/address-objects/{id}":          a.proposalAddressDiff,
+		"DELETE /api/address-objects/{id}":       a.proposalAddressDiff,
+		"PUT /api/address-groups/{id}":           a.proposalAddressDiff,
+		"DELETE /api/address-groups/{id}":        a.proposalAddressDiff,
+		"POST /api/rule-feeds/{id}/import":       a.proposalFeedImportDiff,
 	}
 }
 
@@ -418,7 +416,7 @@ func (a *App) proposalPolicyUpdateDiff(ctx context.Context, _ string, path strin
 		return nil, nil, e
 	}
 	before := map[string]any{"spec": state.Spec, "applications": state.Apps}
-	after := map[string]any{}
+	after := proposalPolicyRefreshChanges(body)
 	if spec, ok := body["spec"]; ok {
 		after["spec"] = spec
 	}
@@ -426,6 +424,41 @@ func (a *App) proposalPolicyUpdateDiff(ctx context.Context, _ string, path strin
 		after["applications"] = apps
 	}
 	return before, after, nil
+}
+
+// proposalPolicyRefreshChanges renders the rule-snapshot refresh directives of
+// a policy update as change lines. A refresh unfreezes the policy's stored
+// catalogue rule snapshots and re-resolves them from the current library, so
+// it changes what the policy enforces even when the spec itself is unchanged.
+func proposalPolicyRefreshChanges(body map[string]any) map[string]any {
+	out := map[string]any{}
+	if refresh, _ := body["refresh_rules"].(bool); refresh {
+		out["refresh_rules"] = true
+	}
+	ids, ok := body["refresh_rule_ids"].([]any)
+	if !ok || len(ids) == 0 {
+		return out
+	}
+	out["refresh_rule_ids"] = proposalRefreshIDsText(ids)
+	return out
+}
+
+// proposalRefreshIDsText lists targeted catalogue rule IDs in ascending order.
+func proposalRefreshIDsText(ids []any) string {
+	numbers := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		n, e := strconv.ParseInt(proposalValueText(id), 10, 64)
+		if e != nil {
+			return proposalValueText(ids)
+		}
+		numbers = append(numbers, n)
+	}
+	sort.Slice(numbers, func(i, j int) bool { return numbers[i] < numbers[j] })
+	parts := make([]string, 0, len(numbers))
+	for _, n := range numbers {
+		parts = append(parts, strconv.FormatInt(n, 10))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (a *App) proposalPolicyRollbackDiff(ctx context.Context, _ string, path string, input json.RawMessage) (map[string]any, map[string]any, error) {
@@ -469,10 +502,6 @@ func (a *App) proposalPolicyDeleteDiff(ctx context.Context, _ string, path strin
 		return nil, nil, e
 	}
 	return map[string]any{"policy": proposalValueText(state.Spec["name"])}, map[string]any{"policy": "(deleted)"}, nil
-}
-
-func (a *App) proposalNoticeChoiceDiff(_ context.Context, _, _ string, _ json.RawMessage) (map[string]any, map[string]any, error) {
-	return map[string]any{"client_risk_zero_weights": "notice pending"}, map[string]any{"client_risk_zero_weights": "kept off"}, nil
 }
 
 func (a *App) proposalSiteRow(ctx context.Context, id int64) (map[string]any, error) {

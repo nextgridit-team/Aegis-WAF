@@ -506,8 +506,10 @@ func TestAgentProposalValidation(t *testing.T) {
 }
 
 // TestAgentProposalRoutesHaveReadableDiff proves every catalog operation that
-// may be proposed also has a before/after difference reader, so a person never
-// approves a blind change.
+// may be proposed also has a before/after difference reader, and that no
+// reader is registered for a route the proposal catalog refuses, so a person
+// never approves a blind change and a dead reader cannot suggest a route is
+// proposable when it is not.
 func TestAgentProposalRoutesHaveReadableDiff(t *testing.T) {
 	t.Parallel()
 	builders := (&App{}).proposalDiffBuilders()
@@ -518,5 +520,79 @@ func TestAgentProposalRoutesHaveReadableDiff(t *testing.T) {
 		if _, ok := builders[op.Pattern]; !ok {
 			t.Errorf("proposable operation %q has no readable difference", op.Pattern)
 		}
+	}
+	for pattern := range builders {
+		if !proposalCatalogPattern(pattern) || !proposalRouteAllowed(pattern) {
+			t.Errorf("difference reader registered for unproposable route %q", pattern)
+		}
+	}
+}
+
+// TestAgentProposalPolicyRefreshNamedInDiff proves a policy proposal that
+// refreshes the stored rule snapshots names the refresh in its readable
+// difference, even when the spec and assignments are unchanged, so it cannot
+// read as "no visible difference".
+func TestAgentProposalPolicyRefreshNamedInDiff(t *testing.T) {
+	t.Parallel()
+	f := newProposalFixture(t)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	view := proposalPolicyView(t, f.owner, policyID)
+	payloads := []any{
+		map[string]any{"host": "proposal.test", "path": "/", "expected": "allow"},
+	}
+	args := func(extra map[string]any) map[string]any {
+		input := map[string]any{
+			"spec": view.Spec, "applications": view.Applications, "revision": view.Revision,
+		}
+		for k, v := range extra {
+			input[k] = v
+		}
+		return map[string]any{
+			"method": "PUT", "path": fmt.Sprintf("/api/policies/%d", policyID),
+			"input": input, "reason": "Refresh the policy rule snapshots from the library",
+			"test_payloads": payloads,
+		}
+	}
+	proposalDetail := func(proposed proposalKeyOutput) proposalView {
+		t.Helper()
+		var detail proposalView
+		if e := json.Unmarshal(f.operator.call("GET", fmt.Sprintf("/api/agent-proposals/%d", proposed.ID), nil, 200), &detail); e != nil {
+			t.Fatal(e)
+		}
+		return detail
+	}
+	hasChange := func(changes []proposalChange, field string) (proposalChange, bool) {
+		for _, change := range changes {
+			if change.Field == field {
+				return change, true
+			}
+		}
+		return proposalChange{}, false
+	}
+
+	refreshed := proposalDetail(f.propose(t, args(map[string]any{"refresh_rules": true})))
+	change, ok := hasChange(refreshed.Diff, "refresh_rules")
+	if !ok || change.Before != "" || change.After != "true" {
+		t.Fatalf("refresh_rules not named in the difference: %+v", refreshed.Diff)
+	}
+	for _, line := range refreshed.Diff {
+		if strings.Contains(line.After, "no visible difference") {
+			t.Fatalf("a refreshing proposal reported no visible difference: %+v", refreshed.Diff)
+		}
+	}
+
+	targeted := proposalDetail(f.propose(t, args(map[string]any{"refresh_rule_ids": []int64{942100}})))
+	change, ok = hasChange(targeted.Diff, "refresh_rule_ids")
+	if !ok || change.After != "942100" {
+		t.Fatalf("refresh_rule_ids not named in the difference: %+v", targeted.Diff)
+	}
+
+	unchanged := proposalDetail(f.propose(t, args(map[string]any{"refresh_rules": false, "refresh_rule_ids": []int64{}})))
+	if len(unchanged.Diff) != 1 || unchanged.Diff[0].Field != "change" || !strings.Contains(unchanged.Diff[0].After, "no visible difference") {
+		t.Fatalf("an unchanged policy write with no refresh should read as no visible difference: %+v", unchanged.Diff)
 	}
 }
