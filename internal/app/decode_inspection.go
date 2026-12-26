@@ -316,8 +316,10 @@ func (d *managedInspection) inspectCandidates(engine coraza.WAF, candidates []de
 }
 
 // newDecodeTransaction opens the decode transaction and applies this
-// policy's per-transaction tuning and scoped exclusions before any rule
-// runs: the shared decode engine is DetectionOnly.
+// policy's per-transaction tuning and whole-rule scoped exclusions before any
+// rule runs: the shared decode engine is DetectionOnly. The parameter-scoped
+// exclusions are applied by runDecodeEnvelope once the envelope's query
+// arguments are in place, so a folded argument name is declined there.
 func (d *managedInspection) newDecodeTransaction(engine coraza.WAF) (types.Transaction, error) {
 	var tx types.Transaction
 	if withOptions, ok := engine.(experimental.WAFWithOptions); ok {
@@ -330,7 +332,7 @@ func (d *managedInspection) newDecodeTransaction(engine coraza.WAF) (types.Trans
 		closeDecodeTransaction(tx)
 		return nil, e
 	}
-	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
+	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.exceptionScope()); e != nil {
 		closeDecodeTransaction(tx)
 		return nil, e
 	}
@@ -356,6 +358,9 @@ func (d *managedInspection) runDecodeEnvelope(tx types.Transaction, candidates [
 		query = append(query, decodeQueryEscape(candidate.name)+"="+decodeQueryEscape(candidate.value))
 	}
 	tx.ProcessURI("/?"+strings.Join(query, "&"), http.MethodGet, "HTTP/1.1")
+	if _, e := applySignatureParameterExceptions(tx, d.options.ScopedExclusions, d.exceptionScope(), nil); e != nil {
+		return false
+	}
 	tx.AddRequestHeader("Host", requestHost(d.request.Host))
 	if tx.ProcessRequestHeaders() != nil {
 		return true
