@@ -33,7 +33,7 @@ func TestTextMediaTypes(t *testing.T) {
 	for name, test := range map[string]struct{ contentType, body string }{
 		"orders csv":     {"text/csv", "order,customer,total,shipped\n88101,\"Okafor, Ada\",129.50,2026-11-30\n88102,Lin Wei,18.00,2026-12-01\n"},
 		"charset param":  {"text/csv; charset=utf-8", "city,country\nMünchen,Deutschland\nKraków,Polska\n"},
-		"tsv":            {"text/tab-separated-values", "host	role	port\napp-1.example.net	web	8443\n"},
+		"tsv":            {"text/tab-separated-values", "host\trole\tport\napp-1.example.net\tweb\t8443\n"},
 		"routine import": {"text/csv", strings.Repeat("10231,Maria Garcia,44.47,shipped,warehouse wh-2,standard restock order\n", importLines)},
 	} {
 		result, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/imports", test.contentType, test.body, nil), ip)
