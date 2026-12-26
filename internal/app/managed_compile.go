@@ -172,7 +172,8 @@ func compileLiteralEngines(base coraza.WAFConfig, options managedSignatureOption
 	graphqlConfirm := options.GraphQLConfirmation == "on" && known[proseBlockingRule]
 	uploadConfirm := options.UploadNames == "on" && known[proseBlockingRule]
 	odataConfirm := options.ODataConfirmation == "on" && known[proseBlockingRule]
-	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm {
+	xmlDocumentConfirm := options.XMLDocumentConfirmation == "on" && known[proseBlockingRule]
+	if options.DecodeInspection != "on" && !graphqlConfirm && !uploadConfirm && !odataConfirm && !xmlDocumentConfirm {
 		return nil, nil, nil
 	}
 	literalWAF, e = compileDecodeWAF(base, "")
