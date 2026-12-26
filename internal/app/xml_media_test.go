@@ -28,21 +28,21 @@ const benignRSS = `<?xml version="1.0" encoding="UTF-8"?>
 // rejects (an RSS link element with text content) parse, and genuinely
 // malformed documents fail.
 func TestReadAegisXML(t *testing.T) {
-	attrs, content, err := readAegisXML(strings.NewReader(benignRSS))
+	read, err := readAegisXML(strings.NewReader(benignRSS), aegisXMLLimits{})
 	if err != nil {
 		t.Fatalf("rss parse: %v", err)
 	}
-	joined := strings.Join(content, "\n") + "\n" + strings.Join(attrs, "\n")
+	joined := strings.Join(read.content, "\n") + "\n" + strings.Join(read.attrs, "\n")
 	for _, want := range []string{"Example News", "https://example.com/news", "Quarterly results published"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("rss missing %q in %q", want, joined)
 		}
 	}
-	_, _, err = readAegisXML(strings.NewReader(benignSVG))
+	_, err = readAegisXML(strings.NewReader(benignSVG), aegisXMLLimits{})
 	if err != nil {
 		t.Fatalf("svg parse: %v", err)
 	}
-	_, _, err = readAegisXML(strings.NewReader(`<?xml version="1.0"?><root></other>`))
+	_, err = readAegisXML(strings.NewReader(`<?xml version="1.0"?><root></other>`), aegisXMLLimits{})
 	if err == nil {
 		t.Fatal("mismatched end element accepted")
 	}

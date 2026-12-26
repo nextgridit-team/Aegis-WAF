@@ -379,6 +379,22 @@ func matchedOutboundThreshold(tx types.Transaction) bool {
 	return false
 }
 
+// responseArgumentLimitRule is the bundled engine configuration's
+// response-side argument-limit deny rule (200012, phase 4): parsed response
+// values past the argument limit were dropped from RESPONSE_ARGS.
+const responseArgumentLimitRule = 200012
+
+// matchedResponseArgumentLimit reports whether the response-side
+// argument-limit deny rule matched this transaction.
+func matchedResponseArgumentLimit(tx types.Transaction) bool {
+	for _, match := range tx.MatchedRules() {
+		if match.Rule().ID() == responseArgumentLimitRule {
+			return true
+		}
+	}
+	return false
+}
+
 // matchedInboundThreshold reports whether CRS's inbound blocking evaluation
 // (949110) matched on a transaction whose threshold was set per-transaction:
 // exactly the condition whose deny used to interrupt the engine, which the
