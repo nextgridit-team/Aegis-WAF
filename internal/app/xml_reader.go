@@ -1,0 +1,487 @@
+package app
+
+import (
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The Aegis XML reader follows Coraza's patched XML body processor (v3.8.2
+// onward), with the two differences the standard-XML media types need (issue
+// #165): it leaves out the HTML auto-close element list, so a balanced
+// document such as an RSS feed with a text link element parses, and it keeps
+// namespace declarations out of the attribute values because they are
+// bindings, not values on the XPath attribute axis.
+
+// errAegisXMLNotDocument rejects a body that has no root element or has text
+// outside it, the shape an XML parser does not read as a document.
+var errAegisXMLNotDocument = errors.New("xml: body is not an XML document")
+
+// errAegisXMLDeclaration rejects a malformed XML declaration.
+var errAegisXMLDeclaration = errors.New("xml: malformed XML declaration")
+
+// errAegisXMLValuesLimit reports that the transaction's value-limit flag could
+// not be set; it keeps a dropped-values outcome visible instead of silent.
+var errAegisXMLValuesLimit = errors.New("xml: value limit flag unavailable")
+
+// aegisXMLLimits bounds one Aegis XML read. A zero maxDepth or valueLimit
+// means no bound. cutByBodyLimit says the request body was cut at the policy
+// body limit, so a document that ends before its root element closes is
+// accepted to the cut point.
+type aegisXMLLimits struct {
+	maxDepth       int
+	valueLimit     int
+	cutByBodyLimit bool
+}
+
+// aegisXMLRead is what one read extracted: the attribute values and element
+// content in the order found, and whether values past the limit were dropped.
+// Attribute and content values are what rules inspect one by one, so a body
+// cut at the value limit keeps the prefix.
+type aegisXMLRead struct {
+	attrs     []string
+	content   []string
+	truncated bool
+}
+
+// readAegisXML parses one XML document into attribute values and element
+// content under the given bounds.
+//
+// It returns the values read before a parse error only for a document that is
+// not an XML document or for a truncated read; any other parse error, a
+// malformed declaration, a DOCTYPE internal subset, an undeclared entity
+// reference, an encoding other than UTF-8, a depth past maxDepth or an early
+// end of input not cut by the body limit returns an error with no values.
+func readAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error) {
+	var raw bytes.Buffer
+	read, err := decodeAegisXML(io.TeeReader(reader, &raw), limits)
+	if read.truncated {
+		return read, err
+	}
+	if err == nil {
+		err = checkAegisXMLRefs(raw.Bytes(), limits)
+	}
+	if err != nil || !slices.ContainsFunc(read.attrs, hasAegisXMLSpace) {
+		return read, err
+	}
+	// XML 1.0 3.3.3 replaces tab, CR and LF in an attribute value with a
+	// space, which the decoder does not do for literal whitespace: parse the
+	// same bytes again with white space normalised and add the values that
+	// differ, keeping the decoder's own values as read.
+	normalized, err := decodeAegisXML(&normalizeAegisXMLSpace{r: &raw}, aegisXMLLimits{
+		maxDepth:       limits.maxDepth,
+		cutByBodyLimit: limits.cutByBodyLimit,
+	})
+	if err != nil {
+		return aegisXMLRead{}, err
+	}
+	return mergeAegisXMLNormalized(read, normalized.attrs, limits.valueLimit), nil
+}
+
+// hasAegisXMLSpace reports whether a value holds a character XML attribute
+// whitespace normalisation changes.
+func hasAegisXMLSpace(v string) bool {
+	return strings.ContainsAny(v, "\t\r\n")
+}
+
+// mergeAegisXMLNormalized adds each normalised attribute value that differs
+// from the value at the same position, unless the value limit is reached.
+func mergeAegisXMLNormalized(read aegisXMLRead, normalized []string, limit int) aegisXMLRead {
+	for i, v := range normalized {
+		if i < len(read.attrs) && v == read.attrs[i] {
+			continue
+		}
+		if limit > 0 && len(read.attrs)+len(read.content) >= limit {
+			read.truncated = true
+			return read
+		}
+		read.attrs = append(read.attrs, v)
+	}
+	return read
+}
+
+// decodeAegisXML tokenizes one document and extracts its values.
+func decodeAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error) {
+	d := &aegisXMLDecoder{limits: limits}
+	if err := d.run(reader); err != nil {
+		return aegisXMLRead{}, err
+	}
+	out := aegisXMLRead{attrs: d.attrs, content: d.content, truncated: d.truncated}
+	if d.truncated {
+		return out, d.subsetErr
+	}
+	if d.subsetErr != nil {
+		return out, d.subsetErr
+	}
+	if !d.sawRoot || d.textOutside {
+		return out, errAegisXMLNotDocument
+	}
+	return out, nil
+}
+
+// aegisXMLOwnText is the text directly inside one open element: written
+// joined long or raw so a word cut by a comment, CDATA section or processing
+// instruction is also stored joined when neither side holds white space.
+type aegisXMLOwnText struct {
+	sb      strings.Builder
+	pieces  int
+	tight   bool
+	endsSp  bool
+	hasPrev bool
+}
+
+// aegisXMLDecoder holds the state of one token pass over a document.
+type aegisXMLDecoder struct {
+	limits      aegisXMLLimits
+	attrs       []string
+	content     []string
+	open        []*aegisXMLOwnText
+	text        strings.Builder
+	tokens      int
+	depth       int
+	truncated   bool
+	sawRoot     bool
+	textOutside bool
+	subsetErr   error
+	guard       *aegisXMLStartTagGuard
+}
+
+func (d *aegisXMLDecoder) run(reader io.Reader) error {
+	// A value limit also bounds the attribute list the decoder builds for one
+	// start tag, before the tag is returned to be counted.
+	if d.limits.valueLimit > 0 {
+		d.guard = &aegisXMLStartTagGuard{r: reader}
+		reader = d.guard
+	}
+	dec := xml.NewDecoder(reader)
+	dec.Strict = false
+	// No AutoClose: HTML auto-close rejects balanced XML such as an RSS
+	// link element with text content as "unexpected end element".
+	dec.Entity = xml.HTMLEntity
+	for {
+		if d.truncated {
+			return nil
+		}
+		token, err := d.nextToken(dec)
+		if d.truncated {
+			return nil
+		}
+		if aegisXMLTokenError(err, d.limits) {
+			return err
+		}
+		if token == nil {
+			break
+		}
+		if err := d.token(token); err != nil {
+			return err
+		}
+	}
+	d.flushText()
+	return nil
+}
+
+// nextToken reads one token from the decoder, telling the start-tag guard how
+// many values can still be kept. A guard that ended the input inside a start
+// tag marks the read truncated: whatever the decoder makes of that end, the
+// body holds more values than the limit.
+func (d *aegisXMLDecoder) nextToken(dec *xml.Decoder) (xml.Token, error) {
+	if d.guard != nil {
+		d.guard.begin(dec.InputOffset(), d.limits.valueLimit-len(d.attrs)-len(d.content))
+	}
+	token, err := dec.Token()
+	if token == nil && d.guard != nil && d.guard.cut {
+		d.truncated = true
+		return nil, nil
+	}
+	return token, err
+}
+
+// aegisXMLTokenError reports a decoder error that ends the read: an early end
+// of input is expected only when the request body was cut at the body limit.
+func aegisXMLTokenError(err error, limits aegisXMLLimits) bool {
+	if err == nil || errors.Is(err, io.EOF) {
+		return false
+	}
+	return !limits.cutByBodyLimit || !isAegisXMLUnexpectedEOF(err)
+}
+
+func (d *aegisXMLDecoder) token(token xml.Token) error {
+	switch tok := token.(type) {
+	case xml.ProcInst:
+		if tok.Target == "xml" {
+			return checkAegisXMLDecl(string(tok.Inst))
+		}
+	case xml.StartElement:
+		return d.startElement(tok)
+	case xml.EndElement:
+		d.endElement()
+	case xml.CharData:
+		d.charData(tok)
+	case xml.Directive:
+		// The decoder cannot delimit an internal subset the way an XML parser
+		// does, so the body cannot be inspected as the application reads it.
+		if d.subsetErr == nil && bytes.IndexByte(tok, '[') != -1 {
+			d.subsetErr = errors.New("xml: DOCTYPE with an internal subset is not supported")
+		}
+	}
+	return nil
+}
+
+func (d *aegisXMLDecoder) startElement(tok xml.StartElement) error {
+	d.flushText()
+	d.sawRoot = true
+	d.open = append(d.open, &aegisXMLOwnText{})
+	d.depth++
+	if d.limits.maxDepth > 0 && d.depth > d.limits.maxDepth {
+		return errors.New("max recursion reached while reading xml object")
+	}
+	for _, attr := range tok.Attr {
+		// Namespace declarations are bindings, not attribute values: the
+		// XPath data model excludes them from the attribute axis (issue #165).
+		if isAegisXMLNamespace(attr) {
+			continue
+		}
+		if !d.room() {
+			break
+		}
+		d.attrs = append(d.attrs, attr.Value)
+	}
+	return nil
+}
+
+func isAegisXMLNamespace(attr xml.Attr) bool {
+	return attr.Name.Space == "xmlns" || (attr.Name.Space == "" && attr.Name.Local == "xmlns")
+}
+
+func (d *aegisXMLDecoder) endElement() {
+	d.flushText()
+	if n := len(d.open); n > 0 {
+		d.closeOwnText(d.open[n-1])
+		d.open = d.open[:n-1]
+	}
+	d.depth--
+}
+
+func (d *aegisXMLDecoder) closeOwnText(o *aegisXMLOwnText) {
+	if o.pieces <= 1 || !o.tight {
+		return
+	}
+	s := strings.TrimSpace(o.sb.String())
+	if len(d.content) == 0 || d.content[len(d.content)-1] == s || !d.room() {
+		return
+	}
+	d.content = append(d.content, s)
+}
+
+func (d *aegisXMLDecoder) charData(tok xml.CharData) {
+	d.text.Write(tok)
+	d.tokens++
+	trimmed := strings.TrimSpace(string(tok))
+	if trimmed != "" {
+		if d.room() {
+			d.content = append(d.content, trimmed)
+		}
+		if d.depth <= 0 && trimmed != "\ufeff" {
+			d.textOutside = true
+		}
+	}
+	if n := len(d.open); n > 0 {
+		d.trackOwnText(d.open[n-1], tok, trimmed)
+	}
+}
+
+func (d *aegisXMLDecoder) trackOwnText(o *aegisXMLOwnText, tok xml.CharData, trimmed string) {
+	if len(tok) > 0 {
+		first, _ := utf8.DecodeRune(tok)
+		last, _ := utf8.DecodeLastRune(tok)
+		if o.hasPrev && !o.endsSp && !unicode.IsSpace(first) {
+			o.tight = true
+		}
+		o.endsSp, o.hasPrev = unicode.IsSpace(last), true
+	}
+	o.sb.Write(tok)
+	if trimmed != "" {
+		o.pieces++
+	}
+}
+
+// flushText stores the text node read so far when it is also worth inspecting
+// as the application reads it: cut by markup (tokens > 1) or starting with a
+// line break, which TrimSpace drops and which can separate commands. The
+// joined value keeps its leading line breaks and loses trailing white space.
+func (d *aegisXMLDecoder) flushText() {
+	joined := strings.TrimRightFunc(d.text.String(), unicode.IsSpace)
+	lead := joined[:len(joined)-len(strings.TrimLeftFunc(joined, unicode.IsSpace))]
+	keep := joined != "" && strings.TrimSpace(joined) != "" &&
+		(d.tokens > 1 || strings.ContainsAny(lead, "\r\n"))
+	if keep && (len(d.content) == 0 || d.content[len(d.content)-1] != joined) && d.room() {
+		d.content = append(d.content, joined)
+	}
+	d.text.Reset()
+	d.tokens = 0
+}
+
+// room reports whether one more value can be kept and records that the body
+// holds more values than the limit when it cannot.
+func (d *aegisXMLDecoder) room() bool {
+	if d.limits.valueLimit > 0 && len(d.attrs)+len(d.content) >= d.limits.valueLimit {
+		d.truncated = true
+	}
+	return !d.truncated
+}
+
+// normalizeAegisXMLSpace turns each tab, CR, LF and CRLF into one space.
+type normalizeAegisXMLSpace struct {
+	r      io.Reader
+	lastCR bool
+}
+
+func (n *normalizeAegisXMLSpace) Read(p []byte) (int, error) {
+	for {
+		c, err := n.r.Read(p)
+		w := n.normalize(p[:c])
+		if w > 0 || err != nil || c == 0 {
+			return w, err
+		}
+	}
+}
+
+// normalize rewrites p in place and returns the number of bytes kept.
+func (n *normalizeAegisXMLSpace) normalize(p []byte) int {
+	w := 0
+	for _, b := range p {
+		skip := b == '\n' && n.lastCR
+		n.lastCR = b == '\r'
+		if skip {
+			continue
+		}
+		if b == '	' || b == '\r' || b == '\n' {
+			b = ' '
+		}
+		p[w] = b
+		w++
+	}
+	return w
+}
+
+const xmlDeclBlanks = " 	\r\n"
+
+// checkAegisXMLDecl refuses a declaration naming an encoding other than UTF-8,
+// allowing blanks around "=" which the decoder's own check does not.
+func checkAegisXMLDecl(decl string) error {
+	for {
+		decl = strings.TrimLeft(decl, xmlDeclBlanks)
+		if decl == "" {
+			return nil
+		}
+		name, value, after, err := splitAegisXMLDeclField(decl)
+		if err != nil {
+			return err
+		}
+		if name == "encoding" && !strings.EqualFold(value, "utf-8") {
+			return fmt.Errorf("xml: unsupported XML encoding %q, only UTF-8 is supported", value)
+		}
+		decl = after
+	}
+}
+
+// splitAegisXMLDeclField reads one name="value" pair from an XML declaration
+// and returns what follows the closing quote.
+func splitAegisXMLDeclField(decl string) (name, value, rest string, err error) {
+	name, rest, ok := strings.Cut(decl, "=")
+	if !ok {
+		return "", "", "", errAegisXMLDeclaration
+	}
+	name = strings.TrimRight(name, xmlDeclBlanks)
+	rest = strings.TrimLeft(rest, xmlDeclBlanks)
+	if strings.ContainsAny(name, xmlDeclBlanks) || rest == "" || (rest[0] != '"' && rest[0] != '\'') {
+		return "", "", "", errAegisXMLDeclaration
+	}
+	value, after, ok := strings.Cut(rest[1:], rest[:1])
+	if !ok {
+		return "", "", "", errAegisXMLDeclaration
+	}
+	return name, value, after, nil
+}
+
+// checkAegisXMLRefs refuses an entity reference that XML 1.0 does not declare
+// (WFC: Entity Declared). Without an internal subset, which is refused
+// already, only lt, gt, amp, apos, quot and character references are
+// declared. The decoder keeps an undeclared reference as text and replaces
+// HTML names, so it does not read such a body as an XML parser does. Comments,
+// CDATA sections, processing instructions and declarations, where '&' is
+// plain text, are skipped. A reference left open at the end is accepted only
+// when the body was cut by the body limit.
+func checkAegisXMLRefs(data []byte, limits aegisXMLLimits) error {
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '<':
+			end, section := aegisXMLSectionEnd(data[i:])
+			if !section {
+				continue
+			}
+			j := bytes.Index(data[i+1:], []byte(end))
+			if j < 0 {
+				return nil
+			}
+			i += j + len(end)
+		case '&':
+			end := bytes.IndexByte(data[i:], ';')
+			if end < 0 {
+				if limits.cutByBodyLimit {
+					return nil
+				}
+				return errors.New("xml: unterminated entity reference")
+			}
+			if !declaredAegisXMLRef(string(data[i+1 : i+end])) {
+				return errors.New("xml: undeclared entity reference")
+			}
+			i += end
+		}
+	}
+	return nil
+}
+
+// aegisXMLSectionEnd returns the closing marker of a markup section (comment,
+// CDATA section, processing instruction or declaration) at the start of rest.
+// It reports false for ordinary markup, where '&' is character data.
+func aegisXMLSectionEnd(rest []byte) (string, bool) {
+	switch {
+	case bytes.HasPrefix(rest, []byte("<!--")):
+		return "-->", true
+	case bytes.HasPrefix(rest, []byte("<![CDATA[")):
+		return "]]>", true
+	case bytes.HasPrefix(rest, []byte("<?")):
+		return "?>", true
+	case bytes.HasPrefix(rest, []byte("<!")):
+		return ">", true
+	default:
+		return "", false
+	}
+}
+
+// declaredAegisXMLRef reports whether an entity reference name is declared by
+// XML 1.0 without an internal subset.
+func declaredAegisXMLRef(name string) bool {
+	switch name {
+	case "lt", "gt", "amp", "apos", "quot":
+		return true
+	}
+	if digits, ok := strings.CutPrefix(name, "#x"); ok {
+		return digits != "" && strings.Trim(digits, "0123456789abcdefABCDEF") == ""
+	}
+	digits, ok := strings.CutPrefix(name, "#")
+	return ok && digits != "" && strings.Trim(digits, "0123456789") == ""
+}
+
+// isAegisXMLUnexpectedEOF reports the decoder's early-end-of-input error.
+func isAegisXMLUnexpectedEOF(err error) bool {
+	var serr *xml.SyntaxError
+	return errors.As(err, &serr) && serr.Msg == "unexpected EOF"
+}

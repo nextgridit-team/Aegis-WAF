@@ -403,6 +403,9 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	if failed {
 		return prefix, nil, true, status
 	}
+	if len(inspected) < len(prefix) {
+		markTruncatedRequestBody(tx)
+	}
 	// text/plain bodies the browser media types accept are read as JSON or
 	// plain fields (issue #296): the processor selection reads the body, so it
 	// runs per transaction before the body is written.
