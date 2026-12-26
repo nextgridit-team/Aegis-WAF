@@ -236,7 +236,7 @@ func bigLiveSummary() *liveSummary {
 	summary.incidentTotal = len(summary.Incidents.Items)
 	for n := range 60 {
 		summary.Applications.Items = append(summary.Applications.Items, liveSummaryApplication{SiteID: int64(n), Name: "Application number one", Status: statusUnderAttack,
-			TrendBlocked: make([]int64, liveSummaryTrendMinutes), TrendLAN: make([]int64, liveSummaryTrendMinutes)})
+			TrendBlocked: make([]int64, liveSummaryTrendMinutes), TrendLAN: make([]int64, liveSummaryTrendMinutes), TrendRequests: make([]int64, liveSummaryTrendMinutes)})
 	}
 	summary.appTotal = len(summary.Applications.Items)
 	for n := range 30 {

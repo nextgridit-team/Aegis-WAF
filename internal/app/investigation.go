@@ -196,7 +196,7 @@ func parseClientFilter(value string) (netip.Prefix, error) {
 func (q accessLogQuery) where(args []any) (string, []any) {
 	conds := []string{"true"}
 	shared := liveTrafficFilter{
-		site: q.siteID, client: q.clientPrefix, ruleID: q.ruleID,
+		site: q.siteID, siteSet: q.siteID != 0, client: q.clientPrefix, ruleID: q.ruleID,
 		country: q.country, source: q.source, kind: q.kind, result: q.result, q: q.search,
 	}
 	liveWhere, args := shared.where("access_logs", args)
