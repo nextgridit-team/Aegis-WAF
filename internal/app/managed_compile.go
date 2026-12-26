@@ -116,7 +116,7 @@ SecRequestBodyLimitAction ProcessPartial
 SecArgumentsLimit %d
 SecAction "id:100000,phase:1,pass,nolog,t:none,setvar:tx.paranoia_level=%d,setvar:tx.blocking_paranoia_level=%d"
 `, responseAccess, options.ResponseBodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.BodyLimit+1, options.ArgumentLimit, options.Paranoia, options.Paranoia)
-	base := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + "\n")
+	base := coraza.NewWAFConfig().WithRootFS(set.Files).WithDebugLogger(debuglog.Noop()).WithErrorCallback(func(types.MatchedRule) {}).WithDirectivesFromFile("@coraza.conf-recommended").WithDirectivesFromFile("@crs-setup.conf.example").WithDirectives(settings + xmlMediaTypesDirectives(options.XMLMediaTypes) + textMediaTypesDirectives(options.TextMediaTypes) + browserMediaTypesDirectives(options) + grpcWebTextDirectives(options) + "\n")
 	// A detection-pack policy compiles from a derived set whose files carry
 	// the mounted pack (see mergedDetectionSet); include those rules before
 	// the CRS request rules so their anomaly-score contributions land before

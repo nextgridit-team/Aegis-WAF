@@ -100,25 +100,31 @@ func TestArgumentLimitBoundary(t *testing.T) {
 // TestArgumentLimitBulkAndTuning covers the tunability half of issue #117: a
 // 5000-value JSON body under the default Baseline options is denied with the
 // recorded reason, and the same body passes once the policy raises the
-// bounded argument limit.
+// bounded argument limit. Without the race detector the body is the full 5000
+// values; the race job runs a 1200-value body that is still over the default
+// limit, against a raised limit of 1201.
 func TestArgumentLimitBulkAndTuning(t *testing.T) {
 	t.Parallel()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
 	}))
 	defer up.Close()
+	values, raisedLimit := 5000, 5001
+	if raceDetectorEnabled {
+		values, raisedLimit = 1200, 1201
+	}
 	a := managedPublicFixture(t, up.URL)
-	response, event := postBody(t, a, "application/json", jsonValues(5000))
+	response, event := postBody(t, a, "application/json", jsonValues(values))
 	if response.Code != 400 || !event.blocked {
-		t.Fatalf("5000-value body not denied under default limit: %d", response.Code)
+		t.Fatalf("%d-value body not denied under default limit: %d", values, response.Code)
 	}
 	if !hasRuleID(event, 200005) || !hasSignal(event.signals, "request_body_parse_error") || event.managed.RequestBodyError != "argument limit 1000 exceeded" {
-		t.Fatalf("5000-value denial unexplained: rules=%v signals=%v reason=%q", event.managed.RuleIDs, event.signals, event.managed.RequestBodyError)
+		t.Fatalf("%d-value denial unexplained: rules=%v signals=%v reason=%q", values, event.managed.RuleIDs, event.signals, event.managed.RequestBodyError)
 	}
-	raised := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ArgumentLimit: 5001})
-	response, event = postBody(t, raised, "application/json", jsonValues(5000))
+	raised := managedPublicFixture(t, up.URL, managedSignatureOptions{Mode: "block", ArgumentLimit: raisedLimit})
+	response, event = postBody(t, raised, "application/json", jsonValues(values))
 	if response.Code != 200 || event.blocked || hasSignal(event.signals, "request_body_parse_error") {
-		t.Fatalf("raised limit did not admit the 5000-value body: %d blocked=%v signals=%v", response.Code, event.blocked, event.signals)
+		t.Fatalf("raised limit %d did not admit the %d-value body: %d blocked=%v signals=%v", raisedLimit, values, response.Code, event.blocked, event.signals)
 	}
 }
 

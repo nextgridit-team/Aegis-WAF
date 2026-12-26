@@ -79,6 +79,7 @@ func managedInterruption(interruption *types.Interruption) (bool, int) {
 // transaction, the response handoff and the reservation state live here too,
 // so the late phases and the defers read one context.
 type managedInspection struct {
+	app             *App
 	runtime         *managedSignatureRuntime
 	options         managedSignatureOptions
 	request         *http.Request
@@ -89,6 +90,7 @@ type managedInspection struct {
 	responseState   *managedResponseState
 	originalBody    io.ReadCloser
 	release         func()
+	waitRelease     func()
 	retained        bool
 	rawContentTypes map[string]bool
 	collectors      []func()
@@ -172,7 +174,7 @@ type managedInspectionPass struct {
 // reserved and the request body untouched for the next pass.
 func (a *App) inspectManagedPass(runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request, ip netip.Addr, pass managedInspectionPass) (result managedSignatureResult, blocked bool, status int, conflict []string) {
 	result = managedSignatureResult{SetID: runtime.Set.ID, Version: runtime.Set.Version, Mode: options.Mode, Inspection: "complete", RuleIDs: []int{}}
-	d := &managedInspection{runtime: runtime, options: options, request: r, ip: ip, reliable: pass.reliable, result: &result, originalBody: r.Body, release: pass.release, declinedParameters: pass.declined, body: pass.body}
+	d := &managedInspection{app: a, runtime: runtime, options: options, request: r, ip: ip, reliable: pass.reliable, result: &result, originalBody: r.Body, release: pass.release, declinedParameters: pass.declined, body: pass.body}
 	defer func() {
 		if p := recover(); p != nil {
 			result.Inspection = "error"
@@ -201,6 +203,11 @@ func (a *App) inspectManagedPass(runtime *managedSignatureRuntime, options manag
 	if reject {
 		return result, true, code, nil
 	}
+	if result.Inspection == "busy" {
+		// Observe past the body-wait bound records the busy inspection and
+		// forwards the request uninspected, as it does for a full pool.
+		return result, false, 0, nil
+	}
 	if _, reject, code := d.inspectFindings(inspected); reject {
 		if len(d.conflictParameters) > 0 {
 			return result, false, 0, d.conflictParameters
@@ -220,12 +227,20 @@ func (a *App) reserveManagedSlot(options managedSignatureOptions, result *manage
 	case a.managedSlots <- struct{}{}:
 		return true, false, 0
 	default:
-		result.Inspection = "busy"
-		if options.Mode == "observe" {
-			return false, false, 0
-		}
-		return false, true, http.StatusServiceUnavailable
+		blocked, status = managedSlotBusy(options, result)
+		return false, blocked, status
 	}
+}
+
+// managedSlotBusy applies the saturated-inspection outcome every reservation
+// refusal shares: Observe records the busy inspection and continues, Block
+// fails closed with 503.
+func managedSlotBusy(options managedSignatureOptions, result *managedSignatureResult) (bool, int) {
+	result.Inspection = "busy"
+	if options.Mode == "observe" {
+		return false, 0
+	}
+	return true, http.StatusServiceUnavailable
 }
 
 // newManagedTransaction opens the inspection transaction on the shared
@@ -282,6 +297,7 @@ func (d *managedInspection) unwind(blocked *bool) {
 	if !d.retained {
 		d.release()
 	}
+	d.releaseBodyWait()
 }
 
 // retain keeps the inspected prefix replayable and, for buffered response
@@ -521,10 +537,26 @@ func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 // inspected slice (truncated to the body limit when the request ran long).
 func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected []byte, blocked bool, status int) {
 	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
+		d.releaseBodyWait()
 		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
+		selectGrpcWebTextProcessor(tx, nil)
 		return nil, nil, false, 0
 	}
+	// The body-wait share is taken right before the read that can block and
+	// returned as soon as the body ends, so a request whose body is already
+	// over holds it only for the instant of the read. A re-inspection pass
+	// replays the saved prefix without reading the body again, so it needs no
+	// share.
+	if d.body == nil || !d.body.read {
+		release, allowed := d.app.acquireManagedBodyWait(d.request, managedResolvedClient{ip: d.ip, reliable: d.reliable})
+		if !allowed {
+			blocked, status = managedSlotBusy(d.options, d.result)
+			return nil, nil, blocked, status
+		}
+		d.waitRelease = release
+	}
 	prefix, inspected, status, failed := d.inspectedBody()
+	d.releaseBodyWait()
 	if failed {
 		return prefix, nil, true, status
 	}
@@ -535,12 +567,18 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	// plain fields (issue #296): the processor selection reads the body, so it
 	// runs per transaction before the body is written.
 	inspected = selectPlainTextProcessor(tx, d.request, inspected, d.options.BodyLimit)
+	selectGrpcWebTextProcessor(tx, inspected)
 	if d.rawContentTypes[requestContentType(d.request)] {
 		// Allowed types outside the parsed families are forwarded as raw
 		// bytes: the engine never decodes them into arguments, so the
 		// UTF-8, byte-range and header-injection rules cannot fire on
 		// non-text bodies. Phase 2 still runs for every other collection.
 		return prefix, inspected, false, 0
+	}
+	if isURLEncodedForm(d.request) && d.unparseableInspectedForm(prefix, inspected) {
+		if reject, code := d.noteUnparseableForm(); reject {
+			return prefix, nil, true, code
+		}
 	}
 	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
 		return d.rejectMultipartLimit(prefix)
@@ -635,10 +673,11 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 	}
 	if d.options.Mode == "block" {
 		if id := matchedEngineDeny(tx); id != 0 {
-			// The plain-text refusal is a security denial the rule itself
-			// answers with 403 on main; the setup denials (unparseable
-			// bodies, multipart strictness, argument limits) stay 400.
-			if id == plainRefusedRule {
+			// The plain-text and gRPC-Web text refusals are security denials
+			// the rules themselves answer with 403; the setup denials
+			// (unparseable bodies, multipart strictness, argument limits)
+			// stay 400.
+			if id == plainRefusedRule || id == grpcWebTextRefusedRule {
 				return true, http.StatusForbidden
 			}
 			return true, http.StatusBadRequest
