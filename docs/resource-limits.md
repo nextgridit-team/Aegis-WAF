@@ -31,6 +31,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | Management JSON request body | 2 MiB | fixed |
 | Configuration import body | 32 MiB | fixed |
 | MCP request body | 2 MiB | fixed |
+| MCP concurrent requests | 64 admitted per replica with 24 per key and 16 authorization checks; a request waits up to 2 s for a slot, then HTTP 429 with `Retry-After: 1`; simulations keep 2 per replica | fixed |
 | Bot-challenge submission body | 4 KiB | fixed |
 | Application-access (OIDC/LDAP) callback bodies | 16 KiB and 4 KiB | fixed |
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
