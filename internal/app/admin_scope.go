@@ -79,10 +79,12 @@ var adminObjectSiteRoutes = map[string]string{
 	"DELETE /api/application-sessions/{id}":                     "SELECT site_id FROM application_sessions WHERE id=$1",
 }
 
-// adminBodySiteRoutes name applications in their JSON body. The peek is
-// bounded to the same budget decode() enforces and restores the body for the
-// handler; a body that cannot be read or parsed fails closed. Policy updates
-// resolve through their assignments in the object map above instead.
+// adminBodySiteRoutes name applications in their JSON body. The body is
+// decoded with the handler's own request type and the handler's own rules —
+// one JSON object with unknown fields refused — under the same budget
+// decode() enforces, and restored for the handler; a body that cannot be
+// read or parsed fails closed. Policy updates resolve through their
+// assignments in the object map above instead.
 var adminBodySiteRoutes = map[string]bool{
 	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
 }
@@ -93,6 +95,13 @@ var adminBodySiteRoutes = map[string]bool{
 var adminQuerySiteRoutes = map[string]bool{
 	"GET /api/access-logs": true, "GET /api/access-logs/export": true,
 	"GET /api/traffic-events": true, "GET /api/dashboard": true, "GET /api/live-traffic": true,
+}
+
+// adminScopedReadRoutes are reads that apply the caller's application scope
+// to every part themselves. A named site_id must still be inside the scope;
+// an absent one reads the caller's own applications only.
+var adminScopedReadRoutes = map[string]bool{
+	"GET /api/live-traffic/summary": true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.
@@ -197,6 +206,12 @@ func (a *App) scopeTargets(ctx context.Context, r *http.Request, pattern string)
 	if adminBodySiteRoutes[pattern] {
 		return scopeBodySiteTargets(r, pattern)
 	}
+	if adminScopedReadRoutes[pattern] {
+		if r.URL.Query().Get("site_id") == "" {
+			return nil, true // the handler narrows every part to the caller's scope
+		}
+		return scopeQuerySiteTargets(r)
+	}
 	if adminQuerySiteRoutes[pattern] {
 		return scopeQuerySiteTargets(r)
 	}
@@ -233,10 +248,31 @@ func (a *App) scopeObjectSiteTargets(ctx context.Context, r *http.Request, patte
 	if !ok {
 		return nil, false
 	}
-	if pattern == "PUT /api/policies/{id}" {
+	switch pattern {
+	case "PUT /api/policies/{id}":
 		// A policy update replaces its assignments: the new set named in
 		// the body is checked alongside the applications it touches.
-		targets = append(targets, peekPolicyBodySites(r)...)
+		sites, ok := scopePolicyBodySites(r)
+		if !ok {
+			return nil, false
+		}
+		targets = append(targets, sites...)
+	case "PUT /api/rules/{id}":
+		// A rule update can move the rule: the application the body
+		// names is checked alongside the one the rule belongs to.
+		sites, ok := scopeRuleBodySite(r)
+		if !ok {
+			return nil, false
+		}
+		targets = append(targets, sites...)
+	case "POST /api/rules/{id}/rollback":
+		// A rollback restores the newest stored revision, which can name
+		// another application: it is checked alongside the current one.
+		sites, ok := a.querySiteTargets(ctx, "SELECT (spec->'scope'->>'site_id')::bigint FROM rule_revisions WHERE rule_id=$1 ORDER BY id DESC LIMIT 1", id)
+		if !ok {
+			return nil, false
+		}
+		targets = append(targets, sites...)
 	}
 	return targets, true
 }
@@ -264,22 +300,20 @@ func (a *App) querySiteTargets(ctx context.Context, query string, id int64) ([]i
 	return targets, true
 }
 
-// scopeBodySiteTargets resolves the application a creation body names. A
+// scopeBodySiteTargets resolves the applications a creation body names. A
 // body that cannot be read or parsed yields no site and fails closed.
 func scopeBodySiteTargets(r *http.Request, pattern string) ([]int64, bool) {
 	switch pattern {
 	case "POST /api/rules":
-		if site, ok := peekJSONSite(r, "scope", "site_id"); ok {
-			return []int64{site}, true
-		}
+		return scopeRuleBodySite(r)
 	case "POST /api/rule-feeds":
-		if site, ok := peekJSONSite(r, "", "site_id"); ok {
-			return []int64{site}, true
-		}
+		return scopeFeedBodySite(r)
 	case "POST /api/policies":
-		if sites := peekPolicyBodySites(r); len(sites) > 0 {
-			return sites, true
+		sites, ok := scopePolicyBodySites(r)
+		if !ok || len(sites) == 0 {
+			return nil, false
 		}
+		return sites, true
 	}
 	return nil, false
 }
@@ -299,60 +333,62 @@ func scopeQuerySiteTargets(r *http.Request) ([]int64, bool) {
 	return []int64{id}, true
 }
 
-// peekJSONSite extracts one integer from a nested JSON body without
-// consuming it. objKey may be empty for a top-level field.
-func peekJSONSite(r *http.Request, objKey, field string) (int64, bool) {
+// scopeDecodeBody reads the request body under the same budget decode()
+// enforces, decodes it with the handler's own rules — a single JSON object
+// with unknown fields refused — into the handler's own request type, and
+// restores the body for the handler. Reading the body exactly as the
+// handler does keeps the authorized application and the stored one the
+// same; a body that cannot be read or parsed fails closed.
+func scopeDecodeBody(r *http.Request, v any) bool {
 	body, ok := peekBody(r)
 	if !ok {
-		return 0, false
+		return false
 	}
-	var v map[string]json.RawMessage
-	if json.Unmarshal(body, &v) != nil {
-		return 0, false
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil {
+		return false
 	}
-	if objKey != "" {
-		raw, ok := v[objKey]
-		if !ok {
-			return 0, false
-		}
-		if json.Unmarshal(raw, &v) != nil {
-			return 0, false
-		}
-	}
-	raw, ok := v[field]
-	if !ok {
-		return 0, false
-	}
-	var site int64
-	if json.Unmarshal(raw, &site) != nil || site < 1 {
-		return 0, false
-	}
-	return site, true
+	return d.Decode(new(any)) == io.EOF
 }
 
-// peekPolicyBodySites extracts the application ids named in a policy body's
-// assignments. An unparseable body yields no sites and fails closed.
-func peekPolicyBodySites(r *http.Request) []int64 {
-	body, ok := peekBody(r)
-	if !ok {
-		return nil
+// scopeRuleBodySite resolves the application a rule body names, decoding
+// the handler's own request type so the check and the handler read the
+// same application.
+func scopeRuleBodySite(r *http.Request) ([]int64, bool) {
+	var spec RuleSpec
+	if !scopeDecodeBody(r, &spec) || spec.Scope.SiteID < 1 {
+		return nil, false
 	}
-	var b struct {
-		Applications []struct {
-			SiteID int64 `json:"site_id"`
-		} `json:"applications"`
+	return []int64{spec.Scope.SiteID}, true
+}
+
+// scopeFeedBodySite resolves the application a feed body names; an absent
+// id names the whole workspace, which a scoped caller may not write.
+func scopeFeedBodySite(r *http.Request) ([]int64, bool) {
+	var body feedCreateInput
+	if !scopeDecodeBody(r, &body) || body.SiteID < 1 {
+		return nil, false
 	}
-	if json.Unmarshal(body, &b) != nil {
-		return nil
+	return []int64{body.SiteID}, true
+}
+
+// scopePolicyBodySites resolves the applications a policy body names,
+// decoding the handler's own request type. ok=false means the body cannot
+// be read as a policy request; an empty assignment set names none.
+func scopePolicyBodySites(r *http.Request) ([]int64, bool) {
+	var input policyInput
+	if !scopeDecodeBody(r, &input) {
+		return nil, false
 	}
 	var sites []int64
-	for _, app := range b.Applications {
-		if app.SiteID < 1 {
-			return nil
+	for _, assignment := range input.Applications {
+		if assignment.SiteID < 1 {
+			return nil, false
 		}
-		sites = append(sites, app.SiteID)
+		sites = append(sites, assignment.SiteID)
 	}
-	return sites
+	return sites, true
 }
 
 // peekBody reads the request body up to the same budget decode() enforces

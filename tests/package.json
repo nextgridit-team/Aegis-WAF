@@ -16,13 +16,13 @@
     "test:exceptions": "node policy-exceptions-strict.cjs",
     "test:dashboard-banner": "node dashboard-banner-ui.cjs",
     "test:endpoint-costs": "node endpoint-costs-ui.cjs",
-    "test:local-flow": "node local-flow-ui.cjs",
     "test:application-access": "node application-access-ui.cjs",
     "test:investigation": "node investigation-ui.cjs",
     "test:saved-searches": "node saved-searches-ui.cjs",
     "test:traffic-page": "node traffic-page-ui.cjs",
     "test:sidebar-routes": "node sidebar-routes-ui.cjs",
-    "screenshots": "node doc-screenshots.cjs"
+    "screenshots": "node doc-screenshots.cjs",
+    "test:local-flow": "node live-page-ui.cjs"
   },
   "devDependencies": {
     "playwright": "1.64.1"
