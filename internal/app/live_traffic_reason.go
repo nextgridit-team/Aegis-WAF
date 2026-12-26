@@ -42,6 +42,7 @@ func liveBlockReasonTypeList() []liveBlockReasonType {
 		{"protection:bot", liveBlockTypeBot},
 		{"rule:custom", liveBlockTypeRule},
 		{"policy:method", liveBlockTypeHTTP},
+		{"policy:query", liveBlockTypeHTTP},
 		{"api:contract", liveBlockTypeAPI},
 		{"managed:911", liveBlockTypeHTTP},
 		{"managed:913", liveBlockTypeScan},
@@ -107,6 +108,9 @@ func liveBlockReasonSteps() []liveBlockReasonStep {
 		}},
 		{"policy:method", func(a string) string {
 			return a + ".signals ? 'method_not_allowed'"
+		}},
+		{"policy:query", func(a string) string {
+			return a + ".signals ? 'unparseable_query'"
 		}},
 		{"api:contract", func(a string) string {
 			return "(" + a + ".signals ?| ARRAY['api_contract_violation','api_contract_anomaly'] OR jsonb_array_length(coalesce(" + a + ".api_contract_violations,'[]'::jsonb)) > 0)"
