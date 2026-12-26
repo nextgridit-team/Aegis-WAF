@@ -88,20 +88,24 @@ then forwards it through the shared reverse proxy:
   unchanged.
 - **HTTP/2 downgrade.** HTTP/2 requests are forwarded as HTTP/1.1 with an
   ordinary `Host` header from `:authority`.
-- **Query string.** Valid queries are forwarded verbatim. A query containing a
-  semicolon separator or an invalid percent escape is currently re-encoded by
-  the Go reverse proxy and, because Go's `url.ParseQuery` rejects both shapes,
-  the entire query string is dropped before forwarding. The gateway inspected
-  the original query, so this is a known differential tracked in
-  [#510](https://github.com/nextgridit-team/Aegis-WAF/issues/510); it reveals
-  less to the upstream than to Aegis, never more.
+- **Query string.** Valid queries are forwarded verbatim. A query that Go's
+  `url.ParseQuery` rejects — because it contains a semicolon separator, an
+  invalid percent escape, or more parameters than Go accepts (10,000) — is
+  answered with `400 Bad Request` (`unparseable_query`) before forwarding,
+  with the `unparseable_query` signal on a blocked access row. The reverse
+  proxy re-encodes those shapes and would otherwise drop the offending
+  segments — the whole query when every segment is affected — with the
+  surviving parameters re-encoded and reordered; refusing them keeps the
+  inspected and forwarded query consistent.
 - **Field views.** Query parameters and urlencoded forms are decoded once with
-  Go rules. A `;` separator or invalid percent escape makes that form or query
-  unparseable for Go, while a WHATWG/Node parser keeps the offending text as a
-  literal value. The raw body is forwarded unchanged, so a Node application can
-  act on a value that Go-based form inspection does not expose as an argument;
-  managed signatures still inspect the body and block markup payloads
-  (observed for `941100`, `941110`, `941160`, `941390`, `949110`). Tracked in
+  Go rules. A `;` separator or invalid percent escape makes a query unparseable
+  for Go, so the request is refused before forwarding as described above. In a
+  urlencoded form body it makes the form unparseable for Go, while a
+  WHATWG/Node parser keeps the offending text as a literal value. The raw body
+  is forwarded unchanged, so a Node application can act on a value that
+  Go-based form inspection does not expose as an argument; managed signatures
+  still inspect the body and block markup payloads (observed for `941100`,
+  `941110`, `941160`, `941390`, `949110`). Tracked in
   [#511](https://github.com/nextgridit-team/Aegis-WAF/issues/511).
 - **JSON.** Invalid JSON and trailing content are rejected by inspection.
   Duplicate JSON keys are accepted: managed signature inspection and the Go and
@@ -126,8 +130,8 @@ then forwards it through the shared reverse proxy:
 
 ## The differential harness
 
-`tests/request-smuggling.py` sends 79 recorded raw cases (37 framing, 13
-HTTP/2 downgrade, 29 field differentials) through a running gateway image to
+`tests/request-smuggling.py` sends 80 recorded raw cases (37 framing, 13
+HTTP/2 downgrade, 30 field differentials) through a running gateway image to
 three reference upstreams in an isolated Compose project: Go `net/http`, a
 Node `http` server, and nginx forwarding to the Go echo upstream. All three use only
 documentation hosts under `*.framing.example`; no case contacts a live target.
@@ -152,7 +156,6 @@ severity and follow-up issue:
 
 | Case(s) | Differential | Severity | Follow-up |
 | --- | --- | --- | --- |
-| `field-semicolon-query`, `field-mixed-percent-query` | Unparseable query string dropped before forwarding | Medium | [#510](https://github.com/nextgridit-team/Aegis-WAF/issues/510) |
 | `field-form-semicolon`, `field-form-invalid-percent` | urlencoded form value parses differently in Go/Aegis and WHATWG/Node | Medium | [#511](https://github.com/nextgridit-team/Aegis-WAF/issues/511) |
 | `field-multipart-filename-both` | RFC 5987 `filename*` decoded by Aegis, plain `filename` used by a plain Node parser | Low | [#512](https://github.com/nextgridit-team/Aegis-WAF/issues/512) |
 
