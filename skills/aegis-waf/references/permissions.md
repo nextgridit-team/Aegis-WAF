@@ -9,10 +9,10 @@ An administrator enables **Agent access**, creates a named expiring key and choo
 | Draft | Create disabled custom rule proposals |
 | Enforce | Modify/activate/disable/rollback rules, policies, signatures and feeds |
 | Configuration | Applications, routing/headers/proxy trust/exemptions, address objects/groups, Geo, shared rate-state and traffic settings; can affect security boundaries |
-| Certificates | Upload/replace/delete certs, DNS credentials, issuance/jobs and directory lookup; no stored secret readback |
+| Certificates | Upload/replace/delete certs, DNS credentials, issuance/jobs and directory lookup (only through `management_operation`: it contacts the CA); no stored secret readback |
 | Agent administration | Read existing key metadata, revoke keys, enable/disable endpoint; cannot create keys/accounts |
 
-Select only the scopes the operator's playbook needs. Scopes cover the whole workspace, not individual applications. Exact permitted routes come from `list_management_operations`; `get_management_contract` describes them one operation at a time when given an `operation` pattern (the unfiltered contract includes the full operation index). Convenience tools remain alongside the general management tool. Even a key with every scope cannot create accounts, sessions or new keys.
+Select only the scopes the operator's playbook needs. Scopes cover the whole workspace, not individual applications. Exact permitted routes come from `list_management_operations`; `get_management_contract` describes them one operation at a time when given an `operation` pattern (the unfiltered contract includes the full operation index). Use `management_read` for GET reads (it refuses every other method and is marked read-only for every key) and `management_operation` for changes; `management_operation` keeps accepting GET for existing clients. Both enforce the same per-route scopes. Convenience tools remain alongside the management tools. Even a key with every scope cannot create accounts, sessions or new keys.
 
 Connecting IP restrictions use the socket peer and ignore forwarded headers. Behind NAT/proxies this can be the shared egress address; do not change a proxy host's trust list to evade MCP source checks. PostgreSQL authorizes every MCP HTTP request. Revocation, disabled access and source edits apply to the next request; already authorized operations may finish within the deadline. Database loss denies agent access while existing proxy snapshots keep serving.
 
