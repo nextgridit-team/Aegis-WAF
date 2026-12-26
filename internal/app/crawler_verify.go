@@ -204,9 +204,9 @@ func (v *crawlerVerifier) verify(ctx context.Context, ip netip.Addr, claim *know
 	return verdict
 }
 
-// confirmReverseDNS resolves the address, requires a vendor-suffix name and
-// forward-confirms it back to the address. A failure anywhere is a
-// refutation, never a verification.
+// confirmReverseDNS resolves the address, requires a name that is the
+// vendor's domain or a subdomain of it and forward-confirms it back to the
+// address. A failure anywhere is a refutation, never a verification.
 func (v *crawlerVerifier) confirmReverseDNS(ctx context.Context, ip netip.Addr, claim *knownCrawler) bool {
 	names, e := v.resolver.LookupAddr(ctx, ip.String())
 	if e != nil {
@@ -214,7 +214,7 @@ func (v *crawlerVerifier) confirmReverseDNS(ctx context.Context, ip netip.Addr, 
 	}
 	for _, name := range names {
 		name = strings.TrimSuffix(strings.ToLower(name), ".")
-		if !strings.HasSuffix(name, claim.rdns) {
+		if name != claim.rdns && !strings.HasSuffix(name, "."+claim.rdns) {
 			continue
 		}
 		addrs, e := v.resolver.LookupHost(ctx, name)

@@ -42,13 +42,13 @@ var numberStatements = map[string]struct {
 	"alter":    {"alter table members", true},
 	"truncate": {"truncate table members", true},
 	"delete":   {"delete from members", true},
-	"update":   {"update members set admin 1", true},
+	"update":   {"update members set admin=1", true},
 	"insert":   {"insert members values 1", true},
 	"select":   {"select secret from members", true},
 	"exec":     {"exec master..xp_cmdshell", false},
-	"merge":    {"merge members using (select 1)", false},
-	"grant":    {"grant all on members; drop table members", false},
-	"backup":   {"backup database members; drop table members", false},
+	"merge":    {"merge members using (select 1) on a=b", false},
+	"grant":    {"grant all on members to public; drop table members", false},
+	"backup":   {"backup database members to disk; drop table members", false},
 	"use":      {"use master; drop table members", false},
 	"shutdown": {"shutdown; drop table members", false},
 }
@@ -172,7 +172,7 @@ func TestXMLStatementValuesRefused(t *testing.T) {
 // TestNumberStatementTasksStillPass: ordinary numbered steps and task lists
 // pass with evidence, including the example from the issue.
 func TestNumberStatementTasksStillPass(t *testing.T) {
-	a, runtime, options := proseRuntime(t, "block", nil)
+	a, runtime, options := packRuntime(t)
 	for _, value := range []string{
 		"1. Create an account",
 		"1. Update the opening hours",
@@ -184,8 +184,8 @@ func TestNumberStatementTasksStillPass(t *testing.T) {
 		if blocked {
 			t.Errorf("%q: blocked: ids=%v waived=%v", value, result.RuleIDs, result.ProseWaived)
 		}
-		if !slices.Contains(result.RuleIDs, statementRule) || !slices.Contains(result.ProseWaived, statementRule) {
-			t.Errorf("%q: 942360 not waived with evidence: ids=%v waived=%v", value, result.RuleIDs, result.ProseWaived)
+		if !slices.Contains(result.RuleIDs, statementLineRule) || !slices.Contains(result.ProseWaived, statementLineRule) {
+			t.Errorf("%q: %d not waived with evidence: ids=%v waived=%v", value, statementLineRule, result.RuleIDs, result.ProseWaived)
 		}
 	}
 }
@@ -221,7 +221,7 @@ func TestNumberStatementHeldOutSet(t *testing.T) {
 			t.Errorf("%s: a benign numbered step or task was blocked (rules %v)", id, verdict.ruleIDs)
 		}
 	}
-	if attacks != 287 || benign < 16 {
+	if attacks != 403 || benign < 16 {
 		t.Errorf("held-out set changed: %d attacks, %d benign", attacks, benign)
 	}
 }

@@ -1,5 +1,7 @@
 # Rule retirement metadata and selection policy
 
+> **Design proposal — not implemented.** Current catalogue selection is described in [Rule catalogues](rule-feeds.md) and [Current limitations](limitations.md).
+
 Status: **design proposal — no behavior change, owner decision required.** Written
 2026-12-08 for issue #67 (deferred from #56/PR #65). Nothing in this document is
 implemented; the accompanying change adds the document and a pointer from the

@@ -83,7 +83,7 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 	now := time.Now()
 	chain, key := testCertificate(t, []string{"drill.example.com"}, 300, now.Add(-time.Hour), now.Add(90*24*time.Hour))
 	certID := mustID(t, c.call("POST", "/api/certificates", map[string]string{"name": "Drill TLS", "chain_pem": chain, "private_key_pem": key}, 200))
-	siteID := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Drill app", "hostnames": []string{"drill.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": false, "enabled": true}, 200))
+	siteID := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Drill app", "hostnames": []string{"drill.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": false, "enabled": true}, 200))
 
 	// Address object + group: policy network access references the group, so
 	// the import must remap its ID onto the recreated group.

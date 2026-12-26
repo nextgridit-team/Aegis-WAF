@@ -93,7 +93,7 @@ func investigationReplica(t *testing.T) (*App, *testAPI) {
 
 func investigationSite(t *testing.T, c *testAPI, name, hostname string) int64 {
 	t.Helper()
-	return mustID(t, c.call("POST", "/api/sites", map[string]any{"name": name, "hostnames": []string{hostname}, "upstream": "http://127.0.0.1:1", "enabled": false}, 200))
+	return mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": name, "hostnames": []string{hostname}, "upstream": "http://127.0.0.1:1", "enabled": false}, 200))
 }
 
 // The headline red case: on main the query parameters are ignored and the
@@ -487,12 +487,12 @@ func TestInvestigationAgentScopes(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	connect := func(secret string) *mcp.ClientSession {
 		t.Helper()
+		connectCtx, cancelConnect := mcpCallContext()
+		defer cancelConnect()
 		mc := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "1"}, nil)
-		session, e := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, secret}}}, nil)
+		session, e := mc.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, secret}}}, nil)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -500,7 +500,7 @@ func TestInvestigationAgentScopes(t *testing.T) {
 		return session
 	}
 	evidence := connect(evidenceKey)
-	result, e := evidence.CallTool(ctx, &mcp.CallToolParams{Name: "list_access_logs", Arguments: map[string]any{"input": map[string]any{"site_id": site, "blocked": true}}})
+	result, e := mcpCallTool(evidence, &mcp.CallToolParams{Name: "list_access_logs", Arguments: map[string]any{"input": map[string]any{"site_id": site, "blocked": true}}})
 	if e != nil || result.IsError {
 		t.Fatalf("evidence key filtered listing failed: %v %+v", e, result)
 	}
@@ -510,20 +510,20 @@ func TestInvestigationAgentScopes(t *testing.T) {
 	}
 	// The read-only key cannot enumerate traffic metadata at all.
 	read := connect(readKey)
-	result, e = read.CallTool(ctx, &mcp.CallToolParams{Name: "list_access_logs", Arguments: map[string]any{"input": map[string]any{}}})
+	result, e = mcpCallTool(read, &mcp.CallToolParams{Name: "list_access_logs", Arguments: map[string]any{"input": map[string]any{}}})
 	if e == nil && (result == nil || !result.IsError) {
 		t.Fatal("read-only key listed traffic metadata")
 	}
-	result, e = read.CallTool(ctx, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/access-logs?site_id=" + itoa(site)}})
+	result, e = mcpCallTool(read, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/access-logs?site_id=" + itoa(site)}})
 	if e == nil && (result == nil || !result.IsError) {
 		t.Fatal("read-only key listed access logs through management_operation")
 	}
 	// The evidence key can use the filtered listing and the bounded export.
-	result, e = evidence.CallTool(ctx, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/access-logs?site_id=" + itoa(site) + "&blocked=true"}})
+	result, e = mcpCallTool(evidence, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/access-logs?site_id=" + itoa(site) + "&blocked=true"}})
 	if e != nil || result.IsError {
 		t.Fatalf("evidence key filtered management_operation failed: %v %+v", e, result)
 	}
-	result, e = evidence.CallTool(ctx, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/access-logs/export?site_id=" + itoa(site) + "&request_id=scope-1&format=csv"}})
+	result, e = mcpCallTool(evidence, &mcp.CallToolParams{Name: "management_operation", Arguments: map[string]any{"method": "GET", "path": "/api/access-logs/export?site_id=" + itoa(site) + "&request_id=scope-1&format=csv"}})
 	if e != nil || result.IsError {
 		t.Fatalf("evidence key export failed: %v %+v", e, result)
 	}

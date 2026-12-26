@@ -368,13 +368,13 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		needsID, body                    bool
 	}
 	listPolicies := func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT p.id,p.revision,p.spec,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
+		return a.list(w, r, "SELECT "+policyListColumns()+`,(SELECT key FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in_key,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
 	}
 	scopedPolicies := func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.listArgs(w, r, `SELECT p.id,p.revision,p.spec,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p WHERE p.id IN (SELECT policy_id FROM policy_assignments WHERE site_id=ANY($1)) ORDER BY p.id`, principal.ApplicationScope)
+		return a.listArgs(w, r, "SELECT "+policyListColumns()+`,(SELECT key FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in_key,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p WHERE p.id IN (SELECT policy_id FROM policy_assignments WHERE site_id=ANY($1)) ORDER BY p.id`, principal.ApplicationScope)
 	}
 	scopedSites := func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.listArgs(w, r, "SELECT "+siteListColumns+",coalesce((SELECT (aa.settings->>'enabled')::bool FROM application_access aa WHERE aa.site_id=s.id),false) AS access_required,p.settings AS protection,h.settings AS headers,coalesce((SELECT jsonb_agg(jsonb_build_object('id',pol.id,'name',pol.spec->>'name','mode',pol.spec->>'mode','revision',pol.revision,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,pol.id) FROM policy_assignments b JOIN policies pol ON pol.id=b.policy_id WHERE b.site_id=s.id),'[]'::jsonb) AS policies FROM sites s LEFT JOIN protection_settings p ON p.site_id=s.id LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.id=ANY($1) ORDER BY s.id", principal.ApplicationScope)
+		return a.serveSiteList(w, r, principal.ApplicationScope)
 	}
 	scopedRules := func(w http.ResponseWriter, r *http.Request, _ identity) error {
 		return a.listArgs(w, r, `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules WHERE site_id=ANY($1) ORDER BY id`, principal.ApplicationScope)
@@ -389,6 +389,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			return a.list(w, r, "SELECT id,name,version,digest,rule_count FROM signature_sets ORDER BY id")
 		}, false, false},
 		{"get_dashboard", "Read global traffic aggregates for the last 15 minutes.", "read", "GET", a.dashboard, false, false},
+		{"get_attack_summary", "Read the live traffic summary for the last 1, 5, 15, 30 or 60 minutes (default 5): status, incidents, totals, applications, sources, timeline, top lists, grouped blocks and coverage. Input keys: minutes, site_id, country, source (lan or internet), client_ip, kind, rule_id, result (allowed, blocked or observed), q, exclude_local, parts (incidents, applications, sources, top, groups). Read this first, then open single requests with list_access_logs or get_request_details. Requires evidence permission because it includes client addresses.", "evidence", "GET", a.liveSummary, false, true},
 		{"list_applications", "Read protected applications and their configuration.", "read", "GET", applications, false, false},
 		{"list_policies", "Read policy definitions and revisions with each policy's built_in flag and applications assignments, mirroring GET /api/policies.", "read", "GET", policies, false, false},
 		{"list_rules", "Read custom rule definitions and activation status.", "read", "GET", rules, false, false},
@@ -398,6 +399,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		}, false, false},
 		{"list_access_logs", "Read request metadata with optional filters (input keys: site_id, client_ip as exact IP or CIDR, blocked, status, rule_id, request_id, host, policy_id, path_class, from/to as RFC3339, limit up to 200) and cursor pagination; returns {rows,next_cursor}. The same filters, plus a bounded CSV/JSON export, are available through management_operation on GET /api/access-logs and /api/access-logs/export. No request bodies or retained evidence. Requires evidence permission.", "evidence", "GET", a.listAccess, false, true},
 		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content. The response omits the recorded policy snapshot by default; pass include_policy_snapshot true only when that definition itself is needed.", "evidence", "GET", a.requestDetails, true, false},
+		{"explain_request", "Explain whether a request would be allowed, blocked, challenged or unroutable under the present configuration. Input: {id} for a recorded request, or {request:{site_id or host, method, path, client_ip, headers, body, identity}}. Returns the decision, deciding layer, rule ids with names, score and threshold, matched request parts and parts that are unknown offline (such as live rate state). Read-only: nothing is sent upstream, stored or counted. Requires evidence permission; application scope limits apply like request details.", "evidence", "POST", a.explainRequest, false, true},
 		{"list_evidence", "Read opt-in retained traffic samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
@@ -480,10 +482,18 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 					return agentError(err.Error()), nil
 				}
 				path = "/api/access-logs" + query
+			case "get_attack_summary":
+				query, err := liveSummaryQueryFromInput(payload)
+				if err != nil {
+					return agentError(err.Error()), nil
+				}
+				path = "/api/live-traffic/summary" + query
 			case "get_request_details":
 				if args.IncludePolicySnapshot {
 					path = "/api?include_policy_snapshot=true"
 				}
+			case "explain_request":
+				path = "/api/request-explanations"
 			}
 			if pattern != "" {
 				candidate, err := simulationCandidateHash(t.method, path, payload)

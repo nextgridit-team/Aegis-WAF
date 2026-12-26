@@ -71,7 +71,7 @@ func statementPattern(t testing.TB) *regexp.Regexp {
 		t.Fatal("rule 942360 not found")
 	}
 	pattern := before[start+len(`"@rx `) : strings.LastIndex(before, `"`)]
-	return regexp.MustCompile("(?sm)" + strings.ReplaceAll(pattern, `\"`, `"`))
+	return regexp.MustCompile("(?s)" + strings.ReplaceAll(pattern, `\"`, `"`))
 }
 
 // FuzzTaskVerbs: in a confirmed text, the shipped rule finds nothing but the
@@ -85,7 +85,10 @@ func FuzzTaskVerbs(f *testing.F) {
 		if onlyTaskVerbs(value) {
 			rest := []byte(strings.ReplaceAll(value, "+", " "))
 			for _, verb := range statementVerb.FindAllSubmatchIndex(rest, -1) {
-				copy(rest[verb[4]:verb[5]], "xxxxxx")
+				at, end := statementVerbSpan(verb)
+				for i := at; i < end; i++ {
+					rest[i] = 'x'
+				}
 			}
 			if found := rule.Find(rest); found != nil {
 				t.Errorf("the rule also finds %q in %q", found, value)
@@ -104,7 +107,7 @@ func TestTaskVerbsPassWithEvidence(t *testing.T) {
 	a, runtime, options := packRuntime(t)
 	field := "text=" + url.QueryEscape(taskSteps)
 	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", field))
-	if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) || !slices.Contains(result.RuleIDs, statementRule) {
+	if blocked || !slices.Equal(result.ProseWaived, []int{statementLineRule}) || !slices.Contains(result.RuleIDs, statementLineRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
 	for attack, more := range map[string]string{

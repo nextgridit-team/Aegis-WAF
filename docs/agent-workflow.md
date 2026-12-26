@@ -6,6 +6,10 @@ applies to every change regardless of who or what wrote it — much of the day-t
 automated, it is supervised by the maintainer, and all of it is published under the maintainer's
 account. See [CONTRIBUTING](../CONTRIBUTING.md) for community rule submissions.
 
+## Agents: read the summary first
+
+An agent connected over MCP starts with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
+
 ## From issue to pull request
 
 ```mermaid
@@ -42,8 +46,9 @@ flowchart LR
    the check's body scan finds while GitHub's closing-reference parser deliberately does not resolve
    keywords inside code spans; the issue closes only at the final stage's PR.
 5. **Work.** Tests come with the change. Before leaving draft, run the full local gate (gofmt,
-   `go vet`, race-enabled tests, the disposable-PostgreSQL integration suite, plus the dashboard build
-   or the rule-feed check when those areas change) and paste the summary into the PR. See the
+   `go vet`, race-enabled tests, the disposable-PostgreSQL integration suite and its complete
+   generated matrix tests without the race detector, plus the dashboard build or the rule-feed check
+   when those areas change) and paste the summary into the PR. See the
    [development guide](development.md).
 6. **Review.** A reviewer who did not write the change reviews it against the issue's acceptance
    criteria and reruns the gate, then posts a verdict comment (below). Requested changes go back to
@@ -58,6 +63,21 @@ flowchart LR
      label.
 
    The merge closes the issue and deletes the branch.
+
+## Documentation-only changes
+
+A pull request or merge-queue group whose changed files are all documentation skips the code,
+database, browser and image checks, which GitHub counts as passed, and runs a light check instead:
+relative links, heading anchors and picture links exist, and the changelog fragments are valid.
+Documentation is `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md` and plain Markdown, text, image
+or JSON files under `changelog.d/` and `docs/`, except `docs/management-api/**`, `docs/glossary.md`
+and `skills/**`, which ship inside the product and always get the full checks. A rename counts under
+both its old and its new path; code files inside `docs/`, symbolic links, executable files and
+anything else count as code. Any mixed change, an unreadable file list or a failed decision runs
+every check, and the merge queue decides for the whole group. `scripts/doc-only.py` holds the rule;
+each check runs once per pull request commit and once per merge-queue entry. A documentation-only
+merge to `main` does not rebuild `latest` unless the published image was built before the last code
+change. Release tags, the nightly build and manual runs always run in full.
 
 ## Review verdicts and the rework loop
 

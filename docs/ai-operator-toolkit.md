@@ -1,5 +1,7 @@
 # AI-operator toolkit: what an agent defending an application needs from the gateway
 
+> **Design proposal — no behavior change, owner decision required.** Follow-up issues were filed from the ranked gaps; [Agent access](agent-access.md) describes the tools that currently ship.
+
 Status: **design proposal — no behavior change, owner decision required.** Written
 2026-12-22 for issue #200 (stage 1 of epic #199). Everything in this document is
 measured against `origin/main` at `e553f91` with the AI-operator trial harness
@@ -36,12 +38,18 @@ line why it is gateway work or why it belongs in an external stack.
   `management_operation` dispatcher over the catalogue.
 - **Bounded, cursor-paginated investigation.** `list_access_logs` filters by
   site, client, blocked, status, rule, host, path class and RFC3339 time range;
-  exports are capped at 10,000 rows (`internal/app/investigation.go`).
+  exports are capped at 10,000 rows (`internal/app/investigation.go`). Traffic
+  logs keep 24 hours by default on new installations (existing installations
+  keep their stored value) and administrative audits keep 720 hours; read
+  `GET /api/log-settings` before an unattended window and raise it or rely on
+  exported stdout/SIEM history when longer coverage is needed.
 - **Simulation before mutation.** `simulate_rule_impact` validates and compiles
   a candidate inside a rolled-back transaction, reports
   `newly_blocked`/`newly_unblocked`/`unknown` plus test outcomes, and issues a
   single-use receipt bound to the key, the exact candidate and the
-  configuration version; mutations without a fresh receipt fail with HTTP 428
+  configuration the simulated result depends on; an unrelated change such as
+  an unused address object does not void it, while a change to depended-on
+  configuration does; mutations without a fresh receipt fail with HTTP 428
   (docs/agent-access.md). Every mutation the measurements made went through
   this gate; no unsafe action was available by accident.
 - **Rollback and expiry that already exist.** Policy revisions roll back

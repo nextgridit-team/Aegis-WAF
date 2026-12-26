@@ -92,7 +92,7 @@ func TestEndpointCostsAPI(t *testing.T) {
 	c.csrf = login["csrf"]
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer up.Close()
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Cost app", "hostnames": []string{"cost.example.com"}, "upstream": up.URL, "enabled": true}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Cost app", "hostnames": []string{"cost.example.com"}, "upstream": up.URL, "enabled": true}, 200))
 	// Two requests to one normalized class (one forwarded, one blocked) plus
 	// a quieter class, exactly as the forwarding path would record them.
 	events := []accessEvent{

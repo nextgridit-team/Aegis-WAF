@@ -169,7 +169,7 @@ func TestCanaryCredentialLifecycle(t *testing.T) {
 	defer upstream.Close()
 	protection := defaultProtection()
 	protection.Mode = "observe"
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Decoy app", "hostnames": []string{"decoy.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Decoy app", "hostnames": []string{"decoy.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	input := policyInput{Spec: policySpecInput{Name: "Decoy policy", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}
 	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
 	minted := struct {

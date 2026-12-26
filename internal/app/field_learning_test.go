@@ -244,7 +244,7 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 	// carry the option: the policy overlay wins and learning stays off.
 	protection := defaultProtection()
 	protection.FieldLearning = &fieldLearningSettings{Mode: "observe"}
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Field learning app", "hostnames": []string{"fields.test"}, "upstream": upstreamURL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Field learning app", "hostnames": []string{"fields.test"}, "upstream": upstreamURL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	policy := mustID(t, api.call("POST", "/api/policies", fieldLearningPolicyInput(t, "No learning", site, nil), 200))
 	if e := a.refresh(ctx); e != nil {
 		t.Fatal(e)
@@ -321,7 +321,7 @@ func TestFieldLearningPolicySpecEndToEnd(t *testing.T) {
 func TestFieldLearningGateEndToEnd(t *testing.T) {
 	a, api, upstreamURL := fieldLearningAPI(t)
 	ctx := context.Background()
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Field learning gate app", "hostnames": []string{"gate.test"}, "upstream": upstreamURL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Field learning gate app", "hostnames": []string{"gate.test"}, "upstream": upstreamURL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	input := fieldLearningPolicyInput(t, "Learning gate", site, &fieldLearningSettings{Mode: "observe"})
 	policy := mustID(t, api.call("POST", "/api/policies", input, 200))
 	revision := int64(1)

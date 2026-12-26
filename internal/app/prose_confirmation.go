@@ -44,7 +44,9 @@ import (
 // confirmation (issue #231, markup_confirmation.go) removes HTML-tag weight
 // on inert markup. 930120 does not count on text that mentions a file (issue
 // #371, file_mentions.go), and 932280 not on the counts of regular
-// expressions (issue #397, regex_counts.go). 942100, 942151 and 933160 do not
+// expressions (issue #397, regex_counts.go). 600010 and the Unix command rules
+// 932230, 932235 and 932250 do not count on a directory distinguished name or
+// configurable filter (issue #570, directory_settings.go). 942100, 942151 and 933160 do not
 // count on calculations (issue #432, calculation_confirmation.go), 942100
 // not on a percentage in front of a bracket (issue #483,
 // percentage_confirmation.go), and 942100 and 942151 not on ordinary function
@@ -54,7 +56,12 @@ import (
 // statement behind a number unless no verb at a place the rule matches can
 // begin a statement (issue #518, statement_waiver.go). 600010 and 932130 do
 // not count on route path patterns in configuration fields (issue #499,
-// route_path_confirmation.go).
+// route_path_confirmation.go). 932235 does not count on restaurant menu
+// allergen legends whose whole field is a menu document (issue #568,
+// menu_legends.go). 944130 does not count on a Java exception report in a
+// request argument or a form or text request body (issue #492,
+// java_exceptions.go). 941170 does not count on a theme custom CSS stylesheet
+// with a font or theme import (issue #569, css_stylesheet.go).
 
 // proseBlockingRule is CRS's inbound anomaly evaluation; it runs as "pass" and
 // Aegis applies the threshold after removing unconfirmed prose weight.
@@ -172,9 +179,9 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
-	// unixCommands is the pattern of 932235, for sentence confirmation (#334);
-	// nil without prose confirmation.
-	unixCommands *regexp.Regexp
+	// unixCommands are the patterns of 932230, 932235 and 932250, for sentence
+	// confirmation (#334, #500); nil without prose confirmation.
+	unixCommands map[int]*regexp.Regexp
 	// mailHeaders is the pattern of 600020, for mail confirmation (#355); nil
 	// without prose confirmation or without the detection pack.
 	mailHeaders *regexp.Regexp
@@ -268,6 +275,8 @@ type waiverContext struct {
 	structured structuredArguments
 	// percentages is the per-argument memo of percentage_confirmation.go.
 	percentages percentageArguments
+	// stylesheets is the per-argument memo of css_stylesheet.go.
+	stylesheets stylesheetArguments
 	// expressions is the per-argument memo of function_call_confirmation.go.
 	expressions expressionArguments
 	markup      waiverFamily
@@ -278,8 +287,10 @@ type waiverContext struct {
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
 	sentences  sentenceArguments
-	image      waiverFamily
-	images     imageArguments
+	// javaExceptions is the per-argument memo of java_exceptions.go.
+	javaExceptions javaArguments
+	image          waiverFamily
+	images         imageArguments
 	// template: the ${name} text waiver's rule ids (#305).
 	template   waiverFamily
 	templates  templateArguments
@@ -294,6 +305,8 @@ type waiverContext struct {
 func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, data types.MatchData) bool {
 	check := func() bool { return proseArgument(state, data, w.modes) }
 	switch {
+	case directorySettingRule(id) && directorySetting(state, data):
+		return true
 	case w.calculationArgument(state, id, data):
 		return true
 	case w.geometryArgument(state, id, data):
@@ -304,10 +317,11 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		return true
 	case (id == filterRule || id == shellExpressionRule) && onlyRoutePathPatterns(argumentValues(state, data)):
 		return true
-	case id == shellExpressionRule && w.modes.unixCommands != nil:
+	case id == shellExpressionRule && w.modes.unixCommands[unixCommandRule] != nil:
+		commands := w.modes.unixCommands[unixCommandRule]
 		check = func() bool {
 			values := argumentValues(state, data)
-			return onlyTagParentheses(w.modes.unixCommands, values) || onlyMathNotation(id, values)
+			return onlyTagParenthesesFiles(commands, w.modes.files, values) || onlyMathNotation(id, values)
 		}
 	case id == phpVariableCallRule:
 		check = func() bool { return onlyMathNotation(id, argumentValues(state, data)) }
@@ -326,6 +340,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 		check = func() bool { return onlyQuotesMail(w.modes.mailHeaders, argumentValues(state, data)) }
 	case id == filterRule:
 		check = func() bool { return onlyFilterLookalikes(argumentValues(state, data)) }
+	case id == cssImportRule && w.cssStylesheetClaimed(state, data):
+		return true
 	case !proseConfirmable(id):
 		return false
 	case xmlMatchVariable(data.Variable().Name()):
@@ -436,11 +452,26 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 			if !w.statementWaivable(state, id, data) {
 				continue
 			}
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
 	}
+}
+
+// inboundAnomalyScore reads CRS's inbound anomaly score from the transaction
+// state when the engine exposes it. The live threshold decision and the
+// explanation both report this one value.
+func inboundAnomalyScore(tx types.Transaction) (int, bool) {
+	state, ok := tx.(plugintypes.TransactionState)
+	if !ok {
+		return 0, false
+	}
+	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
+	if e != nil {
+		return 0, false
+	}
+	return score, true
 }
 
 // proseDecision applies the anomaly threshold with unconfirmed weight
@@ -472,33 +503,35 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	if !ok {
 		return true, true, outcome
 	}
-	score, e := strconv.Atoi(strings.Join(state.Variables().TX().Get("blocking_inbound_anomaly_score"), ""))
-	if e != nil {
+	score, ok := inboundAnomalyScore(tx)
+	if !ok {
 		return true, true, outcome
 	}
 	ctx := waiverContext{
 		proseVerdicts: map[proseVerdict]bool{},
 
-		modes:       modes,
-		prose:       waiverFamily{seen: map[int]bool{}},
-		graphql:     waiverFamily{seen: map[int]bool{}},
-		richText:    waiverFamily{seen: map[int]bool{}},
-		search:      waiverFamily{seen: map[int]bool{}},
-		structured:  structuredArguments{},
-		percentages: percentageArguments{},
-		expressions: expressionArguments{},
-		quoted:      waiverFamily{seen: map[int]bool{}},
-		quotedArgs:  placeholderArguments{},
-		sentences:   sentenceArguments{},
-		arguments:   markupArguments{},
-		markup:      waiverFamily{seen: map[int]bool{}},
-		image:       waiverFamily{seen: map[int]bool{}},
-		images:      imageArguments{},
-		odata:       odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
-		odataRules:  waiverFamily{seen: map[int]bool{}},
-		domain:      waiverFamily{seen: map[int]bool{}},
-		template:    waiverFamily{seen: map[int]bool{}},
-		templates:   templateArguments{},
+		modes:          modes,
+		prose:          waiverFamily{seen: map[int]bool{}},
+		graphql:        waiverFamily{seen: map[int]bool{}},
+		richText:       waiverFamily{seen: map[int]bool{}},
+		search:         waiverFamily{seen: map[int]bool{}},
+		structured:     structuredArguments{},
+		percentages:    percentageArguments{},
+		stylesheets:    stylesheetArguments{},
+		expressions:    expressionArguments{},
+		quoted:         waiverFamily{seen: map[int]bool{}},
+		quotedArgs:     placeholderArguments{},
+		sentences:      sentenceArguments{},
+		javaExceptions: javaArguments{},
+		arguments:      markupArguments{},
+		markup:         waiverFamily{seen: map[int]bool{}},
+		image:          waiverFamily{seen: map[int]bool{}},
+		images:         imageArguments{},
+		odata:          odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
+		odataRules:     waiverFamily{seen: map[int]bool{}},
+		domain:         waiverFamily{seen: map[int]bool{}},
+		template:       waiverFamily{seen: map[int]bool{}},
+		templates:      templateArguments{},
 	}
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)

@@ -93,8 +93,8 @@ func TestResponseStatusBreakdownIntegration(t *testing.T) {
 	var login map[string]string
 	json.Unmarshal(c.call("POST", "/api/login", map[string]string{"username": "admin", "password": "response dashboard test password"}, 200), &login)
 	c.csrf = login["csrf"]
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "First proxy", "hostnames": []string{"first.test"}, "upstream": "http://127.0.0.1:18081", "enabled": true}, 200))
-	other := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Second proxy", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:18082", "enabled": true}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "First proxy", "hostnames": []string{"first.test"}, "upstream": "http://127.0.0.1:18081", "enabled": true}, 200))
+	other := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Second proxy", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:18082", "enabled": true}, 200))
 	object := mustID(t, c.call("POST", "/api/address-objects", map[string]string{"name": "Office monitor", "value": "198.51.100.4"}, 200))
 	batch := []accessEvent{{site: site, status: 403, responseSource: "upstream"}, {site: site, status: 403, responseSource: "waf", blocked: true}, {site: site, status: 502, responseSource: "upstream"}, {site: other, status: 502, responseSource: "gateway_error"}, {site: other, status: 403}}
 	for n := range batch {

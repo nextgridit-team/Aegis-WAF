@@ -36,8 +36,8 @@ func fingerprintSites(t *testing.T, c *testAPI, upstream *httptest.Server) (int6
 	now := time.Now()
 	chain, key := testCertificate(t, []string{"fp.example.com", "fp2.example.com"}, 300, now.Add(-time.Hour), now.Add(24*time.Hour))
 	certID := mustID(t, c.call("POST", "/api/certificates", map[string]string{"name": "FP TLS", "chain_pem": chain, "private_key_pem": key}, 200))
-	optedIn := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Fingerprinted", "hostnames": []string{"fp.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": false, "enabled": true}, 200))
-	defaultOff := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Not fingerprinted", "hostnames": []string{"fp2.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": false, "enabled": true}, 200))
+	optedIn := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Fingerprinted", "hostnames": []string{"fp.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": false, "enabled": true}, 200))
+	defaultOff := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Not fingerprinted", "hostnames": []string{"fp2.example.com"}, "upstream": upstream.URL, "certificate_id": certID, "redirect_https": false, "enabled": true}, 200))
 	return optedIn, defaultOff
 }
 

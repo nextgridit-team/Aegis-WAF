@@ -4,12 +4,15 @@ import type { ManagedSignatureResult } from "./signature-sets";
 import type { PolicySummary } from "./policy-page";
 import type { HeaderSettings } from "./headers";
 import type { Protection } from "./dashboard";
+import type { ProtectionStatus, ProtectionTotals } from "./protection-status";
 export type RecoveryDependency = {
   kind: string;
   detail: string;
   action: string;
 };
 export type Site = {
+  protection_status?: ProtectionStatus;
+  upstream_problem?: string;
   access_required?: boolean;
   recovery_pending?: boolean;
   recovery_dependencies?: RecoveryDependency[];
@@ -104,6 +107,7 @@ export type Access = {
   rule_results: { rule_id: number; action: string; result: string }[];
 };
 export type State = {
+  protection_totals: ProtectionTotals;
   sites: Site[];
   certs: Certificate[];
   accounts: Account[];

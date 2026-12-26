@@ -45,7 +45,7 @@ func mailHeaderPattern(pack detectionPack) *regexp.Regexp {
 	if len(found) != 1 {
 		return nil
 	}
-	pattern, e := regexp.Compile("(?sm)" + strings.ReplaceAll(string(found[0][1]), `\"`, `"`))
+	pattern, e := regexp.Compile("(?s)" + strings.ReplaceAll(string(found[0][1]), `\"`, `"`))
 	if e != nil {
 		return nil
 	}

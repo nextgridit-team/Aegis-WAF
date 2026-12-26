@@ -6,9 +6,16 @@ import {
 import { makeApplicationAccess } from "./application-access";
 import { makeActivityPage } from "./activity";
 import { makeApplications } from "./applications";
+import {
+  countProtectionTotals,
+  emptyProtectionTotals,
+  protectionFixButtons,
+  type ProtectionStatus,
+  type ProtectionTotals,
+} from "./protection-status";
 import { installContextHelp } from "./context-help";
 import { botChallengeMarkup, readBotChallenge } from "./bot-challenge";
-import { makeLiveMap } from "./live-map";
+import { makeLivePage } from "./live-page";
 import {
   makeAddressObjects,
   emptyInventory,
@@ -71,6 +78,7 @@ const root = document.querySelector<HTMLDivElement>("#app")!;
 let addressInventory: AddressInventory = emptyInventory;
 let state: State = {
   dns: [],
+  protection_totals: emptyProtectionTotals(),
   sites: [],
   certs: [],
   accounts: [],
@@ -130,16 +138,33 @@ async function api<T>(
   return data as T;
 }
 async function fetchState(): Promise<State> {
-  const [sites, certs, accounts, jobs, gateway, dns] = await Promise.all([
-    api<Site[]>("/sites"),
-    api<Certificate[]>("/certificates"),
-    api<Account[]>("/acme/accounts"),
-    api<Job[]>("/acme/jobs"),
-    api<Gateway>("/status"),
-    api<DNSCredential[]>("/dns/credentials"),
-  ]);
+  const [siteResponse, certs, accounts, jobs, gateway, dns] = await Promise.all(
+    [
+      api<Site[] | { applications: Site[]; protection_totals: ProtectionTotals }>(
+        "/sites?include_totals=1",
+      ),
+      api<Certificate[]>("/certificates"),
+      api<Account[]>("/acme/accounts"),
+      api<Job[]>("/acme/jobs"),
+      api<Gateway>("/status"),
+      api<DNSCredential[]>("/dns/credentials"),
+    ],
+  );
+  let sites: Site[];
+  let protection_totals: ProtectionTotals;
+  if (Array.isArray(siteResponse)) {
+    sites = siteResponse;
+    protection_totals = countProtectionTotals(
+      sites.map((site) => site.protection_status),
+    );
+  } else {
+    sites = siteResponse.applications || [];
+    protection_totals =
+      siteResponse.protection_totals ||
+      countProtectionTotals(sites.map((site) => site.protection_status));
+  }
   addressInventory = await addressUI.load();
-  return { sites, certs, accounts, jobs, gateway, dns };
+  return { sites, protection_totals, certs, accounts, jobs, gateway, dns };
 }
 function notice(message: string, error = false) {
   const area =
@@ -238,7 +263,7 @@ function shell() {
     ["system", "activity", "System"],
     ["account", "key", "Account"],
   ];
-  root.innerHTML = `<div class="app-shell"><aside class="sidebar"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">${nav.map(([id, i, label]) => `<a href="#${id}" ${page === id || (id === "rules" && (page === "rule-feeds" || page === "signature-sets")) ? 'aria-current="page"' : ""}>${icon(i)}<span>${label}</span>${id === "certificates" && state.certs.length ? `<span class="nav-count" aria-hidden="true">${state.certs.length}</span>` : ""}</a>`).join("")}<div class="nav-divider"></div><a href="#authorities" ${page === "authorities" ? 'aria-current="page"' : ""}>${icon("key")}<span>Certificate authorities</span></a></nav><div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><div class="workspace"><header class="topbar"><span>Workspace <span class="breadcrumb">/</span> <strong>${{ "live-map": "Live traffic map", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" }[page]}</strong></span><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection"><span></span>Gateway connected</div></div></header><main id="content"><div id="message" aria-live="polite"></div><div id="view"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span><span>Certificate management & reverse proxy</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
+  root.innerHTML = `<div class="app-shell"><aside class="sidebar"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><div class="nav-label">WORKSPACE</div><nav aria-label="Main navigation">${nav.map(([id, i, label]) => `<a href="#${id}" ${page === id || (id === "rules" && (page === "rule-feeds" || page === "signature-sets")) ? 'aria-current="page"' : ""}>${icon(i)}<span>${label}</span>${id === "certificates" && state.certs.length ? `<span class="nav-count" aria-hidden="true">${state.certs.length}</span>` : ""}</a>`).join("")}<div class="nav-divider"></div><a href="#authorities" ${page === "authorities" ? 'aria-current="page"' : ""}>${icon("key")}<span>Certificate authorities</span></a></nav><div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><div class="workspace"><header class="topbar"><span>Workspace <span class="breadcrumb">/</span> <strong>${{ "live-map": "Live traffic", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" }[page]}</strong></span><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection"><span></span>Gateway connected</div></div></header><main id="content"><div id="message" aria-live="polite"></div><div id="view"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span><span>Certificate management & reverse proxy</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
   document.getElementById("editor")!.addEventListener("close", () => {
     if (returnFocus?.isConnected) returnFocus.focus();
   });
@@ -301,7 +326,7 @@ async function render() {
   const view = document.getElementById("view");
   if (!view) return;
   view.classList.toggle("applications-view", page === "applications");
-  document.title = `${({ "live-map": "Live traffic map", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" } as Record<string, string>)[page]} · Aegis WAF`;
+  document.title = `${({ "live-map": "Live traffic", "address-objects": "Address objects", "rule-feeds": "Rules", "signature-sets": "Rules", policies: "Policies", alerts: "Alerts", system: "System", ai: "Agent access", dashboard: "Dashboard", certificates: "Certificates", applications: "Applications", "application-access": "Application access", authorities: "Certificate authorities", activity: "Activity", rules: "Rules", traffic: "Traffic", account: "Account" } as Record<string, string>)[page]} · Aegis WAF`;
   if (page === "dashboard")
     await dashboardUI.mount(
       view,
@@ -309,6 +334,7 @@ async function render() {
       new URLSearchParams(location.hash.split("?")[1]).get("site_id") ??
         undefined,
       state.gateway.management_plaintext_non_loopback,
+      role !== "read_only",
     );
   if (page === "applications") {
     const match = location.hash.match(/^#applications\/(\d+)$/);
@@ -319,8 +345,8 @@ async function render() {
     const html = await policyPage.render();
     if (stamp === epoch) view.innerHTML = html;
   }
-  if (page !== "live-map") liveMapUI.stop();
-  if (page === "live-map") await liveMapUI.mount(view);
+  if (page !== "live-map") livePageUI.stop();
+  if (page === "live-map") await livePageUI.mount(view);
   if (page === "application-access") await applicationAccessPage.render(view);
   if (page === "ai") await aiPage.render(view);
   if (page === "system") await systemPage.render(view);
@@ -493,9 +519,18 @@ function siteProtectionMarkup(p: Protection, policies: PolicySummary[] = []) {
 async function siteForm(site?: Site, certificate?: Certificate) {
   const initialPolicies = site
     ? []
-    : await api<{ id: number; spec: { name: string; mode: string } }[]>(
-        "/policies",
-      );
+    : await api<
+        {
+          id: number;
+          built_in?: boolean;
+          built_in_key?: string;
+          spec: { name: string; mode: string };
+        }[]
+      >("/policies");
+  const defaultInitialPolicy =
+    initialPolicies.find(
+      (p) => p.built_in_key === "baseline-protection-observe",
+    ) || initialPolicies.find((p) => p.built_in && p.spec.mode === "observe");
   const c = site
     ? state.certs.find((c) => c.id === site.certificate_id)
     : certificate;
@@ -509,7 +544,7 @@ async function siteForm(site?: Site, certificate?: Certificate) {
       )
       .join(
         "",
-      )}</select>${check("redirect_https", "Redirect HTTP to HTTPS", site?.redirect_https ?? Boolean(c), c ? "" : "disabled")}${!site ? `<label class="field">Initial protection policy<select name="initial_policy_id" aria-label="Initial protection policy"><option value="">Local application settings · no policy assignment</option>${initialPolicies.map((p) => `<option value="${p.id}">${esc(p.spec.name)} · ${esc(p.spec.mode)}</option>`).join("")}</select></label><small>Choose Baseline protection for the included CRS policy, or keep local settings. Policy assignment replaces local bot/flood and standalone-rule activation. Manage later assignments in Policies.</small>` : ""}${siteProtectionMarkup(site?.protection || defaultProtection, site?.policies || [])}${headerMarkup(site?.headers)}<details class="advanced"><summary>Advanced settings</summary>${check("preserve_host", "Preserve the original Host header", site?.preserve_host ?? true)}${check("enabled", "Enable routing", site?.enabled ?? true)}<div class="form-divider"></div><label class="field" for="site-block-title">Visitor block page</label><small>Website visitors denied by a security policy see a small page carrying a request ID they can quote for support. Add optional contact details in plain text.</small>${field("block_title", "Page title", site?.block_title || "", "text", 'maxlength="80" placeholder="Access denied — example service"')}${field("block_contact", "Contact line", site?.block_contact || "", "text", 'maxlength="200" placeholder="security@example.com"')}${field("block_reference", "Reference line", site?.block_reference || "", "text", 'maxlength="80" placeholder="Reference to quote when contacting support"')}</details>${actions("Save application")}</form>`,
+      )}</select>${check("redirect_https", "Redirect HTTP to HTTPS", site?.redirect_https ?? Boolean(c), c ? "" : "disabled")}${!site ? `<label class="field">Initial protection policy<select name="initial_policy_id" aria-label="Initial protection policy"><option value="0" ${defaultInitialPolicy ? "" : "selected"}>Local application settings · no policy assignment</option>${initialPolicies.map((p) => `<option value="${p.id}" ${p.id === defaultInitialPolicy?.id ? "selected" : ""}>${esc(p.spec.name)} · ${esc(p.spec.mode)}</option>`).join("")}</select></label><small>New applications start with Baseline protection (Observe), which records matches without blocking. Choose another policy or no policy before saving. Policy assignment replaces local bot/flood and standalone-rule activation. Manage later assignments in Policies.</small>` : ""}${siteProtectionMarkup(site?.protection || defaultProtection, site?.policies || [])}${headerMarkup(site?.headers)}<details class="advanced"><summary>Advanced settings</summary>${check("preserve_host", "Preserve the original Host header", site?.preserve_host ?? true)}${check("enabled", "Enable routing", site?.enabled ?? true)}<div class="form-divider"></div><label class="field" for="site-block-title">Visitor block page</label><small>Website visitors denied by a security policy see a small page carrying a request ID they can quote for support. Add optional contact details in plain text.</small>${field("block_title", "Page title", site?.block_title || "", "text", 'maxlength="80" placeholder="Access denied — example service"')}${field("block_contact", "Contact line", site?.block_contact || "", "text", 'maxlength="200" placeholder="security@example.com"')}${field("block_reference", "Reference line", site?.block_reference || "", "text", 'maxlength="80" placeholder="Reference to quote when contacting support"')}</details>${actions("Save application")}</form>`,
   );
   const select = document.getElementById(
     "site-certificate",
@@ -573,6 +608,79 @@ async function siteForm(site?: Site, certificate?: Certificate) {
       "Application saved. Changes reach replicas during their next configuration refresh.",
     );
   });
+}
+type FixPolicy = {
+  id: number;
+  revision: number;
+  spec: { name: string; mode: string };
+  applications: { site_id: number; source_cidrs: string[] }[];
+};
+async function protectionFix(
+  siteID: number,
+  fix: string,
+  addresses: string[] | null,
+) {
+  const site = state.sites.find((s) => s.id === siteID);
+  if (!site) return;
+  let policies: FixPolicy[] = [];
+  try {
+    policies = await api<FixPolicy[]>("/policies");
+  } catch {
+    policies = [];
+  }
+  const revisions = policies.map((p) => ({ id: p.id, revision: p.revision }));
+  const apply = async () => {
+    await api(`/sites/${siteID}/protection/fix`, "POST", {
+      action: fix,
+      ...(addresses ? { addresses } : {}),
+      revisions,
+    });
+    closeEditor();
+    await refresh();
+    notice(
+      fix === "watch"
+        ? "Started watching. The gateway now reports this application's protection status."
+        : "Started blocking. The gateway now reports this application's protection status.",
+    );
+  };
+  if (fix === "watch") {
+    await apply();
+    return;
+  }
+  const watching = (site.protection_status?.scopes || []).filter(
+    (scope) => scope.level === "watching",
+  );
+  const scopedClients = watching
+    .filter((scope) => scope.addresses.length)
+    .map((scope) => scope.addresses.join(", "));
+  const scopeText =
+    watching.some((scope) => !scope.addresses.length) || !scopedClients.length
+      ? "every client"
+      : `clients in ${scopedClients.join(" and ")}`;
+  const sharedNotes: string[] = [];
+  for (const scope of watching) {
+    for (const policy of scope.policies) {
+      const full = policies.find((p) => p.id === policy.id);
+      if (!full) continue;
+      const others = full.applications
+        .filter((a) => a.site_id !== siteID)
+        .map(
+          (a) =>
+            state.sites.find((s) => s.id === a.site_id)?.name ||
+            `Application ${a.site_id}`,
+        );
+      if (others.length && !sharedNotes.includes(policy.name)) {
+        sharedNotes.push(
+          `<p><strong>${esc(policy.name)} is shared.</strong> This application moves to a matching blocking policy; the shared policy is not switched to Block. Other applications: ${others.map(esc).join(", ")}.</p>`,
+        );
+      }
+    }
+  }
+  openEditor(
+    "Start blocking",
+    `<p>This changes <strong>${esc(site.name)}</strong> only and starts blocking matching attacks for ${esc(scopeText)}. Real visitors may now be blocked.</p>${sharedNotes.join("")}<form id="protection-fix-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Start blocking">Start blocking</button></div></form>`,
+  );
+  formHandler("protection-fix-form", apply);
 }
 root.addEventListener("click", async (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>(
@@ -659,6 +767,13 @@ root.addEventListener("click", async (e) => {
       case "edit-site":
         await siteForm(state.sites.find((s) => s.id === id));
         break;
+      case "protection-fix": {
+        const addresses = b.dataset.addresses
+          ? (JSON.parse(decodeURIComponent(b.dataset.addresses)) as string[])
+          : null;
+        await protectionFix(id, b.dataset.fix || "watch", addresses);
+        break;
+      }
       case "connect": {
         const c = state.certs.find((c) => c.id === id);
         if (page !== "applications") {
@@ -772,6 +887,7 @@ const applicationsUI = makeApplications({
   formHandler,
   notice,
   refresh,
+  canManage: () => role !== "read_only",
 });
 const requestDetails = makeRequestDetails({
   api,
@@ -973,7 +1089,7 @@ const policyUI = makePolicyUI({
   refresh,
   notice,
 });
-const liveMapUI = makeLiveMap({ api, sites: () => state.sites, handleError });
+const livePageUI = makeLivePage({ api, sites: () => state.sites, handleError });
 const addressUI = makeAddressObjects({
   api,
   openEditor,

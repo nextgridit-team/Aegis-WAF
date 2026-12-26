@@ -17,7 +17,7 @@ import (
 func contractSite(t *testing.T, c testAPI, name string) int64 {
 	t.Helper()
 	host := strings.ReplaceAll(strings.ToLower(name), " ", "-")
-	return mustID(t, c.call("POST", "/api/sites", map[string]any{
+	return mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0,
 		"name": name, "hostnames": []string{host + ".test"}, "upstream": "http://127.0.0.1:9", "enabled": true,
 	}, 200))
 }

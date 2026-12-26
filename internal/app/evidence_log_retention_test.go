@@ -13,6 +13,9 @@ func TestEvidenceGlobalWindowBeforeCleanup(t *testing.T) {
 	t.Parallel()
 	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
+	if _, err := a.db.Exec(ctx, "UPDATE log_settings SET retention_hours=6 WHERE id"); err != nil {
+		t.Fatal(err)
+	}
 	// Keep an old sample physically present, with a future per-site expiry.
 	// Reads must enforce the shorter global window without relying on cleanup.
 	for _, sample := range []struct {

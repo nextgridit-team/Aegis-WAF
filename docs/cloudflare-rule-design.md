@@ -59,7 +59,7 @@ Every detection event should identify application, component, group/version, rul
 
 ## Implementation status and next increment
 
-Current implementation: application routing/TLS, basic bot modes, configurable per-client and whole-application rate/burst budgets, trusted proxy identity, application/global telemetry, individual site-scoped JSON rules, named URL candidate subscriptions, and explicit draft import. Application create/edit saves routing and bot/flood settings atomically. Current bot signals are user-agent signatures, and current flood counters are per replica; neither is equivalent to Cloudflare's distributed detection/mitigation platform.
+Implementation status at the time of this note (2026-10-24): application routing/TLS, basic bot modes, configurable per-client and whole-application rate/burst budgets, trusted proxy identity, application/global telemetry, individual site-scoped JSON rules, named URL candidate subscriptions, and explicit draft import. Application create/edit saved routing and bot/flood settings atomically. Bot signals were user-agent signatures, and flood counters were per replica; neither is equivalent to Cloudflare's distributed detection/mitigation platform.
 
 Next structural increment: implement reusable rule/group storage, versioned membership and application attachments, then migrate existing site-scoped rules into an application-local group without changing effective enforcement. Feed review/import can then target a group draft rather than immediately producing site-scoped copies. Add app type/coverage guidance and group/rule-level event attribution together. Keep current rule activation, expiry and rollback behavior until migration semantics are explicitly implemented and tested.
 
@@ -67,4 +67,4 @@ After that, add targeted endpoint rate policies (path/method, counting key, peri
 
 ## Implemented foundation update
 
-The policy page now publishes frozen signature groups, shared bot/flood settings, and application assignments, including ordered source-CIDR policy selection with a mandatory default. Rules and Rule feeds share one workspace. See [current policy behavior and limits](policies.md). Endpoint counting rules, coverage recommendations and score-based decisions remain future work; the earlier recommendations above are design context.
+The policy page now publishes frozen signature groups, shared bot/flood settings, and application assignments, including ordered source-CIDR policy selection with a mandatory default. Rules and Rule feeds share one workspace. See [current policy behavior and limits](policies.md). [Policies](policies.md) and [client risk scoring](client-risk-scoring.md) cover endpoint rate overrides and score-based decisions today; coverage recommendations remain future work; the earlier recommendations above are design context.

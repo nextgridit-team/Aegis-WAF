@@ -34,7 +34,7 @@ func compositionFixture(t *testing.T) (*App, testAPI, int64) {
 	api.csrf = login["csrf"]
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
 	t.Cleanup(up.Close)
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Composition app", "hostnames": []string{"stack.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Composition app", "hostnames": []string{"stack.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	return a, api, site
 }
 
@@ -260,7 +260,7 @@ func TestPolicyStackCombinationSharesEngineAcrossSites(t *testing.T) {
 		t.Fatal(e)
 	}
 	api.call("POST", "/api/signature-sets", map[string]any{"id": set.ID}, 200)
-	second := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Second app", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	second := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Second app", "hostnames": []string{"second.test"}, "upstream": "http://127.0.0.1:1", "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	for _, target := range []int64{site, second} {
 		paranoiaOne := compositionPolicy("Paranoia one", "block", nil, target, []string{"10.0.0.0/8"}, 10)
 		paranoiaOne.Spec.ManagedSignatures = managedSignatureOptions{SetID: set.ID, Mode: "block", Paranoia: 1, Threshold: 10, OutboundThreshold: 5, ResponseBodyLimit: 256 << 10}
@@ -437,6 +437,60 @@ func TestPolicyStackRejectsOversizedExclusionUnion(t *testing.T) {
 	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
 	mustID(t, api.call("POST", "/api/policies", first, 200))
 	api.call("POST", "/api/policies", second, 409)
+}
+
+// The stacked client-risk ladder acts on traffic: a scope whose Block member
+// enforces the tier ladder blocks a probing client (429) while the second
+// member keeps observing, and the standing block holds on the next request.
+func TestPolicyStackEnforcesClientRiskTierLadder(t *testing.T) {
+	t.Parallel()
+	a, api, site := compositionFixture(t)
+	enforcing := compositionPolicy("Enforcing member", "block", nil, site, nil, 10)
+	enforcing.Spec.ClientRisk = &clientRiskSettings{Mode: "enforce", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 4, Block: 5, LongBlock: 100}, BlockMinutes: 10, EscalationFactor: 2}
+	observing := compositionPolicy("Observing member", "observe", nil, site, nil, 20)
+	observing.Spec.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 4, Block: 5, LongBlock: 100}, BlockMinutes: 10, EscalationFactor: 2}
+	mustID(t, api.call("POST", "/api/policies", enforcing, 200))
+	mustID(t, api.call("POST", "/api/policies", observing, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	// Weight-1 scanner paths with the block tier at 5: the fifth probe is
+	// the boundary-crossing request the ladder acts on.
+	for i := 0; i < 4; i++ {
+		if code := compositionRequest(a, "/.env", "198.51.100.7:4000"); code != 202 {
+			t.Fatalf("probe %d below the block tier must forward, got %d", i+1, code)
+		}
+	}
+	if code := compositionRequest(a, "/.env", "198.51.100.7:4000"); code != 429 {
+		t.Fatalf("the block-tier probe must be refused, got %d", code)
+	}
+	if code := compositionRequest(a, "/.env", "198.51.100.7:4000"); code != 429 {
+		t.Fatalf("a standing block must hold, got %d", code)
+	}
+	// A different client keeps forwarding: the record is per client.
+	if code := compositionRequest(a, "/.env", "198.51.100.8:4000"); code != 202 {
+		t.Fatalf("an unrelated client must keep forwarding, got %d", code)
+	}
+}
+
+// A stacked scope without a Block member enforcing the ladder observes only:
+// the tier is recorded and signalled, but traffic keeps flowing.
+func TestPolicyStackObservesClientRiskWithoutBlockMember(t *testing.T) {
+	t.Parallel()
+	a, api, site := compositionFixture(t)
+	observing := compositionPolicy("Observing lead", "observe", nil, site, nil, 10)
+	observing.Spec.ClientRisk = &clientRiskSettings{Mode: "enforce", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 3, Challenge: 4, Block: 5, LongBlock: 100}, BlockMinutes: 10, EscalationFactor: 2}
+	second := compositionPolicy("Observing second", "observe", nil, site, nil, 20)
+	mustID(t, api.call("POST", "/api/policies", observing, 200))
+	mustID(t, api.call("POST", "/api/policies", second, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 8; i++ {
+		if code := compositionRequest(a, "/.env", "198.51.100.9:4000"); code != 202 {
+			t.Fatalf("probe %d must keep forwarding without a Block member, got %d", i+1, code)
+		}
+	}
 }
 
 // The snapshot cache format bumps with composition: a cache from the

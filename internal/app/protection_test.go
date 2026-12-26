@@ -150,13 +150,13 @@ func TestProtectionDashboardIntegration(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
 	defer upstream.Close()
 	makeSite := func(name string) int64 {
-		return mustID(t, c.call("POST", "/api/sites", map[string]any{"name": name, "hostnames": []string{name + ".test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false}, 200))
+		return mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": name, "hostnames": []string{name + ".test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false}, 200))
 	}
 	inline := defaultProtection()
 	inline.Mode = "observe"
 	badInline := inline
 	badInline.Mode = "invalid"
-	inlineBody := map[string]any{"name": "Inline app", "hostnames": []string{"inline.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": badInline}
+	inlineBody := map[string]any{"initial_policy_id": 0, "name": "Inline app", "hostnames": []string{"inline.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": badInline}
 	c.call("POST", "/api/sites", inlineBody, 400)
 	var inlineCount int
 	a.db.QueryRow(ctx, "SELECT count(*) FROM sites WHERE name='Inline app'").Scan(&inlineCount)

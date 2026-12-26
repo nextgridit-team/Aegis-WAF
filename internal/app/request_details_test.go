@@ -26,7 +26,7 @@ func TestRequestDetailsAllOutcomesAndRetention(t *testing.T) {
 	var login map[string]string
 	json.Unmarshal(api.call("POST", "/api/login", map[string]string{"username": "admin", "password": "request detail password 123"}, 200), &login)
 	api.csrf = login["csrf"]
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Detail app", "hostnames": []string{"details.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Detail app", "hostnames": []string{"details.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
 	spec := probeRule("path", "", "prefix", "/admin")
 	spec.Scope.SiteID = site
 	spec.Name = "Original signature"

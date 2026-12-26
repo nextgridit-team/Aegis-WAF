@@ -39,7 +39,7 @@ func riskEnforceSite(t *testing.T, api testAPI, up *httptest.Server, spec riskEn
 		p.BotChallenge = botChallengeSettings{Enabled: true, Threshold: 100, ClearanceMinutes: 30, RequestsPerSecond: 10, Burst: 20}
 		p.BotMode = "block"
 	}
-	body := map[string]any{"name": "Risk enforce " + spec.host, "hostnames": []string{spec.host}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}
+	body := map[string]any{"initial_policy_id": 0, "name": "Risk enforce " + spec.host, "hostnames": []string{spec.host}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}
 	if spec.certID > 0 {
 		body["certificate_id"] = spec.certID
 	}
@@ -348,7 +348,7 @@ func TestClientRiskEnforceNATSeparation(t *testing.T) {
 	p := defaultProtection()
 	p.ClientFingerprinting = true
 	p.ClientRisk = &clientRiskSettings{Mode: "enforce", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 2, Challenge: 3, Block: 5, LongBlock: 100}}
-	mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "NAT", "hostnames": []string{"enforce-nat.test"}, "upstream": up.URL, "certificate_id": certID, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "NAT", "hostnames": []string{"enforce-nat.test"}, "upstream": up.URL, "certificate_id": certID, "enabled": true, "redirect_https": false, "protection": p}, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}

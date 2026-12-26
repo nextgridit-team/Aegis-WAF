@@ -232,19 +232,20 @@ func TestShortListItemsFuzzShape(t *testing.T) {
 // behind a marker or a number beside an item keeps its weight.
 func TestShortListItemsSharedDecision(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := structuredRuntime(t, nil)
 	for _, value := range []string{
 		"1 update members set a=1\n* Update translations",
 		"1. drop table members\n* Create account",
 		"* Update translations\n1. Create account",
 	} {
-		result, blocked := structuredInspect(t, value, nil)
-		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+		result, blocked := structuredInspectWith(a, runtime, options, value)
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) || slices.Contains(result.ProseWaived, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
 	for _, value := range []string{"* Update translations", "- Update translations", "+ Update translations", "* Create account\n* Load more items"} {
-		result, blocked := structuredInspect(t, value, nil)
-		if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) {
+		result, blocked := structuredInspectWith(a, runtime, options, value)
+		if blocked || !slices.Equal(result.ProseWaived, []int{statementLineRule, statementRule}) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
@@ -252,9 +253,10 @@ func TestShortListItemsSharedDecision(t *testing.T) {
 
 func TestShortListItemsNextLineRefused(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := structuredRuntime(t, nil)
 	for _, value := range []string{"* Update\ndrop table members", "* Create\n+ drop table members", "* Create account\nDrop table members"} {
-		result, blocked := structuredInspect(t, value, nil)
-		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+		result, blocked := structuredInspectWith(a, runtime, options, value)
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) || slices.Contains(result.ProseWaived, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
@@ -265,6 +267,7 @@ func TestShortListItemsNextLineRefused(t *testing.T) {
 // blocked, behind every confirmed verb.
 func TestShortListItemsStatementWordRefused(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := packRuntime(t)
 	for _, value := range []string{
 		"* Rename draft folder", "- rename draft folder", "+ rename draft folder",
 		"* rename exec sp_who", "+ rename shutdown", "* rename drop certificate c1", "* rename shutdown",
@@ -275,8 +278,8 @@ func TestShortListItemsStatementWordRefused(t *testing.T) {
 		"* drop off keys exec sp_who", "* Create blockchain table t1 (a int)",
 		"* Create immutable table t1 (a int)", "* Drop blockchain table t1",
 	} {
-		result, blocked := structuredInspect(t, value, nil)
-		if !blocked || slices.Contains(result.ProseWaived, statementRule) {
+		result, blocked := structuredInspectWith(a, runtime, options, value)
+		if !blocked || slices.Contains(result.ProseWaived, statementRule) || slices.Contains(result.ProseWaived, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
 	}
@@ -284,28 +287,30 @@ func TestShortListItemsStatementWordRefused(t *testing.T) {
 
 func TestShortListItemsPassWithEvidence(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := structuredRuntime(t, nil)
+	offA, offRuntime, offOptions := structuredRuntime(t, func(o *managedSignatureOptions) { o.ProseStructured = "off" })
 	for _, value := range []string{"* Update translations", "* Create account", "* Load more items"} {
-		result, blocked := structuredInspect(t, value, nil)
-		if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) || !slices.Contains(result.RuleIDs, statementRule) {
+		result, blocked := structuredInspectWith(a, runtime, options, value)
+		if blocked || !slices.Equal(result.ProseWaived, []int{statementLineRule, statementRule}) || !slices.Contains(result.RuleIDs, statementRule) || !slices.Contains(result.RuleIDs, statementLineRule) {
 			t.Errorf("%q: blocked=%v waived=%v ids=%v", value, blocked, result.ProseWaived, result.RuleIDs)
 		}
-		if result, blocked := structuredInspect(t, value, func(o *managedSignatureOptions) { o.ProseStructured = "off" }); !blocked || len(result.ProseWaived) > 0 {
+		if result, blocked := structuredInspectWith(offA, offRuntime, offOptions, value); !blocked || len(result.ProseWaived) > 0 {
 			t.Errorf("%q off: blocked=%v waived=%v", value, blocked, result.ProseWaived)
 		}
 	}
-	result, blocked := structuredInspect(t, shortVerbNotes, nil)
-	if blocked || !slices.Equal(result.ProseWaived, []int{statementRule}) || !slices.Contains(result.RuleIDs, statementRule) {
+	result, blocked := structuredInspectWith(a, runtime, options, shortVerbNotes)
+	if blocked || !slices.Equal(result.ProseWaived, []int{statementLineRule}) || !slices.Contains(result.RuleIDs, statementLineRule) {
 		t.Errorf("notes: blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
 	valid := "note=" + url.QueryEscape("* Update translations")
+	markupA, markupRuntime, markupOptions := proseRuntime(t, "block", nil)
 	for attack, more := range map[string]string{
 		"same value":   url.QueryEscape("\n* Update members set admin=1"),
 		"other field":  "&b=" + url.QueryEscape("* Update members set admin=1"),
 		"second value": "&note=" + url.QueryEscape("* Update translations\n* Update members set admin=1"),
 		"field name":   "&" + url.QueryEscape("* Update translations") + "=1",
 	} {
-		a, runtime, options := proseRuntime(t, "block", nil)
-		if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", valid+more)); !blocked {
+		if result, blocked := markupInspect(markupA, markupRuntime, markupOptions, proseRequest("POST", "/notes", valid+more)); !blocked {
 			t.Errorf("%s: passed: ids=%v waived=%v", attack, result.RuleIDs, result.ProseWaived)
 		}
 	}
@@ -323,7 +328,10 @@ func FuzzShortListItems(f *testing.F) {
 		if onlyVerbItems(value) {
 			rest := []byte(strings.ReplaceAll(value, "+", " "))
 			for _, verb := range statementVerb.FindAllSubmatchIndex(rest, -1) {
-				copy(rest[verb[4]:verb[5]], "xxxxxx")
+				at, end := statementVerbSpan(verb)
+				for i := at; i < end; i++ {
+					rest[i] = 'x'
+				}
 			}
 			if found := rule.Find(rest); found != nil {
 				t.Errorf("the rule also finds %q in %q", found, value)

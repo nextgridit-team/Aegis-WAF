@@ -63,7 +63,7 @@ func TestClientRiskForgiveAPI(t *testing.T) {
 	t.Cleanup(up.Close)
 	p := defaultProtection()
 	p.ClientRisk = &clientRiskSettings{Mode: "observe", HalfLifeS: 86400, Thresholds: &clientRiskThresholds{Log: 10, Challenge: 25, Block: 50, LongBlock: 100}}
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Forgive app", "hostnames": []string{"forgive.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Forgive app", "hostnames": []string{"forgive.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}, 200))
 	if e := a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}

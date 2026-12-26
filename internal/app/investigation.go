@@ -43,6 +43,11 @@ type accessLogQuery struct {
 	policyID     int64
 	pathClass    string
 	minRiskTier  string
+	country      string
+	source       string
+	kind         string
+	result       string
+	search       string
 }
 
 // riskTierSignalLadder maps one tier name to the access-row signals that
@@ -78,11 +83,17 @@ func parseAccessLogQuery(r *http.Request) (accessLogQuery, error) {
 	query := r.URL.Query()
 	for name := range query {
 		switch name {
-		case "from", "to", "site_id", "client_ip", "blocked", "status", "rule_id", "request_id", "host", "policy_id", "path_class", "min_risk_tier", "limit", "cursor":
+		case "from", "to", "site_id", "client_ip", "blocked", "status", "rule_id", "request_id", "host", "policy_id", "path_class", "min_risk_tier", "limit", "cursor",
+			"country", "source", "kind", "result", "q":
 		default:
 			return q, invalid("unknown filter " + name)
 		}
 	}
+	shared, e := parseLiveFilter(query)
+	if e != nil {
+		return q, e
+	}
+	q.country, q.source, q.kind, q.result, q.search = shared.country, shared.source, shared.kind, shared.result, shared.q
 	if v := query.Get("from"); v != "" {
 		t, e := parseTimestamp("from", v)
 		if e != nil {
@@ -184,6 +195,12 @@ func parseClientFilter(value string) (netip.Prefix, error) {
 // supplies the argument slice so listing and export share identical semantics.
 func (q accessLogQuery) where(args []any) (string, []any) {
 	conds := []string{"true"}
+	shared := liveTrafficFilter{
+		site: q.siteID, siteSet: q.siteID != 0, client: q.clientPrefix, ruleID: q.ruleID,
+		country: q.country, source: q.source, kind: q.kind, result: q.result, q: q.search,
+	}
+	liveWhere, args := shared.where("access_logs", args)
+	conds = append(conds, "("+liveWhere+")")
 	add := func(fragment string, value any) {
 		args = append(args, value)
 		conds = append(conds, fmt.Sprintf(fragment, len(args)))
@@ -194,23 +211,11 @@ func (q accessLogQuery) where(args []any) (string, []any) {
 	if !q.to.IsZero() {
 		add("at <= $%d", q.to)
 	}
-	if q.siteID != 0 {
-		add("site_id = $%d", q.siteID)
-	}
-	if q.clientPrefix.IsValid() {
-		// The CASE guard keeps rows with a malformed peer text out of the
-		// result instead of failing the whole query on the inet cast.
-		args = append(args, peerShapePattern, q.clientPrefix.String())
-		conds = append(conds, fmt.Sprintf("(CASE WHEN peer ~ $%d THEN peer::inet END) <<= $%d::inet", len(args)-1, len(args)))
-	}
 	if q.blocked != nil {
 		add("blocked = $%d", *q.blocked)
 	}
 	if q.status != 0 {
 		add("status = $%d", q.status)
-	}
-	if q.ruleID != 0 {
-		add("rule_results @> $%d::jsonb", fmt.Sprintf(`[{"rule_id":%d}]`, q.ruleID))
 	}
 	if q.requestID != "" {
 		add("request_id = $%d", q.requestID)
@@ -333,9 +338,9 @@ func (a *App) listAccess(w http.ResponseWriter, r *http.Request, _ identity) err
 		where += fmt.Sprintf(" AND (at,id) < ($%d,$%d)", len(args)-1, len(args))
 	}
 	args = append(args, limit+1)
-	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT * FROM access_logs WHERE " + where + " ORDER BY at DESC, id DESC LIMIT $%d) t"
+	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT * FROM access_logs WHERE " + where + " ORDER BY at DESC, id DESC LIMIT $" + itoa(int64(len(args))) + ") t"
 	var raw []byte
-	if e := a.db.QueryRow(r.Context(), fmt.Sprintf(sql, len(args)), args...).Scan(&raw); e != nil {
+	if e := a.db.QueryRow(r.Context(), sql, args...).Scan(&raw); e != nil {
 		return e
 	}
 	var rows []json.RawMessage
@@ -611,7 +616,8 @@ func accessLogQueryFromInput(input json.RawMessage) (string, error) {
 	if e := json.Unmarshal(input, &filters); e != nil {
 		return "", e
 	}
-	allowed := map[string]bool{"site_id": true, "blocked": true, "status": true, "rule_id": true, "request_id": true, "host": true, "client_ip": true, "policy_id": true, "path_class": true, "min_risk_tier": true, "from": true, "to": true, "limit": true, "cursor": true}
+	allowed := map[string]bool{"site_id": true, "blocked": true, "status": true, "rule_id": true, "request_id": true, "host": true, "client_ip": true, "policy_id": true, "path_class": true, "min_risk_tier": true, "from": true, "to": true, "limit": true, "cursor": true,
+		"country": true, "source": true, "kind": true, "result": true, "q": true}
 	values := url.Values{}
 	for key, value := range filters {
 		if !allowed[key] {

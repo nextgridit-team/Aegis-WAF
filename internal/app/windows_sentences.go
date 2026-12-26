@@ -63,7 +63,7 @@ func windowsCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 	}
 	patterns := make(map[int]*regexp.Regexp, len(found))
 	for _, rule := range found {
-		pattern, e := regexp.Compile("(?sm)" + strings.ReplaceAll(string(rule[1]), `\"`, `"`))
+		pattern, e := regexp.Compile("(?s)" + strings.ReplaceAll(string(rule[1]), `\"`, `"`))
 		id, idError := strconv.Atoi(string(rule[2]))
 		if e != nil || idError != nil {
 			continue

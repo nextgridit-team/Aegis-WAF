@@ -21,5 +21,5 @@ unapproved third-party targets.
 - [ ] At least one matching and one legitimate nonmatching test; regression cases pass.
 - [ ] Package and release descriptor regenerated; checksums and revision checks pass.
 - [ ] Changes are limited to the rule and necessary package/release descriptor/docs/tests.
-- [ ] I have the right to contribute this under the repository's MIT license; any adapted work is attributed and license-compatible.
+- [ ] I have the right to contribute this under the community rules' [MIT license](https://github.com/nextgridit-team/Aegis-WAF/blob/main/rules/community/LICENSE); any adapted work is attributed and license-compatible.
 - [ ] I understand this requires maintainer review and is not automatically published or enabled for operators.

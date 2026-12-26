@@ -67,7 +67,7 @@ func compileManagedSignatures(set signatureSet, options managedSignatureOptions)
 	if setHasDetectionPack(set) {
 		mailHeaders = mailHeaderPattern(mountedDetectionPack(set))
 	}
-	return &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, HasBlockingRule: known[proseBlockingRule], UnixCommands: unixCommandPattern(set), MailHeaders: mailHeaders, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommandPatterns(set)}, options, nil
+	return &managedSignatureRuntime{Key: managedEngineKey(options), Set: set, WAF: waf, StreamWAF: streamWAF, DecodeWAF: decodeWAF, HasBlockingRule: known[proseBlockingRule], UnixCommands: unixCommandPatterns(set), MailHeaders: mailHeaders, LiteralWAF: literalWAF, Reportable: reportable, WindowsCommands: windowsCommandPatterns(set)}, options, nil
 }
 
 // managedExclusionKnowledge validates that every excluded rule exists in

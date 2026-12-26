@@ -1,6 +1,6 @@
 # Logs, collection and retention
 
-Aegis sends completed public requests, committed administrative audits, MCP tool completions and application diagnostics to container stdout as one-line JSON. Ordinary allowed requests are included. Use **System → Logs & retention** to choose how much history Aegis keeps in PostgreSQL. Traffic logs and captured samples keep **six hours by default** (1 to 8,760 hours, shared by all applications and replicas). Administrative audits keep a separate forensic window, **720 hours by default**, that is never allowed below the traffic window.
+Aegis sends completed public requests, committed administrative audits, MCP tool completions and application diagnostics to container stdout as one-line JSON. Ordinary allowed requests are included. Use **System → Logs & retention** to choose how much history Aegis keeps in PostgreSQL. On new installations, traffic logs and captured samples keep **24 hours by default** (1 to 8,760 hours, shared by all applications and replicas); an existing installation keeps its stored value, including the former six-hour default. Administrative audits keep a separate forensic window, **720 hours by default**, that is never allowed below the traffic window.
 
 Database retention does not configure Docker, the host journal or a SIEM. Configure a collector and its own retention if you need longer history. No external destination is enabled automatically.
 
@@ -68,7 +68,9 @@ The traffic-log window covers access metadata and optional request evidence. Adm
 
 The audit window is a forensic floor: it must be at least the traffic window and keeps administrative audit events past routine traffic deletion, so a short traffic window never silently shortens the audit trail. Raising the traffic window above the current audit window requires raising the audit window in the same change; the API rejects the combination with 400.
 
-Reducing retention makes older records eligible for automatic deletion. It does not delete everything in the same management request. Dashboard history and replay depend on available retained data; choosing six hours does not provide a 24-hour investigation history.
+Reducing retention makes older records eligible for automatic deletion. It does not delete everything in the same management request. Dashboard history and replay depend on available retained data; choosing a shorter window, such as six hours, does not provide a 24-hour investigation history.
+
+The upgrade keeps the retention value already stored in an existing installation, including the old six-hour default; only a new installation starts at 24 hours. Change the setting under **System → Logs & retention** or with `PUT /api/log-settings`; the audit window must remain at least as long. For disk sizing, the shipped schema with 100,000 stored requests (90% allowed and 10% blocked rows, including all `access_logs` indexes) measured about 84 MiB on PostgreSQL 18.6. At 10 requests per second, a six-hour window holds about 216,000 requests (about 180 MiB) and the 24-hour default holds about 864,000 requests (about 720 MiB). Optional captured samples add to this in `traffic_evidence`.
 
 Before deleting an access or audit record, Aegis requires a successful stdout export. Live access events are normally emitted before their database write. Committed audits and pending stored access records are exported in batches of 250 per type, coordinated with PostgreSQL row locks across replicas. Upgrading backfills existing stored metadata before it becomes eligible for deletion. Previously emitted records from older versions may be exported again because those versions did not track delivery.
 

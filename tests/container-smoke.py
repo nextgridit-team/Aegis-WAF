@@ -166,7 +166,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         csrf = api("app", "/api/login", "POST", {"username": "container-admin", "password": password})["csrf"]
         api("app_alt", "/api/me")
         retention = api("app", "/api/log-settings")
-        assert retention["retention_hours"] == 6
+        assert retention["retention_hours"] == 24
         api("app", "/api/log-settings", "PUT", {"retention_hours": 12, "revision": retention["revision"]})
         assert api("app_alt", "/api/log-settings")["retention_hours"] == 12
         api("app_alt", "/api/log-settings", "PUT", {"retention_hours": 6, "revision": retention["revision"] + 1})
@@ -324,7 +324,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-container-") as temp:
         print("PASS: direct management HTTPS, stored certificate trust/hostname validation, arbitrary UID, native HTTPS healthcheck, Secure cookie login/session/logout",flush=True)
 
     except BaseException:
-        print(dc("logs", "--no-color", "--tail", "30", "app", "app_alt", "app_fresh", check=False).stdout, file=sys.stderr)
+        print(dc("logs", "--no-color", "--tail", "30", "app", "app_alt", "app_fresh", "app_cached", check=False).stdout, file=sys.stderr)
         raise
     finally:
         dc("--profile", "fresh", "--profile", "tls", "--profile", "cache", "--profile", "reference", "down", "--volumes", "--remove-orphans", check=False)

@@ -1,22 +1,25 @@
 # Client risk scoring: cross-request reputation with decay and graduated enforcement
 
+> **Design record.** Stages 2–5 are shipped; this page records the design and measurements. Current policy settings are in [Policies](policies.md) and current boundaries in [Current limitations](limitations.md).
+
 Status: **stages 2–5 shipped** (Observe #209, Enforce #210, operator tools
 #211, measured efficacy #212). Written 2026-12-21 for issue #198 (epic #197,
 stage 1). Stage 2 shipped the score accumulation, decay and the
-`risk_elevated` signal; stage 3 ships Enforce mode and the tier ladder below
+`risk_elevated` signal; stage 3 shipped Enforce mode and the tier ladder below
 (challenge through the bot-challenge flow, block with `Retry-After`, 24-hour
 long block); stage 4 shipped the MCP catalogue routes, the forgive operation,
-the policy-editor risk section and the investigation risk filter; stage 5
-measured the scoring scenarios and posted the numbers to the Scorecard (#108).
-The design below is the record of what was decided and shipped.
+the policy-editor risk tuning section (Off and Observe; `enforce` is selected
+through the policy API) and the investigation risk filter; stage 5 measured the
+scoring scenarios and posted the numbers to the Scorecard (#108). The design
+below is the record of what was decided and shipped.
 
 Aegis judges every request on its own. CRS anomaly scoring adds up evidence
 *within* one request, the flood budgets judge one instant, and then the request
 is forgotten. A client that sends hundreds of probes each just under the
 blocking threshold, or that walks a list of scanner paths, is never treated
-differently from a first-time visitor. `limitations.md` records the gap:
+differently from a first-time visitor. At design time `limitations.md` recorded the gap:
 "There is no reputation score, decay or reputation-driven enforcement yet."
-This document designs that layer. It follows the precedent of the
+This document designed that layer; the current limitations page now records it as shipped. It follows the precedent of the
 [rule-feed retirement design](rule-feed-retirement.md): every open choice is
 presented as options with a labeled recommendation, and §12 records which
 choices the swarm made under its delegation and which stay with the owner.
@@ -337,8 +340,8 @@ holds. The evidence shape (also the `explain` API response):
 ```
 
 - **Access rows:** tier actions append signals (`risk_elevated`,
-  `risk_challenge`,  `risk_block`, plus `risk_state_unavailable` and
-  `risk_capacity_exceeded`), and the request detail view gains a risk block
+  `risk_challenge`, `risk_block`, `risk_long_block`, plus
+  `risk_state_unavailable` and `risk_capacity_exceeded`), and the request detail view gains a risk block
   (decayed score, tier, the contribution summary) beside the bot decision —
   the same place operators already read suspicion reasons and challenge
   outcomes. The matched-rule detail stays the per-request story; the risk
@@ -384,11 +387,11 @@ Zeroes the record and clears any block in one operation, audited as
 exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
-`client_risk` object — `mode` (`off`/`observe`/`block`), `weights` (the seven
+`client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the seven
 signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
-policy field; no new mutation route). Example write fragment:
+policy field; no new value mutation route). Example write fragment:
 
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
@@ -397,6 +400,14 @@ policy field; no new mutation route). Example write fragment:
  "half_life_s":1800,"thresholds":{"log":10,"challenge":25,"block":50,
  "long_block":100},"block_minutes":10,"escalation_factor":2}}}
 ```
+
+A policy saved earlier with only the five original weight keys could store
+`trap_path` and `canary_trip` at 0. The Policies page flags such a policy and
+offers **Restore defaults** (the normal policy save with 8 and 100) or **Keep
+them off** (a remembered per-policy choice recorded by
+`POST /api/policies/{id}/client-risk-zero-weights/keep-off` without changing
+the spec or revision); nothing changes on upgrade or load. The policy list
+carries `client_risk_zero_weights_notice` for the notice.
 
 **MCP scopes (`agentScopeFor`):** `GET /api/client-risk` and
 `GET /api/client-risk/{id}` → `evidence` (traffic-data reads, like
@@ -442,7 +453,7 @@ should land first.
 - **Short retention by construction:** score records live only in the
   rate-state backend and TTL out (default 5 hours, bounded 72). No PostgreSQL
   table of scores exists. Access rows carry the tier signals within the
-  existing traffic-log retention (6-hour default window); the only durable
+  existing traffic-log retention (24-hour default window); the only durable
   records are the audited operator actions (`risk.client_forgiven`).
 - **Keyed hashing consistent with fingerprint storage:** the record key is a
   purpose-separated (`aegis-risk-v1:`), site-scoped install-key HMAC — the

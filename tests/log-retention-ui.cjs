@@ -129,6 +129,13 @@ const assert = require("node:assert/strict"),
         exact: true,
       })
       .waitFor();
+    assert.equal(
+      await form()
+        .getByLabel("Traffic log retention", { exact: true })
+        .locator('option[value="24"]')
+        .textContent(),
+      "1 day · default",
+    );
     await form()
       .getByLabel("Traffic log retention", { exact: true })
       .selectOption("24");
@@ -253,7 +260,7 @@ const assert = require("node:assert/strict"),
     }
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: six-hour default, audit retention floor field, presets/custom values, revision save, validation, conflict preservation, unexported backlog status, status refresh, escaped errors and responsive layouts.",
+      "PASS: 24-hour default preset, existing stored value, audit retention floor field, presets/custom values, revision save, validation, conflict preservation, unexported backlog status, status refresh, escaped errors and responsive layouts.",
     );
   } finally {
     if (browser) await browser.close();

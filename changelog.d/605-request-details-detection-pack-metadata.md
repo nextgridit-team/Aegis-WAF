@@ -1,0 +1,10 @@
+---
+category: Fixed
+title: Request details name managed rules when the detection pack is active
+---
+
+- **Detection-pack matches resolve to named rules.** A request blocked under a detection-pack policy records the derived set identifier `<set>+pack:<digest>`, which request details did not resolve, so `managed_rules` came back empty and `managed_metadata` read `unavailable`. Request details now resolve the curated rules from the stored set and append detection-pack rule metadata while that pack revision is loaded; the response reports the pack part in `managed_pack_metadata` as `available`, `unavailable` or `not_recorded`.
+- **Older pack revisions keep the curated rules.** A row recorded with a pack revision that is no longer loaded still resolves the curated rules and reports `managed_pack_metadata: "unavailable"` instead of losing all metadata.
+- **The signature rules route accepts the recorded identifier.** `GET /api/signature-sets/{id}/rules` resolves the derived `<set>+pack:<digest>` identifier an access row shows and reports `managed_pack_metadata`: `available` with the combined curated and detection-pack inventory while that pack revision is loaded, `unavailable` with the curated inventory for an older revision, and `not_recorded` for plain identifiers.
+- **Dashboard.** Request details name the recorded detection-pack rules and say when the pack metadata of the recorded revision is unavailable; a curated or detection-pack match can draft a scoped exception from a detection-pack policy.
+- **Evidence.** Engine tests block a request under a detection-pack policy and read its details and the recorded identifier through the signature rules route: curated and detection-pack rules carry name, category and severity, and after the pack drops the matched file the curated rule still resolves while pack metadata reads `unavailable`. The applications, policies, exceptions and investigation browser suites pass, and the request details dialog was checked at 1440 and 390 px in light and dark.

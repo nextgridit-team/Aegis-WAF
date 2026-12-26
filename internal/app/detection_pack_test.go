@@ -50,7 +50,7 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	for _, file := range detections {
 		pack.Files[detectionPackMount+"1-"+file.Name] = file.Content
 	}
-	digest, e := detectionPackDigest(detections)
+	digest, e := mountedDetectionPackDigest(pack.Files)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -64,7 +64,7 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 // on their requests the way a binding carries them, or the per-transaction
 // tuning reads unset fields. The pack joins the set only when the options
 // select it, exactly as the snapshot refresh derives the set.
-func compilePackRuntime(t *testing.T, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
+func compilePackRuntime(t testing.TB, set signatureSet, options managedSignatureOptions, pack detectionPack) (*managedSignatureRuntime, managedSignatureOptions, error) {
 	t.Helper()
 	merged := set
 	if options.DetectionPack {
@@ -89,12 +89,9 @@ func packRuntime(t *testing.T) (*App, *managedSignatureRuntime, managedSignature
 		t.Fatal("shipped release carries no detection files")
 	}
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block", DetectionPack: true, Paranoia: 1, Threshold: 5, BodyLimit: 1 << 20}
-	runtime, options, e := compilePackRuntime(t, set, options, pack)
+	runtime, options, e := testRuntimeFor(set, options, &pack)
 	if e != nil {
 		t.Fatal(e)
-	}
-	if closer, ok := runtime.WAF.(interface{ Close() error }); ok {
-		t.Cleanup(func() { closer.Close() })
 	}
 	return &App{managedSlots: make(chan struct{}, 64)}, runtime, options
 }
@@ -112,18 +109,21 @@ var nonPackClasses = map[string]bool{
 	"formulas":             true, // #382 spreadsheet formulas beside SQL with IF(), {{url:...}} templates, not pack rules
 	"image-data-urls":      true, // #296 image confirmation: images and their look-alikes as data URLs, not pack rules
 	"semicolon-verbs":      true, // #445 sentences with a verb behind a semicolon beside stacked SQL statements, {{url:...}} templates, not pack rules
+	"semicolon-statements": true, // #602 complete SQL statements behind a semicolon beside ordinary sentences with one, {{url:...}} templates
 	"domain-paths":         true, // #319 domain confirmation: file names in URL paths, not pack rules
 	"command-mentions":     true, // #325 command mentions: PowerShell names in text beside commands, not pack rules
 	"file-mentions":        true, // #371 file names in text beside names and paths as values, not pack rules
 	"regex-counts":         true, // #397 regular expressions with counts beside brace expansion, {{url:...}} templates, not pack rules
 	"list-verbs":           true, // #429 list items that begin with Create or Select beside SQL statements, {{url:...}} templates, not pack rules
 	"list-verb-items":      true, // #490 short list items that begin with an ordinary verb, {{url:...}} templates, not pack rules
+	"menu-legends":         true, // #568 restaurant menu allergen legends that 932235 reads as shell commands, not pack rules
 	"number-statements":    true, // #518 statements behind a plain number beside prose and list text, {{url:...}} templates, not pack rules
 	"custom-headers":       true, // #169 header inspection: payloads in headers
 	"xml-entities":         true, // #164 XML inspection: DOCTYPE payloads
 	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
 	"percentages":          true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
 	"route-path-patterns":  true, // #499 route path patterns that 600010 and 932130 read as an LDAP filter and a shell expression, not pack rules
+	"directory-settings":   true, // #570 directory distinguished names and filters that 600010 and 932235 read as an LDAP filter and a shell command, not pack rules
 	"function-calls":       true, // #484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules
 	"geometry":             true, // #485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules
 	"graphql-vars":         true, // #276GraphQL confirmation: operators beside documents, {{url:...}} templates
@@ -141,6 +141,7 @@ var nonPackClasses = map[string]bool{
 	"ldap-lookalikes":      true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
 	"bracketed-sums":       true, // #491 products of bracketed sums and exercise-sheet markers that 600010 reads as LDAP filters, {{url:...}} templates
 	"sentence-lines":       true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
+	"job-ad-sentences":     true, // #500 sentences: ordinary words such as time that 932230, 932235 and 932250 read as commands, not pack rules
 	"windows-lines":        true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"quoted-mail":          true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
 	"url-path":             true, // #195 path inspection: payloads in URL path segments
@@ -153,6 +154,7 @@ var nonPackClasses = map[string]bool{
 	"quoted-placeholders":   true, // #308 placeholder confirmation: quoted placeholders beside array and JSON operators, not pack rules
 	"template-placeholders": true, // #305 template confirmation: ${name} texts, not pack rules
 	"http-version-text":     true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
+	"plain-text-documents":  true, // #665 INI, TOML and N-Triples documents sent as text/plain: body format handling, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out

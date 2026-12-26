@@ -88,7 +88,7 @@ func scriptCallPattern(files signatureFS) *regexp.Regexp {
 	scriptCalls.Lock()
 	defer scriptCalls.Unlock()
 	if scriptCalls.source != source {
-		pattern, e := regexp.Compile("(?sm)" + strings.ReplaceAll(source, `\"`, `"`))
+		pattern, e := regexp.Compile("(?s)" + strings.ReplaceAll(source, `\"`, `"`))
 		if e != nil {
 			return nil
 		}

@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -36,7 +35,7 @@ func TestResponseTrimmingRequestDetailsOptIn(t *testing.T) {
 		t.Fatal(e)
 	}
 	api.csrf = login["csrf"]
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Trim app", "hostnames": []string{"trim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Trim app", "hostnames": []string{"trim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
 	spec := probeRule("path", "", "prefix", "/admin")
 	spec.Scope.SiteID = site
 	spec.Name = "Trim signature"
@@ -101,7 +100,7 @@ func TestResponseTrimmingHistorySummaryAndLimit(t *testing.T) {
 		t.Fatal(e)
 	}
 	api.csrf = login["csrf"]
-	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "History app", "hostnames": []string{"history.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "History app", "hostnames": []string{"history.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
 	spec := probeRule("path", "", "prefix", "/admin")
 	spec.Scope.SiteID = site
 	spec.Name = "History signature"
@@ -205,7 +204,7 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 		t.Fatal(e)
 	}
 	c.csrf = login["csrf"]
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "MCP trim app", "hostnames": []string{"mcptrim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "MCP trim app", "hostnames": []string{"mcptrim.test"}, "upstream": "http://127.0.0.1:9999", "enabled": true}, 200))
 	spec := probeRule("path", "", "prefix", "/admin")
 	spec.Scope.SiteID = site
 	spec.Name = "MCP trim signature"
@@ -227,15 +226,15 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 		t.Fatal(e)
 	}
 	c.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
-	mctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	connectCtx, cancelConnect := mcpCallContext()
+	defer cancelConnect()
 	mc := mcp.NewClient(&mcp.Implementation{Name: "trim-test-agent", Version: "1"}, nil)
-	session, e := mc.Connect(mctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, key.Secret}}}, nil)
+	session, e := mc.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, key.Secret}}}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer session.Close()
-	list, e := session.ListTools(mctx, nil)
+	list, e := mcpListTools(session)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -252,7 +251,7 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 	if !advertised {
 		t.Fatal("get_request_details does not advertise include_policy_snapshot")
 	}
-	trimmed, e := session.CallTool(mctx, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id}})
+	trimmed, e := mcpCallTool(session, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -261,7 +260,7 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 			t.Fatal("MCP get_request_details returned the snapshot by default")
 		}
 	}
-	full, e := session.CallTool(mctx, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id, "include_policy_snapshot": true}})
+	full, e := mcpCallTool(session, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id, "include_policy_snapshot": true}})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -22,7 +22,12 @@ import (
 	"github.com/jcchavezs/mergefs"
 )
 
-const maxSignatureBundleBytes = 8 << 20
+const (
+	maxSignatureBundleBytes = 8 << 20
+	// managedEngineVersion is the Coraza module version reported by the
+	// signature-set catalogue; a test pins it to the built module.
+	managedEngineVersion = "3.9.0"
+)
 
 type managedSignatureOptions struct {
 	AllowedMethods          []string             `json:"allowed_methods,omitempty"`
@@ -88,11 +93,11 @@ type managedSignatureRuntime struct {
 	// image confirmations only change the blocking decision when it does;
 	// those per-request switches live in the binding's options, not this
 	// shared runtime (issue #236).
-	HasBlockingRule bool // UnixCommands is the pattern of 932235, for sentence confirmation
-	// (issue #334). It is extracted from the set's rules, so the shared
-	// runtime carries it and the per-transaction modes gate its use on
-	// prose confirmation.
-	UnixCommands *regexp.Regexp
+	HasBlockingRule bool // UnixCommands are the patterns of 932230, 932235 and 932250, for sentence confirmation
+	// (issues #334, #500). They are extracted from the set's rules, so the
+	// shared runtime carries them and the per-transaction modes gate their use
+	// on prose confirmation.
+	UnixCommands map[int]*regexp.Regexp
 	// MailHeaders is the pattern of 600020 (issue #355), extracted from the
 	// detection pack mounted in the set; nil without the pack. The
 	// per-transaction modes gate its use on mail confirmation.
@@ -187,6 +192,13 @@ type managedSignatureResult struct {
 	// belowThreshold: CRS evaluated the threshold but the request stayed
 	// below it once prose weight was removed, so 949110 is not reported.
 	belowThreshold bool
+	// AnomalyScore is CRS's inbound anomaly score observed for this
+	// transaction when the blocking evaluation ran; zero when unavailable.
+	AnomalyScore      int  `json:"anomaly_score,omitempty"`
+	AnomalyScoreKnown bool `json:"-"`
+	// RuleParts names the request locations (variable and key, never the
+	// value) each matched reportable rule matched, for explanation output.
+	RuleParts map[int][]string `json:"rule_parts,omitempty"`
 }
 
 // declarationWaiver names one application field declaration that waived
@@ -503,6 +515,154 @@ func mergedDetectionSet(set signatureSet, pack detectionPack) (signatureSet, err
 	}, nil
 }
 
+// validateCachedSignatureSet checks one cached signature set against its
+// identity. A detection-pack derived set carries mounted pack files beside the
+// curated files and validates both parts separately.
+func validateCachedSignatureSet(id string, set signatureSet) error {
+	if id != set.ID {
+		return errors.New("cached signature set integrity rejected")
+	}
+	if setHasDetectionPack(set) {
+		return validateMergedDetectionSet(set)
+	}
+	digest, count, e := validateSignatureFiles(set.Files)
+	if e != nil {
+		return e
+	}
+	if digest != set.Digest || count != set.RuleCount {
+		return errors.New("cached signature set integrity rejected")
+	}
+	return nil
+}
+
+// validateMergedDetectionSet verifies a detection-pack derived set: the
+// curated files validate as a plain set and the mounted pack files obey the
+// live load path's name, size and count limits before the composite identity
+// is compared.
+func validateMergedDetectionSet(set signatureSet) error {
+	if len(set.Files) > 256 {
+		return errors.New("invalid signature bundle file count")
+	}
+	base, pack := splitSignaturePackFiles(set.Files)
+	if len(pack) == 0 {
+		return errors.New("invalid signature bundle detection pack")
+	}
+	packDigest, e := mountedDetectionPackDigest(pack)
+	if e != nil {
+		return e
+	}
+	baseDigest, baseCount, e := validateSignatureFiles(base)
+	if e != nil {
+		return e
+	}
+	return checkMergedDetectionIdentity(set, baseDigest, baseCount, len(signatureIDs(pack)), packDigest)
+}
+
+func splitSignaturePackFiles(files signatureFS) (signatureFS, signatureFS) {
+	base := signatureFS{}
+	pack := signatureFS{}
+	for name, data := range files {
+		if strings.HasPrefix(name, detectionPackMount) {
+			pack[name] = data
+		} else {
+			base[name] = data
+		}
+	}
+	return base, pack
+}
+
+func checkMergedDetectionIdentity(set signatureSet, baseDigest string, baseCount, packCount int, packDigest string) error {
+	if len(set.ID) <= len("+pack:"+packDigest) || !strings.HasSuffix(set.ID, "+pack:"+packDigest) {
+		return errors.New("cached signature set integrity rejected")
+	}
+	if set.Digest != baseDigest+"+"+packDigest {
+		return errors.New("cached signature set integrity rejected")
+	}
+	if baseCount+packCount != set.RuleCount {
+		return errors.New("cached signature set integrity rejected")
+	}
+	return nil
+}
+
+// mountedDetectionPackDigest reconstructs the pack digest loadDetectionPack
+// derives from the feed ids and original member names carried by the mounted
+// paths, so a cached merged set must match the pack revision it was built from.
+func mountedDetectionPackDigest(pack signatureFS) (string, error) {
+	feeds := map[string]map[string]bool{}
+	for name, data := range pack {
+		feed, file, e := mountedPackFileParts(name)
+		if e != nil {
+			return "", e
+		}
+		if e = validateMountedPackData(data); e != nil {
+			return "", e
+		}
+		if e = recordMountedPackFile(feeds, feed, file); e != nil {
+			return "", e
+		}
+	}
+	return mountedPackContributionsDigest(feeds), nil
+}
+
+func invalidMountedPackPath(name string) error {
+	return fmt.Errorf("invalid signature bundle detection pack path: %s", name)
+}
+
+func mountedPackFileParts(name string) (string, string, error) {
+	if !fs.ValidPath(name) || !strings.HasPrefix(name, detectionPackMount) {
+		return "", "", invalidMountedPackPath(name)
+	}
+	feed, file, found := strings.Cut(strings.TrimPrefix(name, detectionPackMount), "-")
+	if !found || !validMountedPackFeed(feed) || !validMountedPackName(file) {
+		return "", "", invalidMountedPackPath(name)
+	}
+	return feed, file, nil
+}
+
+func validMountedPackFeed(feed string) bool {
+	number, e := strconv.ParseInt(feed, 10, 64)
+	return e == nil && number > 0 && strconv.FormatInt(number, 10) == feed
+}
+
+func validMountedPackName(file string) bool {
+	return len(file) >= 6 && len(file) <= 128 && detectionName.MatchString(file)
+}
+
+func validateMountedPackData(data []byte) error {
+	if len(data) == 0 || len(data) > maxDetectionPackFileBytes {
+		return errors.New("signature bundle detection pack file size exceeded")
+	}
+	return nil
+}
+
+func recordMountedPackFile(feeds map[string]map[string]bool, feed, file string) error {
+	if feeds[feed] == nil {
+		feeds[feed] = map[string]bool{}
+	}
+	if !feeds[feed][file] && len(feeds[feed]) >= maxDetectionPackFiles {
+		return errors.New("invalid signature bundle detection pack file count")
+	}
+	feeds[feed][file] = true
+	return nil
+}
+
+func mountedPackContributionsDigest(feeds map[string]map[string]bool) string {
+	contributions := []string{}
+	for feed, files := range feeds {
+		contributions = append(contributions, feed)
+		for file := range files {
+			contributions = append(contributions, file)
+		}
+	}
+	sort.Strings(contributions)
+	h := sha256.New()
+	for _, part := range contributions {
+		_, _ = h.Write([]byte(part))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.managedSets = map[string]signatureSet{}
 	var pack *detectionPack
@@ -612,7 +772,7 @@ func signatureAPI(a *App, m *http.ServeMux) {
 			return e
 		}
 		set.Files = nil
-		respond(w, 200, []any{map[string]any{"set": set, "loaded": loaded, "engine": "Coraza", "engine_version": "3.8.2", "scope": "request inspection and optional bounded response inspection"}})
+		respond(w, 200, []any{map[string]any{"set": set, "loaded": loaded, "engine": "Coraza", "engine_version": managedEngineVersion, "scope": "request inspection and optional bounded response inspection"}})
 		return nil
 	}))
 	m.HandleFunc("POST /api/signature-sets", a.wrap(true, func(w http.ResponseWriter, r *http.Request, i identity) error {

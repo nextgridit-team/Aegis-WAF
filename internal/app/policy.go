@@ -300,7 +300,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 		if e != nil {
 			return policySpec{}, e
 		}
-		if _, _, e = compileManagedSignatures(set, managed); e != nil {
+		if e = a.validateManagedSignatures(set, managed); e != nil {
 			return policySpec{}, e
 		}
 	}
@@ -553,7 +553,9 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		frozen := map[int64]policyRule{}
+		var priorFrozen map[int64]policyRule
 		var priorSpec policySpec
+		var priorRaw []byte
 		hasPrior := false
 		if id != 0 {
 			var version int64
@@ -570,7 +572,7 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if e := json.Unmarshal(raw, &prior); e != nil {
 				return e
 			}
-			priorSpec, hasPrior = prior, true
+			priorSpec, priorRaw, hasPrior = prior, raw, true
 			if input.Spec.Community == nil && prior.Community != nil {
 				input.Spec.Community = &policyCommunityInput{Enabled: prior.Community.Enabled, Mode: prior.Community.Mode, RuleIDs: []int64{}}
 				for _, r := range prior.Community.Rules {
@@ -589,12 +591,12 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			if input.Spec.Community != nil && input.Spec.Community.Technologies == nil && prior.Community != nil {
 				input.Spec.Community.Technologies = prior.Community.Technologies
 			}
+			// The stored side always resolves from the policy's own
+			// snapshots; the incoming side may drop entries from its map
+			// through refresh input, so the two maps stay separate.
+			priorFrozen = storedPolicyRuleSnapshots(prior)
 			if !input.RefreshRules {
-				for _, g := range storedPolicyGroups(prior) {
-					for _, rule := range g.Rules {
-						frozen[rule.RuleID] = rule
-					}
-				}
+				frozen = storedPolicyRuleSnapshots(prior)
 			}
 		}
 		if len(input.RefreshRuleIDs) > 100 {
@@ -614,8 +616,16 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 			// #224: a tighten-only key's policy save must not loosen
 			// protection — the delta classifier runs inside this
 			// transaction, against the spec and assignments the key
-			// actually sees.
-			if e := a.tightenPolicySave(ctx, tx, tightenPolicyCheck{policyID: id, actor: i.Username, caps: i.AgentCaps, prior: priorSpec, next: spec, assignments: input.Applications}); e != nil {
+			// actually sees. The stored spec is re-resolved through
+			// the same normalization the incoming spec passes, from
+			// the policy's own stored rule snapshots, so the comparison
+			// sees the policy's settings, not the shape either spec was
+			// stored in.
+			priorCanon, e := a.canonicalPolicySpec(ctx, tx, priorRaw, priorFrozen)
+			if e != nil {
+				return e
+			}
+			if e := a.tightenPolicySave(ctx, tx, tightenPolicyCheck{policyID: id, actor: i.Username, caps: i.AgentCaps, prior: priorCanon, next: spec, assignments: input.Applications}); e != nil {
 				return e
 			}
 		}
@@ -666,6 +676,11 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		}
 		if _, e = tx.Exec(ctx, "INSERT INTO policy_revisions(policy_id,revision,spec,actor) SELECT id,revision,spec,$2 FROM policies WHERE id=$1", id, i.Username); e != nil {
 			return e
+		}
+		if hasPrior && clientRiskZeroWeights(priorSpec) && !clientRiskZeroWeights(spec) {
+			if e := recordPolicyNoticeDecision(ctx, tx, id, "restore_defaults", i.Username); e != nil {
+				return e
+			}
 		}
 		if e := validateAddressConsumers(ctx, tx); e != nil {
 			return e
@@ -814,8 +829,9 @@ func policyAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/policy-capacity", a.wrap(true, a.policyCapacityReport))
 	m.HandleFunc("POST /api/policy-capacity/check", a.wrap(true, a.policyCapacityCheck))
 	m.HandleFunc("GET /api/policies", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT p.id,p.revision,p.spec,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
+		return a.list(w, r, "SELECT "+policyListColumns()+`,(SELECT key FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in_key,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications FROM policies p ORDER BY p.id`)
 	}))
+	m.HandleFunc("POST /api/policies/{id}/client-risk-zero-weights/keep-off", a.wrap(true, a.keepClientRiskZeroWeightsOff))
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
 	m.HandleFunc("POST /api/policies/{id}/canary", a.wrap(true, a.submitCanary))

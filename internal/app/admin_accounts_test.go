@@ -158,7 +158,7 @@ func TestAdministratorRoleMatrix(t *testing.T) {
 	if body := string(viewer.call("POST", "/api/policies", adminTestPolicy("Viewer denied"), 403)); !strings.Contains(body, "role") {
 		t.Fatalf("denial must name the role requirement: %s", body)
 	}
-	viewer.call("POST", "/api/sites", map[string]any{}, 403)
+	viewer.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0}, 403)
 	viewer.call("PUT", "/api/log-settings", map[string]any{}, 403)
 	viewer.call("DELETE", "/api/policies/999", nil, 403)
 

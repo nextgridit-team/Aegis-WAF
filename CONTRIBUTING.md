@@ -11,6 +11,12 @@ local checks, review criteria, false-positive reports and publication. The
 provides the information reviewers need. Prefer one rule per PR; closely related
 rules may share a submission when that makes review clearer.
 
+**License of contributions.** Community rules and agent skill changes are contributed under the MIT license.
+For everything else, you contribute under the [AGPL v3.0](LICENSE) with the terms in [NOTICE.md](NOTICE.md), and you
+also give NextGridIT LLC a permanent, worldwide, royalty-free right to use, change and distribute your contribution under
+other licenses, including commercial ones. You keep your copyright. Only submit work you have the right to
+contribute on these terms.
+
 For application changes, follow [development and verification](docs/development.md), and meet the
 [engineering standard](docs/engineering-standards.md): `make lint` and the pull-request checks
 enforce it on changed lines.

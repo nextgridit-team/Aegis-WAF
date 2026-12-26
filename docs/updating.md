@@ -48,6 +48,15 @@ A release candidate is pushed as `v<major>.<minor>.<patch>-rc<N>` (for example `
 
 The official community feed now requires a valid release signature. Upgrade order: deploy an image with this verification first, then merge the `release/vX.Y.Z` branch the workflow publishes so main serves the signed descriptor — after that, official feed syncs verify it and custom sources keep working. Until the first signed descriptor is merged, official feed syncs report a signature error and keep the last synced catalogue; protection is unchanged. Older binaries cannot parse a signed descriptor, so do not merge a release branch before every replica runs a verifying image. Custom catalogue URLs are unaffected and are surfaced as untrusted sources. [Feed signing and source trust](rule-feed-distribution.md#release-signing-and-source-trust).
 
+## Coraza v3.9.0 inspection changes
+
+The image now uses Coraza v3.9.0, which fixes 18 published advisories and matches ModSecurity v2 rule semantics in several places. No Aegis setting or API call changes, and the bundled CRS stays at v4.30.0.
+
+- **`@rx` anchors `^` and `$` match the whole value.** Rules shipped by Aegis and the bundled CRS were checked; a pattern that needs per-line anchors writes `(?m)` in the pattern itself. Any detection file or curated/feed rule carrying `@rx` with `^` or `$` changes to the whole-value meaning after the update: add `(?m)` to restore per-line matching, or adjust the anchors. The old default can also be built with the `coraza.rule.regex_multiline` Go build tag, which is not recommended because CRS and ModSecurity expect whole-value anchors.
+- **`REQUEST_URI` is percent-decoded once** like `REQUEST_FILENAME`; `REQUEST_URI_RAW` keeps the target as sent. Rules matching encoded text in `REQUEST_URI` should use `REQUEST_URI_RAW`, and rules that applied `t:urlDecode` to `REQUEST_URI` now decode twice.
+- **`SERVER_NAME` is normalized** to lower case without port or trailing dot. Aegis already normalizes its request host before setting it; detection files that compare `SERVER_NAME` with uppercase letters or a port should compare the plain lower-case host.
+- **Multipart inspection is stricter and uploaded-file collections are keyed by form field name.** Malformed boundaries, quoting and `filename*` parts are rejected by the recommended configuration, and its `SecUploadFileLimit 100` refuses a request with more than 100 file parts (rule 200003); rules targeting `FILES`, `FILES_NAMES`, `FILES_SIZES` or `FILES_TMPNAMES` can use the part's form field name.
+
 ## Platform hardening upgrade notes
 
 The 2026-10-25 changes add selective self-hosted CAPTCHA, streaming profiles, optional shared counters, enforced MCP simulation and Prometheus metrics. Existing applications retain their saved profiles, an 8192-byte default stream window and local counters. Hosts without a profile default to Website (`web`). API/SSE profiles use JSON gateway errors and block high bot suspicion without browser CAPTCHA; review bot settings when updating existing streaming hosts. CAPTCHA and response inspection remain opt-in; existing policy definitions, assignments and loaded signature versions are preserved.
@@ -76,9 +85,9 @@ The old official starter subscription is retired once on upgrade and its dashboa
 
 ## Packaged community releases
 
-Upgrade all replicas before relying on schema 3 feeds. The exact official workspace URL migrates to `rules/community/release.json`; source identity, administrator name and frozen policy selections are retained. The descriptor points to one checksummed ZIP of individual JSON rules, so a changed sync uses two requests regardless of rule count. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel. Deleted subscriptions are not recreated.
+Upgrade all replicas before relying on schema 3 or schema 4 feeds. The exact official workspace URL migrates to `rules/community/release.json`; source identity, administrator name and frozen policy selections are retained. The descriptor points to one checksummed ZIP of individual JSON rules and optional detection-pack files, so a changed sync uses two requests regardless of rule count. Schema 4 adds the detection-pack files; new binaries accept schema 3 and schema 4 releases. Custom version 2 sources remain supported. The official old manifest is a frozen compatibility snapshot rather than the update channel. Deleted subscriptions are not recreated.
 
-The merged 95-rule corpus is bundled for fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
+The schema-4 release (currently 100 rules, including the detection pack) ships with fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
 
 ## Sensitivity and curated managed sets (schema 21)
 
@@ -112,6 +121,24 @@ Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-cred
 
 Schema 44 adds the `access_logs.api_contract_violations` column for Observe-mode API contract validation; the column defaults to an empty list and requires no operator action. Sealed recovery caches move to format 10 (compiled per-application contracts): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL.
 
+## Application protection status and Observe defaults
+
+Updating adds a built-in **Baseline protection (Observe)** policy and the server-computed `protection_status` shown in Applications, the dashboard and MCP. New applications created after the update default to that Observe baseline; existing applications keep their exact policies, assignments, local settings and modes. The upgrade test verifies that an installation without the Observe baseline gains it unassigned while existing policy snapshots are unchanged, and the backup/restore test verifies exported and imported applications keep their assignments and protection settings. No schema migration is required.
+
+The protection state is derived from the gateway's own policy selection, stacking and client-address composition. A policy that cannot be loaded or evaluated lowers the state with a reason instead of reporting Protected; local rate limits and bot checks alone never count as inspection. One-click fixes read and write through the normal policy API with revision checks, the caller's permission and audit events. Update every replica before relying on the new fields or fix actions; older builds ignore unknown response fields and cannot display the server state. A changed policy is audited as `policy.protection_blocked`, `site.protection_started_watching` or `site.protection_started_blocking`; a cloned baseline is audited as `policy.created`.
+
 ## Restore recovery state (schema 45)
 
 Schema 45 adds `sites.recovery_pending` (default false), `sites.recovery_dependencies` (default empty list) and `sites.recovery_enable` (default false, internal restore intent) for applications restored from a configuration bundle. Existing rows are unaffected and need no operator action; the sealed snapshot cache format is unchanged. Configuration bundles now export version 2 with each application's `access_required` marker; version 1 bundles still import. After upgrading, applications restored from a bundle without a certificate private key or access gate stay disabled until the dependency is restored or explicitly waived (see [Restored applications in recovery](deployment.md#restored-applications-in-recovery)).
+
+## Traffic-log retention default (schema 48)
+
+New installations keep traffic logs and captured samples for 24 hours by default instead of six hours; an upgraded installation keeps the value it already stored, including a six-hour value that was never changed. Schema 48 changes only the `log_settings.retention_hours` column default and never rewrites the stored row; an upgrade test starts from a stored six-hour value and confirms it is unchanged. Change the setting under **System → Logs & retention** or with `PUT /api/log-settings`; raise the audit window in the same change if the traffic window exceeds it. Measured storage on PostgreSQL 18.6 with 100,000 stored requests (90% allowed, 10% blocked, all `access_logs` indexes) is about 84 MiB per 100,000 requests. At 10 requests per second, six hours is about 216,000 requests (about 180 MiB) and 24 hours is about 864,000 requests (about 720 MiB); optional captured samples add to this. [Logging and retention](logging.md).
+
+## Client-risk deception weight notice (schema 49)
+
+Schema 49 adds the additive `policy_notice_decisions` table for the per-policy choice between restoring default `trap_path` and `canary_trip` weights and keeping them off. No stored policy, revision or history is changed on upgrade or load; affected policies show a notice on the Policies page until an operator chooses. Only **Restore defaults** writes new weights and does so through the normal policy save; **Keep them off** leaves the policy untouched and remembers the choice. The sealed snapshot cache format is unchanged.
+
+## Simulation receipt dependency (schema 50)
+
+Schema 50 adds two additive columns to `mcp_simulations`: the application ids a receipt covered and the digest of the stored configuration those applications depended on, including the shared catalogue and signature inputs. Receipts no longer require the global configuration version to stay unchanged, so an unrelated change such as creating an unused address object or editing another application no longer voids them; a change to a depended-on setting still refuses the receipt with HTTP 428. Rows written before the upgrade carry no digest and are refused (they expire within two minutes anyway). No other table or the sealed snapshot cache format changes, and no operator action is needed.

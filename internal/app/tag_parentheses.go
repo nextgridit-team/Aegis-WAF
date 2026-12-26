@@ -88,6 +88,12 @@ var (
 // remark in parentheses behind an angle bracket, and at least one is there.
 // commands is the pattern of 932235.
 func onlyTagParentheses(commands *regexp.Regexp, values []string) bool {
+	return onlyTagParenthesesFiles(commands, nil, values)
+}
+
+// onlyTagParenthesesFiles is onlyTagParentheses with the rule set's files for
+// sentence confirmation.
+func onlyTagParenthesesFiles(commands *regexp.Regexp, files signatureFS, values []string) bool {
 	total, found := 0, false
 	for _, value := range values {
 		if total += len(value); total > tagTextMaxBytes || !utf8.ValidString(value) || strings.Contains(value, "\x00") {
@@ -97,7 +103,7 @@ func onlyTagParentheses(commands *regexp.Regexp, values []string) bool {
 		if leavesShellExpression(rest) {
 			return false
 		}
-		if remarks != "" && commands.MatchString(neutralSentences(remarks)) {
+		if remarks != "" && commands.MatchString(neutralSentences(commands, files, remarks)) {
 			return false
 		}
 		found = found || remarks != ""

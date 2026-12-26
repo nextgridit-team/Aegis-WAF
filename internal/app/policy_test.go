@@ -42,7 +42,7 @@ func TestPolicyIntegration(t *testing.T) {
 	defer up.Close()
 	protection := defaultProtection()
 	protection.TrustedProxies = []string{"10.0.0.1"}
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Policy app", "hostnames": []string{"policy.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Policy app", "hostnames": []string{"policy.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": protection}, 200))
 	ruleSpec := probeRule("path", "", "equals", "/api/.env")
 	ruleSpec.Scope.SiteID = site
 	rule := mustID(t, c.call("POST", "/api/rules", ruleSpec, 200))

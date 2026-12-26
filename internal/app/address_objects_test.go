@@ -83,7 +83,7 @@ func TestAddressObjectsIntegration(t *testing.T) {
 	p.TrustedAddresses = addressSelection{GroupIDs: []int64{group}}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(202) }))
 	defer upstream.Close()
-	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"name": "Objects", "hostnames": []string{"objects.test"}, "upstream": upstream.URL, "enabled": true, "protection": p}, 200))
+	site := mustID(t, c.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Objects", "hostnames": []string{"objects.test"}, "upstream": upstream.URL, "enabled": true, "protection": p}, 200))
 	check := func(want string) {
 		t.Helper()
 		for _, replica := range []*App{a, b} {

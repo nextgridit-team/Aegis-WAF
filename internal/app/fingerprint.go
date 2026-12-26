@@ -167,11 +167,15 @@ func (c *fingerprintConn) peek() {
 // fingerprint-captured TLS connection (plain HTTP, or a handshake that could
 // not be parsed). Raw JA4 never leaves this function.
 func (a *App) connectionFingerprint(site int64, r *http.Request) string {
-	conn, ok := r.Context().Value(connectionKey{}).(*tls.Conn)
+	conn, ok := r.Context().Value(connectionKey{}).(net.Conn)
 	if !ok {
 		return ""
 	}
-	wrapped, ok := conn.NetConn().(*fingerprintConn)
+	tlsConn, ok := unwrapConnection(conn).(*tls.Conn)
+	if !ok {
+		return ""
+	}
+	wrapped, ok := tlsConn.NetConn().(*fingerprintConn)
 	if !ok {
 		return ""
 	}
@@ -180,6 +184,22 @@ func (a *App) connectionFingerprint(site int64, r *http.Request) string {
 		return ""
 	}
 	return a.fingerprintMAC(site, ja4)
+}
+
+// unwrapConnection removes the framing guard layer, if present, so the TLS
+// connection below it keeps its fingerprint.
+func unwrapConnection(conn net.Conn) net.Conn {
+	for {
+		wrapped, ok := conn.(interface{ Unwrap() net.Conn })
+		if !ok {
+			return conn
+		}
+		next := wrapped.Unwrap()
+		if next == nil || next == conn {
+			return conn
+		}
+		conn = next
+	}
 }
 
 // fingerprintMAC keys the install encryption key through a purpose-separated

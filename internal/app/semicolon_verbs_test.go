@@ -85,7 +85,7 @@ func stackedPattern(t testing.TB) *regexp.Regexp {
 	if !found || start < 0 {
 		t.Fatal("rule 942350 not found")
 	}
-	return regexp.MustCompile("(?sm)" + before[start+len(`"@rx `):strings.LastIndex(before, `"`)])
+	return regexp.MustCompile("(?s)" + before[start+len(`"@rx `):strings.LastIndex(before, `"`)])
 }
 
 // FuzzSentenceVerbs: in a confirmed text, the shipped rule finds nothing but the
@@ -118,7 +118,7 @@ func TestSentenceVerbsPassWithEvidence(t *testing.T) {
 	a, runtime, options := packRuntime(t)
 	field := "text=" + url.QueryEscape(wrongDate)
 	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/notes", field))
-	if blocked || !slices.Equal(result.ProseWaived, []int{windowsCommandRule, stackedRule}) || !slices.Contains(result.RuleIDs, stackedRule) {
+	if blocked || !slices.Equal(result.ProseWaived, []int{semicolonStatementRule, windowsCommandRule, stackedRule}) || !slices.Contains(result.RuleIDs, stackedRule) {
 		t.Errorf("blocked=%v waived=%v ids=%v", blocked, result.ProseWaived, result.RuleIDs)
 	}
 	for attack, more := range map[string]string{

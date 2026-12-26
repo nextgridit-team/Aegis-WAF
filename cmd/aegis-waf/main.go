@@ -117,6 +117,7 @@ func healthcheckClient(insecureTLS bool) *http.Client {
 	}
 	return client
 }
+
 func run() error {
 	cfg, e := app.LoadConfig()
 	if e != nil {
@@ -137,6 +138,7 @@ func run() error {
 	var wg sync.WaitGroup
 	var servers []*http.Server
 	var listeners []net.Listener
+	roles := []app.ListenerRole{app.RolePublicHTTP, app.RolePublicHTTPS, app.RoleManagement}
 	for i, addr := range []string{cfg.HTTPAddr, cfg.HTTPSAddr, cfg.ManagementAddr} {
 		l, e := net.Listen("tcp", addr)
 		if e != nil {
@@ -145,33 +147,17 @@ func run() error {
 			}
 			return fmt.Errorf("listen on %s: %w", addr, e)
 		}
-		// The PROXY protocol layer sits below TLS and the fingerprint capture so
-		// its header is consumed before either reads: only the public listeners
-		// take it, the management listener stays direct.
-		if i != 2 && cfg.ProxyProtocol {
-			l = app.NewProxyProtocolListener(l)
-		}
-		listeners = append(listeners, l)
-		var handler http.Handler = http.HandlerFunc(a.Public)
-		if i == 2 {
-			handler = a.Management()
-		}
-		s := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
-		if i != 2 {
-			s.ConnContext = a.ConnectionContext
-			s.ConnState = a.ConnectionState
-		}
-		if i == 1 {
-			// The public HTTPS listener is wrapped for TLS client
-			// fingerprinting: the ClientHello is captured below the TLS
-			// server so sites that opt in can key shared budgets by it.
-			listeners[i] = app.NewFingerprintListener(l)
-			s.TLSConfig = a.TLSConfig()
-			s.TLSConfig.NextProtos = []string{"h2", "http/1.1"}
-		}
-		if i == 2 && cfg.ManagementTLS {
-			s.TLSConfig = a.ManagementTLSConfig()
-		}
+		// Every listener takes its production chain from one builder: PROXY
+		// protocol only on the public roles, TLS fingerprint capture on HTTPS,
+		// TLS termination above the request framing guard.
+		wrapped, s := app.NewServerListener(l, a, app.ServerListenerConfig{
+			Role:           roles[i],
+			Addr:           addr,
+			ProxyProtocol:  cfg.ProxyProtocol,
+			ManagementTLS:  cfg.ManagementTLS,
+			MaxHeaderBytes: 1 << 20,
+		})
+		listeners = append(listeners, wrapped)
 		servers = append(servers, s)
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
@@ -196,12 +182,10 @@ func run() error {
 					errs <- errors.New("listener stopped unexpectedly")
 				}
 			}()
-			var e error
-			if i == 1 || (i == 2 && cfg.ManagementTLS) {
-				e = s.ServeTLS(listeners[i], "", "")
-			} else {
-				e = s.Serve(listeners[i])
-			}
+			// The listeners already terminate TLS (above the request framing
+			// guard where configured); Serve keeps the HTTP/2 setup the TLS
+			// configuration advertises.
+			var e = s.Serve(listeners[i])
 			if !errors.Is(e, http.ErrServerClosed) {
 				errs <- e
 			}

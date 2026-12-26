@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test
+.PHONY: build dashboard test integration container-test browser-test rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test docs-check doc-screenshots
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -36,3 +36,8 @@ lint:
 	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 management-api-check:
 	go test -count=1 -run TestAgentManagementContractMatchesAreaFiles ./internal/app/
+docs-check:
+	python3 scripts/check-docs.py --root .
+	python3 tests/check_docs_test.py
+doc-screenshots:
+	npm --prefix tests run screenshots

@@ -193,8 +193,13 @@ func (e *accessEvent) enrich() {
 	if e.locationSource == "" {
 		e.observedCountry = e.country
 	}
-	if p := e.localGeo; p != nil && p.matches(e.clientIP) {
+	if p := e.localGeo; p != nil {
+		// Release the policy and its reader whether or not it matched, so a
+		// written row never holds the location data it was enriched from.
 		e.localGeo = nil
+		if !p.matches(e.clientIP) {
+			return
+		}
 		e.locationSource = "local_unlocated"
 		e.locationReferenceIP = p.PublicIP
 		e.country = ""
