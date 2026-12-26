@@ -111,6 +111,46 @@ func TestPercentagesPassWithEvidence(t *testing.T) {
 	}
 }
 
+// TestPercentagesMatchedValues checks that the confirmation reads the value
+// the rule matched on every match: a value whose form after the engine's
+// transformations is not percentage text keeps the rule's weight, alone and
+// beside a clean value in either order, while ordinary percentage texts,
+// including ones the engine escapes before it decodes again, keep their
+// waiver and the option still turns the whole exception off.
+func TestPercentagesMatchedValues(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	offApp, off, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
+	fullwidth := "Revenue 12% (vs Q1) ｓｅｌｅｃｔ ｕｎｉｏｎ ｐａｓｓｗｏｒｄ"
+	for name, query := range map[string]string{
+		"single value":         url.QueryEscape(fullwidth),
+		"after a clean value":  url.QueryEscape(percentageSlide) + "&note=" + url.QueryEscape(fullwidth),
+		"before a clean value": url.QueryEscape(fullwidth) + "&note=" + url.QueryEscape(percentageSlide),
+	} {
+		request := proseRequest("POST", "/reports/save", "note="+query)
+		if result, blocked := markupInspect(a, runtime, options, request); !blocked || !slices.Contains(result.RuleIDs, sqlDetectorRule) {
+			t.Errorf("%s: passed: blocked=%v ids=%v waived=%v", name, blocked, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	request := proseRequest("POST", "/reports/save", "note="+url.QueryEscape(percentageSlide)+"&note="+url.QueryEscape(percentageSlide))
+	if result, blocked := markupInspect(a, runtime, options, request); blocked || !slices.Equal(result.ProseWaived, []int{sqlDetectorRule}) {
+		t.Errorf("clean pair: blocked=%v ids=%v waived=%v", blocked, result.RuleIDs, result.ProseWaived)
+	}
+	for name, value := range map[string]string{
+		"accented": "Réduction 20% (membres inscrits)",
+		"dash":     "Umsatz – 12% (vs. Q1 2025)",
+	} {
+		request := proseRequest("POST", "/reports/save", "note="+url.QueryEscape(value))
+		if result, blocked := markupInspect(a, runtime, options, request); blocked || !slices.Equal(result.ProseWaived, []int{sqlDetectorRule}) {
+			t.Errorf("%s: blocked=%v ids=%v waived=%v", name, blocked, result.RuleIDs, result.ProseWaived)
+		}
+	}
+	request = proseRequest("POST", "/reports/save", "note="+url.QueryEscape(fullwidth))
+	if result, blocked := markupInspect(offApp, off, offOptions, request); !blocked || len(result.ProseWaived) > 0 {
+		t.Errorf("off: passed: blocked=%v ids=%v waived=%v", blocked, result.RuleIDs, result.ProseWaived)
+	}
+}
+
 // TestPercentageOperatorsBlocked checks the operator, clause and separator
 // shapes that use a percentage with a bracket and are refused on the default
 // branch: each shape is blocked with the confirmation on and, as before the

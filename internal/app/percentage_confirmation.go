@@ -2,6 +2,7 @@ package app
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -112,7 +113,9 @@ var percentageReserved = wordSet(`
 type percentageArguments map[proseVerdict]bool
 
 // confirmed reports whether every raw value of the matched argument and the
-// transformed text the rule matched are percentage texts.
+// text the rule matched are percentage texts. The memo covers the raw values
+// only; the matched text is checked on every match, because the engine can
+// match one argument on several values, each in the form of that match.
 func (m percentageArguments) confirmed(state plugintypes.TransactionState, data types.MatchData) bool {
 	if m == nil || state == nil {
 		return false
@@ -120,10 +123,54 @@ func (m percentageArguments) confirmed(state plugintypes.TransactionState, data 
 	argument := proseVerdict{name: data.Variable().Name(), key: data.Key()}
 	verdict, known := m[argument]
 	if !known {
-		verdict = onlyPercentages(argumentValues(state, data)) && isPercentageText(data.Value())
+		verdict = onlyPercentages(argumentValues(state, data))
 		m[argument] = verdict
 	}
-	return verdict
+	return verdict && percentageMatchedText(data.Value())
+}
+
+// percentageMatchedText reports whether the text a rule matched is a
+// percentage text, either as it stands or as the engine's escaped image of
+// one. The engine escapes every character outside ASCII into %u form before
+// it decodes those escapes again, and a value the raw check accepted holds no
+// such escape, so the escaped image of an accepted value is accepted as well.
+// The decoded form behind the escapes is a later match of its own and is
+// checked there. A malformed escape is refused.
+func percentageMatchedText(value string) bool {
+	if isPercentageText(value) {
+		return true
+	}
+	if !strings.Contains(value, "%u") {
+		return false
+	}
+	plain, ok := percentageUnescape(value)
+	return ok && isPercentageText(plain)
+}
+
+// percentageUnescape replaces every %uXXXX escape of the engine's unicode
+// escaping with its character. It reports failure on a malformed escape,
+// which a value the raw check accepted cannot hold.
+func percentageUnescape(value string) (string, bool) {
+	var plain strings.Builder
+	for i := 0; i < len(value); {
+		if value[i] == '%' && i+1 < len(value) && value[i+1] == 'u' {
+			if i+6 > len(value) {
+				return "", false
+			}
+			// The escape holds exactly four hex digits, so the code point is
+			// within the basic multilingual plane and a valid rune.
+			code, e := strconv.ParseUint(value[i+2:i+6], 16, 16)
+			if e != nil {
+				return "", false
+			}
+			plain.WriteRune(rune(code))
+			i += 6
+			continue
+		}
+		plain.WriteByte(value[i])
+		i++
+	}
+	return plain.String(), true
 }
 
 // onlyPercentages reports whether there is a value and every value is a text
