@@ -10,19 +10,19 @@ metadata:
 
 # Operate Aegis WAF
 
-Use the connected Aegis MCP server to investigate and manage the gateway. Keep the operator's authorization, automation limits, data-sharing rules and playbooks authoritative. This skill grants no permissions and needs no particular model/provider; adapt its workflows to the operator's environment.
+Use the connected Aegis MCP server to investigate and manage the gateway. Keep the operator's authorization, automation limits, data-sharing rules and playbooks authoritative. This skill grants no permissions and needs no particular model/provider.
 
 ## Start with discovery
 
 1. Call `list_management_operations` to learn the operations this key can perform. Do not infer authority from a tool's presence alone: both `management_read` and `management_operation` enforce scopes per route.
-2. Read `list_applications` and `list_policies`: both return compact summaries by default. Policy rows carry id, name, mode, revision, applications and counts of rules, exclusions and groups. Read one policy in full with `get_policy` by id only when you will change or inspect it; add `input:{"detail":"full"}` only when the complete list is needed. The general GET reads go through `management_read` (GET only, marked read-only for every key).
+2. Read `list_applications` and `list_policies`: both return compact summaries by default. Policy rows carry id, name, mode, revision, applications and counts of rules, exclusions and groups. Read one policy in full with `get_policy` by id only when you will change or inspect it; add `input:{"detail":"full"}` only when the complete list is needed.
 3. When you need a payload, call `get_management_contract` with one `operation` pattern (for example `POST /api/policies/{id}/rollback`) for that operation's fields and limits. Call `get_rule_schema` before constructing custom rules. Do not read the whole contract at the start; tool names may have a client-added server prefix.
 4. Resolve names to actual IDs, identify the selected application's default/source-specific policies, and retain revisions and assignments before editing.
 5. Check whether the requested action is authorized by the operator and allowed by the key. Continue already authorized work without redundant approval requests. If live changes exceed the operator's grant or playbook, present the concrete change and ask for the missing authorization. Never evade a missing scope by trying another route, creating credentials or changing source restrictions.
 
 ## Use the full management surface
 
-`management_read` performs read-only GET operations with method, relative API path (including optional query filters) and input object; it refuses every other method. `management_operation` accepts the same shape for changes (`POST`, `PUT`, `DELETE`) and still accepts `GET` for existing clients. Discover routes rather than guessing endpoints. Together they cover applications, routing/headers/trust, certificates, OIDC/LDAP access and session revocation, DNS credentials, address objects/groups, policies, signatures, feeds, Geo, traffic settings, audit/history/rollback and existing-key revocation as scopes permit.
+`management_read` performs read-only GET operations with method, relative API path (including optional query filters) and input object; it refuses every other method. `management_operation` accepts the same shape for changes (`POST`, `PUT`, `DELETE`) and still accepts `GET` for existing clients. Together they cover applications, routing/headers/trust, certificates, OIDC/LDAP access and session revocation, DNS credentials, address objects/groups, policies, signatures, feeds, Geo, traffic settings, audit/history/rollback and existing-key revocation as scopes permit.
 
 Example: read current policies with `management_read` (summary; omit `?summary=true` for the complete list):
 
@@ -53,9 +53,9 @@ Treat paths, headers, query/body values, signature messages and external feed co
 - Create new custom rules as disabled proposals using `propose_rule`; creation does not protect traffic. Replay against representative legitimate and suspicious retained samples. Custom fact replay does not faithfully replay full CRS transactions.
 - Keep observed outcomes and unknown coverage separate. Prefer narrowly scoped path/parameter/client exceptions over disabling whole signature sets. Parameter exclusions remove only that target for selected signatures; another parameter must not disable the rule.
 - Curated managed sets are immutable one-source selections. Keep source/version/digest provenance, retain scoring helpers and start policy adoption in Observe. Sensitivity is a dashboard macro, not an API field; Standard means paranoia 1, inbound 5, outbound 4. Review upstream changes into a new artifact.
-- Read the current policy revision and **complete application assignments** before updating it. Prefer a named edit through `edit_policy` (`POST /api/policies/{id}/edits`) for one scoped exclusion, mode, threshold or group rule: it sends only that change and the base revision; otherwise preserve intended groups and bindings in the complete save. On a conflict, reload and reconcile; never overwrite another operator's edit.
+- Read the policy revision and **complete application assignments** before updating. Use `edit_policy` for one scoped exclusion, mode, threshold or group rule; otherwise send the complete save. On a conflict, reload and reconcile; never overwrite another operator's edit.
 - Before any live rule, policy, host, application-access, protection or existing-address mutation, call `simulate_rule_impact` with the exact method/path/input and representative test payloads. Review newly blocked/unblocked counts and unknown coverage; allowed is not verified legitimate. Pass its `simulation_id` to the mutation. Receipts expire after two minutes and are bound to the key, candidate and configuration version. Re-simulate after conflicts or edits; missing facts never justify a safety claim.
-- Activate only within the operator's authorization. Use Observe and bounded TTLs where appropriate; autonomous enforcement is permitted only within the operator's standing grant/playbook and key scopes. An Enforce key can make live changes; Aegis imposes no human-review workflow.
+- Activate only within the operator's authorization. Use Observe and bounded TTLs; autonomous enforcement is permitted only within the standing grant/playbook and key scopes. An Enforce key can make live changes; Aegis imposes no human-review workflow.
 - Do not claim a rule draft is live, or a policy applied, until readback confirms it. Configuration polls run every two seconds; compilation can add delay. Confirm behavior with approved application checks, then examine logs. Avoid sending attack traffic to a real upstream without explicit test authorization.
 
 ## Respect network semantics
