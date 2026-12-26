@@ -331,7 +331,7 @@ func liveSummaryGroupsPart(data *liveSummaryData) liveSummaryGroups {
 	for _, row := range data.groupRows {
 		items = append(items, liveSummaryGroupOf(data, row))
 	}
-	return liveSummaryGroups{Items: items, AllowedFromBlockedPeers: data.allowedFromBlocked}
+	return liveSummaryGroups{Items: items, AllowedFromBlockedPeers: data.blockedPeerThrough.ruleFree}
 }
 
 // liveSummaryGroupOf decodes one grouped block row.
@@ -665,7 +665,8 @@ func liveSummaryIncidentMainAddress(in liveIncidentMainAddressInput) *liveSummar
 type liveQuietFacts struct {
 	totals           liveSummaryTotals
 	blockedAddresses int
-	answered         int64
+	answered         int64 // allowed and watched-only requests from those addresses
+	watchedOnly      int64 // watched-only subset of answered
 }
 
 // liveQuietFactsOf collects the quiet message figures from the completed
@@ -678,8 +679,9 @@ func liveQuietFactsOf(summary *liveSummary) liveQuietFacts {
 			seen[entry.Address] = true
 		}
 	}
+	through := summary.blockedPeerThrough
 	return liveQuietFacts{totals: summary.Totals, blockedAddresses: len(seen),
-		answered: summary.Groups.AllowedFromBlockedPeers}
+		answered: through.allowed + through.observed, watchedOnly: through.observed}
 }
 
 // liveSummaryStatusPart builds the plain-language conclusion of the answer.
@@ -754,8 +756,12 @@ func liveQuietBlockedMessage(facts liveQuietFacts) string {
 	if facts.answered == 0 {
 		return sentence + "; no other request " + source + " was answered."
 	}
-	return sentence + "; " + fmtCount(facts.answered, "other request", "other requests") + " " +
-		source + " " + liveWasWere(facts.answered) + " answered."
+	through := sentence + "; " + fmtCount(facts.answered, "other request", "other requests") + " " +
+		source + " " + liveWasWere(facts.answered) + " answered"
+	if facts.watchedOnly > 0 {
+		through += " (" + itoa(facts.watchedOnly) + " watched only)"
+	}
+	return through + "."
 }
 
 // liveWasWere agrees with a count of attempts or requests.
