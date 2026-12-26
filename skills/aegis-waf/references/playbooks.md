@@ -62,9 +62,9 @@ Read feed candidate changes before import; a synced candidate is not an active p
 
 For CIDR controls create one IP/subnet per object, group objects and reference them in the intended host/policy control. Keep explicit block precedence and the selected Geo-only/full-WAF allow behavior; unknown location stays the operator's choice. Do not convert a flood exemption into a full bypass.
 
-## Block one source or path temporarily
+## Temporary blocks
 
-When an application is under a live attack and its assigned policy should not be edited, place a temporary block with `block_temporary` (or `POST /api/temporary-blocks`): `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}`. At least one of `source_cidrs` and `path_prefix` is required; `ttl_seconds` is 60–86400 and `reason` is required. Simulate the exact create with test payloads that prove the attack client is blocked and a legitimate client is allowed, then apply with the receipt. Read `GET /api/temporary-blocks` to confirm the block, remaining time and creator. Stop it early with `cancel_temporary_block` (or `POST /api/temporary-blocks/{id}/cancel`) after a fresh simulation, or let it expire by itself. Creating, cancelling and expiring each audit an event; the assigned policy revision is unchanged and the management listener is never affected. If `activate_rule` answers `in_effect: false` with `policy_bound: true`, the application has an assigned policy: use a temporary block or a policy change instead of standalone activation.
+When an application's policy should not be edited, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}`; at least one of the last two is needed. Simulate and apply with the receipt; `cancel_temporary_block` stops it early and `GET /api/temporary-blocks` confirms it. The assigned policy and management listener stay unchanged.
 
 ## Roll back an authorized change
 
