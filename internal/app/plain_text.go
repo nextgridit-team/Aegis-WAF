@@ -23,7 +23,12 @@ import (
 //     application/json, and so are several of them, one per line
 //     (json_lines.go);
 //   - other text is exposed whole as text_document and, when it holds a "=",
-//     also as form fields, because the receiver may read it either way;
+//     also as form fields, because the receiver may read it either way; a
+//     field name never spans lines, so no argument name carries the line
+//     break that rule 921150 reads as header injection;
+//   - an INI or TOML document that opens with a bracketed section header and
+//     an N-Triples or Turtle document whose "<" characters begin IRI
+//     references are such text documents (text_documents.go, issue #665);
 //   - text that looks like another format, or holds escapes that only another
 //     format decodes, is refused by plainRefusedRule.
 //
@@ -90,7 +95,7 @@ func selectPlainTextProcessor(tx types.Transaction, r *http.Request, body []byte
 		setter.Set(jsonProcessor)
 		return array
 	}
-	if plainText(string(body)) {
+	if plainText(string(body)) || textDocument(string(body)) {
 		setter.Set(plainTextProcessor)
 	}
 	return body
@@ -125,11 +130,21 @@ func jsonContainer(body []byte) bool {
 // without control characters, no opening of markup, JSON or multipart, and no
 // JSON or markup escape, which would hide characters from the detectors.
 func plainText(text string) bool {
-	if !utf8.ValidString(text) || strings.ContainsFunc(text, plainTextControl) {
+	if !plainTextText(text) {
 		return false
 	}
 	start := strings.TrimSpace(text)
 	if start != "" && strings.ContainsRune("<{[\"", rune(start[0])) || strings.HasPrefix(start, "--") {
+		return false
+	}
+	return true
+}
+
+// plainTextText checks what plainText asks of the whole text, whatever it
+// opens with: valid UTF-8, no control character but tab and line breaks, and
+// no JSON or markup escape.
+func plainTextText(text string) bool {
+	if !utf8.ValidString(text) || strings.ContainsFunc(text, plainTextControl) {
 		return false
 	}
 	return !strings.Contains(text, `\u`) && !strings.Contains(text, `\x`) && !strings.Contains(text, "&#")
@@ -171,7 +186,11 @@ type plainTextField struct{ name, value string }
 // plainTextFields reads a text as form fields in both forms a page can send:
 // split at "&" only, where a value may span lines, and with one field per line.
 // More fields than the limit, or a broken percent escape, is an error. Parts
-// without a "=" are only inspected as part of the whole text.
+// without a "=" are only inspected as part of the whole text. A field name
+// never spans lines: the text before the first "=" of the "&" view can hold
+// earlier lines and then reads as a name with a line break in it, which rule
+// 921150 refuses as header injection; those lines are already fields of the
+// one-per-line view and the whole text stays in text_document.
 func plainTextFields(text string, limit int) ([]plainTextField, error) {
 	if !strings.Contains(text, "=") {
 		return nil, nil
@@ -186,7 +205,7 @@ func plainTextFields(text string, limit int) ([]plainTextField, error) {
 	var fields []plainTextField
 	for _, part := range parts {
 		name, value, found := strings.Cut(part, "=")
-		if !found {
+		if !found || strings.ContainsAny(name, "\r\n") {
 			continue
 		}
 		name, nameError := url.QueryUnescape(name)
