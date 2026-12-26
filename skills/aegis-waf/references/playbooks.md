@@ -4,6 +4,7 @@ Replace example IDs and ranges with discovered resources. Read the current contr
 
 ## Investigate a flagged or allowed request
 
+0. After a pause, call `get_changes` with the cursor you kept: configuration edits with actor and object, new alerts, rule and feed updates and certificate or geolocation changes since that cursor, in time order. A refusal naming the retained window means the cursor is too old; read without a cursor and keep the new one.
 1. Call `get_attack_summary` for the current picture: status, grouped attacks, sources and what got through, within 8 KB by default. Name a part in `parts` when a larger part is needed.
 2. Read the dashboard and latest access logs, identify the application and request ID. The summary, `list_access_logs` and the event tail share the same filters (site, country or LAN, address, kind, rule, result and text search).
 3. With Evidence permission, call `get_request_details` for that ID. Separate the recorded policy/version and matches from any explicitly labeled current-library fallback.

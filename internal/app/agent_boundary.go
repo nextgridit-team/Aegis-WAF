@@ -459,7 +459,7 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentSingleSite(ctx, p, tool, payload)
 	case "list_access_logs":
 		return a.agentNarrowAccessLogs(ctx, p, tool, payload)
-	case "get_attack_summary":
+	case "get_attack_summary", "get_changes":
 		return a.agentSummaryPayload(ctx, p, tool, payload)
 	case "get_request_details":
 		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
@@ -490,9 +490,10 @@ func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string
 	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
 }
 
-// agentSummaryPayload checks one get_attack_summary input against the key's
-// application scope. A named site_id must be inside the scope; an absent one
-// is allowed because the summary handler narrows every part to the scope.
+// agentSummaryPayload checks one get_attack_summary or get_changes input
+// against the key's application scope. A named site_id must be inside the
+// scope; an absent one is allowed because the handler narrows every entry to
+// the scope.
 func (a *App) agentSummaryPayload(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	var body map[string]json.RawMessage
 	if e := json.Unmarshal(payload, &body); e != nil {

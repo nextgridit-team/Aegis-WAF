@@ -252,6 +252,7 @@ func (a *App) Management() http.Handler {
 	m.Handle("GET /metrics", a.metricsHandler())
 	m.HandleFunc("GET /api/metrics", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error { a.serveMetrics(w, r); return nil }))
 	alertAPI(a, m)
+	changesAPI(a, m)
 	rateStateAPI(a, m)
 	clientRiskAPI(a, m)
 	canaryAPI(a, m)

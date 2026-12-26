@@ -99,6 +99,7 @@ func agentOperations() []agentOperation {
 		"GET /api/ai/provider",
 		"GET /api/audit",
 		"GET /api/certificates",
+		"GET /api/changes",
 		"GET /api/dashboard",
 		"GET /api/dashboard/regions",
 		"GET /api/dns/credentials",

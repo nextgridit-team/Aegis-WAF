@@ -8,7 +8,7 @@ account. See [CONTRIBUTING](../CONTRIBUTING.md) for community rule submissions.
 
 ## Agents: read the summary first
 
-An agent connected over MCP starts with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
+An agent connected over MCP starts with `get_attack_summary` (Evidence permission): one bounded call returns the status, the grouped incidents, where they came from and whether anything from the same addresses got through. To catch up after a pause, `get_changes` (Read permission) returns what changed since the previous cursor — configuration edits with actor and object, new alerts, rule and feed updates, and certificate or geolocation state changes — in time order, with the next cursor. Open single requests with `list_access_logs` or `get_request_details` only after that, using the same filters. The bundled agent skill says the same; see [External agents through MCP](agent-access.md).
 
 ## From issue to pull request
 
