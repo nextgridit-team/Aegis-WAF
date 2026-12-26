@@ -156,7 +156,16 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 	if len(bundle.Sites) != 1 || len(bundle.Rules) != 1 || len(bundle.AddressObjects) != 1 || len(bundle.AddressGroups) != 1 {
 		t.Fatalf("bundle sections incomplete: sites=%d rules=%d objects=%d groups=%d", len(bundle.Sites), len(bundle.Rules), len(bundle.AddressObjects), len(bundle.AddressGroups))
 	}
-	if len(bundle.AlertRules) != 1 || len(bundle.AlertRules[0].Channels) != 1 || bundle.AlertRules[0].Channels[0] != "ops webhook" {
+	if len(bundle.AlertRules) != 2 {
+		t.Fatalf("bundle alert rules = %d, want the default rule and the drill rule: %+v", len(bundle.AlertRules), bundle.AlertRules)
+	}
+	drillRule := false
+	for _, rule := range bundle.AlertRules {
+		if rule.Name == "drill blocked volume" && len(rule.Channels) == 1 && rule.Channels[0] == "ops webhook" {
+			drillRule = true
+		}
+	}
+	if !drillRule {
 		t.Fatalf("alert rule not exported by channel name: %+v", bundle.AlertRules)
 	}
 	if bundle.Settings == nil || bundle.Settings.LogRetentionHours == nil || *bundle.Settings.LogRetentionHours != 12 {
@@ -192,10 +201,13 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 	if report.Summary["sites"][0] != 1 || report.Summary["rules"][0] != 1 || report.Summary["address_objects"][0] != 1 {
 		t.Fatalf("dry-run diff wrong: %+v", report.Summary)
 	}
-	for _, table := range []string{"sites", "rules", "certificates", "address_objects", "address_groups", "alert_rules"} {
+	for _, table := range []string{"sites", "rules", "certificates", "address_objects", "address_groups"} {
 		if n := countRows(t, b, table); n != 0 {
 			t.Fatalf("dry run mutated %s (%d rows)", table, n)
 		}
+	}
+	if n := countRows(t, b, "alert_rules"); n != 1 {
+		t.Fatalf("dry run changed fresh alert rules to %d, want only the seeded default", n)
 	}
 
 	// APPLY.

@@ -6,6 +6,8 @@ Technical term unfamiliar? Click the **?** beside it for a short explanation and
 
 Use the [four-command quickstart](../README.md#quickstart) or the [deployment guide](deployment.md). The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
 
+A new installation also starts with one cautious alert rule for blocked-request spikes (**Unusual blocked requests**: 4 blocked requests in 5 minutes, all applications, 15-minute cooldown) and no destination. Without a destination, an alert only appears in the dashboard inbox and nobody is notified; add a destination under **Alerts** and select it on the rule to be notified or to wake an agent through the signed automation webhook.
+
 For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management). A browser on your laptop cannot reach the server through the laptop's localhost address.
 
 ## Choose an image tag and update

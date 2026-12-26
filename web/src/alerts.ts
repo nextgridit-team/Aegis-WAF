@@ -42,6 +42,19 @@ type Delivery = {
   error: string;
   next_attempt: string;
 };
+type AlertSetup = {
+  default_rule_offer: boolean;
+  default_rule: {
+    name: string;
+    enabled: boolean;
+    kind: string;
+    site_id: number;
+    threshold: number;
+    window_minutes: number;
+    cooldown_minutes: number;
+    channel_ids: number[];
+  };
+};
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
   notice: (message: string, error?: boolean) => void;
@@ -76,12 +89,13 @@ export function makeAlertsPage(c: Context) {
     tab = "inbox";
   async function render(view: HTMLElement) {
     const stamp = ++serial;
-    const [channels, rules, alerts, deliveries, sites] = await Promise.all([
+    const [channels, rules, alerts, deliveries, sites, setup] = await Promise.all([
       c.api<Channel[]>("/notification-channels"),
       c.api<Rule[]>("/alert-rules"),
       c.api<Alert[]>("/alerts"),
       c.api<Delivery[]>("/alert-deliveries"),
       c.api<{ id: number; name: string }[]>("/sites"),
+      c.api<AlertSetup>("/alert-setup"),
     ]);
     if (stamp !== serial || !view.isConnected) return;
     const siteName = (id: number) =>
@@ -157,6 +171,9 @@ export function makeAlertsPage(c: Context) {
         ]),
         "Notification deliveries",
       )}</section>`;
+    const offer = setup.default_rule_offer
+      ? `<div class="notice warning" role="status" data-alert-rule-offer><div><strong>No alert rule is set up yet</strong><p>Add one cautious rule: alert when ${setup.default_rule.threshold} requests are blocked within ${setup.default_rule.window_minutes} minutes. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-offer-create>Create alert rule</button><button type="button" class="secondary compact" data-alert-offer-dismiss>Dismiss</button></div></div></div>`
+      : "";
     view.innerHTML =
       heading(
         "Alerts",
@@ -176,7 +193,7 @@ export function makeAlertsPage(c: Context) {
         )
         .join(
           "",
-        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP alone does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts. No destinations or rules are enabled automatically.</p></section>`;
+        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${offer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with one cautious rule (${setup.default_rule.threshold} blocked requests in ${setup.default_rule.window_minutes} minutes) and no destinations. Existing installations get an offer to add that rule. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
     const run = (fn: () => Promise<unknown>) => async (e: Event) => {
       const button = e.currentTarget as HTMLButtonElement;
       button.disabled = true;
@@ -228,6 +245,26 @@ export function makeAlertsPage(c: Context) {
           await render(view);
         })),
     );
+    view
+      .querySelectorAll<HTMLButtonElement>("[data-alert-offer-create]")
+      .forEach(
+        (b) =>
+          (b.onclick = run(async () => {
+            await c.api("/alert-setup/default-rule", "POST", {});
+            c.notice("Alert rule created.");
+            await render(view);
+          })),
+      );
+    view
+      .querySelectorAll<HTMLButtonElement>("[data-alert-offer-dismiss]")
+      .forEach(
+        (b) =>
+          (b.onclick = run(async () => {
+            await c.api("/alert-setup/default-rule/dismiss", "POST", {});
+            c.notice("Alert rule offer dismissed.");
+            await render(view);
+          })),
+      );
     view.querySelectorAll<HTMLButtonElement>("[data-alert-details]").forEach(
       (b) =>
         (b.onclick = () => {

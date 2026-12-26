@@ -238,6 +238,15 @@ func (a *App) initialize(ctx context.Context) error {
 	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(700010)"); e != nil {
 		return e
 	}
+	var hadSchema, hadDefaultAlertMigration bool
+	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&hadSchema); e != nil {
+		return e
+	}
+	if hadSchema {
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=50)").Scan(&hadDefaultAlertMigration); e != nil {
+			return e
+		}
+	}
 	if _, e = tx.Exec(ctx, schema); e != nil {
 		return e
 	}
@@ -258,6 +267,15 @@ func (a *App) initialize(ctx context.Context) error {
 	}
 	if e = seedBaselinePolicy(ctx, tx); e != nil {
 		return e
+	}
+	if !hadSchema {
+		if e = seedDefaultAlertRule(ctx, tx); e != nil {
+			return e
+		}
+	} else if !hadDefaultAlertMigration {
+		if e = offerDefaultAlertRuleOnUpgrade(ctx, tx); e != nil {
+			return e
+		}
 	}
 	if e = upgradeCommunityFollowing(ctx, tx); e != nil {
 		return e

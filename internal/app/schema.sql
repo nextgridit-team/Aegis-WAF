@@ -614,3 +614,16 @@ CREATE TABLE IF NOT EXISTS policy_notice_decisions(
   PRIMARY KEY(policy_id, notice)
 );
 INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;
+
+-- Version 50: cautious default alert rule for new installations (#558). A new
+-- installation seeds one enabled blocked-volume rule at initialization; an
+-- existing installation is not changed, and instead records a one-click offer
+-- that the dashboard can create or dismiss for good in the PII-free table
+-- below. Alert administration stays independent of WAF policy configuration.
+CREATE TABLE IF NOT EXISTS alert_rule_offers(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  decision text NOT NULL CHECK(decision IN ('offered','created','dismissed')),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  decided_by text NOT NULL DEFAULT ''
+);
+INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;

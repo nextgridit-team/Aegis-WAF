@@ -1,0 +1,10 @@
+---
+category: Added
+title: new installations start with one cautious blocked-volume alert rule and existing installations get a one-click offer
+---
+
+- **New installations are alertable after a live attack without setup (schema 50).** Every new deployment starts with one enabled **Unusual blocked requests** rule: at least 4 blocked requests in a 5-minute window across all applications, 15-minute cooldown, no destination selected. It puts a drill-sized attack in the inbox; a destination is still never created automatically, so without a destination the alert only appears in the dashboard inbox and nobody is notified.
+- **The threshold is measured.** Against the bundled baseline policy one ordinary background scanner pass over the documented scanner probe paths (`/admin`, `/phpmyadmin`, `/server-status`, `/wp-login.php`, `/.env`, `/config.json`) blocks 2 requests, below the threshold, while the unattended drill's four blocked requests reach it. `TestDefaultAlertRuleBackgroundScanMeasurement` pins both numbers.
+- **Upgrades leave existing installations unchanged.** No alert rule is added, edited or removed. The Alerts page offers the same rule with one click or **Dismiss** to hide the offer for good; the additive `alert_rule_offers` table remembers that choice across restarts and administrators. The offer and default rule are available through the scoped management API (`GET /api/alert-setup`, `POST /api/alert-setup/default-rule`, `POST /api/alert-setup/default-rule/dismiss`).
+- **Destinations and waking an agent are spelled out.** The dashboard, setup guide, `docs/alerts.md` and bundled agent skill state that a rule without a destination only fills the inbox and notifies nobody, and that MCP stays stateless while the signed automation webhook is the wake path. A signed automation-webhook test drives the scoped management API, a blocked attack through the gateway, alert evaluation and verified HMAC delivery end to end.
+- **Upgrade note.** Schema 50 adds only `alert_rule_offers` and seeds the default rule on a fresh database; existing rules and destinations are untouched. No sealed-cache format change.

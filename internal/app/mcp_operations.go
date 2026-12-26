@@ -66,6 +66,7 @@ func agentOperations() []agentOperation {
 		"GET /api/alerts", "GET /api/alerts/{id}", "POST /api/alerts/{id}/acknowledge", "GET /api/alert-deliveries",
 		"GET /api/notification-channels", "POST /api/notification-channels", "PUT /api/notification-channels/{id}", "DELETE /api/notification-channels/{id}", "POST /api/notification-channels/{id}/test",
 		"GET /api/alert-rules", "POST /api/alert-rules", "PUT /api/alert-rules/{id}", "DELETE /api/alert-rules/{id}",
+		"GET /api/alert-setup", "POST /api/alert-setup/default-rule", "POST /api/alert-setup/default-rule/dismiss",
 		"GET /api/metrics",
 		"GET /api/log-settings", "PUT /api/log-settings",
 		"GET /api/rate-state",

@@ -68,6 +68,7 @@ func alertAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/alerts", a.wrap(true, a.listAlerts))
 	m.HandleFunc("POST /api/alerts/{id}/acknowledge", a.wrap(true, a.acknowledgeAlert))
 	m.HandleFunc("GET /api/alert-deliveries", a.wrap(true, a.listAlertDeliveries))
+	alertSetupAPI(a, m)
 }
 func (a *App) listNotificationChannels(w http.ResponseWriter, r *http.Request, _ identity) error {
 	rows, err := a.db.Query(r.Context(), "SELECT id,name,provider,enabled,revision FROM notification_channels ORDER BY id")
@@ -363,6 +364,9 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			if tag.RowsAffected() != 1 {
 				return apiError{409, "alert rule changed; reload before saving"}
 			}
+		}
+		if e := recordAlertRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
+			return e
 		}
 		return audit(r.Context(), tx, who.Username, "alert_rule.saved", itoa(id))
 	})
