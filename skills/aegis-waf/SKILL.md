@@ -14,22 +14,22 @@ Use the connected Aegis MCP server to investigate and manage the gateway. Keep t
 
 ## Start with discovery
 
-1. Call `list_management_operations` to learn the operations this key can perform. Do not infer authority from a tool's presence alone: `management_operation` enforces scopes per route.
+1. Call `list_management_operations` to learn the operations this key can perform. Do not infer authority from a tool's presence alone: both `management_read` and `management_operation` enforce scopes per route.
 2. Call `get_management_contract` for payload fields and limits. Call `get_rule_schema` before constructing custom rules. Tool names may have a client-added server prefix; use the advertised names.
-3. Read applications, policies and relevant current settings. Resolve names to actual IDs, identify the selected application's default/source-specific policies, and retain revisions and assignments before editing.
+3. Read applications, policies and relevant current settings with `management_read` (GET only, marked read-only for every key). Resolve names to actual IDs, identify the selected application's default/source-specific policies, and retain revisions and assignments before editing.
 4. Check whether the requested action is authorized by the operator and allowed by the key. Continue already authorized work without redundant approval requests. If live changes exceed the operator's grant or playbook, present the concrete proposed change and ask for the missing authorization. Never evade a missing scope by trying another route, creating credentials or changing source restrictions.
 
 ## Use the full management surface
 
-`management_operation` accepts a method, relative API path (including optional query filters) and input object. Discover routes rather than guessing endpoints. This tool covers applications, routing/headers/trust, certificates, OIDC/LDAP application access and session revocation, DNS credentials, address objects/groups, policies, signatures, feeds, Geo, traffic settings, audit/history/rollback, and existing-key revocation as permitted by scopes.
+`management_read` performs read-only GET operations with method, relative API path (including optional query filters) and input object; it refuses every other method. `management_operation` accepts the same shape for changes (`POST`, `PUT`, `DELETE`) and still accepts `GET` for existing clients. Discover routes rather than guessing endpoints. Together they cover applications, routing/headers/trust, certificates, OIDC/LDAP application access and session revocation, DNS credentials, address objects/groups, policies, signatures, feeds, Geo, traffic settings, audit/history/rollback, and existing-key revocation as permitted by scopes.
 
-Example: read current policies:
+Example: read current policies with `management_read`:
 
 ```json
 {"method":"GET","path":"/api/policies"}
 ```
 
-Example: create a reusable subnet object with Configuration permission:
+Example: create a reusable subnet object with Configuration permission through `management_operation`:
 
 ```json
 {"method":"POST","path":"/api/address-objects","input":{"name":"Office network","description":"Approved office clients","value":"192.168.10.0/24"}}

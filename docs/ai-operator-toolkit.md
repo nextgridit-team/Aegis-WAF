@@ -34,8 +34,9 @@ line why it is gateway work or why it belongs in an external stack.
   `get_rule_schema`, `list_signature_sets`), evidence (`list_access_logs` with
   filters and cursor pagination, limit ≤ 200; `get_request_details`;
   `list_evidence`; `replay_rule`), drafting (`propose_rule`), enforcement
-  (`activate_rule`, `disable_rule`, `save_policy`) and the generic
-  `management_operation` dispatcher over the catalogue.
+  (`activate_rule`, `disable_rule`, `save_policy`), the generic
+  `management_read` dispatcher for GET reads and the generic
+  `management_operation` dispatcher for changes over the catalogue.
 - **Bounded, cursor-paginated investigation.** `list_access_logs` filters by
   site, client, blocked, status, rule, host, path class and RFC3339 time range;
   exports are capped at 10,000 rows (`internal/app/investigation.go`). Traffic
@@ -60,7 +61,7 @@ line why it is gateway work or why it belongs in an external stack.
   `management_plaintext_non_loopback`, `access_log_loss` —
   `internal/app/alerts.go:254`),
   destinations including a signed automation webhook, and an inbox readable
-  through scoped `management_operation` calls. The MCP server itself never
+  through scoped `management_read` calls. The MCP server itself never
   pushes (docs/alerts.md).
 - **Self-healing detections.** The prose-confirmation layer waives
   SQLi/XSS regex hits on plain prose before they block (#156,
