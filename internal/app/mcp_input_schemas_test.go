@@ -162,7 +162,9 @@ func mcpSchemaSession(t *testing.T) boundaryClient {
 func TestMCPInputSchemasPublished(t *testing.T) {
 	t.Parallel()
 	bc := mcpSchemaSession(t)
-	list, e := bc.session.ListTools(bc.ctx, nil)
+	ctx, cancel := bc.callContext()
+	defer cancel()
+	list, e := bc.session.ListTools(ctx, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

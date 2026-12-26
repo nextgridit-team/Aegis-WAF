@@ -108,6 +108,7 @@ Every route below is available through `management_operation` with the listed re
 | `POST /api/policies/{id}/canary-credentials` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/rate-state/test` | configuration |
+| `POST /api/request-explanations` | evidence |
 | `POST /api/rule-feeds` | enforce |
 | `POST /api/rule-feeds/{id}/import` | enforce |
 | `POST /api/rule-feeds/{id}/sync` | enforce |
