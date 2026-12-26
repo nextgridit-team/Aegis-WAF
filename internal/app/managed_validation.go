@@ -49,7 +49,7 @@ func (c *managedValidationCache) add(key string) {
 // never cached.
 func (a *App) validateManagedSignatures(set signatureSet, options managedSignatureOptions) error {
 	if a.testValidationCache == nil {
-		_, _, e := compileManagedSignatures(set, options)
+		_, _, e := a.compileManagedEngine(set, options)
 		return e
 	}
 	validated, e := validateManagedOptions(set, options)
@@ -60,7 +60,7 @@ func (a *App) validateManagedSignatures(set signatureSet, options managedSignatu
 	if a.testValidationCache.has(key) {
 		return nil
 	}
-	if _, _, e = compileManagedSignatures(set, options); e != nil {
+	if _, _, e = a.compileManagedEngine(set, options); e != nil {
 		return e
 	}
 	a.testValidationCache.add(key)

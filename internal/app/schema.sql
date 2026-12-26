@@ -626,7 +626,12 @@ ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency jsonb NOT NULL D
 ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency_digest text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;
 
--- Version 51: temporary per-application blocks (#554). One scoped overlay
+-- Version 51: record which public listener produced a pre-handler access row
+-- (#577). Rows written before this version keep the empty default.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS listener text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
+
+-- Version 52: temporary per-application blocks (#554). One scoped overlay
 -- layer that applies over any assigned policy without changing it. Rows are
 -- retained as short history after cancellation or expiry; the expiry audit
 -- marker makes the background sweep idempotent across replicas.
@@ -644,4 +649,4 @@ CREATE TABLE IF NOT EXISTS temporary_blocks(
   expired_audited_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS temporary_blocks_site_active ON temporary_blocks(site_id, expires_at) WHERE cancelled_at IS NULL AND expired_audited_at IS NULL;
-INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (52) ON CONFLICT DO NOTHING;

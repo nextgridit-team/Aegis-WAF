@@ -65,9 +65,6 @@ func checkRuleSite(ctx context.Context, tx pgx.Tx, site, id int64) error {
 	}
 	return nil
 }
-func (a *App) listRules(w http.ResponseWriter, r *http.Request, _ identity) error {
-	return a.list(w, r, `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules ORDER BY id`)
-}
 func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error {
 	var spec RuleSpec
 	if e := decode(w, r, &spec); e != nil {

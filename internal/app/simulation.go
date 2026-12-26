@@ -502,7 +502,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	}
 	rows.Close()
 	allPassed := true
-	harnessApp := &App{managedSlots: make(chan struct{}, 8), engines: a.simulationEngines}
+	harnessApp := &App{managedSlots: make(chan struct{}, 8), engines: a.simulationEngines, testCompileEngine: a.testCompileEngine}
 	for i, payload := range input.TestPayloads {
 		if e = ctx.Err(); e != nil {
 			return result, e
