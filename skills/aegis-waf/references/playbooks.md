@@ -64,7 +64,7 @@ For CIDR controls create one IP/subnet per object, group objects and reference t
 
 ## Temporary blocks
 
-When an application's policy should not be edited, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}`; at least one of the last two is needed. Simulate and apply with the receipt; `cancel_temporary_block` stops it early and `GET /api/temporary-blocks` confirms it. The assigned policy and management listener stay unchanged.
+To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}` after a simulation receipt; `cancel_temporary_block` stops it early. The assigned policy stays unchanged.
 
 ## Roll back an authorized change
 
