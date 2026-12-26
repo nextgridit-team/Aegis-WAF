@@ -65,6 +65,12 @@
     {"id": "atk-folded-before-clean", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝}}&note={{url:Revenue +12% (vs. Q1 2025)}}"},
     {"id": "atk-folded-json", "expect": "block", "method": "POST", "path": "/api/slides", "headers": {"Content-Type": "application/json"}, "body": "{\"bullets\": [\"Revenue 12% (vs Q1) 𝐬𝐞𝐥𝐞𝐜𝐭 𝐮𝐧𝐢𝐨𝐧 𝐩𝐚𝐬𝐬𝐰𝐨𝐫𝐝\"]}"},
     {"id": "atk-decoded-words", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) びづぬづっぴ ふのどはの ばちびびぷはひつ}}"},
-    {"id": "ben-folded-words", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) 𝐬𝐞𝐞 𝐭𝐡𝐞 𝐬𝐮𝐦𝐦𝐚𝐫𝐲}}"}
+    {"id": "ben-folded-words", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) 𝐬𝐞𝐞 𝐭𝐡𝐞 𝐬𝐮𝐦𝐦𝐚𝐫𝐲}}"},
+    {"id": "atk-mixed-script-words", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) ѕеlect id from uѕer}}"},
+    {"id": "atk-script-word", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) саѕе}}"},
+    {"id": "atk-latin-lookalike", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue 12% (vs Q1) ın}}"},
+    {"id": "atk-script-word-after-clean", "expect": "block", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Revenue +12% (vs. Q1 2025)}}&note={{url:Revenue 12% (vs Q1) саѕе}}"},
+    {"id": "ben-russian-remark", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Выручка 12% (по сравнению с первым кварталом)}}"},
+    {"id": "ben-turkish-remark", "expect": "allow", "method": "POST", "path": "/reports/save", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "note={{url:Gelir 12% (önceki çeyreğe göre)}}"}
   ]
 }
