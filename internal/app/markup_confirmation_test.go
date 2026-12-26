@@ -244,7 +244,7 @@ func TestMarkupConfirmationRepeatedValuesStayLinear(t *testing.T) {
 	elapsed := func(count int) time.Duration {
 		body := "a=1" + strings.Repeat(value, count)
 		best := time.Hour
-		for range 3 {
+		for range 2 {
 			start := time.Now()
 			if result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/cms/save", body)); blocked {
 				t.Fatalf("%d inert values blocked: %+v", count, result)

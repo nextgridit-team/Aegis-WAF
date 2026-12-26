@@ -24,17 +24,17 @@ import (
 type boundaryClient struct {
 	t       *testing.T
 	session *mcp.ClientSession
-	ctx     context.Context
 }
 
 // boundaryKeySession starts an MCP client session for one key secret. The
-// session budget covers whole workflows of engine-compiling calls; under the
-// race detector on a loaded host a single simulation can take seconds, so
-// the budget is minutes, not a tight per-call bound.
+// connect gets its own budget and every call afterwards gets its own again
+// (see mcpCallContext), so a long workflow of engine-compiling calls under
+// the race detector on a loaded host is not bounded by one deadline for the
+// whole test.
 func boundaryKeySession(t *testing.T, srv *httptest.Server, secret string) boundaryClient {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	t.Cleanup(cancel)
+	ctx, cancel := mcpCallContext()
+	defer cancel()
 	mc := mcp.NewClient(&mcp.Implementation{Name: "boundary-test", Version: "1"}, nil)
 	session, e := mc.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, secret}}}, nil)
 	if e != nil {
@@ -45,14 +45,21 @@ func boundaryKeySession(t *testing.T, srv *httptest.Server, secret string) bound
 			t.Log(e)
 		}
 	})
-	return boundaryClient{t: t, session: session, ctx: ctx}
+	return boundaryClient{t: t, session: session}
+}
+
+// callContext returns a fresh context for one MCP call, bounded on its own.
+func (c boundaryClient) callContext() (context.Context, context.CancelFunc) {
+	return mcpCallContext()
 }
 
 // call invokes a tool and returns its text, failing on transport errors.
 // Tool-level refusals are the caller's business.
 func (c boundaryClient) call(name string, arguments map[string]any) (string, bool) {
 	c.t.Helper()
-	result, e := c.session.CallTool(c.ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
+	ctx, cancel := c.callContext()
+	defer cancel()
+	result, e := c.session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
 	if e != nil {
 		c.t.Fatalf("%s transport: %v", name, e)
 	}
