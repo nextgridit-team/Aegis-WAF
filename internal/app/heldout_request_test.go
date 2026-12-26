@@ -86,6 +86,14 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	case !hasHeaders && body != "":
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
+	// Every header the case records is sent, as tests/efficacy.py sends it:
+	// a case header wins over the defaults above (a recorded Accept or
+	// Cookie belongs to the request the case describes).
+	for name, value := range headers {
+		if text, ok := value.(string); ok {
+			r.Header.Set(name, text)
+		}
+	}
 	return r
 }
 
