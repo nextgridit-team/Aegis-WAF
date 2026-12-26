@@ -133,6 +133,7 @@ type App struct {
 	regions                       atomic.Pointer[regionCache]
 	geoHTTP                       http.RoundTripper
 	managedSlots                  chan struct{}
+	managedWaits                  managedWaitQuota
 	engines                       *engineCache
 	enginesWarmDone               atomic.Bool
 	engineWarmMu                  sync.Mutex
