@@ -20,7 +20,6 @@ const http = require("node:http");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
 
 const repo = path.join(__dirname, "..");
 const outArg = process.argv.indexOf("--out");
@@ -31,7 +30,7 @@ fs.mkdirSync(OUT, { recursive: true });
 // Fixed filename -> [viewport width, viewport height, full page capture].
 const SIZES = {
   "overview.png": [1440, 900, false],
-  "live-traffic-flow/live-traffic-flow-1440-light-closed.png": [1440, 1100, true],
+  "live-page/live-page-1440-light.png": [1440, 1200, true],
   "certificates-current.png": [1440, 1000, false],
   "signature-sets.png": [1440, 1000, false],
   "rule-catalogue.png": [1440, 1000, false],
@@ -496,27 +495,189 @@ const flowData = {
   ],
 };
 
-function buildFlowFixture() {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "aegis-doc-flow-"));
-  execFileSync(
-    path.join(repo, "web/node_modules/.bin/esbuild"),
-    [path.join(repo, "web/src/local-flow.ts"), "--bundle", "--format=iife", "--global-name=Flow", "--outfile=" + path.join(temp, "flow.js")],
-    { stdio: "pipe" },
-  );
-  const flowJs = fs.readFileSync(path.join(temp, "flow.js"));
-  const styleCss = fs.readFileSync(path.join(repo, "web/src/style.css"));
-  const script = `<script src="/flow.js"></script><script>
-window.addEventListener("load", () => {
-  const sites = ${JSON.stringify(flowData.sites)};
-  const totals = ${JSON.stringify(flowData.totals)};
-  const statuses = ${JSON.stringify(flowData.statuses)};
-  const handle = Flow.mountLocalFlow(document.querySelector("[data-local-flow]"), sites, () => {}, { hideLan: false, paused: false, onHideLan() {}, onPause() {} });
-  handle.update([], "", [], { totals, statuses, current: true });
-  localStorage.setItem("aegis.traffic-flow-dots", "false");
-});
-</script>`;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live traffic flow</title><link rel="stylesheet" href="/style.css"><style>body{margin:0;background:var(--surface);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:clamp(16px,3vw,40px)}</style></head><body><main><section class="dashboard-panel" data-local-flow></section></main>${script}</body></html>`;
-  return { flowJs, styleCss, html, temp };
+function liveSummaryFixture(minutes) {
+  const statusOf = new Map(flowData.statuses.map((s) => [s.site_id, s]));
+  const items = flowData.totals.map((t) => {
+    const site = sites.find((s) => s.id === t.site_id);
+    const status = statusOf.get(t.site_id) || { status: "normal", usual: 1, trend_blocked: [], trend_lan_blocked: [] };
+    const trend = Array(30).fill(0);
+    status.trend_blocked.forEach((v, i) => (trend[30 - status.trend_blocked.length + i] = v));
+    const lanTrend = Array(30).fill(0);
+    status.trend_lan_blocked.forEach((v, i) => (lanTrend[30 - status.trend_lan_blocked.length + i] = v));
+    const observed = t.site_id === 4 ? 4 : 0;
+    return {
+      site_id: t.site_id,
+      name: site?.name || "No matching application",
+      status: status.status,
+      usual: status.usual,
+      requests: t.allowed + t.blocked + observed,
+      allowed: t.allowed,
+      blocked: t.blocked,
+      observed,
+      internet: { requests: t.internet.allowed + t.internet.blocked + observed, allowed: t.internet.allowed, blocked: t.internet.blocked, observed },
+      lan: { requests: t.lan.allowed + t.lan.blocked, allowed: t.lan.allowed, blocked: t.lan.blocked, observed: 0 },
+      trend_blocked: trend,
+      trend_lan_blocked: lanTrend,
+    };
+  });
+  const sum = (list, key) => list.reduce((total, item) => total + (key ? item[key] || 0 : item || 0), 0);
+  const observed = sum(items, "observed");
+  const appTotal = { requests: sum(items, "requests"), allowed: sum(items, "allowed"), blocked: sum(items, "blocked"), observed };
+  const internet = { requests: sum(items.map((item) => item.internet), "requests"), allowed: sum(items.map((item) => item.internet), "allowed"), blocked: sum(items.map((item) => item.internet), "blocked"), observed };
+  const lan = { requests: sum(items.map((item) => item.lan), "requests"), allowed: sum(items.map((item) => item.lan), "allowed"), blocked: sum(items.map((item) => item.lan), "blocked"), observed: 0 };
+  const totals = { ...appTotal, internet, lan };
+  for (const key of ["requests", "allowed", "blocked", "observed"]) {
+    if (internet[key] + lan[key] !== totals[key]) throw new Error(`live summary fixture disagrees on ${key}`);
+  }
+  const spread = (total, length) => {
+    const out = Array(length).fill(0);
+    const base = Math.floor(total / length);
+    let rest = total - base * length;
+    for (let i = 0; i < length; i++) {
+      out[i] = base + (rest > 0 ? 1 : 0);
+      if (rest > 0) rest--;
+    }
+    return out;
+  };
+  const countries = [
+    { country: "US", name: "United States of America", allowed: 261, blocked: 8, observed: 4, map_point: { latitude: 40, longitude: -100 } },
+    { country: "DE", name: "Germany", allowed: 90, blocked: 25, observed: 0, map_point: { latitude: 51, longitude: 10.4 } },
+    { country: "NL", name: "Netherlands", allowed: 18, blocked: 52, observed: 0, map_point: { latitude: 52.1, longitude: 5.1 } },
+    { country: "FR", name: "France", allowed: 46, blocked: 10, observed: 0, map_point: { latitude: 48.85, longitude: 2.35 } },
+  ];
+  const knownInternet = { allowed: sum(countries, "allowed"), blocked: sum(countries, "blocked"), observed: sum(countries, "observed") };
+  if (knownInternet.allowed !== internet.allowed || knownInternet.blocked !== internet.blocked || knownInternet.observed !== internet.observed)
+    throw new Error("live summary fixture country counts disagree with internet totals");
+  const curve = (total, length, mode) => {
+    const weights = Array.from({ length }, (_, i) => {
+      const t = length === 1 ? 1 : i / (length - 1);
+      if (mode === "rising") return 0.2 + t * t * 3.8;
+      if (mode === "falling") return 2.4 - t * 1.8;
+      return 1;
+    });
+    const weightSum = weights.reduce((a, b) => a + b, 0);
+    const out = weights.map((w) => Math.floor((total * w) / weightSum));
+    let rest = total - out.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < length && rest > 0; i++, rest--) out[length - 1 - i] += 1;
+    return out;
+  };
+  for (const item of items)
+    item.trend_requests = curve(item.requests, 30, item.status === "under_attack" ? "rising" : "flat");
+  const requestTrendTotal = items.reduce((total, item) => total + item.trend_requests.reduce((a, b) => a + b, 0), 0);
+  if (requestTrendTotal !== appTotal.requests)
+    throw new Error("live summary fixture request trends disagree with application requests");
+  const steps = minutes === 1 ? 2 : 60;
+  const allowed = curve(totals.allowed, steps, "falling");
+  const blocked = curve(totals.blocked, steps, "rising");
+  const observedTimeline = spread(totals.observed, steps);
+  if (sum(allowed, null) !== totals.allowed || sum(blocked, null) !== totals.blocked || sum(observedTimeline, null) !== totals.observed)
+    throw new Error("live summary fixture trend disagrees with totals");
+  const incident = {
+    kind: "login_guessing",
+    kind_name: "Login guessing",
+    level: "attack",
+    count: 62,
+    per_minute: 37,
+    applications: [{ site_id: 1, name: sites[0]?.name || "Cloud" }],
+    applications_omitted: 0,
+    sources: [{ country: "NL", name: "Netherlands", count: 34 }],
+    sources_omitted: 0,
+    main_address: { address: "203.0.113.42", names: ["Office egress"], lan: false, blocked: 26 },
+    first_seen: "2026-12-25T14:40:00Z",
+    last_seen: NOW,
+    got_through: 4,
+    got_through_observed: 1,
+    advice: { code: "strengthen_login", text: "Turn on two-step sign-in for this application if it is off, and consider simulating a longer block on the main address.", operation: "simulate_rule_impact" },
+  };
+  const result = {
+    minutes,
+    filters: {},
+    status: {
+      state: "attack",
+      code: "under_attack",
+      headline: "Login guessing on Customer portal. Aegis is stopping it.",
+      message: "37 attempts in the last minute, mostly from Netherlands. 4 requests from the same addresses got in (1 watched only), so check them.",
+      got_through: 4,
+      advice: incident.advice,
+    },
+    incidents: { items: [incident], omitted: 0 },
+    totals,
+    applications: { items, omitted: 0, idle: [], idle_omitted: 0 },
+    sources: {
+      gateway: { public_ip: "198.51.100.10", country: "US", region: "Oregon", map_point: { latitude: 44, longitude: -120.5 } },
+      countries,
+      omitted: 0,
+      lan,
+      unknown: { requests: 0, allowed: 0, blocked: 0, observed: 0 },
+    },
+    timeline: { step_seconds: 30, from: new Date(Date.parse(NOW) - minutes * 60000).toISOString(), to: NOW, allowed, blocked, observed: observedTimeline },
+    top: {
+      kinds: [{ kind: "login_guessing", name: "Login guessing", blocked: 62, observed: 0 }, { kind: "scanner_probes", name: "Scanner probes", blocked: 35, observed: 0 }],
+      kinds_omitted: 0,
+      stopped_addresses: [{ address: "203.0.113.42", names: ["Office egress"], lan: false, blocked: 60 }, { address: "203.0.113.17", lan: false, blocked: 22 }, { address: "203.0.113.9", lan: false, blocked: 15 }],
+      stopped_addresses_omitted: 0,
+      rules: [{ rule_id: 942100, blocked: 60, observed: 0 }, { rule_id: 949110, blocked: 30, observed: 0 }, { rule_id: 941100, blocked: 7, observed: 0 }],
+      rules_omitted: 0,
+      countries,
+      countries_omitted: 0,
+    },
+    coverage: { at: NOW, from: new Date(Date.parse(NOW) - minutes * 60000).toISOString(), to: NOW, complete: true, lost_events: 0, lost_by_cause: { queue_full: 0, database_unavailable: 0, crash_recovery: 0 }, retained_hours: 24, retention_limited: false, truncated: false },
+  };
+  if (minutes === 1) return docMinuteSummary(result);
+  return result;
+}
+
+// Last-minute answer for the documentation sample: figures, application,
+// countries and two-bar timeline all add up to the same 52 requests.
+function docMinuteSummary(base) {
+  const totals = {
+    requests: 52,
+    allowed: 14,
+    blocked: 37,
+    observed: 1,
+    internet: { requests: 47, allowed: 11, blocked: 35, observed: 1 },
+    lan: { requests: 5, allowed: 3, blocked: 2, observed: 0 },
+  };
+  const app = {
+    ...base.applications.items[0],
+    requests: 52,
+    allowed: 14,
+    blocked: 37,
+    observed: 1,
+    status: "under_attack",
+    internet: { ...totals.internet },
+    lan: { ...totals.lan },
+  };
+  const countries = [
+    { country: "NL", name: "Netherlands", allowed: 2, blocked: 34, observed: 1, map_point: { latitude: 52.1, longitude: 5.1 } },
+    { country: "US", name: "United States of America", allowed: 9, blocked: 1, observed: 0, map_point: { latitude: 40, longitude: -100 } },
+  ];
+  return {
+    ...base,
+    minutes: 1,
+    totals,
+    applications: { ...base.applications, items: [app], idle: [], idle_omitted: 0 },
+    sources: { ...base.sources, countries, lan: { ...totals.lan }, unknown: { requests: 0, allowed: 0, blocked: 0, observed: 0 } },
+    timeline: {
+      step_seconds: 30,
+      from: new Date(Date.parse(NOW) - 60000).toISOString(),
+      to: NOW,
+      allowed: [7, 7],
+      blocked: [18, 19],
+      observed: [0, 1],
+    },
+    top: {
+      kinds: [{ kind: "login_guessing", name: "Login guessing", blocked: 30, observed: 0 }, { kind: "scanner_probes", name: "Scanner probes", blocked: 7, observed: 0 }],
+      kinds_omitted: 0,
+      stopped_addresses: [{ address: "203.0.113.42", names: ["Office egress"], lan: false, blocked: 30 }, { address: "203.0.113.17", lan: false, blocked: 7 }],
+      stopped_addresses_omitted: 0,
+      rules: [{ rule_id: 942100, blocked: 30, observed: 1 }, { rule_id: 949110, blocked: 7, observed: 0 }],
+      rules_omitted: 0,
+      countries,
+      countries_omitted: 0,
+    },
+    coverage: { ...base.coverage, from: new Date(Date.parse(NOW) - 60000).toISOString() },
+  };
 }
 
 const challengeHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Verify your request · Aegis WAF</title><style>*{box-sizing:border-box}body{margin:0;background:#10181e;color:#e4edf1;font:16px/1.6 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px}main{max-width:460px;width:100%;padding:32px;border:1px solid #30414b;border-radius:16px;background:#18232b}h1{font-size:25px;margin-top:0}.muted{color:#a3b4be}label{display:block;margin:16px 0 8px}input,button{font:inherit;border-radius:8px;padding:12px;width:100%}input{background:#10181e;color:#fff;border:1px solid #58716d}button{margin-top:16px;background:#78d8bc;color:#10211e;border:0;cursor:pointer;font-weight:650}.secondary{background:transparent;color:#a3b4be;border:1px solid #30414b}img,audio{max-width:100%;display:block;margin:16px auto}small{display:block;margin-top:24px;overflow-wrap:anywhere}a{color:#78d8bc}</style></head><body><main><h1>Verify your request</h1><p role="status">Enter the six digits shown in the image.</p><p class="muted">This request needs a quick check before reaching the application.</p><img src="/challenge-image" width="240" height="80" alt="Six-digit verification image. An audio alternative is available below."><audio controls preload="none" aria-label="Listen to the six verification digits"><source src="/challenge-audio" type="audio/wav"></audio><form action="/verify" method="post"><input type="hidden" name="csrf" value="example-csrf"><label for="answer">Enter the six digits</label><input id="answer" name="answer" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="off"><button type="submit">Verify and continue</button><button class="secondary" type="submit" name="refresh" value="1" formnovalidate>Get a new challenge</button></form><small class="muted">Self-hosted verification by Aegis WAF. No external CAPTCHA service is contacted. Verification does not exempt requests from other security checks.</small></main></body></html>`;
@@ -524,19 +685,8 @@ const challengeHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8
 const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80"><rect width="240" height="80" rx="8" fill="#10181e"/><path d="M8 54C40 20 76 66 112 30s72 44 120 6" stroke="#58716d" stroke-width="2" fill="none"/><text x="120" y="50" font-family="monospace" font-size="34" font-weight="700" letter-spacing="6" text-anchor="middle" fill="#e4edf1">482913</text></svg>`;
 
 (async () => {
-  const flowFixture = buildFlowFixture();
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://fixture");
-    if (url.pathname === "/flow.js") {
-      res.writeHead(200, { "content-type": "text/javascript" });
-      res.end(flowFixture.flowJs);
-      return;
-    }
-    if (url.pathname === "/flow.html") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(flowFixture.html);
-      return;
-    }
     if (url.pathname === "/.aegis/challenge") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(challengeHtml);
@@ -545,11 +695,6 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     if (url.pathname === "/challenge-image") {
       res.writeHead(200, { "content-type": "image/svg+xml" });
       res.end(challengeImage);
-      return;
-    }
-    if (url.pathname === "/style.css") {
-      res.writeHead(200, { "content-type": "text/css" });
-      res.end(flowFixture.styleCss);
       return;
     }
     const file = path.join(repo, "internal/app/assets", url.pathname === "/" ? "index.html" : path.basename(url.pathname));
@@ -643,12 +788,37 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/alert-rules") json = [{ id: 1, revision: 2, name: "Blocked volume on portal", enabled: true, kind: "blocked_volume", site_id: 1, threshold: 50, window_minutes: 15, cooldown_minutes: 60, channel_ids: [1] }];
       else if (p === "/api/alerts") json = alertsFixture;
       else if (p === "/api/alert-deliveries") json = [{ id: 1, alert_id: 2, channel_id: 1, status: "sent", attempts: 1, error: "", next_attempt: "" }];
+      else if (p === "/api/live-traffic/summary") json = liveSummaryFixture(Number(url.searchParams.get("minutes") || 30));
       else if (p === "/api/live-traffic") json = {
-        events: accessRows.slice(0, 3).map((r, i) => ({ id: 900 + i, at: NOW, site_id: r.site_id, site_name: sites.find((s) => s.id === r.site_id)?.name, method: r.method, status: r.status, blocked: r.blocked, peer: r.peer, country: r.country || "US", region_name: r.region_name || "", response_source: r.response_source || "upstream", map_point: { latitude: 40.7, longitude: -74 } })),
-        gateway_location: { country: "US", public_ip: "192.0.2.1", region: "Virginia", map_point: { latitude: 38.9, longitude: -77.4 } },
-        application_totals: flowData.totals,
-        application_status: flowData.statuses,
-        shared_private_client: "",
+        at: NOW,
+        limit: 200,
+        window_seconds: 60,
+        refresh_seconds: 1,
+        events: accessRows.slice(0, 5).map((r, i) => ({
+          id: 900 + i,
+          at: NOW,
+          site_id: r.site_id,
+          site_name: sites.find((s) => s.id === r.site_id)?.name || "No matching application",
+          method: r.method,
+          status: r.status,
+          blocked: r.blocked,
+          peer: r.peer,
+          country: r.country || "US",
+          region_code: r.region_code || "",
+          region_name: r.region_name || "",
+          path_class: r.path_class || "/",
+          kind: r.blocked ? "login_guessing" : "",
+          kind_name: r.blocked ? "Login guessing" : "",
+          rule_ids: r.blocked ? ["942100"] : [],
+          result: r.blocked ? "blocked" : "allowed",
+          observed: false,
+          client_objects: r.client_objects || [],
+          response_source: r.response_source || "upstream",
+          location_source: r.location_source || "geoip",
+          source_network: i === 0 ? "lan" : "internet",
+          map_point: { latitude: 40.7, longitude: -74 },
+        })),
+        gateway_location: { country: "US", public_ip: "198.51.100.10", region: "Oregon", map_point: { latitude: 44, longitude: -120.5 } },
       };
       else if (/^\/api\/live-traffic\/applications\/\d+$/.test(p)) json = { site_id: 1, at: NOW, window_seconds: 60, blocked: 71, stopped: 71, lan_blocked: 0, internet_blocked: 71, types: [{ name: "Login guessing", count: 44 }], sources: [{ address: "203.0.113.42", count: 44 }], recent: [] };
       else if (/^\/api\/application-declarations\/\d+$/.test(p)) json = { site_id: Number(p.split("/").pop()), revision: 1, declarations: [{ path_prefix: "/kb/articles", location: "form", field_name: "body", content_type: "rich-text" }] };
@@ -769,10 +939,12 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await page.locator("form").waitFor({ timeout: 5000 });
     await shot("bot-challenge.png");
 
-    // Live traffic flow panel from the production component with synthetic data.
-    await page.goto(base + "/flow.html");
-    await page.locator(".local-flow-panel .local-flow-app").first().waitFor({ timeout: 8000 });
-    await shot("live-traffic-flow/live-traffic-flow-1440-light-closed.png");
+    // Live page with synthetic server summary and event tail.
+    await page.goto(base + "/#live-map");
+    await page.locator("#live-vh").filter({ hasText: /.+/ }).waitFor({ timeout: 8000 });
+    await page.locator(".live-pin").first().waitFor({ timeout: 8000 });
+    await page.waitForTimeout(400);
+    await shot("live-page/live-page-1440-light.png");
 
     if (unknown.size) console.log("unknown API endpoints:", [...unknown].join(", "));
     if (errors.length) console.log("browser errors:", errors.join(" | "));
@@ -780,7 +952,6 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
   } finally {
     await browser?.close();
     server.close();
-    fs.rmSync(flowFixture.temp, { recursive: true, force: true });
   }
 })().catch((error) => {
   console.error(error);
