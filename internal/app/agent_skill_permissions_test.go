@@ -35,7 +35,7 @@ func TestAgentSkillPermissionsMatchCatalog(t *testing.T) {
 	// Ground truth: the scope each convenience tool is registered under, the
 	// full registered tool set, and the management operation catalog.
 	toolScope := map[string]string{}
-	for _, tool := range (&App{}).agentTools(agentPrincipal{}) {
+	for _, tool := range (&App{}).agentTools() {
 		toolScope[tool.name] = tool.scope
 	}
 	registered := agentSkillRegisteredTools(t)
@@ -183,7 +183,7 @@ var (
 	skillSentenceRe    = regexp.MustCompile(`\.\s+`)
 	skillMethodRouteRe = regexp.MustCompile("\\b(GET|POST|PUT|DELETE) (/api/[^\\s`?]+)")
 	skillAPIPathRe     = regexp.MustCompile("/api/[A-Za-z0-9/_{}.-]+")
-	skillJSONRouteRe   = regexp.MustCompile("\"method\":\"(GET|POST|PUT|DELETE)\",\"path\":\"(/api/[^\"]+)\"")
+	skillJSONRouteRe   = regexp.MustCompile("\"method\":\"(GET|POST|PUT|DELETE)\",\"path\":\"(/api/[^\"?]+)")
 	skillRouteShape    = regexp.MustCompile("^(GET|POST|PUT|DELETE) (/api/[^?]+)")
 	skillTableSepRe    = regexp.MustCompile("^:?-+:?$")
 	skillTableNoteRe   = regexp.MustCompile(`\s*\([^)]*\)`)

@@ -27,8 +27,7 @@ func managedPublicFixture(t *testing.T, upstreamURL string, overrides ...managed
 		options = overrides[0]
 		options.SetID = set.ID
 	}
-	options, _ = normalizeManagedSignatures(options)
-	runtime, options, e := compileManagedSignatures(set, options)
+	runtime, options, e := testRuntimeFor(set, options, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

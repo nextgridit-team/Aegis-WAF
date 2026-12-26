@@ -1,10 +1,19 @@
 # Published application image
 
-GitHub Actions builds the single application image on every pull request and every push to main, nightly
+GitHub Actions builds and tests the single application image on every merge-queue entry and every
+push to main whose changed files include something other than documentation, nightly
 at 07:17 UTC, and through Actions > Build and publish application image > Run
-workflow. It runs formatting/vet, PostgreSQL race tests, the dashboard build
-and dependency audit, then verifies the exact image with the container smoke
-suite, including direct HTTPS management, before publishing.
+workflow. A pull request reports the `pr-image` check as skipped: the image build and its runtime
+checks run once, on the merged result in the merge queue, so a pull request does not wait for
+them. A documentation-only change skips the image build
+([documentation-only changes](agent-workflow.md#documentation-only-changes)); a push to main whose
+diff is documentation only also skips it unless the published image was built before the last code
+change. The job runs formatting/vet, PostgreSQL race tests, the complete
+matrix and large-input tests without the race detector, the dashboard build and
+dependency audit, then verifies the exact image with the container smoke suite,
+including direct HTTPS management, before publishing. The race tests keep the
+complete case sets in the `Complete matrix tests without race` pull-request and
+merge-queue job and in the local full gate's `tests/go-integration.py` run.
 
 Image: `ghcr.io/nextgridit-team/aegis-waf:latest`. `latest` follows main: it is
 published for every merged change whose build passes, and the nightly rebuild
@@ -13,6 +22,20 @@ also refreshes the base image. Each run also publishes a unique
 immutable build identifier because base images can change. The workflow
 refreshes base images and uses official actions pinned to immutable commits.
 There is no `edge` tag.
+
+Every tag is one OCI image index covering `linux/amd64` and `linux/arm64`. The
+ARM image builds in its own job, in parallel with the amd64 build and its
+checks: the dashboard and Go stages run on the builder platform and the ARM
+binary is cross-compiled, so only the small final stage runs under emulation.
+The merge queue builds the `linux/arm64` variant natively and runs the same ARM
+checks before a change enters main; on main and release builds the ARM variant
+is started with PostgreSQL on an ARM runner and checked for health, sign-in, a
+proxied request and a blocked attack, and the attack regression suite runs
+there. Publishing waits for the amd64 and ARM checks and a failure stops
+publishing; ARM builds and checks never run on pull requests. The same tag and
+installation steps work on 64-bit ARM hosts (Raspberry Pi 4 and 5 with a
+64-bit system, and Macs with Apple silicon through Docker), which is
+experimental until #708 has measured it on a Raspberry Pi.
 
 ## Tag choices
 
@@ -45,7 +68,11 @@ format and the required upgrade order, and link [updates](updating.md).
 A named release is one commit. A tag push is the only way to start the release
 workflow: it resolves the tag once, refuses anything that is not a
 `v<major>.<minor>.<patch>` tag (or a release candidate tag, below) naming the
-checked-out commit, and then hands that commit to every later job. The image is
+checked-out commit, and then hands that commit to every later job. Before
+pushing the tag, run the real-agent AI-operator trial against the candidate
+digest as described in the [release gate rehearsal](operator-verification.md)
+(section 8); a task that fails, or that passed in the previous release and no
+longer succeeds, stops the release. The image is
 built from the tag commit rather than from the ref that triggered the run, the
 packaged rules and the signed descriptor are checked out at the same commit, and
 the `release/vX.Y.Z` branch is created at it, so the image, the rule package, the
@@ -95,16 +122,19 @@ The practice run therefore does not cover the changelog assembly and the
 
 Each release publishes `release-evidence.json` alongside the other assets. It
 records the tag, whether the release is a candidate, the expected source commit,
-the signed image digest and the SHA-256 of every artifact, and the same record
-appears in the run summary, so a release can be checked against the image and
-rules before the tag is adopted.
+the image platforms, the signed multi-platform image digest and the SHA-256 of
+every artifact, and the same record appears in the run summary, so a release
+can be checked against the image and rules before the tag is adopted.
 
 The release workflow signs with cosign keyless OIDC, so no signing key is
 stored as a repository secret. The image digest, the community rule package and
 the signed release descriptor are signed by the repository's GitHub Actions
 identity and verified inside the workflow right after signing. Verify a
 published image yourself (replace `<version>` with a published version tag;
-version tags start with `v1.0.0`):
+version tags start with `v1.0.0`). Verification needs cosign 3: the release
+workflow signs with cosign 3, and cosign 2.x answers `no signatures found`
+for a signed image because it does not read the signature format cosign 3
+writes — that message does not mean the release is unsigned:
 
 ```sh
 cosign verify \
@@ -142,6 +172,6 @@ choose an image or roll back. Keep the current PostgreSQL data and secret files.
 The optional compose.build.yaml overlay is for development source builds; it is
 not required for normal deployment.
 
-Every push to main runs the image build and publish pipeline, including rule-only changes; **Community rule validation** also runs for rule changes. Running installations discover accepted feed releases through scheduled or manual sync; adopting them in a policy still requires an explicit save/refresh. Changes to workflow files alone are verified by the pull request run.
+Every push to main that changes files other than documentation runs the image build and publish pipeline, including rule-only changes; a documentation-only merge leaves `latest` alone unless the published image predates the last code change. **Community rule validation** also runs for rule changes. Running installations discover accepted feed releases through scheduled or manual sync; adopting them in a policy still requires an explicit save/refresh. Changes to workflow files alone are verified by the merge-queue run.
 
 Nightly/manual/application builds still bundle the current reviewed catalogue for offline first startup. Until such a build, an existing image contains its previous bundled snapshot and downloads newer catalogue releases after startup. Existing policy selections remain pinned; publishing a rule does not silently enable it.

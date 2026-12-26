@@ -4,7 +4,7 @@ Technical term unfamiliar? Click the **?** beside it for a short explanation and
 
 ## Start Aegis and create an administrator
 
-Use the [four-command quickstart](../README.md#quickstart) or the [deployment guide](deployment.md). The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
+Use the [four-command quickstart](../README.md#quickstart) or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
 
 For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management). A browser on your laptop cannot reach the server through the laptop's localhost address.
 
@@ -50,7 +50,7 @@ Replicas check configuration versions every **2 seconds**; compilation/loading c
 
 ## Investigate and tune
 
-Open **Dashboard → Live traffic map** for incoming traffic and the **Live traffic flow** panel. Use **Hide LAN traffic** to focus the panel, map and log on internet traffic; LAN means private, loopback or link-local client addresses after trusted proxies, or networks marked as [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
+Open **Dashboard → Live traffic** for the Live page: status first, then the world map, what traffic reaches, the trend, ranked lists and the request log. Switch between **Simple** and **Analyst** for the rules that fired and the full request table; [the Live page guide](dashboard.md#live-page) shows both views and the phone layout. Select a country, your network, an application, an address, a kind or a rule to filter everything together. LAN means private, loopback or link-local client addresses after trusted proxies, or networks marked as [local address objects](address-objects.md#local-network-location). Geo data is downloaded only when enabled; coordinates are approximate.
 
 In **Applications → Open → Recent traffic**, Dashboard or Activity, choose **View details** on any listed request to inspect its recorded outcome, policy and signature matches. Request-content evidence is opt-in and cannot reconstruct traffic that was not captured. See [request investigation](request-investigation.md), [policy tuning](policies.md) and [evidence privacy](evidence-privacy.md).
 

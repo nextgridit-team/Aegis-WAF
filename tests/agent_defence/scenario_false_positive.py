@@ -29,7 +29,7 @@ def setup(session):
             {"field": "path", "op": "prefix", "value": "/search"}],
         "action": "block", "ttl_seconds": 3600}
     rule_id = session.call("propose_rule", {"input": rule_spec})["id"]
-    policy = next(p for p in session.call("list_policies") if p["id"] == policy_id)
+    policy = next(p for p in lib.full_policies(session) if p["id"] == policy_id)
     body = lib.trial().policy_save_input(policy,
         [{"site_id": docs["id"], "source_cidrs": [], "priority": 10000}])
     body["spec"].setdefault("groups", []).append(

@@ -146,7 +146,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 				payload = "q=%3Cscript%3Ealert%281%29%3C%2Fscript%3E&data=" + payload
 				content = "application/x-www-form-urlencoded"
 			}
-			runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, BodyLimitAction: "process_partial", Exclusions: []int{920420}})
+			runtime, options, e := testRuntimeFor(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, BodyLimitAction: "process_partial", Exclusions: []int{920420}}, nil)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -183,7 +183,7 @@ func TestManagedRequestPartialAndBoundary(t *testing.T) {
 			}
 		})
 	}
-	runtime, options, e := compileManagedSignatures(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, Exclusions: []int{920420}})
+	runtime, options, e := testRuntimeFor(set, managedSignatureOptions{SetID: set.ID, Mode: "block", BodyLimit: 4096, Exclusions: []int{920420}}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -128,10 +128,11 @@ type liveSummaryApplication struct {
 	Status string   `json:"status"`
 	Usual  *float64 `json:"usual"`
 	liveSummaryCounts
-	Internet     liveSummaryCounts `json:"internet"`
-	LAN          liveSummaryCounts `json:"lan"`
-	TrendBlocked []int64           `json:"trend_blocked"`
-	TrendLAN     []int64           `json:"trend_lan_blocked"`
+	Internet      liveSummaryCounts `json:"internet"`
+	LAN           liveSummaryCounts `json:"lan"`
+	TrendBlocked  []int64           `json:"trend_blocked"`
+	TrendLAN      []int64           `json:"trend_lan_blocked"`
+	TrendRequests []int64           `json:"trend_requests"`
 }
 
 // liveSummaryApps is the capped application list plus the idle applications.
@@ -283,6 +284,7 @@ type liveSummary struct {
 	incidentTotal, appTotal, idleTotal, countryTotal int
 	topKindTotal, topStoppedTotal, topRuleTotal      int
 	groupTotal                                       int
+	blockedPeerThrough                               liveSummaryBlockedPeerThrough
 }
 
 // liveSummaryCaps bounds every capped list of one answer.
@@ -345,7 +347,7 @@ func (a *App) liveSummary(w http.ResponseWriter, r *http.Request, who identity) 
 		return e
 	}
 	filter := query.filter.withScope(who.ApplicationScope)
-	if filter.site != 0 && !filter.scopeCoversSite(filter.site) {
+	if filter.siteSet && ((filter.site == 0 && filter.hasScope) || (filter.site != 0 && !filter.scopeCoversSite(filter.site))) {
 		return apiError{403, "application is outside this caller's application scope"}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
@@ -451,7 +453,7 @@ type liveSummaryRawSteps struct {
 // steps lists the raw reads of one computation in order.
 func (r liveSummaryRawSteps) steps() []func() error {
 	return []func() error{r.totals, r.sites, r.countries, r.buckets, r.reasons, r.rules, r.peers,
-		r.trends, r.incidentRows, r.spans, r.groups, r.allowedFromBlocked, r.recentPeers, r.names, r.siteNames}
+		r.trends, r.incidentRows, r.spans, r.groups, r.blockedPeerThrough, r.recentPeers, r.names, r.siteNames}
 }
 
 func (r liveSummaryRawSteps) totals() error {
@@ -520,9 +522,9 @@ func (r liveSummaryRawSteps) groups() error {
 	return e
 }
 
-func (r liveSummaryRawSteps) allowedFromBlocked() error {
-	count, e := r.a.liveSummaryAllowedFromBlockedPeers(r.ctx, r.filter, r.data.from, r.at)
-	r.data.allowedFromBlocked = count
+func (r liveSummaryRawSteps) blockedPeerThrough() error {
+	through, e := r.a.liveSummaryBlockedPeerCounts(r.ctx, r.filter, r.data.from, r.at)
+	r.data.blockedPeerThrough = through
 	return e
 }
 
@@ -583,6 +585,7 @@ func (a *App) assembleLiveSummary(ctx context.Context, data *liveSummaryData, qu
 	summary.Top = liveSummaryTopPart(data)
 	summary.Top.Countries = summary.Sources.Countries
 	summary.Groups = liveSummaryGroupsPart(data)
+	summary.blockedPeerThrough = data.blockedPeerThrough
 	summary.Applications = liveSummaryApplicationsPart(data, filter)
 	summary.Incidents, e = a.liveSummaryIncidentsPart(ctx, data, filter)
 	if e != nil {

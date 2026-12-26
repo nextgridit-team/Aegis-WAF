@@ -1,14 +1,12 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -24,17 +22,17 @@ func TestApplicationAccessMCPWorkflow(t *testing.T) {
 	}
 	api.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
 	json.Unmarshal(api.call("POST", "/api/agent-keys", map[string]any{"name": "Auth agent", "allowed_addresses": addressSelection{ObjectIDs: []int64{object}}, "scopes": []string{"read", "configuration", "enforce"}}, 201), &key)
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
+	connectCtx, cancelConnect := mcpCallContext()
+	defer cancelConnect()
 	client := mcp.NewClient(&mcp.Implementation{Name: "auth-test", Version: "1"}, nil)
-	session, e := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{server.Client().Transport, key.Secret}}}, nil)
+	session, e := client.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{server.Client().Transport, key.Secret}}}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer session.Close()
 	call := func(tool string, args map[string]any, wantError bool) string {
 		t.Helper()
-		result, e := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		result, e := mcpCallTool(session, &mcp.CallToolParams{Name: tool, Arguments: args})
 		if e != nil || result.IsError != wantError {
 			t.Fatalf("%s error=%v result=%+v", tool, e, result)
 		}
@@ -49,7 +47,7 @@ func TestApplicationAccessMCPWorkflow(t *testing.T) {
 	input := identityProviderInput{identityProviderSettings: identityProviderSettings{Name: "Agent configured", Type: "oidc", Enabled: true, OIDC: &oidcSettings{Issuer: "https://identity.example.test", ClientID: "aegis"}}, Secret: "agent-supplied-secret"}
 	call("management_operation", map[string]any{"method": "POST", "path": "/api/identity-providers", "input": input}, false)
 	var provider int64
-	if e = a.db.QueryRow(ctx, "SELECT id FROM identity_providers").Scan(&provider); e != nil {
+	if e = a.db.QueryRow(t.Context(), "SELECT id FROM identity_providers").Scan(&provider); e != nil {
 		t.Fatal(e)
 	}
 	if read := call("management_operation", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/identity-providers/%d", provider)}, false); strings.Contains(read, input.Secret) {
@@ -73,7 +71,7 @@ func TestApplicationAccessMCPWorkflow(t *testing.T) {
 			t.Fatal("group authorization mismatch", raw)
 		}
 	}
-	current, e := readApplicationAccess(ctx, a.db, site)
+	current, e := readApplicationAccess(t.Context(), a.db, site)
 	if e != nil || current.Settings.Enabled {
 		t.Fatal("simulation mutated live access", e)
 	}
@@ -82,7 +80,7 @@ func TestApplicationAccessMCPWorkflow(t *testing.T) {
 	changed.AllowedGroups = []string{}
 	call("management_operation", map[string]any{"method": "PUT", "path": path, "input": changed, "simulation_id": summary.ID}, true)
 	call("management_operation", map[string]any{"method": "PUT", "path": path, "input": access, "simulation_id": summary.ID}, false)
-	current, e = readApplicationAccess(ctx, a.db, site)
+	current, e = readApplicationAccess(t.Context(), a.db, site)
 	if e != nil || !current.Settings.Enabled {
 		t.Fatal("agent failed to configure application", e)
 	}
