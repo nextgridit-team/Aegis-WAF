@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -227,15 +226,15 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 		t.Fatal(e)
 	}
 	c.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
-	mctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	connectCtx, cancelConnect := mcpCallContext()
+	defer cancelConnect()
 	mc := mcp.NewClient(&mcp.Implementation{Name: "trim-test-agent", Version: "1"}, nil)
-	session, e := mc.Connect(mctx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, key.Secret}}}, nil)
+	session, e := mc.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{srv.Client().Transport, key.Secret}}}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer session.Close()
-	list, e := session.ListTools(mctx, nil)
+	list, e := mcpListTools(session)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -252,7 +251,7 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 	if !advertised {
 		t.Fatal("get_request_details does not advertise include_policy_snapshot")
 	}
-	trimmed, e := session.CallTool(mctx, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id}})
+	trimmed, e := mcpCallTool(session, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id}})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -261,7 +260,7 @@ func TestResponseTrimmingMCPOptIn(t *testing.T) {
 			t.Fatal("MCP get_request_details returned the snapshot by default")
 		}
 	}
-	full, e := session.CallTool(mctx, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id, "include_policy_snapshot": true}})
+	full, e := mcpCallTool(session, &mcp.CallToolParams{Name: "get_request_details", Arguments: map[string]any{"id": id, "include_policy_snapshot": true}})
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -17,21 +17,6 @@ type detailedCustomRule struct {
 	Definition       *RuleSpec `json:"definition,omitempty"`
 }
 
-// appendPackEntries adds detection-pack inventory rows so matched pack rule
-// IDs can be attributed. Failures leave the curated inventory unchanged:
-// request details degrade, they do not fail.
-func appendPackEntries(ctx context.Context, tx pgx.Tx, entries []signatureEntry) []signatureEntry {
-	pack, err := loadDetectionPack(ctx, tx)
-	if err != nil || len(pack.Files) == 0 {
-		return entries
-	}
-	packEntries, err := detectionPackInventory(pack)
-	if err != nil {
-		return entries
-	}
-	return append(entries, packEntries...)
-}
-
 func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity) error {
 	id, e := resourceID(r)
 	if e != nil {
@@ -138,35 +123,21 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 	}
 	managed := []signatureEntry{}
 	managedState := "not_evaluated"
+	managedPackState := packMetadataNotRecorded
 	if event.Managed.SetID != "" {
-		managedState = "available"
-		set, err := readSignatureSet(r.Context(), tx, event.Managed.SetID)
+		resolved, err := resolveRecordedSignatureSet(r.Context(), tx, event.Managed.SetID)
+		managedPackState = resolved.packState
 		if err != nil {
 			managedState = "unavailable"
 		} else {
-			entries, err := inventoryForSignatures(set)
-			if err != nil {
-				managedState = "unavailable"
-			} else {
-				// Feed-shipped detection pack rules (6000xx) are not part of
-				// the curated set; attribute them from the pack files.
-				packIDs := 0
-				for _, id := range event.Managed.RuleIDs {
-					if detectionPackBand(id) {
-						packIDs++
-					}
-				}
-				if packIDs > 0 {
-					entries = appendPackEntries(r.Context(), tx, entries)
-				}
-				matched := map[int]bool{}
-				for _, id := range event.Managed.RuleIDs {
-					matched[id] = true
-				}
-				for _, entry := range entries {
-					if matched[entry.ID] {
-						managed = append(managed, entry)
-					}
+			managedState = "available"
+			matched := map[int]bool{}
+			for _, id := range event.Managed.RuleIDs {
+				matched[id] = true
+			}
+			for _, entry := range resolved.entries {
+				if matched[entry.ID] {
+					managed = append(managed, entry)
 				}
 			}
 		}
@@ -191,7 +162,7 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 	if len(policyRaw) > 0 {
 		historical = json.RawMessage(policyRaw)
 	}
-	detail := map[string]any{"event": json.RawMessage(raw), "application": map[string]any{"name": siteName, "current_hostnames": domains}, "custom_rules": custom, "managed_rules": managed, "managed_metadata": managedState, "evidence": captured, "evidence_state": evidenceState, "evidence_expires_at": evidenceExpires}
+	detail := map[string]any{"event": json.RawMessage(raw), "application": map[string]any{"name": siteName, "current_hostnames": domains}, "custom_rules": custom, "managed_rules": managed, "managed_metadata": managedState, "managed_pack_metadata": managedPackState, "evidence": captured, "evidence_state": evidenceState, "evidence_expires_at": evidenceExpires}
 	if r.URL.Query().Get("include_policy_snapshot") == "true" {
 		detail["policy_snapshot"] = historical
 	}

@@ -552,13 +552,19 @@ func (r compiledRule) evaluate(get func(string, string) Fact) string {
 	return "matched"
 }
 func evaluateRules(rules []compiledRule, f *requestFacts, now time.Time) ([]RuleResult, bool) {
+	return evaluateRulesWith(rules, f.get, now)
+}
+
+// evaluateRulesWith evaluates a rule set against any fact getter, so the live
+// request path and the offline request explanation share one rule evaluator.
+func evaluateRulesWith(rules []compiledRule, get func(string, string) Fact, now time.Time) ([]RuleResult, bool) {
 	results := []RuleResult{}
 	blocked := false
 	for _, r := range rules {
 		if r.PolicyID == 0 && !now.Before(r.Expires) {
 			continue
 		}
-		result := r.evaluate(f.get)
+		result := r.evaluate(get)
 		if result != "not_matched" {
 			results = append(results, RuleResult{RuleID: r.ID, Action: r.Spec.Action, Result: result, PolicyID: r.PolicyID, PolicyRevision: r.PolicyRevision, Group: r.GroupName})
 			blocked = blocked || (result == "matched" && r.Spec.Action == "block")

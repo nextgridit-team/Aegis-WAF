@@ -95,7 +95,9 @@ func (s *liveTotalsShare) query(ctx context.Context, key string, flight *liveTot
 			if s.results == nil {
 				s.results = map[string]liveTotalsResult{}
 			}
-			s.results[key] = liveTotalsResult{at: time.Now(), totals: totals}
+			now := time.Now()
+			s.results[key] = liveTotalsResult{at: now, totals: totals}
+			boundLiveShareCache(s.results, func(result liveTotalsResult) time.Time { return result.at }, now, s.lifetime())
 		}
 		delete(s.flights, key)
 		s.mu.Unlock()

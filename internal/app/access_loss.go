@@ -1,6 +1,10 @@
 package app
 
-import "sync/atomic"
+import (
+	"sync"
+	"sync/atomic"
+	"time"
+)
 
 // accessLossCounters records why access events were dropped before reaching
 // the access log. Queue-full means the in-memory queue rejected the event at
@@ -16,16 +20,30 @@ type accessLossCounters struct {
 	queueFull           atomic.Uint64
 	databaseUnavailable atomic.Uint64
 	crashRecovery       atomic.Uint64
+	mu                  sync.Mutex
+	buckets             []accessLossBucket
+}
+
+// accessLossBucketCount is the longest live summary window in seconds plus
+// one; that covers both ends of a 60-minute window without a ring collision.
+const accessLossBucketCount = 3601
+
+// accessLossBucket holds the losses recorded during one Unix second.
+type accessLossBucket struct {
+	sec                 int64
+	queueFull           uint64
+	databaseUnavailable uint64
+	crashRecovery       uint64
 }
 
 func (l *accessLossCounters) recordQueueFull(n uint64) {
 	if n > 0 {
-		l.queueFull.Add(n)
+		l.recordAt(time.Now(), n, 0, 0)
 	}
 }
 func (l *accessLossCounters) recordDatabaseUnavailable(n uint64) {
 	if n > 0 {
-		l.databaseUnavailable.Add(n)
+		l.recordAt(time.Now(), 0, n, 0)
 	}
 }
 
@@ -33,8 +51,53 @@ func (l *accessLossCounters) recordDatabaseUnavailable(n uint64) {
 // restart — a torn record tail, or a record past the spool's age cap.
 func (l *accessLossCounters) recordCrashRecovery(n uint64) {
 	if n > 0 {
-		l.crashRecovery.Add(n)
+		l.recordAt(time.Now(), 0, 0, n)
 	}
+}
+
+// recordAt adds one loss at the given time to the lifetime counters and the
+// per-second window ring.
+func (l *accessLossCounters) recordAt(at time.Time, queueFull, databaseUnavailable, crashRecovery uint64) {
+	if queueFull == 0 && databaseUnavailable == 0 && crashRecovery == 0 {
+		return
+	}
+	l.queueFull.Add(queueFull)
+	l.databaseUnavailable.Add(databaseUnavailable)
+	l.crashRecovery.Add(crashRecovery)
+	sec := at.Unix()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.buckets == nil {
+		l.buckets = make([]accessLossBucket, accessLossBucketCount)
+	}
+	bucket := &l.buckets[sec%accessLossBucketCount]
+	if bucket.sec != sec {
+		*bucket = accessLossBucket{sec: sec}
+	}
+	bucket.queueFull += queueFull
+	bucket.databaseUnavailable += databaseUnavailable
+	bucket.crashRecovery += crashRecovery
+}
+
+// window returns the loss recorded between since and now, across all causes.
+func (l *accessLossCounters) window(since, now time.Time) accessLossSnapshot {
+	sinceSec, nowSec := since.Unix(), now.Unix()
+	if sinceSec > nowSec {
+		return accessLossSnapshot{}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out accessLossSnapshot
+	for _, bucket := range l.buckets {
+		if bucket.sec == 0 || bucket.sec < sinceSec || bucket.sec > nowSec {
+			continue
+		}
+		out.QueueFull += bucket.queueFull
+		out.DatabaseUnavailable += bucket.databaseUnavailable
+		out.CrashRecovery += bucket.crashRecovery
+	}
+	out.Total = out.QueueFull + out.DatabaseUnavailable + out.CrashRecovery
+	return out
 }
 
 // total is the count of access events this replica dropped for any cause.

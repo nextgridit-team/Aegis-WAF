@@ -14,6 +14,8 @@ flowchart TB
     app2 <--> db
 ```
 
+![Request and response flow through Aegis, with policy enforcement before forwarding, optional bounded response inspection, rejected traffic and asynchronous PostgreSQL access logging](graphics/traffic-flow.svg)
+
 ## State and the request path
 
 PostgreSQL is authoritative for applications/hostnames/upstreams, certificates and encrypted keys, ACME state, administrator sessions, policies, logs and coordination. Deployment supplies database access, the external encryption key, listeners and the bootstrap secret. Application settings are changed through the dashboard/API.

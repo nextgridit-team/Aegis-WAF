@@ -1,5 +1,7 @@
 # November 10, 2026 community release
 
+> **Research record.** This note records release 9 of the community catalogue on 2026-11-10, when the catalogue held 95 rules; it is history, not the current catalogue. See [rule catalogues](../rule-feeds.md) for current behaviour and the [documentation index](../README.md).
+
 Release 9 adds five guards to the 95-rule catalogue. Each carries positive and negative request fixtures, affected versions, primary references and explicit compatibility limits. These tests establish matcher behavior and WAF enforcement, not exploitation or complete remediation of a vulnerable product.
 
 | CVE | Guard | Coverage and remaining exposure |

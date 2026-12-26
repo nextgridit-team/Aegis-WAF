@@ -45,6 +45,10 @@ export type {
   PolicySummary,
 } from "./policy-sections/types";
 
+// An access row inspected with the detection pack records the derived set
+// identifier <set>+pack:<digest>; compare the stored curated set id behind it.
+const storedSetID = (id: string) => id.split("+pack:")[0];
+
 const sections: PolicySection[] = [
   basics,
   managedSignatures,
@@ -229,7 +233,7 @@ export function makePoliciesPage(c: C) {
         }
       : savedManaged;
     if (exceptionDraft) {
-      if (managed.set_id !== exceptionDraft.setID)
+      if (storedSetID(managed.set_id) !== storedSetID(exceptionDraft.setID))
         throw new Error(
           "The policy now uses a different signature set. Review its current rules before adding an exception.",
         );

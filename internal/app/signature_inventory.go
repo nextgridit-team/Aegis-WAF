@@ -123,6 +123,50 @@ func inventoryForSignatures(set signatureSet) ([]signatureEntry, error) {
 	return entries, nil
 }
 
+type signatureInventorySource struct {
+	set       signatureSet
+	loaded    bool
+	pack      detectionPack
+	packState string
+}
+
+// loadSignatureInventorySource reads the set an inventory identifier names: a
+// stored set, the bundled set, or a detection-pack derived identifier. The
+// curated set resolves before the pack part, so a derived identifier whose
+// pack revision is no longer loaded still resolves the curated inventory with
+// pack metadata reported unavailable.
+func (a *App) loadSignatureInventorySource(ctx context.Context, tx pgx.Tx, id string) (signatureInventorySource, error) {
+	source := signatureInventorySource{packState: packMetadataNotRecorded}
+	baseID, packDigest, derived := parseRecordedSignatureSet(id)
+	if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM signature_sets WHERE id=$1)", baseID).Scan(&source.loaded); e != nil {
+		return source, e
+	}
+	var e error
+	if source.loaded {
+		source.set, e = readSignatureSet(ctx, tx, baseID)
+	} else {
+		var bundled signatureSet
+		bundled, e = bundledSignatureSet()
+		if e == nil && bundled.ID != baseID {
+			return source, apiError{404, "signature set not found"}
+		}
+		source.set = bundled
+	}
+	if e != nil || !derived {
+		return source, e
+	}
+	source.packState = packMetadataUnavailable
+	pack, e := loadDetectionPack(ctx, tx)
+	if e != nil {
+		return source, e
+	}
+	if len(pack.Files) > 0 && pack.Digest == packDigest {
+		source.pack = pack
+		source.packState = packMetadataAvailable
+	}
+	return source, nil
+}
+
 func (a *App) signatureInventory(w http.ResponseWriter, r *http.Request, _ identity) error {
 	id := r.PathValue("id")
 	if len(id) > 128 {
@@ -133,36 +177,34 @@ func (a *App) signatureInventory(w http.ResponseWriter, r *http.Request, _ ident
 		return e
 	}
 	defer tx.Rollback(context.Background())
-	var loaded bool
-	if e = tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM signature_sets WHERE id=$1)", id).Scan(&loaded); e != nil {
-		return e
-	}
-	var set signatureSet
-	if loaded {
-		set, e = readSignatureSet(r.Context(), tx, id)
-	} else {
-		set, e = bundledSignatureSet()
-		if e == nil && set.ID != id {
-			return apiError{404, "signature set not found"}
-		}
-	}
+	source, e := a.loadSignatureInventorySource(r.Context(), tx, id)
 	if e != nil {
 		return e
 	}
 	if e = tx.Commit(r.Context()); e != nil {
 		return e
 	}
-	entries, e := inventoryForSignatures(set)
+	entries, e := inventoryForSignatures(source.set)
 	if e != nil {
 		return e
+	}
+	set := source.set
+	if source.packState == packMetadataAvailable {
+		if entries, e = appendPackInventory(entries, source.pack); e != nil {
+			return e
+		}
+		if set, e = mergedDetectionSet(source.set, source.pack); e != nil {
+			return e
+		}
 	}
 	set.Files = nil
 	// JSON is immutable corpus metadata, never live matched data or directives.
 	result := struct {
-		Set    signatureSet     `json:"set"`
-		Loaded bool             `json:"loaded"`
-		Rules  []signatureEntry `json:"rules"`
-	}{set, loaded, entries}
+		Set                 signatureSet     `json:"set"`
+		Loaded              bool             `json:"loaded"`
+		Rules               []signatureEntry `json:"rules"`
+		ManagedPackMetadata string           `json:"managed_pack_metadata"`
+	}{set, source.loaded, entries, source.packState}
 	respond(w, 200, result)
 	return nil
 }

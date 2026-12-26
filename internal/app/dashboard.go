@@ -388,6 +388,7 @@ func readReplicaSummary(rows pgx.Rows, site int64, out *replicaSummary) error {
 func dashboardAPI(a *App, m *http.ServeMux) {
 	localLocationAPI(a, m)
 	m.HandleFunc("GET /api/live-traffic", a.wrap(true, a.liveTraffic))
+	m.HandleFunc("GET /api/live-traffic/summary", a.wrap(true, a.liveSummary))
 	m.HandleFunc("GET /api/live-traffic/applications/{id}", a.wrap(true, a.liveTrafficApplication))
 	m.HandleFunc("GET /api/dashboard", a.wrap(true, a.dashboard))
 	m.HandleFunc("GET /api/dashboard/regions", a.wrap(true, a.regionDashboard))
