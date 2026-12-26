@@ -11,18 +11,29 @@ import (
 
 const beaconType = "text/plain;charset=UTF-8"
 
+// beaconRequest builds one POST to the collect endpoint for the default site.
+func beaconRequest(contentType, body string, headers map[string]string) *http.Request {
+	r := decodeRequest("POST", "/collect", contentType, body, headers)
+	r.Host = "example.com"
+	return r
+}
+
 // inspectBeacon runs one POST through the pipeline with the default policy.
 func inspectBeacon(t testing.TB, change func(*managedSignatureOptions), contentType, body string, headers map[string]string) (managedSignatureResult, bool) {
 	t.Helper()
 	a, runtime, options := decodeRuntime(t, "block", change)
-	r := decodeRequest("POST", "/collect", contentType, body, headers)
-	r.Host = "example.com"
+	return inspectBeaconWith(a, runtime, options, beaconRequest(contentType, body, headers))
+}
+
+// inspectBeaconWith runs one POST through a runtime the caller compiled.
+func inspectBeaconWith(a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request) (managedSignatureResult, bool) {
 	result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 	return result, blocked
 }
 
 func TestBrowserBodiesPass(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	for name, test := range map[string]struct{ contentType, body string }{
 		"csp report":     {"application/csp-report", `{"csp-report":{"document-uri":"https://example.com/","blocked-uri":"inline","original-policy":"default-src 'self'"}}`},
 		"json object":    {beaconType, `{"event":"page_view","path":"/pricing"}`},
@@ -36,7 +47,7 @@ func TestBrowserBodiesPass(t *testing.T) {
 		"upper case":     {"Text/Plain", "ready"},
 		"spaced charset": {"text/plain ; charset=utf-8", "ready"},
 	} {
-		if result, blocked := inspectBeacon(t, nil, test.contentType, test.body, nil); blocked {
+		if result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(test.contentType, test.body, nil)); blocked {
 			t.Errorf("%s: must pass: %v %s", name, result.RuleIDs, result.Inspection)
 		}
 	}
@@ -46,6 +57,7 @@ func TestBrowserBodiesPass(t *testing.T) {
 // with its own reason, even when it holds nothing the detectors know.
 func TestPlainTextRefusesOtherFormats(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	for name, body := range map[string]string{
 		"xml":              "<r>1</r>",
 		"xml after space":  "\r\n <r>1</r>",
@@ -62,18 +74,18 @@ func TestPlainTextRefusesOtherFormats(t *testing.T) {
 		"not utf-8":        "x\xff",
 		"json, byte order": "\ufeff{\"a\":1}",
 	} {
-		result, blocked := inspectBeacon(t, nil, beaconType, body, nil)
+		result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(beaconType, body, nil))
 		if !blocked || !slices.Contains(result.RuleIDs, plainRefusedRule) || result.RequestBodyError == "" {
 			t.Errorf("%s: blocked=%v %v %q", name, blocked, result.RuleIDs, result.RequestBodyError)
 		}
 	}
 	for name, body := range map[string]string{"broken escape": "a=%zz", "broken name": "%zz=a", "too many fields": strings.Repeat("a=1&", 1001)} {
-		if result, blocked := inspectBeacon(t, nil, beaconType, body, nil); !blocked || !slices.Contains(result.RuleIDs, 200002) {
+		if result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(beaconType, body, nil)); !blocked || !slices.Contains(result.RuleIDs, 200002) {
 			t.Errorf("%s: blocked=%v %v", name, blocked, result.RuleIDs)
 		}
 	}
 	for _, contentType := range []string{"text/plain; boundary=b", "text/plain; charset=utf-8; x=y", "text/plainer", "x-text/plain"} {
-		if result, blocked := inspectBeacon(t, nil, contentType, "ready", nil); !blocked || !slices.Contains(result.RuleIDs, 920420) {
+		if result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(contentType, "ready", nil)); !blocked || !slices.Contains(result.RuleIDs, 920420) {
 			t.Errorf("%s: blocked=%v %v", contentType, blocked, result.RuleIDs)
 		}
 	}
@@ -93,6 +105,7 @@ func TestPlainTextWithoutBody(t *testing.T) {
 // TestPlainTextInspected: each view of the body reaches the detectors.
 func TestPlainTextInspected(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	for name, test := range map[string]struct {
 		contentType, body string
 		from              int
@@ -106,7 +119,7 @@ func TestPlainTextInspected(t *testing.T) {
 		"text without =":   {beaconType, "failed <script>alert(1)</script>", 941000},
 		"csp report":       {"application/csp-report", `{"csp-report":{"blocked-uri":"\u003csvg onload=alert(1)\u003e"}}`, 941000},
 	} {
-		result, blocked := inspectBeacon(t, nil, test.contentType, test.body, nil)
+		result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(test.contentType, test.body, nil))
 		if !blocked || !hasRuleIn(result.RuleIDs, test.from, test.from+1000) || slices.Contains(result.RuleIDs, 920420) {
 			t.Errorf("%s: blocked=%v %v", name, blocked, result.RuleIDs)
 		}
@@ -115,6 +128,7 @@ func TestPlainTextInspected(t *testing.T) {
 
 func TestPlainTextCrossSite(t *testing.T) {
 	t.Parallel()
+	a, runtime, options := decodeRuntime(t, "block", nil)
 	const body = `{"email":"a@example.net"}`
 	for name, test := range map[string]struct {
 		site, origin string
@@ -139,7 +153,7 @@ func TestPlainTextCrossSite(t *testing.T) {
 		if test.origin != "" {
 			headers["Origin"] = test.origin
 		}
-		if result, blocked := inspectBeacon(t, nil, beaconType, body, headers); blocked != test.blocked {
+		if result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(beaconType, body, headers)); blocked != test.blocked {
 			t.Errorf("%s: blocked=%v %v", name, blocked, result.RuleIDs)
 		}
 	}
@@ -153,8 +167,9 @@ func TestBrowserBodiesOptions(t *testing.T) {
 		"off":           func(o *managedSignatureOptions) { o.TextMediaTypes = "off" },
 		"operator list": func(o *managedSignatureOptions) { o.AllowedContentTypes = []string{"application/x-ndjson"} },
 	} {
+		a, runtime, options := decodeRuntime(t, "block", change)
 		for _, contentType := range []string{beaconType, "application/csp-report"} {
-			if result, blocked := inspectBeacon(t, change, contentType, `{"a":1}`, nil); !blocked || !slices.Contains(result.RuleIDs, 920420) {
+			if result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(contentType, `{"a":1}`, nil)); !blocked || !slices.Contains(result.RuleIDs, 920420) {
 				t.Errorf("%s, %s: blocked=%v %v", name, contentType, blocked, result.RuleIDs)
 			}
 		}
