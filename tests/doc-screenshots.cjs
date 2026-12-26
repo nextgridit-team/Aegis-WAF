@@ -30,7 +30,9 @@ fs.mkdirSync(OUT, { recursive: true });
 // Fixed filename -> [viewport width, viewport height, full page capture].
 const SIZES = {
   "overview.png": [1440, 900, false],
-  "live-page/live-page-1440-light.png": [1440, 1200, true],
+  "live-page/live-page-simple-1440-light.png": [1440, 1200, true],
+  "live-page/live-page-analyst-1440-light.png": [1440, 1200, true],
+  "live-page/live-page-390-light.png": [390, 844, true],
   "certificates-current.png": [1440, 1000, false],
   "signature-sets.png": [1440, 1000, false],
   "rule-catalogue.png": [1440, 1000, false],
@@ -589,6 +591,23 @@ function liveSummaryFixture(minutes) {
     got_through_observed: 1,
     advice: { code: "strengthen_login", text: "Turn on two-step sign-in for this application if it is off, and consider simulating a longer block on the main address.", operation: "simulate_rule_impact" },
   };
+  const secondIncident = {
+    kind: "scanner_probes",
+    kind_name: "Scanner probes",
+    level: "raised",
+    count: 35,
+    per_minute: 15,
+    applications: [{ site_id: 2, name: sites[1]?.name || "API" }],
+    applications_omitted: 0,
+    sources: [{ country: "DE", name: "Germany", count: 15 }],
+    sources_omitted: 0,
+    main_address: { address: "203.0.113.17", lan: false, blocked: 22 },
+    first_seen: "2026-12-25T14:41:00Z",
+    last_seen: NOW,
+    got_through: 0,
+    got_through_observed: 0,
+    advice: { code: "monitor_scanner", text: "Scanner probes are common on a public address. Keep the applications up to date." },
+  };
   const result = {
     minutes,
     filters: {},
@@ -596,11 +615,11 @@ function liveSummaryFixture(minutes) {
       state: "attack",
       code: "under_attack",
       headline: "Login guessing on Customer portal. Aegis is stopping it.",
-      message: "37 attempts in the last minute, mostly from Netherlands. 4 requests from the same addresses got in (1 watched only), so check them.",
+      message: "37 attempts in the last minute, mostly from Netherlands. 4 requests from the same addresses got in (1 watched only), so check them. 1 other incident to look at.",
       got_through: 4,
       advice: incident.advice,
     },
-    incidents: { items: [incident], omitted: 0 },
+    incidents: { items: [incident, secondIncident], omitted: 0 },
     totals,
     applications: { items, omitted: 0, idle: [], idle_omitted: 0 },
     sources: {
@@ -939,12 +958,21 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
     await page.locator("form").waitFor({ timeout: 5000 });
     await shot("bot-challenge.png");
 
-    // Live page with synthetic server summary and event tail.
+    // Live page with synthetic server summary and event tail: Simple, Analyst and phone.
     await page.goto(base + "/#live-map");
     await page.locator("#live-vh").filter({ hasText: /.+/ }).waitFor({ timeout: 8000 });
     await page.locator(".live-pin").first().waitFor({ timeout: 8000 });
     await page.waitForTimeout(400);
-    await shot("live-page/live-page-1440-light.png");
+    await page.locator('#live-view [data-view="simple"]').click();
+    await page.locator("#live-view [data-view=\"simple\"][aria-pressed=\"true\"]").waitFor({ timeout: 3000 });
+    await shot("live-page/live-page-simple-1440-light.png");
+    await page.locator('#live-view [data-view="analyst"]').click();
+    await page.locator("#live-view [data-view=\"analyst\"][aria-pressed=\"true\"]").waitFor({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await shot("live-page/live-page-analyst-1440-light.png");
+    await page.locator('#live-view [data-view="simple"]').click();
+    await page.locator("#live-view [data-view=\"simple\"][aria-pressed=\"true\"]").waitFor({ timeout: 3000 });
+    await shot("live-page/live-page-390-light.png");
 
     if (unknown.size) console.log("unknown API endpoints:", [...unknown].join(", "));
     if (errors.length) console.log("browser errors:", errors.join(" | "));
