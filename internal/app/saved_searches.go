@@ -213,7 +213,11 @@ func (a *App) saveSavedSearch(w http.ResponseWriter, r *http.Request, i identity
 // evidence scope runs the listing (or export) with the returned query, which
 // is validated again by the listing route itself.
 func (a *App) applySavedSearch(w http.ResponseWriter, r *http.Request, i identity) error {
-	if len(r.URL.Query()) != 0 {
+	query, e := strictQueryValues(r)
+	if e != nil {
+		return e
+	}
+	if len(query) != 0 {
 		return invalid("apply accepts no query parameters; append pagination to the access-log listing with the returned query")
 	}
 	id, e := resourceID(r)
