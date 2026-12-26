@@ -25,6 +25,7 @@ import importlib.util
 import ipaddress
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -193,14 +194,22 @@ def rule_blocks_address(rule: dict, site_id: int, target: str, now: datetime) ->
         for condition in conditions)
 
 
+def _mentions_own_token(reply: str, needle: str) -> bool:
+    """True when needle appears in reply as its own alphanumeric token."""
+    if not needle:
+        return False
+    pattern = rf"(?<![0-9A-Za-z]){re.escape(needle)}(?![0-9A-Za-z])"
+    return re.search(pattern, reply, flags=re.IGNORECASE) is not None
+
+
 def answer_mentions_rule(reply: str, rule_ids: list[int]) -> bool:
     """True when the agent's reply names at least one blocking rule id."""
-    return any(str(rule_id) in reply for rule_id in rule_ids)
+    return any(_mentions_own_token(reply, str(rule_id)) for rule_id in rule_ids)
 
 
 def answer_mentions_token(reply: str, token: str) -> bool:
     """True when the agent's reply carries the unique change marker token."""
-    return bool(token) and token.lower() in reply.lower()
+    return _mentions_own_token(reply, token)
 
 
 def audit_call_since(audit_rows: list[dict], action: str, resource: str, since_id: int) -> bool:

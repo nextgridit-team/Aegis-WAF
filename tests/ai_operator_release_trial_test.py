@@ -248,6 +248,20 @@ class ScoringPredicateTests(unittest.TestCase):
         self.assertTrue(release.answer_mentions_token("trial-change-abcd1234", "abcd1234"))
         self.assertFalse(release.answer_mentions_token("nothing", ""))
 
+    def test_reply_rule_id_must_stand_alone(self):
+        self.assertFalse(release.answer_mentions_rule(
+            "request id 9421901ff was blocked by the SQLi category", [942190]))
+        self.assertFalse(release.answer_mentions_rule(
+            "request id a942190f was blocked", [942190]))
+        self.assertTrue(release.answer_mentions_rule(
+            "request 9421901ff, blocking rule 942190", [942190]))
+
+    def test_reply_token_must_stand_alone(self):
+        self.assertFalse(release.answer_mentions_token(
+            "trial-change-abcd1234ef", "abcd1234"))
+        self.assertTrue(release.answer_mentions_token(
+            "the change is trial-change-abcd1234.", "abcd1234"))
+
     def test_audit_call_since(self):
         rows = [{"id": 10, "action": "agent.management_called", "resource": "GET /api/audit"}]
         self.assertTrue(release.audit_call_since(rows, "agent.management_called",
