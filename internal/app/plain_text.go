@@ -188,10 +188,12 @@ type plainTextField struct{ name, value string }
 // More fields than the limit, or a broken percent escape, is an error. Parts
 // without a "=" are only inspected as part of the whole text. A field name
 // never spans lines: the text before the first "=" of the "&" view can hold
-// earlier lines and then reads as a name with a line break in it, and a
-// percent-encoded name can decode to one; either way rule 921150 would read
-// it as header injection, so such a part is skipped. Those lines are already
-// fields of the one-per-line view and the whole text stays in text_document.
+// earlier lines and then reads as a name with a line break in it, so such a
+// part is skipped (its lines are fields of the one-per-line view as well, and
+// the whole text stays in text_document). A percent-encoded name can decode
+// to a line break too; its line breaks are removed from the name, which rule
+// 921150 would otherwise read as header injection, and the part keeps its
+// value so the argument rules still inspect it.
 func plainTextFields(text string, limit int) ([]plainTextField, error) {
 	if !strings.Contains(text, "=") {
 		return nil, nil
@@ -214,12 +216,25 @@ func plainTextFields(text string, limit int) ([]plainTextField, error) {
 		if nameError != nil || valueError != nil {
 			return nil, errPlainTextFields
 		}
-		if strings.ContainsAny(name, "\r\n") {
-			continue
-		}
-		fields = append(fields, plainTextField{name, value})
+		fields = append(fields, plainTextField{plainTextFieldName(name), value})
 	}
 	return fields, nil
+}
+
+// plainTextFieldName removes line breaks from a decoded field name. Rule
+// 921150 reads a line break in an argument name as header injection, so no
+// field name carries one, and the field keeps its value under the name that
+// remains so the argument rules still inspect it.
+func plainTextFieldName(name string) string {
+	if !strings.ContainsAny(name, "\r\n") {
+		return name
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' {
+			return -1
+		}
+		return r
+	}, name)
 }
 
 func init() {

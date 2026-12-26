@@ -188,14 +188,17 @@ func TestTextDocumentsOption(t *testing.T) {
 
 // TestPlainTextFieldNamesNeverSpanLines pins the field view: a field name is
 // the text behind the last line break before its "=", so no name carries a
-// line break into rule 921150.
+// line break into rule 921150, and a percent-encoded line break is removed
+// from the name while the field keeps its value.
 func TestPlainTextFieldNamesNeverSpanLines(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string][]plainTextField{
 		"[cache]\nttl = 300\n":                          {{"ttl ", " 300"}},
 		"notes:\nkey = value\nmore = 1":                 {{"key ", " value"}, {"more ", " 1"}},
 		"a=1\r\nb=2=3":                                  {{"a", "1\r\nb=2=3"}, {"a", "1"}, {"b", "2=3"}},
-		"[api]\nurl = https://example.com/?a=1&b%0Ac=2": {{"url ", " https://example.com/?a=1"}},
+		"[api]\nurl = https://example.com/?a=1&b%0Ac=2": {{"bc", "2"}, {"url ", " https://example.com/?a=1"}, {"bc", "2"}},
+		"b%0Ac=2&b%0Dd=3&b%0ae=4":                       {{"bc", "2"}, {"bd", "3"}, {"be", "4"}},
+		"a\nb=1&c%0Ad=2":                                {{"cd", "2"}, {"b", "1"}, {"cd", "2"}},
 	} {
 		got, e := plainTextFields(text, 10)
 		if e != nil || !slices.Equal(got, want) {
@@ -218,6 +221,7 @@ func TestPlainTextMultiLineFieldsPass(t *testing.T) {
 		"ini":               "[cache]\nttl = 300\n",
 		"two lines":         "Settings:\nmax_items = 10000\n",
 		"ini with query":    "[api]\nurl = https://example.com/?a=1&b%0Ac=2",
+		"ini with cr":       "[api]\nurl = https://example.com/?a=1&b%0Dc=2",
 	} {
 		if result, blocked := inspectBeacon(t, nil, "text/plain", body, nil); blocked {
 			t.Errorf("%s: must pass: %v", name, result.RuleIDs)
@@ -226,6 +230,33 @@ func TestPlainTextMultiLineFieldsPass(t *testing.T) {
 	// A form body whose parameter name carries a line break is still refused.
 	if result, blocked := inspectBeacon(t, nil, "application/x-www-form-urlencoded", "a\nb=1", nil); !blocked || !slices.Contains(result.RuleIDs, 921150) {
 		t.Errorf("form name with a line break: blocked=%v %v", blocked, result.RuleIDs)
+	}
+}
+
+// TestPlainTextFieldValueStaysInspected: a field whose name decodes to a line
+// break keeps its value in the field view, so the argument rules refuse a
+// payload behind that name as they do behind any other, and a raw line break
+// in the part does not hide the value of the lines behind it.
+func TestPlainTextFieldValueStaysInspected(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		body string
+		rule int
+	}{
+		"shell behind %0A name":        {"[api]\nurl = https://example.com/?a=1&b%0Ac=%24%28id%29", 932130},
+		"shell behind %0D name":        {"[api]\nurl = https://example.com/?a=1&b%0Dc=%24%28id%29", 932130},
+		"ldap behind %0A name":         {"[api]\nurl = https://example.com/?a=1&b%0Ac=%2A%29%28%7C%28mail%3D%2A", 921200},
+		"shell in letter-opening text": {"a=1&b%0Ac=%24%28id%29", 932130},
+		"shell behind raw break name":  {"[api]\nurl = https://example.com/?a=1&b\nc=%24%28id%29", 932130},
+		"shell behind normal name":     {"[api]\nurl = https://example.com/?a=1&b=%24%28id%29", 932130},
+	} {
+		result, blocked := inspectBeacon(t, nil, "text/plain", test.body, nil)
+		if !blocked || !slices.Contains(result.RuleIDs, test.rule) {
+			t.Errorf("%s: blocked=%v %v; want rule %d", name, blocked, result.RuleIDs, test.rule)
+		}
+		if slices.Contains(result.RuleIDs, plainRefusedRule) {
+			t.Errorf("%s: must reach the detectors, not the format refusal: %v", name, result.RuleIDs)
+		}
 	}
 }
 
