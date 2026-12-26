@@ -43,7 +43,7 @@ Typical workflow: read the live traffic summary first (status, incidents and wha
 
 Live traffic reads — `get_attack_summary` and the `GET /api/live-traffic` routes (the bounded event tail and the per-application detail) — carry request records and client addresses, so they require the Evidence permission; Read keeps aggregates without request records.
 
-Tool calls use `id` for an existing resource and `input` for the corresponding management API payload. `propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `save_policy` requires the current policy revision and complete intended assignments. Consult [the management API reference](management-api/README.md). SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
+Tool calls use `id` for an existing resource and `input` for the corresponding management API payload. `propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id,source_cidrs,path_prefix,ttl_seconds,reason}` and `cancel_temporary_block` takes an `id`; `save_policy` requires the current policy revision and complete intended assignments. Consult [the management API reference](management-api/README.md). SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
 
 ## Required simulation before live protection changes
 

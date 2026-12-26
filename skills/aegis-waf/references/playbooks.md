@@ -61,6 +61,10 @@ Read feed candidate changes before import; a synced candidate is not automatical
 
 For CIDR controls, create one IP/subnet per object, group objects and reference them in the intended host/policy control. Keep explicit block precedence and the selected Geo-only/full-WAF allow behavior. Unknown location behavior must remain the operator's choice. Do not convert a flood exemption into a full bypass.
 
+## Block one source or path temporarily
+
+When an application is under a live attack and its assigned policy should not be edited, place a temporary block with `block_temporary` (or `POST /api/temporary-blocks`): `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}`. At least one of `source_cidrs` and `path_prefix` is required; `ttl_seconds` is 60–86400 and `reason` is required. Simulate the exact create with test payloads that prove the attack client is blocked and a legitimate client is allowed, then apply with the receipt. Read `GET /api/temporary-blocks` to confirm the block, remaining time and creator. Stop it early with `cancel_temporary_block` (or `POST /api/temporary-blocks/{id}/cancel`) after a fresh simulation, or let it expire by itself. Creating, cancelling and expiring each audit an event; the assigned policy revision is unchanged and the management listener is never affected. If `activate_rule` answers `in_effect: false` with `policy_bound: true`, the application has an assigned policy: use a temporary block or a policy change instead of standalone activation.
+
 ## Roll back an authorized change
 
 Read current policy/rule history and current revision. Select the recorded target, simulate that exact rollback, and call the discovered operation with its receipt and required concurrency fields. Verify assignments as well as definitions; do not assume rollback recreates deleted address objects or reinstates application bindings. If a referenced object no longer exists, reconcile explicitly rather than applying a partial policy. Verify resulting logs/behavior and report the new revision.
@@ -80,7 +84,7 @@ Operate within that standing authorization without requesting approval repeatedl
 
 ## Mandatory simulation receipts
 
-Before live protection changes, use `simulate_rule_impact` with the exact management method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`. Never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule` or `save_policy`; unchanged candidates can use either equivalent route. Receipts last two minutes, are bound to this key/configuration and can be used once. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an additional human approval requirement.
+Before live protection changes, use `simulate_rule_impact` with the exact management method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`. Never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule`, `block_temporary`, `cancel_temporary_block` or `save_policy`; unchanged candidates can use either equivalent route. Receipts last two minutes, are bound to this key/configuration and can be used once. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an additional human approval requirement.
 
 ## Investigate a received alert
 

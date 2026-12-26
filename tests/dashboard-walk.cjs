@@ -159,6 +159,10 @@ const fixtures = {
     { revision: 11, at: "2026-12-22T13:12:00Z", actor: "operator", summary: "Tune exception for /search" },
     { revision: 10, at: "2026-12-21T09:00:00Z", actor: "operator", summary: "Initial baseline" },
   ],
+  "/api/temporary-blocks": [
+    { id: 1, site_id: 2, source_cidrs: ["203.0.113.44"], path_prefix: "", reason: "Live attack from scanner", created_by: "operator", created_at: "2026-12-22T14:50:00Z", expires_at: "2026-12-22T15:19:00Z", status: "active", remaining_seconds: 900 },
+    { id: 2, site_id: 4, source_cidrs: [], path_prefix: "/login", reason: "Credential stuffing wave", created_by: "agent-key:3", created_at: "2026-12-22T13:00:00Z", expires_at: "2026-12-22T13:30:00Z", cancelled_at: "2026-12-22T13:20:00Z", cancelled_by: "operator", status: "cancelled", remaining_seconds: 0 },
+  ],
   "/api/agent-access": { enabled: true, mcp_url: "https://aegis.example.com/api/mcp" },
   "/api/agent-keys": [{ id: 3, name: "nudge", prefix: "ae_live_9f2c", scopes: ["investigate", "enforce"], allowed_addresses: { object_ids: [1], group_ids: [] }, expires_at: "2027-06-01T00:00:00Z", revoked_at: null }],
   "/api/ai/provider": { base_url: "https://api.example.com/v1", has_api_key: true },

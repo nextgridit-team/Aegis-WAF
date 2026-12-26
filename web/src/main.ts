@@ -877,6 +877,7 @@ const policyPage = makePoliciesPage({
   formHandler,
   refresh,
   notice,
+  canManage: () => role !== "read_only",
 });
 const applicationsUI = makeApplications({
   api,

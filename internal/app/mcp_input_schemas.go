@@ -27,6 +27,8 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: liveSummaryFilterSchema(), optional: true}
 	case "activate_rule":
 		return agentInputSpec{schema: ruleActivationSchema()}
+	case "block_temporary":
+		return agentInputSpec{schema: temporaryBlockInputSchema()}
 	}
 	return agentInputSpec{schema: map[string]any{"type": "object"}}
 }
@@ -88,6 +90,25 @@ func ruleActivationSchema() map[string]any {
 			"ttl_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 86400},
 		},
 		"required": []string{"action", "ttl_seconds"},
+	}
+}
+
+// temporaryBlockInputSchema publishes the body block_temporary sends to
+// POST /api/temporary-blocks. At least one of source_cidrs and path_prefix
+// must be supplied (checked by the handler); the lifetime bound matches the
+// API's 60–86400 second limit.
+func temporaryBlockInputSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"site_id":      map[string]any{"type": "integer", "minimum": 1},
+			"source_cidrs": map[string]any{"type": "array", "maxItems": maxTemporaryBlockCIDRs, "items": map[string]any{"type": "string", "maxLength": 128}},
+			"path_prefix":  map[string]any{"type": "string", "maxLength": maxTemporaryBlockPathPrefix},
+			"ttl_seconds":  map[string]any{"type": "integer", "minimum": minTemporaryBlockSeconds, "maximum": maxTemporaryBlockSeconds},
+			"reason":       map[string]any{"type": "string", "minLength": 1, "maxLength": maxTemporaryBlockReason},
+		},
+		"required": []string{"site_id", "ttl_seconds", "reason"},
 	}
 }
 

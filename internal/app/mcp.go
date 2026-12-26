@@ -404,6 +404,8 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
 		{"activate_rule", "Activate rule id using input {action:observe|block,ttl_seconds}. This changes live traffic behavior.", "enforce", "POST", a.activateRule, true, true},
 		{"disable_rule", "Disable a custom rule id. This removes live protection.", "enforce", "POST", a.disableRule, true, false},
+		{"block_temporary", "Place a scoped temporary block on one application for a bounded time. Input is {site_id, source_cidrs, path_prefix, ttl_seconds, reason}. This changes live traffic behavior.", "enforce", "POST", a.createTemporaryBlock, false, true},
+		{"cancel_temporary_block", "Stop an active temporary block early by id. This removes that block's protection.", "enforce", "POST", a.cancelTemporaryBlock, true, false},
 		{"save_policy", "Update an existing policy id. Input matches the management API policy payload, including revision and applications. This can immediately change protection and assignments.", "enforce", "PUT", a.savePolicy, true, true},
 	}
 	for _, t := range tools {
@@ -472,6 +474,12 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				action := strings.TrimSuffix(t.name, "_rule")
 				path = fmt.Sprintf("/api/rules/%d/%s", args.ID, action)
 				pattern = t.method + " /api/rules/{id}/" + action
+			case "block_temporary":
+				path = "/api/temporary-blocks"
+				pattern = "POST /api/temporary-blocks"
+			case "cancel_temporary_block":
+				path = fmt.Sprintf("/api/temporary-blocks/%d/cancel", args.ID)
+				pattern = "POST /api/temporary-blocks/{id}/cancel"
 			case "save_policy":
 				path = fmt.Sprintf("/api/policies/%d", args.ID)
 				pattern = "PUT /api/policies/{id}"

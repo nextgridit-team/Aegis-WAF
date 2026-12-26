@@ -72,6 +72,7 @@ type snapshot struct {
 	managedSets       map[string]signatureSet
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
+	temporaryBlocks   map[int64][]compiledTemporaryBlock
 	canaryCredentials map[int64][]canaryCredentialRecord
 	canaries          map[int64]*canaryShadow
 	certificates      map[int64]*tls.Certificate
@@ -291,7 +292,11 @@ func (a *App) Background(ctx context.Context) {
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)
-			e = a.refresh(c)
+			if _, expiresErr := a.expireTemporaryBlocks(c); expiresErr == nil {
+				e = a.refresh(c)
+			} else {
+				e = expiresErr
+			}
 		}
 		a.dbOK.Store(e == nil)
 		cancel()
@@ -468,6 +473,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadTemporaryBlocks(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	if e = a.loadCanaries(ctx, tx, next); e != nil {

@@ -127,6 +127,7 @@ func (a *App) Public(w http.ResponseWriter, r *http.Request) {
 	}
 	f.newResponseRecorder()
 	f.resolvePolicyContext(f.r)
+	f.evaluateTemporaryBlock()
 	f.runProtection()
 	f.checkCanaryCredentials()
 	f.evaluateBotPolicy(f.r)
@@ -213,6 +214,9 @@ type requestFlow struct {
 	signals           []string
 	protectionBlocked bool
 	protectionStatus  int
+	// temporaryBlocked is set when the application's temporary block overlay
+	// matched this request; it is answered before any policy protection.
+	temporaryBlocked bool
 
 	path    string
 	results []RuleResult
