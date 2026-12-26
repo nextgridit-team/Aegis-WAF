@@ -1,13 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -269,21 +269,8 @@ func agentReplacesOwnActiveBlock(ctx context.Context, q rowQuerierAgent, actor s
 
 // tightenPolicyDelta refuses policy saves that loosen protection (#224).
 // It compares the prior stored spec with the newly normalized one: managed
-// thresholds and body limits may only tighten, policy-wide rule exclusions
-// may only shrink, added scoped exclusions must carry an expiry inside the
-// key's cap, and every other field — modes, allowlists, rate limits,
-// groups, community mitigations, endpoint rates — must not change at all.
-// lenientDeepEqual is reflect.DeepEqual with nil and empty slices treated
-// as equal: normalizePolicy materializes empty slices where a stored spec
-// round-trips them as absent (omitempty), and that is not a policy change.
-func lenientDeepEqual(a, b any) bool {
-	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
-	if va.Kind() == reflect.Slice && vb.Kind() == reflect.Slice && va.Len() == 0 && vb.Len() == 0 {
-		return true
-	}
-	return reflect.DeepEqual(a, b)
-}
-
+// thresholds and body limits may only tighten, scoped exclusions may only
+// shrink or shorten, and every other field of the policy must be identical.
 func tightenPolicyDelta(caps agentCaps, prior, next policySpec) error {
 	if e := tightenFixedPolicyDelta(prior, next); e != nil {
 		return e
@@ -291,37 +278,25 @@ func tightenPolicyDelta(caps agentCaps, prior, next policySpec) error {
 	return tightenManagedDelta(caps, prior.ManagedSignatures, next.ManagedSignatures)
 }
 
-// tightenFixedPolicyDelta refuses any change to the policy fields that
-// carry no direction: modes, rate limits, groups, community mitigations
-// and endpoint rates must not change at all. The scalar entries hold
-// comparable values only; slices are compared below it with
-// lenientDeepEqual, because comparing them with == would panic.
+// tightenFixedPolicyDelta refuses any change to the policy outside its
+// managed-signature settings. Both specs are marshaled with that block
+// cleared and compared byte for byte, so every field of policySpec —
+// including fields added later — is refused by default, and JSON encoding
+// treats an omitted list and an empty list as the same thing. Both sides
+// must already be normalized (see canonicalPolicySpec), so the encoding is
+// the same on both sides of the comparison.
 func tightenFixedPolicyDelta(prior, next policySpec) error {
-	for _, field := range []struct{ prior, next any }{
-		{prior.Mode, next.Mode},
-		{prior.FloodEnabled, next.FloodEnabled},
-		{prior.BotEnabled, next.BotEnabled},
-		{prior.BlockEmptyUA, next.BlockEmptyUA},
-		{prior.RequestsPerSecond, next.RequestsPerSecond},
-		{prior.Burst, next.Burst},
-		{prior.SiteRequestsPerSecond, next.SiteRequestsPerSecond},
-		{prior.SiteBurst, next.SiteBurst},
-	} {
-		if field.prior != field.next {
-			return invalid("tighten-only keys cannot change the policy's modes, rate limits, groups, community mitigations or endpoint rates")
-		}
+	prior.ManagedSignatures, next.ManagedSignatures = managedSignatureOptions{}, managedSignatureOptions{}
+	priorJSON, e := json.Marshal(prior)
+	if e != nil {
+		return e
 	}
-	for _, field := range []struct{ prior, next any }{
-		{prior.ConnectionLimits, next.ConnectionLimits},
-		{prior.Community, next.Community},
-		{prior.BotChallenge, next.BotChallenge},
-		{prior.NetworkAccess, next.NetworkAccess},
-		{prior.Groups, next.Groups},
-		{prior.EndpointRates, next.EndpointRates},
-	} {
-		if !lenientDeepEqual(field.prior, field.next) {
-			return invalid("tighten-only keys cannot change the policy's modes, rate limits, groups, community mitigations or endpoint rates")
-		}
+	nextJSON, e := json.Marshal(next)
+	if e != nil {
+		return e
+	}
+	if !bytes.Equal(priorJSON, nextJSON) {
+		return invalid("tighten-only keys cannot change the policy outside its managed signature settings")
 	}
 	return nil
 }
@@ -392,17 +367,22 @@ func managedOptionsExcept(o managedSignatureOptions) managedSignatureOptions {
 }
 
 // tightenExclusionDelta checks a scoped-exclusion list change: removals are
-// tightening, and every added entry must carry an expiry inside the key's
-// cap. Tighten-only keys always require one (#224: no standing exclusions).
+// tightening, an exclusion the policy already carries may only be kept as
+// is or shortened, and every scope the policy does not carry yet is a new
+// exclusion that must carry an expiry inside the key's cap. Tighten-only
+// keys always require one (#224: no standing exclusions).
 func tightenExclusionDelta(caps agentCaps, old, new []signatureException) error {
-	oldIndex := map[string]int{}
+	pool := exclusionPool{}
 	for _, e := range old {
-		oldIndex[exclusionKey(e)]++
+		key := exclusionKey(e)
+		pool[key] = append(pool[key], e.ExpiresAt)
 	}
 	for _, e := range new {
-		k := exclusionKey(e)
-		if oldIndex[k] > 0 {
-			oldIndex[k]--
+		priorExpiry, carried := pool.takeLatest(exclusionKey(e))
+		if carried {
+			if !exclusionShortened(priorExpiry, e.ExpiresAt) {
+				return invalid("tighten-only keys cannot extend a scoped exclusion; shorten it or add a new one")
+			}
 			continue
 		}
 		if e.ExpiresAt == nil {
@@ -413,6 +393,43 @@ func tightenExclusionDelta(caps agentCaps, old, new []signatureException) error 
 		}
 	}
 	return nil
+}
+
+// exclusionPool holds the expiries of the exclusions a policy already
+// carries, keyed by scope.
+type exclusionPool map[string][]*time.Time
+
+// takeLatest removes and returns the latest remaining expiry for a scope:
+// one without an expiry never ends, so it is later than any point in time.
+// ok=false means the policy does not carry the scope.
+func (p exclusionPool) takeLatest(key string) (expiry *time.Time, ok bool) {
+	expiries := p[key]
+	if len(expiries) == 0 {
+		return nil, false
+	}
+	latest := 0
+	for n := 1; n < len(expiries); n++ {
+		switch {
+		case expiries[latest] == nil: // the current pick never ends
+		case expiries[n] == nil: // an unbounded expiry is later than any time
+			latest = n
+		case expiries[n].After(*expiries[latest]):
+			latest = n
+		}
+	}
+	chosen := expiries[latest]
+	p[key] = append(expiries[:latest], expiries[latest+1:]...)
+	return chosen, true
+}
+
+// exclusionShortened reports whether next ends no later than prior: a prior
+// without an expiry never ends, so anything next does shortens it, while a
+// next without an expiry outlives every bounded prior.
+func exclusionShortened(prior, next *time.Time) bool {
+	if prior == nil {
+		return true
+	}
+	return next != nil && !next.After(*prior)
 }
 
 // exclusionKey identities an exclusion by its scope, ignoring its expiry.
@@ -672,6 +689,56 @@ func (a *App) tightenPolicySave(ctx context.Context, tx pgx.Tx, check tightenPol
 		}
 	}
 	return nil
+}
+
+// canonicalPolicySpec re-resolves a stored policy spec through the same
+// normalization an incoming save passes, so the tighten-only delta compares
+// like for like: whatever normalization materializes on one side it
+// materializes on the other, and only a real difference in the saved spec
+// remains. The stored snapshots in frozen keep rule resolution stable, and
+// must come from the policy's own stored groups (see
+// storedPolicyRuleSnapshots), never from a map refresh input has edited.
+// Stored scoped exclusions the engine no longer honors are dropped first:
+// they must not fail the comparison, and their scopes count as new
+// exclusions for the next save instead of carried ones.
+func (a *App) canonicalPolicySpec(ctx context.Context, tx pgx.Tx, raw []byte, frozen map[int64]policyRule) (policySpec, error) {
+	var input policySpecInput
+	if e := json.Unmarshal(raw, &input); e != nil {
+		return policySpec{}, e
+	}
+	input.ManagedSignatures.ScopedExclusions = dropUnhonoredExclusions(input.ManagedSignatures.ScopedExclusions)
+	return a.normalizePolicy(ctx, tx, input, frozen)
+}
+
+// storedPolicyRuleSnapshots indexes the rule snapshots a stored policy
+// carries in its groups and community selections, enabled or not. The stored
+// side of a tighten-only comparison resolves its rules only from here, so
+// refresh input cannot change how the stored policy reads.
+func storedPolicyRuleSnapshots(s policySpec) map[int64]policyRule {
+	snapshots := map[int64]policyRule{}
+	for _, group := range storedPolicyGroups(s) {
+		for _, rule := range group.Rules {
+			snapshots[rule.RuleID] = rule
+		}
+	}
+	return snapshots
+}
+
+// dropUnhonoredExclusions removes scoped exclusions whose expiry has
+// passed. The engine stops honoring an exclusion at that moment (see
+// applySignatureExceptions), so the canonical prior treats its scope as
+// unexcluded: a save may drop the entry freely, and a save that re-adds
+// the scope is adding a new exclusion under the added-exclusion rules.
+func dropUnhonoredExclusions(values []signatureException) []signatureException {
+	now := time.Now()
+	kept := make([]signatureException, 0, len(values))
+	for _, v := range values {
+		if v.ExpiresAt != nil && !now.Before(*v.ExpiresAt) {
+			continue
+		}
+		kept = append(kept, v)
+	}
+	return kept
 }
 
 // tightenPolicyCheck carries one policy save through the tighten-only
