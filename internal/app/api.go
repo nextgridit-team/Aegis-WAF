@@ -327,6 +327,7 @@ func (a *App) Management() http.Handler {
 	m.HandleFunc("GET /api/access-logs", a.wrap(true, a.listAccess))
 	m.HandleFunc("GET /api/access-logs/export", a.wrap(true, a.exportAccessLogs))
 	m.HandleFunc("GET /api/access-logs/{id}", a.wrap(true, a.requestDetails))
+	explainAPI(a, m)
 	m.HandleFunc("GET /api/endpoint-costs", a.wrap(true, a.endpointCosts))
 	addressAPI(a, m)
 	ruleAPI(a, m)

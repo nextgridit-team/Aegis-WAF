@@ -522,7 +522,12 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	if proseConfirm {
 		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands
 	}
-	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, waiverModes{
+	score, scoreKnown := inboundAnomalyScore(tx)
+	if scoreKnown {
+		d.result.AnomalyScore = score
+		d.result.AnomalyScoreKnown = true
+	}
+	modes := waiverModes{
 		prose:           proseConfirm,
 		decoded:         proseConfirm && d.options.ProseDecoded == "on",
 		unixCommands:    unixCommands,
@@ -539,7 +544,8 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		odata:           d.options.odataLiteralLimit(),
 		domains:         d.options.DomainConfirmation == "on",
 		windowsCommands: windowsCommands,
-	})
+	}
+	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, modes)
 	d.result.ProseWaived = outcome.waived
 	d.result.SearchWaived = outcome.searchWaived
 	d.result.PlaceholderWaived = outcome.quotedWaived

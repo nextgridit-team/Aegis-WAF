@@ -25,6 +25,8 @@ func agentToolInput(name string) agentInputSpec {
 		return agentInputSpec{schema: accessLogFilterSchema(), optional: true}
 	case "get_attack_summary":
 		return agentInputSpec{schema: liveSummaryFilterSchema(), optional: true}
+	case "explain_request":
+		return agentInputSpec{schema: explainRequestInputSchema()}
 	case "activate_rule":
 		return agentInputSpec{schema: ruleActivationSchema()}
 	}
@@ -88,6 +90,48 @@ func ruleActivationSchema() map[string]any {
 			"ttl_seconds": map[string]any{"type": "integer", "minimum": 60, "maximum": 86400},
 		},
 		"required": []string{"action", "ttl_seconds"},
+	}
+}
+
+// explanationIdentitySchema publishes the optional synthetic identity fields
+// the explanation and simulation payloads accept.
+func explanationIdentitySchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"subject":  map[string]any{"type": "string", "maxLength": 2048},
+			"username": map[string]any{"type": "string", "maxLength": 512},
+			"email":    map[string]any{"type": "string", "maxLength": 512},
+			"groups":   map[string]any{"type": "array", "maxItems": 512, "items": map[string]any{"type": "string", "maxLength": 2048}},
+		},
+		"required": []string{"subject"},
+	}
+}
+
+// explainRequestInputSchema publishes the explain_request input contract: one
+// recorded request id or one described synthetic request.
+func explainRequestInputSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"id": map[string]any{"type": "integer", "minimum": 1, "description": "Recorded access log id to explain"},
+			"request": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"site_id":   map[string]any{"type": "integer", "minimum": 1, "description": "Application id; with host omitted picks its routed hostname"},
+					"host":      map[string]any{"type": "string", "maxLength": 253, "description": "Application hostname the request targets"},
+					"method":    map[string]any{"type": "string", "maxLength": 24, "description": "Defaults to GET"},
+					"path":      map[string]any{"type": "string", "maxLength": 2048, "description": "Relative request path; defaults to /"},
+					"client_ip": map[string]any{"type": "string", "description": "Resolved client address; defaults to 198.51.100.1"},
+					"headers":   map[string]any{"type": "object", "maxProperties": 32, "additionalProperties": map[string]any{"type": "string"}},
+					"body":      map[string]any{"type": "string", "maxLength": maxInspectionBytes},
+					"identity":  explanationIdentitySchema(),
+				},
+			},
+		},
 	}
 }
 

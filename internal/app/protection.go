@@ -431,18 +431,7 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		}
 	}
 	if p.BotMode != "off" && !p.BotChallenge.Enabled && (!reliable || !matchesCIDRs(p.botExempt, ip)) {
-		ua := strings.ToLower(r.UserAgent())
-		bot := ""
-		for _, v := range []string{"sqlmap", "nikto", "nuclei", "masscan", "zgrab", "headlesschrome", "phantomjs"} {
-			if strings.Contains(ua, v) {
-				bot = "automation_user_agent"
-				break
-			}
-		}
-		if ua == "" && p.BlockEmptyUA {
-			bot = "empty_user_agent"
-		}
-		if bot != "" {
+		if bot := legacyBotSignal(p, r); bot != "" {
 			signals = append(signals, bot)
 			if p.BotMode == "block" {
 				blocked = true
@@ -450,6 +439,22 @@ func (a *App) protectResolved(p *protectionPolicy, site int64, r *http.Request, 
 		}
 	}
 	return signals, blocked, status
+}
+
+// legacyBotSignal names the user-agent bot signal the protection layer
+// records when the challenge flow is off. The live path and the request
+// explanation both read this one list.
+func legacyBotSignal(p *protectionPolicy, r *http.Request) string {
+	ua := strings.ToLower(r.UserAgent())
+	for _, v := range []string{"sqlmap", "nikto", "nuclei", "masscan", "zgrab", "headlesschrome", "phantomjs"} {
+		if strings.Contains(ua, v) {
+			return "automation_user_agent"
+		}
+	}
+	if ua == "" && p.BlockEmptyUA {
+		return "empty_user_agent"
+	}
+	return ""
 }
 func (a *App) loadProtection(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 	catalog, e := loadAddressCatalog(ctx, tx)

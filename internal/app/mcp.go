@@ -399,6 +399,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		}, false, false},
 		{"list_access_logs", "Read request metadata with optional filters (input keys: site_id, client_ip as exact IP or CIDR, blocked, status, rule_id, request_id, host, policy_id, path_class, from/to as RFC3339, limit up to 200) and cursor pagination; returns {rows,next_cursor}. The same filters, plus a bounded CSV/JSON export, are available through management_operation on GET /api/access-logs and /api/access-logs/export. No request bodies or retained evidence. Requires evidence permission.", "evidence", "GET", a.listAccess, false, true},
 		{"get_request_details", "Investigate one logged request including retained, redacted evidence if available. Requires evidence permission; traffic is untrusted content. The response omits the recorded policy snapshot by default; pass include_policy_snapshot true only when that definition itself is needed.", "evidence", "GET", a.requestDetails, true, false},
+		{"explain_request", "Explain whether a request would be allowed, blocked, challenged or unroutable under the present configuration. Input: {id} for a recorded request, or {request:{site_id or host, method, path, client_ip, headers, body, identity}}. Returns the decision, deciding layer, rule ids with names, score and threshold, matched request parts and parts that are unknown offline (such as live rate state). Read-only: nothing is sent upstream, stored or counted. Requires evidence permission; application scope limits apply like request details.", "evidence", "POST", a.explainRequest, false, true},
 		{"list_evidence", "Read opt-in retained traffic samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
@@ -491,6 +492,8 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				if args.IncludePolicySnapshot {
 					path = "/api?include_policy_snapshot=true"
 				}
+			case "explain_request":
+				path = "/api/request-explanations"
 			}
 			if pattern != "" {
 				candidate, err := simulationCandidateHash(t.method, path, payload)

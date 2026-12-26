@@ -463,6 +463,8 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentSummaryPayload(ctx, p, tool, payload)
 	case "get_request_details":
 		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
+	case "explain_request":
+		return a.agentCheckExplainRequest(ctx, p, tool, payload)
 	case "replay_rule", "propose_rule":
 		return a.agentCheckPayloadSite(ctx, p, tool, payload)
 	case "activate_rule", "disable_rule":

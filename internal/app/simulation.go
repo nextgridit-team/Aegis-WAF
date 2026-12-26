@@ -139,11 +139,12 @@ type composedPolicySummary struct {
 	Priority int    `json:"priority"`
 }
 type simulationHarnessResult struct {
-	Evaluable bool    `json:"evaluable"`
-	Index     int     `json:"index"`
-	Outcome   string  `json:"outcome"`
-	Passed    bool    `json:"passed"`
-	RuleIDs   []int64 `json:"rule_ids,omitempty"`
+	Evaluable   bool                `json:"evaluable"`
+	Index       int                 `json:"index"`
+	Outcome     string              `json:"outcome"`
+	Passed      bool                `json:"passed"`
+	RuleIDs     []int64             `json:"rule_ids,omitempty"`
+	Explanation *requestExplanation `json:"explanation,omitempty"`
 }
 
 func requiresRuleSimulation(pattern string) bool {
@@ -486,10 +487,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: "unknown"})
 			continue
 		}
-		outcome, ids, e := simulatePayload(ctx, harnessApp, candidate, payload)
+		explanation, e := simulatePayloadExplanation(ctx, harnessApp, candidate, payload)
 		if e != nil {
 			return result, e
 		}
+		outcome, ids := explanation.Decision, customRuleResultIDs(explanation)
 		if payload.Expected != "" && payload.Expected != "allow" && payload.Expected != "block" && payload.Expected != "challenge" && payload.Expected != "unroutable" {
 			return result, invalid("test expected must be allow, block, challenge or unroutable")
 		}
@@ -497,7 +499,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		evaluable := outcome != "unknown" && knownHost
 		pass := evaluable && (payload.Expected == "" || payload.Expected == outcome)
 		allPassed = allPassed && pass
-		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: outcome, Passed: pass, RuleIDs: ids, Evaluable: evaluable})
+		result.Harness = append(result.Harness, simulationHarnessResult{Index: i, Outcome: outcome, Passed: pass, RuleIDs: ids, Evaluable: evaluable, Explanation: &explanation})
 		if evaluable {
 			known++
 		}
@@ -629,165 +631,4 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 		return "unknown", ids
 	}
 	return "allow", ids
-}
-func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload simulationPayload) (string, []int64, error) {
-	if payload.Method == "" {
-		payload.Method = "GET"
-	}
-	if payload.Path == "" {
-		payload.Path = "/"
-	}
-	if payload.ClientIP == "" {
-		payload.ClientIP = "198.51.100.1"
-	}
-	if len(payload.Body) > maxInspectionBytes || len(payload.Path) > 2048 || len(payload.Headers) > 32 {
-		return "", nil, invalid("bound test bodies to 64 KiB, paths to 2048 bytes and headers to 32")
-	}
-	parsed, e := url.ParseRequestURI(payload.Path)
-	if e != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(payload.Path, "/") {
-		return "", nil, invalid("provide a relative test request path")
-	}
-	route := snapshot.routes[requestHost(payload.Host)]
-	if route == nil {
-		return "unroutable", nil, nil
-	}
-	if payload.Identity != nil && !boundedApplicationIdentity(*payload.Identity) {
-		return "", nil, invalid("invalid synthetic identity")
-	}
-	if access := snapshot.applicationAccess[route.site.ID]; access.Settings.Enabled {
-		if !access.ProviderEnabled || payload.Identity == nil || !identityAllowed(access.Settings, *payload.Identity, access.ProviderType) {
-			return "block", nil, nil
-		}
-	}
-	ip, e := netip.ParseAddr(payload.ClientIP)
-	if e != nil {
-		return "", nil, invalid("invalid test client IP")
-	}
-	request, e := http.NewRequestWithContext(ctx, payload.Method, "https://"+payload.Host+payload.Path, strings.NewReader(payload.Body))
-	if e != nil {
-		return "", nil, invalid("invalid test request")
-	}
-	for k, v := range payload.Headers {
-		if len(k) > 128 || len(v) > 4096 {
-			return "", nil, invalid("test header too large")
-		}
-		request.Header.Set(k, v)
-	}
-	defer func() {
-		if request.Body != nil {
-			request.Body.Close()
-		}
-	}()
-	site := route.site.ID
-	policy := snapshot.protection[site]
-	rules := snapshot.rules[site]
-	var managed *managedSignatureRuntime
-	var managedOptions managedSignatureOptions
-	selected := selectPolicy(snapshot.policyBindings[site], ip, true)
-	if selected != nil {
-		policy = selected.Protection
-		rules = selected.Rules
-		if selected.ManagedKey != "" {
-			managedOptions = selected.ManagedOptions
-			// Plain assignment: := would shadow the outer managed and the
-			// simulation below would silently skip managed inspection.
-			managed, e = app.acquireManagedEngine(selected.ManagedSet, selected.ManagedKey, selected.ManagedOptions)
-			if e != nil {
-				return "", nil, e
-			}
-			if managed == nil {
-				// The engine is compiling; the simulation answers from what
-				// it can evaluate rather than skipping inspection silently.
-				return "unknown", nil, nil
-			}
-		}
-	}
-	if policy != nil {
-		network := policy.network.evaluate(ip, true, func() string { return countryFor(snapshot.geo, ip) })
-		if network.Blocked {
-			return "block", nil, nil
-		}
-		if network.BypassWAF {
-			return "allow", nil, nil
-		}
-	}
-	_, blocked, _ := app.protectResolved(policy, site, request, ip, time.Now(), true)
-	if blocked {
-		return "block", nil, nil
-	}
-	facts := newRequestFacts(request)
-	facts.facts[factKey("client_ip", "")] = Fact{State: "present", Values: []string{ip.String()}}
-	results, blocked := evaluateRules(rules, facts, time.Now())
-	ids := []int64{}
-	for _, r := range results {
-		if r.Result == "matched" {
-			ids = append(ids, r.RuleID)
-		}
-	}
-	if blocked {
-		return "block", ids, nil
-	}
-	// Mirror the gateway's native method allowlist: block verdicts must match
-	// what the live path rejects, independent of CRS rule 911100.
-	if selected != nil && methodDisallowed(selected, payload.Method) && selected.Protection.connectionMode == "block" {
-		return "block", ids, nil
-	}
-	if managed != nil {
-		result := managedSignatureResult{}
-		managedBlocked := false
-		state := &managedResponseState{runtime: managed, options: managedOptions, result: &result, blocked: &managedBlocked, cancel: func() {}, app: app, site: route.site, clientIP: ip, reliable: true}
-		// Simulated requests are inspected with the application's own
-		// declarations (#301): the value rides the request like the live
-		// path attaches it, before the response state and endpoint profile
-		// stack on top of it.
-		request = request.WithContext(withDeclarationWaivers(ctx, effectiveDeclarationWaivers(managedOptions, snapshot.siteDeclarations[site], payload.Path)))
-		if managedOptions.ResponseMode != "off" && payload.Response != nil {
-			request = request.WithContext(context.WithValue(request.Context(), managedResponseKey{}, state))
-			defer state.Close()
-		}
-		request = request.WithContext(withEndpointProfile(request.Context(), route.site.TrafficProfile))
-		result, blocked, _ = app.inspectManaged(managed, managedOptions, request, ip, true)
-		if blocked {
-			return "block", ids, nil
-		}
-		if payload.Response != nil && managedOptions.ResponseMode != "off" {
-			response := payload.Response
-			if len(response.Body) > maxInspectionBytes || len(response.Headers) > 32 {
-				return "", nil, invalid("bound synthetic response body to 64 KiB and headers to 32")
-			}
-			status := response.Status
-			if status == 0 {
-				status = 200
-			}
-			if status < 200 || status > 599 {
-				return "", nil, invalid("invalid synthetic response status")
-			}
-			headers := http.Header{}
-			for k, v := range response.Headers {
-				if len(k) > 128 || len(v) > 4096 {
-					return "", nil, invalid("response header too large")
-				}
-				headers.Set(k, v)
-			}
-			upstream := &http.Response{StatusCode: status, Proto: "HTTP/1.1", Header: headers, Body: io.NopCloser(strings.NewReader(response.Body)), ContentLength: int64(len(response.Body)), Request: request}
-			defer upstream.Body.Close()
-			if e = state.inspect(upstream); e != nil {
-				return "block", ids, nil
-			}
-			if _, e = io.Copy(io.Discard, upstream.Body); e != nil {
-				return "block", ids, nil
-			}
-			upstream.Body.Close()
-		}
-	}
-	if policy != nil && policy.BotChallenge.Enabled && policy.BotMode == "block" {
-		score := app.botScore(policy, site, request, ip, time.Now(), route.site.TrafficProfile)
-		if score.Score >= score.Threshold {
-			if route.site.machineEndpoint() {
-				return "block", ids, nil
-			}
-			return "challenge", ids, nil
-		}
-	}
-	return "allow", ids, nil
 }
