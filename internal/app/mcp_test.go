@@ -25,10 +25,9 @@ func (tr agentTestTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	return tr.base.RoundTrip(r)
 }
 
-// mcpCallContext returns a fresh context for one MCP client call, with the
-// build's own call budget from race_detector_{race,norace}_test.go.
+// mcpCallContext returns a fresh context for one MCP client call.
 func mcpCallContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), mcpCallTimeout())
+	return context.WithTimeout(context.Background(), mcpCallTimeout)
 }
 
 // mcpListTools lists the tools of one MCP client session under its own call

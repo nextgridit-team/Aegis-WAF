@@ -9,9 +9,9 @@ import "time"
 // in the race job.
 const raceDetectorEnabled = true
 
-// mcpCallTimeout is the test client's own bound for one MCP call, for the
-// race-detector build, which runs the suite several times slower. It is not
-// the product's limit: the product keeps its simulation deadline.
-func mcpCallTimeout() time.Duration {
-	return 5 * time.Minute
-}
+// mcpCallTimeout is the test client's own bound for one MCP call. It is not
+// the product's limit: the product keeps its simulation deadline. Every call
+// gets this budget on its own instead of the whole test sharing one deadline,
+// so a slow or loaded host cannot turn a permitted call into a client-side
+// deadline. The race detector runs the suite several times slower.
+const mcpCallTimeout = 5 * time.Minute
