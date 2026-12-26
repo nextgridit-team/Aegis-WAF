@@ -832,5 +832,17 @@
       "Waive missing dependencies",
       "Recovery pending"
     ]
+  },
+  {
+    "id": "change-proposals",
+    "title": "Agent change proposals",
+    "summary": "An agent can propose a change for a person to approve in the console. Nothing applies until approval.",
+    "detail": "A key holding the propose permission runs the same offline simulation as simulate_rule_impact and stages the exact operation, its reason, the simulation result and an expiry. The console shows what differs from the present configuration. Approval simulates the change again against the present configuration and applies it only when the result matches or the person confirms the new result. The approving administrator's role and application scope must allow the change itself. Credential-bearing operations cannot be proposed.",
+    "guide": "agent-access.md",
+    "labels": [
+      "Agent change proposals",
+      "Change proposals",
+      "Who can decide"
+    ]
   }
 ]

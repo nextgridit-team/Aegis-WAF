@@ -177,6 +177,12 @@ func scopeSiteSet(scope []int64) map[int64]bool {
 	return set
 }
 
+// adminScopeHooks are routes whose owning feature resolves the caller's
+// application scope for a target it carries itself (for example a proposal's
+// stored operation). The hook returns whether the request stays within the
+// administrator's scope.
+var adminScopeHooks = map[string]func(context.Context, *App, *http.Request, identity) bool{}
+
 // authorizeAdminScope enforces an administrator's application scope for one
 // request. Unscoped administrators (nil) always pass; agent invocations carry
 // no scope. Every non-self route must resolve to in-scope applications.
@@ -187,6 +193,9 @@ func (a *App) authorizeAdminScope(ctx context.Context, r *http.Request, who iden
 	pattern := r.Pattern
 	if adminSelfRoutes[pattern] {
 		return true
+	}
+	if hook, ok := adminScopeHooks[pattern]; ok {
+		return hook(ctx, a, r, who)
 	}
 	targets, ok := a.scopeTargets(ctx, r, pattern)
 	return ok && scopeCovers(who.ApplicationScope, targets)

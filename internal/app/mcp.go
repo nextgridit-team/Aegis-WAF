@@ -51,8 +51,8 @@ func (p agentPrincipal) has(scope string) bool {
 func validateAgentScopes(scopes []string) error {
 	seen := map[string]bool{}
 	for _, s := range scopes {
-		if (s != "read" && s != "evidence" && s != "draft" && s != "enforce" && s != "configuration" && s != "certificates" && s != "agent_admin") || seen[s] {
-			return invalid("permissions must be unique: read, evidence, draft, enforce, configuration, certificates, agent_admin")
+		if (s != "read" && s != "evidence" && s != "draft" && s != "propose" && s != "enforce" && s != "configuration" && s != "certificates" && s != "agent_admin") || seen[s] {
+			return invalid("permissions must be unique: read, evidence, draft, propose, enforce, configuration, certificates, agent_admin")
 		}
 		seen[s] = true
 	}
@@ -524,6 +524,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 	}
 	a.addAgentOperations(server, principal, mux)
 	a.addAgentSimulation(server, principal, mux)
+	a.addAgentProposals(server, principal, mux)
 	a.addAgentContract(server)
 	a.addAgentSkill(server)
 	a.instrumentAgent(server)

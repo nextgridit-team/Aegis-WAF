@@ -65,6 +65,10 @@ For CIDR controls, create one IP/subnet per object, group objects and reference 
 
 Read current policy/rule history and current revision. Select the recorded target, simulate that exact rollback, and call the discovered operation with its receipt and required concurrency fields. Verify assignments as well as definitions; do not assume rollback recreates deleted address objects or reinstates application bindings. If a referenced object no longer exists, reconcile explicitly rather than applying a partial policy. Verify resulting logs/behavior and report the new revision.
 
+## Propose a change for human approval
+
+When the operator wants a person to approve live changes, use a key with the Propose permission. Prepare the exact management `{method,path,input}` you would otherwise apply, run representative `test_payloads` with expected outcomes, and call `propose_change` with `method`, `path`, `input`, a clear human `reason`, optional `expires_in_minutes` (default 1440, range 5–10080) and the same simulation parameters (`lookback_minutes`, `max_events`, `test_payloads`). An eligible proposal stores the operation, reason, readable difference, simulation result and expiry; an ineligible simulation, a credential-bearing or API contract route or a full queue (10 open proposals per key) returns an error and stores nothing. Read the queue and decisions with `list_proposals`; treat `open` as not applied, `approved` as applied only after readback confirms the configuration, and `rejected` or `expired` as closed. Approval re-simulates against the present configuration; if the result or configuration changed, the person reviews the new result and confirms it again. Never apply the change through another route to bypass a person's decision.
+
 ## Autonomous-operation template
 
 Record these in the operator's own playbook before autonomous enforcement:

@@ -154,8 +154,9 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 		var who identity
 		var e error
 		invocation, internal := ctx.Value(agentInvocationKey{}).(agentInvocation)
+		proposal, applying := ctx.Value(proposalApplyKey{}).(proposalApply)
 		if internal {
-			if !auth || r.Pattern != invocation.Pattern || !invocation.Principal.has(invocation.Scope) {
+			if !auth || r.Pattern != invocation.Pattern || !agentInvocationPermitted(invocation) {
 				respond(w, 403, map[string]string{"error": "agent operation rejected"})
 				return
 			}
@@ -174,8 +175,25 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				return
 			}
 			who = identity{Username: fmt.Sprintf("agent-key:%d", invocation.Principal.ID), ApplicationScope: invocation.Principal.ApplicationScope, TightenOnly: invocation.Principal.TightenOnly, AgentCaps: invocation.Principal.Caps}
+		} else if applying {
+			// An approved proposal applies as the approving administrator:
+			// the target route runs the same role and application-scope
+			// checks as a console save, under the proposal's transaction.
+			if !auth {
+				respond(w, 403, map[string]string{"error": "administrator session required"})
+				return
+			}
+			who = proposal.Approver
+			if !roleAtLeast(who.Role, adminRouteRole(r.Pattern)) {
+				respond(w, 403, map[string]string{"error": "insufficient administrator role for this operation"})
+				return
+			}
+			if !a.authorizeAdminScope(ctx, r, who) {
+				respond(w, 403, map[string]string{"error": "operation is outside this administrator's application scope"})
+				return
+			}
 		}
-		if auth && !internal {
+		if auth && !internal && !applying {
 			var cookie *http.Cookie
 			cookie, e = r.Cookie("aegis_waf_session")
 			if e != nil {
@@ -217,7 +235,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 			// here never affects the authenticated request.
 			_, _ = a.db.Exec(ctx, "UPDATE sessions SET last_seen_at=now() WHERE token_hash=$1 AND last_seen_at<now()-interval '30 seconds'", hash(cookie.Value))
 		}
-		if !internal && r.Method != "GET" && r.Method != "HEAD" {
+		if !internal && !applying && r.Method != "GET" && r.Method != "HEAD" {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				u, er := url.Parse(origin)
 				if er != nil || u.Host != r.Host || (u.Scheme != "http" && u.Scheme != "https") {
@@ -260,6 +278,7 @@ func (a *App) Management() http.Handler {
 	signatureAPI(a, m)
 	aiAPI(a, m)
 	agentAPI(a, m)
+	agentProposalAPI(a, m)
 	policyAPI(a, m)
 	feedAPI(a, m)
 	catalogueAPI(a, m)
@@ -366,6 +385,11 @@ func audit(ctx context.Context, tx pgx.Tx, actor, action, resource string) error
 	// succeeded inside the same transaction, so the link is never forged.
 	if invocation, ok := ctx.Value(agentInvocationKey{}).(agentInvocation); ok && invocation.SimulationID != "" && requiresRuleSimulation(invocation.Pattern) {
 		resource += " simulation=" + receiptIdentifier(invocation.SimulationID)
+	}
+	// A change applied from an approved proposal names both people: the
+	// administrator is the actor and the proposing key is part of the subject.
+	if proposal, ok := ctx.Value(proposalApplyKey{}).(proposalApply); ok {
+		resource += " proposal=" + strconv.FormatInt(proposal.ProposalID, 10) + " proposed_by=agent-key:" + strconv.FormatInt(proposal.ProposerID, 10)
 	}
 	_, e := tx.Exec(ctx, "INSERT INTO audit_events(actor,action,resource) VALUES($1,$2,$3)", actor, action, resource)
 	return e

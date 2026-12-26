@@ -26,6 +26,7 @@ Included workflows cover request investigation, false-positive tuning, disabled 
 | Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `list_rules`, `get_rule_schema`, `list_signature_sets` | Workspace metadata, aggregates and configuration; no request records or retained request samples |
 | Evidence               | `get_attack_summary`, `list_access_logs`, `get_request_details`, `list_evidence`, `replay_rule` | The live traffic summary and its bounded event tail, filtered/cursor-paginated request metadata and client addresses, retained request facts and offline custom-rule replay; missing/expired facts remain unavailable |
 | Draft                  | `propose_rule`                                                                                                                                        | Creates a disabled rule; does not update or activate existing rules                             |
+| Propose                | `propose_change`, `list_proposals`                                                                                                                    | Stages a simulated change for a person to approve or reject in the console; cannot apply changes |
 | Enforce                | Rule, signature, feed and policy mutations through `management_operation`, plus convenience tools                                                     | Can change live protections, assignments, history and rollback                                  |
 | Configuration          | Application, proxy-header/trust/exemption, address-object/group, Geo, traffic, alerts/notification administration and compatibility provider settings | Can change routing and security boundaries and enable evidence collection                       |
 | Certificates           | Certificate upload/replacement/deletion, DNS credentials, directory lookup, issuance and job retry                                                    | Handles certificate operations; stored keys/tokens are never returned                           |
@@ -39,7 +40,7 @@ For example, a Configuration key can call `management_operation` with `method:"P
 
 Scopes grant authority to whole management domains, not isolated safety guarantees: Configuration can change routing, proxy trust, exemptions and traffic collection; Enforce can remove protections. Review each key's combined authority.
 
-Typical workflow: read the live traffic summary first (status, incidents and what got through in one call), then read rule schema and metadata → inspect approved retained evidence → draft a typed rule → replay against attack **and legitimate** samples → review unknowns and false positives → activate using an operator or separately authorized enforcement key. Aegis validates normal rule/policy limits and preserves transactional audits; it does not enforce your external agent's human-approval workflow. Granting Enforce allows autonomous changes.
+Typical workflow: read the live traffic summary first (status, incidents and what got through in one call), then read rule schema and metadata → inspect approved retained evidence → draft a typed rule → replay against attack **and legitimate** samples → review unknowns and false positives → activate using an operator or separately authorized enforcement key, or stage the change with a Propose key for a person to approve. Aegis validates normal rule/policy limits and preserves transactional audits; keys holding Enforce can still change directly under their own authorization, while a Propose key cannot apply anything itself.
 
 Live traffic reads — `get_attack_summary` and the `GET /api/live-traffic` routes (the bounded event tail and the per-application detail) — carry request records and client addresses, so they require the Evidence permission; Read keeps aggregates without request records.
 
@@ -70,13 +71,39 @@ Synthetic payloads accept `host`, `method` (default GET), relative `path`, `clie
 
 The candidate is validated and compiled inside a transaction that is rolled back. Only an expiring receipt hash and aggregate results are persisted; submitted test bodies are not retained by this tool. Every run — eligible, failed assertion or rejected — also records an `agent.simulation_run` audit row for the calling key, containing the route template, a receipt hash prefix when one was issued (never the usable token) and the aggregate results. Each replica admits at most two concurrent simulations, with a ten-second deadline and at most 100 unexpired receipts per key. PostgreSQL remains required for simulation and enforcement. Scope checks and normal revision checks still apply; a receipt grants no additional authority and imposes no separate human approval workflow.
 
+## Human approval for agent changes
+
+A key with the `propose` permission can stage a change for a person without being able to apply it. The agent calls `propose_change` with the exact operation it would otherwise send to `management_operation`:
+
+```json
+{
+  "method": "POST",
+  "path": "/api/rules/42/activate",
+  "input": { "action": "block", "ttl_seconds": 300 },
+  "reason": "Block /.env probes after the morning campaign",
+  "expires_in_minutes": 1440,
+  "test_payloads": [
+    { "host": "app.example.com", "path": "/", "expected": "allow" },
+    { "host": "app.example.com", "path": "/.env", "expected": "block" }
+  ]
+}
+```
+
+A proposal stores the exact operation, its human-readable reason, the simulation parameters and result, a readable before/after difference, the configuration version it was simulated against and an expiry (5–10080 minutes, default 1440). Proposed routes are the simulation-gated management operations, excluding credential-bearing operations and the API contract import. Each key may have at most 10 open proposals; an expired proposal stops counting. The agent reads its own queue and outcomes with `list_proposals`. Both tools require the `propose` scope and an eligible simulation; proposing never applies anything or consumes a simulation receipt.
+
+People decide in the console's **Proposals** page: `GET /api/agent-proposals` lists proposals in the administrator's application scope, `GET /api/agent-proposals/{id}` shows the difference and inputs, and `POST /api/agent-proposals/{id}/approve` or `/reject` records the decision. Agent-supplied text (reason and difference) is shown as text only. The approving administrator's role and application scope must allow the proposed operation itself; a read-only administrator or an out-of-scope operator cannot decide it.
+
+Approval re-simulates the stored operation against the present configuration. If the configuration version or simulation result changed, the response reports `applied:false`, `outcome:"simulation_changed"`, the new and previous simulation results and a `confirmation_fingerprint`; nothing applies until the person reviews the new result and repeats the request with that fingerprint. A candidate whose revision is now stale (for example an older policy revision) fails re-simulation and is not applied. When it applies, the change runs in one transaction with the decision, configuration version bump and audit rows.
+
+Audit: `agent.proposal_created` names the proposing key, `agent.proposal_rejected` names the deciding administrator and `agent.proposal_approved` names the administrator and the proposing key (`proposed_by=agent-key:<id>`). The operation's own audit event also names both (`proposal=<id> proposed_by=agent-key:<id>`) and the approving administrator as actor. Proposal payloads and reasons stay out of audit rows; the stored proposal keeps the reason and operation details for the console.
+
 ## Security and operations
 
 - Disabled by default. Keys have independent names, source restrictions, permissions, expirations and revocation. Keys are never accepted from query parameters or dashboard cookies.
 - Authorization and address-object resolution use PostgreSQL on **every MCP HTTP request**. Revocation, disable and source changes therefore take effect on the next request across replicas. Authorized in-flight calls may finish (30-second request deadline). Database failure denies agent access while existing proxy snapshots keep serving.
 - Management source identity uses the socket peer, not host-specific trusted-proxy settings. TLS terminators/NAT need a restricted connecting address and independent controls on their exposed side. Native HTTPS is required for non-loopback connections.
 - Origins, when present, must match the management HTTPS origin. No cross-origin browser access is enabled. Request bodies are capped at 2 MiB; eight concurrent MCP requests per replica are admitted, then HTTP 429 is returned.
-- Data/convenience calls record `agent.tool_called`; management operations record `agent.management_called` with key ID and the route template. Every `simulate_rule_impact` run records `agent.simulation_run` with key ID, the route template, the receipt hash prefix when a receipt was issued (otherwise `receipt=none`) and the aggregate results (`eligible_for_enforcement`, `newly_blocked`/`newly_unblocked`/`unknown`, `tests_passed`/`tests_failed`, and the error code for rejected runs); the row and its receipt commit atomically, so a failed audit write refuses the receipt. A mutation authorized by a receipt records that receipt's identifier in its operation-specific audit event (`… simulation=<identifier>`), joining the change back to its simulation. Discovery and contract tools return static metadata without an audit entry. Arguments, bearer credentials and request sample values are not placed in audit events. A failed audit write prevents tool execution.
+- Data/convenience calls record `agent.tool_called`; management operations record `agent.management_called` with key ID and the route template. Every `simulate_rule_impact` run records `agent.simulation_run` with key ID, the route template, the receipt hash prefix when a receipt was issued (otherwise `receipt=none`) and the aggregate results (`eligible_for_enforcement`, `newly_blocked`/`newly_unblocked`/`unknown`, `tests_passed`/`tests_failed`, and the error code for rejected runs); the row and its receipt commit atomically, so a failed audit write refuses the receipt. A mutation authorized by a receipt records that receipt's identifier in its operation-specific audit event (`… simulation=<identifier>`), joining the change back to its simulation. Proposal tools record `agent.proposal_created` and console decisions record `agent.proposal_approved` or `agent.proposal_rejected`; approval events and the applied operation's own audit row name both the proposing key and the approving administrator. Discovery and contract tools return static metadata without an audit entry. Arguments, bearer credentials and request sample values are not placed in audit events; proposal reasons stay in the proposal row for the console. A failed audit write prevents tool execution.
 - Request content is attacker-controlled, including text that resembles agent instructions. Treat tool results as data; do not let captured traffic expand permissions or approve changes. Evidence may contain personal data despite redaction. The agent operator controls where exported data goes.
 
 The prior provider connection API remains for compatibility, but its configuration does not run inference and is no longer the dashboard's AI integration. Existing saved provider credentials are retained; upgrades do not delete them.

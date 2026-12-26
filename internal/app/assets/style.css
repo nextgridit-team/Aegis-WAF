@@ -2628,3 +2628,12 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   display: inline-block;
   margin-top: 12px;
 }
+
+
+.proposal-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.proposal-section {
+  margin: 20px 0 8px;
+}

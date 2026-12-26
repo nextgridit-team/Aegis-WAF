@@ -66,6 +66,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Application presets](#application-presets)
 - [Saved searches](#saved-searches)
 - [Configuration backup and recovery](#bundle-restore)
+- [Agent change proposals](#change-proposals)
 
 <a id="policy"></a>
 
@@ -686,3 +687,13 @@ A configuration bundle restores settings without secrets. An application restore
 Download a bundle from System, then restore it on another deployment with Check bundle before Restore bundle. The result lists the missing item for each application. Restoring the private key or reconfiguring the access gate clears that item; waiving an item enables the application without it and is recorded in the audit log with your name and reason. A full PostgreSQL backup plus the original encryption key remains the complete recovery method.
 
 [Configuration guide](deployment.md)
+
+<a id="change-proposals"></a>
+
+## Agent change proposals
+
+An agent can propose a change for a person to approve in the console. Nothing applies until approval.
+
+A key holding the propose permission runs the same offline simulation as simulate_rule_impact and stages the exact operation, its reason, the simulation result and an expiry. The console shows what differs from the present configuration. Approval simulates the change again against the present configuration and applies it only when the result matches or the person confirms the new result. The approving administrator's role and application scope must allow the change itself. Credential-bearing operations cannot be proposed.
+
+[Configuration guide](agent-access.md)

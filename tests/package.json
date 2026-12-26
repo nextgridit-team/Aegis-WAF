@@ -22,6 +22,7 @@
     "test:saved-searches": "node saved-searches-ui.cjs",
     "test:traffic-page": "node traffic-page-ui.cjs",
     "test:sidebar-routes": "node sidebar-routes-ui.cjs",
+    "test:proposals": "node agent-proposals-ui.cjs",
     "screenshots": "node doc-screenshots.cjs"
   },
   "devDependencies": {

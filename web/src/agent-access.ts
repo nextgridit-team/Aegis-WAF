@@ -60,6 +60,10 @@ export function makeAgentAccess(c: C) {
           ["evidence", "Read retained evidence and replay rules"],
           ["draft", "Create disabled rule proposals"],
           [
+            "propose",
+            "Propose any change for a person to approve; cannot apply changes",
+          ],
+          [
             "configuration",
             "Manage routing, new identity providers, provider tests, address objects, Geo and traffic settings",
           ],
