@@ -221,21 +221,55 @@ func simulationAuditResource(label, receiptID string, s simulationSummary, errCo
 	return resource
 }
 func (a *App) consumeSimulation(ctx context.Context, tx pgx.Tx, invocation agentInvocation) error {
+	stale := apiError{428, "simulation is stale, expired, used or does not match this key and operation; simulate again"}
 	if invocation.SimulationID == "" || len(invocation.SimulationID) > 128 || invocation.CandidateHash == "" {
 		return apiError{428, "run simulate_rule_impact on this exact operation first and provide simulation_id"}
 	}
-	tag, e := tx.Exec(ctx, "UPDATE mcp_simulations SET used=true WHERE token_hash=$1 AND agent_id=$2 AND candidate_hash=$3 AND config_version=(SELECT version FROM config_version WHERE id) AND expires_at>now() AND NOT used", hash(invocation.SimulationID), invocation.Principal.ID, invocation.CandidateHash)
+	var dependencyJSON []byte
+	var digest string
+	e := tx.QueryRow(ctx, "SELECT dependency, dependency_digest FROM mcp_simulations WHERE token_hash=$1 AND agent_id=$2 AND candidate_hash=$3 AND expires_at>now() AND NOT used FOR UPDATE", hash(invocation.SimulationID), invocation.Principal.ID, invocation.CandidateHash).Scan(&dependencyJSON, &digest)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return stale
+	}
+	if e != nil {
+		return e
+	}
+	// A receipt written before dependency tracking has no digest to prove the
+	// simulation's configuration unchanged; in doubt it is refused.
+	if digest == "" || len(dependencyJSON) == 0 {
+		return stale
+	}
+	var dependency simulationReceiptDependency
+	if e = json.Unmarshal(dependencyJSON, &dependency); e != nil {
+		return stale
+	}
+	current, e := loadSimulationConfigState(ctx, tx)
+	if e != nil {
+		return e
+	}
+	_, hostSites, e := loadEnabledSiteHosts(ctx, tx)
+	if e != nil {
+		return e
+	}
+	currentDigest, e := simulationDependencyDigest(current, dependency, hostSites)
+	if e != nil {
+		return e
+	}
+	if currentDigest != digest {
+		return stale
+	}
+	tag, e := tx.Exec(ctx, "UPDATE mcp_simulations SET used=true WHERE token_hash=$1 AND NOT used", hash(invocation.SimulationID))
 	if e != nil {
 		return e
 	}
 	if tag.RowsAffected() != 1 {
-		return apiError{428, "simulation is stale, expired, used or does not match this key and operation; simulate again"}
+		return stale
 	}
 	return nil
 }
 func (a *App) addAgentSimulation(server *mcp.Server, principal agentPrincipal, mux *http.ServeMux) {
 	schema := map[string]any{"type": "object", "properties": map[string]any{"method": map[string]any{"type": "string", "enum": []string{"POST", "PUT", "DELETE"}}, "path": map[string]any{"type": "string", "maxLength": 2048}, "input": map[string]any{"type": "object"}, "lookback_minutes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1440}, "max_events": map[string]any{"type": "integer", "minimum": 1, "maximum": 500}, "test_payloads": map[string]any{"type": "array", "maxItems": 20, "items": simulationTestPayloadSchema()}}, "required": []string{"method", "path", "input"}, "additionalProperties": false}
-	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and configuration version. Provide it to the live mutation. Expected test assertions must pass.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	server.AddTool(&mcp.Tool{Name: "simulate_rule_impact", Description: "Validate an exact proposed live protection mutation in a rolled-back transaction, compile its prospective configuration, and test recent access metadata/authorized retained facts plus optional synthetic requests. Never sends requests upstream. Allowed does not mean legitimate; uncaptured data yields unknown. Successful meaningful simulation issues a 2-minute, single-use simulation_id bound to this key, candidate and the configuration the simulated result depends on. Provide it to the live mutation. Expected test assertions must pass.", InputSchema: schema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		current, ok := ctx.Value(agentContextKey{}).(agentPrincipal)
 		if !ok || current.ID != principal.ID {
 			return agentError("permission denied"), nil
@@ -338,29 +372,19 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if e = tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&result.Version); e != nil {
 		return result, e
 	}
-	originalSites := map[int64]bool{}
-	originalHostSites := map[string]int64{}
-	originalRows, e := tx.Query(ctx, "SELECT id,hostnames FROM sites WHERE enabled")
+	// The stored pre-candidate configuration is the basis of the receipt's
+	// dependency digest: it holds unless the configuration the simulation
+	// evaluated changes. The candidate is applied inside this transaction
+	// afterwards, so read the pre-candidate rows first.
+	before, e := loadSimulationConfigState(ctx, tx)
 	if e != nil {
 		return result, e
 	}
-	for originalRows.Next() {
-		var id int64
-		var hosts []string
-		if e := originalRows.Scan(&id, &hosts); e != nil {
-			originalRows.Close()
-			return result, e
-		}
-		originalSites[id] = true
-		for _, host := range hosts {
-			originalHostSites[host] = id
-		}
-	}
-	e = originalRows.Err()
-	originalRows.Close()
+	originalSites, originalHostSites, e := loadEnabledSiteHosts(ctx, tx)
 	if e != nil {
 		return result, e
 	}
+	evaluated := map[int64]bool{}
 	invocation := agentInvocation{Principal: principal, Pattern: pattern, Scope: scope, CandidateHash: digest}
 	simulated := context.WithValue(ctx, simulationTransactionKey{}, tx)
 	request = request.WithContext(context.WithValue(simulated, agentInvocationKey{}, invocation))
@@ -434,6 +458,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			break
 		}
 		result.Sampled++
+		evaluated[site] = true
 		if !blocked {
 			result.PreviouslyAllowed++
 		}
@@ -478,7 +503,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		if e = ctx.Err(); e != nil {
 			return result, e
 		}
-		if site, known := payloadHostSite(candidate, originalHostSites, requestHost(payload.Host)); known && principal.ApplicationScope != nil && !scopeCovers(principal.ApplicationScope, []int64{site}) {
+		site, knownHost := payloadHostSite(candidate, originalHostSites, requestHost(payload.Host))
+		if knownHost {
+			evaluated[site] = true
+		}
+		if knownHost && principal.ApplicationScope != nil && !scopeCovers(principal.ApplicationScope, []int64{site}) {
 			// A key with an application scope evaluates test payloads
 			// against its own applications only: a payload naming
 			// another application's host is not evaluated and cannot
@@ -493,7 +522,6 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 		if payload.Expected != "" && payload.Expected != "allow" && payload.Expected != "block" && payload.Expected != "challenge" && payload.Expected != "unroutable" {
 			return result, invalid("test expected must be allow, block, challenge or unroutable")
 		}
-		_, knownHost := payloadHostSite(candidate, originalHostSites, requestHost(payload.Host))
 		evaluable := outcome != "unknown" && knownHost
 		pass := evaluable && (payload.Expected == "" || payload.Expected == outcome)
 		allPassed = allPassed && pass
@@ -502,12 +530,42 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 			known++
 		}
 	}
+	// The receipt depends on the configuration the simulation evaluated: the
+	// applications whose traffic or test payloads it evaluated, plus those
+	// the candidate changes. The digest is taken from the pre-candidate
+	// state while this transaction still holds it.
+	result.Eligible = known > 0 && allPassed
+	var dependency simulationReceiptDependency
+	dependencyDigest := ""
+	if result.Eligible {
+		after, e := loadSimulationConfigState(ctx, tx)
+		if e != nil {
+			return result, e
+		}
+		affected, e := simulationChangedSites(before, after)
+		if e != nil {
+			return result, e
+		}
+		relevant := map[int64]bool{}
+		for site := range evaluated {
+			relevant[site] = true
+		}
+		for _, site := range affected {
+			relevant[site] = true
+		}
+		dependency, e = simulationReceiptReferences(before, after, sortedSiteIDs(relevant))
+		if e != nil {
+			return result, e
+		}
+		if dependencyDigest, e = simulationDependencyDigest(before, dependency, originalHostSites); e != nil {
+			return result, e
+		}
+	}
 	// Roll back every candidate configuration and audit write before persisting
 	// only the opaque receipt and aggregate summary. No active pointer is swapped.
 	if e = tx.Rollback(ctx); e != nil {
 		return result, e
 	}
-	result.Eligible = known > 0 && allPassed
 	if !result.Eligible {
 		result.Warnings = append(result.Warnings, "No receipt issued: provide evaluable traffic/test payloads and resolve failed expected outcomes.")
 		return result, nil
@@ -534,7 +592,11 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if _, e = receiptTx.Exec(ctx, "DELETE FROM mcp_simulations WHERE expires_at<=now()"); e != nil {
 		return result, e
 	}
-	tag, e := receiptTx.Exec(ctx, `INSERT INTO mcp_simulations(token_hash,agent_id,candidate_hash,config_version,expires_at,summary) SELECT $1,$2,$3,$4,$5,$6 WHERE (SELECT version FROM config_version WHERE id)=$4 AND (SELECT count(*) FROM mcp_simulations WHERE agent_id=$2)<100`, hash(result.ID), principal.ID, digest, result.Version, result.Expires, summary)
+	dependencyJSON, e := json.Marshal(dependency)
+	if e != nil {
+		return result, e
+	}
+	tag, e := receiptTx.Exec(ctx, `INSERT INTO mcp_simulations(token_hash,agent_id,candidate_hash,config_version,expires_at,summary,dependency,dependency_digest) SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT version FROM config_version WHERE id)=$4 AND (SELECT count(*) FROM mcp_simulations WHERE agent_id=$2)<100`, hash(result.ID), principal.ID, digest, result.Version, result.Expires, summary, dependencyJSON, dependencyDigest)
 	if e != nil {
 		return result, e
 	}

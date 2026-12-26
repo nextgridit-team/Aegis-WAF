@@ -126,8 +126,26 @@ func TestSimulationIntegration(t *testing.T) {
 	if got := apply(principal, input, summary.ID); got != 428 {
 		t.Fatal("expired receipt", got)
 	}
+	// Saving identical protection settings changes nothing the simulation
+	// depended on, so the receipt stays valid; an unused address object is
+	// likewise unrelated (#609).
 	summary = simulate(input)
 	api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), defaultProtection(), 200)
+	if got := apply(principal, input, summary.ID); got != 200 {
+		t.Fatal("unchanged settings voided receipt", got)
+	}
+	summary = simulate(input)
+	api.call("POST", "/api/address-objects", map[string]string{"name": "Unused object", "value": "192.0.2.55"}, 200)
+	if got := apply(principal, input, summary.ID); got != 200 {
+		t.Fatal("unused address object voided receipt", got)
+	}
+	// A change to configuration the simulated result depends on still voids it.
+	summary = simulate(input)
+	changedSettings := defaultProtection()
+	changedSettings.Mode = "block"
+	changedSettings.RequestsPerSecond = 21
+	changedSettings.Burst = 61
+	api.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), changedSettings, 200)
 	if got := apply(principal, input, summary.ID); got != 428 {
 		t.Fatal("stale receipt", got)
 	}
