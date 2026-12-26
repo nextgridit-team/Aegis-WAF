@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
@@ -44,21 +45,30 @@ func TestEnginePowerShellEncodedBoundary(t *testing.T) {
 	for _, body := range []string{
 		"title=Note&text=127.0.0.1%250apowershell%20whoami",
 		"title=Note&text=hello%2520powershell%20whoami",
+		"title=Note&text=127.0.0.1\\x0apowershell%20whoami",
+		"title=Note&text=127.0.0.1%5cx0apowershell%20whoami",
 	} {
-		request := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/tickets/new", strings.NewReader(body))
-		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		result, blocked, _ := a.inspectManaged(runtime, options, request, netip.MustParseAddr("203.0.113.4"))
-		if !blocked {
-			t.Fatalf("encoded PowerShell command passed: body=%q ids=%v waived=%v", body, result.RuleIDs, result.ProseWaived)
-		}
-		found := false
-		for _, id := range result.RuleIDs {
-			if id == powershellRule {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("encoded PowerShell command was not attributed to 932120: body=%q ids=%v", body, result.RuleIDs)
+		requirePowerShellBlocked(t, a, runtime, options, postRequest("application/x-www-form-urlencoded", body))
+	}
+	requirePowerShellBlocked(t, a, runtime, options, postRequest("application/json", `{"title":"Note","text":"127.0.0.1\\x0apowershell whoami"}`))
+}
+
+func postRequest(contentType, body string) *http.Request {
+	request := httptest.NewRequestWithContext(context.Background(), "POST", "http://app.test/tickets/new", strings.NewReader(body))
+	request.Header.Set("Content-Type", contentType)
+	return request
+}
+
+func requirePowerShellBlocked(t *testing.T, a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, request *http.Request) {
+	t.Helper()
+	result, blocked, _ := a.inspectManaged(runtime, options, request, netip.MustParseAddr("203.0.113.4"))
+	if !blocked {
+		t.Fatalf("encoded PowerShell command passed: ids=%v waived=%v", result.RuleIDs, result.ProseWaived)
+	}
+	for _, id := range result.RuleIDs {
+		if id == powershellRule {
+			return
 		}
 	}
+	t.Fatalf("encoded PowerShell command was not attributed to 932120: ids=%v", result.RuleIDs)
 }
