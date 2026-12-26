@@ -12,8 +12,8 @@ import (
 const liveSummaryShareTTL = time.Second
 
 // liveSummaryShare runs one summary computation at a time for each second and
-// filter and keeps its result for a second, so ten open pages and five polling
-// agents share one computation instead of each reading the log on every poll.
+// filter and keeps its result for a second, so concurrent summary callers
+// share one computation instead of each reading the log on every poll.
 type liveSummaryShare struct {
 	ttl     time.Duration
 	mu      sync.Mutex

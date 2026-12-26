@@ -13,9 +13,9 @@ import (
 
 // The live traffic summary: one bounded read that answers what Aegis is doing
 // to an application's traffic now (status, incidents, totals, applications,
-// sources, timeline, top, groups, coverage). The Live page, the management API
-// and the MCP tool get_attack_summary all read this one response; the page
-// draws it and works nothing out itself.
+// sources, timeline, top, groups, coverage). The management API and the MCP
+// tool get_attack_summary read this one response; the Live page switches to it
+// in #590 and keeps GET /live-traffic until then.
 
 const (
 	liveSummaryTimelineStep        = 30
@@ -337,9 +337,8 @@ func liveSummaryTrim(s *liveSummary, caps liveSummaryCaps) bool {
 		s.Top.KindsOmitted+s.Top.StoppedOmitted+s.Top.RulesOmitted+s.Top.CountriesOmitted+s.Groups.Omitted > 0
 }
 
-// liveSummary serves GET /api/live-traffic/summary. Ten open pages and five
-// polling agents with the same filter and authority share one computation per
-// second.
+// liveSummary serves GET /api/live-traffic/summary. Concurrent callers with
+// the same filter and authority share one computation per second.
 func (a *App) liveSummary(w http.ResponseWriter, r *http.Request, who identity) error {
 	query, e := parseLiveSummaryQuery(r)
 	if e != nil {
