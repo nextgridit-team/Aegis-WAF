@@ -696,3 +696,21 @@ func TestLiveSummaryShareIntegration(t *testing.T) {
 		t.Fatalf("answer time missing from the shared body: %.200s", first)
 	}
 }
+
+func TestLiveSummaryCoverageCountsLossInRequestedWindowIntegration(t *testing.T) {
+	t.Parallel()
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	c := liveTrafficAPI(t, a, cfg, "live summary coverage window password")
+	a.loss.recordAt(time.Now().Add(-10*time.Minute), 3, 0, 0)
+	outside := liveSummaryOf(t, c.call("GET", "/api/live-traffic/summary?q=outside-window", nil, 200))
+	if outside.Coverage.LostEvents != 0 || !outside.Coverage.Complete || outside.Coverage.LostByCause != (liveSummaryLoss{}) {
+		t.Fatalf("loss before the window leaked into coverage: %+v", outside.Coverage)
+	}
+	a.loss.recordAt(time.Now(), 2, 1, 1)
+	inside := liveSummaryOf(t, c.call("GET", "/api/live-traffic/summary?q=inside-window", nil, 200))
+	want := liveSummaryLoss{QueueFull: 2, DatabaseUnavailable: 1, CrashRecovery: 1}
+	if inside.Coverage.LostEvents != 4 || inside.Coverage.Complete || inside.Coverage.LostByCause != want {
+		t.Fatalf("in-window loss = %+v, want total 4 and %+v", inside.Coverage, want)
+	}
+}
