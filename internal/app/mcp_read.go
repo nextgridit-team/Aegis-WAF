@@ -38,10 +38,30 @@ func agentReadInputSchema() map[string]any {
 	})
 }
 
+// agentReadExclusions are catalog GET patterns that interact with an outside
+// service instead of only reading stored state. GET /api/acme/directory makes
+// an outbound HTTPS request to the caller's url parameter, so it needs the
+// operator confirmation management_operation asks for and stays off the
+// automatically approvable read tool.
+var agentReadExclusions = map[string]bool{"GET /api/acme/directory": true}
+
+// agentReadCatalog returns the management catalog without the excluded
+// interacting operations, so a registered read route never reaches them.
+func agentReadCatalog() map[string]string {
+	allowed := map[string]string{}
+	for pattern, scope := range agentOperationCatalog() {
+		if !agentReadExclusions[pattern] {
+			allowed[pattern] = scope
+		}
+	}
+	return allowed
+}
+
 // agentOperationTool dispatches one catalog operation for management_read or
-// management_operation. Both share the same catalog, scope check, application
-// boundary, handlers and audit; the read tool refuses any method other than an
-// exact GET before a request is built.
+// management_operation. Both share the same scope check, application boundary,
+// handlers and audit; the read tool's catalog leaves out interacting
+// operations, and it refuses any method other than an exact GET before a
+// request is built.
 type agentOperationTool struct {
 	app       *App
 	allowed   map[string]string
@@ -64,6 +84,9 @@ func (t agentOperationTool) call(ctx context.Context, _ *mcp.CallToolRequest, in
 	}
 	pattern, scope, e := resolveAgentOperation(t.mux, t.allowed, current, r, u)
 	if e != nil {
+		if msg := t.interactingRefusal(r); msg != "" {
+			return agentError(msg), nil, nil
+		}
 		return agentError(e.Error()), nil, nil
 	}
 	actor := fmt.Sprintf("agent-key:%d", current.ID)
@@ -83,14 +106,27 @@ func (t agentOperationTool) call(ctx context.Context, _ *mcp.CallToolRequest, in
 
 func agentBoolHint(value bool) *bool { return &value }
 
+// interactingRefusal returns the refusal message when the read tool reached an
+// operation excluded from its catalog, and "" for every other request.
+func (t agentOperationTool) interactingRefusal(r *http.Request) string {
+	if !t.readOnly {
+		return ""
+	}
+	if _, pattern := t.mux.Handler(r); agentReadExclusions[pattern] {
+		return "this GET contacts an external service and is available only through management_operation"
+	}
+	return ""
+}
+
 // addManagementRead registers the read-only operation tool. It carries the
 // read-only hint for every key regardless of the key's scopes; dispatch still
-// requires the route's normal scope and the key's application boundary.
-func (a *App) addManagementRead(server *mcp.Server, allowed map[string]string, mux *http.ServeMux, principal agentPrincipal) {
-	tool := agentOperationTool{app: a, allowed: allowed, mux: mux, principal: principal, readOnly: true}
+// requires the route's normal scope and the key's application boundary, and
+// its catalog leaves out interacting operations.
+func (a *App) addManagementRead(server *mcp.Server, mux *http.ServeMux, principal agentPrincipal) {
+	tool := agentOperationTool{app: a, allowed: agentReadCatalog(), mux: mux, principal: principal, readOnly: true}
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "management_read",
-		Description: "Perform any permitted read-only Aegis management GET operation with method \"GET\". Refuses every other method. Discover routes/scopes using list_management_operations and payloads using get_management_contract. Uses the same handlers, scopes, application boundaries, validation and audits as the dashboard. Cannot create accounts, sessions or new MCP keys; cannot read stored secrets.",
+		Description: "Perform any permitted read-only Aegis management GET operation with method \"GET\". Refuses every other method and operations that contact an external service (such as the CA directory lookup, which stays on management_operation). Discover routes/scopes using list_management_operations and payloads using get_management_contract. Uses the same handlers, scopes, application boundaries, validation and audits as the dashboard. Cannot create accounts, sessions or new MCP keys; cannot read stored secrets.",
 		InputSchema: agentReadInputSchema(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, tool.call)

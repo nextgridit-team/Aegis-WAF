@@ -142,3 +142,5 @@ Every route below is available through the management tools with the listed requ
 | `PUT /api/saved-searches/{id}` | configuration |
 | `PUT /api/sites/{id}` | configuration |
 | `PUT /api/traffic-settings/{id}` | configuration |
+
+`GET /api/acme/directory` is an interacting operation, not a read: it contacts the CA directory named in its `url` parameter, so `management_read` refuses it and it is available only through `management_operation`. The read tool carries every other GET row.

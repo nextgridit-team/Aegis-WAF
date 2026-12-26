@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -127,6 +128,22 @@ func TestManagementReadToolHints(t *testing.T) {
 	}
 	if help := f.read.mustCall("list_management_operations", nil); !strings.Contains(help, "management_read") {
 		t.Fatalf("list_management_operations does not mention management_read: %.300s", help)
+	}
+}
+
+// GET /api/acme/directory looks like a read but makes an outbound HTTPS
+// request to the caller's url parameter, so the read-only tool refuses it and
+// it stays on management_operation, which asks for confirmation.
+func TestManagementReadRefusesDirectoryLookup(t *testing.T) {
+	f := newManagementReadFixture(t)
+	ca := newTestCA(t)
+	defer ca.server.Close()
+	swapDefaultTransport(t, ca.server.Client().Transport)
+	path := "/api/acme/directory?url=" + url.QueryEscape(ca.server.URL+"/directory")
+	f.full.mustRefuse("management_read", map[string]any{"method": "GET", "path": path}, "management_operation")
+	f.full.mustCall("management_operation", map[string]any{"method": "GET", "path": path})
+	if help := f.full.mustCall("list_management_operations", nil); !strings.Contains(help, "GET /api/acme/directory") {
+		t.Fatalf("list_management_operations no longer offers the directory lookup through management_operation: %.300s", help)
 	}
 }
 
