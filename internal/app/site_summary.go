@@ -19,7 +19,7 @@ func (a *App) serveSiteSummary(w http.ResponseWriter, r *http.Request, scope []i
 	if e := a.db.QueryRow(r.Context(), siteSummaryQuery, scope, technology).Scan(&data); e != nil {
 		return e
 	}
-	return a.respondSiteRows(w, r, scope, data)
+	return a.respondSiteRows(w, r, scope, technology, data)
 }
 
 // decodeSiteRows unmarshals a site list payload into rows for status

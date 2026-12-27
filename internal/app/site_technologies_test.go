@@ -145,13 +145,28 @@ func TestApplicationTechnologiesReadWriteAndFilter(t *testing.T) {
 		t.Fatalf("ruby filter returned %v, want none", ids)
 	}
 	var totals struct {
-		Applications []technologySiteRow `json:"applications"`
+		Applications     []technologySiteRow `json:"applications"`
+		ProtectionTotals protectionTotals    `json:"protection_totals"`
 	}
 	if e := json.Unmarshal(api.call("GET", "/api/sites?include_totals=1&technology=php", nil, 200), &totals); e != nil {
 		t.Fatal(e)
 	}
 	if len(totals.Applications) != 1 || totals.Applications[0].ID != phpSite.ID {
 		t.Fatalf("include_totals filter returned %+v", totals.Applications)
+	}
+	// The totals describe the returned applications, not every readable one.
+	if totals.ProtectionTotals != (protectionTotals{Unprotected: 1}) {
+		t.Fatalf("filtered protection_totals = %+v, want only the returned application", totals.ProtectionTotals)
+	}
+	var allTotals struct {
+		Applications     []technologySiteRow `json:"applications"`
+		ProtectionTotals protectionTotals    `json:"protection_totals"`
+	}
+	if e := json.Unmarshal(api.call("GET", "/api/sites?include_totals=1", nil, 200), &allTotals); e != nil {
+		t.Fatal(e)
+	}
+	if allTotals.ProtectionTotals != (protectionTotals{Unprotected: 4}) {
+		t.Fatalf("unfiltered protection_totals = %+v, want all four applications", allTotals.ProtectionTotals)
 	}
 	for _, query := range []string{"?technology=", "?technology=" + strings.Repeat("a", 65), "?technology=php&technology=nodejs"} {
 		api.call("GET", "/api/sites"+query, nil, 400)
@@ -384,4 +399,51 @@ func TestApplicationTechnologyScopedGuardEnforcement(t *testing.T) {
 	// the unlabelled application follows the policy selection.
 	api.call("PUT", fmt.Sprintf("/api/policies/%d", policyID), scopingWriteFromView(t, api, policyID, map[string]any{"technologies": []string{"nodejs"}}), 200)
 	expect(pair{403, 200}, pair{200, 403}, pair{200, 403})
+}
+
+// The one-click protection fix judges technology-scoped guards with the
+// application's own labels, the same way the protection status read does.
+func TestProtectionFixUsesApplicationTechnologyLabels(t *testing.T) {
+	t.Parallel()
+	f := newProtectionTestFixture(t)
+	ctx := context.Background()
+	var phpRule int64
+	if e := f.a.db.QueryRow(ctx, "SELECT id FROM rule_catalog WHERE entry_id='php-multipart-request-guard'").Scan(&phpRule); e != nil {
+		t.Fatal(e)
+	}
+	newSite := func(name string, technologies []string) int64 {
+		return mustID(t, f.api.call("POST", "/api/sites", map[string]any{
+			"initial_policy_id": 0, "name": name, "hostnames": []string{protectionSlug(name) + ".test"},
+			"technologies": technologies, "upstream": f.up.URL, "enabled": true, "redirect_https": false,
+		}, 200))
+	}
+	stackPolicy := func(name string, site int64, technologies []string) {
+		mustID(t, f.api.call("POST", "/api/policies", policyInput{
+			Spec: policySpecInput{Name: name, Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{},
+				Community: &policyCommunityInput{Enabled: true, RuleIDs: []int64{phpRule}, Technologies: technologies}},
+			Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}},
+		}, 200))
+	}
+	// A Node.js application under a policy naming PHP: the PHP guard only
+	// observes, so the status read says watching and the fix may start
+	// blocking instead of refusing the scope as already protected.
+	nodeSite := newSite("Fix node stack", []string{"nodejs"})
+	stackPolicy("PHP guard for nodejs app", nodeSite, []string{"php"})
+	if got := fetchSiteStatuses(t, f.api)[nodeSite].State; got != protectionStateWatching {
+		t.Fatalf("nodejs application status %q, want watching", got)
+	}
+	protectionFixCall(t, f.api, nodeSite, "block", 200)
+
+	// A PHP application under a policy naming Node.js: its own label selects
+	// the PHP guard, so the status read says protected and the fix refuses
+	// starting blocking as already blocking.
+	phpSite := newSite("Fix php stack", []string{"php"})
+	stackPolicy("PHP guard for php app", phpSite, []string{"nodejs"})
+	if got := fetchSiteStatuses(t, f.api)[phpSite].State; got != protectionStateProtected {
+		t.Fatalf("php application status %q, want protected", got)
+	}
+	raw := protectionFixCall(t, f.api, phpSite, "block", 409)
+	if !strings.Contains(string(raw), "already blocks attacks") {
+		t.Fatalf("php application start blocking refused with %s, want already blocking", raw)
+	}
 }

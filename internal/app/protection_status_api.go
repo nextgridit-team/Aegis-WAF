@@ -27,17 +27,18 @@ func (a *App) serveSiteList(w http.ResponseWriter, r *http.Request, scope []int6
 	if e := a.db.QueryRow(r.Context(), siteListQuery, scope, technology).Scan(&data); e != nil {
 		return e
 	}
-	return a.respondSiteRows(w, r, scope, data)
+	return a.respondSiteRows(w, r, scope, technology, data)
 }
 
 // respondSiteRows annotates the decoded application rows with their
-// server-computed protection status and answers the include_totals form.
-func (a *App) respondSiteRows(w http.ResponseWriter, r *http.Request, scope []int64, data []byte) error {
+// server-computed protection status and answers the include_totals form. The
+// statuses and totals cover the same technology-filtered set as the rows.
+func (a *App) respondSiteRows(w http.ResponseWriter, r *http.Request, scope []int64, technology string, data []byte) error {
 	rows, e := decodeSiteRows(data)
 	if e != nil {
 		return e
 	}
-	statuses, totals, e := a.scopeProtectionStatuses(r.Context(), scope)
+	statuses, totals, e := a.scopeProtectionStatuses(r.Context(), scope, technology)
 	if e != nil {
 		return e
 	}

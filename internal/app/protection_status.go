@@ -91,8 +91,9 @@ type protectionScopeInput struct {
 
 // scopeProtectionStatuses computes every visible application's protection
 // status and the totals per state. scope limits the sites to those the caller
-// may read; nil means all applications.
-func (a *App) scopeProtectionStatuses(ctx context.Context, scope []int64) ([]protectionApplication, protectionTotals, error) {
+// may read; nil means all applications. A non-empty technology selects only
+// applications carrying that label, and the totals describe that same set.
+func (a *App) scopeProtectionStatuses(ctx context.Context, scope []int64, technology string) ([]protectionApplication, protectionTotals, error) {
 	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if e != nil {
 		return nil, protectionTotals{}, e
@@ -102,7 +103,7 @@ func (a *App) scopeProtectionStatuses(ctx context.Context, scope []int64) ([]pro
 			slog.Warn("protection status rollback failed", "error", rollbackErr)
 		}
 	}()
-	sites, e := loadStatusSites(ctx, tx, scope)
+	sites, e := loadStatusSites(ctx, tx, scope, technology)
 	if e != nil {
 		return nil, protectionTotals{}, e
 	}
@@ -156,8 +157,8 @@ type protectionEvaluator struct {
 	sets    map[string]managedSetLoad
 }
 
-func loadStatusSites(ctx context.Context, tx pgx.Tx, scope []int64) ([]statusSite, error) {
-	rows, e := tx.Query(ctx, "SELECT id,name,enabled,technologies FROM sites WHERE ($1::bigint[] IS NULL OR id=ANY($1)) ORDER BY id", scope)
+func loadStatusSites(ctx context.Context, tx pgx.Tx, scope []int64, technology string) ([]statusSite, error) {
+	rows, e := tx.Query(ctx, "SELECT id,name,enabled,technologies FROM sites WHERE ($1::bigint[] IS NULL OR id=ANY($1)) AND ($2::text='' OR $2::text=ANY(technologies)) ORDER BY id", scope, technology)
 	if e != nil {
 		return nil, e
 	}
