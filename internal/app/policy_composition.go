@@ -52,10 +52,12 @@ func scopeKey(cidrs []string) string {
 	return strings.Join(joined, ",")
 }
 
-// policyScope is one site scope with its ordered contributing members.
+// policyScope is one site scope with its ordered contributing members and the
+// application's own technology labels (which decide technology-scoped guards).
 type policyScope struct {
-	CIDRs   []string
-	Members []scopeMember
+	CIDRs        []string
+	Technologies []string
+	Members      []scopeMember
 }
 
 // loadPolicyScopes walks every enabled site's assignments grouped into
@@ -65,17 +67,17 @@ type policyScope struct {
 // apart from the substitution; address-selection expansion is the caller's
 // concern (it needs the catalog).
 func loadPolicyScopes(ctx context.Context, q sqlQuerier, replacementID int64, replacement *policySpec) (map[int64][]policyScope, error) {
-	rows, e := q.Query(ctx, "SELECT b.site_id,b.source_cidrs,b.priority,p.id,p.revision,coalesce(p.spec->>'name',''),p.spec FROM policy_assignments b JOIN policies p ON p.id=b.policy_id JOIN sites s ON s.id=b.site_id WHERE s.enabled ORDER BY b.site_id,b.priority,p.id")
+	rows, e := q.Query(ctx, "SELECT b.site_id,b.source_cidrs,b.priority,p.id,p.revision,coalesce(p.spec->>'name',''),p.spec,s.technologies FROM policy_assignments b JOIN policies p ON p.id=b.policy_id JOIN sites s ON s.id=b.site_id WHERE s.enabled ORDER BY b.site_id,b.priority,p.id")
 	if e != nil {
 		return nil, e
 	}
 	scopes := map[int64][]policyScope{}
 	for rows.Next() {
 		var site int64
-		var cidrs []string
+		var cidrs, technologies []string
 		var raw []byte
 		member := scopeMember{}
-		if e = rows.Scan(&site, &cidrs, &member.Priority, &member.ID, &member.Revision, &member.Name, &raw); e != nil {
+		if e = rows.Scan(&site, &cidrs, &member.Priority, &member.ID, &member.Revision, &member.Name, &raw, &technologies); e != nil {
 			rows.Close()
 			return nil, e
 		}
@@ -105,7 +107,7 @@ func loadPolicyScopes(ctx context.Context, q sqlQuerier, replacementID int64, re
 			}
 		}
 		if !placed {
-			siteScopes = append(siteScopes, policyScope{CIDRs: cidrs, Members: []scopeMember{member}})
+			siteScopes = append(siteScopes, policyScope{CIDRs: cidrs, Technologies: technologies, Members: []scopeMember{member}})
 		}
 		scopes[site] = siteScopes
 	}
