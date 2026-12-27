@@ -163,7 +163,8 @@ func readRuleSetPolicy(t *testing.T, api testAPI, id int64) ruleSetPolicyView {
 
 func TestPolicyRuleSetSwitchPreviewRollback(t *testing.T) {
 	a, _, api, site, _ := captchaFixture(t)
-	oldSet := testPolicyRuleSet(t, a, "old", "REQUEST-905-OLD-TEST.conf", `SecRule REQUEST_URI "@contains /old-only" "id:942999,phase:1,pass,msg:'Old only',severity:'CRITICAL',tag:'paranoia-level/1',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"
+	oldSet := testPolicyRuleSet(t, a, "old", "REQUEST-905-OLD-TEST.conf", `SecRule REQUEST_URI "@contains /old-only" "id:942997,phase:1,deny,status:403,msg:'Old only active'"
+SecRule REQUEST_URI "@contains /old-only" "id:942999,phase:1,pass,msg:'Old only excluded',severity:'CRITICAL',tag:'paranoia-level/1',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"
 SecRule ARGS "@contains old-scope" "id:942998,phase:1,pass,msg:'Old scoped',severity:'CRITICAL',tag:'paranoia-level/1',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"`)
 	id := testPolicyWithOldSet(t, api, site, oldSet, "Old set policy")
 
