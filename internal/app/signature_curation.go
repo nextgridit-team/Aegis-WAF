@@ -102,8 +102,13 @@ func curateSignatures(source signatureSet, name string, selected []int) (signatu
 	return result, nil
 }
 func closeManagedRuntime(runtime *managedSignatureRuntime) {
-	// Release the short-lived engines used to validate an artifact before storing it.
-	for _, waf := range []any{runtime.WAF, runtime.StreamWAF} {
+	// Release the short-lived engines' memoized-pattern ownership. Every WAF
+	// compiled for the family must be closed: the main engine, the streaming
+	// engine, and the decode/literal engine (which may be one WAF or two).
+	if runtime == nil {
+		return
+	}
+	for _, waf := range []any{runtime.WAF, runtime.StreamWAF, runtime.DecodeWAF, runtime.LiteralWAF} {
 		if closer, ok := waf.(experimental.WAFCloser); ok {
 			_ = closer.Close()
 		}

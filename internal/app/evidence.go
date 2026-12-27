@@ -375,5 +375,8 @@ func (a *App) storeAccessBatch(ctx context.Context, batch []accessEvent) error {
 			return e
 		}
 	}
+	if e = storeContractTraffic(ctx, tx, batch); e != nil {
+		return e
+	}
 	return tx.Commit(ctx)
 }
