@@ -99,10 +99,35 @@ var statementParsers = map[string]func([]stmtToken) bool{
 }
 
 // completeStatement reports whether the text that starts with a statement verb
-// is a complete SQL statement.
+// is a complete SQL statement under either reading of '#': a line comment, as
+// MySQL reads it, or the start of a name, as SQL Server reads a temporary
+// table. Either complete reading counts.
 func completeStatement(text string) bool {
-	tokens, ok := tokenizeStatement(text)
-	if !ok || len(tokens) == 0 || tokens[0].kind != stmtWord {
+	for _, tokens := range statementTokenReadings(text) {
+		if parseStatementTokens(text, tokens) {
+			return true
+		}
+	}
+	return false
+}
+
+// statementTokenReadings returns the token lists of a text under the comment
+// reading and the name reading of '#', skipping a reading that cannot be
+// tokenized.
+func statementTokenReadings(text string) [][]stmtToken {
+	readings := make([][]stmtToken, 0, 2)
+	if tokens, ok := tokenizeStatement(text); ok {
+		readings = append(readings, tokens)
+	}
+	if tokens, ok := tokenizeStatementHashNames(text); ok {
+		readings = append(readings, tokens)
+	}
+	return readings
+}
+
+// parseStatementTokens reports whether tokens begin a complete SQL statement.
+func parseStatementTokens(text string, tokens []stmtToken) bool {
+	if len(tokens) == 0 || tokens[0].kind != stmtWord {
 		return false
 	}
 	word := tokens[0].lower
@@ -131,16 +156,39 @@ func midlineCompleteStatement(text string) bool {
 // midlineShutdownNowaitComplete reports whether SHUTDOWN behind words names
 // WITH NOWAIT, the one form that cannot be an ordinary sentence.
 func midlineShutdownNowaitComplete(text string) bool {
-	tokens, ok := tokenizeStatement(text)
-	if !ok || len(tokens) < 3 || !tokens[0].isWord("shutdown") || !hasWordAt(tokens, 1, "with") || !hasWordAt(tokens, 2, "nowait") {
-		return false
+	for _, tokens := range statementTokenReadings(text) {
+		if len(tokens) < 3 || !tokens[0].isWord("shutdown") || !hasWordAt(tokens, 1, "with") || !hasWordAt(tokens, 2, "nowait") {
+			continue
+		}
+		if statementEnds(tokens, 3, nil, false) {
+			return true
+		}
 	}
-	return statementEnds(tokens, 3, nil, false)
+	return false
+}
+
+// statementTokenizer splits a text into statement tokens. hashNames selects
+// the name reading of '#': when set, '#' begins a word, as SQL Server reads a
+// temporary table named #t or ##t; otherwise '#' starts a line comment, as
+// MySQL reads it.
+type statementTokenizer struct {
+	hashNames bool
 }
 
 // tokenizeStatement splits text into words, numbers, quoted strings and single
-// punctuation marks, dropping whitespace and SQL comments.
+// punctuation marks, dropping whitespace and SQL comments. A '#' starts a line
+// comment, as MySQL reads it.
 func tokenizeStatement(text string) ([]stmtToken, bool) {
+	return statementTokenizer{}.tokenize(text)
+}
+
+// tokenizeStatementHashNames tokenizes text with '#' kept as the first byte of
+// a name, as SQL Server reads a temporary table named #t or ##t.
+func tokenizeStatementHashNames(text string) ([]stmtToken, bool) {
+	return statementTokenizer{hashNames: true}.tokenize(text)
+}
+
+func (t statementTokenizer) tokenize(text string) ([]stmtToken, bool) {
 	var tokens []stmtToken
 	gap := false
 	for i := 0; i < len(text); {
@@ -149,7 +197,7 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 			i++
 			continue
 		}
-		if end, ok := skipStatementComment(text, i); ok {
+		if end, ok := t.skipComment(text, i); ok {
 			if end > len(text) {
 				return nil, false
 			}
@@ -157,7 +205,7 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 			i = end
 			continue
 		}
-		token, end, ok := nextStatementToken(text, i)
+		token, end, ok := t.nextToken(text, i)
 		if !ok {
 			return nil, false
 		}
@@ -169,14 +217,34 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 	return tokens, true
 }
 
+func (t statementTokenizer) nextToken(text string, i int) (stmtToken, int, bool) {
+	if t.hashNames && text[i] == '#' {
+		end := scanHashName(text, i)
+		return stmtToken{text: text[i:end], lower: strings.ToLower(text[i:end]), kind: stmtWord}, end, true
+	}
+	return nextStatementToken(text, i)
+}
+
+// scanHashName scans a name that begins with '#', such as #t or ##t.
+func scanHashName(text string, i int) int {
+	for i < len(text) && (isWordByte(text[i]) || text[i] == '#') {
+		i++
+	}
+	return i
+}
+
 func isStatementSpace(b byte) bool {
 	return b == ' ' || b == '	' || b == '\n' || b == '\r' || b == '\x0b' || b == '\f'
 }
 
-func skipStatementComment(text string, i int) (int, bool) {
+func (t statementTokenizer) skipComment(text string, i int) (int, bool) {
+	if text[i] == '#' {
+		if !t.hashNames {
+			return skipToLineEnd(text, i), true
+		}
+		return i, false
+	}
 	switch text[i] {
-	case '#':
-		return skipToLineEnd(text, i), true
 	case '-':
 		if i+1 < len(text) && text[i+1] == '-' {
 			return skipToLineEnd(text, i), true
