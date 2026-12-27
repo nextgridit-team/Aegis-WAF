@@ -1,0 +1,499 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #391 (out-of-band callback hosts under public interaction services in arguments and request headers), extended for #691. Self-authored and synthetic; labels are made up. Per the owner decision on #391, this detection fixture may name the real public interaction-service domains as plain text so the rule can be tested, and nothing ever contacts them. Every other fixture keeps to reserved example names. Attack cases (expect=block) place a long random-looking label under an interaction-service domain in the User-Agent header, another request header, the query string, a form body, a JSON body, a path segment or an XML body element or attribute, including percent-encoded, uppercase, trailing-dot, hyphenated, dotted and tab/CR/LF-separated spellings, and labels under four more public interaction services (RequestRepo, Canarytokens, DNSLog, AcuMonitor). Benign cases (expect=allow) are ordinary browser and bot User-Agent strings, prose naming a service without a callback label, short labels under those domains, and long labels under reserved names. Recorded on the default branch before the detection change; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-ua-burpcollaborator-url",
+      "expect": "block",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "User-Agent": "http://lmbmadeuplabel0123456789abcdef0123456789.burpcollaborator.net/6.17.0.RELEASE iPhone12,8 iOS/14.5.1))"
+      },
+      "note": "Out-of-band callback URL with a long label under Burp Collaborator in a browser-like User-Agent."
+    },
+    {
+      "id": "atk-ua-browser-interactsh",
+      "expect": "block",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 6.1; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/55.0.2883.87 Safari/537.36 root@w63madeuplabel0123456789abcdef.interact.sh"
+      },
+      "note": "Ordinary browser User-Agent with an interaction-service callback address appended."
+    },
+    {
+      "id": "atk-query-oastify-encoded",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url:https://madeuplabel0123456789abcdef.oastify.com/token}}",
+      "note": "Percent-encoded callback URL under Burp OAST domain in a query argument."
+    },
+    {
+      "id": "atk-form-oast-pro",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "callback=https://madeuplabel0123456789abcdef.oast.pro/ping",
+      "note": "Callback URL in a form value."
+    },
+    {
+      "id": "atk-json-oast-live",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/webhooks",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "callback": "http://madeuplabel0123456789abcdef.oast.live/report"
+      },
+      "note": "Callback URL in a JSON body value."
+    },
+    {
+      "id": "atk-header-oast-site",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/status",
+      "headers": {
+        "X-Callback-Ref": "https://madeuplabel0123456789abcdef.oast.site/hit"
+      },
+      "note": "Callback URL in an application-defined request header."
+    },
+    {
+      "id": "atk-ua-oast-online",
+      "expect": "block",
+      "method": "GET",
+      "path": "/assets/app.js",
+      "headers": {
+        "User-Agent": "DeviceCheck/2.0 (+https://madeuplabel0123456789abcdef.oast.online/check)"
+      },
+      "note": "Callback URL in a client-style User-Agent string."
+    },
+    {
+      "id": "atk-path-oast-me",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/items/(madeuplabel0123456789abcdef.oast.me)",
+      "note": "Callback host in a path segment that carries syntax."
+    },
+    {
+      "id": "atk-referer-oast-fun-fqdn",
+      "expect": "block",
+      "method": "GET",
+      "path": "/docs/start",
+      "headers": {
+        "Referer": "https://madeuplabel0123456789abcdef.oast.fun./landing"
+      },
+      "note": "Callback host in a Referer header with a trailing root dot."
+    },
+    {
+      "id": "atk-ua-uppercase-oastify",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36 root@MADEUPLABEL0123456789ABCDEF.OASTIFY.COM"
+      },
+      "note": "Uppercase callback host appended to a browser User-Agent."
+    },
+    {
+      "id": "atk-query-exact-16-label",
+      "expect": "block",
+      "method": "GET",
+      "path": "/fetch?u=https://abcdefghij012345.oastify.com/",
+      "note": "Callback host whose label is exactly 16 alphanumeric characters."
+    },
+    {
+      "id": "atk-query-subdomain-oast-pro",
+      "expect": "block",
+      "method": "GET",
+      "path": "/fetch?u=https://v1.madeuplabel0123456789abcdef.oast.pro/x",
+      "note": "Callback host behind an attacker-chosen ASCII subdomain label."
+    },
+    {
+      "id": "ben-browser-chrome",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      },
+      "note": "Ordinary desktop Chrome User-Agent."
+    },
+    {
+      "id": "ben-browser-firefox",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/products",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
+      },
+      "note": "Ordinary Firefox User-Agent."
+    },
+    {
+      "id": "ben-browser-safari-ios",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/articles/42",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
+      },
+      "note": "Ordinary mobile Safari User-Agent."
+    },
+    {
+      "id": "ben-browser-edge",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/dashboard",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+      },
+      "note": "Ordinary Edge User-Agent."
+    },
+    {
+      "id": "ben-bot-googlebot",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/sitemap.xml",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+      },
+      "note": "Ordinary search-engine bot User-Agent."
+    },
+    {
+      "id": "ben-cli-curl",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/health",
+      "headers": {
+        "User-Agent": "curl/8.7.1"
+      },
+      "note": "Ordinary command-line client User-Agent."
+    },
+    {
+      "id": "ben-prose-service-names",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/docs/oast-testing?note=burpcollaborator.net+and+interact.sh+are+interaction+services",
+      "note": "Prose naming public interaction services without a callback label."
+    },
+    {
+      "id": "ben-short-label-docs",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/fetch?u=https://docs.oast.pro/guide",
+      "note": "Short ordinary label under an interaction-service domain."
+    },
+    {
+      "id": "ben-short-label-15",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/fetch?u=https://abcdefghij01234.oastify.com/",
+      "note": "Label just below the 16-character threshold."
+    },
+    {
+      "id": "ben-long-label-example",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/fetch?u=https://madeuplabel0123456789abcdef.example.com/x",
+      "note": "Long random label under a reserved example domain."
+    },
+    {
+      "id": "ben-long-token-header",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/api/items",
+      "headers": {
+        "X-Request-ID": "madeuplabel0123456789abcdef"
+      },
+      "note": "Long alphanumeric request id with no domain name."
+    },
+    {
+      "id": "ben-ua-monitor-version",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (compatible; ExampleMonitor/3.4 build 20261221.abcdef0123456789; +https://status.example.org/monitor)"
+      },
+      "note": "Monitoring bot User-Agent carrying a long build identifier."
+    },
+    {
+      "id": "ben-ua-mailer-contact",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/preferences",
+      "headers": {
+        "User-Agent": "AcmeMailer/1.0 (contact ops@example.com)"
+      },
+      "note": "Mailer User-Agent with an ordinary email contact."
+    },
+    {
+      "id": "atk-xml-text-oast-pro",
+      "expect": "block",
+      "method": "POST",
+      "path": "/soap",
+      "headers": {
+        "Content-Type": "text/xml"
+      },
+      "body": "<env:Envelope xmlns:env=\"http://schemas.xmlsoap.org/soap/envelope/\"><env:Body><callback>http://madeuplabel0123456789abcdef.oast.pro/x</callback></env:Body></env:Envelope>",
+      "note": "Callback URL in the element text of a SOAP body."
+    },
+    {
+      "id": "atk-xml-attr-requestrepo",
+      "expect": "block",
+      "method": "POST",
+      "path": "/soap",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<doc source=\"https://madeuplabel0123456789abcdef.requestrepo.com/x\"/>",
+      "note": "Callback host in an XML attribute value."
+    },
+    {
+      "id": "atk-xml-entity-tab",
+      "expect": "block",
+      "method": "POST",
+      "path": "/soap",
+      "headers": {
+        "Content-Type": "text/xml"
+      },
+      "body": "<doc>madeuplabel0123456789abcdef&#9;.oast.pro</doc>",
+      "note": "Callback host with a character reference between label and domain in an XML body."
+    },
+    {
+      "id": "atk-form-tab-separator",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=madeuplabel0123456789abcdef%09.oast.pro",
+      "note": "Callback host with a percent-encoded separator between label and domain in a form value."
+    },
+    {
+      "id": "atk-form-tab-in-domain",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=madeuplabel0123456789abcdef.oast%09pro",
+      "note": "Callback host whose service domain is written with a percent-encoded separator in place of its dot."
+    },
+    {
+      "id": "atk-query-crlf-separator",
+      "expect": "block",
+      "method": "GET",
+      "path": "/r?next=madeuplabel0123456789abcdef%0d%0a.oast.pro",
+      "note": "Callback host with percent-encoded CR LF between label and domain in a query argument."
+    },
+    {
+      "id": "atk-query-double-encoded-tab",
+      "expect": "block",
+      "method": "GET",
+      "path": "/r?next={{url:madeuplabel0123456789abcdef%09.oast.pro}}",
+      "note": "Callback host with a twice-percent-encoded separator in a query argument."
+    },
+    {
+      "id": "atk-json-tab-separator",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/webhooks",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "cb": "madeuplabel0123456789abcdef\t.oast.pro"
+      },
+      "note": "Callback host with a JSON-escaped separator between label and domain in a JSON body value."
+    },
+    {
+      "id": "atk-form-hyphen-label",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://aaaa-bbbb-cccc-dddd.oast.pro/ping",
+      "note": "Hyphenated callback label with sixteen letters and digits in a form value."
+    },
+    {
+      "id": "atk-query-hyphen-prefix",
+      "expect": "block",
+      "method": "GET",
+      "path": "/r?next={{url:https://x-abcdefghijklmnop.oast.live/x}}",
+      "note": "Callback label behind a hyphen prefix in a query argument."
+    },
+    {
+      "id": "atk-form-dotted-label",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://aaaaaaaa.bbbbbbbb.oast.pro/ping",
+      "note": "Callback label split across dots in a form value."
+    },
+    {
+      "id": "atk-ua-hyphen-callback",
+      "expect": "block",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120.0 Safari/537.36 aaaa-bbbb-cccc-dddd.oast.me"
+      },
+      "note": "Browser-like User-Agent with a hyphenated callback host appended."
+    },
+    {
+      "id": "atk-header-tab-separator",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/status",
+      "headers": {
+        "X-Callback-Ref": "https://madeuplabel0123456789abcdef%09.oast.site/hit"
+      },
+      "note": "Callback host with a percent-encoded separator in an application-defined request header."
+    },
+    {
+      "id": "atk-form-requestrepo",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://madeuplabel0123456789abcdef.requestrepo.com/ping",
+      "note": "Callback host under RequestRepo in a form value."
+    },
+    {
+      "id": "atk-form-canarytokens",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://madeuplabel0123456789abcdef.canarytokens.org/ping",
+      "note": "Callback host under Canarytokens in a form value."
+    },
+    {
+      "id": "atk-form-dnslog-cn",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://madeuplabel0123456789abcdef.dnslog.cn/ping",
+      "note": "Callback host under DNSLog in a form value."
+    },
+    {
+      "id": "atk-form-bxss-me",
+      "expect": "block",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://madeuplabel0123456789abcdef.bxss.me/ping",
+      "note": "Callback host under AcuMonitor in a form value."
+    },
+    {
+      "id": "ben-hyphen-short-label",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://my-callback.oast.pro/ping",
+      "note": "Hyphenated ordinary label with ten letters under an interaction-service domain."
+    },
+    {
+      "id": "ben-dotted-short-labels",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://docs.example.oast.pro/ping",
+      "note": "Ordinary dotted labels totalling eleven letters under an interaction-service domain."
+    },
+    {
+      "id": "ben-prose-more-services",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "text/plain"
+      },
+      "body": "Out-of-band testing services include requestrepo.com, canarytokens.org, dnslog.cn and bxss.me.",
+      "note": "Prose naming the added interaction services without a callback label."
+    },
+    {
+      "id": "ben-hyphen-token-other-domain",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://session-5f4dcc3b5aa765d61d8327deb.example.com/x",
+      "note": "Long hyphenated session-like label under a reserved domain."
+    },
+    {
+      "id": "ben-xml-service-prose",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/soap",
+      "headers": {
+        "Content-Type": "text/xml"
+      },
+      "body": "<doc>See the interact.sh documentation for callback testing.</doc>",
+      "note": "XML body naming a service without a callback label."
+    },
+    {
+      "id": "ben-xml-attr-short-label",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/soap",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<doc ref=\"https://my-callback.oastify.com/x\"/>",
+      "note": "XML attribute with an ordinary short label under an interaction-service domain."
+    },
+    {
+      "id": "ben-tab-prose-service",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "note=use%09interact.sh for callbacks",
+      "note": "Prose with a percent-encoded separator in front of a service name and no callback label."
+    },
+    {
+      "id": "ben-short-label-added-service",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/cb",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb=https://shortlbl.requestrepo.com/x",
+      "note": "Ordinary short label under an added interaction-service domain."
+    }
+  ]
+}

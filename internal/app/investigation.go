@@ -83,7 +83,10 @@ func parseTimestamp(name, value string) (time.Time, error) {
 // parameters are rejected so a mistyped filter cannot silently widen the view.
 func parseAccessLogQuery(r *http.Request) (accessLogQuery, error) {
 	var q accessLogQuery
-	query := r.URL.Query()
+	query, e := strictQueryValues(r)
+	if e != nil {
+		return q, e
+	}
 	for name := range query {
 		switch name {
 		case "from", "to", "site_id", "client_ip", "blocked", "status", "rule_id", "request_id", "host", "policy_id", "path_class", "min_risk_tier", "limit", "cursor",
@@ -445,7 +448,10 @@ func (a *App) listAccess(w http.ResponseWriter, r *http.Request, _ identity) err
 
 // listAudit serves the filtered, cursor-paginated administrative audit view.
 func (a *App) listAudit(w http.ResponseWriter, r *http.Request, _ identity) error {
-	query := r.URL.Query()
+	query, e := strictQueryValues(r)
+	if e != nil {
+		return e
+	}
 	for name := range query {
 		switch name {
 		case "from", "to", "actor", "action", "limit", "cursor":
@@ -559,6 +565,13 @@ func csvNeutralize(s string) string {
 // cap: rows inserted between the count and the fetch cannot push the export
 // past the cap.
 func (a *App) exportAccessLogs(w http.ResponseWriter, r *http.Request, _ identity) error {
+	// The whole query must be representable before this route strips its own
+	// parameter: the rewrite below re-encodes the parsed map, which would
+	// make an unrepresentable pair disappear before the shared strict reader
+	// in parseAccessLogQuery could refuse it.
+	if _, e := strictQueryValues(r); e != nil {
+		return e
+	}
 	format := r.URL.Query().Get("format")
 	if format == "" {
 		format = "csv"

@@ -192,7 +192,7 @@ drained:
 	}
 	// Local expiry must work even without subsequent database refreshes.
 	activate("block")
-	expiry := time.Now().Add(200 * time.Millisecond)
+	expiry := time.Now().Add(time.Hour)
 	if _, e := a.db.Exec(ctx, "UPDATE rules SET expires_at=$2 WHERE id=$1", rule, expiry); e != nil {
 		t.Fatal(e)
 	}
@@ -201,8 +201,12 @@ drained:
 	}
 	refresh()
 	b.db.Close() // Cached rules must still enforce and expire without database access.
+	// Rule time comes from the replica's clock instead of wall time, so a slow
+	// machine cannot expire the rule before the blocking request is sent.
+	clock := expiry.Add(-time.Minute)
+	b.ruleClock = func() time.Time { return clock }
 	request(b, "rules.example.test", "/.env", 403)
-	time.Sleep(time.Until(expiry) + 20*time.Millisecond)
+	clock = expiry.Add(time.Second)
 	request(b, "rules.example.test", "/.env", 202)
 	// Database failures accurately reject administrative mutations while proxying from cache.
 	a.db.Close()
@@ -244,7 +248,7 @@ func TestRulesSchemaUpgrade(t *testing.T) {
 	if e = a.db.QueryRow(ctx, "SELECT renew_before_days FROM certificates WHERE name='Existing ACME'").Scan(&renewalDays); e != nil || renewalDays != nil {
 		t.Fatal("existing certificate lost automatic renewal default", renewalDays, e)
 	}
-	if e = a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 51 {
+	if e = a.db.QueryRow(ctx, "SELECT max(version) FROM schema_version").Scan(&version); e != nil || version != 52 {
 		t.Fatal(version, e)
 	}
 }
