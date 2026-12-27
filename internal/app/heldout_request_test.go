@@ -74,13 +74,20 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, strings.NewReader(body))
 	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 	r.Header.Set("Accept", "text/html")
-	headers, hasHeaders := testCase["headers"].(map[string]any)
-	for name, raw := range headers {
-		if value, ok := raw.(string); ok {
-			r.Header.Set(name, value)
+	recorded, hasHeaders := testCase["headers"].(map[string]any)
+	headers := map[string]string{}
+	for name, raw := range recorded {
+		value, isText := raw.(string)
+		if !isText {
+			t.Fatalf("%s: header %q is not a string", id, name)
 		}
+		expanded, e := expandHeldOutTemplates(value)
+		if e != nil {
+			t.Fatalf("%s: header %q: %v", id, name, e)
+		}
+		headers[name] = expanded
 	}
-	contentType, hasContentType := headers["Content-Type"].(string)
+	contentType, hasContentType := headers["Content-Type"]
 	switch {
 	case hasContentType:
 		r.Header.Set("Content-Type", contentType)
@@ -93,11 +100,10 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	}
 	// Every header the case records is sent, as tests/efficacy.py sends it:
 	// a case header wins over the defaults above (a recorded Accept or
-	// Cookie belongs to the request the case describes).
+	// Cookie belongs to the request the case describes), with {{...}}
+	// templates expanded as the harness expands them.
 	for name, value := range headers {
-		if text, ok := value.(string); ok {
-			r.Header.Set(name, text)
-		}
+		r.Header.Set(name, value)
 	}
 	return r
 }
