@@ -25,6 +25,9 @@ func TestSensitiveNameSpellingsNotConfirmed(t *testing.T) {
 		"trim(usersalt)", "trim(usertable)", "trim(usersession)", "trim(user_session_key)",
 		"trim(user_sha_256)", "trim(user_md_5)", "trim(myhash)", "trim(dbhash)", "trim(USHA256)",
 		"trim(USHA_256)", "length(dbhash) > 0",
+		"trim(pins)", "trim(passes)", "trim(userpins)", "trim(userpasses)",
+		"trim(uSeRpass)", "trim(uSERpass)", "trim(userpAss)",
+		"trim(Usha256)", "trim(userspass)", "trim(systemstable)", "trim(userpassport)",
 	} {
 		if onlyFunctionCallExpressions([]string{value}) || isFunctionCallExpression(value) {
 			t.Errorf("confirmed %q", value)
@@ -52,7 +55,7 @@ func TestSensitiveNameSpellingsKeepException(t *testing.T) {
 		"trim(lupin)", "trim(misha)", "length(timetable) > 20",
 		"trim(commit_sha)", "trim(git_sha)", "length(sha) > 0",
 		"trim(content_md)", "trim(page_md)", "trim(md)",
-		"trim(mytable)",
+		"trim(mytable)", "trim(uSeRname)", "trim(Pasha256)",
 	} {
 		if !onlyFunctionCallExpressions([]string{value}) {
 			t.Errorf("not confirmed: %q", value)
@@ -139,7 +142,9 @@ func TestSensitiveNameSpellingsKeepTheirWeight(t *testing.T) {
 		"trim(userpass)", "trim(dbpass)", "trim(userkey)", "trim(sessionkey)", "trim(userpin)",
 		"trim(usersalt)", "trim(usertable)", "trim(usersession)", "trim(user_session_key)",
 		"trim(user_sha_256)", "trim(user_md_5)", "trim(myhash)", "trim(dbhash)",
-		"trim(USHA256)", "trim(USHA_256)",
+		"trim(USHA256)", "trim(USHA_256)", "trim(userpins)", "trim(userpasses)",
+		"trim(uSeRpass)", "trim(uSERpass)", "trim(userpAss)", "trim(Usha256)",
+		"trim(userspass)", "trim(systemstable)", "trim(userpassport)",
 	} {
 		result, blocked := inspectExpressionValue(t, a, runtime, options, value)
 		if !blocked {
@@ -149,7 +154,7 @@ func TestSensitiveNameSpellingsKeepTheirWeight(t *testing.T) {
 	for _, value := range []string{
 		"trim(tokenizer)", "trim(secretary)", "trim(t0kenizer)", "trim(s3cretary)",
 		"trim(pa55enger)", "trim(shared)", "trim(admin)", "trim(passenger)", "trim(credit)", "trim(cmd)",
-		"trim(mytable)",
+		"trim(mytable)", "trim(uSeRname)", "trim(Pasha256)",
 	} {
 		result, blocked := inspectExpressionValue(t, a, runtime, options, value)
 		if blocked || len(result.ProseWaived) == 0 {
