@@ -165,6 +165,7 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 	}
 	action := ""
 	policyBound := false
+	verdict := ruleEffectiveness{Scope: ruleScopeNone, Source: ruleSourceStandalone, Policies: []ruleEffectPolicy{}}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		record, e := readRule(ctx, tx, id, true)
@@ -198,6 +199,11 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM policy_assignments WHERE site_id=$1)", record.Spec.Scope.SiteID).Scan(&policyBound); e != nil {
 			return e
 		}
+		effects, e := loadRuleEffectiveness(ctx, tx, []int64{record.Spec.Scope.SiteID})
+		if e != nil {
+			return e
+		}
+		verdict = effects[record.Spec.Scope.SiteID].verdict(id, body.Action)
 		action = body.Action
 		return audit(ctx, tx, i.Username, "rule.activated."+body.Action, strconv.FormatInt(id, 10))
 	})
@@ -205,15 +211,18 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		return e
 	}
 	result := map[string]any{
-		"activated":        true,
-		"in_effect":        !policyBound,
-		"policy_bound":     policyBound,
-		"effective_source": "standalone_rule",
-		"action":           action,
+		"activated":          true,
+		"action":             action,
+		"in_effect":          verdict.Effective,
+		"policy_bound":       policyBound,
+		"effective":          verdict.Effective,
+		"effective_scope":    verdict.Scope,
+		"effective_source":   verdict.Source,
+		"effective_reason":   verdict.Reason,
+		"effective_policies": verdict.Policies,
 	}
-	if policyBound {
-		result["effective_source"] = "assigned_policy"
-		result["message"] = "This application has an assigned policy, which replaces standalone rule activation, so this rule is not applied to its traffic. Use a temporary block or add the rule to the policy."
+	if message := ruleEffectMessage(verdict); message != "" {
+		result["message"] = message
 	}
 	respond(w, 200, result)
 	return nil

@@ -44,6 +44,9 @@ type spooledAccessEvent struct {
 	Network             json.RawMessage  `json:"network_access"`
 	Bot                 json.RawMessage  `json:"bot"`
 	Violations          json.RawMessage  `json:"api_contract_violations"`
+	ContractMethod      string           `json:"contract_method,omitempty"`
+	ContractPath        string           `json:"contract_path,omitempty"`
+	ContractDeclared    bool             `json:"contract_declared,omitempty"`
 	Evidence            *spooledEvidence `json:"evidence,omitempty"`
 }
 
@@ -70,6 +73,7 @@ func spoolEvent(e accessEvent) (spooledAccessEvent, error) {
 		LocationReferenceIP: e.locationReferenceIP, Fingerprint: e.fingerprint, Blocked: e.blocked,
 		PolicyID: e.policyID, PolicyRevision: e.policyRevision, PolicyName: e.policyName,
 		Signals: e.signals, Exemptions: e.exemptions,
+		ContractMethod: e.contractMethod, ContractPath: e.contractPath, ContractDeclared: e.contractDeclared,
 	}
 	var err error
 	if out.Results, err = json.Marshal(e.results); err != nil {
@@ -105,6 +109,7 @@ func spoolAccessEvent(e spooledAccessEvent) (accessEvent, error) {
 		locationReferenceIP: e.LocationReferenceIP, fingerprint: e.Fingerprint, blocked: e.Blocked,
 		policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName,
 		signals: e.Signals, exemptions: e.Exemptions,
+		contractMethod: e.ContractMethod, contractPath: e.ContractPath, contractDeclared: e.ContractDeclared,
 	}
 	var err error
 	if len(e.Results) > 0 {
