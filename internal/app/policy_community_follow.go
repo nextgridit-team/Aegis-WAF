@@ -563,7 +563,7 @@ func upgradeCommunityFollowing(ctx context.Context, tx pgx.Tx) error {
 		}
 	}
 	baseline := map[int64]bool{}
-	baselineRows, e := tx.Query(ctx, "SELECT policy_id FROM built_in_policies WHERE key IN ($1,$2)", baselinePolicyKey, baselineObservePolicyKey)
+	baselineRows, e := tx.Query(ctx, "SELECT policy_id FROM built_in_policies WHERE key IN ($1,$2) AND policy_id IS NOT NULL", baselinePolicyKey, baselineObservePolicyKey)
 	if e != nil {
 		return e
 	}
