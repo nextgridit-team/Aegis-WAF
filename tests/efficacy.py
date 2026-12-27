@@ -56,6 +56,7 @@ from efficacy_lib import (API_PROFILE_CATEGORIES, API_SITE_HOST, BLOCK_STATUS_CO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import efficacy_heldout_status
+import protection_variations
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
@@ -63,7 +64,13 @@ parser.add_argument("--no-build", action="store_true", help="skip building the i
 parser.add_argument("--out", default=".", help="directory for efficacy-report.json / .md (default: current directory)")
 parser.add_argument("--heldout-only", action="store_true",
                     help="skip GoTestWAF and the legit corpus; run only tests/efficacy/heldout/ and write heldout-report.json")
+parser.add_argument("--variations", action="store_true",
+                    help="also replay generated value variations (recorded values in four forms, commands with prefixes, separators and options) and record inspection completeness and harmless control values")
+parser.add_argument("--max-variations", type=int, default=protection_variations.MAX_VARIATION_TOTAL,
+                    help="upper bound on generated value variations for --variations (default: %(default)s)")
 args = parser.parse_args()
+if args.heldout_only and args.variations:
+    parser.error("--variations cannot be combined with --heldout-only")
 IMAGE = args.image
 PROJECT = "aegis-efficacy-" + secrets.token_hex(4)
 
@@ -269,6 +276,10 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "misses": [{k: r[k] for k in ("id", "status", "note")} for r in attack if not r["blocked"] and not r["unresolved"]],
                 "false_positives": [{k: r[k] for k in ("id", "status", "matched_rule_ids", "signature_ids", "note")}
                                     for r in benign if r["blocked"] and not r["unresolved"]],
+                "cases": [{"id": r["id"], "expect": r["expect"], "status": r["status"],
+                           "blocked": r["blocked"], "unresolved": r["unresolved"],
+                           "matched_rule_ids": r["matched_rule_ids"],
+                           "signature_ids": r["signature_ids"]} for r in rows],
             }
             verdict = "UNRESOLVED" if counts["unresolved"] else "PASS"
             print(f"{verdict}: held-out {name} — attacks blocked {summary[name]['attack']['blocked']}/"
@@ -354,6 +365,71 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         print(f"PASS: baseline policy applied (name={spec['name']}, mode={managed.get('mode')}, "
               f"paranoia_level={paranoia}, inbound_threshold={managed.get('inbound_threshold')}); "
               "attack canary blocked on the web and api sites", flush=True)
+
+        def fetch_variation_rows(wanted, since):
+            collected = {}
+            cursor = ""
+            for _ in range(400):
+                query = f"?limit=200&from={urllib.parse.quote(since, safe='')}"
+                if cursor:
+                    query += "&cursor=" + urllib.parse.quote(cursor, safe="")
+                page = api("/api/access-logs" + query)
+                for row in page.get("rows") or []:
+                    request_id = row.get("request_id")
+                    if request_id in wanted:
+                        collected[request_id] = row
+                cursor = page.get("next_cursor") or ""
+                if not cursor or len(collected) == len(wanted):
+                    break
+            return collected
+
+        def run_variations():
+            if managed.get("detection_pack") is not True:
+                raise SystemExit("variations phase needs the baseline policy detection_pack enabled")
+            values = protection_variations.recorded_values(heldout_sets())
+            plan = protection_variations.build_plan(values, args.max_variations)
+            since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
+            sent = []
+            for request in plan["requests"]:
+                headers = dict(request["headers"] or {})
+                headers.update({"Host": SITE_HOST, "User-Agent": "Aegis-efficacy-variation/1.0",
+                                "X-Efficacy-Id": request["id"]})
+                body = request["body"].encode("utf-8") if request["body"] is not None else None
+                status, request_id = public_request(request["method"], request["path"], body=body, headers=headers)
+                assert request_id, f"variation {request['id']}: response carried no X-Request-ID"
+                sent.append({"id": request["id"], "group": request["group"], "base_id": request["base_id"],
+                             "form": request["form"], "value": request["value"],
+                             "sent_value": request["sent_value"], "command": request.get("command"),
+                             "pattern": request.get("pattern"), "status": status,
+                             "aegis_request_id": request_id})
+            wanted = {row["aegis_request_id"] for row in sent}
+
+            def collect_rows():
+                found = fetch_variation_rows(wanted, since)
+                missing = len(wanted) - len(found)
+                assert not missing, f"{missing} variation requests missing from the access log"
+                return found
+
+            rows = eventually(collect_rows, seconds=120)
+            for row in sent:
+                managed_row = rows[row["aegis_request_id"]].get("managed_signatures") or {}
+                row["blocked"] = row["status"] in efficacy_heldout_status.BLOCK_STATUSES
+                row["unresolved"] = efficacy_heldout_status.heldout_status_class(row["status"]) == "unresolved"
+                row["inspection"] = managed_row.get("inspection") or ""
+                row["set_id"] = managed_row.get("set_id") or ""
+                row["matched_rule_ids"] = managed_row.get("rule_ids") or []
+            cases = [row for row in sent if row["group"] != "control"]
+            controls = [row for row in sent if row["group"] == "control"]
+            complete = sum(1 for row in sent if row["inspection"] == "complete")
+            packed = sum(1 for row in sent if "+pack:" in str(row.get("set_id", "")))
+            print(f"PASS: value variations — {len(cases)} generated variations, {len(controls)} harmless controls; "
+                  f"inspection complete on {complete}/{len(sent)} values, detection pack mounted on {packed}/{len(sent)}",
+                  flush=True)
+            return {"detection_pack": managed.get("detection_pack") is True,
+                    "policy_set_id": managed.get("set_id") or "",
+                    "meta": plan["meta"], "cases": cases, "controls": controls,
+                    "inspection": {"total": len(sent), "complete": complete, "pack_mounted": packed}}
+
         if args.heldout_only:
             heldout = run_heldout()
             out_dir = Path(args.out)
@@ -490,6 +566,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
               f"every allowed request reached the upstream", flush=True)
 
         heldout = run_heldout()
+        variations = run_variations() if args.variations else None
         categories = {}
         for entry, result in zip(corpus["requests"], results):
             bucket = categories.setdefault(entry["category"], {"total": 0, "allowed": 0, "blocked": 0})
@@ -534,6 +611,7 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                 "true_positive_rate": round(blocked / total, 4) if total else None,
                 "bypass_rate": round(bypassed / total, 4) if total else None,
                 "per_test_set": test_sets,
+                "per_test_case": tp["test_sets"],
                 "gotestwaf_benign_probes": {
                     "total_sent": tn["summary"]["total_sent"],
                     "blocked": tn["summary"]["blocked_tests"],
@@ -565,11 +643,19 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
                                      "matched_rule_ids": r.get("matched_rule_ids", []),
                                      "signature_ids": r.get("signature_ids", []), "note": r["note"]}
                                     for r in blocked_legit],
+                "cases": [{"id": r["id"], "category": r["category"], "profile": r["profile"],
+                           "status": r["status"],
+                           "blocked": r["status"] in efficacy_heldout_status.BLOCK_STATUSES,
+                           "kind": r.get("kind"),
+                           "matched_rule_ids": r.get("matched_rule_ids") or [],
+                           "signature_ids": r.get("signature_ids") or []} for r in results],
             },
             "heldout": heldout,
             "determinism": {"corpus_sha256": corpus_sha,
                             "gotestwaf_image": GOTESTWAF_IMAGE, "aegis_commit": aegis_commit},
         }
+        if variations is not None:
+            report["variations"] = variations
 
         # Scenario 1 (client risk scoring, stage 3): the multi-request
         # scanner. A control run with the feature off forwards every probe;
@@ -743,6 +829,16 @@ with tempfile.TemporaryDirectory(prefix="aegis-efficacy-") as temp:
         else:
             lines += ["No false positives.", ""]
         lines += heldout_markdown(heldout)
+        if variations is not None:
+            meta = variations["meta"]
+            inspection = variations["inspection"]
+            lines += ["## Value variations", "",
+                      f"- Generated variations: {len(variations['cases'])} — {meta['recorded_values_used']} of "
+                      f"{meta['recorded_values_total']} recorded values in {len(meta['forms'])} forms, "
+                      f"{meta['command_variations_used']} command variations (prefixes, separators and options); "
+                      f"harmless controls: {len(variations['controls'])}",
+                      f"- Inspection complete: {inspection['complete']}/{inspection['total']}; detection pack "
+                      f"mounted: {inspection['pack_mounted']}/{inspection['total']}", ""]
         lines += ["## Notes", "",
                   "- The stack is fully local and synthetic: `example.com` resolves to the Aegis container",
                   "  inside an isolated Compose network; the upstream is a logging echo. No real hosts,",
