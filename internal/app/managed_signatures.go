@@ -212,9 +212,15 @@ type managedSignatureResult struct {
 	// transaction when the blocking evaluation ran; zero when unavailable.
 	AnomalyScore      int  `json:"anomaly_score,omitempty"`
 	AnomalyScoreKnown bool `json:"-"`
-	// RuleParts names the request locations (variable and key, never the
-	// value) each matched reportable rule matched, for explanation output.
-	RuleParts map[int][]string `json:"rule_parts,omitempty"`
+	// Targets names the request locations (variable and key, never the
+	// matched value, for example ARGS:q or REQUEST_HEADERS:user-agent) each
+	// matched detection rule hit. Bounded to sixteen names per request and
+	// 160 bytes each; scoring rules such as 949110 are omitted. Names are
+	// visitor-supplied untrusted display text.
+	Targets map[int][]string `json:"targets,omitempty"`
+	// TargetsUntrusted marks the target names as visitor-supplied display
+	// text so a consumer never treats them as verified content.
+	TargetsUntrusted bool `json:"targets_untrusted,omitempty"`
 }
 
 // declarationWaiver names one application field declaration that waived

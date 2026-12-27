@@ -67,6 +67,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Saved searches](#saved-searches)
 - [Configuration backup and recovery](#bundle-restore)
 - [Live traffic page](#live-page)
+- [Agent change proposals](#change-proposals)
 
 <a id="policy"></a>
 
@@ -697,3 +698,13 @@ The Live page answers whether everything is all right, where traffic comes from,
 Status and figures come from the server's live traffic summary. Selecting a country, your network, an application, an address, a kind, a rule or a result filters the map, applications, trend chart, ranked lists and request log together; Escape clears the filters and / moves to the search field. Moving dots are a sample of recent requests. Observed requests are let in but would have been blocked by a policy in Observe. The log shows the newest requests from the last minute with a bounded path class and no query string; open a row for details and the link to retained request evidence. Pause freezes the page and counts waiting requests; Wall view fills the screen and Escape leaves it.
 
 [Configuration guide](dashboard.md)
+
+<a id="change-proposals"></a>
+
+## Agent change proposals
+
+An agent can propose a change for a person to approve in the console. Nothing applies until approval.
+
+A key holding the propose permission runs the same offline simulation as simulate_rule_impact and stages the exact operation, its reason, the simulation result and an expiry. The console shows what differs from the present configuration. Approval simulates the change again against the present configuration and applies it only when the result matches or the person confirms the new result. The approving administrator's role and application scope must allow the change itself. Credential-bearing operations cannot be proposed.
+
+[Configuration guide](agent-access.md)
