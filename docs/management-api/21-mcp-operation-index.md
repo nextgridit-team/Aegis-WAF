@@ -51,6 +51,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/dashboard/regions` | read |
 | `GET /api/dns/credentials` | read |
 | `GET /api/endpoint-costs` | read |
+| `GET /api/field-learning/drafts` | read |
 | `GET /api/geolocation/local` | read |
 | `GET /api/geolocation/status` | read |
 | `GET /api/identity-providers/{id}` | read |
