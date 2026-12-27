@@ -59,7 +59,9 @@ import (
 // statement behind a number unless no verb at a place the rule matches can
 // begin a statement (issue #518, statement_waiver.go). 600010 and 932130 do
 // not count on route path patterns in configuration fields (issue #499,
-// route_path_confirmation.go). 932235 does not count on restaurant menu
+// route_path_confirmation.go). 932260 does not count on a plain URL path
+// whose segment names a Unix command (issue #701,
+// path_command_confirmation.go). 932235 does not count on restaurant menu
 // allergen legends whose whole field is a menu document (issue #568,
 // menu_legends.go). 944130 does not count on a Java exception report in a
 // request argument or a form or text request body (issue #492,
@@ -332,6 +334,8 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	case id == sqlDetectorRule && w.percentages.confirmed(state, data):
 		return true
 	case (id == filterRule || id == shellExpressionRule) && onlyRoutePathPatterns(argumentValues(state, data)):
+		return true
+	case id == pathCommandRule && pathCommandConfirmed(state, data):
 		return true
 	case id == shellExpressionRule && w.modes.unixCommands[unixCommandRule] != nil:
 		commands := w.modes.unixCommands[unixCommandRule]
