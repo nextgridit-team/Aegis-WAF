@@ -236,7 +236,7 @@ func TestPathCommandInertOnBundledSet(t *testing.T) {
 	for _, target := range pathCommandRoutes {
 		result, blocked := inspectPath(a, runtime, options, target)
 		if blocked || len(result.RuleIDs) != 0 {
-			t.Errorf("%s: blocked=%v ids=%v parts=%v", target, blocked, result.RuleIDs, result.RuleParts)
+			t.Errorf("%s: blocked=%v ids=%v parts=%v", target, blocked, result.RuleIDs, result.Targets)
 		}
 	}
 }

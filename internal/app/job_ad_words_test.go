@@ -115,6 +115,47 @@ var jobAdWordRenewed = []string{
 	"Sign soon; fish market training",
 }
 
+// jobAdWordClauseRefused are the job advertisements whose everyday word behind
+// the clause sign names a command that does more than read or print, so the
+// clause check no longer sets it aside (issue #767). They are refused as
+// known false alarms: every case stays recorded, and the sentence keeps its
+// requests only when its word is on the clause allowlist.
+var jobAdWordClauseRefused = map[string]bool{
+	"Apply early; batch training given":        true,
+	"Ask around; expect training given":        true,
+	"Ask in store; sleep training offered":     true,
+	"Ask the team; knife training provided":    true,
+	"Ask today; java training given":           true,
+	"Ask us; crash course included":            true,
+	"Book early; task training provided":       true,
+	"Call again; dialog coaching given":        true,
+	"Call back; fetch training given":          true,
+	"Call now; make lunch included":            true,
+	"Call our office; shred paperwork handled": true,
+	"Chat today; echo training given":          true,
+	"Come in; view houses listed":              true,
+	"Drop by; mail perks included":             true,
+	"Email today; nice team welcome":           true,
+	"Enquire now; service training given":      true,
+	"Join the crew; repeat training provided":  true,
+	"Phone today; post training given":         true,
+	"Reach us; command training given":         true,
+	"Register today; script support given":     true,
+	"Ring us; split shifts available":          true,
+	"Say when; done badges issued":             true,
+	"Sign soon; fish market training":          true,
+	"Speak soon; install training provided":    true,
+	"Speak today; route travel paid":           true,
+	"Speak up; compress training given":        true,
+	"Stay connected; yarn supplies included":   true,
+	"Stay local; screen training provided":     true,
+	"Tell us; genie training provided":         true,
+	"Work locally; patch duties listed":        true,
+	"Write soon; dash cam fitted":              true,
+	"Write today; export lessons included":     true,
+	"Write to us; wall badges supplied":        true,
+}
+
 // jobAdWordSentences returns the reported sentences and the similar ones.
 func jobAdWordSentences() []string {
 	sentences := append(append([]string{}, jobAdWordReported...), jobAdWordSimilar...)
@@ -157,7 +198,10 @@ func branchRefuses(patterns map[int]*regexp.Regexp, files signatureFS, value str
 
 // TestJobAdWordSentencesPassInEveryForm checks every reported sentence and
 // the similar ones pass in a form field, a query and a JSON body, with the
-// command rule hits listed as waived.
+// command rule hits listed as waived. The sentences of
+// jobAdWordClauseRefused are the known false alarms of issue #767: their word
+// behind the clause sign is not one of the reading and printing commands, so
+// they are refused, and the matched rule keeps its weight.
 func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -169,12 +213,28 @@ func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 	if len(jobAdWordRenewed) < 40 {
 		t.Fatalf("only %d renewed job advertisements recorded", len(jobAdWordRenewed))
 	}
+	refused := 0
 	exercised := jobAdWordExercised()
 	for _, text := range sentences {
+		known := jobAdWordClauseRefused[text]
+		if known {
+			refused++
+		}
 		for _, encoding := range []string{"form", "query", "json"} {
 			r := jobAdRequestIn(t, encoding, text)
 			result, blocked, status := a.inspectManaged(runtime, options, r, ip)
 			_ = r.Body.Close()
+			if known {
+				if !blocked || status != 403 {
+					t.Errorf("%s: known false alarm passed %q: status=%d ids=%v waived=%v", encoding, text, status, result.RuleIDs, result.ProseWaived)
+				}
+				for _, id := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule, unixNoArgumentRule} {
+					if slices.Contains(result.RuleIDs, id) && slices.Contains(result.ProseWaived, id) {
+						t.Errorf("%s: clause false alarm %q waived rule %d", encoding, text, id)
+					}
+				}
+				continue
+			}
 			if blocked || status == 403 {
 				t.Errorf("%s blocked %q: status=%d ids=%v waived=%v", encoding, text, status, result.RuleIDs, result.ProseWaived)
 				continue
@@ -193,6 +253,9 @@ func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 				t.Errorf("%s: no command rule matched %q, so the sentence proves nothing", encoding, text)
 			}
 		}
+	}
+	if refused != len(jobAdWordClauseRefused) {
+		t.Fatalf("only %d of %d recorded clause false alarms among the sentences", refused, len(jobAdWordClauseRefused))
 	}
 }
 

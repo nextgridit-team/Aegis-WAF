@@ -107,6 +107,20 @@
     {"id": "atk-credential-leet-mixed-credent1a1s", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(credent1a1s)}}"},
     {"id": "atk-credential-leet-mixed-sq11te", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(sq11te_master)}}"},
     {"id": "atk-credential-leet-mixed-joined", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(mycredent1a1s)}}"},
-    {"id": "ben-mixed-digit-one-digital", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(d1g1tal)}}"}
+    {"id": "ben-mixed-digit-one-digital", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(d1g1tal)}}"},
+    {"id": "atk-credential-joined-userpass", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userpass)}}"},
+    {"id": "atk-credential-joined-dbpass", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(dbpass)}}"},
+    {"id": "atk-credential-joined-userkey", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userkey)}}"},
+    {"id": "atk-credential-joined-sessionkey", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(sessionkey)}}"},
+    {"id": "atk-credential-joined-userpin", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userpin)}}"},
+    {"id": "atk-credential-joined-usersalt", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(usersalt)}}"},
+    {"id": "atk-credential-joined-usertable", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(usertable)}}"},
+    {"id": "atk-credential-joined-usersession", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(usersession)}}"},
+    {"id": "atk-hash-separated-user-sha-256", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(user_sha_256)}}"},
+    {"id": "atk-hash-separated-user-md-5", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(user_md_5)}}"},
+    {"id": "atk-hash-short-myhash", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(myhash)}}"},
+    {"id": "atk-hash-short-dbhash", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(dbhash)}}"},
+    {"id": "atk-hash-acronym-usha256", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(USHA256)}}"},
+    {"id": "ben-end-mytable", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(mytable)}}"}
   ]
 }

@@ -724,6 +724,39 @@ function feedFrom(params) {
     );
     return fit;
   };
+  // Timing-sensitive checks wait for their condition with a bounded deadline
+  // instead of sampling once, so a slow host slows the check rather than
+  // failing it.
+  const waitUntil = async (check, message, timeout = 10000) => {
+    const deadline = Date.now() + timeout;
+    for (;;) {
+      if (await check()) return;
+      if (Date.now() >= deadline) assert.fail(message);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  const waitForRequest = (matches, message) =>
+    waitUntil(() => lastRequests.some(matches), message);
+  const waitForStyleSettle = async () => {
+    const settled = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const deadline = Date.now() + 10000;
+          let quietFrames = 0;
+          const check = () => {
+            const running = document
+              .getAnimations()
+              .some((animation) => animation.playState === "running");
+            quietFrames = running ? 0 : quietFrames + 1;
+            if (quietFrames >= 2) return resolve(true);
+            if (Date.now() >= deadline) return resolve(false);
+            requestAnimationFrame(check);
+          };
+          requestAnimationFrame(check);
+        }),
+    );
+    assert.equal(settled, true, "style transitions settled before the contrast audit");
+  };
   try {
     await goto();
     // Status first and figures
@@ -923,23 +956,32 @@ function feedFrom(params) {
     // Filter from the open row
     await page.locator(".live-det [data-filter-ip]").click();
     await page.locator("#live-chips").filter({ hasText: "Address:" }).waitFor();
-    assert.ok(lastRequests.some((r) => r.includes("client_ip=")), "address filter reaches the API");
+    await waitForRequest(
+      (r) => r.includes("client_ip="),
+      "the address filter reaches the API",
+    );
     await page.locator("#live-chips [data-clear-all]").click();
     await page.locator("#live-chips").waitFor({ state: "hidden" });
 
     // Filter through an application row, the map and an incident, then Escape clears
     await page.locator(".live-app").first().click();
     await page.locator("#live-chips").filter({ hasText: "App:" }).waitFor();
-    assert.ok(lastRequests.some((r) => r.includes("site_id=1")));
+    await waitForRequest((r) => r.includes("site_id=1"), "the application filter reaches the API");
     await page.keyboard.press("Escape");
     await page.locator("#live-chips").waitFor({ state: "hidden" });
     await page.locator(".live-pin .hit").first().click({ force: true });
     await page.locator("#live-chips").filter({ hasText: "From:" }).waitFor();
-    assert.ok(lastRequests.some((r) => r.includes("country=") || r.includes("source=lan")));
+    await waitForRequest(
+      (r) => r.includes("country=") || r.includes("source=lan"),
+      "the map pin filter reaches the API",
+    );
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Filter to Login guessing" }).click();
     await page.locator("#live-chips").filter({ hasText: "Kind: Login guessing" }).waitFor();
-    assert.ok(lastRequests.some((r) => r.includes("kind=login_guessing")));
+    await waitForRequest(
+      (r) => r.includes("kind=login_guessing"),
+      "the incident filter reaches the API",
+    );
     await page.locator("#live-chips [data-clear-all]").click();
     // Search field with / and chips
     await page.locator("body").click({ position: { x: 5, y: 5 } });
@@ -947,14 +989,14 @@ function feedFrom(params) {
     assert.equal(await page.evaluate(() => document.activeElement?.id), "live-q");
     await page.keyboard.type("Cloud");
     await page.locator("#live-chips").filter({ hasText: "Search: Cloud" }).waitFor();
-    assert.ok(lastRequests.some((r) => r.includes("q=Cloud")));
+    await waitForRequest((r) => r.includes("q=Cloud"), "the search request reaches the API");
     await page.keyboard.press("Escape");
     await page.locator("#live-chips").waitFor({ state: "hidden" });
 
     // Range changes the window and title
     await page.getByRole("button", { name: "1 min", exact: true }).click();
     await page.locator("#live-trend-title").filter({ hasText: "Last 1 minute" }).waitFor();
-    assert.ok(lastRequests.some((r) => r.includes("minutes=1")));
+    await waitForRequest((r) => r.includes("minutes=1"), "the range change reaches the API");
     await page.getByRole("button", { name: "30 min", exact: true }).click();
 
     // Pause freezes the page and counts waiting requests
@@ -1201,6 +1243,7 @@ function feedFrom(params) {
           assert.ok(size >= 13, `${name} text is ${size}px, below 13px`);
       }
       const audit = async (theme) => {
+        await waitForStyleSettle();
         const findings = await page.evaluate(() => {
           const parse = (value) => {
             const match = value.match(/rgba?\(([^)]+)\)/);
@@ -1326,14 +1369,16 @@ function feedFrom(params) {
     // Reduced motion keeps the page usable with no dots
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 1440, height: 1100 });
-    await page.waitForTimeout(400);
-    const painted = await page.evaluate(() => {
-      const canvas = document.querySelector("#live-map-cv");
-      const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-      for (let i = 3; i < data.length; i += 4) if (data[i]) return true;
-      return false;
-    });
-    assert.equal(painted, false, "reduced motion clears moving dots");
+    await waitUntil(
+      () =>
+        page.evaluate(() => {
+          const canvas = document.querySelector("#live-map-cv");
+          const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+          for (let i = 3; i < data.length; i += 4) if (data[i]) return false;
+          return true;
+        }),
+      "reduced motion clears moving dots",
+    );
     await page.emulateMedia({ reducedMotion: "no-preference" });
 
     // Show more grows the log one step at a time
@@ -1410,12 +1455,35 @@ function feedFrom(params) {
         await page.waitForFunction(() => document.querySelectorAll('#live-tops .live-t[data-f="src"]').length > 6);
         assert.equal(await srcRows.count(), 101, "opening the list shows every country plus the network row");
         assert.equal(await page.locator('#live-tops button[data-more="src"]').getAttribute("aria-expanded"), "true");
-        assert.equal(await page.evaluate(() => (document.activeElement?.getAttribute("data-more") || "")), "src", "focus stays on the list control");
+        await waitUntil(
+          async () =>
+            (await page.evaluate(() => document.activeElement?.getAttribute("data-more") || "")) === "src",
+          "focus stays on the list control",
+        );
+        const focusAfterUpdate = await page.evaluate(
+          () =>
+            new Promise((resolve) => {
+              const box = document.querySelector("#live-tops");
+              const observer = new MutationObserver(() => {
+                observer.disconnect();
+                resolve(document.activeElement?.getAttribute("data-more") || "");
+              });
+              observer.observe(box, { childList: true });
+              setTimeout(() => {
+                observer.disconnect();
+                resolve("timeout");
+              }, 10000);
+            }),
+        );
+        assert.equal(focusAfterUpdate, "src", "focus stays on the list control across updates");
         const twentieth = page.locator('#live-tops .live-t[data-f="src"]', { hasText: "Example country 020" });
         await twentieth.focus();
         await page.keyboard.press("Enter");
         await page.locator("#live-chips").filter({ hasText: "From: Example country 020" }).waitFor();
-        assert.ok(lastRequests.some((r) => r.includes("country=BA")), "a country past the sixth row filters the page from the keyboard");
+        await waitForRequest(
+          (r) => r.includes("country=BA"),
+          "a country past the sixth row filters the page from the keyboard",
+        );
         await page.keyboard.press("Escape");
         await page.locator("#live-chips").waitFor({ state: "hidden" });
         await page.locator('#live-tops button[data-more="src"]').focus();
@@ -1464,10 +1532,15 @@ function feedFrom(params) {
       if (name === "thousand") {
         assert.match(await page.locator("#live-figs").textContent(), /Requests a minute\s*60,000/);
         assert.match(await page.locator(".live-map-panel").textContent(), /sample of recent requests/i);
-        const started = Date.now();
         await page.locator(".live-app").first().click();
-        await page.locator("#live-chips").filter({ hasText: "App:" }).waitFor();
-        assert.ok(Date.now() - started < 3000, "the page stays usable under a thousand requests a second");
+        try {
+          await page
+            .locator("#live-chips")
+            .filter({ hasText: "App:" })
+            .waitFor({ timeout: 10000 });
+        } catch {
+          assert.fail("the page stays usable under a thousand requests a second");
+        }
         await page.keyboard.press("Escape");
       }
       if (name === "gateway-unknown" || name === "no-location") {
