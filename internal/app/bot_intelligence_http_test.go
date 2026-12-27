@@ -1,0 +1,129 @@
+package app
+
+import (
+	"context"
+	"crypto/tls"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The stage 2 bot intelligence signals (#366) run through the real request
+// path here: the deferred access closure computes them, joins them to the
+// access row and feeds the client risk score. The test runs against a real
+// PostgreSQL database like the other request-path suites.
+
+type botIntelSiteProbe struct {
+	app    *App
+	client string
+}
+
+func createBotIntelSite(t *testing.T, api testAPI, up *httptest.Server) int64 {
+	t.Helper()
+	p := defaultProtection()
+	p.BotIntelligence = &botIntelligenceSettings{SessionBehaviour: "signal", EndpointSequences: "signal", Reputation: "signal"}
+	p.ClientRisk = &clientRiskSettings{Mode: "observe", Weights: defaultClientRiskWeights(), HalfLifeS: 86400, Thresholds: defaultClientRiskThresholds(), BlockMinutes: 10, EscalationFactor: 2}
+	body := map[string]any{"initial_policy_id": 0, "name": "Bot intelligence", "hostnames": []string{"botintel.test"}, "upstream": up.URL, "enabled": true, "redirect_https": false, "protection": p}
+	return mustID(t, api.call("POST", "/api/sites", body, 200))
+}
+
+func (p botIntelSiteProbe) send(t *testing.T, method, path, form string) (*httptest.ResponseRecorder, accessEvent) {
+	t.Helper()
+	var body io.Reader
+	if form != "" {
+		body = strings.NewReader(form)
+	}
+	r := httptest.NewRequestWithContext(context.Background(), method, "https://botintel.test"+path, body)
+	r.TLS = &tls.ConnectionState{ServerName: "botintel.test"}
+	r.RemoteAddr = p.client
+	r.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36")
+	if form != "" {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	w := httptest.NewRecorder()
+	p.app.Public(w, r)
+	select {
+	case event := <-p.app.access:
+		return w, event
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing access event")
+	}
+	return nil, accessEvent{}
+}
+
+func botSignalPresent(signals []string, want string) bool {
+	for _, signal := range signals {
+		if signal == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBotIntelligenceSessionSignalsFeedClientRisk(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	api := clientRiskAdmin(t, a)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	site := createBotIntelSite(t, api, up)
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	probe := botIntelSiteProbe{app: a, client: "198.51.100.7:3000"}
+	w, event := probe.send(t, "POST", "/login", "user=alice&password=wrong")
+	if w.Code != 200 {
+		t.Fatalf("a browser-like form POST must forward, got %d", w.Code)
+	}
+	if !botSignalPresent(event.signals, "bot_mutation_before_read") || !botSignalPresent(event.signals, "bot_form_submit_without_load") {
+		t.Fatalf("session order signals missing from the access row: %v", event.signals)
+	}
+	record, ok := a.riskScores.record(a.riskMAC(site, "ip", "198.51.100.7"))
+	if !ok {
+		t.Fatal("the client risk record is missing")
+	}
+	if record.counts[riskSignalSessionBehaviour] != 2 || record.points[riskSignalSessionBehaviour] != 2*botIntelSessionWeight {
+		t.Fatalf("session behaviour contribution wrong: count=%d points=%d", record.counts[riskSignalSessionBehaviour], record.points[riskSignalSessionBehaviour])
+	}
+	// The signals fire once per session: the second POST adds nothing new.
+	_, second := probe.send(t, "POST", "/login", "user=alice&password=wrong")
+	if botSignalPresent(second.signals, "bot_form_submit_without_load") || botSignalPresent(second.signals, "bot_mutation_before_read") {
+		t.Fatalf("session signals repeated on the second request: %v", second.signals)
+	}
+}
+
+func TestBotIntelligenceEnumerationWalkSignal(t *testing.T) {
+	cfg := testDB(t)
+	a := newTestReplica(t, cfg)
+	api := clientRiskAdmin(t, a)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, e := io.WriteString(w, "application"); e != nil {
+			t.Errorf("upstream write failed: %v", e)
+		}
+	}))
+	t.Cleanup(up.Close)
+	createBotIntelSite(t, api, up)
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	probe := botIntelSiteProbe{app: a, client: "198.51.100.8:3000"}
+	var last accessEvent
+	for i := 0; i < 8; i++ {
+		path := "/orders/" + strconv.Itoa(100+i)
+		_, last = probe.send(t, "GET", path, "")
+		if i < 7 && botSignalPresent(last.signals, "bot_enumeration_walk") {
+			t.Fatalf("the walk tripped early at step %d: %v", i+1, last.signals)
+		}
+	}
+	if !botSignalPresent(last.signals, "bot_enumeration_walk") {
+		t.Fatalf("the eighth incrementing request must report the walk: %v", last.signals)
+	}
+}
