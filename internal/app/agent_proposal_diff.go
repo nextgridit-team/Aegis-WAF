@@ -436,6 +436,9 @@ func (a *App) proposalPolicyUpdateDiff(ctx context.Context, _ string, path strin
 	}
 	before := map[string]any{"spec": state.Spec, "applications": state.Apps}
 	after := proposalPolicyRefreshChanges(body)
+	for field, value := range proposalPolicyRuleUpdateChanges(body) {
+		after[field] = value
+	}
 	if spec, ok := body["spec"]; ok {
 		after["spec"] = spec
 	}
@@ -775,4 +778,33 @@ func (a *App) proposalTemporaryBlockCancelDiff(ctx context.Context, pattern, pat
 		before = map[string]any{"site_id": site, "source_cidrs": cidrs, "path_prefix": prefix, "status": status}
 	}
 	return before, map[string]any{"status": "cancelled"}, nil
+}
+
+// proposalPolicyRuleUpdateChanges renders the inline rule changes a policy
+// update carries (rule_updates) as readable fields, one per rule, so a person
+// approving the proposal sees which rule's definition changes and to what.
+func proposalPolicyRuleUpdateChanges(body map[string]any) map[string]any {
+	out := map[string]any{}
+	updates, ok := body["rule_updates"].([]any)
+	if !ok || len(updates) == 0 {
+		return out
+	}
+	for _, raw := range updates {
+		entry, ok := raw.(map[string]any)
+		if !ok {
+			out["rule_updates"] = updates
+			return out
+		}
+		spec, ok := entry["spec"].(map[string]any)
+		if !ok {
+			out["rule_updates"] = updates
+			return out
+		}
+		text := "action " + proposalValueText(spec["action"])
+		if name := proposalValueText(spec["name"]); name != "" {
+			text += ", name " + name
+		}
+		out["rule_updates.rule_"+proposalValueText(entry["rule_id"])] = text
+	}
+	return out
 }

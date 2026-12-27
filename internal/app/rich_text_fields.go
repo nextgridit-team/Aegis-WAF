@@ -33,6 +33,10 @@ import (
 //     is never waived by this content type.
 //   - sql: the SQL-injection family, CRS 942, and the detection pack's SQL
 //     statement rules, which legitimate SQL text trips the same way.
+//   - theme-css: a theme custom CSS field. It waives no rule here: the
+//     stylesheet confirmation of prose confirmation reads its import_hosts
+//     instead (css_stylesheet.go), so the value still has to be a plain
+//     stylesheet whose imports are same-origin or name a declared host.
 //
 // Waived hits stay in the rule IDs. A rich-text declaration also keeps the
 // legacy rich_text_waived_rule_ids list and the rich_text_waived signal; every

@@ -282,7 +282,7 @@ type waiverContext struct {
 	richText  waiverFamily
 	// declarationRules maps each declaration that waived a match to the rule
 	// ids it claimed, so the evidence names the declaration.
-	declarationRules map[fieldDeclaration]*waiverFamily
+	declarationRules map[declarationKey]*waiverFamily
 	search           waiverFamily
 	// structured is the per-argument memo of structured_text.go.
 	structured structuredArguments
@@ -382,6 +382,33 @@ func (w *waiverContext) proseClaims(state plugintypes.TransactionState, id int, 
 	return verdict
 }
 
+// declarationKey identifies one waiving declaration in the request evidence.
+// It carries the four placement fields only: the import host list belongs to
+// theme-css declarations, which waive no rule through the fixed mapping, so
+// every declaration that can appear here is identified exactly.
+type declarationKey struct {
+	pathPrefix, location, fieldName, contentType string
+}
+
+// key returns the evidence identity of one declaration.
+func (d fieldDeclaration) key() declarationKey {
+	return declarationKey{pathPrefix: d.PathPrefix, location: d.Location, fieldName: d.FieldName, contentType: d.ContentType}
+}
+
+// less orders two declaration keys by every field.
+func (k declarationKey) less(o declarationKey) bool {
+	if k.pathPrefix != o.pathPrefix {
+		return k.pathPrefix < o.pathPrefix
+	}
+	if k.location != o.location {
+		return k.location < o.location
+	}
+	if k.fieldName != o.fieldName {
+		return k.fieldName < o.fieldName
+	}
+	return k.contentType < o.contentType
+}
+
 // waiveDeclaration removes the weight of one matched value when an operator
 // field declaration claims it under its content type's fixed rule mapping,
 // and records the declaration and rule for the evidence.
@@ -398,12 +425,12 @@ func (w *waiverContext) waiveDeclaration(state plugintypes.TransactionState, id 
 		w.richText.add(id)
 	}
 	if w.declarationRules == nil {
-		w.declarationRules = map[fieldDeclaration]*waiverFamily{}
+		w.declarationRules = map[declarationKey]*waiverFamily{}
 	}
-	family := w.declarationRules[declaration]
+	family := w.declarationRules[declaration.key()]
 	if family == nil {
 		family = &waiverFamily{seen: map[int]bool{}}
-		w.declarationRules[declaration] = family
+		w.declarationRules[declaration.key()] = family
 	}
 	family.add(id)
 	return true
@@ -411,24 +438,24 @@ func (w *waiverContext) waiveDeclaration(state plugintypes.TransactionState, id 
 
 // declarationWaiverEvidence orders the declarations that waived matches for
 // the access-log evidence, with each declaration's waived rule ids sorted.
-func declarationWaiverEvidence(rules map[fieldDeclaration]*waiverFamily) []declarationWaiver {
+func declarationWaiverEvidence(rules map[declarationKey]*waiverFamily) []declarationWaiver {
 	if len(rules) == 0 {
 		return nil
 	}
-	ordered := make([]fieldDeclaration, 0, len(rules))
-	for declaration := range rules {
-		ordered = append(ordered, declaration)
+	ordered := make([]declarationKey, 0, len(rules))
+	for key := range rules {
+		ordered = append(ordered, key)
 	}
-	sort.Slice(ordered, func(i, j int) bool { return declarationLess(ordered[i], ordered[j]) })
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].less(ordered[j]) })
 	out := make([]declarationWaiver, 0, len(ordered))
-	for _, declaration := range ordered {
-		ids := append([]int(nil), rules[declaration].ids...)
+	for _, key := range ordered {
+		ids := append([]int(nil), rules[key].ids...)
 		sort.Ints(ids)
 		out = append(out, declarationWaiver{
-			PathPrefix:    declaration.PathPrefix,
-			Location:      declaration.Location,
-			FieldName:     declaration.FieldName,
-			ContentType:   declaration.ContentType,
+			PathPrefix:    key.pathPrefix,
+			Location:      key.location,
+			FieldName:     key.fieldName,
+			ContentType:   key.contentType,
 			WaivedRuleIDs: ids,
 		})
 	}
