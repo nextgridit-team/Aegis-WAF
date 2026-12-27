@@ -168,6 +168,13 @@ const { execFileSync } = require("node:child_process");
     await page
       .getByText("No traffic in this time range.", { exact: false })
       .waitFor();
+    await page
+      .getByText("Add an application to see protection status.", { exact: true })
+      .waitFor();
+    assert.doesNotMatch(
+      await page.locator("#view").innerText(),
+      /proxy host/i,
+    );
     await screenshot("dashboard-empty");
     await nav("Certificates").click();
     await page
@@ -175,6 +182,9 @@ const { execFileSync } = require("node:child_process");
       .waitFor();
     await page
       .getByRole("heading", { name: "Your first certificate starts here" })
+      .waitFor();
+    await page
+      .getByText("Connect an application", { exact: true })
       .waitFor();
     await screenshot("certificates-empty-desktop");
     // ACME-first onboarding creates the real account and then a real certificate.
@@ -538,7 +548,7 @@ const { execFileSync } = require("node:child_process");
       .getByLabel("Rule name", { exact: true })
       .fill("Environment file probes");
     await dialog()
-      .getByLabel("Proxy host", { exact: true })
+      .getByLabel("Application", { exact: true })
       .selectOption({ label: "Manual TLS · manual.example.test" });
     await dialog().getByLabel("Value", { exact: true }).fill("/.env");
     await dialog()
@@ -712,7 +722,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("heading", { name: "Incoming traffic", exact: true })
       .waitFor();
     await page
-      .getByLabel("Application", { exact: true })
+      .getByRole("combobox", { name: "Application", exact: true })
       .selectOption({ label: "Manual TLS" });
     await page.getByLabel("Time range", { exact: true }).selectOption("5");
     await page
@@ -1252,7 +1262,7 @@ const { execFileSync } = require("node:child_process");
     await message("Address entry saved").waitFor();
     await page.waitForTimeout(2200); // Configuration refresh applies local flags to future logs.
     await nav("Dashboard").click();
-    await page.getByLabel("Application",{exact:true}).selectOption("");
+    await page.getByRole("combobox",{name:"Application",exact:true}).selectOption("");
     const namedRow=page.getByRole("region",{name:"Recent requests",exact:true}).getByRole("row").filter({hasText:"Recorded client"}).first();
     await namedRow.waitFor();
     await namedRow.getByRole("button",{name:"View details",exact:true}).click();
@@ -1261,7 +1271,7 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByRole("button",{name:"Close",exact:true}).click();
     const responseBreakdown=page.getByRole("region",{name:"Response status breakdown",exact:true});
     await responseBreakdown.waitFor();
-    for(const column of ["Proxy host","Response source","HTTP status","Requests","Share of selected traffic"]){await responseBreakdown.getByRole("columnheader",{name:column,exact:true}).waitFor();}
+    for(const column of ["Application","Response source","HTTP status","Requests","Share of selected traffic"]){await responseBreakdown.getByRole("columnheader",{name:column,exact:true}).waitFor();}
     await responseBreakdown.getByText("Upstream application",{exact:true}).first().waitFor();
     assert.ok(await responseBreakdown.evaluate(el=>el.scrollWidth<=el.clientWidth+1),"desktop response status columns should all fit");
     await responseBreakdown.locator("..").screenshot({path:path.join(out,"response-status-breakdown.png")});

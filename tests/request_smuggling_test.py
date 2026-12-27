@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Stdlib self-test for the request-smuggling harness helpers and case table."""
 import base64
+import datetime
 import json
 import unittest
 
@@ -203,6 +204,80 @@ class ClassifyTest(unittest.TestCase):
         outcome, details = lib.classify_case({"transport": "http1"}, stages, reference=view)
         self.assertEqual(outcome, "differential")
         self.assertTrue(any("duplicate JSON key" in detail for detail in details))
+
+
+class MatchH2RowsTest(unittest.TestCase):
+    def row(self, row_id, case_id, stage, method, at):
+        stamp = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"id": row_id, "at": stamp, "method": method, "host": lib.HOSTS[stage], "path_class": f"/cases/{case_id}/probe"}
+
+    def test_neighbouring_case_row_is_not_matched(self):
+        catalogue = cases.all_cases()
+        rows = {stage: [] for stage in lib.SERVICES}
+        rows["go"] = [
+            self.row(20, "h2-get-basic", "go", "GET", 1700000000.01),
+            self.row(21, "h2-host-header-mismatch", "go", "GET", 1700000000.62),
+        ]
+        matched = lib.match_h2_rows(catalogue, rows)
+        self.assertNotIn(("h2-transfer-encoding-trailers", "go"), matched)
+        self.assertEqual(matched[("h2-get-basic", "go")]["id"], 20)
+        self.assertEqual(matched[("h2-host-header-mismatch", "go")]["id"], 21)
+
+    def test_own_row_matches_late(self):
+        catalogue = cases.all_cases()
+        rows = {stage: [] for stage in lib.SERVICES}
+        rows["node"] = [self.row(31, "h2-get-basic", "node", "GET", 1700000060.0)]
+        matched = lib.match_h2_rows(catalogue, rows)
+        self.assertEqual(matched[("h2-get-basic", "node")]["id"], 31)
+
+    def test_row_with_other_method_is_not_matched(self):
+        catalogue = cases.all_cases()
+        rows = {stage: [] for stage in lib.SERVICES}
+        rows["nginx"] = [self.row(41, "h2-get-basic", "nginx", "POST", 1700000000.0)]
+        matched = lib.match_h2_rows(catalogue, rows)
+        self.assertNotIn(("h2-get-basic", "nginx"), matched)
+
+    def test_every_h2_case_path_carries_its_case_id(self):
+        h2_cases = [case for case in cases.all_cases() if case["transport"] == "h2"]
+        prefixes = set()
+        for case in h2_cases:
+            for stage in lib.SERVICES:
+                spec = case["h2"](lib.HOSTS[stage], case["id"])
+                path = dict(spec["headers"])[b":path"].decode("latin1")
+                self.assertTrue(path.startswith(lib.case_path_prefix(case["id"])), case["id"])
+                self.assertEqual(spec["method"], case["method"], case["id"])
+            prefixes.add(lib.case_path_prefix(case["id"]))
+        self.assertEqual(len(prefixes), len(h2_cases))
+
+    def test_h2_path_keeps_its_original_shape(self):
+        by_id = {case["id"]: case for case in cases.all_cases()}
+        paged = dict(by_id["h2-get-basic"]["h2"](lib.HOSTS["go"], "h2-get-basic")["headers"])[b":path"]
+        self.assertEqual(paged, b"/cases/h2-get-basic/probe?x=1")
+        crlf = dict(by_id["h2-path-crlf"]["h2"](lib.HOSTS["go"], "h2-path-crlf")["headers"])[b":path"]
+        self.assertEqual(crlf, b"/cases/h2-path-crlf/probe\r\nx: 1")
+
+    def test_mismatch_print_shows_row_receipts_and_result(self):
+        stages = {
+            "go": {
+                "aegis_row": {"id": 7, "path_class": "/cases/h2-get-basic/probe", "request_id": "r7"},
+                "receipt_count": 1,
+                "requests": [{"method": "GET", "path": "/cases/h2-get-basic/probe"}],
+                "h2": {"responded": True, "rst_error": None, "closed": False},
+            },
+            "node": {
+                "aegis_row": None,
+                "receipt_count": 0,
+                "requests": [],
+                "h2": {"responded": False, "goaway_error": 11, "closed": True},
+                "wire_statuses": [False],
+            },
+        }
+        text = "\n".join(lib.mismatch_lines("h2-get-basic", stages))
+        self.assertIn("/cases/h2-get-basic/probe", text)
+        self.assertIn("r7", text)
+        self.assertIn("count=1", text)
+        self.assertIn("responded", text)
+        self.assertIn("goaway_error", text)
 
 
 class CaseFramingTest(unittest.TestCase):

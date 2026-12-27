@@ -149,7 +149,7 @@ export function makePoliciesPage(c: C) {
             "Protection policies",
           )
         : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>') +
-      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add a proxy host before assigning a policy.</p>"}</section>` +
+      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
       (await tempBlocks.renderSection())
     );
   }

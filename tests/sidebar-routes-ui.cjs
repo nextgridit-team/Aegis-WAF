@@ -66,6 +66,7 @@ const fixtures = {
   "/api/access-logs": { rows: [], next_cursor: "" },
   "/api/notification-channels": [],
   "/api/alert-rules": [],
+  "/api/alert-setup": { default_rule_offer: false, default_rule: { name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [] } },
   "/api/alerts": [],
   "/api/alert-deliveries": [],
   "/api/identity-providers": [],
@@ -227,6 +228,11 @@ const fixtures = {
         label,
         `${href} sets the breadcrumb`,
       );
+      assert.doesNotMatch(
+        await page.locator("#content").innerText(),
+        /proxy host/i,
+        `${href} uses application wording`,
+      );
     }
 
     // An unknown address opens the Dashboard, not Certificates.
@@ -279,6 +285,13 @@ const fixtures = {
       "#dashboard",
       "the sign-in logo links to the Dashboard",
     );
+    const signInText = await signedOut.locator("body").innerText();
+    assert.match(
+      signInText,
+      /manage certificates and applications/,
+      "the sign-in page uses application wording",
+    );
+    assert.doesNotMatch(signInText, /proxy host/i);
     await signedOut.close();
 
     assert.deepEqual(errors, []);

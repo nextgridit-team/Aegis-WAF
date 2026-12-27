@@ -33,6 +33,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/ai/provider` | read |
 | `GET /api/alert-deliveries` | read |
 | `GET /api/alert-rules` | read |
+| `GET /api/alert-setup` | read |
 | `GET /api/alerts/{id}` | read |
 | `GET /api/alerts` | read |
 | `GET /api/application-access/{id}` | read |
@@ -43,6 +44,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/application-sessions` | read |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
+| `GET /api/changes` | read |
 | `GET /api/client-risk` | evidence |
 | `GET /api/client-risk/{id}` | evidence |
 | `GET /api/dashboard` | read |
@@ -92,6 +94,8 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/address-objects` | configuration |
 | `POST /api/ai/provider/test` | configuration |
 | `POST /api/alert-rules` | configuration |
+| `POST /api/alert-setup/default-rule` | configuration |
+| `POST /api/alert-setup/default-rule/dismiss` | configuration |
 | `POST /api/alerts/{id}/acknowledge` | configuration |
 | `POST /api/application-access/{id}/revoke` | enforce |
 | `POST /api/certificates` | certificates |
@@ -108,6 +112,7 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/notification-channels/{id}/test` | configuration |
 | `POST /api/policies` | enforce |
 | `POST /api/policies/{id}/canary-credentials` | enforce |
+| `POST /api/policies/{id}/edits` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/request-explanations` | evidence |

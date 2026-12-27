@@ -39,6 +39,7 @@ type managedSignatureOptions struct {
 	ProseStructured         string               `json:"prose_confirmation_structured,omitempty"`
 	GraphQLConfirmation     string               `json:"graphql_confirmation,omitempty"`
 	MarkupConfirmation      string               `json:"markup_confirmation,omitempty"`
+	XMLDocumentConfirmation string               `json:"xml_document_confirmation,omitempty"`
 	UploadNames             string               `json:"upload_name_confirmation,omitempty"`
 	ImageConfirmation       string               `json:"image_confirmation,omitempty"`
 	TemplateConfirmation    string               `json:"template_confirmation,omitempty"`
@@ -94,8 +95,8 @@ type managedSignatureRuntime struct {
 	// image confirmations only change the blocking decision when it does;
 	// those per-request switches live in the binding's options, not this
 	// shared runtime (issue #236).
-	HasBlockingRule bool // UnixCommands are the patterns of 932230, 932235 and 932250, for sentence confirmation
-	// (issues #334, #500). They are extracted from the set's rules, so the
+	HasBlockingRule bool // UnixCommands are the patterns of 932230, 932235, 932250 and 932340, for sentence confirmation
+	// (issues #334, #500, #600). They are extracted from the set's rules, so the
 	// shared runtime carries them and the per-transaction modes gate their use
 	// on prose confirmation.
 	UnixCommands map[int]*regexp.Regexp
@@ -177,6 +178,10 @@ type managedSignatureResult struct {
 	// MarkupWaived lists the XSS rules whose weight was not counted because
 	// the argument is inert markup (issue #231); they stay in RuleIDs.
 	MarkupWaived []int `json:"markup_waived_rule_ids,omitempty"`
+	// XMLDocumentWaived lists the HTML-shape XSS rules whose weight was not
+	// counted because the argument is one complete, well-formed XML document
+	// (issue #664); they stay in RuleIDs.
+	XMLDocumentWaived []int `json:"xml_document_waived_rule_ids,omitempty"`
 	// UploadNameWaived lists 920120 when its weight was not counted because
 	// the uploaded file names are ordinary (issue #252); it stays in RuleIDs.
 	UploadNameWaived []int `json:"upload_name_waived_rule_ids,omitempty"`
