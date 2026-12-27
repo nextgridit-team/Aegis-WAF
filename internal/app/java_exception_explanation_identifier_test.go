@@ -17,6 +17,9 @@ func javaCastIdentifierMessages() []string {
 		javaCast + "module java.base of loader com.example.MyClassLoaders @1a2b3c4d)",
 		javaCast + "module java.base of loader [Lcom.example.MyClassLoaders; @1a2b3c4d)",
 		javaCast + "module java.base of loader jdk.internal.loader.ClassLoaders$AppClassLoader @18b4aac2)",
+		javaCast + "module java.base of loader java.net.URLClassLoader @5c647e05)",
+		javaCast + "module java.base of loader [Ljava.net.URLClassLoader; @5c647e05)",
+		"java.lang.ClassCastException: class com.example.PluginA cannot be cast to class com.example.PluginB (com.example.PluginA and com.example.PluginB are in unnamed module of loader java.net.URLClassLoader @5c647e05)",
 	}
 }
 
@@ -36,6 +39,8 @@ func javaBadCastIdentifierMessages() map[string]string {
 		"loader array word":    javaCast + "module java.base of loader [Ljava.lang.Stringx; @1a2b3c4d)",
 		"loader array extra l": javaCast + "module java.base of loader [LLjava.lang.String; @1a2b3c4d)",
 		"loader array element": javaCast + "module java.base of loader [Lxjava.lang.Stringx; @1a2b3c4d)",
+		"loader jdk glue":      javaCast + "module java.base of loader xjava.net.URLClassLoaderx @1a2b3c4d)",
+		"loader jdk array":     javaCast + "module java.base of loader [Lxjava.net.URLClassLoaderx; @1a2b3c4d)",
 	}
 }
 

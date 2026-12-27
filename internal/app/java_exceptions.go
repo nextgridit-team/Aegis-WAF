@@ -43,7 +43,9 @@ import (
 //   - inside the fixed module and loader explanation the JVM writes at the end
 //     of a ClassCastException message, naming only the two cast classes, with
 //     a module name, module version or loader class name that holds a listed
-//     class or package name refused, also inside a longer identifier.
+//     name that contains a dot refused, also inside a longer identifier, and
+//     a whole loader class name that is one of the JDK's own class loaders
+//     accepted.
 //
 // An exception suffix explains nothing by itself: a listed class name with
 // Exception, Error or Throwable appended keeps its weight everywhere, except
@@ -337,7 +339,8 @@ func (names javaClassIndex) contains(lower string) bool {
 }
 
 // containsClassName reports whether a lower-case text holds a listed name
-// that names a class or a package, also inside a longer identifier.
+// that contains a dot, also inside a longer identifier. Single-word entries
+// of the list are covered by the whole-name rules alone.
 func (names javaClassIndex) containsClassName(lower string) bool {
 	for i := 0; i+javaClassKey <= len(lower); i++ {
 		for _, name := range names.byKey[lower[i:i+javaClassKey]] {

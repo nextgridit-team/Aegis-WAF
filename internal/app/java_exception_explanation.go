@@ -12,8 +12,9 @@ func (c javaMessageClass) classCast() bool {
 // JVM writes at the end of a ClassCastException message, and reports whether
 // the message may continue through the other checks. A bracketed remainder
 // that does not have one of the fixed JVM forms refuses the report. A module
-// name, module version or loader class name that holds a listed class or
-// package name, also inside a longer identifier, also refuses it.
+// name, module version or loader class name that holds a listed name that
+// contains a dot, also inside a longer identifier, also refuses it; a whole
+// loader class name that is one of the JDK's own class loaders is accepted.
 func javaStripCastExplanation(names javaClassIndex, class javaMessageClass, message string) (string, bool) {
 	if !class.classCast() {
 		return message, true
@@ -220,7 +221,7 @@ func (s *javaExplanationScan) modulePart() bool {
 
 // moduleName parses a module name with its optional version. A module name
 // that as a whole is one of the listed names is refused, and so are a module
-// name and a version part that hold a listed class or package name, also
+// name and a version part that hold a listed name that contains a dot, also
 // inside a longer identifier.
 func (s *javaExplanationScan) moduleName() bool {
 	moduleStart := s.pos
@@ -248,7 +249,8 @@ func (s *javaExplanationScan) moduleName() bool {
 
 // loader parses a built-in loader name or a class loader class with a hash.
 // A loader class name, plain or as an array descriptor, that holds a listed
-// class or package name, also inside a longer identifier, is refused.
+// name that contains a dot, also inside a longer identifier, is refused,
+// except for the JDK's own class loaders, which are accepted whole.
 func (s *javaExplanationScan) loader() bool {
 	for _, fixed := range [...]string{"'app'", "'bootstrap'", "'platform'"} {
 		if s.take(fixed) {
@@ -271,15 +273,29 @@ func (s *javaExplanationScan) loader() bool {
 	return s.hash()
 }
 
+// javaJDKLoaderClasses are the JDK's own class-loader class names that a real
+// JVM names as the defining loader of a class and whose spelling carries a
+// listed name inside. The loader position accepts them whole.
+var javaJDKLoaderClasses = map[string]bool{
+	"java.net.urlclassloader": true,
+}
+
 // loaderNameListed reports whether a loader class name, plain or as an array
-// descriptor, holds a listed name: a listed class or package name anywhere
-// in it, or a listed bare word as the whole name or the whole element name.
+// descriptor, holds a listed name: a listed name that contains a dot anywhere
+// in it, or a listed bare word as the whole name or the whole element name. A
+// whole name or element that is one of the JDK's own class loaders is accepted.
 func (s *javaExplanationScan) loaderNameListed(name string) bool {
+	if javaJDKLoaderClasses[name] {
+		return false
+	}
+	element, isDescriptor := javaArrayElementName(name)
+	if isDescriptor && javaJDKLoaderClasses[element] {
+		return false
+	}
 	if s.names.exact(name) || s.names.containsClassName(name) {
 		return true
 	}
-	element, ok := javaArrayElementName(name)
-	return ok && s.names.exact(element)
+	return isDescriptor && s.names.exact(element)
 }
 
 // javaArrayElementName returns the element class name of a lower-case array
