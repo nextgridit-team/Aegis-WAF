@@ -116,7 +116,7 @@ func TestDefaultAlertRuleOnNewInstallation(t *testing.T) {
 	}
 }
 
-// simulateAlertSetupUpgrade removes the schema-53 marker and offer table,
+// simulateAlertSetupUpgrade removes the schema-54 marker and offer table,
 // leaving a pre-upgrade installation with its alert rules intact.
 func simulateAlertSetupUpgrade(t *testing.T, a *App) {
 	t.Helper()
