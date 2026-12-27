@@ -413,7 +413,7 @@ func (d *managedInspection) inspectFindings(inspected []byte) (waiverOutcome, bo
 		return outcome, true, code
 	}
 	if d.runtime.DecodeWAF != nil {
-		if reject, code := d.inspectDecodedValues(d.transaction); reject {
+		if reject, code := d.inspectDecodedValues(d.transaction, inspected); reject {
 			return outcome, true, code
 		}
 	}

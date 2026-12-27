@@ -9276,6 +9276,866 @@
       "headers": {"Content-Type": "application/json"},
       "body_json": {"playground": "Elm Road", "date": "2026-12-22", "inspector": "S. Okafor", "items": [{"item": "swing A-frame bolts", "ok": true}, {"item": "climbing frame handrail", "ok": false, "note": "loose bracket, area taped off"}], "outcome": "minor repairs needed"},
       "note": "Playground inspection."
+    },
+    {
+      "id": "fir-001",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/incidents/attendance",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "incident=FR-2026-1187&station=Station+12+%28Exampleton%29&appliance=Pump+12&time_of_call=2026-12-21+19%3A42&location=14+Mill+Lane%2C+Exampleton&type=House+fire+-+kitchen&summary=Chip+pan+fire+confined+to+the+kitchen.+One+hose+reel+used%2C+smoke+cleared+with+positive+pressure+fan.+Occupants+safe+and+accounted+for%3B+home+safety+visit+offered.&officer=Watch+Manager+A.+Doyle",
+      "note": "Fire attendance record for a kitchen fire."
+    },
+    {
+      "id": "fir-002",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/api/incidents/2026-1187",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"id": "FR-2026-1187", "type": "False alarm - automatic detector", "appliances": ["Pump 12", "Aerial 04"], "response_minutes": 6, "actions": ["Silence alarm panel", "Check detector head in bedroom 2", "Advise occupier to replace detector"], "closed": true, "closing_time": "2026-12-21 20:15"},
+      "note": "Incident record closed as a false alarm with the actions taken."
+    },
+    {
+      "id": "fir-003",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/stations/12/hydrant-checks",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Hydrant checks completed 2026-12-22: 14 of 16 passed. HY/0221 (Mill Lane) cap missing - reported to the water authority (ref WA-4471). Static pressure at HY/0188 was 3.2 bar, flow good. Next round due 2027-01-19.\n",
+      "note": "Hydrant inspection summary for one station."
+    },
+    {
+      "id": "fir-004",
+      "category": "Fire and rescue incident logs",
+      "method": "GET",
+      "path": "/incidents?from=2026-12-01&to=2026-12-22&type=chimney",
+      "note": "List of chimney fires in a date range."
+    },
+    {
+      "id": "fir-005",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/incidents/2026-1187/notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "author=Crew+Manager+R.+Patel&note=Home+safety+visit+offered+and+accepted+for+2027-01-06.+Smoke+alarms+recommended+on+the+ground+floor+and+both+first-floor+landings%3B+tested+on+arrival%2C+one+alarm+had+a+flat+battery.",
+      "note": "Follow-up note on an incident record."
+    },
+    {
+      "id": "fir-006",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/api/equipment/breathing-apparatus/checks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"set": "BA-12-04", "cylinder_pressure_bar": 280, "mask_seal_ok": true, "checked_by": "Firefighter L. Shaw", "date": "2026-12-22", "result": "in service"},
+      "note": "Breathing apparatus check record."
+    },
+    {
+      "id": "fir-007",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/reports/weekly",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Weekly incident summary, 16 to 22 December. 46 calls in total: 18 automatic fire alarms (39%), 9 special service calls, 6 kitchen fires, 4 road traffic collisions, the rest chimney fires and grass fires. Average turnout time 5.4 minutes against a target of 6.\n",
+      "note": "Plain-text weekly incident report with counts and shares."
+    },
+    {
+      "id": "fir-008",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/permits/bonfire",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=T.+Brennan&site=Allotments%2C+Station+Road&date=2026-12-31&materials=Pruned+apple+branches+and+hedge+cuttings%2C+dry&attendance=Yes+-+garden+hose+and+two+buckets+ready&contact=t.brennan%40example.com",
+      "note": "Bonfire permit application."
+    },
+    {
+      "id": "fir-009",
+      "category": "Fire and rescue incident logs",
+      "method": "GET",
+      "path": "/hydrants/HY-0188",
+      "note": "Single hydrant record."
+    },
+    {
+      "id": "fir-010",
+      "category": "Fire and rescue incident logs",
+      "method": "POST",
+      "path": "/api/training/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"session": "Compartment fire behaviour - flashover indicators", "date": "2026-12-19", "attendees": 11, "instructor": "D. Okafor", "oxygen_consumption_hours": 4, "notes": "Two burns on the demo unit; all crews completed door entry with branch control."},
+      "note": "Training drill record."
+    },
+    {
+      "id": "avi-001",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/api/flights/plan",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"callsign": "G-EXMP", "aircraft": "Cessna 152", "departure": "EGXX", "destination": "EGXY", "etd": "2026-12-22T09:30Z", "eta": "2026-12-22T10:25Z", "persons_on_board": 2, "fuel_endurance_hours": 3.2, "remarks": "Training circuits and navigation exercise, runway 09, VFR"},
+      "note": "Flight plan for a training flight between two example aerodromes."
+    },
+    {
+      "id": "avi-002",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/bookings",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "student=M.+Fenwick&instructor=J.+Alder&aircraft=G-EXMP&date=2026-12-23&slot=14%3A00-16%3A00&lesson=Circuits+revision+and+forced+landing+practice&brief=Aircraft+booked+with+instructor%3B+check+weather+at+12%3A30.",
+      "note": "Flight lesson booking."
+    },
+    {
+      "id": "avi-003",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/reports/runway",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Runway inspection at 09:10Z. Runway 09/27 dry, no standing water. FOD check complete over full length, one small stone removed at displaced threshold 09. Wind 270/08 kt, visibility 10 km or more, few clouds at 2,400 ft. Edge and threshold lights serviceable.\n",
+      "note": "Runway inspection report."
+    },
+    {
+      "id": "avi-004",
+      "category": "Airfield and flight-school operations",
+      "method": "GET",
+      "path": "/api/notams?aerodrome=EGXX&active=1",
+      "note": "Active notices for one aerodrome."
+    },
+    {
+      "id": "avi-005",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/api/flights/G-EXMP/log",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-22", "pilot": "M. Fenwick", "instructor": "J. Alder", "dual_hours": 1.2, "solo_hours": 0.0, "landings": 6, "exercise": "Circuits, glide approach, stall recovery", "remarks": "Handling good; glide approach needs more speed control on base leg."},
+      "note": "Flight log entry."
+    },
+    {
+      "id": "avi-006",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/maintenance/defects",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "aircraft=G-EXMP&reported_by=J.+Alder&defect=Left+main+wheel+brake+wear+indicator+worn+past+limits%3B+brake+disc+scored.&grounded=Yes&mel=Not+deferrable&action=Parts+ordered%3B+maintenance+release+suspended+until+repaired.",
+      "note": "Aircraft defect report."
+    },
+    {
+      "id": "avi-007",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/reports/daily-operations",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Daily operations summary for 22 December. 38 movements (24 training, 8 private, 6 club). Fuel uplift 320 litres AVGAS. Temperature 4 C, dewpoint 1 C, QNH 1016 hPa. Aerodrome open from 07:30 to 17:30 local. No airside incidents.\n",
+      "note": "Daily airfield operations summary."
+    },
+    {
+      "id": "avi-008",
+      "category": "Airfield and flight-school operations",
+      "method": "GET",
+      "path": "/api/weather/EGXX?at=2026-12-22T09:00Z",
+      "note": "Weather reading for an aerodrome at a time."
+    },
+    {
+      "id": "avi-009",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/api/students/STU-014/progress",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"student": "M. Fenwick", "lessons_completed": 14, "lessons_booked": 45, "solo_signed_off": "2026-12-20", "written_test": "passed 2026-11-28", "next_exercises": ["Navigation leg 1", "Instrument appreciation"]},
+      "note": "Student pilot progress record."
+    },
+    {
+      "id": "avi-010",
+      "category": "Airfield and flight-school operations",
+      "method": "POST",
+      "path": "/api/mass-and-balance",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "aircraft=G-EXMP&date=2026-12-22&takeoff_mass_kg=757&takeoff_cg_m=0.31&fuel_litres=45&within_limits=Yes&calculated_by=M.+Fenwick&checked_by=J.+Alder",
+      "note": "Mass and balance calculation for a lesson."
+    },
+    {
+      "id": "mar-001",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/berth-requests",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "vessel=MV+Example+Star&agent=Example+Maritime+Agency&loa_m=118&draught_m=6.8&eta=2026-12-23+06%3A00&cargo=120+TEU+containers&berth_requested=3&pilot=Required&remarks=Requests+lines+at+05%3A30%2C+tide+HW+05%3A42",
+      "note": "Berth request from a vessel agent."
+    },
+    {
+      "id": "mar-002",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/api/vessels/arrivals",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"imo": "9000001", "vessel": "MV Example Star", "flag": "Exampleland", "eta": "2026-12-23T06:00Z", "draft_m": 6.8, "grt": 4970, "cargo": "Containerised general cargo", "teu": 120, "last_port": "Exampleport North", "agent_email": "ops@example.com"},
+      "note": "Vessel arrival notice."
+    },
+    {
+      "id": "mar-003",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/harbour/log",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Harbour log 23 December. High water 05:42 at 4.8 m, low water 11:58 at 1.2 m. Wind SW force 3 to 4, sea slight, visibility good. Pilot boarded MV Example Star at 06:05; lines ashore 06:21; first container crane started 07:10.\n",
+      "note": "Harbour day log."
+    },
+    {
+      "id": "mar-004",
+      "category": "Port and harbour operations",
+      "method": "GET",
+      "path": "/berths?status=occupied&date=2026-12-23",
+      "note": "Berth occupancy list for a day."
+    },
+    {
+      "id": "mar-005",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/api/vessels/9000001/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"author": "Duty Harbour Master", "time": "2026-12-23T07:45Z", "note": "Lines doubled on the ebb. Garbage landed 2.4 cubic metres (receipt 5518). Bunker barge alongside port side at 08:15, expected one hour."},
+      "note": "Harbour master note on a vessel call."
+    },
+    {
+      "id": "mar-006",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/pilotage/bookings",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "vessel=MV+Example+Star&pilot=K.+Adeyemi&boarding=2026-12-23+05%3A40&boarding_position=Fairway+buoy&disembark=After+berthing&draft_m=6.8",
+      "note": "Pilotage booking."
+    },
+    {
+      "id": "mar-007",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/reports/cargo",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Cargo report for MV Example Star: 84 containers discharged, 38% of the manifest completed by 14:00. Two reels held for customs examination. Restow of bay 14 complete; lashing checked. No damage reported.\n",
+      "note": "Cargo operations progress report."
+    },
+    {
+      "id": "mar-008",
+      "category": "Port and harbour operations",
+      "method": "GET",
+      "path": "/api/tides?port=example&from=2026-12-20&days=7",
+      "note": "Tide predictions for a week."
+    },
+    {
+      "id": "mar-009",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/api/maintenance/dredging",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"berth": "3", "survey_date": "2026-12-18", "min_depth_m": 7.1, "design_depth_m": 8.0, "siltation_since_nov_m": 0.3, "action": "No dredging needed this quarter; re-survey in March."},
+      "note": "Berth depth survey record."
+    },
+    {
+      "id": "mar-010",
+      "category": "Port and harbour operations",
+      "method": "POST",
+      "path": "/incidents/near-miss",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "vessel=MV+Example+Star&date=2026-12-23&summary=Stern+spring+line+parted+on+passage+during+berthing%3B+no+injuries%2C+no+damage.+Line+had+visible+chafe+at+the+fairlead.&lines_replaced=Yes&reported_by=Chief+Officer%2C+Example+Maritime+Agency",
+      "note": "Near-miss report from a vessel call."
+    },
+    {
+      "id": "ntw-001",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/api/changes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"ticket": "CHG-2026-44821", "service": "Monitoring collector access", "description": "Open TCP 8443 from 198.51.100.0/24 to 203.0.113.10 for the metrics agent (host agent-v2.example.com).", "window": "2026-12-24 02:00-03:00 UTC", "risk": "low", "rollback": "Remove the firewall rule and verify collector polling stops."},
+      "note": "Firewall change request for a monitoring agent."
+    },
+    {
+      "id": "ntw-002",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/changes/request",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "requester=N.+Osei&team=Core+Network&service=Aggregation+ring+3&window=2026-12-27+01%3A00-04%3A00+UTC&description=Re-splice+distribution+fibre+between+cabinet+12+and+cabinet+14%3B+expected+loss+of+protection+for+up+to+90+minutes.&approver=Change+Advisory+Board",
+      "note": "Network maintenance change request."
+    },
+    {
+      "id": "ntw-003",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/reports/maintenance",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Maintenance window report, ring 3, 27 December. Outage to 2 cells lasted 23 minutes; 96.4% call setup success rate across the site during the window. 214 subscribers on the affected cells; no customer complaints logged. Rollback not needed.\n",
+      "note": "Post-window maintenance report."
+    },
+    {
+      "id": "ntw-004",
+      "category": "Telecommunications network change requests",
+      "method": "GET",
+      "path": "/api/sites/SIT-0042/cells?status=degraded",
+      "note": "Cells in a degraded state at one site."
+    },
+    {
+      "id": "ntw-005",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/api/tickets/NOC-7712/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"author": "Night NOC", "time": "2026-12-23T01:05Z", "note": "Fibre cut between cabinets 12 and 14, route 3-1-2-1. Splice crew ETA 01:30. Traffic on protection path; packet loss under 0.1%. 214 subscribers affected at SIT-0042."},
+      "note": "NOC ticket note for a fibre cut."
+    },
+    {
+      "id": "ntw-006",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/provisioning/port-orders",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "exchange=EXA-12&msan=MSAN-12&frame=7&slot=3&service=Fibre+1+Gbit%2Fs&customer_ref=ORD-99214&install_date=2027-01-09&notes=Port+7%2F3+reserved%3B+line+test+passed+at+1.2+Gbit%2Fs",
+      "note": "Provisioning port order."
+    },
+    {
+      "id": "ntw-007",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/shift-handover",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Night shift handover, 23 December. Two priority 1 incidents open: SIT-0042 on mains power (rectifier on battery at 51.8 V, generator on standby, fuel 70%) and packet loss on ring 3 (fibre cut, crew on site). No planned works outstanding. Next handover 07:00.\n",
+      "note": "NOC shift handover notes."
+    },
+    {
+      "id": "ntw-008",
+      "category": "Telecommunications network change requests",
+      "method": "GET",
+      "path": "/api/links?ring=3&state=up",
+      "note": "Link states on one ring."
+    },
+    {
+      "id": "ntw-009",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/api/surveys/radio",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"site": "SIT-0042", "date": "2026-12-21", "readings": [{"sector": "1", "rsrp_dbm": -98, "sinr_db": 12}, {"sector": "2", "rsrp_dbm": -101, "sinr_db": 9}], "antenna_height_m": 24, "surveyor": "Field Ops team B", "conclusion": "Coverage adequate; sector 2 may need downtilt review."},
+      "note": "Radio survey results for a site."
+    },
+    {
+      "id": "ntw-010",
+      "category": "Telecommunications network change requests",
+      "method": "POST",
+      "path": "/capacity/request",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "site=SIT-0042&sector=2&current_utilisation=82%25&requested=Additional+carrier+on+band+7&target_date=2027-02-15&business_case=Seasonal+demand+at+the+retail+park%3B+18%25+growth+since+October.",
+      "note": "Capacity upgrade request."
+    },
+    {
+      "id": "lib-001",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/api/catalogue/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "The water supply of Exampleton, 1870-1930", "author": "H. M. Carrick", "publisher": "Example Press", "year": 2019, "isbn": "978-0-00-000000-0", "pages": 284, "size_cm": 22, "subjects": ["Water supply - history", "Municipal services"], "holding": "Central reading room, shelf 942.1 EXA"},
+      "note": "Catalogue record for a local history book."
+    },
+    {
+      "id": "lib-002",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/catalogue/new",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Ordnance+survey+field+notes%3A+Example+parish&author=Survey+Office&publication=Example+Press%2C+2019&collation=xii%2C+284+p.%3B+22+cm&subjects=Municipal+history%3B+Water+supply&item_barcode=31111000447182&price=18.99",
+      "note": "Simple catalogue entry from a form."
+    },
+    {
+      "id": "lib-003",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/shelflist/reading-room",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Shelf check on 22 December: 312 items on the reading-room shelves, 3 missing (shelf marks 942.1 EXA/4, 942.1 EXA/11 and 025.3 EXA/2), 1 damaged spine reported to conservation. Missing items listed for a stock search next week.\n",
+      "note": "Shelf check report."
+    },
+    {
+      "id": "lib-004",
+      "category": "Library and archive cataloguing",
+      "method": "GET",
+      "path": "/api/loans?status=overdue&branch=central",
+      "note": "Overdue loans at one branch."
+    },
+    {
+      "id": "lib-005",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/api/loans/ILL-2026-0412",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"interlibrary_loan": "ILL-2026-0412", "lender": "Example County Library", "item": "Bird survey of the Example valley", "received": "2026-12-20", "due_back": "2027-01-10", "borrower": "R. Blyth", "renewals": 0},
+      "note": "Interlibrary loan record."
+    },
+    {
+      "id": "lib-006",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/reservations",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "borrower_card=EX1234567&item_barcode=31111000447182&pickup_branch=Central+library&notify_by=SMS&expires=2026-12-30",
+      "note": "Reservation placed by a borrower."
+    },
+    {
+      "id": "lib-007",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/reports/monthly",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Monthly issues report, November. Issues 4,182; visits 9,640; holds filled 412; 68% of holds collected within two days. Evening opening sessions accounted for 31% of visits. Children's stock issued 1,204 items.\n",
+      "note": "Monthly library statistics report."
+    },
+    {
+      "id": "lib-008",
+      "category": "Library and archive cataloguing",
+      "method": "GET",
+      "path": "/api/catalogue?query=water+supply+history&format=full",
+      "note": "Catalogue search by keywords."
+    },
+    {
+      "id": "lib-009",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/api/donations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"donor": "Exampleton Civic Society", "received": "2026-12-19", "description": "42 boxes of local history papers, 1890-1970, including parish council minutes and drainage maps.", "condition": "Fair; some damp damage in boxes 17 to 22. Awaiting appraisal."},
+      "note": "Donation offer record."
+    },
+    {
+      "id": "lib-010",
+      "category": "Library and archive cataloguing",
+      "method": "POST",
+      "path": "/catalogue/withdraw",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "item_barcode=31111000338871&reason=Worn+beyond+repair&disposal=Recycle&approved_by=Collections+Librarian&notes=Replaced+by+the+2014+reprint.",
+      "note": "Withdrawal of a worn copy."
+    },
+    {
+      "id": "mus-001",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/objects/condition-report",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "object=1998.114&title=Oil+painting%2C+portrait+of+a+shipowner%2C+c.+1870&examiner=E.+Marsh&date=2026-12-21&condition=Minor+surface+dirt.+Small+losses+at+the+lower+right+edge%3B+frame+stable.&recommended_treatment=Surface+clean%3B+review+losses+in+12+months",
+      "note": "Condition report for a painting."
+    },
+    {
+      "id": "mus-002",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/api/objects/1998.114",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"location": "Store B, bay 4, shelf 2", "framed": true, "previous_report": "2019-06-04", "condition_before": "good", "condition_now": "fair", "stable": true, "treatment": "Surface clean and edge consolidation before loan"},
+      "note": "Object record update."
+    },
+    {
+      "id": "mus-003",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/galleries/3/environment",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Gallery 3 climate log, 22 December: 19.4 C and 51% RH at 08:00; 19.8 C and 49% RH at 16:00. Within the 45-55% band all day. No pest evidence in traps 1 to 6. UV readings flat at 18 microwatts per lumen.\n",
+      "note": "Daily climate log for a gallery."
+    },
+    {
+      "id": "mus-004",
+      "category": "Museum and heritage collection care",
+      "method": "GET",
+      "path": "/api/loans/outgoing?due=2027-01-01",
+      "note": "Outgoing loans due soon."
+    },
+    {
+      "id": "mus-005",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/api/loans/OL-1182",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"borrower": "Example City Museum", "objects": 3, "insurance_value_gbp": 120000, "start": "2027-02-01", "end": "2027-05-31", "courier": "Travels with courier", "status": "facilities report requested"},
+      "note": "Outgoing loan record."
+    },
+    {
+      "id": "mus-006",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/education/bookings",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "school=Exampleton+Primary+School&date=2027-01-14&pupils=32&age_group=Years+3+and+4&workshop=Victorian+toys&contact=j.morley%40example.com&lunch_space=Required&risk_assessment=School+brings+own",
+      "note": "School visit booking."
+    },
+    {
+      "id": "mus-007",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/reports/conservation",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Treatment completed on 1998.114: removed surface grime with soft brush and smoke sponge, consolidated flaking, left unvarnished. After treatment 12 photographs attached to the object record. Oven-dried sample not needed; no further work before the February loan.\n",
+      "note": "Conservation treatment summary."
+    },
+    {
+      "id": "mus-008",
+      "category": "Museum and heritage collection care",
+      "method": "GET",
+      "path": "/api/objects?collection=ceramics&on_display=0",
+      "note": "Ceramics held in store."
+    },
+    {
+      "id": "mus-009",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/api/acquisitions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "Gift", "donor": "Exampleton Civic Society", "items": ["Two 1930s railway posters (Example Junction and the coast line)"], "condition": "Good; light foxing on verso of one", "export_licence": "Not required", "committee_decision": "Accept subject to condition report"},
+      "note": "Acquisition proposal."
+    },
+    {
+      "id": "mus-010",
+      "category": "Museum and heritage collection care",
+      "method": "POST",
+      "path": "/api/visitors/feedback",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "visit_date=2026-12-20&rating=4+of+5&comment=Enjoyed+the+engine+room+exhibition+very+much.+Signs+near+the+stairs+could+be+clearer%3B+the+lift+felt+slow+on+a+busy+day.&email=v.anon%40example.com&wants_newsletter=No",
+      "note": "Visitor feedback about a museum visit."
+    },
+    {
+      "id": "aud-001",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/audit/2026/revenue/journal",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "entry=JE-2026-4418&date=2026-12-31&debit_account=1200+Accounts+receivable&debit=4200.00&credit_account=4000+Revenue&credit=3500.00&second_credit_account=2200+VAT+payable&second_credit=700.00&description=December+billing+run%2C+batch+12",
+      "note": "Revenue journal entry."
+    },
+    {
+      "id": "aud-002",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/api/audit/workpapers/rev-04",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"heading": "Revenue recognition over the December cut-off", "assertions": ["Occurrence", "Cut-off", "Accuracy"], "sample_size": 25, "exceptions": 0, "test": "Agreed invoice to dispatch note and bank receipt; no items dated after 31 December included.", "reviewer_sign_off": "2027-01-12"},
+      "note": "Audit workpaper for revenue cut-off."
+    },
+    {
+      "id": "aud-003",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/reports/variance",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Variance commentary to the November board pack. Revenue is 6.2% ahead of budget for November; gross margin fell from 41.8% to 40.1% on higher freight costs. A payroll accrual for period 11 was released in error and corrected in period 12, nil net effect.\n",
+      "note": "Variance commentary paragraph."
+    },
+    {
+      "id": "aud-004",
+      "category": "Audit and accounting working papers",
+      "method": "GET",
+      "path": "/api/ledger?account=4000&from=2026-11-01&to=2026-11-30&sort=date",
+      "note": "General ledger extract for an account and month."
+    },
+    {
+      "id": "aud-005",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/api/invoices/reconcile",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"batch": "AP-2026-12-19", "supplier": "Example Supplies Ltd", "purchase_invoices": 121, "matched": 118, "differences": [{"type": "price", "invoice": "4471", "amount": 12.4}, {"type": "price", "invoice": "4488", "amount": 3.1}, {"type": "missing_goods_receipt", "po": "PO-4471"}], "action": "Query raised with supplier for both price differences"},
+      "note": "Purchase invoice reconciliation batch."
+    },
+    {
+      "id": "aud-006",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/fixed-assets/additions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "asset=Delivery+van%2C+registration+EX26+ABC&cost=28400.00&date_in_service=2026-12-15&depreciation_months=60&method=Straight+line&residual_value=3200.00&location=Depot%2C+Exampleton",
+      "note": "Fixed asset addition."
+    },
+    {
+      "id": "aud-007",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/reports/management-letter",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Internal control observations for the year. Medium risk: three staff share the purchase ledger password, so entries cannot be attributed to one user. Low risk: the month-end checklist was not signed for September and October. Management comments requested by 31 January.\n",
+      "note": "Management letter observations."
+    },
+    {
+      "id": "aud-008",
+      "category": "Audit and accounting working papers",
+      "method": "GET",
+      "path": "/api/audit/findings?status=open",
+      "note": "Open audit findings."
+    },
+    {
+      "id": "aud-009",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/api/audit/workpapers/stock-02",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"location": "Warehouse B", "count_date": "2026-12-18", "lines_tested": 300, "lines_counted": 12, "variances": [{"item": "SKU-04412", "variance_units": -3, "value": 42.6}], "conclusion": "Variance below trivial threshold; no adjustment proposed."},
+      "note": "Inventory count workpaper."
+    },
+    {
+      "id": "aud-010",
+      "category": "Audit and accounting working papers",
+      "method": "POST",
+      "path": "/api/confirmation-letter",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "recipient=Example+Bank+plc&as_of=2026-12-31&account=Business+current+account+ending+4471&balances=All+balances%2C+guarantees+and+security+at+the+balance+sheet+date&reply_by=2027-01-20&contact=audit%40example.com",
+      "note": "Bank confirmation letter request."
+    },
+    {
+      "id": "pha-001",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/dispensary/labels",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "prescription=RX-88412&patient=M.+Hollis&drug=Amoxicillin+500+mg+capsules&sig=One+capsule+three+times+daily+for+7+days&quantity=21&date=2026-12-22&pharmacist=S.+Iqbal",
+      "note": "Prescription label data."
+    },
+    {
+      "id": "pha-002",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/api/dispensary/stock-check",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"drug": "Amoxicillin 500 mg capsules", "packs_on_shelf": 184, "quarantine": {"packs": 12, "reason": "short expiry 2027-01"}, "reorder_level": 60, "supplier": "Example Wholesale"},
+      "note": "Stock check for one product."
+    },
+    {
+      "id": "pha-003",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/reports/controlled-drugs",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Controlled drugs balance check, 22 December. Morphine sulfate 10 mg/ml injection: 36 ampoules; register balance 36, count agrees. Midazolam 5 mg/ml: 18 ampoules, agrees. Register signed by two staff; next check 2027-01-05.\n",
+      "note": "Controlled drugs register check."
+    },
+    {
+      "id": "pha-004",
+      "category": "Pharmacy and dispensary records",
+      "method": "GET",
+      "path": "/api/prescriptions?status=awaiting-stock&date=2026-12-22",
+      "note": "Prescriptions waiting for stock."
+    },
+    {
+      "id": "pha-005",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/api/prescriptions/RX-88412/dispense",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"items": [{"drug": "Amoxicillin 500 mg capsules", "batch": "AM500-26F", "expiry": "2028-05", "quantity": 21}], "counselling": "Patient advised to finish the full course and to report rash or diarrhoea.", "collected_by": "Patient", "date": "2026-12-22"},
+      "note": "Dispensing record."
+    },
+    {
+      "id": "pha-006",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/api/refills/request",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=M.+Hollis&drug=Ramipril+5+mg+tablets&quantity=28&last_dispensed=2026-11-20&requested_by=Patient+online&preferred_pharmacy=Exampleton+High+Street",
+      "note": "Repeat prescription request."
+    },
+    {
+      "id": "pha-007",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/reports/daily",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Dispensary day summary, 22 December. 146 items dispensed, 32% through the repeat service. Four owing notes outstanding (two expected tomorrow). Two deliveries to care homes at 14:00. Fridge readings within range all day.\n",
+      "note": "Daily dispensary summary."
+    },
+    {
+      "id": "pha-008",
+      "category": "Pharmacy and dispensary records",
+      "method": "GET",
+      "path": "/api/drugs/interactions?list=ramipril,ibuprofen",
+      "note": "Interaction check for two drugs."
+    },
+    {
+      "id": "pha-009",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/api/temperature/log",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"unit": "Fridge 1 (dispensary)", "readings_c": {"am": 4.1, "pm": 3.8, "min": 3.2, "max": 4.6}, "within_range": true, "excursion": false, "checked_by": "S. Iqbal"},
+      "note": "Fridge temperature log."
+    },
+    {
+      "id": "pha-010",
+      "category": "Pharmacy and dispensary records",
+      "method": "POST",
+      "path": "/api/procurement/order",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "wholesaler=Example+Wholesale&lines=10&delivery=2026-12-23+am&order_ref=PO-PH-2212&urgent=No&note=Includes+salbutamol+inhalers+to+bring+stock+back+above+reorder+level.",
+      "note": "Wholesaler order."
+    },
+    {
+      "id": "wtr-001",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/plant/works-01/log",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "shift=Day&date=2026-12-22&operator=K.+Mensah&raw_turbidity_ntu=1.8&clarified_ntu=0.4&filtered_ntu=0.07&chlorine_residual_mg_l=0.42&ph=7.3&notes=Backwash+filter+3+at+10%3A15.",
+      "note": "Shift reading log for a water treatment works."
+    },
+    {
+      "id": "wtr-002",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/api/works/W-01/samples",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"works": "W-01", "sample_point": "Final water, outlet", "time": "2026-12-22T11:00Z", "turbidity_ntu": 0.07, "colour_hazen": 3, "chlorine_free_mg_l": 0.42, "taken_by": "K. Mensah", "compliance": "pass"},
+      "note": "Sample result at a treatment works."
+    },
+    {
+      "id": "wtr-003",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/reports/outfalls",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Works outfall report, 22 December. Flow 1,840 cubic metres per hour, dry weather. Ammonia 0.6 mg/L, suspended solids 7 mg/L, BOD 3.1 mg/L, all within permit conditions. No storm discharges during the day.\n",
+      "note": "Outfall report for a treatment works."
+    },
+    {
+      "id": "wtr-004",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "GET",
+      "path": "/api/permits/W-01/readings?from=2026-12-15&to=2026-12-22",
+      "note": "Permit readings for a week."
+    },
+    {
+      "id": "wtr-005",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/api/maintenance/workorders",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"asset": "Pump 2, high lift", "job": "Replace mechanical seal", "isolated": true, "run_hours": 14208, "planned_date": "2026-12-27", "parts": ["Seal kit 35 mm", "Gasket set"], "priority": "routine"},
+      "note": "Maintenance work order for a pump."
+    },
+    {
+      "id": "wtr-006",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/api/pump-stations/PS-14/telemetry",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "station=PS-14&wet_well_level_m=2.1&pump_1=Running&pump_2=Standby&alarms=None&flow_l_s=48&received=2026-12-22+13%3A00",
+      "note": "Pump station telemetry snapshot."
+    },
+    {
+      "id": "wtr-007",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/reports/storm",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Storm overflow at CSO 14: event start 21:40, end 23:05 on 21 December. Rainfall in the catchment 14.2 mm. Regulator notified within 24 hours, reference SO-2026-222. Monitor battery replaced at the same visit.\n",
+      "note": "Storm overflow report."
+    },
+    {
+      "id": "wtr-008",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "GET",
+      "path": "/api/works/W-01/chemicals",
+      "note": "Chemical stocks at a works."
+    },
+    {
+      "id": "wtr-009",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/api/samples/lab",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sample": "W-01/2026/1187", "type": "Bacteriological", "coliforms_cfu_100ml": 0, "e_coli_cfu_100ml": 0, "incubated_hours": 24, "analyst": "T. Griffiths", "result": "pass", "next_due": "2026-12-29"},
+      "note": "Bacteriological sample result."
+    },
+    {
+      "id": "wtr-010",
+      "category": "Water and wastewater treatment plant logs",
+      "method": "POST",
+      "path": "/api/incidents",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "alarm=Reservoir+level+low&level_m=3.1&threshold_m=3.5&action=Switched+to+supply+direct+from+works%3B+customers+on+high+ground+may+see+lower+pressure+until+16%3A00.&raised_by=SCADA+auto-alarm&resolved=Monitoring",
+      "note": "Alarm raised for a low reservoir."
+    },
+    {
+      "id": "wst-001",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/routes/2026-12-22/completion",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "round=R-14&vehicle=EX26+WST&crew=3&bins_presented=312&bins_collected=308&missed=4&reason_missed=Access+blocked+by+parked+vehicles+%282%29%2C+side+waste+only+%282%29&notes=Round+finished+14%3A10%3B+vehicle+tipped+at+transfer+station+12%3A40.",
+      "note": "Collection round completion record."
+    },
+    {
+      "id": "wst-002",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/api/collections/household",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"round": "R-14", "stream": "Residual", "weight_t": 8.2, "vehicle": "EX26 WST", "tipped_at": "2026-12-22T12:40Z", "contamination_noted": "glass in two bins on Mill Street"},
+      "note": "Household waste collection record."
+    },
+    {
+      "id": "wst-003",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/reports/weighbridge",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Weighbridge tickets, 22 December: 8 loads to landfill (18.4 t), 3 loads to the materials recovery facility (6.1 t), 1 load garden waste (2.9 t). Diversion rate 34%. One load exceeded the vehicle weight limit check and was re-weighed, ticket 5521.\n",
+      "note": "Weighbridge summary report."
+    },
+    {
+      "id": "wst-004",
+      "category": "Waste collection and recycling operations",
+      "method": "GET",
+      "path": "/api/routes?day=Tuesday&depot=north",
+      "note": "Collection routes from one depot."
+    },
+    {
+      "id": "wst-005",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/api/contamination",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"street": "Elm Street", "round": "R-14", "bin_count": 24, "sample_size": 24, "contaminated": 6, "contaminants": ["glass in residual", "food waste in recycling"], "action": "Tagged bins left with an advisory notice; leaflet drop planned"},
+      "note": "Contamination survey on a round."
+    },
+    {
+      "id": "wst-006",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/api/missed-collections",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "address=18+Example+Road%2C+Exampleton&reported_on=2026-12-22&reason=Vehicle+blocked+by+parked+cars&rebook=2026-12-24&stream=Residual&contact=residents%40example.com",
+      "note": "Missed collection report."
+    },
+    {
+      "id": "wst-007",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/shift-report",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Crew 3 shift report, 22 December. One health and safety near miss at 09:15 when a pedestrian stepped in front of a reversing vehicle at the kerb, no contact made. Vehicle defect logged: nearside mirror cracked, booked for repair 23 December. Crew left site at 14:30.\n",
+      "note": "Shift report from a collection crew."
+    },
+    {
+      "id": "wst-008",
+      "category": "Waste collection and recycling operations",
+      "method": "GET",
+      "path": "/api/sites?type=recycling-centre",
+      "note": "Recycling centres."
+    },
+    {
+      "id": "wst-009",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/api/bookings/bulky-waste",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"address": "5 Chapel Close, Exampleton", "items": ["1 sofa", "1 fridge", "2 mattresses"], "slot": "2026-12-29 08:00-12:30", "charge": 25.0, "currency": "GBP", "access": "Items to be left at the kerbside by 07:30"},
+      "note": "Bulky waste collection booking."
+    },
+    {
+      "id": "wst-010",
+      "category": "Waste collection and recycling operations",
+      "method": "POST",
+      "path": "/api/permits/waste-transfer",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "transfer_note=WTN-2026-88214&epermit=EP-4471&ewc_code=20+03+01&tonnes=4.6&carrier=Example+Waste+Haulage+Ltd&destination=Exampleton+transfer+station&collected_from=Mill+Lane+bring+site",
+      "note": "Waste transfer note."
     }
 
   ]

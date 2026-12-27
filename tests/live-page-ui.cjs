@@ -969,6 +969,73 @@ function feedFrom(params) {
     await page.getByRole("button", { name: "Resume", exact: true }).click();
     await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
 
+    // A range change while paused must keep the waiting count correct (issue
+    // #744). The paused poll has to survive the reset and keep counting only
+    // the requests that arrive from now on. Before the fix the reset cancelled
+    // the paused poll and froze the count, or a stale timer kept a second loop
+    // alive that recounted the whole ~120-event feed as waiting. Assert both:
+    // the count stays far below the stale feed size and it keeps climbing.
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
+    addEvents = true;
+    await page.locator("#live-figs").filter({ hasText: /Paused, [1-9]/ }).waitFor({ timeout: 8000 });
+    const readWaiting = async () => {
+      const text = (await page.locator("#live-figs").textContent()) || "";
+      const m = text.match(/Paused, ([\d,]+) waiting/);
+      return m ? Number(m[1].replace(/,/g, "")) : -1;
+    };
+    const waitForWaitingAbove = async (n) => {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        if ((await readWaiting()) > n) return true;
+        await page.waitForTimeout(100);
+      }
+      return false;
+    };
+    await page.getByRole("button", { name: "5 min", exact: true }).click();
+    await page.waitForTimeout(1500);
+    const waitingAfter = await readWaiting();
+    assert.ok(
+      waitingAfter < 50,
+      "the waiting count after a range change excludes the stale feed (saw " +
+        waitingAfter +
+        ")",
+    );
+    assert.ok(
+      await waitForWaitingAbove(waitingAfter),
+      "the paused poll keeps counting after a range change (" + waitingAfter + ")",
+    );
+    addEvents = false;
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+
+    // Clearing a filter while paused must not count the wider feed as waiting
+    // (issue #744). The last feed was fetched with the application filter, so
+    // seeding from it misses every other application's events, which the
+    // paused poll then fetches and would count as waiting.
+    await page.locator(".live-app").first().click();
+    await page.locator("#live-chips").filter({ hasText: "App:" }).waitFor();
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
+    await page.waitForTimeout(1200);
+    assert.equal(await readWaiting(), 0, "a pause with no new requests counts nothing waiting");
+    await page.locator("#live-chips [data-clear-all]").click();
+    await page.waitForTimeout(1500);
+    const widenedWaiting = await readWaiting();
+    assert.ok(
+      widenedWaiting < 10,
+      "clearing a filter while paused does not count the wider feed as waiting (saw " +
+        widenedWaiting +
+        ")",
+    );
+    addEvents = true;
+    assert.ok(
+      await waitForWaitingAbove(widenedWaiting),
+      "the paused poll keeps counting after the filter is cleared (" + widenedWaiting + ")",
+    );
+    addEvents = false;
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+
     // Wall view fills the screen and Escape leaves it
     await page.getByRole("button", { name: "Wall view", exact: true }).click();
     await page.locator(".live-page.wall").waitFor();

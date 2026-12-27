@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -259,6 +258,16 @@ func expandHeldOutJSON(value any) (any, error) {
 			expanded[key] = value
 		}
 		return expanded, nil
+	case *heldOutJSONObject:
+		expanded := &heldOutJSONObject{values: make(map[string]any, len(typed.keys))}
+		for _, key := range typed.keys {
+			value, e := expandHeldOutJSON(typed.values[key])
+			if e != nil {
+				return nil, fmt.Errorf("body_json field %q: %w", key, e)
+			}
+			expanded.set(key, value)
+		}
+		return expanded, nil
 	case []any:
 		expanded := make([]any, len(typed))
 		for index, item := range typed {
@@ -299,13 +308,11 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 		if e != nil {
 			t.Fatal(e)
 		}
-		var document struct {
-			Cases []map[string]any `json:"cases"`
+		cases, e := decodeHeldOutCases(raw)
+		if e != nil {
+			t.Fatalf("%s: %v", entry.Name(), e)
 		}
-		if e = json.Unmarshal(raw, &document); e != nil {
-			t.Fatal(e)
-		}
-		classes[entry.Name()] = document.Cases
+		classes[entry.Name()] = cases
 	}
 	return classes
 }
