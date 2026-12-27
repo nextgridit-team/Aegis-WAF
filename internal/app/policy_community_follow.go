@@ -407,8 +407,10 @@ func pinCommunityFollowers(ctx context.Context, tx pgx.Tx, sourceID int64) error
 // feedSyncSummary reports what an official catalogue sync changed in follower
 // policies, including the rules follow-mode operators keep deselected.
 type feedSyncSummary struct {
-	PoliciesUpdated int `json:"policies_updated"`
-	RulesDeselected int `json:"rules_deselected"`
+	PoliciesUpdated int     `json:"policies_updated"`
+	RulesDeselected int     `json:"rules_deselected"`
+	RulesAdded      []int64 `json:"rules_added"`
+	RulesUpdated    []int64 `json:"rules_updated"`
 }
 
 // followedPolicy is one enabled follower policy loaded for a catalogue sync.

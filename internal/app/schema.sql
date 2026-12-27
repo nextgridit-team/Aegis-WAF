@@ -760,10 +760,30 @@ CREATE INDEX IF NOT EXISTS agent_proposals_key_open ON agent_proposals(key_id,st
 CREATE INDEX IF NOT EXISTS agent_proposals_status ON agent_proposals(status,expires_at);
 INSERT INTO schema_version VALUES (57) ON CONFLICT DO NOTHING;
 
--- Version 58: rule retirement metadata and curated default selection (#67).
+-- Version 58: observed API endpoint traffic (API contract stage 1, #593).
+-- First seen, last seen and request count per observed endpoint, keyed by
+-- application, method and path so the statistics live apart from api_endpoints
+-- (which every import replaces wholesale) and survive a contract re-import.
+-- declared is reclassified against the current inventory on each import and
+-- on each observation; undeclared rows are capped per application and pruned
+-- to the most recently seen ones.
+CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  method text NOT NULL,
+  path text NOT NULL,
+  declared boolean NOT NULL,
+  first_seen timestamptz NOT NULL,
+  last_seen timestamptz NOT NULL,
+  request_count bigint NOT NULL,
+  PRIMARY KEY(site_id, method, path)
+);
+CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
+INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
+
+-- Version 59: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
 -- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
 -- no existing row is rewritten.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;

@@ -15,6 +15,7 @@ func TestAccessSpoolEventRoundtrip(t *testing.T) {
 		policyID: 5, policyRevision: 7, policyName: "p", fingerprint: "fp", at: at,
 		site: 9, method: "POST", status: 403, duration: 17, upstreamUS: 1234, peer: "198.51.100.7",
 		pathClass: "api", results: []RuleResult{{RuleID: 942100, Action: "block"}}, violations: []contractViolation{{Endpoint: "POST /t", Field: "body.name", Rule: "required"}}, country: "US",
+		contractMethod: "POST", contractPath: "/t", contractDeclared: true,
 		blocked: true, signals: []string{"managed_signature"}, exemptions: []string{"bot"},
 		evidence: &evidenceEvent{id: "ev1", at: at, site: 9, expires: at.Add(time.Hour), data: []byte(`{"k":"v"}`)},
 	}
@@ -55,6 +56,9 @@ func TestAccessSpoolEventRoundtrip(t *testing.T) {
 	}
 	if len(back.violations) != 1 || back.violations[0].Endpoint != "POST /t" || back.violations[0].Field != "body.name" || back.violations[0].Rule != "required" {
 		t.Fatalf("contract violations lost: %+v", back.violations)
+	}
+	if back.contractMethod != "POST" || back.contractPath != "/t" || !back.contractDeclared {
+		t.Fatalf("observed contract endpoint lost: %s %s %v", back.contractMethod, back.contractPath, back.contractDeclared)
 	}
 	if back.evidence == nil || back.evidence.id != "ev1" || string(back.evidence.data) != `{"k":"v"}` || !back.evidence.expires.Equal(original.evidence.expires) {
 		t.Fatalf("evidence lost: %+v", back.evidence)

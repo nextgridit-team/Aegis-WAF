@@ -84,6 +84,9 @@ func contractStore(ctx context.Context, tx pgx.Tx, site int64, parsed contractPa
 	if e := contractReplaceEndpoints(ctx, tx, site, contractID, parsed.endpoints); e != nil {
 		return 0, e
 	}
+	if e := contractReclassifyTraffic(ctx, tx, site); e != nil {
+		return 0, e
+	}
 	if e := audit(ctx, tx, actor, "api_contract.imported",
 		fmt.Sprintf("site:%d endpoints:%d contract:%d", site, len(parsed.endpoints), contractID)); e != nil {
 		return 0, e
@@ -190,23 +193,7 @@ func (a *App) apiContractEndpoints(w http.ResponseWriter, r *http.Request, _ ide
 	if e != nil {
 		return invalid("site id must be an integer")
 	}
-	ctx := r.Context()
-	var contractID int64
-	if e = a.db.QueryRow(ctx,
-		"SELECT id FROM api_contracts WHERE site_id=$1 ORDER BY id DESC LIMIT 1", site).Scan(&contractID); e != nil {
-		if errors.Is(e, pgx.ErrNoRows) {
-			return apiError{404, "no API contract imported"}
-		}
-		return e
-	}
-	rows, e := a.db.Query(ctx,
-		"SELECT method,path,parameters,content_types FROM api_endpoints WHERE site_id=$1 AND contract_id=$2 ORDER BY path,method",
-		site, contractID)
-	if e != nil {
-		return e
-	}
-	defer rows.Close()
-	endpoints, e := contractScanEndpoints(rows)
+	endpoints, e := a.contractInventory(r.Context(), site)
 	if e != nil {
 		return e
 	}

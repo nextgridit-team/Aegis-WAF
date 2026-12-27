@@ -166,22 +166,87 @@ func writeDetectionPack(ctx context.Context, tx pgx.Tx, commit catalogueCommit, 
 	return e
 }
 
-// writeCatalogueItems upserts every rule row and marks it available.
-func writeCatalogueItems(ctx context.Context, tx pgx.Tx, commit catalogueCommit) error {
+// catalogueRuleChange names one catalogue row added or revised by an import.
+type catalogueRuleChange struct {
+	ID      int64
+	EntryID string
+}
+
+// catalogueChanges lists the rows a catalogue import added or revised.
+type catalogueChanges struct {
+	Added   []catalogueRuleChange
+	Updated []catalogueRuleChange
+}
+
+// catalogueRowState is the committed state of one catalogue row before an
+// import, used to classify the import's changes.
+type catalogueRowState struct {
+	Revision  int
+	Digest    string
+	Available bool
+}
+
+// catalogueRows reads the committed catalogue rows of one source keyed by
+// entry id.
+func catalogueRows(ctx context.Context, tx pgx.Tx, feedID int64) (map[string]catalogueRowState, error) {
+	rows, e := tx.Query(ctx, "SELECT entry_id,revision,digest,available FROM rule_catalog WHERE feed_id=$1", feedID)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := map[string]catalogueRowState{}
+	for rows.Next() {
+		var entry string
+		var state catalogueRowState
+		if e = rows.Scan(&entry, &state.Revision, &state.Digest, &state.Available); e != nil {
+			return nil, e
+		}
+		out[entry] = state
+	}
+	return out, rows.Err()
+}
+
+// writeCatalogueItems upserts every rule row, marks it available and records
+// which rows were added or revised. A row whose revision, digest, contents and
+// availability are unchanged keeps its updated_at, so updated_since reports
+// only real catalogue changes.
+func writeCatalogueItems(ctx context.Context, tx pgx.Tx, commit catalogueCommit, existing map[string]catalogueRowState) (catalogueChanges, error) {
+	changes := catalogueChanges{Added: []catalogueRuleChange{}, Updated: []catalogueRuleChange{}}
 	for _, item := range commit.Items {
 		spec, e := json.Marshal(item.File.Rule)
 		if e != nil {
-			return e
+			return changes, e
 		}
 		meta, e := json.Marshal(item.File.catalogueMetadata)
 		if e != nil {
-			return e
+			return changes, e
 		}
-		if _, e = tx.Exec(ctx, "INSERT INTO rule_catalog(feed_id,entry_id,revision,digest,spec,metadata) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(feed_id,entry_id) DO UPDATE SET revision=excluded.revision,digest=excluded.digest,spec=excluded.spec,metadata=excluded.metadata,available=true,updated_at=now()", commit.ID, item.File.ID, item.File.Revision, item.Digest, spec, meta); e != nil {
-			return e
+		var id int64
+		if e = tx.QueryRow(ctx, `INSERT INTO rule_catalog(feed_id,entry_id,revision,digest,spec,metadata) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(feed_id,entry_id) DO UPDATE SET revision=excluded.revision,digest=excluded.digest,spec=excluded.spec,metadata=excluded.metadata,available=true,updated_at=CASE WHEN rule_catalog.available AND rule_catalog.revision=excluded.revision AND rule_catalog.digest=excluded.digest AND rule_catalog.spec IS NOT DISTINCT FROM excluded.spec AND rule_catalog.metadata IS NOT DISTINCT FROM excluded.metadata THEN rule_catalog.updated_at ELSE now() END RETURNING id`, commit.ID, item.File.ID, item.File.Revision, item.Digest, spec, meta).Scan(&id); e != nil {
+			return changes, e
+		}
+		old, exists := existing[item.File.ID]
+		change := catalogueRuleChange{ID: id, EntryID: item.File.ID}
+		switch {
+		case !exists:
+			changes.Added = append(changes.Added, change)
+		case old.Revision != item.File.Revision || old.Digest != item.Digest || !old.Available:
+			changes.Updated = append(changes.Updated, change)
 		}
 	}
-	return nil
+	return changes, nil
+}
+
+// withdrawCatalogueItems marks rows missing from the new release unavailable,
+// touching only rows that were available so an unchanged re-sync leaves every
+// updated_at untouched.
+func withdrawCatalogueItems(ctx context.Context, tx pgx.Tx, commit catalogueCommit) error {
+	entryIDs := make([]string, 0, len(commit.Items))
+	for _, item := range commit.Items {
+		entryIDs = append(entryIDs, item.File.ID)
+	}
+	_, e := tx.Exec(ctx, "UPDATE rule_catalog SET available=false,updated_at=now() WHERE feed_id=$1 AND available AND entry_id<>ALL($2::text[])", commit.ID, entryIDs)
+	return e
 }
 
 // catalogueCounts captures the pre-import counts so the growth caps bound
@@ -197,16 +262,17 @@ func catalogueCounts(ctx context.Context, tx pgx.Tx, id int64, limits *growthLim
 	return before, totalBefore, nil
 }
 
-// writeCatalogue withdraws the feed's unavailable rows, replaces the
-// detection pack and upserts the rule rows.
-func writeCatalogue(ctx context.Context, tx pgx.Tx, commit catalogueCommit, packDigest string) error {
-	if _, e := tx.Exec(ctx, "UPDATE rule_catalog SET available=false WHERE feed_id=$1", commit.ID); e != nil {
-		return e
-	}
+// writeCatalogue replaces the detection pack and rule rows and withdraws the
+// entries missing from the release.
+func writeCatalogue(ctx context.Context, tx pgx.Tx, commit catalogueCommit, existing map[string]catalogueRowState, packDigest string) (catalogueChanges, error) {
 	if e := writeDetectionPack(ctx, tx, commit, packDigest); e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
-	return writeCatalogueItems(ctx, tx, commit)
+	changes, e := writeCatalogueItems(ctx, tx, commit, existing)
+	if e != nil {
+		return changes, e
+	}
+	return changes, withdrawCatalogueItems(ctx, tx, commit)
 }
 
 // publishCatalogue records the new manifest revision and serializes the
@@ -224,37 +290,40 @@ func publishCatalogue(ctx context.Context, tx pgx.Tx, id int64, state manifestSt
 	return nil
 }
 
-func commitCatalogue(ctx context.Context, tx pgx.Tx, commit catalogueCommit) error {
+func commitCatalogue(ctx context.Context, tx pgx.Tx, commit catalogueCommit) (catalogueChanges, error) {
 	digest, e := checkManifestRevision(ctx, tx, commit)
 	if e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
 	if e := checkRuleRevisions(ctx, tx, commit); e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
 	packDigest, e := detectionPackDigest(commit.Detections)
 	if e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
 	if e := checkPackRevision(ctx, tx, commit, packDigest); e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
 	before, totalBefore, e := catalogueCounts(ctx, tx, commit.ID, commit.Limits)
 	if e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
-	if e := writeCatalogue(ctx, tx, commit, packDigest); e != nil {
-		return e
+	existing, e := catalogueRows(ctx, tx, commit.ID)
+	if e != nil {
+		return catalogueChanges{}, e
+	}
+	changes, e := writeCatalogue(ctx, tx, commit, existing, packDigest)
+	if e != nil {
+		return catalogueChanges{}, e
 	}
 	if e := checkCatalogueGrowth(ctx, tx, commit.ID, commit.Limits, before, totalBefore); e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
-	return publishCatalogue(ctx, tx, commit.ID, digest)
+	return changes, publishCatalogue(ctx, tx, commit.ID, digest)
 }
 func catalogueAPI(a *App, m *http.ServeMux) {
-	m.HandleFunc("GET /api/rule-catalog", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT c.id,c.feed_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.metadata->>'pack' AS pack,c.metadata->'cves' AS cves,f.name AS feed_name,c.available,(coalesce(c.metadata->>'deprecated_by','') <> '') AS retired,coalesce(c.metadata->>'deprecated_by','') AS replaced_by,((f.url='`+communityFeedURL+`' AND EXISTS(SELECT 1 FROM built_in_rule_feeds b WHERE b.key='aegis-community' AND b.feed_id=f.id)) AND (coalesce(jsonb_exists(f.selection->'recommended',c.entry_id),false) OR (NOT coalesce(f.selection ? 'recommended',false) AND coalesce(c.metadata->>'deprecated_by','')=''))) AS recommended,(f.url='`+communityFeedURL+`' AND EXISTS(SELECT 1 FROM built_in_rule_feeds b WHERE b.key='aegis-community' AND b.feed_id=f.id)) AS official FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available ORDER BY c.id`)
-	}))
+	m.HandleFunc("GET /api/rule-catalog", a.wrap(true, a.listRuleCatalogue))
 }
 func (a *App) listCatalogueItems(w http.ResponseWriter, r *http.Request, id int64) error {
 	return a.list(w, r, `SELECT c.id AS catalog_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.available,(coalesce(c.metadata->>'deprecated_by','') <> '') AS retired,coalesce(c.metadata->>'deprecated_by','') AS replaced_by,
