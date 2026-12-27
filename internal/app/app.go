@@ -30,7 +30,7 @@ var schema string
 // skips the schema statements, so a replica starting beside a running one takes
 // no table locks against that replica's workers; an empty or older database
 // runs them.
-const latestSchemaVersion = 56
+const latestSchemaVersion = 57
 
 type Site struct {
 	AccessRequired    bool                `json:"access_required"`
