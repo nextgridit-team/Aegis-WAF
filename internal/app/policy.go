@@ -823,11 +823,15 @@ func recordPolicySave(ctx context.Context, tx pgx.Tx, record policySaveRecord) e
 	return audit(ctx, tx, actor, "policy.saved", strconv.FormatInt(id, 10))
 }
 func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot) error {
+	overrides := snapshotOverrides{}
+	if value, ok := ctx.Value(snapshotOverridesKey{}).(snapshotOverrides); ok {
+		overrides = value
+	}
 	catalog, e := loadAddressCatalog(ctx, tx)
 	if e != nil {
 		return e
 	}
-	scopes, e := loadPolicyScopes(ctx, tx, 0, nil)
+	scopes, e := loadPolicyScopes(ctx, tx, overrides.PolicyID, overrides.PolicySpec)
 	if e != nil {
 		return e
 	}
@@ -963,6 +967,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
 	m.HandleFunc("POST /api/policies/{id}/edits", a.wrap(true, a.editPolicy))
+	policyRuleSetAPI(a, m)
 	m.HandleFunc("POST /api/policies/{id}/canary", a.wrap(true, a.submitCanary))
 	m.HandleFunc("GET /api/policies/{id}/canary", a.wrap(true, a.canaryStateEndpoint))
 	m.HandleFunc("POST /api/policies/{id}/canary/promote", a.wrap(true, a.promoteCanaryEndpoint))

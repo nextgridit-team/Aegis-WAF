@@ -706,10 +706,36 @@ CREATE INDEX IF NOT EXISTS emergency_rules_site_active ON emergency_rules(site_i
 CREATE INDEX IF NOT EXISTS emergency_rules_warning ON emergency_rules(warning_at) WHERE cancelled_at IS NULL AND NOT permanent AND warned_at IS NULL;
 INSERT INTO schema_version VALUES (55) ON CONFLICT DO NOTHING;
 
--- Version 56: rule retirement metadata and curated default selection (#67).
+-- Version 56: one-step policy rule set switches and their return (#716). A
+-- switch swaps only the policy's managed signature set and drops exclusions
+-- that no longer exist in the target set; the complete prior managed
+-- signature settings are kept here so one click can go back. History keeps
+-- every switch and return in the audit log, and rows are retained after a
+-- rollback or when a later switch supersedes them.
+CREATE TABLE IF NOT EXISTS policy_rule_set_switches(
+  id bigserial PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  from_set_id text NOT NULL,
+  to_set_id text NOT NULL,
+  from_version text NOT NULL,
+  to_version text NOT NULL,
+  from_managed jsonb NOT NULL,
+  to_managed jsonb NOT NULL,
+  from_revision bigint NOT NULL,
+  to_revision bigint NOT NULL,
+  actor text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  rolled_back_at timestamptz,
+  rolled_back_by text NOT NULL DEFAULT '',
+  superseded_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS policy_rule_set_switches_open ON policy_rule_set_switches(policy_id, id DESC) WHERE rolled_back_at IS NULL AND superseded_at IS NULL;
+INSERT INTO schema_version VALUES (56) ON CONFLICT DO NOTHING;
+
+-- Version 57: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
 -- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
 -- no existing row is rewritten.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (56) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (57) ON CONFLICT DO NOTHING;

@@ -112,6 +112,12 @@ Native rules use deterministic matching and blocking; managed CRS uses its own a
 
 MCP agents must simulate the exact protection mutation and provide a fresh `simulation_id`; dashboard administrators continue using session/CSRF authorization. Rules, CIDR lists and TLS configuration compile into a new snapshot before an atomic swap. Open requests keep their admitted configuration; new requests use the refreshed one. [Agent safety gate](agent-access.md#required-simulation-before-live-protection-changes) · [Reload behavior](architecture.md#atomic-reload-and-active-connections).
 
+## Older rule set notice and one-step switch
+
+After an Aegis upgrade, policies that were saved with the previous bundled OWASP CRS set keep that stored set. **Policies** shows a notice for each one with the policy's version and the bundled version, whether the newer set contains security fixes, and a **Review switch** step. Curated sets stay on their frozen source and the notice explains that their selected detections need an upstream review before switching.
+
+**Review switch** first lists exclusions that no longer fit the new set, then shows the effect on the recorded traffic of the applications assigned to the policy: how many recorded requests were re-evaluated, how many would be newly blocked or newly allowed, how many are unknown, and what the records cannot show (request bodies, unrecorded headers and live rate state are not recorded). The switch itself is one step: it keeps sensitivity, limits, modes and fitting exclusions, drops the exclusions shown first, and a **Return** action restores the previous set and settings. Every switch and return is in the audit log, and agents use the same permission and simulation gate as other policy changes. The full API is in the [management API](management-api/17-policy-api.md#policy-rule-set-updates).
+
 ## Deception client-risk weights saved as zero
 
 Earlier dashboard editors sent only five of the seven `client_risk.weights` keys, so policies saved with client risk enabled could store `trap_path` and `canary_trip` at 0 instead of the API defaults 8 and 100. The **Policies** page shows a notice for every such policy and says in plain words what the two signals do — trap-path weight scores requests to decoy routes legitimate clients never request, and canary-trip weight scores requests carrying a planted decoy credential — and that both are off now. Nothing changes automatically on upgrade or load.

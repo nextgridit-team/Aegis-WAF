@@ -29,6 +29,12 @@ var baselineVariants = []baselineVariant{
 // Initialization is serialized by the schema advisory lock. The marker survives
 // deletion, so an administrator's edits/deletion are never undone on restart.
 func seedBaselinePolicy(ctx context.Context, tx pgx.Tx) error {
+	// Keep the bundled set row available after every upgrade, so existing
+	// policies can show the older-set notice and switch to it without a
+	// separate load step. Loading a set changes no policy.
+	if _, e := ensureBundledSignatureSetRow(ctx, tx); e != nil {
+		return e
+	}
 	for _, variant := range baselineVariants {
 		if e := provisionBaselineVariant(ctx, tx, variant); e != nil {
 			return e
