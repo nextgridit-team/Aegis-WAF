@@ -58,7 +58,7 @@ var (
 	// systemDatabases are the databases USE is read for at the start of a value.
 	systemDatabases = wordSet(`master msdb model tempdb mysql information_schema performance_schema sys`)
 	// midlineGrantPrivileges lists the privilege words GRANT can start with.
-	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint connect control create delete drop event exec execute function impersonate index insert lock privilege privileges process receive references reload replication role routine schema select server showplan shutdown table take trigger update usage user view`)
+	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint client connect control create databases definition delete drop event exec execute file flush_privileges function impersonate index insert lock maintain optimize_local_table ownership privilege privileges process proxy receive references reload replication role routine schema select send server set show showplan shutdown slave state super system tables tablespace take temp temporary trace trigger truncate unmask update usage user view`)
 	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
 	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
 	// createTableTypes are the column types a CREATE TABLE column definition

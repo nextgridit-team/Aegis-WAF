@@ -89,9 +89,9 @@ Upgrade all replicas before relying on schema 3, schema 4 or schema 5 feeds. The
 
 The schema-4 release (currently 100 rules, including the detection pack) ships with fresh installations; broad endpoint-containment rules can reject legitimate product operations. Existing policy copies are not automatically expanded by sync. Review coverage in Policies before changing selections or refreshing. This transport change does not raise the 100-rule policy or 1000-assigned-rule budgets and does not require another database schema migration. [Distribution and bounds](rule-feed-distribution.md).
 
-## Rule retirement metadata and recommended selection (schema 61)
+## Rule retirement metadata and recommended selection (schema 62)
 
-Schema 61 adds `rule_feeds.selection`, storing the release descriptor's curated default selection; no existing row or policy is rewritten except the one-time selection upgrade below. The curated selection also travels inside the signed package (`selection.json`) and must equal the descriptor's `selection`, so the release signature covers the default a following policy adopts. Upgrade every serving replica before publishing a schema-5 release: older binaries reject that descriptor cleanly and keep their last-good catalogue.
+Schema 62 adds `rule_feeds.selection`, storing the release descriptor's curated default selection; no existing row or policy is rewritten except the one-time selection upgrade below. The curated selection also travels inside the signed package (`selection.json`) and must equal the descriptor's `selection`, so the release signature covers the default a following policy adopts. Upgrade every serving replica before publishing a schema-5 release: older binaries reject that descriptor cleanly and keep their last-good catalogue.
 
 **Upgrade note.** Following policies move once to the Recommended update set when they had no stored choice; the shipped Baseline protection policy therefore switches from enabling all 100 community rules to the 42 reviewed recommended rules (request-pattern mitigations plus the technology-scoped Brotli and multipart guards). The 53 endpoint-containment guards and five partial HTTP-containment guards are excluded because they disable legitimate operations. To keep the previous behaviour for a policy, open **Policies → Edit → Community mitigations** and choose **All available** under **Official update set**; the choice is stored as the policy's `selection: "all"`. Pinned selections, disabled switches, Observe/Off modes and assignments are unchanged, and existing complete official selections that upgrade from the pre-follow format keep the explicit All available set. Retired rules stay selectable in pinned copies and named successors are visible in the catalogue and policy editor. [Retirement and selection policy](rule-feed-retirement.md) · [Rule feeds](rule-feeds.md).
 
@@ -122,6 +122,10 @@ Schema 33 adds `access_logs.client_fingerprint` for the opt-in client TLS finger
 ## Policy canaries and canary credentials (schema 42–43)
 
 Schema 42 adds the policy-canary tables and schema 43 the per-policy canary-credential table; both are additive and require no operator action. Sealed recovery caches move to format 9 (format 8 added policy canaries, format 9 the per-binding canary credentials): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries and minted credentials survive the upgrade.
+
+## Policy canary rollback (schema 60)
+
+Schema 60 adds the rollback-trigger state to `policy_canaries` (the configured multiple, the post-promotion watch, the assigned applications, the captured baseline routes, the rollback trigger and detail), the `dimension` column on `canary_samples` for the policy-rules comparison, and an optional structured `detail` on `audit_events`; the canary status constraint admits `rolled_back`. All changes are additive and require no operator action. Sealed recovery caches move to format 13 (the policy-rules dimension of an open canary's shadow): the first startup after upgrade rejects an older cache and rebuilds it from PostgreSQL, so open canaries keep their policy-rules comparison.
 
 ## API contract validation (schema 44)
 
