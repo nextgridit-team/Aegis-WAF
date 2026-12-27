@@ -11,11 +11,13 @@ func (a *App) newSimulationHarness() (*App, func()) {
 	if harness.engines != nil {
 		return harness, func() {}
 	}
-	engines := newEngineCache(a.managedEngineMemoryBudget())
-	harness.engines = engines
 	// The test compile seam hands out process-wide runtimes other replicas
-	// and tests still use, so those are only dropped from the per-run cache.
+	// and tests still use, so the per-run cache never closes them: eviction
+	// and replacement drop them, and release only drains the map.
 	ownsCompiled := a.testCompileEngine == nil
+	engines := newEngineCache(a.managedEngineMemoryBudget())
+	engines.ownsRuntimes = ownsCompiled
+	harness.engines = engines
 	return harness, func() {
 		for _, runtime := range engines.drain() {
 			if ownsCompiled {

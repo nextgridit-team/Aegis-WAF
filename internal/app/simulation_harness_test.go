@@ -203,6 +203,46 @@ func TestSimulationHarnessLeavesSharedCachesAlone(t *testing.T) {
 	}
 }
 
+// TestSimulationHarnessEvictionKeepsTestCompileSeamRuntimesOpen proves the
+// per-run cache's budget eviction follows the same ownership rule as release:
+// a runtime compiled through the test seam is process-wide shared, so
+// evicting it from the per-run cache must not close it.
+func TestSimulationHarnessEvictionKeepsTestCompileSeamRuntimesOpen(t *testing.T) {
+	set := simulationHarnessTestSet(1)
+	var compiled []*closeCountingWAF
+	app := &App{cfg: Config{ManagedEngineMemory: minManagedEngineMemory}, testCompileEngine: func(_ signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, managedSignatureOptions, error) {
+		recorder := &closeCountingWAF{}
+		compiled = append(compiled, recorder)
+		return &managedSignatureRuntime{WAF: recorder}, options, nil
+	}}
+	harness, release := app.newSimulationHarness()
+	if harness.engines == nil {
+		t.Fatal("simulation harness has no engine cache")
+	}
+	const keys = 10
+	for i := 0; i < keys; i++ {
+		key := fmt.Sprintf("seam-evict-%d", i)
+		options := managedSignatureOptions{SetID: set.ID, Mode: "observe", BodyLimit: 1 << 20}
+		if _, e := harness.acquireManagedEngine(&set, key, options); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if evictions := harness.engines.stats().Evictions; evictions == 0 {
+		t.Fatalf("simulation harness cache evicted nothing with %d keys at the minimum budget", keys)
+	}
+	for i, recorder := range compiled {
+		if recorder.closed.Load() != 0 {
+			t.Fatalf("test-seam runtime %d closed by per-run cache eviction: %d closes", i, recorder.closed.Load())
+		}
+	}
+	release()
+	for i, recorder := range compiled {
+		if recorder.closed.Load() != 0 {
+			t.Fatalf("test-seam runtime %d closed by simulation release: %d closes", i, recorder.closed.Load())
+		}
+	}
+}
+
 // TestSimulationHarnessDoesNotCloseTestCompileSeam proves a runtime handed
 // out by the process-wide test compile seam is drained from the per-run cache
 // but never closed, because other replicas and tests still share it.
