@@ -631,7 +631,21 @@ INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS listener text NOT NULL DEFAULT '';
 INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
 
--- Version 52: temporary per-application blocks (#554). One scoped overlay
+-- Version 52: database storage pressure samples and alert cleared state (#226).
+-- Samples are shared by every replica and bounded to the newest 1440 rows
+-- (24 hours at one sample a minute); nothing here changes log retention.
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS cleared_at timestamptz;
+CREATE TABLE IF NOT EXISTS storage_samples(
+  id bigserial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  database_bytes bigint NOT NULL CHECK(database_bytes>=0),
+  volume_total_bytes bigint CHECK(volume_total_bytes>=0),
+  volume_free_bytes bigint CHECK(volume_free_bytes>=0)
+);
+CREATE INDEX IF NOT EXISTS storage_samples_at ON storage_samples(at DESC,id DESC);
+INSERT INTO schema_version VALUES (52) ON CONFLICT DO NOTHING;
+
+-- Version 53: temporary per-application blocks (#554). One scoped overlay
 -- layer that applies over any assigned policy without changing it. Rows are
 -- retained as short history after cancellation or expiry; the expiry audit
 -- marker makes the background sweep idempotent across replicas.
@@ -649,4 +663,4 @@ CREATE TABLE IF NOT EXISTS temporary_blocks(
   expired_audited_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS temporary_blocks_site_active ON temporary_blocks(site_id, expires_at) WHERE cancelled_at IS NULL AND expired_audited_at IS NULL;
-INSERT INTO schema_version VALUES (52) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (53) ON CONFLICT DO NOTHING;

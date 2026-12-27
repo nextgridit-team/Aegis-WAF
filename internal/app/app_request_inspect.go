@@ -249,10 +249,20 @@ func (f *requestFlow) evaluateRequestRules() {
 	f.blocked = false
 	f.deception = ""
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF && !f.temporaryBlocked {
-		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.start)
+		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.app.ruleEvaluationTime(f.start))
 		f.deception = deceptionActionFor(f.results)
 	}
 	f.evidence = f.app.deferEvidence(f.capturePolicy(), facts, f.results, f.start, f.rt.site.ID)
+}
+
+// ruleEvaluationTime returns the time rule expiry is compared against while
+// serving a request: the request arrival time, unless a test supplied a
+// clock to observe expiry without waiting for the wall clock.
+func (a *App) ruleEvaluationTime(requestStart time.Time) time.Time {
+	if a.ruleClock != nil {
+		return a.ruleClock()
+	}
+	return requestStart
 }
 
 // capturePolicy is the site's capture policy, suppressed for the bot
