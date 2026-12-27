@@ -165,11 +165,10 @@ type engineEntry struct {
 // engineCache is the per-replica pool of compiled managed engines. Snapshots
 // reference engines by key and compile on first use; the cache bounds the
 // total estimated resident cost and evicts least-recently-used engines when
-// a new compile exceeds the budget. Evicted engines are dropped from the map
-// and left to the garbage collector — the same lifecycle a retired snapshot's
-// engines already have. Close is deliberately not called: an in-flight
-// transaction may still hold the engine, and coraza's WAFCloser is only
-// exercised for the short-lived validation compiles that never see traffic.
+// a new compile exceeds the budget. Evicted engines are closed so Coraza
+// releases their memoized-pattern ownership (in-flight transactions keep the
+// rule pointers they already hold), then dropped from the map and left to
+// the garbage collector.
 type engineCache struct {
 	mu         sync.Mutex
 	entries    map[string]*engineEntry
@@ -211,12 +210,13 @@ func (c *engineCache) lookup(key string) *managedSignatureRuntime {
 // is never evicted here; a single engine larger than the whole budget stays
 // resident and over-budget, which the capacity endpoint reports.
 func (c *engineCache) install(key string, runtime *managedSignatureRuntime, estimate int64) {
+	var released []*managedSignatureRuntime
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if old := c.entries[key]; old != nil {
 		c.order.Remove(old.touch)
 		c.bytes -= old.estimate
 		delete(c.entries, key)
+		released = append(released, old.runtime)
 	}
 	entry := &engineEntry{key: key, runtime: runtime, estimate: estimate}
 	entry.touch = c.order.PushFront(entry)
@@ -235,6 +235,13 @@ func (c *engineCache) install(key string, runtime *managedSignatureRuntime, esti
 		delete(c.entries, victim.key)
 		c.bytes -= victim.estimate
 		c.evictions.Add(1)
+		released = append(released, victim.runtime)
+	}
+	c.mu.Unlock()
+	for _, old := range released {
+		if old != runtime {
+			closeManagedRuntime(old)
+		}
 	}
 }
 

@@ -79,6 +79,7 @@ is in [body inspection controls](body-inspection.md).
 | Declarative rule facts (value size, repeated values) | 4,096 bytes / 32; larger or repeated facts are unknown | fixed |
 | Declarative JSON inspection | 64 KiB + 1 sentinel byte, 16 nesting levels, ~512 value tokens | fixed |
 | Compiled managed-engine memory budget | 4 GiB per replica (64 MiB–64 GiB); one bundled CRS engine costs roughly 54 MiB (estimate: 8 MiB + 80 KiB/rule) and evicts least-recently-used | `MANAGED_ENGINE_MEMORY` env var |
+| Policy-change memory growth (release check) | 8 MiB live-heap growth between the first and last rest over 960 policy changes; validation compiles and evicted engines release their memoized-pattern ownership | fixed; `make memory-check` |
 | Curated managed artifacts | 64 installed | fixed |
 | Rule-feed source rule cap | 2,000 rules per source (1–2,000) | `RULE_FEED_SOURCE_LIMIT` env var |
 | Stored community rule budget | 2,000 rules workspace-wide (1–20,000) | `COMMUNITY_RULE_BUDGET` env var |
