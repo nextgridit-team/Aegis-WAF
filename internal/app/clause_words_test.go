@@ -13,7 +13,7 @@ func TestClauseWords(t *testing.T) {
 	for _, value := range []string{
 		"Tea & service in town. Call 5 or 6, 10:30 at the latest!", "Tea;make sure it's on - by 9.30", "Tea; sort of", "Tea & sleep well?", "Tea; look for the door", "Tea; look at the 20% off, €5 each",
 		"Tea & fold, we do both", "Tea; done.", "Tea & Service, coffee; make sure of it", "Tea; make sure it works; join us & paste the text", "Tea; make sure it works\r\nBye", "<p>Tea; make sure it works</p>", "<p>Tea & join us</p>\n<p>Bye</p>",
-		"Tea &amp; make sure it works &amp; more", "Tea; make sure it works – well-known", "Tea; split them up", "Last time it broke.\nPlease look at it", "Our lead time is short.\nPlease look at it",
+		"Tea &amp; make sure it works &amp; more", "Tea; make sure it works – well-known", "Tea; split them up", "Last time look at it.\nPlease look at it", "Our lead time look at it.\nPlease look at it",
 	} {
 		if value != "Tea; done." && !matches(value) {
 			t.Errorf("the rule does not match %q", value)

@@ -21,6 +21,7 @@ const (
 	liveBlockTypeRisk  = "Client risk"
 	liveBlockTypeAPI   = "API contract"
 	liveBlockTypeRule  = "Custom rule"
+	liveBlockTypeTemp  = "Temporary block"
 )
 
 type liveBlockReasonType struct {
@@ -36,7 +37,9 @@ type liveBlockReasonType struct {
 func liveBlockReasonTypeList() []liveBlockReasonType {
 	return []liveBlockReasonType{
 		{"other", liveBlockTypeOther, "other"},
+		{"temporary_block", liveBlockTypeTemp, "temporary_block"},
 		{"application_auth", liveBlockTypeLogin, "login_guessing"},
+		{"framing:ambiguous_request_framing", liveBlockTypeHTTP, "unusual_request_format"},
 		{"network:cidr_block", liveBlockTypeACL, "access_rule"},
 		{"network:geo_block", liveBlockTypeGeo, "country"},
 		{"protection:risk", liveBlockTypeRisk, "client_risk"},
@@ -128,8 +131,14 @@ type liveBlockReasonStep struct {
 // the refusal is decided. Conditions read only stored access-row metadata.
 func liveBlockReasonSteps() []liveBlockReasonStep {
 	return []liveBlockReasonStep{
+		{"temporary_block", func(a string) string {
+			return a + ".signals ? 'temporary_block'"
+		}},
 		{"application_auth", func(a string) string {
 			return a + ".response_source = 'application_auth'"
+		}},
+		{"framing:ambiguous_request_framing", func(a string) string {
+			return a + ".signals ? 'ambiguous_request_framing'"
 		}},
 		{"network:geo_block", func(a string) string {
 			return "coalesce(" + a + ".network_access->>'blocked','false') = 'true' AND coalesce(" + a + ".network_access->>'decision','') = 'geo_block'"

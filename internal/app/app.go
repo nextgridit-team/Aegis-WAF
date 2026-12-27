@@ -72,6 +72,7 @@ type snapshot struct {
 	managedSets       map[string]signatureSet
 	geoData           []byte
 	policyBindings    map[int64][]compiledPolicyBinding
+	temporaryBlocks   map[int64][]compiledTemporaryBlock
 	canaryCredentials map[int64][]canaryCredentialRecord
 	canaries          map[int64]*canaryShadow
 	certificates      map[int64]*tls.Certificate
@@ -91,6 +92,7 @@ type accessEvent struct {
 	observedCountry, locationSource, locationReferenceIP string
 	securityDisabled, securitySamples                    bool
 	responseSource                                       string
+	listener                                             string
 	regions                                              *regionCache
 	regionCode, regionName                               string
 	network                                              networkAccessResult
@@ -132,6 +134,7 @@ type App struct {
 	regions                       atomic.Pointer[regionCache]
 	geoHTTP                       http.RoundTripper
 	managedSlots                  chan struct{}
+	managedWaits                  managedWaitQuota
 	engines                       *engineCache
 	enginesWarmDone               atomic.Bool
 	engineWarmMu                  sync.Mutex
@@ -188,6 +191,9 @@ type App struct {
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
 	backlogSampleFailing          atomic.Bool
+	storageSnapshot               atomic.Pointer[storageStatus]
+	storageSampleFailures         atomic.Int64
+	storageSampleFailing          atomic.Bool
 	liveTotals                    liveTotalsShare
 	liveSummaryShare              liveSummaryShare
 	// simulationEngines is a test seam: production leaves it nil so a
@@ -197,6 +203,15 @@ type App struct {
 	// testValidationCache memoizes repeated policy compatibility checks in
 	// tests only; production leaves it nil and compiles on every save.
 	testValidationCache *managedValidationCache
+	// testCompileEngine supplies compiled engines in tests: replicas in one
+	// test binary share one compiled family per engine key instead of each
+	// compiling its own copy. Production leaves it nil, so every compile
+	// runs compileManagedSignatures.
+	testCompileEngine func(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, managedSignatureOptions, error)
+	// ruleClock is a test seam: production leaves it nil and rule expiry is
+	// compared against the request arrival time; a test may supply a clock
+	// to observe expiry without waiting for the wall clock.
+	ruleClock func() time.Time
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -305,7 +320,11 @@ func (a *App) Background(ctx context.Context) {
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)
-			e = a.refresh(c)
+			if _, expiresErr := a.expireTemporaryBlocks(c); expiresErr == nil {
+				e = a.refresh(c)
+			} else {
+				e = expiresErr
+			}
 		}
 		a.dbOK.Store(e == nil)
 		cancel()
@@ -482,6 +501,9 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
+		return nil, e
+	}
+	if e = loadTemporaryBlocks(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	if e = a.loadCanaries(ctx, tx, next); e != nil {

@@ -57,6 +57,7 @@ is in [body inspection controls](body-inspection.md).
 | Response inspection mode | Off | policy `managed_signatures.response_mode` |
 | Inspected response-body limit | 256 KiB (4 KiB–1 MiB) | policy `managed_signatures.response_body_limit_bytes` |
 | Shared inspection reservations (request prefix, response prefix, streaming window) | 64 per replica; enforcing saturation answers 503, Observe records and allows | fixed |
+| Reservations held while waiting for request-body bytes | 16 per connection and 32 per client address (a quarter and half of the pool, at least one); a connection from a trusted proxy with a reliable client address is counted by client address only, where that address is the resolved client address the request presents, so the per-connection bound is not applied to the connection many clients share; over-bound requests answer 503 in Block, Observe records busy and allows | fixed |
 | Buffered response-body deadline | 5 s | fixed |
 | Streaming inspection window | 4,096–65,536 bytes, capped by the response limit (new policies 8,192) | policy `managed_signatures.stream_window_bytes` (UI: API methods and stream inspection) |
 | Accepted request methods (explicit list) | automatic endpoint defaults; explicit list up to 16 methods | policy `managed_signatures.allowed_methods` |
@@ -136,17 +137,12 @@ with attacker-chosen cardinality.
 | Configuration propagation | every 2 s | fixed |
 | ACME worker | 5 s poll, 5-minute attempt bound, 2-minute DNS propagation wait | fixed |
 | Log maintenance | cleanup batches of 1,000 rows, 10 batches per pass, 8 catch-up passes, 5 s interval when caught up | fixed |
+| Storage samples | one shared sample a minute, newest 1,440 rows (24 hours); failures leave gauges at their last value | fixed |
 | Key-rotation re-seal | batches of 100 rows with 50 ms pauses, 30 s idle exit | fixed |
 | Administrator sign-in throttling | 20 attempts per peer per 10 minutes, 200 globally per minute | fixed |
 | Administrator password hashing | bcrypt cost 12; MFA ticket 5 minutes, 5 attempts; 10 recovery codes; sessions 12 h | fixed |
 | Database connections per replica | 20 | fixed |
 | Management work slots | 8 identity lookups, 4 upstream tests, 2 notification tests, 2 simulations, 8 bot jobs | fixed |
-
-## Known gaps found by the harness
-
-One gap from the adversarial runs is tracked as a separate fix, not relaxed here:
-
-- Slow request bodies hold the shared 64 inspection reservations, so one client issuing 64+ slow streams returns 503 to concurrent legitimate requests (#515).
 
 ## Measuring the bounds
 

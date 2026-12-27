@@ -62,14 +62,16 @@ func validateAgentCaps(c agentCaps) error {
 // always permitted subject to the key's application scope. Everything not
 // listed is refused before any handler runs.
 var agentTightenWriteRoutes = map[string]bool{
-	"POST /api/rules":               true, // propose a rule (always a disabled draft)
-	"PUT /api/rules/{id}":           true, // edit own rule (ownership checked in the handler)
-	"DELETE /api/rules/{id}":        true, // remove own rule (ownership checked in the handler)
-	"POST /api/rules/replay":        true, // offline evaluation
-	"POST /api/rules/{id}/activate": true, // activate protection (TTL and caps checked in the handler)
-	"POST /api/rules/{id}/disable":  true, // retire own rule (ownership checked in the handler)
-	"POST /api/rules/{id}/rollback": true, // roll back own rule (ownership checked in the handler)
-	"PUT /api/policies/{id}":        true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/rules":                        true, // propose a rule (always a disabled draft)
+	"PUT /api/rules/{id}":                    true, // edit own rule (ownership checked in the handler)
+	"DELETE /api/rules/{id}":                 true, // remove own rule (ownership checked in the handler)
+	"POST /api/rules/replay":                 true, // offline evaluation
+	"POST /api/rules/{id}/activate":          true, // activate protection (TTL and caps checked in the handler)
+	"POST /api/rules/{id}/disable":           true, // retire own rule (ownership checked in the handler)
+	"POST /api/rules/{id}/rollback":          true, // roll back own rule (ownership checked in the handler)
+	"PUT /api/policies/{id}":                 true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/temporary-blocks":             true, // place a bounded block (caps checked in the handler)
+	"POST /api/temporary-blocks/{id}/cancel": true, // stop own block (ownership checked in the handler)
 }
 
 // agentRefusedError marks a boundary refusal with the audit action to record.
@@ -451,9 +453,10 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 	}
 	switch tool {
 	case "list_signature_sets", "get_rule_schema", "list_applications", "list_policies", "list_rules":
-		// Signature sets and the schema carry no application data; the
-		// three list tools were swapped for scoped endpoints when the tool
-		// table was built.
+		// Signature sets and the schema carry no application data. The
+		// three list tools narrow every row themselves through the
+		// caller's identity (listPoliciesForScope, listRulesForScope and
+		// serveSiteList); this case only skips the payload checks.
 		return payload, "", nil
 	case "get_dashboard", "list_evidence":
 		return a.agentSingleSite(ctx, p, tool, payload)
@@ -469,10 +472,46 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentCheckPayloadSite(ctx, p, tool, payload)
 	case "activate_rule", "disable_rule":
 		return a.agentCheckRuleSite(ctx, p, tool, id, payload)
+	case "block_temporary":
+		return a.agentCheckTemporaryBlockPayloadSite(ctx, p, tool, payload)
+	case "cancel_temporary_block":
+		return a.agentCheckTemporaryBlockSite(ctx, p, tool, id, payload)
 	case "save_policy":
 		return a.agentCheckPolicySite(ctx, p, tool, id, payload)
+	case "get_policy":
+		return a.agentCheckPolicyRead(ctx, p, tool, id, payload)
 	}
 	return a.agentRefuseScope(ctx, p, tool, "tool is outside this key's application scope")
+}
+
+// agentCheckTemporaryBlockPayloadSite refuses a temporary block creation for
+// another application.
+func (a *App) agentCheckTemporaryBlockPayloadSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
+	var input temporaryBlockInput
+	if e := json.Unmarshal(payload, &input); e != nil || input.SiteID < 1 {
+		return nil, "", invalid("input must name an application")
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{input.SiteID}) {
+		return a.agentRefuseScope(ctx, p, tool, "application is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckTemporaryBlockSite refuses cancelling a temporary block that
+// belongs to another application.
+func (a *App) agentCheckTemporaryBlockSite(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	var site int64
+	e := a.db.QueryRow(ctx, "SELECT site_id FROM temporary_blocks WHERE id=$1", id).Scan(&site)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return payload, "", nil // the handler answers 404
+	}
+	if e != nil {
+		return nil, "", e
+	}
+	if !scopeCovers(p.ApplicationScope, []int64{site}) {
+		return a.agentRefuseScope(ctx, p, tool, "temporary block is outside this key's application scope")
+	}
+	return payload, "", nil
 }
 
 // agentRefuseScope records and returns a scope refusal for one tool call.
@@ -487,7 +526,7 @@ func (a *App) agentRefuseScope(ctx context.Context, p agentPrincipal, tool, mess
 // anything wider is refused with guidance toward what works.
 func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	if len(p.ApplicationScope) != 1 {
-		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_operation on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
+		return a.agentRefuseScope(ctx, p, tool, "this key's dashboard and evidence reads need a single-application scope; read per-application traffic with list_access_logs and site_id, or management_read on /api/dashboard?site_id=N and /api/traffic-events?site_id=N")
 	}
 	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
 }
@@ -615,6 +654,20 @@ func (a *App) agentCheckPolicySite(ctx context.Context, p agentPrincipal, tool s
 		sites = append(sites, assignment.SiteID)
 	}
 	if !scopeCovers(p.ApplicationScope, sites) {
+		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
+	}
+	return payload, "", nil
+}
+
+// agentCheckPolicyRead refuses reading a policy by id when it is assigned to
+// an application outside the key's scope. A policy with no assignments is not
+// visible to a scoped key; the handler's scope filter answers it as missing.
+func (a *App) agentCheckPolicyRead(ctx context.Context, p agentPrincipal, tool string, id int64, payload json.RawMessage) (json.RawMessage, string, error) {
+	sites, e := a.agentPolicySites(ctx, id)
+	if e != nil {
+		return nil, "", e
+	}
+	if len(sites) > 0 && !scopeCovers(p.ApplicationScope, sites) {
 		return a.agentRefuseScope(ctx, p, tool, "policy is outside this key's application scope")
 	}
 	return payload, "", nil

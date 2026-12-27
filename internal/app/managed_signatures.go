@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -111,6 +112,16 @@ type managedSignatureRuntime struct {
 	// #364). Set-derived like UnixCommands, so the shared runtime carries
 	// them and the modes gate their use on prose confirmation.
 	WindowsCommands map[int]*regexp.Regexp
+	// WrappedMethodList reports whether the set's method rule (911100) reads
+	// pipe-wrapped method tokens (CRS v4.31.0 and later) instead of a plain
+	// space-separated list (v4.30.0).
+	WrappedMethodList bool
+	// ParameterRuleHelpers lists the helper rules whose ARGS targets a
+	// parameter-scoped exclusion must remove alongside the scoring rule.
+	ParameterRuleHelpers map[int][]int
+	// JSONSQL is rule 942550's expression from the stored set, for placeholder
+	// confirmation across v4.30.0 and v4.32.0 sets.
+	JSONSQL *regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes int64 `json:"stream_bytes,omitempty"`
@@ -373,7 +384,89 @@ func effectiveManagedOptions(o managedSignatureOptions, policyMode string) manag
 	}
 	return o
 }
+
+// signatureIDMemoSize bounds the memo of rule ids parsed from one signature
+// set's files. A signature set is immutable content, so its id list is a pure
+// function of the files; every policy save, snapshot build, validation and
+// engine compile scans the same set again, and matching the files once per
+// distinct content is far cheaper than repeating the scan.
+const signatureIDMemoSize = 8
+
+// signatureIDMemo holds the id lists of the most recent distinct signature
+// file sets, keyed by a digest of their names and contents.
+type signatureIDMemo struct {
+	mu  sync.Mutex
+	ids map[[32]byte]map[int]bool
+}
+
+var signatureIDCache = &signatureIDMemo{ids: map[[32]byte]map[int]bool{}}
+
+// signatureFilesKey digests the file names and contents in a stable order.
+// Each name and content is length-prefixed so the encoding is injective even
+// when a file's bytes hold NUL separators.
+func signatureFilesKey(files signatureFS) [32]byte {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	hash := sha256.New()
+	var size [8]byte
+	for _, name := range names {
+		content := files[name]
+		binary.BigEndian.PutUint64(size[:], uint64(len(name)))
+		nameSize := size
+		binary.BigEndian.PutUint64(size[:], uint64(len(content)))
+		// Unreachable: sha256's Write never fails. Fail loudly rather than
+		// key two different sets alike if that ever changed.
+		if e := hashWrite(hash, nameSize[:], []byte(name), size[:], content); e != nil {
+			panic(e)
+		}
+	}
+	var key [32]byte
+	copy(key[:], hash.Sum(nil))
+	return key
+}
+
+// cloneSignatureIDs returns a copy the caller owns.
+func cloneSignatureIDs(ids map[int]bool) map[int]bool {
+	out := make(map[int]bool, len(ids))
+	for id := range ids {
+		out[id] = true
+	}
+	return out
+}
+
+// lookup returns a caller-owned copy of the memoized ids for key.
+func (m *signatureIDMemo) lookup(key [32]byte) map[int]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cached := m.ids[key]
+	if cached == nil {
+		return nil
+	}
+	return cloneSignatureIDs(cached)
+}
+
+// store remembers a copy of ids for key, starting a fresh memo when it is
+// full: the entries are rebuildable, so dropping all of them keeps the bound
+// simple.
+func (m *signatureIDMemo) store(key [32]byte, ids map[int]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.ids) >= signatureIDMemoSize {
+		m.ids = map[[32]byte]map[int]bool{}
+	}
+	m.ids[key] = cloneSignatureIDs(ids)
+}
+
+// signatureIDs returns the rule ids named in the non-comment lines of the
+// set's .conf files. Callers own the returned map.
 func signatureIDs(files signatureFS) map[int]bool {
+	key := signatureFilesKey(files)
+	if cached := signatureIDCache.lookup(key); cached != nil {
+		return cached
+	}
 	out := map[int]bool{}
 	for name, data := range files {
 		if !strings.HasSuffix(name, ".conf") {
@@ -390,6 +483,7 @@ func signatureIDs(files signatureFS) map[int]bool {
 			out[id] = true
 		}
 	}
+	signatureIDCache.store(key, out)
 	return out
 }
 func validateSignatureFiles(files signatureFS) (string, int, error) {

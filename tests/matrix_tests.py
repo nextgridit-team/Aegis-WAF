@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Run the complete generated matrix tests without the race detector.
+"""Run the complete matrix and large-input tests without the race detector.
 
-The race build runs a fixed rotation sample of these tests so it stays fast;
-every code change also runs the complete matrix in the local full gate and in
-the "Complete matrix tests without race" GitHub job, through this script. The
-list is checked against every test that branches on raceDetectorEnabled so a
-new sampled matrix test cannot be left out, and any reference outside a listed
-test body or the two constant-definition files is an error, so a branch moved
-into a shared helper or a package-level initializer cannot escape the check.
+The race build runs a fixed rotation sample or a smaller input of these tests
+so it stays fast; every code change also runs the complete case set in the
+local full gate and in the "Complete matrix tests without race" GitHub job,
+through this script. The list is checked against every test that branches on
+raceDetectorEnabled so a new sampled test cannot be left out, and any
+reference outside a listed test body or the two constant-definition files is
+an error, so a branch moved into a shared helper or a package-level
+initializer cannot escape the check.
 """
 import argparse
 import bisect
@@ -19,7 +20,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "internal/app"
 MATRIX_TESTS = (
+    "TestArgumentLimitBulkAndTuning",
     "TestGraphQLBatchLiteralsAlwaysInspected",
+    "TestJavaCastExplanationsThroughEngine",
     "TestJobAdSentencesBlockCommandsInEveryPlacement",
     "TestJobAdSentencesMatchMain",
     "TestJobAdTimeFragmentsStayRefused",
@@ -27,6 +30,9 @@ MATRIX_TESTS = (
     "TestJobAdTimeShapesMatchMain",
     "TestJobAdTimeUnicodeSpaces",
     "TestJobAdWordSentencesMatchMain",
+    "TestMarkupConfirmationRepeatedValuesStayLinear",
+    "TestSentenceTimeCommandSyntaxThroughRequests",
+    "TestTextMediaTypes",
 )
 # The two build-tagged files that define the raceDetectorEnabled constant.
 CONSTANT_FILES = {"race_detector_race_test.go", "race_detector_norace_test.go"}

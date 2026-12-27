@@ -158,6 +158,9 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-declarations/{id}" {
 		return true
 	}
+	if strings.HasPrefix(path, "/api/temporary-blocks") {
+		return true
+	}
 	if strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/sites") || strings.HasPrefix(path, "/api/protection-settings") || pattern == "PUT /api/rate-state" {
 		return true
 	}
@@ -499,7 +502,7 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	}
 	rows.Close()
 	allPassed := true
-	harnessApp := &App{managedSlots: make(chan struct{}, 8), engines: a.simulationEngines}
+	harnessApp := &App{managedSlots: make(chan struct{}, 8), engines: a.simulationEngines, testCompileEngine: a.testCompileEngine}
 	for i, payload := range input.TestPayloads {
 		if e = ctx.Err(); e != nil {
 			return result, e
@@ -647,6 +650,12 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 	if e != nil {
 		return "unknown", nil
 	}
+	unknown := false
+	if matched, uncertain := temporaryBlockMatchesPath(snapshot.temporaryBlocks[site], ip, get, time.Now()); matched {
+		return "block", nil
+	} else if uncertain {
+		unknown = true
+	}
 	policy := snapshot.protection[site]
 	rules := snapshot.rules[site]
 	selected := selectPolicy(snapshot.policyBindings[site], ip, true)
@@ -663,7 +672,6 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 			return "allow", nil
 		}
 	}
-	unknown := false
 	ids := []int64{}
 	for _, rule := range rules {
 		if rule.PolicyID == 0 && !time.Now().Before(rule.Expires) {
