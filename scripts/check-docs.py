@@ -5,6 +5,11 @@ The checker reads the README, root guides and every Markdown file under docs/.
 It reports a relative link whose target is missing, a heading anchor that does
 not exist on the target page, and any picture under docs/ that no documentation
 page links. External URLs are not fetched.
+
+It also refuses a prose line longer than 600 characters in the management API
+reference (docs/management-api/ and docs/agent-access.md), outside table rows
+and fenced code blocks: those files keep one sentence per line so that changes
+to different sentences do not collide in git.
 """
 import argparse
 import re
@@ -17,6 +22,9 @@ DEPENDENCIES: list[str] = []
 
 ROOT_DOCUMENTS = ("README.md", "CONTRIBUTING.md", "SECURITY.md", "NOTICE.md")
 PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
+LONG_LINE_LIMIT = 600
+LONG_LINE_FILES = ("docs/agent-access.md",)
+LONG_LINE_PREFIXES = ("docs/management-api/",)
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 EXPLICIT_ANCHOR = re.compile(r"<a\s+(?:id|name)=\"([^\"]+)\"", re.I)
@@ -141,6 +149,24 @@ def check_target(
     return []
 
 
+def line_limit(path: Path, root: Path) -> int | None:
+    """Return the prose line length limit that applies to one file, if any."""
+    try:
+        relative = path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return None
+    if relative in LONG_LINE_FILES or relative.startswith(LONG_LINE_PREFIXES):
+        return LONG_LINE_LIMIT
+    return None
+
+
+def long_line_problems(path: Path, number: int, line: str, limit: int | None) -> list[str]:
+    """Report one line that exceeds its file's prose length limit."""
+    if limit is None or line.lstrip().startswith("|") or len(line) <= limit:
+        return []
+    return [f"{path}:{number}: line has {len(line)} characters (limit {limit})"]
+
+
 def check_markdown(
     path: Path,
     root: Path,
@@ -149,6 +175,7 @@ def check_markdown(
 ) -> list[str]:
     """Check one Markdown file and record linked picture targets."""
     problems: list[str] = []
+    limit = line_limit(path, root)
     in_fence = False
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if FENCE.match(line):
@@ -159,6 +186,7 @@ def check_markdown(
         for target in link_targets(line):
             for problem in check_target(path, target, root, anchor_cache, linked_pictures):
                 problems.append(f"{path}:{number}: {problem}")
+        problems.extend(long_line_problems(path, number, line, limit))
     return problems
 
 

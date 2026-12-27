@@ -465,7 +465,13 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			case "edit_policy":
 				path = fmt.Sprintf("/api/policies/%d/edits", args.ID)
 				pattern = "POST /api/policies/{id}/edits"
-			case "list_policies", "list_applications", "list_rules":
+			case "list_applications":
+				query, err := listApplicationsQuery(payload)
+				if err != nil {
+					return agentError(err.Error()), nil
+				}
+				path = listReadPath(t.name) + query
+			case "list_policies", "list_rules":
 				query, err := listDetailQuery(t.name, payload)
 				if err != nil {
 					return agentError(err.Error()), nil
@@ -531,6 +537,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 	a.addAgentProposals(server, principal, mux)
 	a.addAgentContract(server)
 	a.addAgentSkill(server)
+	addAgentIdentity(server, principal)
 	a.instrumentAgent(server)
 	return server
 }
