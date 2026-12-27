@@ -21,6 +21,8 @@ By default the connection peer is the client; no forwarding header is read until
 
 Resolved identity is used consistently for upstream forwarding, rules, rate limits, logs, captured identity and geolocation. A missing/invalid header from a trusted proxy falls back to its transport address for logging and limiting, and is ineligible for CIDR exemptions. This avoids treating an unidentified external request as a trusted internal client. Direct trusted internal clients should not be indiscriminately included in the proxy-trust list.
 
+Access rows written before a request matched a protection policy follow the same rules when their Host names a configured application: an ACME HTTP-01 challenge response and a TLS SNI/Host mismatch resolve the client address through that application's trusted-proxy policy, so behind a trusted proxy they record the verified visitor instead of the proxy. Rows with no configured application to consult are peer-addressed: an unknown hostname and a response while configuration is unavailable record the transport peer, and so does a [framing refusal](request-framing.md) whose Host names no configured application. With no trusted-proxy entry these rows record the peer and no forwarding header is read.
+
 Using Cloudflare DNS for ACME is separate from using Cloudflare as a traffic proxy. Trust headers only from the actual proxy addresses on your request path. Aegis cannot reconstruct original clients behind source NAT without a trustworthy identity source.
 
 ### Deployment examples
