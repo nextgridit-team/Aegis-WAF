@@ -180,7 +180,7 @@ SecRule ARGS "@contains old-scope" "id:942998,phase:1,pass,msg:'Old scoped',seve
 	foundSummary := false
 	for _, item := range summaries {
 		if item.ID == id {
-			foundSummary = item.RuleSetUpdate != nil && item.RuleSetUpdate.AvailableVersion == "4.32.0" && item.RuleSetUpdate.SecurityFixes
+			foundSummary = item.RuleSetUpdate != nil && item.RuleSetUpdate.AvailableVersion == "v4.32.0" && item.RuleSetUpdate.SecurityFixes
 		}
 	}
 	if !foundSummary {

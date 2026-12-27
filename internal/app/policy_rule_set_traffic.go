@@ -109,8 +109,7 @@ func (a *App) ruleSetTrafficRows(ctx context.Context, query ruleSetTrafficQuery)
 
 func scanRuleSetTrafficRow(rows pgx.Rows) (ruleSetTrafficRow, error) {
 	var row ruleSetTrafficRow
-	var blocked bool
-	e := rows.Scan(&row.SiteID, &row.Host, &row.Method, &row.Peer, &blocked, &row.Evidence)
+	e := rows.Scan(&row.SiteID, &row.Host, &row.Method, &row.Peer, &row.Evidence)
 	return row, e
 }
 
