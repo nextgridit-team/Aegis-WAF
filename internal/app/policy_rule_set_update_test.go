@@ -121,13 +121,24 @@ func testPolicyRuleSet(t *testing.T, a *App, suffix, extraFile, extraRule string
 
 func testPolicyWithOldSet(t *testing.T, api testAPI, site int64, set signatureSet, name string) int64 {
 	t.Helper()
+	known := signatureIDs(set.Files)
+	exclusions := []int{}
+	if known[920100] {
+		exclusions = append(exclusions, 920100)
+	}
+	if known[942999] {
+		exclusions = append(exclusions, 942999)
+	}
+	scoped := []signatureException{}
+	if known[942998] {
+		scoped = append(scoped, signatureException{RuleIDs: []int{942998}, PathPrefix: "/old"})
+	}
 	input := policyInput{Spec: policySpecInput{
 		Name: name, Mode: "block", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{},
 		ManagedSignatures: managedSignatureOptions{
 			SetID: set.ID, Mode: "block", Paranoia: 2, Threshold: 5, BodyLimit: 1 << 20,
 			ResponseMode: "observe", ResponseBodyLimit: 262144, OutboundThreshold: 4,
-			Exclusions:       []int{920100, 942999},
-			ScopedExclusions: []signatureException{{RuleIDs: []int{942998}, PathPrefix: "/old"}},
+			Exclusions: exclusions, ScopedExclusions: scoped,
 		},
 	}, Applications: []policyAssignment{{SiteID: site}}}
 	return mustID(t, api.call("POST", "/api/policies", input, 200))
