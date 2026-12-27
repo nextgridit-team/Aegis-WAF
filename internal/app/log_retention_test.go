@@ -376,6 +376,7 @@ func TestFlushStoredLogsWritesRowsLockedByAnEndingTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { holder.Rollback(ctx) })
 	if _, err = holder.Exec(ctx, "SELECT id FROM audit_events WHERE id=$1 FOR UPDATE", auditID); err != nil {
 		t.Fatal(err)
 	}
@@ -427,6 +428,7 @@ func TestFlushStoredLogsReportsDeadlineForRowsStillLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { holder.Rollback(ctx) })
 	if _, err = holder.Exec(ctx, "SELECT id FROM audit_events WHERE id=$1 FOR UPDATE", auditID); err != nil {
 		t.Fatal(err)
 	}
@@ -447,9 +449,6 @@ func TestFlushStoredLogsReportsDeadlineForRowsStillLocked(t *testing.T) {
 	}
 	if emitted {
 		t.Fatal("locked audit was marked stdout_emitted although the flush timed out")
-	}
-	if err = holder.Rollback(ctx); err != nil {
-		t.Fatal(err)
 	}
 }
 
