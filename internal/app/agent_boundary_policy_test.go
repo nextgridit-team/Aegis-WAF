@@ -301,12 +301,22 @@ func TestAgentTightenPolicySaveCanonicalPrior(t *testing.T) {
 	}
 	age()
 
-	// Echoing the stored entry as it stands is refused: the save itself
-	// validates what it carries.
-	if text, refused := f.keySave(t, id, echoSave(f.policyViewOf(t, id))); !refused || !strings.Contains(text, "expiry must be in the future") {
-		t.Fatalf("echo of the aged entry: refused=%v %.300s", refused, text)
+	// Echoing the stored entry as it stands is accepted: an entry whose end
+	// has passed is carried on unchanged, without effect, until it is
+	// dropped.
+	if text, refused := f.keySave(t, id, echoSave(f.policyViewOf(t, id))); refused {
+		t.Fatalf("echo of the aged entry: %.300s", text)
 	}
 	view := f.policyViewOf(t, id)
+
+	// Re-dating the aged entry to another past instant is refused: a
+	// changed entry must end in the future.
+	redated := echoSave(view)
+	earlier := time.Now().Add(-2 * time.Hour).UTC()
+	redated.Spec.ManagedSignatures.ScopedExclusions[0].ExpiresAt = &earlier
+	if text, refused := f.keySave(t, id, redated); !refused || !strings.Contains(text, "expiry must be in the future") {
+		t.Fatalf("re-dated aged entry: refused=%v %.300s", refused, text)
+	}
 
 	// Re-adding the scope is adding an exclusion: its expiry must sit
 	// inside the key's cap.
