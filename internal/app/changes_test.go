@@ -465,6 +465,8 @@ func TestChangesClassificationAndAttribution(t *testing.T) {
 		"policy.feed_updated": changesTypeRule, "signature_set.loaded": changesTypeRule,
 		"acme.certificate.issued": changesTypeUpstream, "certificate.uploaded": changesTypeUpstream,
 		"geolocation.synced": changesTypeUpstream, "dns.credential.saved": changesTypeUpstream,
+		"temporary_block.created": changesTypeConfig, "temporary_block.cancelled": changesTypeConfig,
+		"temporary_block.expired": changesTypeConfig,
 	}
 	for action, want := range cases {
 		got, ok := changesAuditType(action)
@@ -477,7 +479,7 @@ func TestChangesClassificationAndAttribution(t *testing.T) {
 			t.Fatalf("noise action %q classified as %q", action, kind)
 		}
 	}
-	for resource, want := range map[string]int64{"12": 12, "12 kind=storage reason=x": 12, "site:9 endpoints:3 contract:4": 9, "": 0, "all": 0, "12x": 12, " 12": 0} {
+	for resource, want := range map[string]int64{"12": 12, "12 kind=storage reason=x": 12, "site:9 endpoints:3 contract:4": 9, "temporary_block:4 site:12": 12, "temporary_block:4 site:0": 0, "temporary_block:4": 0, "": 0, "all": 0, "12x": 12, " 12": 0} {
 		if got := changesResourceSiteID(resource); got != want {
 			t.Fatalf("resource %q site = %d, want %d", resource, got, want)
 		}

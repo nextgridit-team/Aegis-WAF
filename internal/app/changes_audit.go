@@ -64,6 +64,9 @@ var changesSiteActions = map[string]bool{
 	"application_access.saved":       true,
 	"application_declarations.saved": true,
 	"api_contract.imported":          true,
+	"temporary_block.created":        true,
+	"temporary_block.cancelled":      true,
+	"temporary_block.expired":        true,
 }
 
 // changesResourceID reads a resource that is exactly one object id.
@@ -83,14 +86,29 @@ func changesResourceID(resource string) int64 {
 	return id
 }
 
-// changesResourceSiteID reads the leading application id of a resource,
-// either "12 ..." or "site:12 ...". A resource that does not start with one
-// yields 0.
+// changesResourceSiteID reads the application id of a resource: the leading
+// id of "12 ...", the id of a "site:12 ..." prefix, or the "site:<id>" field
+// of a resource such as "temporary_block:5 site:12". A resource that names no
+// application yields 0.
 func changesResourceSiteID(resource string) int64 {
 	text := resource
 	if after, ok := strings.CutPrefix(text, "site:"); ok {
 		text = after
 	}
+	if id := changesLeadingID(text); id > 0 {
+		return id
+	}
+	for _, field := range strings.Fields(resource) {
+		if after, ok := strings.CutPrefix(field, "site:"); ok {
+			return changesLeadingID(after)
+		}
+	}
+	return 0
+}
+
+// changesLeadingID parses the digits a string starts with; 0 when it does
+// not start with one or the value is not a positive id.
+func changesLeadingID(text string) int64 {
 	cut := len(text)
 	for i, r := range text {
 		if r < '0' || r > '9' {
