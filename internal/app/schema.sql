@@ -645,7 +645,27 @@ CREATE TABLE IF NOT EXISTS storage_samples(
 CREATE INDEX IF NOT EXISTS storage_samples_at ON storage_samples(at DESC,id DESC);
 INSERT INTO schema_version VALUES (52) ON CONFLICT DO NOTHING;
 
--- Version 53: cautious default alert rule for new installations (#558). A new
+-- Version 53: temporary per-application blocks (#554). One scoped overlay
+-- layer that applies over any assigned policy without changing it. Rows are
+-- retained as short history after cancellation or expiry; the expiry audit
+-- marker makes the background sweep idempotent across replicas.
+CREATE TABLE IF NOT EXISTS temporary_blocks(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  source_cidrs text[] NOT NULL DEFAULT '{}',
+  path_prefix text NOT NULL DEFAULT '',
+  reason text NOT NULL,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  cancelled_at timestamptz,
+  cancelled_by text NOT NULL DEFAULT '',
+  expired_audited_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS temporary_blocks_site_active ON temporary_blocks(site_id, expires_at) WHERE cancelled_at IS NULL AND expired_audited_at IS NULL;
+INSERT INTO schema_version VALUES (53) ON CONFLICT DO NOTHING;
+
+-- Version 54: cautious default alert rule for new installations (#558). A new
 -- installation seeds one enabled blocked-volume rule at initialization; an
 -- existing installation is not changed, and instead records a one-click offer
 -- that the dashboard can create or dismiss for good in the PII-free table
@@ -656,4 +676,5 @@ CREATE TABLE IF NOT EXISTS alert_rule_offers(
   decided_at timestamptz NOT NULL DEFAULT now(),
   decided_by text NOT NULL DEFAULT ''
 );
-INSERT INTO schema_version VALUES (53) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (54) ON CONFLICT DO NOTHING;
+

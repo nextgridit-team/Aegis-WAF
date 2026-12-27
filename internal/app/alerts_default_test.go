@@ -121,7 +121,7 @@ func TestDefaultAlertRuleOnNewInstallation(t *testing.T) {
 func simulateAlertSetupUpgrade(t *testing.T, a *App) {
 	t.Helper()
 	ctx := context.Background()
-	for _, statement := range []string{"DROP TABLE alert_rule_offers", "DELETE FROM schema_version WHERE version=53"} {
+	for _, statement := range []string{"DROP TABLE alert_rule_offers", "DELETE FROM schema_version WHERE version=54"} {
 		if _, e := a.db.Exec(ctx, statement); e != nil {
 			t.Fatal(e)
 		}
