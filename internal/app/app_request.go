@@ -224,7 +224,12 @@ type requestFlow struct {
 	// violations carries the API contract mismatches observed in stage 2;
 	// they join the access row without changing the response.
 	violations []contractViolation
-	blocked    bool
+	// contractMethod/contractPath/contractDeclared carry the endpoint identity
+	// the contract validator matched, so the access logger can count observed
+	// traffic for the inventory. Empty when no contract validation ran.
+	contractMethod, contractPath string
+	contractDeclared             bool
+	blocked                      bool
 	// deception is the deception action the matched rules call for (divert,
 	// tarpit or decoy), empty when none did.
 	deception string

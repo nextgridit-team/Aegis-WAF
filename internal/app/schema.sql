@@ -731,3 +731,23 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_switches(
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_switches_open ON policy_rule_set_switches(policy_id, id DESC) WHERE rolled_back_at IS NULL AND superseded_at IS NULL;
 INSERT INTO schema_version VALUES (56) ON CONFLICT DO NOTHING;
+
+-- Version 57: observed API endpoint traffic (API contract stage 1, #593).
+-- First seen, last seen and request count per observed endpoint, keyed by
+-- application, method and path so the statistics live apart from api_endpoints
+-- (which every import replaces wholesale) and survive a contract re-import.
+-- declared is reclassified against the current inventory on each import and
+-- on each observation; undeclared rows are capped per application and pruned
+-- to the most recently seen ones.
+CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  method text NOT NULL,
+  path text NOT NULL,
+  declared boolean NOT NULL,
+  first_seen timestamptz NOT NULL,
+  last_seen timestamptz NOT NULL,
+  request_count bigint NOT NULL,
+  PRIMARY KEY(site_id, method, path)
+);
+CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
+INSERT INTO schema_version VALUES (57) ON CONFLICT DO NOTHING;

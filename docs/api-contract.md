@@ -5,7 +5,9 @@ Aegis can compare application traffic against an imported OpenAPI contract. Stag
 OpenAPI 3.0 or 3.1 document per application and derives its endpoint inventory at
 `GET /api/sites/{id}/api-contract` and `GET /api/sites/{id}/api-contract/endpoints`.
 Stage 2 validates requests against that document **in Observe**: every mismatch is
-recorded on the request's access row, and no response is changed.
+recorded on the request's access row, and no response is changed. Stage 1's
+observed-traffic inventory records first seen, last seen and request count for
+each endpoint, declared or undeclared (see [Observed traffic inventory](#observed-traffic-inventory)).
 
 Enforcement (blocking violations or undeclared endpoints) is a later, opt-in stage.
 An application without an imported contract is not validated.
@@ -37,6 +39,55 @@ does not satisfy its presence; it is surfaced only for a parameter whose
 declared shape (an unsupported style or an object) this validator refuses to
 decode, so the anomaly is recorded instead of ignored. Unknown JSON body
 properties are allowed unless the schema sets `additionalProperties: false`.
+
+## Observed traffic inventory
+
+Every request the contract validates is counted against its endpoint identity,
+declared or undeclared:
+
+- a declared operation is identified by its method and path template
+  (`GET /users/{userId}`);
+- a request whose path matches a declared template but whose method does not is
+  identified by the matched template and the observed method
+  (`DELETE /users/{userId}`);
+- any other path is identified by the method and the bounded, cleaned observed
+  path (`GET /internal/keys`).
+
+The identity matches the `endpoint` recorded on a violation. Requests the
+validator skips (answered at the gateway, bot or trap endpoints, temporary or
+network blocks, or already blocked for another reason) are not counted, so the
+inventory describes the traffic the contract actually inspected.
+
+`GET /api/sites/{id}/api-contract/endpoints` returns every endpoint the current
+contract declares plus every observed undeclared endpoint, ordered by path then
+method. Each entry carries `declared`, `request_count`, `first_seen` and
+`last_seen`; a declared endpoint that has not yet seen traffic reports
+`request_count: 0` and omits the timestamps. Observed entries are:
+
+```json
+{
+  "method": "GET",
+  "path": "/internal/keys",
+  "parameters": null,
+  "request_content_types": null,
+  "declared": false,
+  "request_count": 2,
+  "first_seen": "2026-12-27T10:00:00Z",
+  "last_seen": "2026-12-27T10:00:05Z"
+}
+```
+
+Statistics live in their own table keyed by application, method and path, so a
+contract re-import preserves counts and timestamps and only reclassifies the
+stored rows as declared or undeclared against the new inventory. They are
+written off the request path when the access-log batch is stored; a batch the
+log writer drops is not counted. No request values are stored, only the method
+and endpoint identity.
+
+Cardinality is bounded: declared endpoints are limited by the contract import
+limit, and at most 256 undeclared endpoints are retained per application — the
+most recently seen win and older undeclared rows are evicted. A declared
+endpoint is never evicted by that cap.
 
 ## Where violations are logged
 

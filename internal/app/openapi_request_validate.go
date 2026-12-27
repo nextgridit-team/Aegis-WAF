@@ -40,14 +40,29 @@ type contractWalkStep struct {
 	captured map[string]string
 }
 
-// validateRequest evaluates one request and returns the recorded violations.
-func (v *apiContractValidator) validateRequest(r *http.Request) []contractViolation {
+// contractEndpointObservation is the endpoint identity one request matched
+// against the contract, together with the violations recorded for it.
+// Declared is true only when the method and path template are a declared
+// operation; an undeclared method keeps the matched path template and an
+// undeclared path keeps its bounded observed path.
+type contractEndpointObservation struct {
+	Method     string
+	Path       string
+	Declared   bool
+	Violations []contractViolation
+}
+
+// observeRequest matches one request to the contract and returns both its
+// endpoint identity (for the observed-traffic inventory) and the recorded
+// violations.
+func (v *apiContractValidator) observeRequest(r *http.Request) contractEndpointObservation {
 	method := strings.ToUpper(r.Method)
 	match := v.match(method, r.URL.Path)
 	if match.limited {
-		cv := newContractValidation(method + " " + contractObservedPath(r.URL.Path))
+		path := contractObservedPath(r.URL.Path)
+		cv := newContractValidation(method + " " + path)
 		cv.failAnomaly("", "path match step limit")
-		return cv.violations
+		return contractEndpointObservation{Method: method, Path: path, Violations: cv.violations}
 	}
 	if match.op == nil {
 		endpointPath := match.template
@@ -56,11 +71,16 @@ func (v *apiContractValidator) validateRequest(r *http.Request) []contractViolat
 		}
 		cv := newContractValidation(method + " " + endpointPath)
 		cv.record("", "undeclared_endpoint", "")
-		return cv.violations
+		return contractEndpointObservation{Method: method, Path: endpointPath, Violations: cv.violations}
 	}
 	cv := newContractValidation(match.op.Method + " " + match.op.Path)
 	cv.validateOperation(r, match.op, match.captured)
-	return cv.violations
+	return contractEndpointObservation{Method: match.op.Method, Path: match.op.Path, Declared: true, Violations: cv.violations}
+}
+
+// validateRequest evaluates one request and returns the recorded violations.
+func (v *apiContractValidator) validateRequest(r *http.Request) []contractViolation {
+	return v.observeRequest(r).Violations
 }
 
 // match walks the path-template trie with literal segments preferred, bounded
