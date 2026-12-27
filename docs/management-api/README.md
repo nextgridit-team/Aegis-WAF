@@ -39,5 +39,5 @@ This directory is the **single source of truth** for the management API referenc
 | `22-canary-credentials.md` | Canary credentials: per-policy minted decoy secrets, harvest trips and alerts |
 | `23-restored-applications.md` | Recovery-pending applications restored from a configuration bundle and the waiver route |
 | `24-request-explanations.md` | Read-only request decision explanation for a described or recorded request |
-| `25-change-feed.md` | Change feed: cursor-based "what changed since" over the audit trail and alerts |
 | `25-temporary-blocks.md` | Temporary per-application blocks: create, list, cancel, expiry and management-listener isolation |
+| `26-change-feed.md` | Change feed: cursor-based "what changed since" over the audit trail and alerts |
