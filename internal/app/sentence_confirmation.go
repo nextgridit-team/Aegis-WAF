@@ -84,10 +84,12 @@ var unixCommands struct {
 }
 
 // unixCommandPatterns returns the patterns of 932230, 932235, 932250 and
-// 932340 in a rule set by rule id, compiled as the engine compiles them. A rule
-// that cannot be read or compiled is left out, and nothing is confirmed for it.
+// 932340 in a rule set by rule id, compiled as the engine compiles them —
+// with the compiled engine's view of the files, so a pattern the engine
+// restores is also the pattern the sentence check re-runs. A rule that cannot
+// be read or compiled is left out, and nothing is confirmed for it.
 func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
-	found := unixCommandSource.FindAllSubmatch(set.Files[unixCommandFile], -1)
+	found := unixCommandSource.FindAllSubmatch(engineSignatureFiles(set.Files)[unixCommandFile], -1)
 	var source strings.Builder
 	for _, rule := range found {
 		source.Write(rule[0])
@@ -109,6 +111,7 @@ func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 	for _, pattern := range unixCommands.patterns {
 		sentencePatternNames.Delete(pattern)
 		sentenceWordNames.Delete(pattern)
+		sentencePatternProbes.Delete(pattern)
 	}
 	unixCommands.source, unixCommands.patterns = source.String(), patterns
 	return patterns

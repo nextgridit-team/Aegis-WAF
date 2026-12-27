@@ -326,15 +326,19 @@ func (a *App) temporaryBlockAgentPolicy(ctx context.Context, tx pgx.Tx, i identi
 	if i.AgentCaps.MaxActiveBlocks <= 0 {
 		return nil
 	}
-	var ownBlocks, ownRules int
-	if e := tx.QueryRow(ctx, "SELECT count(*) FROM temporary_blocks WHERE created_by=$1 AND cancelled_at IS NULL AND expires_at>now()", i.Username).Scan(&ownBlocks); e != nil {
+	var ownRules, ownEmergency int
+	var e error
+	ownBlocks, e := a.agentActiveTemporaryBlockCount(ctx, tx, i.Username)
+	if e != nil {
 		return e
 	}
-	var e error
 	if ownRules, e = agentActiveBlockCount(ctx, tx, i.Username); e != nil {
 		return e
 	}
-	if ownBlocks+ownRules >= i.AgentCaps.MaxActiveBlocks {
+	if ownEmergency, e = agentActiveEmergencyRuleCount(ctx, tx, i.Username); e != nil {
+		return e
+	}
+	if ownBlocks+ownRules+ownEmergency >= i.AgentCaps.MaxActiveBlocks {
 		message := fmt.Sprintf("this key may keep at most %d active blocking rules", i.AgentCaps.MaxActiveBlocks)
 		a.auditTightenRefusal(ctx, i.Username, message)
 		return invalid(message)

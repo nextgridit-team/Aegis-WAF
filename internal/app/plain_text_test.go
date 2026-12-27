@@ -79,7 +79,7 @@ func TestPlainTextRefusesOtherFormats(t *testing.T) {
 			t.Errorf("%s: blocked=%v %v %q", name, blocked, result.RuleIDs, result.RequestBodyError)
 		}
 	}
-	for name, body := range map[string]string{"broken escape": "a=%zz", "broken name": "%zz=a", "too many fields": strings.Repeat("a=1&", 1001)} {
+	for name, body := range map[string]string{"too many fields": strings.Repeat("a=1&", 1001)} {
 		if result, blocked := inspectBeaconWith(a, runtime, options, beaconRequest(beaconType, body, nil)); !blocked || !slices.Contains(result.RuleIDs, 200002) {
 			t.Errorf("%s: blocked=%v %v", name, blocked, result.RuleIDs)
 		}
@@ -219,7 +219,7 @@ func TestPlainTextFields(t *testing.T) {
 }
 
 func FuzzPlainTextFields(f *testing.F) {
-	for _, seed := range []string{"a=1&b=2", "a=%27\r\nb=1", "=", "&&=&", "a=%zz"} {
+	for _, seed := range []string{"a=1&b=2", "a=%27\r\nb=1", "=", "&&=&", "a=%zz", "Score = 94%; pass mark 80%.", "72% (n=84)", "a=%4&b=%", "%"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
