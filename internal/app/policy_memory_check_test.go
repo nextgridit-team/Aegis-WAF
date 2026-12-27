@@ -26,9 +26,11 @@ const policyMemoryGrowthLimit = 8 << 20
 
 // validationMemoryLimit bounds live-heap growth across repeated validation
 // compiles of TestValidationCompileReleasesMemoizedPatterns. The retired
-// lifecycle retained about 1 MiB here; releasing memoized-pattern ownership
-// keeps the same run flat.
-const validationMemoryLimit = 512 << 10
+// lifecycle retained roughly 450 KiB per 60 compiles here, and the map
+// overhead it grows in comes in steps; the 120 compiles leave the retired
+// side clearly above the limit while releasing memoized-pattern ownership
+// keeps the fixed side flat.
+const validationMemoryLimit = 256 << 10
 
 // restHeap forces collection and returns the live heap after it settles.
 func restHeap() runtime.MemStats {
@@ -70,7 +72,7 @@ func TestValidationCompileReleasesMemoizedPatterns(t *testing.T) {
 		t.Fatal(e)
 	}
 	start := restHeap()
-	const iterations = 60
+	const iterations = 120
 	for i := 0; i < iterations; i++ {
 		if e := app.validateManagedSignatures(set, options); e != nil {
 			t.Fatal(e)
@@ -246,7 +248,7 @@ func policyMemoryFixture(t *testing.T) (testAPI, *App, string, int64) {
 	if e = a.refresh(context.Background()); e != nil {
 		t.Fatal(e)
 	}
-	waitEngineWarm(t, a)
+	waitForCondition(t, "startup engine load", func() bool { return a.enginesWarmDone.Load() })
 	management := httptest.NewServer(a.Management())
 	t.Cleanup(management.Close)
 	jar, e := cookiejar.New(nil)
@@ -269,19 +271,6 @@ func policyMemoryFixture(t *testing.T) (testAPI, *App, string, int64) {
 	t.Cleanup(upstream.Close)
 	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Memory check app", "hostnames": []string{"memory-check.test"}, "upstream": upstream.URL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
 	return api, a, set.ID, site
-}
-
-// waitEngineWarm waits for the startup engine load so a benchmark run does
-// not race a compile in progress.
-func waitEngineWarm(t *testing.T, a *App) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Minute)
-	for !a.enginesWarmDone.Load() {
-		if time.Now().After(deadline) {
-			t.Fatal("managed engines did not finish loading")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
 }
 
 // writeMemoryProfile writes a heap profile at the current rest when the
