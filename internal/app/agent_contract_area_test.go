@@ -56,17 +56,17 @@ func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 }
 
 // TestManagementContractTextUnchangedBySentenceSplit proves the served
-// contract still carries the same text as the area files the default branch
+// contract still carries the same text as the area files the merged tree
 // serves, after the area files were split one sentence per line (#847): with
 // every run of white space collapsed to one space, so line breaks do not
-// count, its SHA-256 equals the digest of the default branch's area files
-// concatenated in name order and collapsed the same way, including the text
-// the default branch added while the branch was open (#817 and the merges
-// after it). The digest was taken over that served contract with the same
-// white-space collapse, one line of Go: sha256 of
-// strings.Join(strings.Fields(contract), " ").
+// count, its SHA-256 equals the digest of those area files concatenated in
+// name order and collapsed the same way, including the text the default
+// branch added while the branch was open (#817 and the merges after it) and
+// the field-learning drafts sentences this branch adds (#326). The digest was
+// taken over the area files on disk with the same white-space collapse, one
+// line of Go: sha256 of strings.Join(strings.Fields(contract), " ").
 func TestManagementContractTextUnchangedBySentenceSplit(t *testing.T) {
-	const before = "bde7dafdb42244317ba679e7391de694f187f19bf429ac4d437fae26740fa4b6"
+	const before = "15f02336fd9d0a103c51a51c98c4f10b5b4a92f2f2918826b8c2232f6e139d1e"
 	normalized := strings.Join(strings.Fields(agentManagementContract), " ")
 	sum := sha256.Sum256([]byte(normalized))
 	if got := fmt.Sprintf("%x", sum); got != before {
