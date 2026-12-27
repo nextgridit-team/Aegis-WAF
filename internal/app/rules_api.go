@@ -113,6 +113,15 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 			if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
 				return e
 			}
+			if prior.Spec.Scope.SiteID != spec.Scope.SiteID {
+				attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
+				if e != nil {
+					return e
+				}
+				if attached {
+					return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
+				}
+			}
 			if i.TightenOnly {
 				// #224: a tighten-only key may only edit its own rules, and
 				// the edit may not weaken a block or exceed the block
@@ -281,6 +290,15 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 			a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot roll a blocking rule back to a weaker action")
 			return invalid("tighten-only keys cannot roll a blocking rule back to a weaker action")
 		}
+		if spec.Scope.SiteID != current.Spec.Scope.SiteID {
+			attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
+			if e != nil {
+				return e
+			}
+			if attached {
+				return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
+			}
+		}
 		if e = checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
 			return e
 		}
@@ -305,14 +323,22 @@ func (a *App) deleteRule(w http.ResponseWriter, r *http.Request, i identity) err
 		return e
 	}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), "DELETE FROM rules WHERE id=$1", id)
+		ctx := r.Context()
+		attached, e := ruleAttachedToActiveEmergencyRule(ctx, tx, id)
+		if e != nil {
+			return e
+		}
+		if attached {
+			return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before deleting the rule"}
+		}
+		tag, e := tx.Exec(ctx, "DELETE FROM rules WHERE id=$1", id)
 		if e != nil {
 			return e
 		}
 		if tag.RowsAffected() == 0 {
 			return apiError{404, "rule not found"}
 		}
-		return audit(r.Context(), tx, i.Username, "rule.deleted", strconv.FormatInt(id, 10))
+		return audit(ctx, tx, i.Username, "rule.deleted", strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e

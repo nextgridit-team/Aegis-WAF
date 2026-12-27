@@ -64,17 +64,21 @@ func validateAgentCaps(c agentCaps) error {
 // always permitted subject to the key's application scope. Everything not
 // listed is refused before any handler runs.
 var agentTightenWriteRoutes = map[string]bool{
-	"POST /api/rules":                        true, // propose a rule (always a disabled draft)
-	"PUT /api/rules/{id}":                    true, // edit own rule (ownership checked in the handler)
-	"DELETE /api/rules/{id}":                 true, // remove own rule (ownership checked in the handler)
-	"POST /api/rules/replay":                 true, // offline evaluation
-	"POST /api/rules/{id}/activate":          true, // activate protection (TTL and caps checked in the handler)
-	"POST /api/rules/{id}/disable":           true, // retire own rule (ownership checked in the handler)
-	"POST /api/rules/{id}/rollback":          true, // roll back own rule (ownership checked in the handler)
-	"PUT /api/policies/{id}":                 true, // save policy (non-loosening delta checked in the handler)
-	"POST /api/policies/{id}/edits":          true, // named policy edit (non-loosening delta checked in the handler)
-	"POST /api/temporary-blocks":             true, // place a bounded block (caps checked in the handler)
-	"POST /api/temporary-blocks/{id}/cancel": true, // stop own block (ownership checked in the handler)
+	"POST /api/rules":                               true, // propose a rule (always a disabled draft)
+	"PUT /api/rules/{id}":                           true, // edit own rule (ownership checked in the handler)
+	"DELETE /api/rules/{id}":                        true, // remove own rule (ownership checked in the handler)
+	"POST /api/rules/replay":                        true, // offline evaluation
+	"POST /api/rules/{id}/activate":                 true, // activate protection (TTL and caps checked in the handler)
+	"POST /api/rules/{id}/disable":                  true, // retire own rule (ownership checked in the handler)
+	"POST /api/rules/{id}/rollback":                 true, // roll back own rule (ownership checked in the handler)
+	"PUT /api/policies/{id}":                        true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/policies/{id}/edits":                 true, // named policy edit (non-loosening delta checked in the handler)
+	"POST /api/temporary-blocks":                    true, // place a bounded block (caps checked in the handler)
+	"POST /api/temporary-blocks/{id}/cancel":        true, // stop own block (ownership checked in the handler)
+	"POST /api/emergency-rules":                     true, // attach a bounded rule overlay (caps checked in the handler)
+	"POST /api/emergency-rules/{id}/extend":         true, // extend own overlay (caps checked in the handler)
+	"POST /api/emergency-rules/{id}/make-permanent": true, // tighten-only keys are refused in the handler
+	"POST /api/emergency-rules/{id}/cancel":         true, // stop own overlay (ownership checked in the handler)
 }
 
 // agentRefusedError marks a boundary refusal with the audit action to record.

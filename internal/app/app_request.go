@@ -191,6 +191,7 @@ type requestFlow struct {
 	policy           *protectionPolicy
 	selected         *compiledPolicyBinding
 	activeRules      []compiledRule
+	emergencyRules   []compiledEmergencyRule
 	clientIP         netip.Addr
 	reliableIdentity bool
 	exemptions       []string
