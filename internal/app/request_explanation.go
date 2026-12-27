@@ -227,8 +227,9 @@ func (b *decisionBuilder) addReason(reason string) {
 // blockPrecedence is the live request path's enforcement precedence
 // (rejectEnforced): network, managed signatures and gateway protection (rate,
 // bot, client risk) answer before a plain custom-rule block and the method
-// allowlist; the application sign-in gate answers before all of them.
-var blockPrecedence = []string{"application_access", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "custom_rule", "method"}
+// allowlist; the application sign-in gate answers before all of them, and the
+// temporary block overlay right after it.
+var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "custom_rule", "method"}
 
 func (b *decisionBuilder) finish() requestExplanation {
 	switch {
@@ -318,6 +319,9 @@ func evaluateRequestDecision(ctx context.Context, ev requestEvaluation) (request
 		b.exp.Policy = &explainPolicy{ID: b.selected.ID, Revision: b.selected.Revision, Name: b.selected.Name}
 	}
 	if b.applyApplicationAccess() {
+		return b.finish(), nil
+	}
+	if b.applyTemporaryBlock() {
 		return b.finish(), nil
 	}
 	if b.applyNetwork() {

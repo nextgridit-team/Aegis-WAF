@@ -18,7 +18,7 @@ Handle failures:
 - 429/busy: back off within the operator's budget; never start parallel retry storms.
 - 503/database errors: retain the intended change, report failure accurately and retry later if authorized. Report no mutation success without readback.
 
-MCP operation errors return as tool results with `isError=true`; read the error rather than treating transport success as success. The transport is stateless: a load balancer can route to any replica. It permits eight concurrent MCP HTTP requests per replica with a 30-second deadline; long tasks such as queued Geo sync need status polling.
+MCP operation errors are also returned as tool results with `isError=true`; read the error rather than treating a transport success as a successful operation. The transport is stateless: a load balancer can route requests to any replica. It admits up to 64 concurrent MCP HTTP requests per replica (24 per key, 16 authorization checks); a full request waits up to two seconds, then receives HTTP 429 with Retry-After. Simulations keep two concurrent runs per replica. Requests have a 30-second deadline; long tasks such as queued Geo sync need later status polling.
 
 Read keys can also authenticate management HTTPS `/metrics` scrapes while MCP is disabled. Source restrictions, expiry and revocation still apply. Metrics contain no request payloads or client-IP labels.
 
