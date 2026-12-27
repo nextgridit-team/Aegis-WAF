@@ -38,6 +38,11 @@ func TestAgentSkillPermissionsMatchCatalog(t *testing.T) {
 	for _, tool := range (&App{}).agentTools() {
 		toolScope[tool.name] = tool.scope
 	}
+	// The proposal tools are registered by addAgentProposals under the propose
+	// scope rather than through agentTools.
+	for _, name := range []string{"propose_change", "list_proposals"} {
+		toolScope[name] = "propose"
+	}
 	registered := agentSkillRegisteredTools(t)
 	catalog := agentOperationCatalog()
 	catalogPaths := map[string]bool{}
@@ -103,7 +108,7 @@ func TestAgentSkillPermissionsMatchCatalog(t *testing.T) {
 	t.Run("permission table matches registration", func(t *testing.T) {
 		table := skillParsePermissionTable(t, permissions)
 		expected := map[string]map[string]bool{}
-		for _, scope := range []string{"read", "evidence", "draft", "enforce", "configuration", "certificates", "agent_admin"} {
+		for _, scope := range []string{"read", "evidence", "draft", "propose", "enforce", "configuration", "certificates", "agent_admin"} {
 			expected[scope] = map[string]bool{}
 		}
 		for name, scope := range toolScope {
@@ -148,7 +153,7 @@ func TestAgentSkillPermissionsMatchCatalog(t *testing.T) {
 // App and the in-memory transport are enough.
 func agentSkillRegisteredTools(t *testing.T) map[string]bool {
 	t.Helper()
-	principal := agentPrincipal{Scopes: []string{"read", "evidence", "draft", "enforce", "configuration", "certificates", "agent_admin"}}
+	principal := agentPrincipal{Scopes: []string{"read", "evidence", "draft", "propose", "enforce", "configuration", "certificates", "agent_admin"}}
 	server := (&App{}).agentServer(principal, http.NewServeMux())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
@@ -178,9 +183,9 @@ func agentSkillRegisteredTools(t *testing.T) map[string]bool {
 var (
 	skillBacktickRe    = regexp.MustCompile("`([^`]+)`")
 	skillToolMentionRe = regexp.MustCompile(`\b(get|list|propose|activate|disable|save|replay|simulate|management)_[a-z0-9_]+`)
-	skillParenRe       = regexp.MustCompile("`([^`]+)` \\((Read|Evidence|Draft|Enforce|Configuration|Certificates|Agent administration)\\)")
-	skillNeedRe        = regexp.MustCompile("`([^`]+)` (?:needs|requires) (?:the )?(Read|Evidence|Draft|Enforce|Configuration|Certificates|Agent administration)\\b")
-	skillWithRe        = regexp.MustCompile("[Ww]ith (?:authorized )?(Read|Evidence|Draft|Enforce|Configuration|Certificates|Agent administration) permission")
+	skillParenRe       = regexp.MustCompile("`([^`]+)` \\((Read|Evidence|Draft|Propose|Enforce|Configuration|Certificates|Agent administration)\\)")
+	skillNeedRe        = regexp.MustCompile("`([^`]+)` (?:needs|requires) (?:the )?(Read|Evidence|Draft|Propose|Enforce|Configuration|Certificates|Agent administration)\\b")
+	skillWithRe        = regexp.MustCompile("[Ww]ith (?:authorized )?(Read|Evidence|Draft|Propose|Enforce|Configuration|Certificates|Agent administration) permission")
 	skillSentenceRe    = regexp.MustCompile(`\.\s+`)
 	skillMethodRouteRe = regexp.MustCompile("\\b(GET|POST|PUT|DELETE) (/api/[^\\s`?]+)")
 	skillAPIPathRe     = regexp.MustCompile("/api/[A-Za-z0-9/_{}.-]+")
@@ -205,6 +210,8 @@ func skillScopeID(word string) string {
 		return "evidence"
 	case "Draft":
 		return "draft"
+	case "Propose":
+		return "propose"
 	case "Enforce":
 		return "enforce"
 	case "Configuration":
