@@ -101,7 +101,7 @@ func TestCuratedSourceReview(t *testing.T) {
 		t.Run(filePart, func(t *testing.T) {
 			latest := source
 			latest.ID = "future-source"
-			latest.Version = "4.31.0"
+			latest.Version = "4.33.0"
 			latest.Files = signatureFS{}
 			changed := false
 			for file, data := range source.Files {

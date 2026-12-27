@@ -191,7 +191,7 @@ func callText(ctx context.Context, t *testing.T, session *mcp.ClientSession, too
 // TestRecommendedStartBudget measures the sequence the bundled skill and the
 // server instructions recommend before any work: read the skill, list the
 // permitted operations, read the application and policy summaries, and read
-// the rule schema. On a stack with 6 policies it must stay below 40 KB.
+// the rule schema. On a stack with 6 policies it must stay below 34 KB.
 func TestRecommendedStartBudget(t *testing.T) {
 	t.Parallel()
 	f := buildSixPolicySummaryFixture(t)
@@ -211,8 +211,8 @@ func TestRecommendedStartBudget(t *testing.T) {
 		total += len(text)
 		t.Logf("%s: %d bytes", call.tool, len(text))
 	}
-	if total >= 40*1024 {
-		t.Fatalf("recommended start reads %d bytes on 6 policies; budget is %d", total, 40*1024)
+	if total >= 34*1024 {
+		t.Fatalf("recommended start reads %d bytes on 6 policies; budget is %d", total, 34*1024)
 	}
 	if len(f.customIDs)+2 != 6 {
 		t.Fatalf("fixture has %d policies, want 6", len(f.customIDs)+2)
@@ -276,6 +276,22 @@ func TestListSummariesAndCompleteReads(t *testing.T) {
 	}
 	if license := callText(f.ctx, t, f.session, "get_agent_skill", map[string]any{"include_license": true}); !strings.Contains(license, "aegis-waf/LICENSE") || !strings.Contains(license, "aegis-waf/SKILL.md") {
 		t.Fatal("get_agent_skill include_license did not return the LICENSE beside the skill")
+	}
+	startSkill := callText(f.ctx, t, f.session, "get_agent_skill", map[string]any{})
+	if !strings.Contains(startSkill, "aegis-waf/SKILL.md") || strings.Contains(startSkill, "aegis-waf/references/") {
+		t.Fatal("get_agent_skill default is not only the start text")
+	}
+	for name, marker := range map[string]string{
+		"references/permissions.md": "# Permissions and connection",
+		"references/playbooks.md":   "# Playbooks to use or adapt",
+	} {
+		reference := callText(f.ctx, t, f.session, "get_agent_skill", map[string]any{"file": name})
+		if !strings.Contains(reference, marker) || strings.Contains(reference, "aegis-waf/SKILL.md") {
+			t.Fatalf("get_agent_skill file %s did not return only that reference", name)
+		}
+	}
+	if bad := callTextError(f.ctx, t, f.session, "get_agent_skill", map[string]any{"file": "references/missing.md"}); !strings.Contains(bad, "unknown skill file") {
+		t.Fatalf("unknown skill file error: %q", bad)
 	}
 	// The REST routes keep their complete defaults and offer the same
 	// summaries and single-policy reads.

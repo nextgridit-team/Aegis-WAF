@@ -68,6 +68,9 @@ func bundledUnixShellNames(tb testing.TB) map[string]struct{} {
 	return names
 }
 
+// TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords keeps exercising the
+// prose waiver on the command words v4.32 still reads after "time" and "free"
+// (the old gap-word false positives no longer match the bundled rules).
 func TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -75,12 +78,12 @@ func TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords(t *testing.T) {
 		text   string
 		waived []int
 	}{
-		"advertisement in a JSON field": {jobAdText, []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}},
-		"time off":                      {"Time off, free meals, training provided.", []int{unixShortCommandRule, unixDirectCommandRule}},
-		"part or full time":             {"Part time or full time, free meals on shift.", []int{unixShortCommandRule, unixDirectCommandRule}},
-		"tips shared":                   {"Full time or part time, free meals, tips shared.", []int{unixShortCommandRule, unixDirectCommandRule}},
-		"staff meals":                   {"Full time, free staff meals, no split shifts.", []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}},
-		"free tools":                    {"Part time, free tools, work outdoors.", []int{unixShortCommandRule, unixDirectCommandRule}},
+		"advertisement in a JSON field": {"Full time find a way to grow, free meals provided.", []int{unixCommandRule}},
+		"time off":                      {"Time look at the plan, free tools provided.", []int{unixCommandRule}},
+		"part or full time":             {"Part time sort the list, free meals on shift.", []int{unixCommandRule}},
+		"tips shared":                   {"Part time sort the shelves, free meals on shift.", []int{unixCommandRule}},
+		"staff meals":                   {"Full time find a way to apply, fair pay and free meals.", []int{unixCommandRule}},
+		"free tools":                    {"Full time look after the team, free tools provided.", []int{unixCommandRule}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, blocked, status := a.inspectManaged(runtime, options, jobAdRequest(c.text), netip.MustParseAddr("203.0.113.4"))
@@ -98,7 +101,7 @@ func TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords(t *testing.T) {
 		})
 	}
 	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
-	if result, blocked, _ := off.inspectManaged(offRuntime, offOptions, jobAdRequest(jobAdText), netip.MustParseAddr("203.0.113.4")); !blocked || len(result.ProseWaived) != 0 {
+	if result, blocked, _ := off.inspectManaged(offRuntime, offOptions, jobAdRequest("Full time find a way to grow, free meals provided."), netip.MustParseAddr("203.0.113.4")); !blocked || len(result.ProseWaived) != 0 {
 		t.Errorf("prose confirmation off: blocked=%v waived=%v", blocked, result.ProseWaived)
 	}
 }
@@ -107,27 +110,27 @@ func TestJobAdvertisementsKeepShellCommandsBlocked(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	for name, text := range map[string]string{
-		"option":                  "time sh -c id",
-		"pipe":                    "time sh | id",
-		"separator":               "time sh && id",
-		"line break":              "time sh\nid",
-		"path argument":           "time sh ./run",
-		"assignment":              "time A=1 sh /etc/passwd",
-		"short command option":    "time ls -la",
-		"perk command":            "free && echo hi",
-		"later word":              "the time now sh x",
-		"word after a word":       "the time is sh x",
-		"marked name":             "the time s)h x",
-		"mark after the name":     "the time sed) x",
-		"mark inside the name":    "the time s)ed x",
-		"file-like value":         "the time config.fish x",
-		"dot value":               "the time .dockerenv x",
-		"option beside a job ad":  "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. time sh -c id",
-		"pipe beside a job ad":    "Part time, free tools, work outdoors. time sh | id",
-		"command beside a job ad": "The ad says full time, free meals, training provided. time sh && id",
-		"perk beside a job ad":    "Time off, free meals, training provided. free && echo hi",
-		"later word beside an ad": "Full time or part time, free meals, tips shared. the time now sh x",
-		"file value beside an ad": "Time off, free meals, training provided. the time config.fish x",
+		"option":                      "time sh -c id",
+		"pipe":                        "time sh | id",
+		"separator":                   "time sh && id",
+		"line break":                  "time sh\nid",
+		"path argument":               "time sh ./run",
+		"assignment":                  "time A=1 sh /etc/passwd",
+		"short command option":        "time ls -la",
+		"perk command":                "free && echo hi",
+		"time in a sentence":          "the time sh x",
+		"option in a sentence":        "the time sh -c x",
+		"marked name":                 "the time s)h x",
+		"mark after the name":         "the time sed) x",
+		"mark inside the name":        "the time s)ed x",
+		"path argument in a sentence": "the time sh ./config.fish x",
+		"path command in a sentence":  "the time ./sh x",
+		"option beside a job ad":      "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. time sh -c id",
+		"pipe beside a job ad":        "Part time, free tools, work outdoors. time sh | id",
+		"command beside a job ad":     "The ad says full time, free meals, training provided. time sh && id",
+		"perk beside a job ad":        "Time off, free meals, training provided. free && echo hi",
+		"command beside an ad":        "Full time or part time, free meals, tips shared. the time sh x",
+		"path command beside an ad":   "Time off, free meals, training provided. the time ./sh x",
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, blocked, _ := a.inspectManaged(runtime, options, jobAdRequest(text), netip.MustParseAddr("203.0.113.4"))
@@ -408,17 +411,16 @@ type jobAdShape struct {
 }
 
 // jobAdShapes returns the ways a command name can follow "time" on the line:
-// right behind it, behind another word of the line, with a character the
-// rules skip between the letters of the name or after it, and as the end of a
-// file-like value.
+// right behind it, behind a separator, line break or pipe, with a character
+// the rules skip between the letters of the name or after it.
 func jobAdShapes() []jobAdShape {
 	shapes := []jobAdShape{
 		{"next word", func(word, name, sep string) string { return word + " time " + name + sep + "id" }},
-		{"later word", func(word, name, sep string) string { return word + " time now " + name + sep + "id" }},
-		{"further word", func(word, name, sep string) string { return word + " time is a " + name + sep + "id" }},
+		{"separator before name", func(word, name, sep string) string { return word + " time" + sep + name + " id" }},
+		{"line break before name", func(word, name, sep string) string { return word + " time\n" + name + sep + "id" }},
 		{"later line", func(word, name, sep string) string { return word + " time text\n" + name + sep + "id" }},
-		{"file-like value", func(word, name, _ string) string { return word + " time config." + name + " x" }},
-		{"dot value", func(word, name, _ string) string { return word + " time .app" + name + " x" }},
+		{"pipe before name", func(word, name, sep string) string { return word + " time|" + name + sep + "id" }},
+		{"and before name", func(word, name, sep string) string { return word + " time&&" + name + sep + "id" }},
 	}
 	for _, mark := range []string{`"`, `'`, `)`, `[`, `\`} {
 		mark := mark
@@ -474,9 +476,9 @@ func jobAdShapeCases(shapes []jobAdShape, words, names, seps []string) []jobAdSh
 }
 
 // TestJobAdTimeShapesMatchMain extends the generated shapes of the systematic
-// comparison: the command stands in a later word of the line, in a name with a
-// character the rules skip inside or after it, and at the end of a file-like
-// value. Everything the default branch refuses stays refused, alone and beside
+// comparison: the command stands behind a separator, line break or pipe, or in
+// a name with a character the rules skip inside or after it. Everything the
+// default branch refuses stays refused, alone and beside
 // a valid job advertisement. The complete matrix runs in "swarm gate quick";
 // the race job runs a fixed rotation sample that still holds every shape,
 // word, name, separator and placement at least once. Both modes assert that
@@ -773,11 +775,11 @@ type jobAdLetterForm struct {
 	value func(variant string) string
 }
 
-// jobAdLetterForms returns the first-word and later-word positions.
+// jobAdLetterForms returns the positions after "time" and after a separator.
 func jobAdLetterForms() []jobAdLetterForm {
 	return []jobAdLetterForm{
 		{func(variant string) string { return "the time " + variant + " x" }},
-		{func(variant string) string { return "the time now " + variant + " x" }},
+		{func(variant string) string { return "the time; " + variant + " x" }},
 	}
 }
 
@@ -790,7 +792,7 @@ type jobAdLetterCase struct {
 }
 
 // jobAdLetterCases returns every variant spelling the short and direct command
-// patterns read, as the first word after "time" and as a later word.
+// patterns read, as the first word after "time" and after a separator.
 func jobAdLetterCases(t *testing.T, names []string, patterns map[int]*regexp.Regexp) []jobAdLetterCase {
 	t.Helper()
 	forms := jobAdLetterForms()
@@ -820,7 +822,7 @@ type jobAdLetterSpec struct {
 // command name the short and direct command patterns read, with one letter in
 // another spelling the rules read alike, stays refused in form, query, JSON and
 // multipart requests, alone, beside a valid job advertisement, as the first
-// word after "time" and as a later word: every value the default branch
+// word after "time" and behind a separator: every value the default branch
 // refuses stays refused. The complete matrix runs in "swarm gate quick"; the
 // race job runs every matched spelling once with the encoding and placement
 // rotated over the list, so every spelling, name, position, encoding and
