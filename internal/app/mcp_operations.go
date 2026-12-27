@@ -41,6 +41,12 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/client-risk/{id}/forgive" {
 		return "enforce"
 	}
+	// The canary state lists the paths where a pending revision would decide
+	// differently, which is traffic data, and the policy area file documents
+	// all four canary routes at enforce (#506).
+	if pattern == "GET /api/policies/{id}/canary" {
+		return "enforce"
+	}
 	if path == "/api/agent-access" || path == "/api/agent-keys" || strings.HasPrefix(path, "/api/agent-keys/") {
 		return "agent_admin"
 	}
@@ -125,6 +131,7 @@ func agentOperations() []agentOperation {
 		"GET /api/policy-capacity",
 		"GET /api/policies",
 		"GET /api/policies/{id}",
+		"GET /api/policies/{id}/canary",
 		"GET /api/policies/{id}/canary-credentials",
 		"GET /api/policies/{id}/history",
 		"GET /api/policies/{id}/rule-set-update",
@@ -164,6 +171,7 @@ func agentOperations() []agentOperation {
 		"POST /api/geolocation/update",
 		"POST /api/policies",
 		"POST /api/policies/{id}/canary-credentials", "POST /api/policies/{id}/edits", "POST /api/policies/{id}/rollback", "POST /api/policies/{id}/rule-set/switch", "POST /api/policies/{id}/rule-set/rollback",
+		"POST /api/policies/{id}/canary", "POST /api/policies/{id}/canary/promote", "POST /api/policies/{id}/canary/cancel",
 		"POST /api/rule-feeds",
 		"POST /api/rule-feeds/{id}/import",
 		"POST /api/rule-feeds/{id}/sync",

@@ -132,6 +132,7 @@ Include representative valid and attack cases: a passing test harness is not a p
 Tests must name a host present before or after the candidate; an unrelated unconfigured host is not evaluable and cannot satisfy an assertion.
 Removed-host tests can therefore check an intentional routing deletion.
 If all facts are unknown/no tests can be evaluated, or an expected assertion fails, no receipt is issued.
+A policy stores frozen rule snapshots, so a rule edit alone does not change what a referencing policy enforces: the rule-edit result still shows the policy's earlier outcome and its warnings name the policy and that refresh (or `rule_updates` carried inline in the policy save, which edits the rule and refreshes its snapshot as one candidate).
 
 ```json
 {

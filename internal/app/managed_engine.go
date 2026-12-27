@@ -173,21 +173,27 @@ type engineEntry struct {
 // engineCache is the per-replica pool of compiled managed engines. Snapshots
 // reference engines by key and compile on first use; the cache bounds the
 // total estimated resident cost and evicts least-recently-used engines when
-// a new compile exceeds the budget. Evicted engines are closed so Coraza
-// releases their memoized-pattern ownership (in-flight transactions keep the
-// rule pointers they already hold), then dropped from the map and left to
-// the garbage collector.
+// a new compile exceeds the budget. When the cache owns its runtimes, evicted
+// and replaced engines are closed so Coraza releases their memoized-pattern
+// ownership (in-flight transactions keep the rule pointers they already hold);
+// all engines are then dropped from the map and left to the garbage collector.
 type engineCache struct {
-	mu         sync.Mutex
-	entries    map[string]*engineEntry
-	order      *list.List
-	compiling  map[string]chan struct{}
-	seen       map[string]bool
-	budget     int64
-	bytes      int64
-	compiles   atomic.Int64
-	recompiles atomic.Int64
-	evictions  atomic.Int64
+	mu      sync.Mutex
+	entries map[string]*engineEntry
+	order   *list.List
+	// ownsRuntimes says whether installed runtimes belong to this cache alone.
+	// It is true for production caches; the per-simulation harness sets it
+	// false when its runtimes come from the process-wide test compile seam,
+	// which other replicas and tests still share, so replacement, eviction
+	// and drain all drop them without closing them.
+	ownsRuntimes bool
+	compiling    map[string]chan struct{}
+	seen         map[string]bool
+	budget       int64
+	bytes        int64
+	compiles     atomic.Int64
+	recompiles   atomic.Int64
+	evictions    atomic.Int64
 }
 
 // newEngineCache resolves the configured budget the same way the capacity
@@ -198,7 +204,7 @@ func newEngineCache(budget int64) *engineCache {
 	if budget < minManagedEngineMemory || budget > maxManagedEngineMemory {
 		budget = defaultManagedEngineMemory
 	}
-	return &engineCache{entries: map[string]*engineEntry{}, order: list.New(), compiling: map[string]chan struct{}{}, seen: map[string]bool{}, budget: budget}
+	return &engineCache{ownsRuntimes: true, entries: map[string]*engineEntry{}, order: list.New(), compiling: map[string]chan struct{}{}, seen: map[string]bool{}, budget: budget}
 }
 
 // lookup returns the cached engine for a key, refreshing its recency.
@@ -246,11 +252,30 @@ func (c *engineCache) install(key string, runtime *managedSignatureRuntime, esti
 		released = append(released, victim.runtime)
 	}
 	c.mu.Unlock()
+	if !c.ownsRuntimes {
+		return
+	}
 	for _, old := range released {
 		if old != runtime {
 			closeManagedRuntime(old)
 		}
 	}
+}
+
+// drain empties the cache and returns the runtimes it held so the owner of a
+// short-lived cache (the per-simulation harness) can close them once no
+// transaction can still reference them.
+func (c *engineCache) drain() []*managedSignatureRuntime {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	runtimes := make([]*managedSignatureRuntime, 0, len(c.entries))
+	for _, entry := range c.entries {
+		runtimes = append(runtimes, entry.runtime)
+	}
+	c.entries = map[string]*engineEntry{}
+	c.order.Init()
+	c.bytes = 0
+	return runtimes
 }
 
 // compileSignal returns the channel closed when the in-flight compile for
