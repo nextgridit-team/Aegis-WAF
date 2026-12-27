@@ -99,10 +99,35 @@ var statementParsers = map[string]func([]stmtToken) bool{
 }
 
 // completeStatement reports whether the text that starts with a statement verb
-// is a complete SQL statement.
+// is a complete SQL statement under either reading of '#': a line comment, as
+// MySQL reads it, or the start of a name, as SQL Server reads a temporary
+// table. Either complete reading counts.
 func completeStatement(text string) bool {
-	tokens, ok := tokenizeStatement(text)
-	if !ok || len(tokens) == 0 || tokens[0].kind != stmtWord {
+	for _, tokens := range statementTokenReadings(text) {
+		if parseStatementTokens(text, tokens) {
+			return true
+		}
+	}
+	return false
+}
+
+// statementTokenReadings returns the token lists of a text under the comment
+// reading and the name reading of '#', skipping a reading that cannot be
+// tokenized.
+func statementTokenReadings(text string) [][]stmtToken {
+	readings := make([][]stmtToken, 0, 2)
+	if tokens, ok := tokenizeStatement(text); ok {
+		readings = append(readings, tokens)
+	}
+	if tokens, ok := tokenizeStatementHashNames(text); ok {
+		readings = append(readings, tokens)
+	}
+	return readings
+}
+
+// parseStatementTokens reports whether tokens begin a complete SQL statement.
+func parseStatementTokens(text string, tokens []stmtToken) bool {
+	if len(tokens) == 0 || tokens[0].kind != stmtWord {
 		return false
 	}
 	word := tokens[0].lower
@@ -114,19 +139,56 @@ func completeStatement(text string) bool {
 }
 
 // midlineCompleteStatement reports whether a verb behind words and a number on
-// the same line begins a complete statement. USE, SHUTDOWN and DESC are not
+// the same line begins a complete statement. USE counts when it names a system
+// database and SHUTDOWN only with WITH NOWAIT; a bare SHUTDOWN and DESC are not
 // read mid-line: they only count at the start of a value.
 func midlineCompleteStatement(text string) bool {
 	word := strings.ToLower(nextWord.FindString(text))
-	if word == "use" || word == "shutdown" || word == "desc" {
+	if word == "desc" {
 		return false
+	}
+	if word == "shutdown" {
+		return midlineShutdownNowaitComplete(text)
 	}
 	return completeStatement(text)
 }
 
+// midlineShutdownNowaitComplete reports whether SHUTDOWN behind words names
+// WITH NOWAIT, the one form that cannot be an ordinary sentence.
+func midlineShutdownNowaitComplete(text string) bool {
+	for _, tokens := range statementTokenReadings(text) {
+		if len(tokens) < 3 || !tokens[0].isWord("shutdown") || !hasWordAt(tokens, 1, "with") || !hasWordAt(tokens, 2, "nowait") {
+			continue
+		}
+		if statementEnds(tokens, 3, nil, false) {
+			return true
+		}
+	}
+	return false
+}
+
+// statementTokenizer splits a text into statement tokens. hashNames selects
+// the name reading of '#': when set, '#' begins a word, as SQL Server reads a
+// temporary table named #t or ##t; otherwise '#' starts a line comment, as
+// MySQL reads it.
+type statementTokenizer struct {
+	hashNames bool
+}
+
 // tokenizeStatement splits text into words, numbers, quoted strings and single
-// punctuation marks, dropping whitespace and SQL comments.
+// punctuation marks, dropping whitespace and SQL comments. A '#' starts a line
+// comment, as MySQL reads it.
 func tokenizeStatement(text string) ([]stmtToken, bool) {
+	return statementTokenizer{}.tokenize(text)
+}
+
+// tokenizeStatementHashNames tokenizes text with '#' kept as the first byte of
+// a name, as SQL Server reads a temporary table named #t or ##t.
+func tokenizeStatementHashNames(text string) ([]stmtToken, bool) {
+	return statementTokenizer{hashNames: true}.tokenize(text)
+}
+
+func (t statementTokenizer) tokenize(text string) ([]stmtToken, bool) {
 	var tokens []stmtToken
 	gap := false
 	for i := 0; i < len(text); {
@@ -135,7 +197,7 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 			i++
 			continue
 		}
-		if end, ok := skipStatementComment(text, i); ok {
+		if end, ok := t.skipComment(text, i); ok {
 			if end > len(text) {
 				return nil, false
 			}
@@ -143,7 +205,7 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 			i = end
 			continue
 		}
-		token, end, ok := nextStatementToken(text, i)
+		token, end, ok := t.nextToken(text, i)
 		if !ok {
 			return nil, false
 		}
@@ -155,14 +217,34 @@ func tokenizeStatement(text string) ([]stmtToken, bool) {
 	return tokens, true
 }
 
+func (t statementTokenizer) nextToken(text string, i int) (stmtToken, int, bool) {
+	if t.hashNames && text[i] == '#' {
+		end := scanHashName(text, i)
+		return stmtToken{text: text[i:end], lower: strings.ToLower(text[i:end]), kind: stmtWord}, end, true
+	}
+	return nextStatementToken(text, i)
+}
+
+// scanHashName scans a name that begins with '#', such as #t or ##t.
+func scanHashName(text string, i int) int {
+	for i < len(text) && (isWordByte(text[i]) || text[i] == '#') {
+		i++
+	}
+	return i
+}
+
 func isStatementSpace(b byte) bool {
 	return b == ' ' || b == '	' || b == '\n' || b == '\r' || b == '\x0b' || b == '\f'
 }
 
-func skipStatementComment(text string, i int) (int, bool) {
+func (t statementTokenizer) skipComment(text string, i int) (int, bool) {
+	if text[i] == '#' {
+		if !t.hashNames {
+			return skipToLineEnd(text, i), true
+		}
+		return i, false
+	}
 	switch text[i] {
-	case '#':
-		return skipToLineEnd(text, i), true
 	case '-':
 		if i+1 < len(text) && text[i+1] == '-' {
 			return skipToLineEnd(text, i), true
@@ -242,7 +324,7 @@ func scanQuoted(text string, start int, quote byte) (int, bool) {
 }
 
 func isWordStart(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '@' || b == '#'
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '@'
 }
 
 // isWordByte reports whether b can continue a word. Bytes from 0x80 on are
@@ -265,6 +347,12 @@ func isIdent(t stmtToken) bool {
 
 func isVariable(t stmtToken) bool {
 	return t.kind == stmtWord && strings.HasPrefix(t.text, "@")
+}
+
+// isTableName reports whether a token can name a statement's table: an
+// ordinary name or a table variable such as @temp.
+func isTableName(t stmtToken) bool {
+	return isIdent(t) || isVariable(t)
 }
 
 // statementEnds reports whether only an allowed clause, a semicolon, a comma
@@ -559,7 +647,7 @@ func conditionComplete(tokens []stmtToken, i int) bool {
 	for ; i < len(tokens); i++ {
 		t := tokens[i]
 		if t.kind == stmtPunct {
-			if t.text == "=" || t.text == "<" || t.text == ">" || t.text == "!" {
+			if comparisonOperatorEnd(tokens, i) >= 0 {
 				return true
 			}
 			if t.text == ";" {
@@ -572,6 +660,25 @@ func conditionComplete(tokens []stmtToken, i int) bool {
 		}
 	}
 	return false
+}
+
+// comparisonOperatorEnd returns the index of the last token of the comparison
+// operator at i, or -1 when tokens[i] does not begin one. A bare "!" is no
+// operator; only "!=" is.
+func comparisonOperatorEnd(tokens []stmtToken, i int) int {
+	t := tokens[i]
+	if t.kind != stmtPunct {
+		return -1
+	}
+	switch t.text {
+	case "=", "<", ">":
+		return i
+	case "!":
+		if i+1 < len(tokens) && isPunct(tokens[i+1], "=") {
+			return i + 1
+		}
+	}
+	return -1
 }
 
 func insertComplete(tokens []stmtToken) bool {
@@ -613,15 +720,52 @@ func insertValuesComplete(tokens []stmtToken, i int) bool {
 }
 
 func updateComplete(tokens []stmtToken) bool {
-	if len(tokens) < 6 || !isIdent(tokens[1]) || !hasWordAt(tokens, 2, "set") || !isIdent(tokens[3]) ||
-		!isPunct(tokens[4], "=") || !isValueToken(tokens[5]) {
+	if len(tokens) < 6 || !isTableName(tokens[1]) {
 		return false
 	}
-	i := 6
+	i := updateTargetEnd(tokens)
+	if i < 0 || i+3 >= len(tokens) || !isIdent(tokens[i+1]) {
+		return false
+	}
+	column := updateColumnEnd(tokens, i+1)
+	if column < 0 || column+1 >= len(tokens) || !isPunct(tokens[column], "=") || !isValueToken(tokens[column+1]) {
+		return false
+	}
+	i = column + 2
 	if hasWordAt(tokens, i, "where") {
 		return conditionComplete(tokens, i+1)
 	}
 	return statementEnds(tokens, i, updateClauses, true)
+}
+
+// updateTargetEnd returns the index of SET behind the table and its optional
+// alias, or -1 when SET is missing. SQL accepts `table alias SET` and
+// `table AS alias SET`.
+func updateTargetEnd(tokens []stmtToken) int {
+	i := 2
+	if hasWordAt(tokens, i, "set") {
+		return i
+	}
+	if hasWordAt(tokens, i, "as") {
+		i++
+	}
+	if i >= len(tokens) || !isIdent(tokens[i]) || !hasWordAt(tokens, i+1, "set") {
+		return -1
+	}
+	return i + 1
+}
+
+// updateColumnEnd returns the index behind a column name, which may carry a
+// table or alias prefix, or -1 when no name is there.
+func updateColumnEnd(tokens []stmtToken, i int) int {
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return -1
+	}
+	i++
+	for i+1 < len(tokens) && isPunct(tokens[i], ".") && isIdent(tokens[i+1]) {
+		i += 2
+	}
+	return i
 }
 
 func isValueToken(t stmtToken) bool {
@@ -653,19 +797,40 @@ func selectNoFromComplete(list []stmtToken) bool {
 		return false
 	}
 	if u := topLevelWord(list, 0, "union"); u >= 0 {
-		return u > 0 && selectNoFromListComplete(list[:u]) && unionTailComplete(list[u:])
+		return u > 0 && selectNoFromListPlain(list[:u]) && unionTailComplete(list[u:])
 	}
 	return selectNoFromListComplete(list)
 }
 
 // selectNoFromListComplete reports whether a select list without FROM is
 // complete: comma-separated literals, variables, dotted names or function calls,
-// with at least one item that marks the list as SQL rather than ordinary words.
-// A function call must have its parenthesis attached to the name, as a
-// database reads a built-in function.
+// with at least one item that marks the list as SQL rather than ordinary words,
+// and a clause behind it only with its operand. A function call must have its
+// parenthesis attached to the name, as a database reads a built-in function.
 func selectNoFromListComplete(list []stmtToken) bool {
-	if len(list) == 0 {
+	ok, marked, end := selectNoFromListScan(list)
+	if !ok || !marked {
 		return false
+	}
+	return end == len(list) || selectNoFromTailComplete(list, end)
+}
+
+// selectNoFromListPlain reports whether a select list without FROM is valid
+// when a set clause behind it, such as UNION, marks the query as SQL.
+func selectNoFromListPlain(list []stmtToken) bool {
+	ok, _, end := selectNoFromListScan(list)
+	if !ok {
+		return false
+	}
+	return end == len(list) || selectNoFromTailComplete(list, end)
+}
+
+// selectNoFromListScan validates the items of a select list without FROM up to
+// the first clause behind it, returning whether every item is valid, whether
+// one item is SQL-shaped, and the index where the list ends.
+func selectNoFromListScan(list []stmtToken) (bool, bool, int) {
+	if len(list) == 0 {
+		return false, false, 0
 	}
 	marked := false
 	end := topLevelSelectTail(list)
@@ -673,17 +838,191 @@ func selectNoFromListComplete(list []stmtToken) bool {
 		itemEnd := topLevelComma(list[:end], start)
 		item := list[start:itemEnd]
 		if !selectNoFromItemValid(item) {
-			return false
+			return false, false, 0
 		}
 		if selectNoFromItemMarked(item) {
 			marked = true
 		}
 		start = itemEnd + 1
 	}
-	if end < len(list) {
-		return marked && statementEnds(list, end, selectClauses, false)
+	return true, marked, end
+}
+
+// selectForOperands are the words that can follow FOR in a select without
+// FROM.
+var selectForOperands = wordSet(`xml json browse update share`)
+
+// selectIsOperands are the words that can follow IS in a select condition.
+var selectIsOperands = wordSet(`null true false unknown not`)
+
+// selectNoFromClauseChecks validates the clause word behind a select list
+// without FROM and its operand.
+var selectNoFromClauseChecks map[string]func([]stmtToken, int) bool
+
+func init() {
+	selectNoFromClauseChecks = map[string]func([]stmtToken, int) bool{
+		"where":     tailConditionAfter,
+		"having":    tailConditionAfter,
+		"order":     selectOrderByAfter,
+		"group":     selectOrderByAfter,
+		"limit":     selectLimitAfter,
+		"offset":    selectLimitAfter,
+		"for":       selectForAfter,
+		"as":        selectAsAfter,
+		"into":      selectIntoAfter,
+		"union":     selectSetAfter,
+		"intersect": selectSetAfter,
+		"except":    selectSetAfter,
 	}
-	return marked
+}
+
+// selectNoFromTailComplete reports whether the clause behind a select list
+// without FROM carries its own operand, so a clause word alone or an ordinary
+// word behind it does not complete the statement.
+func selectNoFromTailComplete(list []stmtToken, at int) bool {
+	t := list[at]
+	if t.kind == stmtPunct {
+		return t.text == ";"
+	}
+	if t.kind != stmtWord {
+		return false
+	}
+	check := selectNoFromClauseChecks[t.lower]
+	return check != nil && check(list, at)
+}
+
+// tailConditionAfter validates the condition behind WHERE or HAVING.
+func tailConditionAfter(list []stmtToken, at int) bool {
+	return tailConditionComplete(list, at+1)
+}
+
+// selectOrderByAfter requires ORDER BY or GROUP BY with a column behind it.
+func selectOrderByAfter(list []stmtToken, at int) bool {
+	return hasWordAt(list, at+1, "by") && at+2 < len(list)
+}
+
+// selectLimitAfter requires LIMIT or OFFSET with a number or variable behind
+// it.
+func selectLimitAfter(list []stmtToken, at int) bool {
+	return at+1 < len(list) && (list[at+1].kind == stmtNumber || isVariable(list[at+1]) || list[at+1].isWord("all"))
+}
+
+// selectForAfter requires FOR with a locking or format word behind it.
+func selectForAfter(list []stmtToken, at int) bool {
+	return at+1 < len(list) && list[at+1].kind == stmtWord && selectForOperands[list[at+1].lower]
+}
+
+// selectAsAfter validates an AS alias tail.
+func selectAsAfter(list []stmtToken, at int) bool {
+	return selectAliasTailComplete(list, at+1)
+}
+
+// selectIntoAfter validates an INTO tail.
+func selectIntoAfter(list []stmtToken, at int) bool {
+	return selectIntoTailComplete(list, at+1)
+}
+
+// selectSetAfter validates a UNION, INTERSECT or EXCEPT tail.
+func selectSetAfter(list []stmtToken, at int) bool {
+	return unionTailComplete(list[at:])
+}
+
+// selectAliasTailComplete reports whether AS names one alias that ends the
+// text, as an aliased select item does.
+func selectAliasTailComplete(list []stmtToken, i int) bool {
+	if i >= len(list) || !isIdent(list[i]) {
+		return false
+	}
+	i++
+	return i == len(list) || isPunct(list[i], ";") && i+1 == len(list)
+}
+
+// selectIntoTailComplete reports whether INTO carries a variable list, an
+// OUTFILE or DUMPFILE string, or one table name that ends the text.
+func selectIntoTailComplete(list []stmtToken, i int) bool {
+	if i >= len(list) {
+		return false
+	}
+	t := list[i]
+	if t.isWord("outfile") || t.isWord("dumpfile") {
+		return i+2 == len(list) && list[i+1].kind == stmtString
+	}
+	if isVariable(t) {
+		return selectIntoTailVars(list, i)
+	}
+	return isIdent(t) && i+1 == len(list)
+}
+
+// selectIntoTailVars reports whether the tail is a comma-separated list of
+// variables.
+func selectIntoTailVars(list []stmtToken, i int) bool {
+	for i < len(list) {
+		if !isVariable(list[i]) {
+			return false
+		}
+		i++
+		if i == len(list) {
+			return true
+		}
+		if !isPunct(list[i], ",") {
+			return false
+		}
+		i++
+	}
+	return false
+}
+
+// tailConditionComplete reports whether a condition behind WHERE or HAVING
+// compares an operand, so ordinary words behind the clause word do not count.
+func tailConditionComplete(list []stmtToken, at int) bool {
+	for j := at; j < len(list); j++ {
+		if tailComparisonAt(list, at, j) {
+			return true
+		}
+	}
+	return false
+}
+
+// tailComparisonAt reports whether the token at j compares an operand in a
+// condition that began at at.
+func tailComparisonAt(list []stmtToken, at, j int) bool {
+	t := list[j]
+	if t.kind == stmtPunct {
+		end := comparisonOperatorEnd(list, j)
+		return j > at && end >= 0 && end+1 < len(list)
+	}
+	return t.kind == stmtWord && j > at && comparisonWords[t.lower] && tailComparisonOperand(list, j)
+}
+
+// tailComparisonOperand reports whether a comparison word has the operand SQL
+// requires behind it.
+func tailComparisonOperand(list []stmtToken, i int) bool {
+	if i+1 >= len(list) {
+		return false
+	}
+	next := list[i+1]
+	switch list[i].lower {
+	case "is":
+		return next.kind == stmtWord && selectIsOperands[next.lower]
+	case "in", "like", "regexp", "rlike", "similar":
+		return next.kind == stmtWord || next.kind == stmtNumber || next.kind == stmtString || next.kind == stmtPunct
+	case "between":
+		return tailBetweenOperand(list, i+1)
+	case "exists":
+		return isPunct(next, "(")
+	}
+	return false
+}
+
+// tailBetweenOperand reports whether BETWEEN is followed by a value, AND and a
+// second value.
+func tailBetweenOperand(list []stmtToken, i int) bool {
+	for j := i + 1; j+1 < len(list); j++ {
+		if hasWordAt(list, j, "and") {
+			return true
+		}
+	}
+	return false
 }
 
 // topLevelSelectTail returns the index of the first token behind the select
@@ -724,7 +1063,7 @@ func selectNoFromItemValid(item []stmtToken) bool {
 		return false
 	}
 	if len(item) == 1 {
-		return singleSelectToken(item[0])
+		return singleNoFromSelectToken(item[0])
 	}
 	if selectCallKeyword[item[0].lower] {
 		return false
@@ -861,6 +1200,12 @@ func singleSelectToken(t stmtToken) bool {
 	return false
 }
 
+// singleNoFromSelectToken is a select item without FROM. A star needs a FROM
+// clause, so it does not mark a select list without one as complete.
+func singleNoFromSelectToken(t stmtToken) bool {
+	return t.kind == stmtWord || t.kind == stmtNumber || t.kind == stmtString
+}
+
 func isSelectCall(item []stmtToken) bool {
 	if len(item) < 3 || item[0].kind != stmtWord || !isPunct(item[1], "(") {
 		return false
@@ -905,9 +1250,9 @@ func unionTailComplete(tokens []stmtToken) bool {
 		list := rest[1:]
 		u := topLevelWord(list, 0, "union")
 		if u < 0 {
-			return selectNoFromListComplete(list)
+			return selectNoFromListPlain(list)
 		}
-		if u == 0 || !selectNoFromListComplete(list[:u]) {
+		if u == 0 || !selectNoFromListPlain(list[:u]) {
 			return false
 		}
 		tokens = list[u:]
@@ -999,7 +1344,14 @@ var grantClauses = wordSet(`with`)
 func execComplete(tokens []stmtToken) bool {
 	i := 1
 	if i < len(tokens) && isPunct(tokens[i], "(") {
-		i++
+		end, ok := skipParen(tokens, i)
+		if !ok {
+			return false
+		}
+		if !execTargetComplete(tokens[i+1 : end-1]) {
+			return false
+		}
+		return statementEnds(tokens, end, nil, false)
 	}
 	if i >= len(tokens) {
 		return false
@@ -1015,6 +1367,25 @@ func execComplete(tokens []stmtToken) bool {
 		return false
 	}
 	return execSystemName(t.lower) || execQualified(tokens, i)
+}
+
+// execTargetComplete reports whether a parenthesised EXEC target is a string,
+// a variable, a system procedure or a qualified name.
+func execTargetComplete(tokens []stmtToken) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	t := tokens[0]
+	if t.kind == stmtString {
+		return execStringEnds(tokens, 1)
+	}
+	if isVariable(t) {
+		return true
+	}
+	if t.kind != stmtWord {
+		return false
+	}
+	return execSystemName(t.lower) || execQualified(tokens, 0)
 }
 
 // execStringEnds reports whether only an argument, a comma, a semicolon or the
@@ -1051,7 +1422,7 @@ func mergeComplete(tokens []stmtToken) bool {
 	if hasWordAt(tokens, i, "into") {
 		i++
 	}
-	if i >= len(tokens) || !isIdent(tokens[i]) || !hasWordAt(tokens, i+1, "using") {
+	if i >= len(tokens) || !isTableName(tokens[i]) || !hasWordAt(tokens, i+1, "using") {
 		return false
 	}
 	if i+2 >= len(tokens) {
