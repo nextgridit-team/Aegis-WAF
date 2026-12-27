@@ -315,7 +315,7 @@ export function makeApplications(c: Context) {
                   `Field declarations for ${site.name}`,
                 )
               : '<p class="muted">No fields declared. Applications that accept rich text, code, shell commands or SQL declare those fields here.</p>'
-        }<p class="muted">Declared fields carry content whose type you know: rich text from editors, shell commands, SQL, source code or markdown. Each content type sets aside only its fixed rule families; every other rule still counts, and the waived hits stay logged. The assigned policy decides whether declarations are honoured.</p></section>
+        }<p class="muted">Declared fields carry content whose type you know: rich text from editors, shell commands, SQL, source code, markdown or theme custom CSS. Each content type sets aside only its fixed rule families; every other rule still counts, and the waived hits stay logged. A theme custom CSS declaration also names the hosts its remote imports may load. The assigned policy decides whether declarations are honoured.</p></section>
         <section class="application-panel" id="application-protection" tabindex="-1"><div class="section-heading"><div><h2>Assigned policy details</h2><p class="muted">Effective component modes from saved policies. Smaller priorities match first; assignments sharing a scope stack and compose; Observe caps blocking.</p></div>${link("#policies", "Manage assignments")}</div>
         ${
           policies === null
