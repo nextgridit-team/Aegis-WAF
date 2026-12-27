@@ -198,15 +198,13 @@ func TestNumberStatementHeldOutSet(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	var document struct {
-		Cases []map[string]any `json:"cases"`
-	}
-	if e := json.Unmarshal(raw, &document); e != nil {
+	cases, e := decodeHeldOutCases(raw)
+	if e != nil {
 		t.Fatal(e)
 	}
 	a, runtime, options := packRuntime(t)
 	attacks, benign := 0, 0
-	for _, testCase := range document.Cases {
+	for _, testCase := range cases {
 		verdict := inspectHeldOutCase(t, a, runtime, options, testCase)
 		id := testCaseString(testCase, "id")
 		if testCaseString(testCase, "expect") == "block" {
