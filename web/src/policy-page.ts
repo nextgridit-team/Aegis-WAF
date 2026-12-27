@@ -1,4 +1,5 @@
 import { mountPolicyForm } from "./policy-sections/form";
+import { makeTemporaryBlocks } from "./temporary-blocks";
 import basics from "./policy-sections/basics";
 import managedSignatures from "./policy-sections/managed-signatures";
 import sensitivity from "./policy-sections/sensitivity";
@@ -82,6 +83,7 @@ type C = {
   formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
   refresh: () => Promise<void>;
   notice: (m: string, e?: boolean) => void;
+  canManage: () => boolean;
 };
 export function policySummary(
   policies: PolicySummary[],
@@ -94,6 +96,7 @@ export function policySummary(
 export function makePoliciesPage(c: C) {
   const { api, esc } = c;
   let policies: Policy[] = [];
+  const tempBlocks = makeTemporaryBlocks(c);
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
@@ -146,7 +149,8 @@ export function makePoliciesPage(c: C) {
             "Protection policies",
           )
         : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>') +
-      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add a proxy host before assigning a policy.</p>"}</section>`
+      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add a proxy host before assigning a policy.</p>"}</section>` +
+      (await tempBlocks.renderSection())
     );
   }
   async function editor(
@@ -351,6 +355,7 @@ export function makePoliciesPage(c: C) {
     id: number,
     button: HTMLElement,
   ) {
+    if (await tempBlocks.handle(action, id)) return true;
     const p = policies.find((p) => p.id === id);
     switch (action) {
       case "new-policy":
