@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"math"
+	"math/big"
 	"net/netip"
 	"net/url"
 	"reflect"
@@ -191,12 +192,37 @@ func (v *contractValidation) validateTyped(field string, value any, schema *cont
 
 func contractTypeMatches(value any, schema *contractSchema) bool {
 	for _, name := range schema.Types {
+		if name == "integer" && contractIntegerFormat(schema.Format) {
+			if contractIsIntegral(value) {
+				return true
+			}
+			continue
+		}
 		if contractIsType(value, name) {
 			return true
 		}
 	}
 	if value == nil && schema.Nullable {
 		return true
+	}
+	return false
+}
+
+// contractIntegerFormat reports whether the schema's format enforces the
+// integer range itself (int32 or int64), so type matching accepts any exact
+// integer and the format check records the range violation.
+func contractIntegerFormat(format string) bool {
+	return format == "int32" || format == "int64"
+}
+
+func contractIsIntegral(value any) bool {
+	switch v := value.(type) {
+	case json.Number:
+		return contractNumberIntegral(v)
+	case int, int64:
+		return true
+	case float64:
+		return contractFloatInteger(v)
 	}
 	return false
 }
@@ -330,8 +356,11 @@ func (v *contractValidation) validateNumberFormat(field string, value any, numbe
 func contractInt64Format(value any) bool {
 	switch v := value.(type) {
 	case json.Number:
-		_, e := v.Int64()
-		return e == nil
+		if _, e := v.Int64(); e == nil {
+			return true
+		}
+		rational, ok := new(big.Rat).SetString(v.String())
+		return ok && rational.IsInt() && rational.Num().IsInt64()
 	case int64:
 		return true
 	}
@@ -646,8 +675,19 @@ func contractNumberInteger(number json.Number) bool {
 	if _, e := number.Int64(); e == nil {
 		return true
 	}
-	value, e := number.Float64()
-	return e == nil && contractFloatInteger(value)
+	value, ok := new(big.Rat).SetString(number.String())
+	if !ok || !value.IsInt() {
+		return false
+	}
+	return value.Num().IsInt64()
+}
+
+func contractNumberIntegral(number json.Number) bool {
+	if _, e := number.Int64(); e == nil {
+		return true
+	}
+	value, ok := new(big.Rat).SetString(number.String())
+	return ok && value.IsInt()
 }
 
 func contractFloatInteger(value float64) bool {
