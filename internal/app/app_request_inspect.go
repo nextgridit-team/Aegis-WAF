@@ -252,6 +252,9 @@ func (f *requestFlow) evaluateRequestRules() {
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF && !f.temporaryBlocked {
 		now := f.app.ruleEvaluationTime(f.start)
 		f.results, f.blocked = evaluateRules(f.activeRules, facts, now)
+		// The canary shadow compares the pending revision's policy rules on
+		// the same facts; the response keeps the active decision.
+		f.app.recordCanaryPolicyRules(f, facts, now)
 		emergency, emergencyBlocked := evaluateEmergencyRules(f.emergencyRules, facts.get, now)
 		f.results = append(f.results, emergency...)
 		f.blocked = f.blocked || emergencyBlocked
