@@ -168,6 +168,8 @@ type App struct {
 	deception                     deceptionRuntime
 	fieldLearning                 *fieldLearningStore
 	learningOnce                  sync.Once
+	botIntelState                 *botIntelligence
+	botIntelOnce                  sync.Once
 	replicaID                     string
 	feedHTTP                      http.RoundTripper
 	dnsFactory                    func(context.Context, string, *http.Client) (*cloudflareChallenge, error)
