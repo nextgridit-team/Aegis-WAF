@@ -28,14 +28,29 @@ func (a *App) logEarlyRequest(r *http.Request, started time.Time, status int, so
 	}
 }
 
-// logWorker persists queued access events to the database. It waits for
-// schema initialization before draining the queue, so events logged during
-// startup stay queued and are written once the schema exists.
+// logWorker persists queued access events to the database. Stdout emission
+// and spool appends start at once; only the database write waits for schema
+// initialization, so an unavailable database or a schema setup still running
+// does not hold events back from stdout or the spool, and a write attempted
+// before the schema exists is held back instead of querying a missing table.
 func (a *App) logWorker(ctx context.Context) {
-	if !a.waitInitialized(ctx) {
-		return
+	a.runAccessLogger(ctx, a.awaitSchemaStore(a.storeAccessBatch))
+}
+
+// errSchemaNotReady reports that a database write waited for schema
+// initialization and its attempt ended before initialization had finished.
+var errSchemaNotReady = errors.New("schema initialization not finished")
+
+// awaitSchemaStore wraps store so each database write waits for schema
+// initialization first. A write attempted while the schema setup is still
+// running would query tables the setup has not created yet.
+func (a *App) awaitSchemaStore(store func(context.Context, []accessEvent) error) func(context.Context, []accessEvent) error {
+	return func(ctx context.Context, batch []accessEvent) error {
+		if !a.waitInitialized(ctx) {
+			return errSchemaNotReady
+		}
+		return store(ctx, batch)
 	}
-	a.runAccessLogger(ctx, a.storeAccessBatch)
 }
 
 // Stdout is the first sink. A separate bounded queue isolates it from slow or
@@ -267,6 +282,12 @@ func (a *App) storeSpooled(ctx context.Context, store func(context.Context, []ac
 	defer cancel()
 	if !read.Replayed {
 		return store(work, events)
+	}
+	// The replay dedupe queries access_logs itself rather than through store,
+	// so it waits for schema initialization here too. Without a pool there is
+	// nothing to query and nothing to wait for.
+	if a.db != nil && !a.waitInitialized(work) {
+		return errSchemaNotReady
 	}
 	stored, err := a.spoolStoredRequestIDs(work, events)
 	if err != nil {

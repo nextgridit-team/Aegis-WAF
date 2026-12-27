@@ -7,9 +7,9 @@ import (
 )
 
 // waitInitialized blocks until schema initialization has finished or ctx is
-// done, and reports whether it finished. Workers call it before their first
-// database statement, so a starting replica never queries a table the schema
-// setup has not created yet.
+// done, and reports whether it finished. Workers and the access-log database
+// write call it before a database statement, so a starting replica never
+// queries a table the schema setup has not created yet.
 func (a *App) waitInitialized(ctx context.Context) bool {
 	if a.initialized.Load() {
 		return true
