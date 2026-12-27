@@ -15,12 +15,14 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   If the storage read fails or exceeds its two-second budget, the endpoint still returns `200` with the rest of the payload: `storage` carries the worker's last snapshot, or `state: unavailable` with no snapshot yet.
   See [observability](../observability.md).
 - `GET /sites`, `POST /sites`, `PUT /sites/{id}`, `DELETE /sites/{id}`: site management.
-  Write fields: `name`, `hostnames`, `upstream`, nullable `certificate_id`, `redirect_https`, `preserve_host`, `enabled`.
+  Write fields: `name`, `hostnames`, `technologies`, `upstream`, nullable `certificate_id`, `redirect_https`, `preserve_host`, `enabled`.
   Send all fields on PUT.
   POST also accepts optional `initial_policy_id` for atomic default-policy assignment: omitted assigns the built-in Observe baseline, `0` creates the application without a policy, and a positive policy id assigns that policy; assignment failure rolls back the create.
   PUT rejects that create-only field when nonzero and never reassigns existing applications.
-  `GET /sites` and `GET /sites?include_totals=1` preserve existing fields and add each application's `protection_status` (`state`, `reason`, per-scope addresses/level/policies); the `include_totals=1` response also returns `protection_totals` over the caller's readable applications.
-  `GET /sites?summary=true` returns the compact rows `{id, name, hostnames, enabled, policies, protection_status}` without settings, header or certificate objects; MCP `list_applications` returns this summary by default and `{"detail":"full"}` returns the complete configuration list.
+  `technologies` is an optional list of 1–64 byte stack labels (at most 16, no duplicates) naming what the application runs; reads return `[]` for an unlabelled application, a PUT that omits it keeps the stored labels, and an explicit empty list clears them.
+  `GET /sites?technology=<label>` selects applications carrying that label on the full and summary lists.
+  `GET /sites` and `GET /sites?include_totals=1` preserve existing fields and add each application's `protection_status` (`state`, `reason`, per-scope addresses/level/policies); the `include_totals=1` response also returns `protection_totals` over the applications it returns, so `technology` narrows the totals with the list.
+  `GET /sites?summary=true` returns the compact rows `{id, name, hostnames, technologies, enabled, policies, protection_status}` without settings, header or certificate objects; MCP `list_applications` returns this summary by default, accepts `technology` to select applications by label, and `{"detail":"full"}` returns the complete configuration list.
   Policy reads include `built_in_key` so the Observe baseline can be identified.
   Reads also carry read-only restore state: `recovery_pending` and `recovery_dependencies` (see [Restored applications in recovery](23-restored-applications.md)).
   PUT refuses `enabled:true` with 409 while recovery is pending and refuses client-supplied recovery fields with 400.

@@ -12,7 +12,8 @@ Community `mode` accepts `inherit` (follow policy), `observe` or `block`; policy
 Omitted mode preserves the existing value on update and defaults to `inherit` on creation or historical revisions.
 Native rules retain their frozen `action`, downgraded to Observe by policy Observe and skipped by policy Off.
 A Block policy never promotes a native Observe rule.
-`technologies` optionally names the protected application's stack with 1–64 byte labels (at most 16, no duplicates); catalogue guards published as technology-scoped enforce only when a listed label matches the rule's technology and observe otherwise.
+`technologies` optionally names the protected application's stack with 1–64 byte labels (at most 16, no duplicates); catalogue guards published as technology-scoped enforce only when a matching label applies and observe otherwise.
+An application's own `technologies` labels take precedence for its traffic; the policy's labels remain the fallback for an application that carries none.
 Omitted `technologies` preserves the stored selection on update; an explicit empty list clears it.
 In follow mode, submitting `rule_ids` without an official rule keeps that rule deselected: responses record the `deselected` IDs, the next sync re-applies the catalogue without resurrecting them, and re-selecting the rule clears the record.
 `POST /api/rule-feeds/{id}/sync` reports `rules_added` and `rules_updated` catalogue rule ids alongside `synced`, `policies_updated` and `rules_deselected`; changed rules also appear as `feed.rule_added` or `feed.rule_updated` entries in the change feed.

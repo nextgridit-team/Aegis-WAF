@@ -68,7 +68,7 @@ The list tools return summaries by default and their complete forms on request:
 
 - `list_policies` returns `{id, name, mode, revision, built_in, built_in_key, applications, counts:{rules,exclusions,groups}, client_risk_zero_weights_notice}` per policy without rule snapshots; `get_policy` reads one complete policy by id, and `list_policies` with `{"input":{"detail":"full"}}` returns the complete list.
   The workspace holds at most 52 policies (50 custom plus two built-in).
-- `list_applications` returns `{id, name, hostnames, enabled, policies, protection_status}`; `{"detail":"full"}` returns the complete configuration list.
+- `list_applications` returns `{id, name, hostnames, technologies, enabled, policies, protection_status}`; `technology` selects applications carrying that label and `{"detail":"full"}` returns the complete configuration list.
   `list_rules` returns `{id, site_id, name, action, status, enabled, expires_at, revision, effective, effective_scope, effective_source, effective_reason, effective_policies}`; `{"detail":"full"}` returns the complete rule records.
   When an application's assigned policy replaces standalone rule activation, `effective` is `false` and `effective_policies` names the policies; `activate_rule` returns the same verdict with a `message`.
   The workspace holds at most 1000 rules (100 per application).
