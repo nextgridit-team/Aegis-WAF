@@ -13,8 +13,17 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/corazawaf/coraza/v3/types"
+)
+
+const (
+	// managedTargetMaxNames caps the target names recorded per request across
+	// every matched detection rule.
+	managedTargetMaxNames = 16
+	// managedTargetMaxBytes caps each recorded collection plus key name.
+	managedTargetMaxBytes = 160
 )
 
 type managedResponseKey struct{}
@@ -67,17 +76,19 @@ func collectManagedMatches(tx types.Transaction, options managedSignatureOptions
 	if len(result.RuleIDs) > 128 {
 		result.RuleIDs = result.RuleIDs[:128]
 	}
-	result.RuleParts = collectManagedRuleParts(tx, result.RuleIDs)
+	result.Targets = collectManagedTargets(tx, result.RuleIDs)
+	result.TargetsUntrusted = len(result.Targets) > 0
 	if result.RequestBodyError == "" && engineRule != 0 && engineRule != 200009 && engineRule != responseArgumentLimitRule {
 		result.RequestBodyError = engineRuleReason(engineRule, options.ArgumentLimit)
 	}
 }
 
-// collectManagedRuleParts records where each reported matched rule matched:
-// the rule variable and its key (such as ARGS:q or REQUEST_HEADERS:user-agent),
-// never the matched value. Bounds keep a hostile request from inflating the
-// explanation: at most eight locations per rule and 160 bytes each.
-func collectManagedRuleParts(tx types.Transaction, ruleIDs []int) map[int][]string {
+// collectManagedTargets records where each reported matched detection rule
+// hit: the rule variable and its key (such as ARGS:q or
+// REQUEST_HEADERS:user-agent), never the matched value. Bounds keep a hostile
+// request from inflating the record: at most sixteen names per request and
+// 160 bytes each. Scoring rules such as 949110 are omitted.
+func collectManagedTargets(tx types.Transaction, ruleIDs []int) map[int][]string {
 	if len(ruleIDs) == 0 {
 		return nil
 	}
@@ -87,15 +98,19 @@ func collectManagedRuleParts(tx types.Transaction, ruleIDs []int) map[int][]stri
 	}
 	parts := map[int][]string{}
 	seen := map[int]map[string]bool{}
+	count := 0
+collect:
 	for _, match := range tx.MatchedRules() {
 		id := match.Rule().ID()
-		if !wanted[id] {
+		if !wanted[id] || managedScoringRule(id) {
 			continue
 		}
 		for _, data := range match.MatchedDatas() {
-			addManagedRulePart(id, data.Variable().Name(), data.Key(), parts, seen)
-			if len(parts[id]) >= 8 {
-				break
+			if count >= managedTargetMaxNames {
+				break collect
+			}
+			if addManagedTarget(id, data.Variable().Name(), data.Key(), parts, seen) {
+				count++
 			}
 		}
 	}
@@ -105,25 +120,45 @@ func collectManagedRuleParts(tx types.Transaction, ruleIDs []int) map[int][]stri
 	return parts
 }
 
-func addManagedRulePart(id int, name, key string, parts map[int][]string, seen map[int]map[string]bool) {
-	if name == "" || len(parts[id]) >= 8 {
-		return
+// managedScoringRule reports whether a rule is CRS's anomaly evaluation rather
+// than a detection, so its target names add nothing an operator can scope.
+func managedScoringRule(id int) bool {
+	return id == proseBlockingRule || id == outboundBlockingRule
+}
+
+func addManagedTarget(id int, name, key string, parts map[int][]string, seen map[int]map[string]bool) bool {
+	if name == "" {
+		return false
 	}
-	part := name
-	if key != "" {
-		part += ":" + key
-	}
-	if len(part) > 160 {
-		part = part[:160]
-	}
+	part := managedTargetName(name, key)
 	if seen[id] == nil {
 		seen[id] = map[string]bool{}
 	}
 	if seen[id][part] {
-		return
+		return false
 	}
 	seen[id][part] = true
 	parts[id] = append(parts[id], part)
+	return true
+}
+
+// managedTargetName builds the collection plus key display name, replaces
+// invalid UTF-8 and caps the result at managedTargetMaxBytes without cutting
+// a rune in half.
+func managedTargetName(name, key string) string {
+	part := name
+	if key != "" {
+		part += ":" + key
+	}
+	part = strings.ToValidUTF8(part, "\uFFFD")
+	if len(part) <= managedTargetMaxBytes {
+		return part
+	}
+	cut := managedTargetMaxBytes
+	for cut > 0 && !utf8.RuneStart(part[cut]) {
+		cut--
+	}
+	return part[:cut]
 }
 
 // managedDenyRule folds the matched rules into the reportable id set and
