@@ -39,6 +39,21 @@ func TestDecideRuleSetWatch(t *testing.T) {
 	}
 }
 
+// TestDecideRuleSetWatchRefusesDroppedComparisons pins that an incomplete
+// count never allows a switch: comparisons the recorder could not persist are
+// named as a refusal beside the watched counts.
+func TestDecideRuleSetWatchRefusesDroppedComparisons(t *testing.T) {
+	t.Parallel()
+	got := decideRuleSetWatch(ruleSetWatchResult{Compared: 25, Dropped: 2, MinCompared: 20, AllowedResult: ruleSetWatchAllowedClean})
+	if got.Outcome != "kept" || !strings.Contains(got.Reason, "2 comparisons were dropped before they could be counted") {
+		t.Fatalf("dropped comparisons: got %+v, want kept naming the dropped count", got)
+	}
+	one := decideRuleSetWatch(ruleSetWatchResult{Compared: 25, Dropped: 1, MinCompared: 20, AllowedResult: ruleSetWatchAllowedClean})
+	if one.Outcome != "kept" || !strings.Contains(one.Reason, "1 comparison was dropped before it could be counted") {
+		t.Fatalf("one dropped comparison: got %+v", one)
+	}
+}
+
 // TestNormalizeRuleSetWatchInput pins defaults, inheritance from the prior
 // setting and the accepted bounds.
 func TestNormalizeRuleSetWatchInput(t *testing.T) {

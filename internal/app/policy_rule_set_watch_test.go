@@ -28,6 +28,7 @@ type ruleSetWatchAPIView struct {
 		NewlyBlocked int64  `json:"newly_blocked"`
 		NewlyAllowed int64  `json:"newly_allowed"`
 		WouldChange  int64  `json:"would_change"`
+		Dropped      int64  `json:"dropped"`
 		Reason       string `json:"decision_reason"`
 	} `json:"latest"`
 }
@@ -359,6 +360,7 @@ func TestPolicyRuleSetWatchAutoStartsWhenNewerSetAppears(t *testing.T) {
 	id := testPolicyWithOldSet(t, api, site, bundled, "Waiting watch policy")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
 	policy := readRuleSetWatchPolicy(t, api, id)
 	if policy.RuleSetUpdate != nil {
 		t.Fatalf("policy on the bundled set should have no update notice: %+v", policy.RuleSetUpdate)
@@ -384,5 +386,239 @@ func TestPolicyRuleSetWatchAutoStartsWhenNewerSetAppears(t *testing.T) {
 	}
 	if n := adminAuditCount(t, a, "policy.rule_set_watch_started"); n != 1 {
 		t.Fatalf("policy.rule_set_watch_started audit rows = %d, want 1", n)
+	}
+}
+
+// TestRuleSetWatchDecisionFlushesBufferedComparisons pins that a comparison
+// recorded before the window ends is counted by the decision pass: the pass
+// waits for the recorder, so a comparison still in the buffer cannot clear a
+// switch.
+func TestRuleSetWatchDecisionFlushesBufferedComparisons(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-flush", "REQUEST-999-WATCH-FLUSH.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Flushed watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
+	policy := readRuleSetWatchPolicy(t, api, id)
+	view := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{
+		"enabled": true, "window_minutes": 60, "min_compared_requests": 1, "allowed_result": "clean",
+	})
+	if view.State != "watching" || view.Latest == nil {
+		t.Fatalf("watch did not start: %+v", view)
+	}
+	watchID := view.Latest.WatchID
+	a.ruleSetWatchRecorder.record(ruleSetWatchRecord{watchID: watchID, policyID: id, method: "GET", path: "/flush", currentRuleIDs: []int64{}, candidateRuleIDs: []int64{}, candidateBlocked: true, changed: true})
+	if _, e := a.db.Exec(ctx, "UPDATE policy_rule_set_watches SET window_end=now()-interval '1 second' WHERE id=$1", watchID); e != nil {
+		t.Fatal(e)
+	}
+	a.advanceRuleSetWatches(ctx)
+	kept := readRuleSetWatchPolicy(t, api, id)
+	if kept.Spec.ManagedSignatures.SetID != oldSet.ID {
+		t.Fatalf("policy switched while a comparison was still buffered: %s", kept.Spec.ManagedSignatures.SetID)
+	}
+	if kept.RuleSetWatch == nil || kept.RuleSetWatch.State != "kept" || kept.RuleSetWatch.Latest == nil || !strings.Contains(kept.RuleSetWatch.Latest.Reason, "newly blocked") {
+		t.Fatalf("buffered comparison was not counted: %+v / %+v", kept.RuleSetWatch, kept.RuleSetWatch.Latest)
+	}
+}
+
+// TestRuleSetWatchDecisionWaitsForUnconfirmedComparisons pins that a decision
+// pass which cannot have its buffered comparisons confirmed leaves the window
+// open instead of deciding on stale counters.
+func TestRuleSetWatchDecisionWaitsForUnconfirmedComparisons(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-unconfirmed", "REQUEST-999-WATCH-UNCONFIRMED.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Unconfirmed watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	a.startRuleSetWatchRecorder(ctx)
+	cancel()
+	time.Sleep(20 * time.Millisecond)
+	policy := readRuleSetWatchPolicy(t, api, id)
+	view := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{
+		"enabled": true, "window_minutes": 60, "min_compared_requests": 1, "allowed_result": "clean",
+	})
+	if view.State != "watching" || view.Latest == nil {
+		t.Fatalf("watch did not start: %+v", view)
+	}
+	watchID := view.Latest.WatchID
+	// A clean-looking row with one newly blocked comparison still buffered.
+	if _, e := a.db.Exec(context.Background(), "UPDATE policy_rule_set_watches SET compared=1,newly_blocked=0,window_end=now()-interval '1 second' WHERE id=$1", watchID); e != nil {
+		t.Fatal(e)
+	}
+	a.ruleSetWatchRecorder.record(ruleSetWatchRecord{watchID: watchID, policyID: id, method: "GET", path: "/unconfirmed", currentRuleIDs: []int64{}, candidateRuleIDs: []int64{}, candidateBlocked: true, changed: true})
+	passCtx, passCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer passCancel()
+	a.advanceRuleSetWatches(passCtx)
+	still := readRuleSetWatchPolicy(t, api, id)
+	if still.Spec.ManagedSignatures.SetID != oldSet.ID {
+		t.Fatalf("decision pass switched while a comparison was unconfirmed: %s", still.Spec.ManagedSignatures.SetID)
+	}
+	if still.RuleSetWatch == nil || still.RuleSetWatch.State != "watching" {
+		t.Fatalf("decision pass decided on stale counts: %+v", still.RuleSetWatch)
+	}
+}
+
+// TestRuleSetWatchDroppedComparisonsRefuseTheSwitch pins that comparisons the
+// recorder could not persist are written to the run, visible in the read, and
+// refuse the switch.
+func TestRuleSetWatchDroppedComparisonsRefuseTheSwitch(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-dropped", "REQUEST-999-WATCH-DROPPED.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Dropped watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
+	policy := readRuleSetWatchPolicy(t, api, id)
+	view := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{
+		"enabled": true, "window_minutes": 60, "min_compared_requests": 1, "allowed_result": "clean",
+	})
+	if view.State != "watching" || view.Latest == nil {
+		t.Fatalf("watch did not start: %+v", view)
+	}
+	watchID := view.Latest.WatchID
+	if _, e := a.db.Exec(ctx, "UPDATE policy_rule_set_watches SET compared=1 WHERE id=$1", watchID); e != nil {
+		t.Fatal(e)
+	}
+	a.ruleSetWatchRecorder.countDrop(watchID)
+	a.ruleSetWatchRecorder.countDrop(watchID)
+	if !a.ruleSetWatchRecorder.write(ctx, a, []ruleSetWatchRecord{}) {
+		t.Fatal("batch write of the dropped counts failed")
+	}
+	dropped := readRuleSetWatchPolicy(t, api, id)
+	if dropped.RuleSetWatch == nil || dropped.RuleSetWatch.Latest == nil || dropped.RuleSetWatch.Latest.Dropped != 2 {
+		t.Fatalf("dropped comparisons not reported on the run: %+v", dropped.RuleSetWatch)
+	}
+	if _, e := a.db.Exec(ctx, "UPDATE policy_rule_set_watches SET window_end=now()-interval '1 second' WHERE id=$1", watchID); e != nil {
+		t.Fatal(e)
+	}
+	a.advanceRuleSetWatches(ctx)
+	kept := readRuleSetWatchPolicy(t, api, id)
+	if kept.Spec.ManagedSignatures.SetID != oldSet.ID {
+		t.Fatalf("policy switched on an incomplete count: %s", kept.Spec.ManagedSignatures.SetID)
+	}
+	if kept.RuleSetWatch == nil || kept.RuleSetWatch.State != "kept" || kept.RuleSetWatch.Latest == nil || !strings.Contains(kept.RuleSetWatch.Latest.Reason, "2 comparisons were dropped") {
+		t.Fatalf("kept watch state wrong: %+v / %+v", kept.RuleSetWatch, kept.RuleSetWatch.Latest)
+	}
+}
+
+// TestPolicyRuleSetWatchManualSwitchCancelsOpenWatch pins that switching a
+// policy by hand closes its open watch and audits the stop.
+func TestPolicyRuleSetWatchManualSwitchCancelsOpenWatch(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-manual", "REQUEST-999-WATCH-MANUAL.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Manual switch watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
+	bundled, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := readRuleSetWatchPolicy(t, api, id)
+	view := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{
+		"enabled": true, "window_minutes": 60, "min_compared_requests": 50, "allowed_result": "clean",
+	})
+	if view.State != "watching" || view.Latest == nil {
+		t.Fatalf("watch did not start: %+v", view)
+	}
+	var switched struct {
+		Revision int64 `json:"revision"`
+	}
+	if e := json.Unmarshal(api.call("POST", fmt.Sprintf("/api/policies/%d/rule-set/switch", id), map[string]any{"revision": policy.Revision}, 200), &switched); e != nil {
+		t.Fatal(e)
+	}
+	after := readRuleSetWatchPolicy(t, api, id)
+	if after.Spec.ManagedSignatures.SetID != bundled.ID {
+		t.Fatalf("manual switch did not select the bundled set: %s", after.Spec.ManagedSignatures.SetID)
+	}
+	if after.RuleSetWatch == nil || after.RuleSetWatch.Latest == nil || after.RuleSetWatch.Latest.Status != "cancelled" || after.RuleSetWatch.Latest.Reason != "Policy switched manually" {
+		t.Fatalf("manual switch left the watch open: %+v", after.RuleSetWatch)
+	}
+	if n := adminAuditCount(t, a, "policy.rule_set_watch_stopped"); n != 1 {
+		t.Fatalf("policy.rule_set_watch_stopped audit rows = %d, want 1", n)
+	}
+	if n := adminAuditCount(t, a, "policy.rule_set_watch_switched"); n != 0 {
+		t.Fatalf("manual switch must not audit an automatic switch: %d", n)
+	}
+}
+
+// TestPolicyRuleSetWatchPolicyChangeCancelsOpenWatch pins that a watch whose
+// policy no longer matches the watched source set is cancelled with an audit
+// entry instead of deciding on another set's traffic.
+func TestPolicyRuleSetWatchPolicyChangeCancelsOpenWatch(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-changed", "REQUEST-999-WATCH-CHANGED.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Changed watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
+	bundled, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	policy := readRuleSetWatchPolicy(t, api, id)
+	view := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{
+		"enabled": true, "window_minutes": 60, "min_compared_requests": 1, "allowed_result": "clean",
+	})
+	if view.State != "watching" || view.Latest == nil {
+		t.Fatalf("watch did not start: %+v", view)
+	}
+	if _, e := a.db.Exec(ctx, "UPDATE policies SET spec=jsonb_set(spec,'{managed_signatures,set_id}',to_jsonb($2::text)) WHERE id=$1", id, bundled.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := a.db.Exec(ctx, "UPDATE policy_rule_set_watches SET window_end=now()-interval '1 second' WHERE policy_id=$1 AND status='watching'", id); e != nil {
+		t.Fatal(e)
+	}
+	a.advanceRuleSetWatches(ctx)
+	after := readRuleSetWatchPolicy(t, api, id)
+	if after.RuleSetWatch == nil || after.RuleSetWatch.Latest == nil || after.RuleSetWatch.Latest.Status != "cancelled" || after.RuleSetWatch.Latest.Reason != "Policy changed while watching" {
+		t.Fatalf("changed policy did not cancel its watch: %+v", after.RuleSetWatch)
+	}
+	if n := adminAuditCount(t, a, "policy.rule_set_watch_stopped"); n != 1 {
+		t.Fatalf("policy.rule_set_watch_stopped audit rows = %d, want 1", n)
+	}
+}
+
+// TestPolicyRuleSetWatchRollbackLeavesDisabledSettingOff pins that returning
+// to the previous set only turns an enabled watch setting off: one the
+// operator already turned off stays off, with no rollback reason or audit
+// entry for a rollback that disabled nothing.
+func TestPolicyRuleSetWatchRollbackLeavesDisabledSettingOff(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-rollback-off", "REQUEST-999-WATCH-RB-OFF.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Rollback off watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
+	policy := readRuleSetWatchPolicy(t, api, id)
+	var switched struct {
+		Revision int64 `json:"revision"`
+	}
+	if e := json.Unmarshal(api.call("POST", fmt.Sprintf("/api/policies/%d/rule-set/switch", id), map[string]any{"revision": policy.Revision}, 200), &switched); e != nil {
+		t.Fatal(e)
+	}
+	// On the bundled set the opt-in waits for a newer set, then is turned off
+	// before anything watched: the read state goes back to off.
+	policy = readRuleSetWatchPolicy(t, api, id)
+	waiting := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{"enabled": true})
+	if waiting.State != "waiting" || waiting.Latest != nil {
+		t.Fatalf("opt-in on the bundled set should wait: %+v", waiting)
+	}
+	policy = readRuleSetWatchPolicy(t, api, id)
+	off := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{"enabled": false})
+	if off.Enabled || off.State != "off" || off.DisabledReason != "" {
+		t.Fatalf("turned-off setting wrong: %+v", off)
+	}
+	current := readRuleSetWatchPolicy(t, api, id)
+	api.call("POST", fmt.Sprintf("/api/policies/%d/rule-set/rollback", id), map[string]any{"revision": current.Revision}, 200)
+	after := readRuleSetWatchPolicy(t, api, id)
+	if after.Spec.ManagedSignatures.SetID != oldSet.ID {
+		t.Fatalf("rollback did not return to the old set: %s", after.Spec.ManagedSignatures.SetID)
+	}
+	if after.RuleSetWatch == nil || after.RuleSetWatch.Enabled || after.RuleSetWatch.DisabledReason != "" || after.RuleSetWatch.State != "off" {
+		t.Fatalf("rollback rewrote an already-off setting: %+v", after.RuleSetWatch)
+	}
+	if n := adminAuditCount(t, a, "policy.rule_set_watch_disabled"); n != 0 {
+		t.Fatalf("rollback audited disabling an already-off setting: %d", n)
 	}
 }

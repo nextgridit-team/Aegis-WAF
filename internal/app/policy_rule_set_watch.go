@@ -76,6 +76,7 @@ type policyRuleSetWatchRun struct {
 	NewlyBlocked        int64      `json:"newly_blocked"`
 	NewlyAllowed        int64      `json:"newly_allowed"`
 	WouldChange         int64      `json:"would_change"`
+	Dropped             int64      `json:"dropped"`
 	DecisionReason      string     `json:"decision_reason,omitempty"`
 }
 
@@ -139,6 +140,7 @@ func normalizeRuleSetWatchInput(in ruleSetWatchInput, base ruleSetWatchSettings)
 
 type ruleSetWatchResult struct {
 	Compared, NewlyBlocked, NewlyAllowed, WouldChange int64
+	Dropped                                           int64
 	MinCompared                                       int64
 	AllowedResult                                     string
 }
@@ -169,6 +171,9 @@ func decideRuleSetWatch(result ruleSetWatchResult) ruleSetWatchDecision {
 
 func ruleSetWatchRefusals(result ruleSetWatchResult) []string {
 	reasons := []string{}
+	if result.Dropped > 0 {
+		reasons = append(reasons, countPhrase(result.Dropped, "comparison was dropped before it could be counted", "comparisons were dropped before they could be counted"))
+	}
 	if result.NewlyBlocked > 0 {
 		reasons = append(reasons, countPhrase(result.NewlyBlocked, "request would be newly blocked", "requests would be newly blocked"))
 	}
@@ -194,7 +199,7 @@ func policyRuleSetWatchSettingsExpr() string {
 }
 
 func policyRuleSetWatchLatestExpr() string {
-	return "coalesce((SELECT jsonb_build_object('watch_id',w.id,'status',w.status,'from_set_id',w.from_set_id,'from_version',w.from_version,'to_set_id',w.to_set_id,'to_version',w.to_version,'window_minutes',w.window_minutes,'min_compared_requests',w.min_compared_requests,'allowed_result',w.allowed_result,'started_at',w.started_at,'window_end',w.window_end,'decided_at',w.decided_at,'decided_by',w.decided_by,'compared',w.compared,'newly_blocked',w.newly_blocked,'newly_allowed',w.newly_allowed,'would_change',w.would_change,'decision_reason',w.decision_reason) FROM policy_rule_set_watches w WHERE w.policy_id=p.id ORDER BY w.id DESC LIMIT 1),'null'::jsonb)"
+	return "coalesce((SELECT jsonb_build_object('watch_id',w.id,'status',w.status,'from_set_id',w.from_set_id,'from_version',w.from_version,'to_set_id',w.to_set_id,'to_version',w.to_version,'window_minutes',w.window_minutes,'min_compared_requests',w.min_compared_requests,'allowed_result',w.allowed_result,'started_at',w.started_at,'window_end',w.window_end,'decided_at',w.decided_at,'decided_by',w.decided_by,'compared',w.compared,'newly_blocked',w.newly_blocked,'newly_allowed',w.newly_allowed,'would_change',w.would_change,'dropped',w.dropped,'decision_reason',w.decision_reason) FROM policy_rule_set_watches w WHERE w.policy_id=p.id ORDER BY w.id DESC LIMIT 1),'null'::jsonb)"
 }
 
 type ruleSetWatchStoredSettings struct {
@@ -547,13 +552,20 @@ type ruleSetWatchRow struct {
 	NewlyBlocked        int64
 	NewlyAllowed        int64
 	WouldChange         int64
+	Dropped             int64
 }
 
 // advanceRuleSetWatches runs once per background refresh pass: it decides
 // watches whose window ended and starts watches whose opt-in is on when a
 // newer bundled set appears. Every change bumps config_version so the
-// snapshot reloads the shadows.
+// snapshot reloads the shadows. The decision waits for the recorder first: a
+// comparison still buffered when the window ends must be counted, and a pass
+// that cannot confirm the buffer leaves the decision to the next pass.
 func (a *App) advanceRuleSetWatches(ctx context.Context) {
+	if !a.ruleSetWatchRecorder.flush(ctx) {
+		slog.Warn("rule set watch decision pass skipped: buffered comparisons not confirmed")
+		return
+	}
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
 		return
@@ -562,20 +574,8 @@ func (a *App) advanceRuleSetWatches(ctx context.Context) {
 	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return
 	}
-	changed := false
-	switchChanged, e := a.decideDueRuleSetWatches(ctx, tx)
-	if e != nil {
-		slog.Warn("rule set watch decision pass failed", "error", e)
-		return
-	}
-	changed = changed || switchChanged
-	started, e := a.startAutoRuleSetWatches(ctx, tx)
-	if e != nil {
-		slog.Warn("rule set watch start pass failed", "error", e)
-		return
-	}
-	changed = changed || started
-	if !changed {
+	changed, e := a.runRuleSetWatchPass(ctx, tx)
+	if e != nil || !changed {
 		return
 	}
 	if _, e = tx.Exec(ctx, "UPDATE config_version SET version=version+1 WHERE id"); e != nil {
@@ -586,8 +586,24 @@ func (a *App) advanceRuleSetWatches(ctx context.Context) {
 	}
 }
 
+// runRuleSetWatchPass decides due watches and starts opted-in ones inside the
+// locked configuration transaction, reporting whether anything changed.
+func (a *App) runRuleSetWatchPass(ctx context.Context, tx pgx.Tx) (bool, error) {
+	changed, e := a.decideDueRuleSetWatches(ctx, tx)
+	if e != nil {
+		slog.Warn("rule set watch decision pass failed", "error", e)
+		return false, e
+	}
+	started, e := a.startAutoRuleSetWatches(ctx, tx)
+	if e != nil {
+		slog.Warn("rule set watch start pass failed", "error", e)
+		return changed, e
+	}
+	return changed || started, nil
+}
+
 func (a *App) decideDueRuleSetWatches(ctx context.Context, tx pgx.Tx) (bool, error) {
-	rows, e := tx.Query(ctx, "SELECT id,policy_id,from_set_id,to_set_id,window_minutes,min_compared_requests,allowed_result,compared,newly_blocked,newly_allowed,would_change FROM policy_rule_set_watches WHERE status='watching' AND window_end<=now() ORDER BY id FOR UPDATE")
+	rows, e := tx.Query(ctx, "SELECT id,policy_id,from_set_id,to_set_id,window_minutes,min_compared_requests,allowed_result,compared,newly_blocked,newly_allowed,would_change,dropped FROM policy_rule_set_watches WHERE status='watching' AND window_end<=now() ORDER BY id FOR UPDATE")
 	if e != nil {
 		return false, e
 	}
@@ -611,7 +627,7 @@ func scanDueRuleSetWatches(rows pgx.Rows) ([]ruleSetWatchRow, error) {
 	due := []ruleSetWatchRow{}
 	for rows.Next() {
 		var row ruleSetWatchRow
-		if e := rows.Scan(&row.WatchID, &row.PolicyID, &row.FromSetID, &row.ToSetID, &row.WindowMinutes, &row.MinComparedRequests, &row.AllowedResult, &row.Compared, &row.NewlyBlocked, &row.NewlyAllowed, &row.WouldChange); e != nil {
+		if e := rows.Scan(&row.WatchID, &row.PolicyID, &row.FromSetID, &row.ToSetID, &row.WindowMinutes, &row.MinComparedRequests, &row.AllowedResult, &row.Compared, &row.NewlyBlocked, &row.NewlyAllowed, &row.WouldChange, &row.Dropped); e != nil {
 			return nil, e
 		}
 		due = append(due, row)
@@ -633,7 +649,7 @@ func (a *App) decideRuleSetWatchRow(ctx context.Context, tx pgx.Tx, row ruleSetW
 		}
 		return true, audit(ctx, tx, "system", "policy.rule_set_watch_stopped", strconv.FormatInt(row.PolicyID, 10))
 	}
-	decision := decideRuleSetWatch(ruleSetWatchResult{Compared: row.Compared, NewlyBlocked: row.NewlyBlocked, NewlyAllowed: row.NewlyAllowed, WouldChange: row.WouldChange, MinCompared: int64(row.MinComparedRequests), AllowedResult: row.AllowedResult})
+	decision := decideRuleSetWatch(ruleSetWatchResult{Compared: row.Compared, NewlyBlocked: row.NewlyBlocked, NewlyAllowed: row.NewlyAllowed, WouldChange: row.WouldChange, Dropped: row.Dropped, MinCompared: int64(row.MinComparedRequests), AllowedResult: row.AllowedResult})
 	switch decision.Outcome {
 	case "continue":
 		if _, e := tx.Exec(ctx, "UPDATE policy_rule_set_watches SET window_end=now()+($2::int*interval '1 minute'),decision_reason=$3 WHERE id=$1", row.WatchID, row.WindowMinutes, decision.Reason); e != nil {
@@ -644,7 +660,7 @@ func (a *App) decideRuleSetWatchRow(ctx context.Context, tx pgx.Tx, row ruleSetW
 		if _, e := tx.Exec(ctx, "UPDATE policy_rule_set_watches SET status='kept',decided_at=now(),decided_by='system',decision_reason=$2 WHERE id=$1", row.WatchID, decision.Reason); e != nil {
 			return false, e
 		}
-		return true, audit(ctx, tx, "system", "policy.rule_set_watch_kept", fmt.Sprintf("%d watch=%d compared=%d newly_blocked=%d newly_allowed=%d would_change=%d", row.PolicyID, row.WatchID, row.Compared, row.NewlyBlocked, row.NewlyAllowed, row.WouldChange))
+		return true, audit(ctx, tx, "system", "policy.rule_set_watch_kept", fmt.Sprintf("%d watch=%d compared=%d newly_blocked=%d newly_allowed=%d would_change=%d dropped=%d", row.PolicyID, row.WatchID, row.Compared, row.NewlyBlocked, row.NewlyAllowed, row.WouldChange, row.Dropped))
 	}
 	return a.switchAfterRuleSetWatch(ctx, tx, row, decision.Reason)
 }
@@ -757,9 +773,11 @@ func ruleSetWatchAutoStartSkipped(ctx context.Context, tx pgx.Tx, policyID int64
 }
 
 // policyRuleSetWatchAfterRollback turns automatic switching off after someone
-// goes back to the previous set, until the setting is turned on again.
+// goes back to the previous set, until the setting is turned on again. Only a
+// setting that was on is changed: one the operator already turned off stays
+// off and keeps no rollback reason.
 func policyRuleSetWatchAfterRollback(ctx context.Context, tx pgx.Tx, policyID int64, actor string) error {
-	tag, e := tx.Exec(ctx, "UPDATE policy_rule_set_watch_settings SET enabled=false,disabled_reason='rolled_back',updated_at=now(),updated_by=$2 WHERE policy_id=$1 AND (enabled OR disabled_reason<>'rolled_back')", policyID, actor)
+	tag, e := tx.Exec(ctx, "UPDATE policy_rule_set_watch_settings SET enabled=false,disabled_reason='rolled_back',updated_at=now(),updated_by=$2 WHERE policy_id=$1 AND enabled", policyID, actor)
 	if e != nil {
 		return e
 	}

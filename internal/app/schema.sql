@@ -795,6 +795,7 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watches(
   newly_blocked bigint NOT NULL DEFAULT 0,
   newly_allowed bigint NOT NULL DEFAULT 0,
   would_change bigint NOT NULL DEFAULT 0,
+  dropped bigint NOT NULL DEFAULT 0,
   actor text NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS policy_rule_set_watches_open ON policy_rule_set_watches(policy_id) WHERE status='watching';

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,7 +31,6 @@ type ruleSetWatchShadow struct {
 	ManagedOptions managedSignatureOptions
 	ManagedKey     string
 	ManagedSet     *signatureSet
-	dropped        atomic.Uint64
 }
 
 func (a *App) loadRuleSetWatches(ctx context.Context, tx pgx.Tx, next *snapshot) error {
@@ -106,10 +106,7 @@ func (a *App) evaluateRuleSetWatch(shadow *ruleSetWatchShadow, r *http.Request, 
 		return
 	}
 	changed := blocked != primary.blocked || !sameRuleIDs(result.RuleIDs, primary.result.RuleIDs)
-	recorded := a.ruleSetWatchRecorder.record(ruleSetWatchRecord{watchID: shadow.WatchID, policyID: shadow.PolicyID, method: shadowReq.Method, path: shadowReq.URL.Path, currentBlocked: primary.blocked, candidateBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), candidateRuleIDs: int64s(result.RuleIDs), changed: changed})
-	if !recorded {
-		shadow.dropped.Add(1)
-	}
+	a.ruleSetWatchRecorder.record(ruleSetWatchRecord{watchID: shadow.WatchID, policyID: shadow.PolicyID, method: shadowReq.Method, path: shadowReq.URL.Path, currentBlocked: primary.blocked, candidateBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), candidateRuleIDs: int64s(result.RuleIDs), changed: changed})
 }
 
 func (a *App) ruleSetWatchEngine(shadow *ruleSetWatchShadow) *managedSignatureRuntime {
@@ -132,23 +129,106 @@ type ruleSetWatchRecord struct {
 	currentRuleIDs   []int64
 	candidateRuleIDs []int64
 	changed          bool
+	// done, when set, makes this entry a flush sentinel: the drain goroutine
+	// answers on it once every record queued before it is written or counted
+	// as dropped. A decision pass waits on it instead of reading stale counts.
+	done chan bool
 }
 
 type ruleSetWatchRecorder struct {
 	ch      chan ruleSetWatchRecord
 	started atomic.Bool
+	// drops counts, per watch, the comparisons a full buffer or a failed batch
+	// write did not persist, guarded by dropsMu. The next successful batch
+	// write adds them to the run's dropped counter, so an incomplete count is
+	// visible and never allows a switch.
+	dropsMu sync.Mutex
+	drops   map[int64]int64
 }
 
-const ruleSetWatchRecordBuffer = 256
+const (
+	ruleSetWatchRecordBuffer = 256
+	ruleSetWatchBatchLimit   = 32
+	ruleSetWatchBatchWait    = 2 * time.Millisecond
+)
 
-func (c *ruleSetWatchRecorder) record(r ruleSetWatchRecord) bool {
+// record queues one comparison for the batch writer. A full buffer counts the
+// comparison as dropped on its watch.
+func (c *ruleSetWatchRecorder) record(r ruleSetWatchRecord) {
 	if c.ch == nil {
-		return false
+		c.countDrop(r.watchID)
+		return
 	}
 	select {
 	case c.ch <- r:
-		return true
 	default:
+		c.countDrop(r.watchID)
+	}
+}
+
+func (c *ruleSetWatchRecorder) countDrop(watchID int64) {
+	c.dropsMu.Lock()
+	defer c.dropsMu.Unlock()
+	if c.drops == nil {
+		c.drops = map[int64]int64{}
+	}
+	c.drops[watchID]++
+}
+
+// countBatchDrops marks every comparison of a batch the writer could not
+// persist, so the run reports them dropped instead of losing them silently.
+func (c *ruleSetWatchRecorder) countBatchDrops(batch []ruleSetWatchRecord) {
+	counts := map[int64]int64{}
+	for _, r := range batch {
+		counts[r.watchID]++
+	}
+	c.dropsMu.Lock()
+	defer c.dropsMu.Unlock()
+	c.addDrops(counts)
+}
+
+// addDrops adds counts to the pending drops; the caller holds dropsMu.
+func (c *ruleSetWatchRecorder) addDrops(counts map[int64]int64) {
+	if c.drops == nil {
+		c.drops = map[int64]int64{}
+	}
+	for id, n := range counts {
+		c.drops[id] += n
+	}
+}
+
+// takeDrops claims the pending drop counts for the next batch write.
+func (c *ruleSetWatchRecorder) takeDrops() map[int64]int64 {
+	c.dropsMu.Lock()
+	defer c.dropsMu.Unlock()
+	taken := c.drops
+	c.drops = nil
+	return taken
+}
+
+// flush waits until every comparison recorded before the call is persisted or
+// counted as dropped. The decision pass calls it before it reads the watch
+// counters, so a comparison still buffered when the window ends is counted,
+// not missed. It reports false when the recorder cannot confirm (not running,
+// context ended, or the write failed); the caller leaves the decision to a
+// later pass instead of deciding on incomplete counts.
+func (c *ruleSetWatchRecorder) flush(ctx context.Context) bool {
+	if c.ch == nil {
+		return true
+	}
+	if !c.started.Load() {
+		return false
+	}
+	done := make(chan bool, 1)
+	select {
+	case c.ch <- ruleSetWatchRecord{done: done}:
+	case <-ctx.Done():
+		return false
+	}
+	select {
+	case ok := <-done:
+		return ok
+	case <-ctx.Done():
 		return false
 	}
 }
@@ -159,50 +239,103 @@ func (c *ruleSetWatchRecorder) run(ctx context.Context, a *App) {
 		case <-ctx.Done():
 			return
 		case first := <-c.ch:
-			batch := []ruleSetWatchRecord{first}
-			timer := time.NewTimer(2 * time.Millisecond)
-		collect:
-			for len(batch) < 32 {
-				select {
-				case next := <-c.ch:
-					batch = append(batch, next)
-				case <-timer.C:
-					break collect
-				}
+			batch, flushed := collectRuleSetWatchBatch(c.ch, first)
+			persisted := true
+			if len(batch) > 0 {
+				persisted = c.write(ctx, a, batch)
 			}
-			timer.Stop()
-			c.write(ctx, a, batch)
+			if flushed != nil {
+				flushed <- persisted
+			}
 		}
 	}
+}
+
+// collectRuleSetWatchBatch gathers records until the batch cap, the short
+// batch wait or a flush sentinel. A sentinel ends the batch and is returned so
+// the caller answers it after the batch before it is persisted.
+func collectRuleSetWatchBatch(ch chan ruleSetWatchRecord, first ruleSetWatchRecord) ([]ruleSetWatchRecord, chan bool) {
+	if first.done != nil {
+		return nil, first.done
+	}
+	batch := []ruleSetWatchRecord{first}
+	timer := time.NewTimer(ruleSetWatchBatchWait)
+	defer timer.Stop()
+	for len(batch) < ruleSetWatchBatchLimit {
+		select {
+		case next := <-ch:
+			if next.done != nil {
+				return batch, next.done
+			}
+			batch = append(batch, next)
+		case <-timer.C:
+			return batch, nil
+		}
+	}
+	return batch, nil
 }
 
 type ruleSetWatchBatchTotal struct {
 	compared, newlyBlocked, newlyAllowed, wouldChange int64
 }
 
-func (c *ruleSetWatchRecorder) write(ctx context.Context, a *App, batch []ruleSetWatchRecord) {
+// restoreDrops puts claimed drop counts back after a batch write failed.
+func (c *ruleSetWatchRecorder) restoreDrops(drops map[int64]int64) {
+	c.dropsMu.Lock()
+	defer c.dropsMu.Unlock()
+	c.addDrops(drops)
+}
+
+// write persists one batch and reports whether it committed. A failed write
+// keeps its drop counts pending and counts the batch dropped on its runs.
+func (c *ruleSetWatchRecorder) write(ctx context.Context, a *App, batch []ruleSetWatchRecord) bool {
+	drops := c.takeDrops()
+	if c.writeBatch(ctx, a, batch, drops) {
+		return true
+	}
+	c.restoreDrops(drops)
+	c.countBatchDrops(batch)
+	return false
+}
+
+func (c *ruleSetWatchRecorder) writeBatch(ctx context.Context, a *App, batch []ruleSetWatchRecord, drops map[int64]int64) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
 		ruleSetWatchWriteFailed(batch, "begin", e)
-		return
+		return false
 	}
 	defer rollbackConfigExport(ctx, tx)
 	totals, order := aggregateRuleSetWatchBatch(batch)
 	for _, id := range order {
 		if e := writeRuleSetWatchTotals(ctx, tx, id, totals[id]); e != nil {
 			ruleSetWatchWriteFailed(batch, "update", e)
-			return
+			return false
 		}
 		if e := insertRuleSetWatchSamples(ctx, tx, id, batch); e != nil {
 			ruleSetWatchWriteFailed(batch, "insert", e)
-			return
+			return false
 		}
+	}
+	if e := writeRuleSetWatchDrops(ctx, tx, drops); e != nil {
+		ruleSetWatchWriteFailed(batch, "dropped", e)
+		return false
 	}
 	if e = tx.Commit(ctx); e != nil {
 		ruleSetWatchWriteFailed(batch, "commit", e)
+		return false
 	}
+	return true
+}
+
+func writeRuleSetWatchDrops(ctx context.Context, tx pgx.Tx, drops map[int64]int64) error {
+	for id, n := range drops {
+		if _, e := tx.Exec(ctx, "UPDATE policy_rule_set_watches SET dropped=dropped+$2 WHERE id=$1 AND status='watching'", id, n); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 func aggregateRuleSetWatchBatch(batch []ruleSetWatchRecord) (map[int64]*ruleSetWatchBatchTotal, []int64) {
