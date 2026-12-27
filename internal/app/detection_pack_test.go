@@ -123,6 +123,7 @@ var nonPackClasses = map[string]bool{
 	"function-words":       true, // #452 words such as user or database in front of a remark in parentheses, beside SQL function calls, {{url:...}} templates, not pack rules
 	"percentages":          true, // #483 a percentage in front of a bracket, beside SQL that uses a percent sign, {{url:...}} templates, not pack rules
 	"route-path-patterns":  true, // #499 route path patterns that 600010 and 932130 read as an LDAP filter and a shell expression, not pack rules
+	"path-command-names":   true, // #701 URL paths ending in a command name on stored v4.30.0 sets, not pack rules
 	"directory-settings":   true, // #570 directory distinguished names and filters that 600010 and 932235 read as an LDAP filter and a shell command, not pack rules
 	"function-calls":       true, // #484 ordinary function calls in automation expressions, beside SQL function calls and quoted SQL, {{url:...}} templates, not pack rules
 	"geometry":             true, // #485 well-known-text geometry literals, beside SQL that calls a geometry name, {{url:...}} templates, not pack rules
@@ -141,7 +142,7 @@ var nonPackClasses = map[string]bool{
 	"ldap-lookalikes":      true, // #415 footnotes, formulas and patterns that 600010 reads as LDAP filters, {{url:...}} templates
 	"bracketed-sums":       true, // #491 products of bracketed sums and exercise-sheet markers that 600010 reads as LDAP filters, {{url:...}} templates
 	"sentence-lines":       true, // #334 sentences: ordinary words that 932235 reads as commands, not pack rules
-	"job-ad-sentences":     true, // #500 sentences: ordinary words such as time that 932230, 932235 and 932250 read as commands, not pack rules
+	"job-ad-sentences":     true, // #500, #600 sentences: ordinary words such as time or make that 932230, 932235, 932250 and 932340 read as commands, not pack rules
 	"windows-lines":        true, // #364 sentences: ordinary words that the Windows command rules read as commands, not pack rules
 	"quoted-mail":          true, // #355 quoted mail: header lines below a blank line beside injected ones, {{url:...}} templates
 	"url-path":             true, // #195 path inspection: payloads in URL path segments

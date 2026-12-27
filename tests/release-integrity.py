@@ -710,7 +710,23 @@ class PublishShellTests(unittest.TestCase):
         self.write_stub(
             "docker",
             'if [ "${1:-}" = "buildx" ] && [ "${2:-}" = "imagetools" ] && [ "${3:-}" = "inspect" ]; then\n'
-            '  printf \'%s\\n\' "$STUB_DIGEST"\n'
+            '  case "$*" in\n'
+            '    *".Image.OS"*)\n'
+            # The staged-image check reads the platform and source revision of
+            # each digest; answer with the values the test configured.
+            '      platform="unknown"\n'
+            '      for arg in "$@"; do\n'
+            '        case "$arg" in\n'
+            '          *"@$STUB_AMD64_DIGEST") platform="$STUB_AMD64_PLATFORM" ;;\n'
+            '          *"@$STUB_ARM64_DIGEST") platform="$STUB_ARM64_PLATFORM" ;;\n'
+            '        esac\n'
+            '      done\n'
+            '      printf \'%s %s\\n\' "$platform" "$STUB_REVISION"\n'
+            '      ;;\n'
+            '    *)\n'
+            '      printf \'%s\\n\' "$STUB_DIGEST"\n'
+            '      ;;\n'
+            '  esac\n'
             'fi\n',
         )
 
@@ -735,6 +751,11 @@ class PublishShellTests(unittest.TestCase):
             "STUB_LOG": str(self.log),
             "STUB_IMAGE": IMAGE_NAME,
             "STUB_DIGEST": FAKE_DIGEST,
+            "STUB_AMD64_DIGEST": FAKE_DIGEST,
+            "STUB_ARM64_DIGEST": ARM64_DIGEST,
+            "STUB_AMD64_PLATFORM": "linux/amd64",
+            "STUB_ARM64_PLATFORM": "linux/arm64",
+            "STUB_REVISION": REVISION,
             "GITHUB_OUTPUT": str(self.root / "github_output"),
             "GITHUB_STEP_SUMMARY": str(self.root / "summary.md"),
             **env_extra,
@@ -791,7 +812,7 @@ class PublishShellTests(unittest.TestCase):
         self.assertNotIn("--latest=false", call)
 
     def image_publish(self, release_tag, release_prerelease, amd64_digest=FAKE_DIGEST,
-                      arm64_digest=ARM64_DIGEST, revision=REVISION):
+                      arm64_digest=ARM64_DIGEST, revision=REVISION, env_extra=None):
         step = find_step(IMAGE.read_text(), "Publish the immutable build tag and this build's moving tag")
         result = self.run_step(
             step,
@@ -803,6 +824,7 @@ class PublishShellTests(unittest.TestCase):
                 "ARM64_DIGEST": arm64_digest,
                 "RELEASE_TAG": release_tag,
                 "RELEASE_PRERELEASE": release_prerelease,
+                **(env_extra or {}),
             },
         )
         return result
@@ -857,6 +879,22 @@ class PublishShellTests(unittest.TestCase):
             any(call[:4] == ["docker", "buildx", "imagetools", "inspect"] for call in calls),
             "publish must read the published index digest",
         )
+
+    def test_publish_refuses_a_staged_image_with_the_wrong_platform_or_revision(self):
+        for overrides in (
+            {"STUB_ARM64_PLATFORM": "linux/amd64"},
+            {"STUB_REVISION": "b" * 40},
+        ):
+            with self.subTest(overrides=overrides):
+                if self.log.exists():
+                    self.log.unlink()
+                result = self.image_publish("", "", env_extra=overrides)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("::error::staged ", result.stdout + result.stderr)
+                self.assertFalse(
+                    any(call[:4] == ["docker", "buildx", "imagetools", "create"] for call in self.calls()),
+                    "no tag may be created after a staged image fails verification",
+                )
 
     def test_publish_refuses_a_missing_amd64_digest(self):
         result = self.image_publish("", "", amd64_digest="")

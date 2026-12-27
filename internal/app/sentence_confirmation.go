@@ -34,7 +34,11 @@ const (
 	unixDirectCommandRule = 932250
 	// unixCommandRule is CRS's rule for Unix commands without evasion.
 	unixCommandRule = 932235
-	unixCommandFile = "@owasp_crs/REQUEST-932-APPLICATION-ATTACK-RCE.conf"
+	// unixNoArgumentRule is CRS's rule for direct Unix commands without
+	// arguments, which reads "time" and "watch" as command prefixes too
+	// (issue #600).
+	unixNoArgumentRule = 932340
+	unixCommandFile    = "@owasp_crs/REQUEST-932-APPLICATION-ATTACK-RCE.conf"
 	// sentenceMaxBytes bounds the values considered; longer ones always count.
 	sentenceMaxBytes = 16 << 10
 	// sentenceWord replaces the words set aside. No command has this name.
@@ -68,7 +72,7 @@ var (
 
 	// unixCommandSource finds the patterns of the command rules in the rule
 	// set.
-	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:(932230|932235|932250),`)
+	unixCommandSource = regexp.MustCompile(`"@rx ((?:[^"\\]|\\.)+)"\s*\\\s*"id:(932230|932235|932250|932340),`)
 )
 
 // unixCommands keeps the patterns compiled last. Policies nearly always share
@@ -79,9 +83,9 @@ var unixCommands struct {
 	patterns map[int]*regexp.Regexp
 }
 
-// unixCommandPatterns returns the patterns of 932230, 932235 and 932250 in a
-// rule set by rule id, compiled as the engine compiles them. A rule that cannot
-// be read or compiled is left out, and nothing is confirmed for it.
+// unixCommandPatterns returns the patterns of 932230, 932235, 932250 and
+// 932340 in a rule set by rule id, compiled as the engine compiles them. A rule
+// that cannot be read or compiled is left out, and nothing is confirmed for it.
 func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 	found := unixCommandSource.FindAllSubmatch(set.Files[unixCommandFile], -1)
 	var source strings.Builder
@@ -104,6 +108,7 @@ func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 	}
 	for _, pattern := range unixCommands.patterns {
 		sentencePatternNames.Delete(pattern)
+		sentenceWordNames.Delete(pattern)
 	}
 	unixCommands.source, unixCommands.patterns = source.String(), patterns
 	return patterns
@@ -133,7 +138,8 @@ func neutralSentencesFor(rule int, pattern *regexp.Regexp, files signatureFS, va
 		}
 		return part[1] + part[2] + sentenceWord + part[4]
 	})
-	if rule != unixCommandRule {
+	value = neutralSentenceWords(pattern, files, value)
+	if rule != unixCommandRule && rule != unixNoArgumentRule {
 		return neutralTimeStrict(pattern, files, value)
 	}
 	return neutralTime(pattern, files, value)
