@@ -2,6 +2,7 @@ package app
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -66,14 +67,23 @@ var (
 
 // jsonSQLPatternForSet selects the rule expression stored in the set: the
 // v4.30.0 expression for an old stored set, the bundled v4.32.0 expression
-// otherwise.
+// otherwise. It reads only the .conf files and only the block of rule 942550
+// inside them, in file name order, so marker text in another file or another
+// rule cannot flip the choice.
 func jsonSQLPatternForSet(files signatureFS) *regexp.Regexp {
-	for _, data := range files {
-		text := string(data)
-		if !strings.Contains(text, "id:942550,") {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		if strings.HasSuffix(name, ".conf") {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		block, ok := ruleBlockForID(string(files[name]), jsonSQLRule)
+		if !ok {
 			continue
 		}
-		if strings.Contains(text, "(?:(?:)|&|") {
+		if strings.Contains(block, "(?:(?:)|&|") {
 			return jsonSQLLegacy
 		}
 		return jsonSQL
