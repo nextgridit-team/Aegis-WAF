@@ -9,6 +9,7 @@ It reads records the gateway already keeps — the administrative audit trail an
   `from` and `to` are the database-clock window the answer covers; `more` is true while a source has entries beyond the page.
   Every entry carries `type`, `at`, the row `id` in its source and `site_id` when the change belongs to one application:
   - `config`: a configuration change from the audit trail, with `actor`, `action` and `resource` (the object the action names).
+    A policy edit the automatic canary rollback reverted appears here as `action: "policy.canary_rolled_back"` with the policy id as `resource` (the audit row's `detail` carries the trigger, rates, routes and revision IDs).
     Sign-in and session bookkeeping, per-call agent records, personal credential changes, private saved searches and alert acknowledgements are not changes and never appear.
   - `rule`: a rule, feed or managed-signature update (`rule.*`, `feed.*`, `policy.feed_*`, `signature_set.*`), with `actor`, `action` and `resource`.
     A feed sync is `feed.synced`; catalogue rules added or revised by it are named by the sync's result and by `feed.rule_added` or `feed.rule_updated` entries whose resource carries `feed:<feed id> rule:<catalogue id> <entry id>`.
