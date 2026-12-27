@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Extended for #494 with URL-syntax spellings (new ids hg-a34 to hg-a50, hg-b23 to hg-b27): other schemes, WHATWG scheme separators (single, triple, zero and backslash forms), the scheme-relative // prefix, tab/CR/LF inside the scheme, and CJK ideographic sentence stops kept out of the bare-host label dot. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
   "cases": [
     {
       "id": "hg-a1",
@@ -562,6 +562,227 @@
       },
       "body": "text={{url:２.０.ｒc1 はリリース候補です}}",
       "note": "Fullwidth-digit version labels with a fullwidth letter starting the last label."
+    }
+,
+    {
+      "id": "hg-a34",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url:http:/ⓔxample.com/path}}",
+      "note": "Single-slash scheme separator."
+    },
+    {
+      "id": "hg-a35",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:///ⓔxample.com/path}}",
+      "note": "Three slashes after the scheme colon."
+    },
+    {
+      "id": "hg-a36",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:ⓔxample.com/path}}",
+      "note": "No slash after the scheme colon."
+    },
+    {
+      "id": "hg-a37",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:\\\\ⓔxample.com/path}}",
+      "note": "Two backslashes after the scheme colon."
+    },
+    {
+      "id": "hg-a38",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:\\ⓔxample.com/path}}",
+      "note": "Single backslash after the scheme colon."
+    },
+    {
+      "id": "hg-a39",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:/\\ⓔxample.com/path}}",
+      "note": "Slash then backslash after the scheme colon."
+    },
+    {
+      "id": "hg-a40",
+      "expect": "block",
+      "method": "GET",
+      "path": "/open?next={{url://ⓔxample.com/path}}",
+      "note": "Scheme-relative double-slash prefix."
+    },
+    {
+      "id": "hg-a41",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/items",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "feed": "ssh://ⓔxample.com/repo"
+      },
+      "note": "A scheme outside the special-scheme list (ssh)."
+    },
+    {
+      "id": "hg-a42",
+      "expect": "block",
+      "method": "GET",
+      "path": "/socket?target={{url:ws://ⓔxample.com/socket}}",
+      "note": "WebSocket scheme in a query parameter."
+    },
+    {
+      "id": "hg-a43",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "proxy": "gopher://ⓔxample.com/_probe"
+      },
+      "note": "Gopher scheme in a JSON value."
+    },
+    {
+      "id": "hg-a44",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:git+ssh://ⓔxample.com/repo.git}}",
+      "note": "Scheme name with a plus sign."
+    },
+    {
+      "id": "hg-a45",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:ht\ttp://ⓔxample.com/path}}",
+      "note": "Tab between scheme letters."
+    },
+    {
+      "id": "hg-a46",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "url": "h\tttp://ⓔxample.com/path"
+      },
+      "note": "Tab inside the scheme in a JSON value."
+    },
+    {
+      "id": "hg-a47",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:h\r\ntp://ⓔxample.com/path}}",
+      "note": "CR and LF between scheme letters."
+    },
+    {
+      "id": "hg-a48",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:\n//ⓔxample.com/path}}",
+      "note": "Newline between the scheme colon and its slashes."
+    },
+    {
+      "id": "hg-a49",
+      "expect": "block",
+      "method": "GET",
+      "path": "/redirect?next={{url:WS:ⓔxample.com/path}}",
+      "note": "Uppercase special scheme with no slash after the colon."
+    },
+    {
+      "id": "hg-a50",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/items",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "socket": "wss://ⓔxample.com/socket"
+      },
+      "note": "Secure WebSocket scheme in a JSON value."
+    },
+    {
+      "id": "hg-b23",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:詳細はｗｅｂ。example.com を参照}}",
+      "note": "U+3002 ideographic full stop is CJK sentence punctuation, not a label dot."
+    },
+    {
+      "id": "hg-b24",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:詳細はｗｅｂ｡example.com を参照}}",
+      "note": "U+FF61 halfwidth ideographic full stop is CJK sentence punctuation, not a label dot."
+    },
+    {
+      "id": "hg-b25",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "contact": "mailto:ⓔxample@example.com"
+      },
+      "note": "Mail address under a scheme that carries no authority."
+    },
+    {
+      "id": "hg-b26",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:C:\\\\Users\\\\ⓔxample.com}}",
+      "note": "Windows path with a homoglyph folder name is not a URL host."
+    },
+    {
+      "id": "hg-b27",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:see //example.com/ⓔxample.com}}",
+      "note": "Homoglyph in the path of an ASCII-host scheme-relative URL."
     }
   ]
 }
