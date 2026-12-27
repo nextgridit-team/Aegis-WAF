@@ -409,3 +409,112 @@ func TestBotSessionEntriesBounded(t *testing.T) {
 		t.Fatalf("expired sessions must be pruned to admit a new client: %v", out)
 	}
 }
+
+func TestBotSessionIdleExpiryBelowCap(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{session: true}
+	post := botIntelRequest{key: "client-a", method: "POST", path: "/login", browser: true, form: true}
+	if out := botObserve(b, modes, post); !containsBotSignal(out, "bot_mutation_before_read") {
+		t.Fatalf("the first form POST must trip the order signal: %v", out)
+	}
+	// Inside the retention window, with the table below its entry cap, the
+	// session keeps its once-per-session flags.
+	clock.advance(botSessionIdleTTL - time.Second)
+	if out := botObserve(b, modes, post); len(out) != 0 {
+		t.Fatalf("a session inside the idle window must keep its flags: %v", out)
+	}
+	// Idle past the retention the session expires below the cap and its
+	// once-per-session signals fire again for the new session.
+	clock.advance(botSessionIdleTTL + time.Second)
+	if out := botObserve(b, modes, post); !containsBotSignal(out, "bot_mutation_before_read") {
+		t.Fatalf("a session idle past the retention must expire below the cap: %v", out)
+	}
+}
+
+func TestBotSessionExpiresIdleBetweenSweeps(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{session: true}
+	post := botIntelRequest{key: "client-a", method: "POST", path: "/login", browser: true, form: true}
+	botObserve(b, modes, post)
+	// Another client's request just before the expiry runs the bounded sweep
+	// while the session is still inside the retention window.
+	clock.advance(botSessionIdleTTL - 30*time.Second)
+	botObserve(b, modes, botIntelRequest{key: "client-b", method: "GET", path: "/", browser: true})
+	// The session returns idle past the retention, before the next sweep is
+	// due: it must still expire.
+	clock.advance(50 * time.Second)
+	if out := botObserve(b, modes, post); !containsBotSignal(out, "bot_mutation_before_read") {
+		t.Fatalf("a session idle past the retention must expire before the next sweep is due: %v", out)
+	}
+}
+
+func TestBotSessionActiveSurvivesCapSweep(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{session: true}
+	for i := 0; i < botSessionEntriesPerSite-1; i++ {
+		botObserve(b, modes, botIntelRequest{key: "filler-" + strconv.Itoa(i), method: "GET", path: "/", browser: true})
+	}
+	post := botIntelRequest{key: "client-active", method: "POST", path: "/login", browser: true, form: true}
+	if out := botObserve(b, modes, post); !containsBotSignal(out, "bot_mutation_before_read") {
+		t.Fatalf("the first form POST must trip the order signal: %v", out)
+	}
+	// Keep one session active past the idle retention while the table sits at
+	// its entry cap; it must survive the sweep an arriving client triggers.
+	for i := 0; i < 20; i++ {
+		clock.advance(time.Minute)
+		botObserve(b, modes, botIntelRequest{key: "client-active", method: "GET", path: "/", browser: true})
+	}
+	clock.advance(time.Second)
+	botObserve(b, modes, botIntelRequest{key: "client-new", method: "GET", path: "/", browser: true})
+	clock.advance(time.Second)
+	out := botObserve(b, modes, post)
+	if containsBotSignal(out, "bot_mutation_before_read") || containsBotSignal(out, "bot_form_submit_without_load") {
+		t.Fatalf("an active session must survive the cap sweep: %v", out)
+	}
+}
+
+func TestBotReputationIdleExpiryBelowCap(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{reputation: true}
+	spoofA := botIntelCall{modes: modes, teach: false, crawler: botCrawlerClaim{claimed: true}, req: botIntelRequest{site: 1, key: "client-a", method: "GET", path: "/", class: "/"}}
+	spoofB := spoofA
+	spoofB.req.key = "client-b"
+	b.observe(spoofA)
+	b.observe(spoofB)
+	site := b.sites[1]
+	if len(site.reputation) != 2 {
+		t.Fatalf("both observations must keep a record: %d", len(site.reputation))
+	}
+	// client-b stays active while client-a goes idle.
+	clock.advance(botReputationIdleTTL - time.Minute)
+	b.observe(spoofB)
+	clock.advance(2 * time.Minute)
+	b.observe(spoofB)
+	if _, ok := site.reputation[spoofA.req.key]; ok {
+		t.Fatal("a reputation record idle past 6 hours must expire below the cap")
+	}
+	if _, ok := site.reputation[spoofB.req.key]; !ok {
+		t.Fatal("an active reputation record must stay tracked")
+	}
+}
+
+func TestBotReputationExpiresIdleBetweenSweeps(t *testing.T) {
+	b, clock := newBotIntelTest()
+	modes := botIntelModes{reputation: true}
+	spoofA := botIntelCall{modes: modes, teach: false, crawler: botCrawlerClaim{claimed: true}, req: botIntelRequest{site: 1, key: "client-a", method: "GET", path: "/", class: "/"}}
+	spoofB := spoofA
+	spoofB.req.key = "client-b"
+	b.observe(spoofA)
+	// Another client's request just before the expiry runs the bounded sweep
+	// while client-a's record is still inside the retention window.
+	clock.advance(botReputationIdleTTL - 30*time.Second)
+	b.observe(spoofB)
+	// client-a returns idle past the retention, before the next sweep is due:
+	// the stale record must not be reused.
+	clock.advance(50 * time.Second)
+	b.observe(spoofA)
+	record := b.sites[1].reputation[spoofA.req.key]
+	if record == nil || record.score != float64(botReputationSpoofDelta) {
+		t.Fatalf("an idle record must expire before the next sweep is due: %+v", record)
+	}
+}

@@ -36,6 +36,8 @@ const (
 	botSessionEntriesPerSite = 4096
 	// botSessionIdleTTL is the documented retention of an idle session.
 	botSessionIdleTTL = 15 * time.Minute
+	// botSessionCleanInterval bounds how often expired sessions are swept.
+	botSessionCleanInterval = time.Minute
 	// botSessionReadPathCap bounds the page paths remembered per session.
 	botSessionReadPathCap = 64
 	// botSessionAssetRatioPages is the page count with no asset request that
@@ -63,6 +65,9 @@ type botIntelSite struct {
 	transAt    time.Time
 	reputation map[string]*botReputation
 	repCleaned time.Time
+	// sessCleaned bounds how often expired sessions are swept, so the idle
+	// retention holds below the entry cap as well as at it.
+	sessCleaned time.Time
 }
 
 func newBotIntelSite() *botIntelSite {
@@ -81,22 +86,35 @@ func (s *botIntelSite) expire(now time.Time) {
 	}
 }
 
+// sweepSessions drops every session idle past the retention, at most once a
+// minute, so the documented idle expiry holds below the entry cap as well as
+// at it. An active session is never dropped, however close it sits to the cap.
+func (s *botIntelSite) sweepSessions(now time.Time) {
+	if !s.sessCleaned.IsZero() && now.Sub(s.sessCleaned) < botSessionCleanInterval {
+		return
+	}
+	s.sessCleaned = now
+	for key, session := range s.sessions {
+		if now.Sub(session.at) > botSessionIdleTTL {
+			delete(s.sessions, key)
+		}
+	}
+}
+
 // session returns the tracked session for one identity key, creating it when
-// the table has room after dropping expired entries. A key beyond the cap is
-// not tracked.
+// the table has room after dropping expired entries. A session idle past the
+// retention is expired even if the bounded sweep has not run yet. A key
+// beyond the cap is not tracked.
 func (s *botIntelSite) session(key string, now time.Time) *botIntelSession {
+	s.sweepSessions(now)
 	if existing, ok := s.sessions[key]; ok {
-		return existing
+		if now.Sub(existing.at) <= botSessionIdleTTL {
+			return existing
+		}
+		delete(s.sessions, key)
 	}
 	if len(s.sessions) >= botSessionEntriesPerSite {
-		for id, candidate := range s.sessions {
-			if now.Sub(candidate.at) > botSessionIdleTTL {
-				delete(s.sessions, id)
-			}
-		}
-		if len(s.sessions) >= botSessionEntriesPerSite {
-			return nil
-		}
+		return nil
 	}
 	created := &botIntelSession{at: now, lastAt: time.Time{}, readPaths: map[string]struct{}{}, flags: map[string]bool{}, readOrder: nil}
 	s.sessions[key] = created
@@ -105,6 +123,8 @@ func (s *botIntelSite) session(key string, now time.Time) *botIntelSession {
 
 // botIntelSession is one client's behaviour inside the session window.
 type botIntelSession struct {
+	// at is the session's last activity time, updated on every request; the
+	// idle expiry is measured from it.
 	at         time.Time
 	lastAt     time.Time
 	requests   int
@@ -127,9 +147,7 @@ type botIntelSession struct {
 // record folds one completed request into the session: counters, read paths,
 // cadence statistics and the previous endpoint class.
 func (s *botIntelSession) record(req botIntelRequest, now time.Time) {
-	if s.at.IsZero() {
-		s.at = now
-	}
+	s.at = now
 	if !s.lastAt.IsZero() {
 		gap := now.Sub(s.lastAt).Milliseconds()
 		if gap < 0 {

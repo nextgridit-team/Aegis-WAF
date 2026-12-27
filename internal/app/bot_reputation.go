@@ -47,12 +47,13 @@ type botReputation struct {
 // elevation threshold on this request. sessionSignals and sequenceSignals
 // count the signals the same request just produced.
 func (s *botIntelSite) reputationSignals(call botIntelCall, sessionSignals, sequenceSignals int, now time.Time) []string {
+	s.sweepReputation(now)
 	delta, clear := botReputationDelta(call, sessionSignals, sequenceSignals)
 	if delta == 0 && !clear {
 		return nil
 	}
-	record, known := s.reputation[call.req.key]
-	if !known {
+	record := s.reputationRecord(call.req.key, now)
+	if record == nil {
 		if clear {
 			return nil
 		}
@@ -85,6 +86,21 @@ func botReputationDelta(call botIntelCall, sessionSignals, sequenceSignals int) 
 	return delta, clear
 }
 
+// reputationRecord returns a client's live reputation record, dropping it
+// when it has been idle past the retention so a returning client starts
+// fresh even if the bounded sweep has not run yet.
+func (s *botIntelSite) reputationRecord(key string, now time.Time) *botReputation {
+	record, ok := s.reputation[key]
+	if !ok {
+		return nil
+	}
+	if now.Sub(record.at) > botReputationIdleTTL {
+		delete(s.reputation, key)
+		return nil
+	}
+	return record
+}
+
 // admitReputationRecord creates a new reputation record when one observation
 // fits; an identity the full table refuses is not tracked.
 func (s *botIntelSite) admitReputationRecord(key string, now time.Time) *botReputation {
@@ -96,15 +112,13 @@ func (s *botIntelSite) admitReputationRecord(key string, now time.Time) *botRepu
 	return record
 }
 
-// admitReputation reports whether a new reputation record fits: at the cap,
-// expired records are swept (at most once a minute) and a still-full table
-// admits no new record and records no observation for the unknown identity.
-func (s *botIntelSite) admitReputation(now time.Time) bool {
-	if len(s.reputation) < botReputationEntriesPerSite {
-		return true
-	}
-	if now.Sub(s.repCleaned) < botReputationCleanInterval {
-		return false
+// sweepReputation drops every record idle past the retention, at most once a
+// minute, so the documented 6-hour idle expiry holds below the entry cap as
+// well as at it. An active record is never dropped, however close it sits to
+// the cap.
+func (s *botIntelSite) sweepReputation(now time.Time) {
+	if !s.repCleaned.IsZero() && now.Sub(s.repCleaned) < botReputationCleanInterval {
+		return
 	}
 	s.repCleaned = now
 	for key, record := range s.reputation {
@@ -112,6 +126,13 @@ func (s *botIntelSite) admitReputation(now time.Time) bool {
 			delete(s.reputation, key)
 		}
 	}
+}
+
+// admitReputation reports whether a new reputation record fits: expired
+// records are swept (at most once a minute) and a still-full table admits no
+// new record and records no observation for the unknown identity.
+func (s *botIntelSite) admitReputation(now time.Time) bool {
+	s.sweepReputation(now)
 	return len(s.reputation) < botReputationEntriesPerSite
 }
 
