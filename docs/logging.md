@@ -10,13 +10,13 @@ Retained rows are navigable, not just stored. **Activity** filters the access lo
 
 | Record | Identification | Contents |
 | --- | --- | --- |
-| Ordinary request | `event:"http_access"` | Request ID, client IP, application/host, selected policy, status, response source, duration and available region/country. Includes upstream errors, redirects and ACME responses. |
+| Ordinary request | `event:"http_access"` | Request ID, client IP, application/host, selected policy, status, response source, listener for a framing refusal, duration and available region/country. Includes upstream errors, redirects, ACME responses and pre-handler framing refusals. |
 | Security decision | `waf_block`, `waf_observe`, `waf_allow` | The same metadata plus rule/signature IDs, signals and the decision. Explicit full WAF bypass is `waf_allow`. An upstream 403 alone is not a WAF block. |
 | Administrative audit | `event:"admin_audit"` | Stable audit ID, original timestamp, actor, action and resource; emitted only after its database transaction commits. |
 | MCP completion | `event:"mcp_action"` | Tool, status, key ID and duration, without tool arguments, response bodies or credentials. |
 | Application diagnostic | `level` and `msg` | Startup, runtime errors and background-worker diagnostics. These do not all have an `event` field. |
 
-One access record is produced when a public request finishes; a long-lived stream is logged when it ends. Requests rejected before a site is selected have no site/policy assignment. This is HTTP request logging, not a packet ledger or a log of every management-page read. Malformed connections that never reach the public handler cannot produce a completed-request record.
+One access record is produced when a public request finishes; a long-lived stream is logged when it ends. Requests rejected before a site is selected have no site/policy assignment. This is HTTP request logging, not a packet ledger or a log of every management-page read. Malformed connections that never reach the public handler cannot produce a completed-request record; the request framing guard writes a bounded pre-application row for each ambiguous-framing refusal (see [request framing](request-framing.md)).
 
 The request path applies the policy and forwards, blocks or redirects before attempting a **nonblocking** logging enqueue. An asynchronous worker enriches metadata and emits stdout. A separate bounded database queue persists batches, so a slow database does not stall stdout processing. Neither sink is called synchronously from the forwarding goroutine. Optional JSON evidence uses a bounded tap while the upstream consumes the body; it does not read ahead to prepare a log. Actual inspection can still require bounded synchronous body reads.
 
@@ -45,6 +45,7 @@ Request records use [security-events.schema.json](security-events.schema.json), 
 | `rule_ids`, `signature_ids`, `signals` | Stable arrays, including empty arrays. API contract validation adds `api_contract_violation` and, on a fail-closed anomaly, `api_contract_anomaly`. |
 | `api_contract_violations` | Present when an imported API contract recorded mismatches: endpoint, field, rule and optional fixed detail. Request values are not included. |
 | `response_source`, `status`, `duration_ms` | Response origin, HTTP status and duration. A terminated stream can retain the status already sent. |
+| `listener` | The public listener (`http` or `https`) when the row was written by the request framing guard before `net/http` parsed the request; empty on rows written inside a routed application. |
 
 Audit records have `schema_version:1`, `event_id:"audit:<database ID>"`, `audit_id`, `timestamp`, `actor`, `action` and `resource`. Use deployment identity plus `event_id`/`request_id` for deduplication across replicas; IDs alone do not identify independent installations.
 
@@ -79,6 +80,8 @@ A persistently failing stdout sink therefore retains rows indefinitely by design
 Cleanup uses database coordination, bounded transactions and catch-up passes when a batch limit is reached. Normal checks settle to a five-second interval when caught up. Database outages, export failures, an upgrade backlog or insufficient storage throughput can extend physical retention. This is a retention target, not a guaranteed hard disk-size cap. Deleted PostgreSQL space becomes reusable; files do not necessarily shrink immediately.
 
 **System → Logs & retention** shows both retention windows, export backlog, last checks, cleanup totals/errors, table size and current-replica drop counters. The management API exposes the same state at `GET /api/log-settings`; revision-checked changes use `PUT /api/log-settings`. [API contract](management-api/18-log-retention.md#global-log-retention).
+
+Storage pressure watches the database disk without changing retention. `DATABASE_VOLUME_PATH` names a folder on the database volume for free-space sampling; the shared, bounded `storage_samples` table (newest 1,440 rows, one sample a minute) feeds the storage metrics, the `storage` section of `GET /api/status` and the `storage_pressure` and `storage_growth` alert rules. Nothing is deleted automatically and retention is never shortened.
 
 ## Delivery and failure behavior
 

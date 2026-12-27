@@ -124,6 +124,7 @@ type storedAccessRecord struct {
 	Bot            botResult              `json:"bot"`
 	Violations     []contractViolation    `json:"api_contract_violations"`
 	ResponseSource string                 `json:"response_source"`
+	Listener       string                 `json:"listener"`
 	Fingerprint    string                 `json:"client_fingerprint"`
 }
 
@@ -165,7 +166,7 @@ func (a *App) exportAccessBatch(ctx context.Context, logger *slog.Logger) (int, 
 		if requestID == "" {
 			requestID = "access:" + strconv.FormatInt(e.ID, 10)
 		}
-		event := accessEvent{requestID: requestID, replica: e.Replica, sequence: e.Sequence, host: e.Host, siteName: e.SiteName, at: e.At, site: e.SiteID, method: e.Method, status: e.Status, duration: e.Duration, peer: e.Peer, results: e.Results, country: e.Country, regionCode: e.RegionCode, regionName: e.RegionName, blocked: e.Blocked, signals: e.Signals, policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName, managed: e.Managed, network: e.Network, bot: e.Bot, violations: e.Violations, responseSource: e.ResponseSource, fingerprint: e.Fingerprint}
+		event := accessEvent{requestID: requestID, replica: e.Replica, sequence: e.Sequence, host: e.Host, siteName: e.SiteName, at: e.At, site: e.SiteID, method: e.Method, status: e.Status, duration: e.Duration, peer: e.Peer, results: e.Results, country: e.Country, regionCode: e.RegionCode, regionName: e.RegionName, blocked: e.Blocked, signals: e.Signals, policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName, managed: e.Managed, network: e.Network, bot: e.Bot, violations: e.Violations, responseSource: e.ResponseSource, listener: e.Listener, fingerprint: e.Fingerprint}
 		// Historical exports are metadata only. Never infer past sample consent.
 		if err = emitSecurityEvent(logger, event); err != nil {
 			return 0, err
@@ -279,6 +280,7 @@ func (a *App) LogMaintenanceWorker(ctx context.Context) {
 			// Unexported rows are retained forever while a sink is broken; keep
 			// the backlog visible as gauges instead of silent table growth.
 			a.sampleUnexportedBacklog(ctx)
+			a.sampleStorage(ctx)
 			work, cancel = context.WithTimeout(ctx, 3*time.Second)
 			err = a.cleanupLogs(work)
 			cancel()

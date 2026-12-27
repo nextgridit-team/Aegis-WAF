@@ -154,7 +154,7 @@ Scoped conditions combine: a path and client network must both match when both a
 
 The body is the content sent with a request, such as a form or file upload. The limit sets how much Aegis inspects, not necessarily how much your application can receive.
 
-Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized requests with 413 when enforcing; prefix inspection forwards the entire body but leaves the remainder uninspected. Observe forwards oversized requests with incomplete-inspection metadata. Invalid structured input or other checks can still reject a request. Structured bodies also count arguments (JSON values, form parameters) against the argument limit, 1000 by default and 1-10000; a request past it is rejected with the engine rule and reason recorded on the access row.
+Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized requests with 413 when enforcing; prefix inspection forwards the entire body but leaves the remainder uninspected. Observe forwards oversized requests with incomplete-inspection metadata. Invalid structured input or other checks can still reject a request. Structured bodies also count arguments (JSON values, form parameters, and every part of a multipart body, fields and file parts together) against the argument limit, 1000 by default and 1-10000; a request past it is rejected with the engine rule and reason recorded on the access row.
 
 [Configuration guide](body-inspection.md)
 
@@ -164,7 +164,7 @@ Managed inspection accepts limits from 4 KiB to 1 MiB. Reject blocks oversized r
 
 APIs receive more than JSON. Allow the media types your services actually use without dropping the content-type policy check.
 
-The allowlist extends the built-in form, JSON and XML families; it never removes them. An explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Allowed types outside the parsed families — binary uploads, protobuf, msgpack, gRPC-web — are forwarded as raw bytes and never scanned as text arguments, so byte-level checks do not fire on them. CSP reports and text/plain beacons are accepted without a list. Unknown types stay rejected by CRS 920420.
+The allowlist extends the built-in form, JSON and XML families; it never removes them. An explicit list replaces the API/SSE profile defaults (NDJSON, octet-stream, CSP reports). Allowed types outside the parsed families — binary uploads, protobuf, msgpack, binary gRPC-Web (`application/grpc-web+proto`) — are forwarded as raw bytes and never scanned as text arguments, so byte-level checks do not fire on them. CSP reports, text/plain beacons and gRPC-Web text frames (`application/grpc-web-text`) are accepted without a list. Unknown types stay rejected by CRS 920420.
 
 [Configuration guide](body-inspection.md)
 

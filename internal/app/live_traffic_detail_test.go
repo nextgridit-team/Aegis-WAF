@@ -45,6 +45,9 @@ func TestLiveBlockReasonListHasATypeForEveryReason(t *testing.T) {
 	if liveBlockTypeForReason("application_auth") != liveBlockTypeLogin {
 		t.Fatal("login protection must keep its own type")
 	}
+	if liveBlockTypeForReason("temporary_block") != liveBlockTypeTemp {
+		t.Fatal("temporary block must keep its own type")
+	}
 }
 
 func TestLiveClipTextBoundsAndCleansRecordedValues(t *testing.T) {
@@ -242,6 +245,9 @@ func TestLiveApplicationDetailReasonsAndLANIntegration(t *testing.T) {
 			e.status = 401
 			e.signals = []string{"application_auth"}
 		}},
+		{"temporary_block", liveBlockTypeTemp, func(e *accessEvent) {
+			e.signals = []string{"temporary_block"}
+		}},
 		{"network:geo_block", liveBlockTypeGeo, func(e *accessEvent) { e.network = networkAccessResult{Decision: "geo_block", Blocked: true} }},
 		{"network:cidr_block", liveBlockTypeACL, func(e *accessEvent) { e.network = networkAccessResult{Decision: "cidr_block", Blocked: true} }},
 		{"managed:942", liveBlockTypeSQL, func(e *accessEvent) {
@@ -257,6 +263,7 @@ func TestLiveApplicationDetailReasonsAndLANIntegration(t *testing.T) {
 		{"protection:bot", liveBlockTypeBot, func(e *accessEvent) { e.signals = []string{"bot_suspicion_blocked"} }},
 		{"rule:custom", liveBlockTypeRule, func(e *accessEvent) { e.results = []RuleResult{{RuleID: 12, Action: "block", Result: "matched"}} }},
 		{"policy:method", liveBlockTypeHTTP, func(e *accessEvent) { e.signals = []string{"method_not_allowed"} }},
+		{"policy:query", liveBlockTypeHTTP, func(e *accessEvent) { e.signals = []string{"unparseable_query"} }},
 		{"api:contract", liveBlockTypeAPI, func(e *accessEvent) { e.signals = []string{"api_contract_violation"} }},
 		{"other", liveBlockTypeOther, func(e *accessEvent) { e.status = 403 }},
 		// A recorded would-block decision from an Observe policy is not an

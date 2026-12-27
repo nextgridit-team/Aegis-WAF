@@ -63,6 +63,71 @@ def if_line(block: str) -> str:
     return ""
 
 
+EVENT_OPERAND = "github.event_name"
+ANSWER_OPERAND = "needs.scope.outputs.documentation-only"
+CONDITION_CLAUSE = re.compile(
+    r"^(?P<operand>[A-Za-z0-9_.-]+)(?: (?P<operator>==|!=) '(?P<answer>[^']*)')?$"
+)
+
+
+def condition_holds(condition: str, event: str, documentation_only: str) -> bool:
+    """Return whether one job-level `if:` condition runs the job for an event."""
+    expression = condition.strip()
+    if expression.startswith("${{") and expression.endswith("}}"):
+        expression = expression[3:-3].strip()
+    return evaluate_condition(expression, event, documentation_only)
+
+
+def evaluate_condition(expression: str, event: str, documentation_only: str) -> bool:
+    """Evaluate `||` over `&&` over comparisons, and a parenthesised group."""
+    branches = split_condition(expression, "||")
+    if len(branches) > 1:
+        return any(evaluate_condition(branch, event, documentation_only) for branch in branches)
+    terms = split_condition(expression, "&&")
+    if len(terms) > 1:
+        return all(evaluate_condition(term, event, documentation_only) for term in terms)
+    return clause_holds(expression.strip(), event, documentation_only)
+
+
+def split_condition(expression: str, operator: str) -> list[str]:
+    """Split a condition on one operator that sits outside parentheses."""
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    index = 0
+    while index < len(expression):
+        character = expression[index]
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+        if depth == 0 and expression.startswith(operator, index):
+            parts.append(expression[start:index])
+            index += len(operator)
+            start = index
+            continue
+        index += 1
+    parts.append(expression[start:])
+    return parts
+
+
+def clause_holds(clause: str, event: str, documentation_only: str) -> bool:
+    """Decide one comparison or function clause of a job condition."""
+    if clause in ("always()", "success()"):
+        return True
+    if clause.startswith("(") and clause.endswith(")"):
+        return evaluate_condition(clause[1:-1], event, documentation_only)
+    match = CONDITION_CLAUSE.fullmatch(clause)
+    if match is None or match.group("operator") is None:
+        raise AssertionError(f"unsupported condition clause: {clause!r}")
+    operands = {EVENT_OPERAND: event, ANSWER_OPERAND: documentation_only}
+    operand = match.group("operand")
+    if operand not in operands:
+        raise AssertionError(f"unknown condition operand: {operand!r}")
+    equal = operands[operand] == match.group("answer")
+    return equal if match.group("operator") == "==" else not equal
+
+
 def step_script(text: str, step_name: str) -> str:
     """Return the dedented `run:` script body of one named workflow step."""
     lines = text.splitlines()
@@ -396,6 +461,38 @@ class WorkflowWiringTests(unittest.TestCase):
                     self.assertIn(SKIP_ANSWER, condition)
                     self.assertIn("always()", condition)
 
+    def test_pr_image_is_skipped_on_a_pull_request_and_runs_in_the_merge_queue(self) -> None:
+        text = self.text("image.yml")
+        triggers = top_level(text, "on")
+        for trigger in (
+            "pull_request:",
+            "merge_group:",
+            "push:",
+            "schedule:",
+            "workflow_dispatch:",
+            "workflow_call:",
+        ):
+            with self.subTest(trigger=trigger):
+                self.assertIn(trigger, triggers)
+        condition = if_line(job_blocks(text)["pr-image"])
+        self.assertTrue(condition, "pr-image is skipped by a condition on the job")
+        build = job_blocks(text)["build-image"]
+        self.assertEqual(if_line(build), "inputs.release_tag != '' || github.ref == 'refs/heads/main'")
+        cases = (
+            ("pull_request", "false", False),
+            ("pull_request", "true", False),
+            ("pull_request", "", False),
+            ("merge_group", "false", True),
+            ("merge_group", "", True),
+            ("merge_group", "true", False),
+            ("push", "", False),
+        )
+        for event, documentation_only, expected in cases:
+            with self.subTest(event=event, documentation_only=documentation_only):
+                self.assertIs(
+                    condition_holds(condition, event, documentation_only), expected
+                )
+
     def test_every_workflow_with_a_check_classifies_with_the_shared_job(self) -> None:
         for name in (
             "browser-suites.yml",
@@ -457,20 +554,29 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertEqual(pull_request.strip(), "")
 
     def test_main_image_rebuild_checks_the_published_revision(self) -> None:
-        build = job_blocks(self.text("image.yml"))["build-publish"]
-        self.assertIn("org.opencontainers.image.revision", build)
-        self.assertIn('"$EVENT_NAME" = push', build)
-        self.assertIn('"$REF" = refs/heads/main', build)
-        self.assertIn('-z "$RELEASE_TAG"', build)
-        self.assertIn('python3 scripts/doc-only.py --base "$published" --head "$GITHUB_SHA"', build)
-        self.assertIn("documentation-only=true", build)
+        blocks = job_blocks(self.text("image.yml"))
+        for job in ("build-image", "arm-build"):
+            with self.subTest(job=job):
+                build = blocks[job]
+                self.assertIn("org.opencontainers.image.revision", build)
+                self.assertIn('"$EVENT_NAME" = push', build)
+                self.assertIn('"$REF" = refs/heads/main', build)
+                self.assertIn('-z "$RELEASE_TAG"', build)
+                self.assertIn('python3 scripts/doc-only.py --base "$published" --head "$GITHUB_SHA"', build)
+                self.assertIn("documentation-only=true", build)
+                self.assertIn("fetch-depth: 0", build)
+        build = blocks["build-image"]
         gated = [
             line
             for line in build.splitlines()
             if line.strip() == "if: ${{ steps.rebuild.outputs.build == 'true' }}"
         ]
         self.assertGreaterEqual(len(gated), 10, "every build, test and publish step stays gated")
-        self.assertIn("fetch-depth: 0", build)
+        self.assertIn(
+            "needs: [main-security-regressions, main-community-rules, main-browser-suites, merge-queue-passed]",
+            build,
+        )
+        self.assertIn("if: inputs.release_tag != '' || github.ref == 'refs/heads/main'", build)
 
     def test_docs_explain_the_documentation_only_rule(self) -> None:
         workflow_doc = (_ROOT / "docs" / "agent-workflow.md").read_text(encoding="utf-8")
@@ -492,6 +598,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_no_new_permission_kinds_are_introduced(self) -> None:
         allowed = {
+            ("actions", "read"),
             ("contents", "read"),
             ("contents", "write"),
             ("packages", "write"),

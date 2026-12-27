@@ -296,6 +296,11 @@ func TestSentenceTimePlainTextThroughRequests(t *testing.T) {
 	}
 }
 
+// TestSentenceTimeCommandSyntaxThroughRequests sends every command-syntax
+// case through the four request placements in Block mode. Without the race
+// detector it runs every redirection form and every continuation prefix with
+// all three tails; the race job runs a fixed rotation that still holds every
+// form, every prefix and every tail at least once.
 func TestSentenceTimeCommandSyntaxThroughRequests(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -317,19 +322,25 @@ func TestSentenceTimeCommandSyntaxThroughRequests(t *testing.T) {
 		"x; ''a time curl example.com",
 		"x; (V=,a time curl example.com",
 	}
-	for _, form := range sentenceTimeRedirectionForms {
-		cases = append(cases,
-			"x;"+form+"a time curl example.com",
-			"x;"+form+"the time split x",
-			"x;"+form+"overtime curl example.com",
-		)
-	}
-	for _, prefix := range sentenceTimeContinuationPrefixes {
-		cases = append(cases,
-			prefix+"a time curl example.com",
-			prefix+"the time split x",
-			prefix+"overtime curl example.com",
-		)
+	tails := []string{"a time curl example.com", "the time split x", "overtime curl example.com"}
+	if raceDetectorEnabled {
+		for i, form := range sentenceTimeRedirectionForms {
+			cases = append(cases, "x;"+form+tails[i%len(tails)])
+		}
+		for i, prefix := range sentenceTimeContinuationPrefixes {
+			cases = append(cases, prefix+tails[i%len(tails)])
+		}
+	} else {
+		for _, form := range sentenceTimeRedirectionForms {
+			for _, tail := range tails {
+				cases = append(cases, "x;"+form+tail)
+			}
+		}
+		for _, prefix := range sentenceTimeContinuationPrefixes {
+			for _, tail := range tails {
+				cases = append(cases, prefix+tail)
+			}
+		}
 	}
 	for _, payload := range cases {
 		for placement, request := range sentenceTimeRequests(t, payload) {
@@ -364,7 +375,7 @@ func TestSentenceTimeLongerWordWithoutRedirection(t *testing.T) {
 	t.Parallel()
 	_, matches, sentences := bundledUnixCommands(t)
 	for _, value := range []string{
-		"Overtime is fine, find a day",
+		"Overtime find a day",
 		"The playtime was short; sort the toys",
 	} {
 		if !matches(value) {

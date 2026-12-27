@@ -23,7 +23,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | Request line + header bytes (`MaxHeaderBytes`) | 1 MiB | fixed |
 | HTTP/2 concurrent streams (`SETTINGS_MAX_CONCURRENT_STREAMS`) | 250 per connection (Go `http2` default); further streams get `RST_STREAM REFUSED_STREAM` | fixed |
 | HTTP/2 header-list size (HPACK output, CONTINUATION and HPACK bombs) | 1 MiB decoded header-list budget following `MaxHeaderBytes`; a header block that decodes past the budget is truncated and answered 431, and encoded frames past it close the connection with `GOAWAY PROTOCOL_ERROR` (a malformed HPACK block gets `GOAWAY COMPRESSION_ERROR`) | fixed |
-| HTTP/2 rapid reset | no per-connection reset budget: each opened-and-reset stream is released (Go `http2`); the harness measures about 0.3 ms CPU per cycle (13.3 CPU-seconds for 50,000 cycles), bounded only by connection and CPU resources (see #517) | fixed |
+| HTTP/2 rapid reset | 100 client `RST_STREAM` frames per connection in a 10 s window: past the budget the connection is closed, with `GOAWAY` `ENHANCE_YOUR_CALM` (11) when the server is between frames, and the reset stream is not processed | fixed |
 | Request `Content-Encoding` decompression | none: Aegis decodes no compressed request bodies; a compressed body is inspected as opaque bytes within the body limit (and rejected by the content-type or parse rules when it does not parse) | fixed |
 | TLS ClientHello peek for opt-in fingerprinting | 64 KiB | fixed |
 | Internal proxy copy buffer | 32 KiB per direction | fixed |
@@ -31,6 +31,7 @@ where noted. Checked by the connection- and parser-level attacks in
 | Management JSON request body | 2 MiB | fixed |
 | Configuration import body | 32 MiB | fixed |
 | MCP request body | 2 MiB | fixed |
+| MCP concurrent requests | 64 admitted per replica with 24 per key and 16 authorization checks; a request waits up to 2 s for a slot, then HTTP 429 with `Retry-After: 1`; simulations keep 2 per replica | fixed |
 | Bot-challenge submission body | 4 KiB | fixed |
 | Application-access (OIDC/LDAP) callback bodies | 16 KiB and 4 KiB | fixed |
 | Upstream transport idle connections | 200 total, 20 per host, 90 s idle | fixed |
@@ -57,6 +58,7 @@ is in [body inspection controls](body-inspection.md).
 | Response inspection mode | Off | policy `managed_signatures.response_mode` |
 | Inspected response-body limit | 256 KiB (4 KiB–1 MiB) | policy `managed_signatures.response_body_limit_bytes` |
 | Shared inspection reservations (request prefix, response prefix, streaming window) | 64 per replica; enforcing saturation answers 503, Observe records and allows | fixed |
+| Reservations held while waiting for request-body bytes | 16 per connection and 32 per client address (a quarter and half of the pool, at least one); a connection from a trusted proxy with a reliable client address is counted by client address only, where that address is the resolved client address the request presents, so the per-connection bound is not applied to the connection many clients share; over-bound requests answer 503 in Block, Observe records busy and allows | fixed |
 | Buffered response-body deadline | 5 s | fixed |
 | Streaming inspection window | 4,096–65,536 bytes, capped by the response limit (new policies 8,192) | policy `managed_signatures.stream_window_bytes` (UI: API methods and stream inspection) |
 | Accepted request methods (explicit list) | automatic endpoint defaults; explicit list up to 16 methods | policy `managed_signatures.allowed_methods` |
@@ -136,18 +138,12 @@ with attacker-chosen cardinality.
 | Configuration propagation | every 2 s | fixed |
 | ACME worker | 5 s poll, 5-minute attempt bound, 2-minute DNS propagation wait | fixed |
 | Log maintenance | cleanup batches of 1,000 rows, 10 batches per pass, 8 catch-up passes, 5 s interval when caught up | fixed |
+| Storage samples | one shared sample a minute, newest 1,440 rows (24 hours); failures leave gauges at their last value | fixed |
 | Key-rotation re-seal | batches of 100 rows with 50 ms pauses, 30 s idle exit | fixed |
 | Administrator sign-in throttling | 20 attempts per peer per 10 minutes, 200 globally per minute | fixed |
 | Administrator password hashing | bcrypt cost 12; MFA ticket 5 minutes, 5 attempts; 10 recovery codes; sessions 12 h | fixed |
 | Database connections per replica | 20 | fixed |
 | Management work slots | 8 identity lookups, 4 upstream tests, 2 notification tests, 2 simulations, 8 bot jobs | fixed |
-
-## Known gaps found by the harness
-
-Two gaps from the adversarial runs are tracked as separate fixes, not relaxed here:
-
-- Slow request bodies hold the shared 64 inspection reservations, so one client issuing 64+ slow streams returns 503 to concurrent legitimate requests (#515).
-- HTTP/2 rapid reset has no per-connection reset budget (#517): 50,000 opened-and-reset streams cost about 13 CPU-seconds and are not refused, so the harness records the case as a finding while the measured average stays above 0.5 CPU cores.
 
 ## Measuring the bounds
 

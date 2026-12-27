@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -177,17 +176,17 @@ func TestBaselinePolicyRoundTripMCP(t *testing.T) {
 	}
 	server := httptest.NewTLSServer(a.Management())
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	connectCtx, cancelConnect := mcpCallContext()
+	defer cancelConnect()
 	client := mcp.NewClient(&mcp.Implementation{Name: "round-trip-test", Version: "1"}, nil)
-	session, e := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{server.Client().Transport, key.Secret}}}, nil)
+	session, e := client.Connect(connectCtx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: agentTestTransport{server.Client().Transport, key.Secret}}}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer session.Close()
 	call := func(tool string, args map[string]any, wantError bool) string {
 		t.Helper()
-		result, e := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		result, e := mcpCallTool(session, &mcp.CallToolParams{Name: tool, Arguments: args})
 		if e != nil || result.IsError != wantError {
 			t.Fatalf("%s error=%v result=%+v", tool, e, result)
 		}
@@ -195,28 +194,21 @@ func TestBaselinePolicyRoundTripMCP(t *testing.T) {
 	}
 	readList := func() (int64, map[string]any) {
 		t.Helper()
-		var list []struct {
+		var item struct {
 			ID       int64           `json:"id"`
 			Revision int64           `json:"revision"`
 			Spec     json.RawMessage `json:"spec"`
 		}
-		if e := json.Unmarshal([]byte(call("list_policies", map[string]any{}, false)), &list); e != nil {
+		if e := json.Unmarshal([]byte(call("get_policy", map[string]any{"id": baselineID}, false)), &item); e != nil || item.ID != baselineID {
+			t.Fatal(e, item.ID)
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(item.Spec)))
+		decoder.UseNumber()
+		var spec map[string]any
+		if e := decoder.Decode(&spec); e != nil {
 			t.Fatal(e)
 		}
-		for _, item := range list {
-			if item.ID != baselineID {
-				continue
-			}
-			decoder := json.NewDecoder(strings.NewReader(string(item.Spec)))
-			decoder.UseNumber()
-			var spec map[string]any
-			if e := decoder.Decode(&spec); e != nil {
-				t.Fatal(e)
-			}
-			return item.Revision, spec
-		}
-		t.Fatal("baseline policy missing from MCP read")
-		return 0, nil
+		return item.Revision, spec
 	}
 	revision, spec := readList()
 	community, _ := spec["community_mitigations"].(map[string]any)

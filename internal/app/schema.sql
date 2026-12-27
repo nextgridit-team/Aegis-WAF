@@ -125,7 +125,7 @@ ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS bot jsonb NOT NULL DEFAULT '{}'
 INSERT INTO schema_version VALUES(15) ON CONFLICT DO NOTHING;
 
 -- Version 16: single-use, configuration-bound MCP dry-run receipts.
-CREATE TABLE IF NOT EXISTS mcp_simulations(token_hash text PRIMARY KEY,agent_id bigint NOT NULL REFERENCES agent_keys ON DELETE CASCADE,candidate_hash text NOT NULL,config_version bigint NOT NULL,expires_at timestamptz NOT NULL,used boolean NOT NULL DEFAULT false,summary jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS mcp_simulations(token_hash text PRIMARY KEY,agent_id bigint NOT NULL REFERENCES agent_keys ON DELETE CASCADE,candidate_hash text NOT NULL,config_version bigint NOT NULL,expires_at timestamptz NOT NULL,used boolean NOT NULL DEFAULT false,summary jsonb NOT NULL,dependency jsonb NOT NULL DEFAULT '{}',dependency_digest text NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS mcp_simulations_expiry ON mcp_simulations(expires_at);
 INSERT INTO schema_version VALUES(16) ON CONFLICT DO NOTHING;
 
@@ -614,3 +614,53 @@ CREATE TABLE IF NOT EXISTS policy_notice_decisions(
   PRIMARY KEY(policy_id, notice)
 );
 INSERT INTO schema_version VALUES (49) ON CONFLICT DO NOTHING;
+
+-- Version 50: simulation receipts depend on the configuration the simulation
+-- evaluated (#609), not the global configuration version. The receipt stores
+-- the covered applications and resolved inputs (library rules, address
+-- objects and groups) with the digest of their compiled dependency; a change
+-- to anything in that dependency still voids it, while an unrelated change
+-- such as an unused address object leaves it valid. Rows written before this
+-- version carry no digest and cannot be proved current.
+ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE mcp_simulations ADD COLUMN IF NOT EXISTS dependency_digest text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (50) ON CONFLICT DO NOTHING;
+
+-- Version 51: record which public listener produced a pre-handler access row
+-- (#577). Rows written before this version keep the empty default.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS listener text NOT NULL DEFAULT '';
+INSERT INTO schema_version VALUES (51) ON CONFLICT DO NOTHING;
+
+-- Version 52: database storage pressure samples and alert cleared state (#226).
+-- Samples are shared by every replica and bounded to the newest 1440 rows
+-- (24 hours at one sample a minute); nothing here changes log retention.
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS cleared_at timestamptz;
+CREATE TABLE IF NOT EXISTS storage_samples(
+  id bigserial PRIMARY KEY,
+  at timestamptz NOT NULL DEFAULT now(),
+  database_bytes bigint NOT NULL CHECK(database_bytes>=0),
+  volume_total_bytes bigint CHECK(volume_total_bytes>=0),
+  volume_free_bytes bigint CHECK(volume_free_bytes>=0)
+);
+CREATE INDEX IF NOT EXISTS storage_samples_at ON storage_samples(at DESC,id DESC);
+INSERT INTO schema_version VALUES (52) ON CONFLICT DO NOTHING;
+
+-- Version 53: temporary per-application blocks (#554). One scoped overlay
+-- layer that applies over any assigned policy without changing it. Rows are
+-- retained as short history after cancellation or expiry; the expiry audit
+-- marker makes the background sweep idempotent across replicas.
+CREATE TABLE IF NOT EXISTS temporary_blocks(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  source_cidrs text[] NOT NULL DEFAULT '{}',
+  path_prefix text NOT NULL DEFAULT '',
+  reason text NOT NULL,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  cancelled_at timestamptz,
+  cancelled_by text NOT NULL DEFAULT '',
+  expired_audited_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS temporary_blocks_site_active ON temporary_blocks(site_id, expires_at) WHERE cancelled_at IS NULL AND expired_audited_at IS NULL;
+INSERT INTO schema_version VALUES (53) ON CONFLICT DO NOTHING;

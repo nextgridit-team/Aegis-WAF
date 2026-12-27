@@ -21,6 +21,7 @@ const (
 	liveBlockTypeRisk  = "Client risk"
 	liveBlockTypeAPI   = "API contract"
 	liveBlockTypeRule  = "Custom rule"
+	liveBlockTypeTemp  = "Temporary block"
 )
 
 type liveBlockReasonType struct {
@@ -36,7 +37,9 @@ type liveBlockReasonType struct {
 func liveBlockReasonTypeList() []liveBlockReasonType {
 	return []liveBlockReasonType{
 		{"other", liveBlockTypeOther, "other"},
+		{"temporary_block", liveBlockTypeTemp, "temporary_block"},
 		{"application_auth", liveBlockTypeLogin, "login_guessing"},
+		{"framing:ambiguous_request_framing", liveBlockTypeHTTP, "unusual_request_format"},
 		{"network:cidr_block", liveBlockTypeACL, "access_rule"},
 		{"network:geo_block", liveBlockTypeGeo, "country"},
 		{"protection:risk", liveBlockTypeRisk, "client_risk"},
@@ -44,6 +47,7 @@ func liveBlockReasonTypeList() []liveBlockReasonType {
 		{"protection:bot", liveBlockTypeBot, "bad_bots"},
 		{"rule:custom", liveBlockTypeRule, "custom_rule"},
 		{"policy:method", liveBlockTypeHTTP, "unusual_request_format"},
+		{"policy:query", liveBlockTypeHTTP, "unusual_request_format"},
 		{"api:contract", liveBlockTypeAPI, "api_contract"},
 		{"managed:911", liveBlockTypeHTTP, "unusual_request_format"},
 		{"managed:913", liveBlockTypeScan, "scanner_probes"},
@@ -127,8 +131,14 @@ type liveBlockReasonStep struct {
 // the refusal is decided. Conditions read only stored access-row metadata.
 func liveBlockReasonSteps() []liveBlockReasonStep {
 	return []liveBlockReasonStep{
+		{"temporary_block", func(a string) string {
+			return a + ".signals ? 'temporary_block'"
+		}},
 		{"application_auth", func(a string) string {
 			return a + ".response_source = 'application_auth'"
+		}},
+		{"framing:ambiguous_request_framing", func(a string) string {
+			return a + ".signals ? 'ambiguous_request_framing'"
 		}},
 		{"network:geo_block", func(a string) string {
 			return "coalesce(" + a + ".network_access->>'blocked','false') = 'true' AND coalesce(" + a + ".network_access->>'decision','') = 'geo_block'"
@@ -153,6 +163,9 @@ func liveBlockReasonSteps() []liveBlockReasonStep {
 		}},
 		{"policy:method", func(a string) string {
 			return a + ".signals ? 'method_not_allowed'"
+		}},
+		{"policy:query", func(a string) string {
+			return a + ".signals ? 'unparseable_query'"
 		}},
 		{"api:contract", func(a string) string {
 			return "(" + a + ".signals ?| ARRAY['api_contract_violation','api_contract_anomaly'] OR jsonb_array_length(coalesce(" + a + ".api_contract_violations,'[]'::jsonb)) > 0)"

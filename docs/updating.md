@@ -50,7 +50,7 @@ The official community feed now requires a valid release signature. Upgrade orde
 
 ## Coraza v3.9.0 inspection changes
 
-The image now uses Coraza v3.9.0, which fixes 18 published advisories and matches ModSecurity v2 rule semantics in several places. No Aegis setting or API call changes, and the bundled CRS stays at v4.30.0.
+The image now uses Coraza v3.9.0, which fixes 18 published advisories and matches ModSecurity v2 rule semantics in several places. No Aegis setting or API call changes. The bundled CRS is now v4.32.0; loaded sets stay pinned per policy until you explicitly select the newer stored version.
 
 - **`@rx` anchors `^` and `$` match the whole value.** Rules shipped by Aegis and the bundled CRS were checked; a pattern that needs per-line anchors writes `(?m)` in the pattern itself. Any detection file or curated/feed rule carrying `@rx` with `^` or `$` changes to the whole-value meaning after the update: add `(?m)` to restore per-line matching, or adjust the anchors. The old default can also be built with the `coraza.rule.regex_multiline` Go build tag, which is not recommended because CRS and ModSecurity expect whole-value anchors.
 - **`REQUEST_URI` is percent-decoded once** like `REQUEST_FILENAME`; `REQUEST_URI_RAW` keeps the target as sent. Rules matching encoded text in `REQUEST_URI` should use `REQUEST_URI_RAW`, and rules that applied `t:urlDecode` to `REQUEST_URI` now decode twice.
@@ -138,3 +138,7 @@ New installations keep traffic logs and captured samples for 24 hours by default
 ## Client-risk deception weight notice (schema 49)
 
 Schema 49 adds the additive `policy_notice_decisions` table for the per-policy choice between restoring default `trap_path` and `canary_trip` weights and keeping them off. No stored policy, revision or history is changed on upgrade or load; affected policies show a notice on the Policies page until an operator chooses. Only **Restore defaults** writes new weights and does so through the normal policy save; **Keep them off** leaves the policy untouched and remembers the choice. The sealed snapshot cache format is unchanged.
+
+## Simulation receipt dependency (schema 50)
+
+Schema 50 adds two additive columns to `mcp_simulations`: the application ids a receipt covered and the digest of the stored configuration those applications depended on, including the shared catalogue and signature inputs. Receipts no longer require the global configuration version to stay unchanged, so an unrelated change such as creating an unused address object or editing another application no longer voids them; a change to a depended-on setting still refuses the receipt with HTTP 428. Rows written before the upgrade carry no digest and are refused (they expire within two minutes anyway). No other table or the sealed snapshot cache format changes, and no operator action is needed.

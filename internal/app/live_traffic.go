@@ -29,7 +29,10 @@ var liveTrafficParamNames = map[string]bool{
 // parameters are refused by name, as on the access-log listing, so a mistyped
 // filter cannot silently widen the view.
 func parseLiveTrafficQuery(r *http.Request) (liveTrafficQuery, error) {
-	values := r.URL.Query()
+	values, e := strictQueryValues(r)
+	if e != nil {
+		return liveTrafficQuery{}, e
+	}
 	for name := range values {
 		if !liveTrafficParamNames[name] {
 			return liveTrafficQuery{}, invalid("unknown filter " + name)

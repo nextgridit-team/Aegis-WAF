@@ -38,6 +38,7 @@ CANDIDATE_PATTERN = re.compile(rf"^{_VERSION}-rc(?:[1-9][0-9]*)\Z")
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
 DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 IMAGE_PATTERN = re.compile(r"^[a-z0-9.\-]+(/[a-z0-9.\-_]+)*\Z")
+PLATFORM_PATTERN = re.compile(r"^linux/[a-z0-9]+(?:/v[0-9]+)?\Z")
 KIND_VALUES = ("true", "false")
 
 
@@ -127,10 +128,10 @@ def resolve(args):
     return 0
 
 
-def evidence(args):
-    """Record the identities of one release candidate, or refuse."""
+def validate_evidence_args(args: argparse.Namespace) -> str | None:
+    """Return the first invalid evidence argument message, or None when valid."""
     if args.prerelease not in KIND_VALUES:
-        return fail(
+        return (
             f"--prerelease must be exactly 'true' or 'false' (got '{args.prerelease}'); "
             "the release kind comes from the resolver output, not from the tag text"
         )
@@ -140,9 +141,25 @@ def evidence(args):
         ("--digest", args.digest, DIGEST_PATTERN),
     ):
         if not value or not pattern.match(value):
-            return fail(f"{label} is missing or malformed: '{value}'")
+            return f"{label} is missing or malformed: '{value}'"
     if not IMAGE_PATTERN.match(args.image):
-        return fail(f"--image is not a registry repository name: '{args.image}'")
+        return f"--image is not a registry repository name: '{args.image}'"
+    platforms = sorted(set(args.platform))
+    if not platforms:
+        return "record at least one --platform, for example linux/amd64 and linux/arm64"
+    for platform in platforms:
+        if not PLATFORM_PATTERN.match(platform):
+            return f"--platform is not a linux platform name: '{platform}'"
+    return None
+
+
+def evidence(args):
+    """Record the identities of one release candidate, or refuse."""
+    problem = validate_evidence_args(args)
+    if problem:
+        return fail(problem)
+    platforms = sorted(set(args.platform))
+    assert platforms, "validated evidence arguments name at least one platform"
     artifacts = {}
     for item in args.artifact:
         path = Path(item)
@@ -160,6 +177,7 @@ def evidence(args):
         "source_sha": args.source_sha,
         "image": f"{args.image}@{args.digest}",
         "image_digest": args.digest,
+        "platforms": platforms,
         "signature_identity": identity_base,
         "artifacts": artifacts,
     }
@@ -198,6 +216,12 @@ def main():
     evidence_parser.add_argument("--source-sha", default="")
     evidence_parser.add_argument("--image", default="ghcr.io/nextgridit-team/aegis-waf")
     evidence_parser.add_argument("--digest", default="")
+    evidence_parser.add_argument(
+        "--platform",
+        action="append",
+        default=[],
+        help="image platform covered by the digest, repeat for each (for example linux/amd64 and linux/arm64)",
+    )
     evidence_parser.add_argument("--repository", default="nextgridit-team/Aegis-WAF")
     evidence_parser.add_argument("--identity", default="", help="override the recorded cosign identity")
     evidence_parser.add_argument("--artifact", action="append", default=[], help="release artifact to hash")

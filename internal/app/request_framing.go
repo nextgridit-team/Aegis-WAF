@@ -52,7 +52,24 @@ func framingRejection() []byte {
 type FramingOption func(*framingConfig)
 
 type framingConfig struct {
-	headerLimit int
+	headerLimit      int
+	observeRejection func(*framingConn, framingRefusal)
+}
+
+// framingRefusal describes one request the guard refused. It carries only the
+// parsed method and a verified Host value; raw request bytes, header values
+// and bodies never leave the guard.
+type framingRefusal struct {
+	at      time.Time
+	started time.Time
+	method  string
+	host    string
+}
+
+// withFramingRejectionObserver installs a callback for every refused request.
+// The callback runs on the connection pump goroutine and must not block.
+func withFramingRejectionObserver(observe func(*framingConn, framingRefusal)) FramingOption {
+	return func(cfg *framingConfig) { cfg.observeRejection = observe }
 }
 
 // WithFramingMaxHeaderBytes sets the guard's header-block limit from the HTTP
@@ -84,12 +101,13 @@ func framingConfigWith(options []FramingOption) framingConfig {
 // are refused here.
 func NewRequestFramingListener(l net.Listener, options ...FramingOption) net.Listener {
 	cfg := framingConfigWith(options)
-	return &framingListener{Listener: l, headerLimit: cfg.headerLimit}
+	return &framingListener{Listener: l, headerLimit: cfg.headerLimit, observeRejection: cfg.observeRejection}
 }
 
 type framingListener struct {
 	net.Listener
-	headerLimit int
+	headerLimit      int
+	observeRejection func(*framingConn, framingRefusal)
 }
 
 func (l *framingListener) Accept() (net.Conn, error) {
@@ -97,7 +115,9 @@ func (l *framingListener) Accept() (net.Conn, error) {
 	if e != nil {
 		return nil, e
 	}
-	return newFramingConn(c, nil, l.headerLimit), nil
+	conn := newFramingConn(c, nil, l.headerLimit)
+	conn.observeRejection = l.observeRejection
+	return conn, nil
 }
 
 // NewTLSRequestFramingListener terminates TLS above l with config and applies
@@ -110,13 +130,14 @@ func (l *framingListener) Accept() (net.Conn, error) {
 // Server.ServeTLS.
 func NewTLSRequestFramingListener(l net.Listener, config *tls.Config, options ...FramingOption) net.Listener {
 	cfg := framingConfigWith(options)
-	return &tlsFramingListener{Listener: l, config: config, headerLimit: cfg.headerLimit}
+	return &tlsFramingListener{Listener: l, config: config, headerLimit: cfg.headerLimit, observeRejection: cfg.observeRejection}
 }
 
 type tlsFramingListener struct {
 	net.Listener
-	config      *tls.Config
-	headerLimit int
+	config           *tls.Config
+	headerLimit      int
+	observeRejection func(*framingConn, framingRefusal)
 }
 
 func (l *tlsFramingListener) Accept() (net.Conn, error) {
@@ -125,7 +146,9 @@ func (l *tlsFramingListener) Accept() (net.Conn, error) {
 		return nil, e
 	}
 	secured := tls.Server(c, l.config)
-	return &tlsFramingConn{framingConn: newFramingConn(secured, secured, l.headerLimit), secured: secured}, nil
+	framing := newFramingConn(secured, secured, l.headerLimit)
+	framing.observeRejection = l.observeRejection
+	return &tlsFramingConn{framingConn: framing, secured: secured}, nil
 }
 
 // framingConn feeds the HTTP server a validated copy of the client's byte
@@ -153,6 +176,14 @@ type framingConn struct {
 	handled       int
 	rejected      bool
 	pumpClosed    bool
+	writeMu       sync.Mutex
+	h2Reset       *http2ResetGuard
+	h2Active      atomic.Bool
+	outHeader     [http2FrameHeaderLen]byte
+	outHeaderFill int
+	outPayload    uint32
+
+	observeRejection func(*framingConn, framingRefusal)
 }
 
 func newFramingConn(c net.Conn, secured *tls.Conn, headerLimit int) *framingConn {
@@ -238,7 +269,11 @@ func (c *framingConn) readHTTP2OrGuard(p []byte) (int, error) {
 		}
 	}
 	if c.speaksHTTP2 {
-		n, e := c.sniffReader.Read(p)
+		if c.h2Reset == nil {
+			c.h2Reset = newHTTP2ResetGuard(c.sniffReader, c.refuseHTTP2Resets)
+		}
+		c.h2Active.Store(true)
+		n, e := c.h2Reset.Read(p)
 		c.sniffMu.Unlock()
 		return n, e
 	}
@@ -300,7 +335,57 @@ type framingRequestTracker interface {
 	framingRequestDone()
 }
 
-func (c *framingConn) Write(p []byte) (int, error) { return c.raw.Write(p) }
+func (c *framingConn) Write(p []byte) (int, error) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	n, e := c.raw.Write(p)
+	if n > 0 && c.h2Active.Load() {
+		c.trackHTTP2Outbound(p[:n])
+	}
+	return n, e
+}
+
+// refuseHTTP2Resets answers the connection that exceeded the HTTP/2 reset
+// budget with GOAWAY ENHANCE_YOUR_CALM and closes it. The write shares the
+// connection's write lock and happens only between complete server frames, so
+// it cannot interleave with a response the HTTP/2 server writes concurrently.
+func (c *framingConn) refuseHTTP2Resets(lastStream uint32) {
+	c.writeMu.Lock()
+	if c.outboundFrameBoundary() {
+		if e := c.raw.SetWriteDeadline(time.Now().Add(http2GoAwayWriteTimeout)); e != nil {
+			slog.Debug("setting http/2 GOAWAY write deadline failed", "error", e)
+		}
+		if _, e := c.raw.Write(http2GoAwayFrame(lastStream)); e != nil {
+			slog.Debug("writing http/2 reset-budget GOAWAY failed", "error", e)
+		}
+	}
+	c.writeMu.Unlock()
+	if e := c.raw.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
+		slog.Debug("closing connection after http/2 reset budget failed", "error", e)
+	}
+}
+
+// trackHTTP2Outbound advances the server-to-client frame boundary tracker.
+func (c *framingConn) trackHTTP2Outbound(data []byte) {
+	for _, b := range data {
+		if c.outPayload > 0 {
+			c.outPayload--
+			continue
+		}
+		c.outHeader[c.outHeaderFill] = b
+		c.outHeaderFill++
+		if c.outHeaderFill < http2FrameHeaderLen {
+			continue
+		}
+		c.outHeaderFill = 0
+		c.outPayload = uint32(c.outHeader[0])<<16 | uint32(c.outHeader[1])<<8 | uint32(c.outHeader[2])
+	}
+}
+
+// outboundFrameBoundary reports whether the server has no frame partly written.
+func (c *framingConn) outboundFrameBoundary() bool {
+	return c.outHeaderFill == 0 && c.outPayload == 0
+}
 
 func (c *framingConn) LocalAddr() net.Addr { return c.raw.LocalAddr() }
 
@@ -362,9 +447,17 @@ func (c *framingConn) startPump() {
 		if len(prefix) > 0 {
 			source = io.MultiReader(bytes.NewReader(prefix), source)
 		}
-		pump := &framingPump{r: bufio.NewReaderSize(source, framingReadBuffer), out: c.pipePump, buf: make([]byte, framingReadBuffer), headerLimit: c.headerLimit, onAccepted: c.noteAcceptedRequest}
+		pump := &framingPump{r: bufio.NewReaderSize(source, framingReadBuffer), out: c.pipePump, buf: make([]byte, framingReadBuffer), headerLimit: c.headerLimit, onAccepted: c.noteAcceptedRequest, onRejected: c.noteFramingRejection}
 		c.finish(pump.run())
 	}()
+}
+
+// noteFramingRejection reports one refused request to the listener's observer,
+// when one is configured.
+func (c *framingConn) noteFramingRejection(rejection framingRefusal) {
+	if c.observeRejection != nil {
+		c.observeRejection(c, rejection)
+	}
 }
 
 // noteAcceptedRequest records that the pump delivered an accepted request to
@@ -464,8 +557,10 @@ type requestFraming struct {
 type parsedHeaders struct {
 	clCount    int
 	teCount    int
+	hostCount  int
 	clValue    string
 	teValue    string
+	hostValue  string
 	upgrade    string
 	connection string
 	invalidCL  bool
@@ -477,13 +572,18 @@ type framingPump struct {
 	buf         []byte
 	headerLimit int
 	onAccepted  func()
+	onRejected  func(framingRefusal)
 }
 
 func (p *framingPump) run() error {
 	previousMethod := ""
 	for {
-		head, plan, e := p.readHead(previousMethod)
+		started := time.Now()
+		head, plan, host, e := p.readHead(previousMethod)
 		if errors.Is(e, errFramingRejected) {
+			if p.onRejected != nil {
+				p.onRejected(framingRefusal{at: time.Now(), started: started, method: safeFramingMethod(plan.method), host: host})
+			}
 			return e
 		}
 		if len(head) > 0 {
@@ -520,13 +620,13 @@ func (p *framingPump) accepted() {
 	}
 }
 
-func (p *framingPump) readHead(previousMethod string) ([]byte, requestFraming, error) {
+func (p *framingPump) readHead(previousMethod string) ([]byte, requestFraming, string, error) {
 	var head []byte
 	var plan requestFraming
 	line, e := p.readLine(p.headerLimit)
 	head = append(head, line...)
 	if e != nil {
-		return head, plan, headReadError(e)
+		return head, plan, "", headReadError(e)
 	}
 	// net/http tolerates leading CR/LF bytes on the connection after a POST.
 	// Mirror that so the request behind them is still framed and guarded.
@@ -536,23 +636,27 @@ func (p *framingPump) readHead(previousMethod string) ([]byte, requestFraming, e
 		line, e = p.readLine(p.headerLimit - len(head))
 		head = append(head, line...)
 		if e != nil {
-			return head, plan, headReadError(e)
+			return head, plan, "", headReadError(e)
 		}
 	}
 	if isBlankLine(line) {
-		return head, plan, errFramingPassthrough
+		return head, plan, "", errFramingPassthrough
 	}
 	var ok bool
 	plan.method, plan.version, ok = parseRequestLine(line)
 	if !ok {
-		return head, plan, errFramingPassthrough
+		return head, plan, "", errFramingPassthrough
 	}
-	headers, e := p.readHeaders(&head)
+	headers, complete, e := p.readHeaders(&head)
+	host := ""
+	if complete {
+		host = framingHostValue(headers)
+	}
 	if e != nil {
-		return head, plan, e
+		return head, plan, host, e
 	}
 	plan, e = evaluateRequestFraming(plan, headers)
-	return head, plan, e
+	return head, plan, host, e
 }
 
 func headReadError(e error) error {
@@ -562,29 +666,29 @@ func headReadError(e error) error {
 	return e
 }
 
-func (p *framingPump) readHeaders(head *[]byte) (parsedHeaders, error) {
+func (p *framingPump) readHeaders(head *[]byte) (parsedHeaders, bool, error) {
 	var parsed parsedHeaders
 	for {
 		if len(*head) >= p.headerLimit {
-			return parsed, errFramingPassthrough
+			return parsed, false, errFramingPassthrough
 		}
 		line, e := p.readLine(p.headerLimit - len(*head))
 		*head = append(*head, line...)
 		if e != nil {
-			return parsed, headReadError(e)
+			return parsed, false, headReadError(e)
 		}
 		if len(*head) > p.headerLimit {
-			return parsed, errFramingPassthrough
+			return parsed, false, errFramingPassthrough
 		}
 		if isBlankLine(line) {
-			return parsed, nil
+			return parsed, true, nil
 		}
 		if foldedHeaderLine(line) {
-			return parsed, errFramingRejected
+			return parsed, false, errFramingRejected
 		}
 		name, value, ok := splitHeaderLine(line)
 		if !ok {
-			return parsed, errFramingPassthrough
+			return parsed, false, errFramingPassthrough
 		}
 		parsed = accumulateHeader(parsed, name, value)
 	}
@@ -592,6 +696,9 @@ func (p *framingPump) readHeaders(head *[]byte) (parsedHeaders, error) {
 
 func accumulateHeader(parsed parsedHeaders, name, value string) parsedHeaders {
 	switch {
+	case strings.EqualFold(name, "Host"):
+		parsed.hostCount++
+		parsed.hostValue = value
 	case strings.EqualFold(name, "Content-Length"):
 		parsed.clCount++
 		parsed.clValue = value
