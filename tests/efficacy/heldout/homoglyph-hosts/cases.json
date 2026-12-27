@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a29, hg-b10 to hg-b19): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
   "cases": [
     {
       "id": "hg-a1",
@@ -487,6 +487,81 @@
       },
       "body": "text={{url:C:\\Users\\madeup\\ｌｏｇｏ.png}}",
       "note": "Dotted fullwidth filename in a Windows path component in a body value."
+    },
+    {
+      "id": "hg-a30",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "host={{url:123ａｂｃ.webhook.site}}",
+      "note": "Digit-starting first label carrying fullwidth letters, scheme-less form value."
+    },
+    {
+      "id": "hg-a31",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "dns": "1234567890123456ａｂｃ.webhook.site"
+      },
+      "note": "Long digit-starting label with fullwidth letters under a service domain, JSON value."
+    },
+    {
+      "id": "hg-a32",
+      "expect": "block",
+      "method": "GET",
+      "path": "/lookup?host={{url:1ａ.example.com}}",
+      "note": "Short digit-starting label with a fullwidth letter inside, query value."
+    },
+    {
+      "id": "hg-a33",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/report",
+      "headers": {
+        "Content-Type": "application/xml"
+      },
+      "body": "<report><host>１２３ａｂｃ.example.com</host></report>",
+      "note": "Fullwidth-digit-starting first label with fullwidth letters inside, XML element text."
+    },
+    {
+      "id": "hg-b20",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:attachment; filename='ｌｏｇｏ.png'}}",
+      "note": "Dotted fullwidth filename inside a single-quoted quoted string in a body value."
+    },
+    {
+      "id": "hg-b21",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:1.2.3ａ と 12ａ.2 を比較}}",
+      "note": "Dotted version numbers with a fullwidth letter inside a label."
+    },
+    {
+      "id": "hg-b22",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:２.０.ｒc1 はリリース候補です}}",
+      "note": "Fullwidth-digit version labels with a fullwidth letter starting the last label."
     }
   ]
 }

@@ -18,7 +18,9 @@ const homoglyphHostRule = 600130
 // homoglyph labels with tab glue, without a URL scheme in front: the bare
 // dotted shape a lookup command takes. A label may carry fullwidth digits
 // behind its letters, and the fullwidth full stop separates labels like
-// the ASCII dot, because IDNA mapping folds both. IDNA mapping folds the
+// the ASCII dot, because IDNA mapping folds both; the first label may
+// start with a digit, ASCII or fullwidth, when it carries the homoglyph
+// letter inside it. IDNA mapping folds the
 // homoglyph labels to ordinary ASCII, so the host resolves at the
 // resolver. Hosts and labels are made up; nothing contacts any host.
 var homoglyphMixedHostAttacks = []string{
@@ -44,15 +46,20 @@ var homoglyphMixedHostAttacks = []string{
 	"ｃａｌｌｂａｃｋ１２３.example.com",
 	"ｗｅｂ１.example.com",
 	"ab１ｃdef.example.com",
+	"123ａｂｃ.webhook.site",
+	"1ａ.example.com",
+	"1234567890123456ａｂｃ.webhook.site",
+	"１２３ａｂｃ.example.com",
 	"http://client.ｍａｄｅｕｐｌａｂｅｌ.example.com/x",
 }
 
 // homoglyphMixedHostOrdinaryText carries no host shape: circled and
 // fullwidth prose with spaces, circled list markers, homoglyphs in the
 // path or query of an ASCII-host URL, a dotted fullwidth word inside a
-// URL path, query value, quoted filename or Windows path component, a
-// fullwidth word separated from an ASCII domain by a space, and an
-// ordinary ASCII host.
+// URL path, query value, quoted filename (single or double quotes) or
+// Windows path component, a fullwidth word separated from an ASCII
+// domain by a space, dotted version numbers with a fullwidth letter
+// inside a label, and an ordinary ASCII host.
 var homoglyphMixedHostOrdinaryText = []string{
 	"ⓥⓐ⓯ ⓐ ⓜⓘⓒ ⓓⓐⓨ ⓣⓞⓓⓐⓨ",
 	"ＴＯＫＹＯ 駅 まで 歩いて ５分",
@@ -71,7 +78,11 @@ var homoglyphMixedHostOrdinaryText = []string{
 	"https://example.com/?file=ｌｏｇｏ.png",
 	"https://example.com/downloads/ｌｏｇｏ．ｐｎｇ",
 	"attachment; filename=\"ｌｏｇｏ.png\"",
+	"attachment; filename='ｌｏｇｏ.png'",
 	"C:\\Users\\madeup\\ｌｏｇｏ.png",
+	"1.2.3ａ",
+	"12ａ.2",
+	"２.０.ｒc1",
 }
 
 // homoglyphMixedHostRequests returns one request per placement for the
@@ -106,12 +117,13 @@ func homoglyphMixedHostRequests(t testing.TB, value string) []struct {
 
 // TestHomoglyphMixedHostsRefused: a dotted host whose labels mix homoglyph
 // letters with ordinary ASCII labels — a homoglyph label in front of ASCII
-// labels, an ASCII label in front of a homoglyph label, and a homoglyph label
-// at the end — with tab glue inside, fullwidth digits behind a label's
-// letters and the fullwidth full stop between labels, is refused in every
-// placement without a URL scheme in front, with the detection pack rule in
-// the rule IDs, together with the all-homoglyph and scheme-prefixed shapes
-// the rule already reads.
+// labels, an ASCII label in front of a homoglyph label, a homoglyph label
+// at the end, and a first label starting with a digit that carries the
+// homoglyph letter inside it — with tab glue inside, fullwidth digits behind
+// a label's letters and the fullwidth full stop between labels, is refused
+// in every placement without a URL scheme in front, with the detection pack
+// rule in the rule IDs, together with the all-homoglyph and
+// scheme-prefixed shapes the rule already reads.
 func TestHomoglyphMixedHostsRefused(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -128,12 +140,31 @@ func TestHomoglyphMixedHostsRefused(t *testing.T) {
 	}
 }
 
+// TestHomoglyphMixedHostSingleQuotedAttributeRefused: a homoglyph-labelled
+// host inside a single-quoted XML attribute value is refused through the
+// XML processor's standalone view of the attribute, beside the double
+// quoted attribute the request helper covers.
+func TestHomoglyphMixedHostSingleQuotedAttributeRefused(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	document := "<?xml version=\"1.0\"?><report><meta ref='ｅｘａｍｐｌｅ.webhook.site'/></report>"
+	request := decodeRequest("POST", "/api/report", "application/xml", document, nil)
+	result, blocked := inspectAdvisory(t, a, runtime, options, request)
+	if !blocked || !slices.Contains(result.RuleIDs, homoglyphHostRule) {
+		t.Errorf("blocked=%v rules=%v", blocked, result.RuleIDs)
+	}
+	if slices.Contains(result.ProseWaived, homoglyphHostRule) {
+		t.Errorf("rule weight left out: %v", result.ProseWaived)
+	}
+}
+
 // TestHomoglyphMixedHostOrdinaryTextPasses: circled and fullwidth prose,
 // homoglyphs in the path or query of an ASCII-host URL, a dotted fullwidth
-// word inside a URL path, query value, quoted filename or Windows path
-// component, a fullwidth word separated from an ASCII domain by a space,
-// and ordinary ASCII hosts keep passing in every placement, without the
-// detection pack rule.
+// word inside a URL path, query value, quoted filename of either quote
+// kind or Windows path component, a fullwidth word separated from an
+// ASCII domain by a space, dotted version numbers with a fullwidth
+// letter inside a label, and ordinary ASCII hosts keep passing in every
+// placement, without the detection pack rule.
 func TestHomoglyphMixedHostOrdinaryTextPasses(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
