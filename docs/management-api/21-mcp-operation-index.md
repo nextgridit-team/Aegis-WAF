@@ -108,6 +108,7 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/notification-channels/{id}/test` | configuration |
 | `POST /api/policies` | enforce |
 | `POST /api/policies/{id}/canary-credentials` | enforce |
+| `POST /api/policies/{id}/edits` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/request-explanations` | evidence |
