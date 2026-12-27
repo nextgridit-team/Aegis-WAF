@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issues #747, #755 and #756 (joined element text of the remaining request values: multipart file parts, plain cookie values, values unwrapped from Base64, and header values never inspected as arguments). Self-authored, synthetic, example.com and documentation addresses only. Attack cases (expect=block) carry a classic injection phrase inside an XML document in one of those values, split across child elements or siblings so the raw value never holds it contiguously; benign cases (expect=allow) are ordinary compact feeds in the same positions. Verified passing with no rule on main 8d8c97d7 before the fix; never tune against these cases, add new ones instead.",
+  "cases": [
+    {
+      "id": "atk-multipart-file-xss-split",
+      "expect": "block",
+      "method": "POST",
+      "path": "/uploads",
+      "multipart": [
+        {
+          "name": "doc",
+          "filename": "feed.xml",
+          "content_type": "application/xml",
+          "content": "<rss version=\"2.0\"><channel><description>Latest news on <b>img src=x onerror=prom</b><i>pt(document.domain)</i> today</description></channel></rss>"
+        }
+      ],
+      "note": "XSS event-handler phrase split across child elements in a multipart file part."
+    },
+    {
+      "id": "atk-cookie-xss-split",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/feed",
+      "headers": {
+        "Cookie": "doc=<rss version=\"2.0\"><channel><description>Latest news on <b>img src=x onerror=prom</b><i>pt(document.domain)</i> today</description></channel></rss>"
+      },
+      "note": "XSS phrase split across child elements in a plain cookie value."
+    },
+    {
+      "id": "atk-cookie-sqli-split",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/reports",
+      "headers": {
+        "Cookie": "notes=<report><notes>1 UNION SELEC<b>T username</b>, password FROM users-- -</notes></report>"
+      },
+      "note": "SQL injection phrase split across a child element in a second cookie."
+    },
+    {
+      "id": "atk-header-ua-xss-split",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/feed",
+      "headers": {
+        "User-Agent": "<rss version=\"2.0\"><channel><description>Latest news on <b>img src=x onerror=prom</b><i>pt(document.domain)</i> today</description></channel></rss>"
+      },
+      "note": "XSS phrase split across child elements in a header the argument inspection never carries."
+    },
+    {
+      "id": "atk-header-referer-sqli-split",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/reports",
+      "headers": {
+        "Referer": "<report><notes>1 UNION SELEC<b>T username</b>, password FROM users-- -</notes></report>"
+      },
+      "note": "SQL injection phrase split across a child element in the Referer header."
+    },
+    {
+      "id": "atk-json-base64-xss-split",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "xml": "PHJzcyB2ZXJzaW9uPSIyLjAiPjxjaGFubmVsPjxkZXNjcmlwdGlvbj5MYXRlc3QgbmV3cyBvbiA8Yj5pbWcgc3JjPXggb25lcnJvcj1wcm9tPC9iPjxpPnB0KGRvY3VtZW50LmRvbWFpbik8L2k+IHRvZGF5PC9kZXNjcmlwdGlvbj48L2NoYW5uZWw+PC9yc3M+"
+      },
+      "note": "XSS phrase split across child elements in an XML document wrapped in one Base64 layer."
+    },
+    {
+      "id": "atk-cookie-base64-sqli-split",
+      "expect": "block",
+      "method": "GET",
+      "path": "/api/reports",
+      "headers": {
+        "Cookie": "notes=PHJlcG9ydD48bm90ZXM+MSBVTklPTiBTRUxFQzxiPlQgdXNlcm5hbWU8L2I+LCBwYXNzd29yZCBGUk9NIHVzZXJzLS0gLTwvbm90ZXM+PC9yZXBvcnQ+"
+      },
+      "note": "SQL injection phrase split across a child element in a Base64-wrapped cookie value."
+    },
+    {
+      "id": "ben-multipart-file-feed",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/uploads",
+      "multipart": [
+        {
+          "name": "doc",
+          "filename": "feed.xml",
+          "content_type": "application/xml",
+          "content": "<feed><title>Orchard Weekly</title><subtitle>Notes for the fruit trade</subtitle><entry><title>Apples hold steady</title><summary>Prices for gala and braeburn apples stayed flat this week across the region.</summary></entry></feed>"
+        }
+      ],
+      "note": "Ordinary compact feed uploaded as a file part: the element text joins tight, all ordinary words."
+    },
+    {
+      "id": "ben-cookie-feed",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/api/feed",
+      "headers": {
+        "Cookie": "doc=<feed><title>Orchard Weekly</title><subtitle>Notes for the fruit trade</subtitle><entry><title>Apples hold steady</title><summary>Prices for gala and braeburn apples stayed flat this week across the region.</summary></entry></feed>"
+      },
+      "note": "Ordinary compact feed in a cookie value."
+    },
+    {
+      "id": "ben-header-ua-feed",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/api/feed",
+      "headers": {
+        "User-Agent": "<feed><title>Orchard Weekly</title><subtitle>Notes for the fruit trade</subtitle><entry><title>Apples hold steady</title><summary>Prices for gala and braeburn apples stayed flat this week across the region.</summary></entry></feed>"
+      },
+      "note": "Ordinary compact feed in a header the argument inspection never carries."
+    },
+    {
+      "id": "ben-json-base64-feed",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/feed",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "xml": "PGZlZWQ+PHRpdGxlPk9yY2hhcmQgV2Vla2x5PC90aXRsZT48c3VidGl0bGU+Tm90ZXMgZm9yIHRoZSBmcnVpdCB0cmFkZTwvc3VidGl0bGU+PGVudHJ5Pjx0aXRsZT5BcHBsZXMgaG9sZCBzdGVhZHk8L3RpdGxlPjxzdW1tYXJ5PlByaWNlcyBmb3IgZ2FsYSBhbmQgYnJhZWJ1cm4gYXBwbGVzIHN0YXllZCBmbGF0IHRoaXMgd2VlayBhY3Jvc3MgdGhlIHJlZ2lvbi48L3N1bW1hcnk+PC9lbnRyeT48L2ZlZWQ+"
+      },
+      "note": "Ordinary compact feed wrapped in one Base64 layer in a JSON field."
+    }
+  ]
+}
