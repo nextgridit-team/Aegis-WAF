@@ -32,7 +32,7 @@ func (a *App) importConfig(w http.ResponseWriter, r *http.Request, i identity) e
 	if e = verifyImportSchema(r.Context(), tx, &input.Bundle); e != nil {
 		return e
 	}
-	report, e := a.applyBundle(r.Context(), tx, &input.Bundle)
+	report, e := a.applyBundle(r.Context(), tx, &input.Bundle, i.Username)
 	if e != nil {
 		return e
 	}
