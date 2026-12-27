@@ -258,7 +258,12 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	if e := applyManagedTuning(tx, s.options); e != nil {
 		return b.failure("stream_error")
 	}
-	if e := applySignatureExceptions(tx, s.options.ScopedExclusions, request, s.clientIP, s.reliable); e != nil {
+	if e := applySignatureExceptions(tx, s.options.ScopedExclusions, exceptionRequest{r: request, ip: s.clientIP, reliable: s.reliable}); e != nil {
+		return b.failure("stream_error")
+	}
+	// The window's query arguments are in place; a parameter-scoped exclusion
+	// whose literal name has a folded alias filed under it is declined here.
+	if _, e := applySignatureParameterExceptions(tx, s.runtime.ParameterRuleHelpers, s.options.ScopedExclusions, exceptionRequest{r: request, ip: s.clientIP, reliable: s.reliable}, nil); e != nil {
 		return b.failure("stream_error")
 	}
 	// This engine contains CRS initialization and response rules only. Windows
@@ -297,6 +302,11 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	_, err = tx.ProcessResponseBody()
 	if err != nil {
 		return b.failure("stream_error")
+	}
+	// The response-side argument limit (200012, phase 4) is applied before
+	// the outbound evaluation, in the order the rules are compiled.
+	if matchedResponseArgumentLimit(tx) {
+		return b.failure("argument_limit")
 	}
 	// The shared stream engine is DetectionOnly: CRS's outbound blocking
 	// evaluation (959100, phase 4) matched against the per-transaction

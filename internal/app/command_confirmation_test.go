@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/url"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"testing"
@@ -58,26 +59,21 @@ func TestCommandsAreNotMentions(t *testing.T) {
 }
 
 // TestCommandNamesAreCurrent: an update of the rule set that adds a name in
-// another form fails here until commandName covers it.
+// another form fails here until commandVerbNoun covers it.
 func TestCommandNamesAreCurrent(t *testing.T) {
 	t.Parallel()
 	set, e := bundledSignatureSet()
 	if e != nil {
 		t.Fatal(e)
 	}
-	names := 0
-	for _, line := range strings.Split(string(set.Files["@owasp_crs/windows-powershell-commands.data"]), "\n") {
-		name := strings.ToLower(strings.TrimSpace(line))
-		if name == "" || strings.HasPrefix(name, "#") {
-			continue
-		}
-		names++
-		if !mentionsCommand(name) {
+	names := powershellRuleNames(t, set.Files)
+	if len(names) < 400 {
+		t.Errorf("found %d names in 932120", len(names))
+	}
+	for _, name := range names {
+		if !mentionsCommand(strings.ToLower(name)) {
 			t.Errorf("name %q of 932120 is not covered", name)
 		}
-	}
-	if names < 400 {
-		t.Errorf("found %d names in the rule set", names)
 	}
 }
 
@@ -147,5 +143,81 @@ func BenchmarkCommandMentions(b *testing.B) {
 				onlyMentionsCommands([]string{value})
 			}
 		})
+	}
+}
+
+// powershellRuleNames expands the finite alternations of rule 932120's regular
+// expression into the command names it matches.
+func powershellRuleNames(t *testing.T, files signatureFS) []string {
+	t.Helper()
+	for _, data := range files {
+		text := string(data)
+		at := strings.Index(text, `"id:932120,`)
+		if at < 0 {
+			continue
+		}
+		before := text[:at]
+		start := strings.LastIndex(before, `"@rx `)
+		if start < 0 {
+			t.Fatal("rule 932120 has no @rx operator")
+		}
+		body := before[start+len(`"@rx `):]
+		end := strings.LastIndex(body, "\" \\")
+		if end < 0 {
+			t.Fatal("rule 932120 pattern is not closed")
+		}
+		re, e := syntax.Parse(body[:end], syntax.Perl)
+		if e != nil {
+			t.Fatal(e)
+		}
+		names := finiteRegexStrings(re)
+		if len(names) == 0 {
+			t.Fatal("rule 932120 pattern has no command names")
+		}
+		return names
+	}
+	t.Fatal("rule 932120 not found in the signature set")
+	return nil
+}
+
+// finiteRegexStrings expands a regular expression of literals and alternations.
+// Optional parts yield both forms; anchors yield the empty string; a character
+// class yields no strings so boundary branches are dropped.
+func finiteRegexStrings(re *syntax.Regexp) []string {
+	switch re.Op {
+	case syntax.OpEmptyMatch, syntax.OpBeginText, syntax.OpEndText, syntax.OpBeginLine, syntax.OpEndLine:
+		return []string{""}
+	case syntax.OpLiteral:
+		return []string{string(re.Rune)}
+	case syntax.OpCapture:
+		return finiteRegexStrings(re.Sub[0])
+	case syntax.OpQuest:
+		return append([]string{""}, finiteRegexStrings(re.Sub[0])...)
+	case syntax.OpConcat:
+		out := []string{""}
+		for _, sub := range re.Sub {
+			parts := finiteRegexStrings(sub)
+			if len(parts) == 0 {
+				return nil
+			}
+			next := make([]string, 0, len(out)*len(parts))
+			for _, a := range out {
+				for _, b := range parts {
+					next = append(next, a+b)
+				}
+			}
+			out = next
+		}
+		return out
+	case syntax.OpAlternate:
+		var out []string
+		for _, sub := range re.Sub {
+			if parts := finiteRegexStrings(sub); len(parts) > 0 {
+				out = append(out, parts...)
+			}
+		}
+		return out
+	default:
+		return nil
 	}
 }

@@ -346,7 +346,7 @@ func exportRuleFeeds(ctx context.Context, tx pgx.Tx, siteNames map[int64]string)
 }
 
 func exportAlertRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string) ([]exportAlertRule, error) {
-	rows, e := tx.Query(ctx, "SELECT r.spec->>'name',(r.spec->>'enabled')::bool,r.spec->>'kind',coalesce((r.spec->>'site_id')::bigint,0),coalesce((r.spec->>'threshold')::int,0),coalesce((r.spec->>'window_minutes')::int,0),coalesce((r.spec->>'cooldown_minutes')::int,0),coalesce(array_agg(c.name ORDER BY c.name) FILTER(WHERE c.id IS NOT NULL),'{}') FROM alert_rules r LEFT JOIN notification_channels c ON c.id=ANY(r.channel_ids) GROUP BY r.id,r.spec ORDER BY r.id")
+	rows, e := tx.Query(ctx, "SELECT r.spec->>'name',(r.spec->>'enabled')::bool,r.spec->>'kind',coalesce((r.spec->>'site_id')::bigint,0),coalesce((r.spec->>'threshold')::int,0),coalesce((r.spec->>'critical_threshold')::int,0),coalesce((r.spec->>'window_minutes')::int,0),coalesce((r.spec->>'cooldown_minutes')::int,0),coalesce(array_agg(c.name ORDER BY c.name) FILTER(WHERE c.id IS NOT NULL),'{}') FROM alert_rules r LEFT JOIN notification_channels c ON c.id=ANY(r.channel_ids) GROUP BY r.id,r.spec ORDER BY r.id")
 	if e != nil {
 		return nil, e
 	}
@@ -355,7 +355,7 @@ func exportAlertRules(ctx context.Context, tx pgx.Tx, siteNames map[int64]string
 	for rows.Next() {
 		var item exportAlertRule
 		var site int64
-		if e = rows.Scan(&item.Name, &item.Enabled, &item.Kind, &site, &item.Threshold, &item.WindowMinutes, &item.CooldownMinutes, &item.Channels); e != nil {
+		if e = rows.Scan(&item.Name, &item.Enabled, &item.Kind, &site, &item.Threshold, &item.CriticalThreshold, &item.WindowMinutes, &item.CooldownMinutes, &item.Channels); e != nil {
 			return nil, e
 		}
 		if site != 0 {

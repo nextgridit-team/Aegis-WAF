@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/corazawaf/coraza/v3/experimental"
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 )
 
@@ -78,6 +79,7 @@ func managedInterruption(interruption *types.Interruption) (bool, int) {
 // transaction, the response handoff and the reservation state live here too,
 // so the late phases and the defers read one context.
 type managedInspection struct {
+	app             *App
 	runtime         *managedSignatureRuntime
 	options         managedSignatureOptions
 	request         *http.Request
@@ -88,9 +90,31 @@ type managedInspection struct {
 	responseState   *managedResponseState
 	originalBody    io.ReadCloser
 	release         func()
+	waitRelease     func()
 	retained        bool
 	rawContentTypes map[string]bool
 	collectors      []func()
+	// declinedParameters names the parameter-scoped exclusions an earlier
+	// pass of this request declined (issue #530); appliedParameters lists the
+	// ones this pass removed as rule targets.
+	declinedParameters map[string]bool
+	appliedParameters  []string
+	// conflictParameters lists the applied parameters the parsed body showed
+	// a folded alias for: the caller inspects the request again without them.
+	conflictParameters []string
+	// body carries the bounded body prefix an earlier pass read, so a
+	// re-inspection inspects the same bytes without reading the body again.
+	body *managedInspectionBody
+}
+
+// managedInspectionBody is the bounded request body prefix one inspection pass
+// read. A pass that re-inspects the request after declining an exclusion
+// reuses it instead of consuming the request body a second time.
+type managedInspectionBody struct {
+	read      bool
+	partial   bool
+	prefix    []byte
+	inspected []byte
 }
 
 // inspectManaged runs one request through the shared managed-signature
@@ -100,6 +124,11 @@ type managedInspection struct {
 // itself -- the @coraza.conf-recommended deny rules and CRS's blocking
 // evaluations -- are applied here from the matched rules, preserving the phase
 // at which each interrupted.
+//
+// A parameter-scoped exclusion whose literal name the parsed request body
+// files a folded alias under is declined, and the request is inspected again
+// without it (issue #530): the exclusion stops applying to this transaction
+// instead of exempting the folded spelling too.
 func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request, ip netip.Addr, resolved ...bool) (result managedSignatureResult, blocked bool, status int) {
 	result = managedSignatureResult{SetID: runtime.Set.ID, Version: runtime.Set.Version, Mode: options.Mode, Inspection: "complete", RuleIDs: []int{}}
 	reserved, blocked, status := a.reserveManagedSlot(options, &result)
@@ -107,14 +136,54 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 		return result, blocked, status
 	}
 	var releaseOnce sync.Once
-	d := &managedInspection{runtime: runtime, options: options, request: r, ip: ip, reliable: len(resolved) > 0 && resolved[0], result: &result, originalBody: r.Body, release: func() { releaseOnce.Do(func() { <-a.managedSlots }) }}
+	release := func() { releaseOnce.Do(func() { <-a.managedSlots }) }
+	pass := managedInspectionPass{reliable: len(resolved) > 0 && resolved[0], release: release, declined: map[string]bool{}, body: &managedInspectionBody{}}
+	var conflict []string
+	for attempt := 0; ; attempt++ {
+		result, blocked, status, conflict = a.inspectManagedPass(runtime, options, r, ip, pass)
+		if len(conflict) == 0 {
+			return result, blocked, status
+		}
+		if attempt > 0 {
+			// A second pass declines every parameter the first one reported,
+			// so a conflict here means the inspection cannot be made exact:
+			// fail closed rather than let the wider exclusion stand.
+			release()
+			result.Inspection = "error"
+			return result, true, http.StatusServiceUnavailable
+		}
+		for _, name := range conflict {
+			pass.declined[name] = true
+		}
+	}
+}
+
+// managedInspectionPass is the state an inspection pass shares with the
+// caller: the inspection slot's release, the parameters already declined and
+// the body bytes an earlier pass read.
+type managedInspectionPass struct {
+	reliable bool
+	release  func()
+	declined map[string]bool
+	body     *managedInspectionBody
+}
+
+// inspectManagedPass runs one inspection pass on its own transaction. It
+// reports the applied parameter-scoped exclusions the parsed body showed a
+// folded alias for; a pass that reports a conflict leaves the inspection slot
+// reserved and the request body untouched for the next pass.
+func (a *App) inspectManagedPass(runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request, ip netip.Addr, pass managedInspectionPass) (result managedSignatureResult, blocked bool, status int, conflict []string) {
+	result = managedSignatureResult{SetID: runtime.Set.ID, Version: runtime.Set.Version, Mode: options.Mode, Inspection: "complete", RuleIDs: []int{}}
+	d := &managedInspection{app: a, runtime: runtime, options: options, request: r, ip: ip, reliable: pass.reliable, result: &result, originalBody: r.Body, release: pass.release, declinedParameters: pass.declined, body: pass.body}
 	defer func() {
 		if p := recover(); p != nil {
 			result.Inspection = "error"
 			blocked = true
 			status = http.StatusServiceUnavailable
 		}
-		d.unwind(&blocked)
+		if len(conflict) == 0 {
+			d.unwind(&blocked)
+		}
 	}()
 	d.responseState = contextValue[*managedResponseState](r.Context(), managedResponseKey{})
 	d.transaction = newManagedTransaction(runtime, r)
@@ -132,13 +201,21 @@ func (a *App) inspectManaged(runtime *managedSignatureRuntime, options managedSi
 	profile := contextValue[string](r.Context(), endpointProfileKey{})
 	prefix, inspected, reject, code := d.inspectRequest(profile)
 	if reject {
-		return result, true, code
+		return result, true, code, nil
+	}
+	if result.Inspection == "busy" {
+		// Observe past the body-wait bound records the busy inspection and
+		// forwards the request uninspected, as it does for a full pool.
+		return result, false, 0, nil
 	}
 	if _, reject, code := d.inspectFindings(inspected); reject {
-		return result, true, code
+		if len(d.conflictParameters) > 0 {
+			return result, false, 0, d.conflictParameters
+		}
+		return result, true, code, nil
 	}
 	d.retain(prefix)
-	return result, false, 0
+	return result, false, 0, nil
 }
 
 // reserveManagedSlot takes an inspection slot. On exhaustion Observe
@@ -150,12 +227,20 @@ func (a *App) reserveManagedSlot(options managedSignatureOptions, result *manage
 	case a.managedSlots <- struct{}{}:
 		return true, false, 0
 	default:
-		result.Inspection = "busy"
-		if options.Mode == "observe" {
-			return false, false, 0
-		}
-		return false, true, http.StatusServiceUnavailable
+		blocked, status = managedSlotBusy(options, result)
+		return false, blocked, status
 	}
+}
+
+// managedSlotBusy applies the saturated-inspection outcome every reservation
+// refusal shares: Observe records the busy inspection and continues, Block
+// fails closed with 503.
+func managedSlotBusy(options managedSignatureOptions, result *managedSignatureResult) (bool, int) {
+	result.Inspection = "busy"
+	if options.Mode == "observe" {
+		return false, 0
+	}
+	return true, http.StatusServiceUnavailable
 }
 
 // newManagedTransaction opens the inspection transaction on the shared
@@ -212,6 +297,7 @@ func (d *managedInspection) unwind(blocked *bool) {
 	if !d.retained {
 		d.release()
 	}
+	d.releaseBodyWait()
 }
 
 // retain keeps the inspected prefix replayable and, for buffered response
@@ -237,8 +323,9 @@ func (d *managedInspection) retain(prefix []byte) bool {
 }
 
 // inspectRequest runs the request-side phases in order: tuning, argument
-// collection, the header phase and the bounded body read. It returns the
-// forwarded prefix and the inspected slice on success.
+// collection, the parameter-scoped exclusions, the header phase and the
+// bounded body read. It returns the forwarded prefix and the inspected slice
+// on success.
 func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []byte, blocked bool, status int) {
 	if reject, code := d.tune(d.transaction, profile); reject {
 		return nil, nil, true, code
@@ -247,11 +334,58 @@ func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []
 	if reject, code := d.collectRequestArguments(d.transaction); reject {
 		return nil, nil, true, code
 	}
+	if e := d.applyParameterExclusions(); e != nil {
+		d.result.Inspection = "error"
+		return nil, nil, true, http.StatusServiceUnavailable
+	}
 	d.feedRequestHeaders(d.transaction)
 	if reject, code := d.inspectHeaders(d.transaction); reject {
 		return nil, nil, true, code
 	}
 	return d.inspectBody(d.transaction)
+}
+
+// exceptionScope returns the request-side inputs the scoped-exclusion scope
+// predicates read for this inspection.
+func (d *managedInspection) exceptionScope() exceptionRequest {
+	return exceptionRequest{r: d.request, ip: d.ip, reliable: d.reliable}
+}
+
+// applyParameterExclusions applies the parameter-scoped scoped exclusions now
+// that the query, header and path argument collections are populated, before
+// phase 1 runs; the body arguments arrive later and are checked after the
+// body processor ran (foldedParameterConflict).
+func (d *managedInspection) applyParameterExclusions() error {
+	applied, e := applySignatureParameterExceptions(d.transaction, d.runtime.ParameterRuleHelpers, d.options.ScopedExclusions, d.exceptionScope(), d.declinedParameters)
+	if e != nil {
+		return e
+	}
+	d.appliedParameters = applied
+	return nil
+}
+
+// foldedParameterConflict returns the parameters this pass removed that the
+// transaction now files a folded alias under: a removal for the literal name
+// would exempt that alias too (issue #530), so the parameter has to be
+// declined and the request inspected again without it. The argument
+// collections are complete only after the body processor ran.
+func (d *managedInspection) foldedParameterConflict() []string {
+	if len(d.appliedParameters) == 0 {
+		return nil
+	}
+	state, ok := d.transaction.(plugintypes.TransactionState)
+	if !ok {
+		// The collections cannot be read: decline them all (fail closed).
+		return d.appliedParameters
+	}
+	arguments := state.Variables()
+	var conflict []string
+	for _, name := range d.appliedParameters {
+		if foldedAliasFiled(arguments.ArgsGet(), name) || foldedAliasFiled(arguments.ArgsPost(), name) {
+			conflict = append(conflict, name)
+		}
+	}
+	return conflict
 }
 
 // inspectFindings runs the post-body phases in order: the body phase, the
@@ -260,6 +394,13 @@ func (d *managedInspection) inspectRequest(profile string) (prefix, inspected []
 func (d *managedInspection) inspectFindings(inspected []byte) (waiverOutcome, bool, int) {
 	if reject, code := d.finishBody(d.transaction); reject {
 		return waiverOutcome{}, true, code
+	}
+	// The body processor populated the post arguments: a folded alias under
+	// an excluded parameter now means the removal widened, so the parameter
+	// is declined and the caller inspects the request again (issue #530).
+	if conflict := d.foldedParameterConflict(); len(conflict) > 0 {
+		d.conflictParameters = conflict
+		return waiverOutcome{}, true, 0
 	}
 	outcome, reject, code := d.decideThreshold(d.transaction, inspected)
 	if reject {
@@ -295,11 +436,11 @@ func (d *managedInspection) tune(tx types.Transaction, profile string) (bool, in
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
-	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
+	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.exceptionScope()); e != nil {
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
-	if e := applyManagedMethods(tx, profile, d.options.AllowedMethods, d.request.Method); e != nil {
+	if e := applyManagedMethods(tx, d.runtime, profile, d.options.AllowedMethods, d.request.Method); e != nil {
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
@@ -368,16 +509,16 @@ func (d *managedInspection) feedRequestHeaders(tx types.Transaction) {
 }
 
 // inspectHeaders runs the header phase and applies the engine deny rules
-// that interrupt there (200004/200009, both deny,status:400) so a shared
-// DetectionOnly engine rejects exactly where the compiled engine did, and
-// the body-limit rejection a policy can pin. Observe keeps the completed
-// inspection the non-disrupting match produced.
+// that interrupt there (the phase-1 deny rules, all deny,status:400) so a
+// shared DetectionOnly engine rejects exactly where the compiled engine
+// did, and the body-limit rejection a policy can pin. Observe keeps the
+// completed inspection the non-disrupting match produced.
 func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 	if reject, code := managedInterruption(tx.ProcessRequestHeaders()); reject {
 		d.result.Inspection = "headers"
 		return true, code
 	}
-	if id := matchedEngineDeny(tx); id == 200004 || id == 200009 {
+	if engineHeaderDenyRules[matchedEngineDeny(tx)] {
 		if d.options.Mode == "block" {
 			d.result.Inspection = "headers"
 			return true, http.StatusBadRequest
@@ -396,23 +537,48 @@ func (d *managedInspection) inspectHeaders(tx types.Transaction) (bool, int) {
 // inspected slice (truncated to the body limit when the request ran long).
 func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected []byte, blocked bool, status int) {
 	if !tx.IsRequestBodyAccessible() || d.request.Body == nil || d.request.Body == http.NoBody {
+		d.releaseBodyWait()
 		selectPlainTextProcessor(tx, d.request, nil, d.options.BodyLimit)
+		selectGrpcWebTextProcessor(tx, nil)
 		return nil, nil, false, 0
 	}
-	prefix, inspected, status, failed := d.readInspectedBody()
+	// The body-wait share is taken right before the read that can block and
+	// returned as soon as the body ends, so a request whose body is already
+	// over holds it only for the instant of the read. A re-inspection pass
+	// replays the saved prefix without reading the body again, so it needs no
+	// share.
+	if d.body == nil || !d.body.read {
+		release, allowed := d.app.acquireManagedBodyWait(d.request, managedResolvedClient{ip: d.ip, reliable: d.reliable})
+		if !allowed {
+			blocked, status = managedSlotBusy(d.options, d.result)
+			return nil, nil, blocked, status
+		}
+		d.waitRelease = release
+	}
+	prefix, inspected, status, failed := d.inspectedBody()
+	d.releaseBodyWait()
 	if failed {
 		return prefix, nil, true, status
+	}
+	if len(inspected) < len(prefix) {
+		markTruncatedRequestBody(tx)
 	}
 	// text/plain bodies the browser media types accept are read as JSON or
 	// plain fields (issue #296): the processor selection reads the body, so it
 	// runs per transaction before the body is written.
 	inspected = selectPlainTextProcessor(tx, d.request, inspected, d.options.BodyLimit)
+	selectGrpcWebTextProcessor(tx, inspected)
 	if d.rawContentTypes[requestContentType(d.request)] {
 		// Allowed types outside the parsed families are forwarded as raw
 		// bytes: the engine never decodes them into arguments, so the
 		// UTF-8, byte-range and header-injection rules cannot fire on
 		// non-text bodies. Phase 2 still runs for every other collection.
 		return prefix, inspected, false, 0
+	}
+	if isURLEncodedForm(d.request) && d.unparseableInspectedForm(prefix, inspected) {
+		if reject, code := d.noteUnparseableForm(); reject {
+			return prefix, nil, true, code
+		}
 	}
 	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
 		return d.rejectMultipartLimit(prefix)
@@ -442,6 +608,28 @@ func (d *managedInspection) rejectMultipartLimit(prefix []byte) ([]byte, []byte,
 		return prefix, nil, true, http.StatusBadRequest
 	}
 	return prefix, nil, false, 0
+}
+
+// inspectedBody returns the bounded body prefix to inspect. An inspection pass
+// that re-inspects the request after declining an exclusion reuses the bytes
+// the earlier pass read, so the request body is consumed exactly once; the
+// partial marker the read recorded is restored for the second pass.
+func (d *managedInspection) inspectedBody() (prefix, inspected []byte, status int, failed bool) {
+	if d.body == nil || !d.body.read {
+		prefix, inspected, status, failed = d.readInspectedBody()
+		if failed {
+			return prefix, nil, status, true
+		}
+		if d.body != nil {
+			d.body.read, d.body.prefix, d.body.inspected = true, prefix, inspected
+			d.body.partial = len(prefix) > d.options.BodyLimit
+		}
+		return prefix, inspected, 0, false
+	}
+	if d.body.partial {
+		d.result.Inspection = "partial"
+	}
+	return d.body.prefix, d.body.inspected, 0, false
 }
 
 // readInspectedBody reads up to the policy's body limit plus one byte: the
@@ -485,10 +673,11 @@ func (d *managedInspection) finishBody(tx types.Transaction) (bool, int) {
 	}
 	if d.options.Mode == "block" {
 		if id := matchedEngineDeny(tx); id != 0 {
-			// The plain-text refusal is a security denial the rule itself
-			// answers with 403 on main; the setup denials (unparseable
-			// bodies, multipart strictness, argument limits) stay 400.
-			if id == plainRefusedRule {
+			// The plain-text and gRPC-Web text refusals are security denials
+			// the rules themselves answer with 403; the setup denials
+			// (unparseable bodies, multipart strictness, argument limits)
+			// stay 400.
+			if id == plainRefusedRule || id == grpcWebTextRefusedRule {
 				return true, http.StatusForbidden
 			}
 			return true, http.StatusBadRequest
@@ -522,7 +711,12 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	if proseConfirm {
 		unixCommands, mailHeaders, windowsCommands = d.runtime.UnixCommands, d.runtime.MailHeaders, d.runtime.WindowsCommands
 	}
-	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, waiverModes{
+	score, scoreKnown := inboundAnomalyScore(tx)
+	if scoreKnown {
+		d.result.AnomalyScore = score
+		d.result.AnomalyScoreKnown = true
+	}
+	modes := waiverModes{
 		prose:           proseConfirm,
 		decoded:         proseConfirm && d.options.ProseDecoded == "on",
 		unixCommands:    unixCommands,
@@ -539,7 +733,9 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		odata:           d.options.odataLiteralLimit(),
 		domains:         d.options.DomainConfirmation == "on",
 		windowsCommands: windowsCommands,
-	})
+		jsonSQL:         d.runtime.JSONSQL,
+	}
+	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, modes)
 	d.result.ProseWaived = outcome.waived
 	d.result.SearchWaived = outcome.searchWaived
 	d.result.PlaceholderWaived = outcome.quotedWaived

@@ -96,7 +96,7 @@ Two consequences deserve attention. **Exclusions union**: a stacked scope exclud
 
 A scope that fails to compose — mixed signature sets, an exclusion union over the 100-rule cap, endpoint overrides past 32 rows, deception traps past 32 after stacking, or allow-selected country lists with no country in common (their intersection would allow no client) — is rejected at save time naming the conflict (mixed signature sets name the contributing policies); the previous configuration keeps protecting traffic. `GET /api/policy-capacity` reports every application's scopes, the policies composing each, and the configuration each scope compiles to. Simulations through MCP report the same composition for candidate changes.
 
-Assigned policies replace local bot/flood and standalone rule activation for that application. Applications without assignments keep existing local behavior. Headers, trusted proxies and component CIDR exemptions remain application settings. Flood budgets are per application and composed scope; trusted-policy traffic does not consume an external scope's budget. Local mode is per replica; optional Redis/Dragonfly mode coordinates counters across replicas. See [shared rate state](shared-rate-state.md).
+Assigned policies replace local bot/flood and standalone rule activation for that application. Applications without assignments keep existing local behavior. Headers, trusted proxies and component CIDR exemptions remain application settings. Flood budgets are per application and composed scope; trusted-policy traffic does not consume an external scope's budget. Local mode is per replica; optional Redis/Dragonfly mode coordinates counters across replicas. For a short-lived per-application block, use the [temporary block overlay](temporary-blocks.md), which applies on top of any assigned policy without changing its revision or rule selection. See [shared rate state](shared-rate-state.md).
 
 Configuration and frozen signatures live in PostgreSQL and propagate through the normal two-second snapshot refresh. Requests select cached policies without database or model calls. Metadata logs identify the selected policy and version. Policy saves, assignment changes, deletion and rollback produce administrative audit events.
 
@@ -118,7 +118,7 @@ Earlier dashboard editors sent only five of the seven `client_risk.weights` keys
 
 - **Restore defaults** sets the two weights to 8 and 100 through the ordinary policy save, giving the policy a new revision, a history row and a `policy.saved` audit event.
 - **Keep them off** leaves the stored spec and revision untouched and remembers the choice per policy, so the notice does not return after a restart or for another administrator; the decision is audited as `policy.client_risk_zero_kept`.
-- The same choice is remembered when an operator resolves the zero weights through a normal policy save. A rollback to a zero-weight revision does not bring the notice back. `GET /api/policies` and MCP `list_policies` report `client_risk_zero_weights_notice`; the decision route is documented in the [management API](management-api/17-policy-api.md).
+- The same choice is remembered when an operator resolves the zero weights through a normal policy save. A rollback to a zero-weight revision does not bring the notice back. `GET /api/policies`, `GET /api/policies/{id}` and MCP `list_policies` report `client_risk_zero_weights_notice`; the decision route is documented in the [management API](management-api/17-policy-api.md).
 
 ## Community mitigations
 

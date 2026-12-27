@@ -178,7 +178,7 @@ function summaryFrom(params) {
   let markup = scenario === "markup";
   if (quiet) {
     apps = [
-      appItem(1, "Cloud", "normal", { requests: 80, allowed: 79, blocked: 1, observed: 0, internet: counts(70, 69, 1, 0), lan: counts(10, 10, 0, 0) }),
+      appItem(1, "Cloud", "normal", { requests: 80, allowed: 80, blocked: 0, observed: 0, internet: counts(70, 70, 0, 0), lan: counts(10, 10, 0, 0) }),
       appItem(2, "Search", "normal", { requests: 30, allowed: 30, blocked: 0, observed: 0, internet: counts(30, 30, 0, 0), lan: empty() }),
       appItem(3, "Jellyfin", "normal", { requests: 960, allowed: 960, blocked: 0, observed: 0, internet: counts(350, 350, 0, 0), lan: counts(610, 610, 0, 0) }),
       appItem(4, "Home Assistant", "normal", { requests: 142, allowed: 142, blocked: 0, observed: 0, internet: counts(52, 52, 0, 0), lan: counts(90, 90, 0, 0) }),
@@ -417,7 +417,7 @@ function summaryFrom(params) {
         ? "Login guessing on <script>window.__xss=3</script>. Aegis is stopping it."
         : "Login guessing on Cloud. Aegis is stopping it.";
   const message = quiet
-    ? `${quietTotals.requests.toLocaleString("en-US")} requests matched: ${quietTotals.blocked} blocked, ${quietTotals.observed} watched only. Nothing unusual.`
+    ? `${quietTotals.requests} requests in the last ${minutes} ${minutes === 1 ? "minute" : "minutes"}: 0 blocked, ${quietTotals.observed} watched only. Nothing unusual.`
     : lanOnly
       ? "2 requests from your network in the last minute. Nothing from those addresses got in."
       : markup
@@ -505,7 +505,7 @@ function quietMinuteSummary(base) {
       state: "quiet",
       code: "quiet",
       headline: "All quiet",
-      message: "39 requests in the last 1 minute: none blocked, 0 watched only. Nothing unusual.",
+      message: "39 requests in the last 1 minute: 0 blocked, 0 watched only. Nothing unusual.",
       got_through: 0,
       advice: { code: "none", text: "No action needed." },
     },
