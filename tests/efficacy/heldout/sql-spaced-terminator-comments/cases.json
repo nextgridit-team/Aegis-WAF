@@ -1,0 +1,281 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #732 (SQL comment signs behind white space after the statement terminator that closes a quoted value, and the same shape across cookie pair boundaries). Self-authored, synthetic, example.com only. Attack cases (expect=block) carry a quote that ends a value, the statement terminator, optional close-parens with white space between them, optional white space, and a SQL comment sign (dashes, a hash sign or a block comment opener), sent as query, form, JSON and multipart values, and as cookie header texts: a value-leading quote directly behind the pair separator's equals sign, a mid-value quote in front of the terminator, and spellings whose quote and terminator are percent-encoded once or twice. Benign cases (expect=allow) are the close ordinary-text look-alikes: prose that quotes speech and keeps white space before the sign, cookie values with apostrophes, quoted cookie values in front of a pair separator, multi-pair cookies, a spaced sign without a terminator, a value that decodes twice into plain text, and a CSS call fragment. Recorded with the fix; never tune against these cases, add new ones instead. A sign behind a quote that follows white space or one of the characters that open a quoted value in markup and structured text in the argument placements, a backtick that closes a quoted identifier, a bracket close between the quote and the terminator, the empty quoted string, a value whose earlier quote stands in front of the shape, and values that stay percent-encoded in the JSON and multipart argument placements read like ordinary text or belong to spellings this class does not read, at those placements' decoding depth, and stay uncovered: the documented limit of this class.",
+  "cases": [
+    {
+      "id": "atk-query-close-paren-spaced",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin'); --}}&pass=x",
+      "note": "Query value: quote, close paren, terminator, white space, dashes."
+    },
+    {
+      "id": "atk-query-double-close-paren-spaced-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin')); #}}&pass=x",
+      "note": "Query value: quote, two close parens, terminator, white space, hash sign."
+    },
+    {
+      "id": "atk-query-paren-run-whitespace",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin')\n);-- }}&pass=x",
+      "note": "Query value: quote, close paren, line break, close paren, terminator, dashes."
+    },
+    {
+      "id": "atk-query-space-paren-terminator",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin' );--}}&pass=x",
+      "note": "Query value: quote, white space, close paren, terminator, dashes."
+    },
+    {
+      "id": "atk-query-tab-before-sign",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin';\t--}}&pass=x",
+      "note": "Query value: quote, terminator, tab, dashes."
+    },
+    {
+      "id": "atk-query-block-comment-spaced",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin'; /*}}&pass=x",
+      "note": "Query value: quote, terminator, white space, block comment opener."
+    },
+    {
+      "id": "atk-query-spaced-sign",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin'; --}}&pass=x",
+      "note": "Query value: quote, terminator, white space, dashes."
+    },
+    {
+      "id": "atk-form-close-paren-spaced",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "user={{url:admin'); #}}&pass=x",
+      "note": "Form value: quote, close paren, terminator, white space, hash sign."
+    },
+    {
+      "id": "atk-json-close-paren-spaced",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"user": "admin'); --", "pass": "x"},
+      "note": "JSON value: quote, close paren, terminator, white space, dashes."
+    },
+    {
+      "id": "atk-multipart-close-paren-spaced",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [{"name": "user", "content": "admin'); #"}],
+      "note": "Multipart part: quote, close paren, terminator, white space, hash sign."
+    },
+    {
+      "id": "atk-query-value-leading-paren",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:'); --}}&pass=x",
+      "note": "Query value that starts with the quote, close paren, terminator, white space, dashes."
+    },
+    {
+      "id": "atk-query-value-leading-double-paren",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:')); #}}&pass=x",
+      "note": "Query value that starts with the quote, two close parens, terminator, white space, hash sign."
+    },
+    {
+      "id": "atk-cookie-leading-quote",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=';-- "},
+      "note": "Cookie header as sent: value-leading quote behind the pair separator, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-leading-quote-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=';#"},
+      "note": "Cookie header as sent: value-leading quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-cookie-spaced-sign",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin'; --"},
+      "note": "Cookie header as sent: quote, terminator, white space, dashes."
+    },
+    {
+      "id": "atk-cookie-spaced-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin'; #"},
+      "note": "Cookie header as sent: quote, terminator, white space, hash sign."
+    },
+    {
+      "id": "atk-cookie-close-paren-spaced",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin'); --"},
+      "note": "Cookie header as sent: quote, close paren, terminator, white space, dashes."
+    },
+    {
+      "id": "atk-cookie-second-pair",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "theme='dark'; user=admin'; #"},
+      "note": "Cookie header as sent: a quoted pair in front of the shape in a later pair."
+    },
+    {
+      "id": "atk-cookie-encoded",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin%27%3B%20--"},
+      "note": "Cookie value with the quote and terminator percent-encoded once."
+    },
+    {
+      "id": "atk-cookie-double-encoded",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin%2527%253B--%2520"},
+      "note": "Cookie value with the quote and terminator percent-encoded twice."
+    },
+    {
+      "id": "atk-cookie-double-encoded-paren",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=%2527%2529%253B%2520--%2520"},
+      "note": "Cookie value whose leading quote, close paren, terminator and sign are percent-encoded twice."
+    },
+    {
+      "id": "atk-cookie-spaced-name",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user =';-- "},
+      "note": "Cookie header as sent: a space inside the pair name in front of the value-leading quote."
+    },
+    {
+      "id": "ben-prose-hash",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "msg={{url:he said 'no'; #tag}}",
+      "note": "Prose that quotes speech keeps white space before the sign."
+    },
+    {
+      "id": "ben-prose-dashes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "msg={{url:he said 'no'; -- and left}}",
+      "note": "Prose that quotes speech keeps white space before the dashes."
+    },
+    {
+      "id": "ben-cookie-prose",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "note=he said 'no'; #tag"},
+      "note": "Prose inside a cookie value opens its quoted word behind white space."
+    },
+    {
+      "id": "ben-cookie-quoted-value",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/theme",
+      "headers": {"Cookie": "theme=\"dark\"; next=1"},
+      "note": "A quoted cookie value carries its content between the quotes."
+    },
+    {
+      "id": "ben-cookie-single-quoted-value",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/theme",
+      "headers": {"Cookie": "theme='dark'"},
+      "note": "A single-quoted cookie value carries its content between the quotes."
+    },
+    {
+      "id": "ben-cookie-apostrophe-name",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/account",
+      "headers": {"Cookie": "name=O'Neil"},
+      "note": "A name with an apostrophe carries no terminator behind the quote."
+    },
+    {
+      "id": "ben-cookie-apostrophe-pairs",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/account",
+      "headers": {"Cookie": "a=O'Neil; b=2"},
+      "note": "Multi-pair cookies with an apostrophe in a value."
+    },
+    {
+      "id": "ben-cookie-quoted-semicolon",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "msg=\"a;b\"; next=1"},
+      "note": "A quoted cookie value containing a semicolon, in front of a pair separator."
+    },
+    {
+      "id": "ben-cookie-open-quote",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "user=admin'"},
+      "note": "An open quote with nothing behind it."
+    },
+    {
+      "id": "ben-cookie-spaced-sign-no-terminator",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "user=admin' #spaced"},
+      "note": "A spaced sign without a terminator behind the quote."
+    },
+    {
+      "id": "ben-cookie-double-decoded-path",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/ref",
+      "headers": {"Cookie": "ref=%252Fproduct%252Fx"},
+      "note": "A cookie value that decodes twice into a plain path."
+    },
+    {
+      "id": "ben-css-call-fragment",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/theme",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "css={{url:url('x'); /* comment */}}",
+      "note": "A CSS call fragment opens its quote behind the parenthesis."
+    },
+    {
+      "id": "ben-quoted-decade",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=the+%2790s+were+great",
+      "note": "A quoted decade opens its quote behind white space."
+    }
+  ]
+}
