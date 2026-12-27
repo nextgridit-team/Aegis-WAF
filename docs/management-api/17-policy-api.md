@@ -31,10 +31,10 @@ Both versions are named and `security_fixes` says whether moving to the bundled 
 ### Opt-in rule set watching
 
 A policy can opt in to watching a newer bundled rule set on live traffic before switching to it.
-  The setting is off by default and lives beside the policy as `rule_set_watch`: `{enabled, window_minutes, min_compared_requests, allowed_result, disabled_reason?, cost, state, comparison?, comparison_reason?, latest?}`.
-  `cost` states the measured overhead next to the setting (`{per_request_ms, engine_memory_mib}`); `state` is `off`, `waiting`, `watching`, `kept`, `switched` or `stopped`; `latest` carries the newest run `{watch_id, status, from_set_id, from_version, to_set_id, to_version, window_minutes, min_compared_requests, allowed_result, started_at, window_end, decided_at?, decided_by?, compared, newly_blocked, newly_allowed, would_change, dropped, decision_reason?}`.
-  `dropped` counts comparisons the recorder could not persist (a full buffer or a failed write); the decision waits for the recorder before it reads the counters, and an incomplete count never allows a switch.
-  The setting object appears when an update is available or a setting/run exists.
+The setting is off by default and lives beside the policy as `rule_set_watch`: `{enabled, window_minutes, min_compared_requests, allowed_result, disabled_reason?, cost, state, comparison?, comparison_reason?, latest?}`.
+`cost` states the measured overhead next to the setting (`{per_request_ms, engine_memory_mib}`); `state` is `off`, `waiting`, `watching`, `kept`, `switched` or `stopped`; `latest` carries the newest run `{watch_id, status, from_set_id, from_version, to_set_id, to_version, window_minutes, min_compared_requests, allowed_result, started_at, window_end, decided_at?, decided_by?, compared, newly_blocked, newly_allowed, would_change, dropped, decision_reason?}`.
+`dropped` counts comparisons the recorder could not persist (a full buffer or a failed write); the decision waits for the recorder before it reads the counters, and an incomplete count never allows a switch.
+The setting object appears when an update is available or a setting/run exists.
 
 - `GET /api/policies/{id}/rule-set-watch` returns the setting with its defaults when absent (`window_minutes` 60, `min_compared_requests` 20, `allowed_result` `clean`, `state` `off`).
   While a run is open, `comparison` is `active` or `inactive` with `comparison_reason` (`active_revision_inspects_nothing` or `pending_revision_inspects_nothing`); a zero summary under an inactive comparison is not a clean result.
