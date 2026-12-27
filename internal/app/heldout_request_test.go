@@ -75,6 +75,11 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 	r.Header.Set("Accept", "text/html")
 	headers, hasHeaders := testCase["headers"].(map[string]any)
+	for name, raw := range headers {
+		if value, ok := raw.(string); ok {
+			r.Header.Set(name, value)
+		}
+	}
 	contentType, hasContentType := headers["Content-Type"].(string)
 	switch {
 	case hasContentType:
@@ -158,6 +163,35 @@ func TestHeldOutRequestContentType(t *testing.T) {
 		if e := r.Body.Close(); e != nil {
 			t.Fatal(e)
 		}
+	}
+}
+
+// TestHeldOutRequestAppliesHeaders pins that a recorded case's request headers
+// reach the request the pack walker inspects, and that the defaults stand when
+// the case names none of them.
+func TestHeldOutRequestAppliesHeaders(t *testing.T) {
+	r := heldOutRequest(t, map[string]any{
+		"method": "GET", "path": "/",
+		"headers": map[string]any{"User-Agent": "ExampleScanner/1.0", "X-Callback-Ref": "https://callback.example.com/x"},
+	})
+	if got := r.Header.Get("User-Agent"); got != "ExampleScanner/1.0" {
+		t.Errorf("User-Agent %q, want the case's value", got)
+	}
+	if got := r.Header.Get("X-Callback-Ref"); got != "https://callback.example.com/x" {
+		t.Errorf("X-Callback-Ref %q, want the case's value", got)
+	}
+	if got := r.Header.Get("Accept"); got != "text/html" {
+		t.Errorf("Accept %q, want the default text/html", got)
+	}
+	if e := r.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
+	defaulted := heldOutRequest(t, map[string]any{"method": "GET", "path": "/"})
+	if got := defaulted.Header.Get("User-Agent"); got != "Aegis-efficacy-heldout/1.0" {
+		t.Errorf("default User-Agent %q, want the walker's own value", got)
+	}
+	if e := defaulted.Body.Close(); e != nil {
+		t.Fatal(e)
 	}
 }
 

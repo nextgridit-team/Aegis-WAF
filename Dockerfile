@@ -1,11 +1,13 @@
-FROM node:22-alpine AS dashboard
+# Build the dashboard and Go binary on the builder platform; the target
+# platform is selected only by the final Alpine stage.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS dashboard
 WORKDIR /build/web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.26-alpine AS backend
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS backend
 ARG GOPROXY=https://proxy.golang.org,direct
 RUN apk add --no-cache git
 WORKDIR /build
@@ -18,7 +20,10 @@ COPY docs/management-api/ docs/management-api/
 COPY rules/community/ rules/community/
 COPY rules/application-presets/ rules/application-presets/
 COPY --from=dashboard /build/internal/app/assets/ internal/app/assets/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/aegis-waf ./cmd/aegis-waf
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOHOSTARCH)}" \
+    go build -trimpath -ldflags='-s -w' -o /out/aegis-waf ./cmd/aegis-waf
 
 FROM alpine:3.23
 RUN mkdir -p /var/cache/aegis && chmod 0777 /var/cache/aegis && apk add --no-cache ca-certificates && addgroup -g 10001 aegis-waf && adduser -D -u 10001 -G aegis-waf aegis-waf

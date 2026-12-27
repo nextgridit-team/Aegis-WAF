@@ -190,6 +190,9 @@ type App struct {
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
 	backlogSampleFailing          atomic.Bool
+	storageSnapshot               atomic.Pointer[storageStatus]
+	storageSampleFailures         atomic.Int64
+	storageSampleFailing          atomic.Bool
 	liveTotals                    liveTotalsShare
 	liveSummaryShare              liveSummaryShare
 	// simulationEngines is a test seam: production leaves it nil so a
@@ -204,6 +207,10 @@ type App struct {
 	// compiling its own copy. Production leaves it nil, so every compile
 	// runs compileManagedSignatures.
 	testCompileEngine func(set signatureSet, options managedSignatureOptions) (*managedSignatureRuntime, managedSignatureOptions, error)
+	// ruleClock is a test seam: production leaves it nil and rule expiry is
+	// compared against the request arrival time; a test may supply a clock
+	// to observe expiry without waiting for the wall clock.
+	ruleClock func() time.Time
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
