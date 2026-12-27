@@ -37,6 +37,8 @@ type policySummaryView struct {
 	Applications                json.RawMessage         `json:"applications"`
 	Counts                      policyCounts            `json:"counts"`
 	ClientRiskZeroWeightsNotice bool                    `json:"client_risk_zero_weights_notice"`
+	CreatedBy                   string                  `json:"created_by"`
+	UpdatedBy                   string                  `json:"updated_by"`
 	RuleSetUpdate               *policyRuleSetUpdate    `json:"rule_set_update,omitempty"`
 	RuleSetRollback             *policyRuleSetRollback  `json:"rule_set_rollback,omitempty"`
 	RuleSetWatch                *policyRuleSetWatchView `json:"rule_set_watch,omitempty"`
@@ -44,7 +46,14 @@ type policySummaryView struct {
 
 // policyListProjection is the shared policy list projection for complete
 // reads: built-in provenance and application assignments beside the spec.
-const policyListProjection = "(SELECT key FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in_key,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications"
+const policyListProjection = "(SELECT key FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in_key,EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in,coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications," + policyProvenanceColumns
+
+// policyProvenanceColumns names the actor that created a policy and the actor
+// of its current revision (#557): created_by comes from the earliest recorded
+// revision and updated_by from the revision matching the stored revision, with
+// the audit trail as a fallback when history is unavailable. The revision
+// field already names the revision updated_by introduced.
+const policyProvenanceColumns = "coalesce((SELECT pr.actor FROM policy_revisions pr WHERE pr.policy_id=p.id ORDER BY pr.revision LIMIT 1),(SELECT a.actor FROM audit_events a WHERE a.resource=p.id::text AND a.action LIKE 'policy.%' ORDER BY a.id LIMIT 1),'') AS created_by,coalesce((SELECT pr.actor FROM policy_revisions pr WHERE pr.policy_id=p.id AND pr.revision=p.revision),(SELECT a.actor FROM audit_events a WHERE a.resource=p.id::text AND a.action LIKE 'policy.%' ORDER BY a.id DESC LIMIT 1),'') AS updated_by"
 
 // policyListScopeClause restricts a policy read to policies assigned to one
 // of the caller's applications. A nil scope keeps the workspace-wide read.
@@ -88,6 +97,7 @@ func policySummaryQuery(where string) string {
 		"(SELECT key FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in_key," +
 		"EXISTS(SELECT 1 FROM built_in_policies builtin WHERE builtin.policy_id=p.id) AS built_in," +
 		"coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications," +
+		policyProvenanceColumns + "," +
 		listRuleCountExpr() + " AS rules," + listExclusionCountExpr() + " AS exclusions," +
 		"CASE WHEN jsonb_typeof(p.spec->'groups')='array' THEN jsonb_array_length(p.spec->'groups') ELSE 0 END AS groups," +
 		policyZeroWeightsNoticeExpr() + " AS client_risk_zero_weights_notice," + policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + where + " ORDER BY p.id"
@@ -108,7 +118,7 @@ func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where 
 		var view policySummaryView
 		var applications, curationRaw, rollbackRaw, watchSettingsRaw, watchLatestRaw []byte
 		var setID, setName, setVersion string
-		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw, &watchSettingsRaw, &watchLatestRaw); e != nil {
+		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.CreatedBy, &view.UpdatedBy, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw, &watchSettingsRaw, &watchLatestRaw); e != nil {
 			return e
 		}
 		view.Applications = json.RawMessage(applications)
