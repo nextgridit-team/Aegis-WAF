@@ -58,7 +58,13 @@ func xmlTextCandidates(tx types.Transaction) (out []decodeCandidate, limit bool)
 			if errors.Is(err, errAegisXMLDepth) {
 				return out, true
 			}
-			if !errors.Is(err, errAegisXMLNotDocument) {
+			// A read that still produced joined element text stands beside a
+			// policy error, most often an entity reference beyond the XML 1.0
+			// set: the decoder reads it the way a lenient DOM reader does, so
+			// that text is what the application joins and it is kept. A read
+			// that produced nothing cannot be joined and is left to the raw
+			// value's own inspection.
+			if !errors.Is(err, errAegisXMLNotDocument) && len(read.joined) == 0 {
 				continue
 			}
 		}
