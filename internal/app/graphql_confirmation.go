@@ -35,8 +35,9 @@ const (
 )
 
 // graphqlArgumentName matches the GraphQL-over-HTTP argument names: the query
-// parameter, and json.query or json.<n>.query in JSON bodies (batches).
-var graphqlArgumentName = regexp.MustCompile(`^(?:json\.(?:[0-9]{1,4}\.)?)?query$`)
+// parameter, and json.query or json.<n>.query in JSON bodies (batches, at
+// every index).
+var graphqlArgumentName = regexp.MustCompile(`^(?:json\.(?:[0-9]+\.)?)?query$`)
 
 // graphqlConfirmable reports whether a rule's weight on a valid GraphQL
 // document is grammar noise: regex command-injection, XSS and SQLi rules. The
@@ -63,16 +64,18 @@ type graphqlDocument struct {
 // graphqlArguments returns the request's GraphQL documents in two views.
 // documents maps every argument name the confirmation reads to the decoded
 // string literals of each raw value that parses as a valid executable
-// document: the literal pass inspects these whatever the threshold decided.
-// confirmed maps the names whose every value parsed — the documents whose
-// grammar weight the threshold may waive. A request that would confirm more
-// than graphqlMaxDocuments documents confirms none of them, so the cap's
-// boundary is a count and never the argument iteration order (#176); the
-// literals of every value that parsed are returned for inspection either
-// way. A name whose values cannot be read literally — a spelling the engine
-// folds to the same PHP argument name — confirms nothing (#530): FindString
-// also reads those spellings, and what it returns is inspected but never
-// waived.
+// document: the literal pass inspects these whatever the threshold decided,
+// and a value written with an escape under any other name is read for that
+// view alone (escapedDocument), so the name decides what is confirmed,
+// never what is inspected. confirmed maps the names whose every value
+// parsed — the documents whose grammar weight the threshold may waive. A
+// request that would confirm more than graphqlMaxDocuments documents
+// confirms none of them, so the cap's boundary is a count and never the
+// argument iteration order (#176); the literals of every value that parsed
+// are returned for inspection either way. A name whose values cannot be
+// read literally — a spelling the engine folds to the same PHP argument
+// name — confirms nothing (#530): FindString also reads those spellings,
+// and what it returns is inspected but never waived.
 func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*graphqlDocument) {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
@@ -86,7 +89,11 @@ func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*gr
 	checked := map[string]bool{}
 	for _, match := range state.Variables().Args().FindAll() {
 		key := match.Key()
-		if checked[key] || !graphqlArgumentName.MatchString(key) {
+		if !graphqlArgumentName.MatchString(key) {
+			collectEscapedDocument(documents, key, match.Value())
+			continue
+		}
+		if checked[key] {
 			continue
 		}
 		checked[key] = true
@@ -102,6 +109,37 @@ func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*gr
 		confirmed = nil
 	}
 	return documents, confirmed
+}
+
+// escapedDocument reads a GraphQL document written with an escape under an
+// argument name the confirmation does not confirm. The name decides only
+// what is confirmed, never what is inspected: a value written with an
+// escape is decoded only by the document's own grammar, so it is read here,
+// while without one the text stands in the value as it is and the main pass
+// reads it there. A value that does not parse is left to ordinary scoring.
+func escapedDocument(key, value string) *graphqlDocument {
+	if !strings.Contains(value, `\`) || !strings.Contains(value, "{") {
+		return nil
+	}
+	literals, ok := parseGraphQL(value)
+	if !ok {
+		return nil
+	}
+	return &graphqlDocument{key: key, literals: literals}
+}
+
+// collectEscapedDocument adds the document an escaped value under a name
+// the confirmation does not confirm holds to the inspection view; a name
+// with several values contributes each value's literals.
+func collectEscapedDocument(documents map[string]*graphqlDocument, key, value string) {
+	document := escapedDocument(key, value)
+	if document == nil {
+		return
+	}
+	if prior := documents[key]; prior != nil {
+		document.literals = append(prior.literals, document.literals...)
+	}
+	documents[key] = document
 }
 
 // graphqlArgumentDocuments reads one argument name's values: the document
