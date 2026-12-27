@@ -26,6 +26,17 @@ const curatedReviewReason = "Curated sets need a review of their selected detect
 // of which compiles two complete configuration snapshots in the gateway process.
 const ruleSetPreviewWorkLimit = 2
 
+// snapshotOverrides carries in-memory replacements into buildSnapshot through
+// the context, so a preview evaluates a candidate policy and signature set
+// without storing either first. A zero value changes nothing.
+type snapshotOverrides struct {
+	PolicyID   int64
+	PolicySpec *policySpec
+	ManagedSet *signatureSet
+}
+
+type snapshotOverridesKey struct{}
+
 type policyRuleSetRef struct {
 	SetID         string
 	Name          string
@@ -499,7 +510,8 @@ func (a *App) policyRuleSetSnapshots(ctx context.Context, tx pgx.Tx, id int64, c
 		return nil, nil, e
 	}
 	overrides := snapshotOverrides{PolicyID: id, PolicySpec: &candidate, ManagedSet: &target}
-	next, e := a.buildSnapshotWithOverrides(ctx, tx, version+1, overrides)
+	candidateCtx := context.WithValue(ctx, snapshotOverridesKey{}, overrides)
+	next, e := a.buildSnapshot(candidateCtx, tx, version+1)
 	if e != nil {
 		return nil, nil, apiError{409, "the policy cannot switch to the bundled set: " + e.Error()}
 	}

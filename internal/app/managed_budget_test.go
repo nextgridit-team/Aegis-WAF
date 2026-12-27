@@ -185,7 +185,7 @@ func TestLoadManagedSignaturesAcceptsUnboundedConfigurations(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer tx.Rollback(context.Background())
-	if e = a.loadManagedSignatures(context.Background(), tx, next, nil); e != nil {
+	if e = a.loadManagedSignatures(context.Background(), tx, next); e != nil {
 		t.Fatalf("distinct configurations must load without a count guard: %s", e)
 	}
 	distinct := map[string]bool{}

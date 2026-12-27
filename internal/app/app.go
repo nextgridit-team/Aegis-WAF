@@ -399,24 +399,9 @@ func (a *App) refresh(ctx context.Context) error {
 	return nil
 }
 
-// snapshotOverrides substitutes stored state while compiling a candidate
-// snapshot, so a preview can evaluate a policy and a signature set that are
-// not (yet) stored in the database.
-type snapshotOverrides struct {
-	PolicyID   int64
-	PolicySpec *policySpec
-	ManagedSet *signatureSet
-}
-
 // buildSnapshot compiles a complete candidate without committing database state
 // or changing the active pointer. Refresh and offline simulation share it.
 func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*snapshot, error) {
-	return a.buildSnapshotWithOverrides(ctx, tx, version, snapshotOverrides{})
-}
-
-// buildSnapshotWithOverrides compiles a candidate snapshot with optional
-// in-memory replacements for one policy's spec and one signature set.
-func (a *App) buildSnapshotWithOverrides(ctx context.Context, tx pgx.Tx, version int64, overrides snapshotOverrides) (*snapshot, error) {
 	// Certificates restored from a configuration bundle carry the public
 	// chain only (private keys are never exported), so rows without sealed
 	// key material provide no TLS here. A site restored with such a
@@ -534,7 +519,7 @@ func (a *App) buildSnapshotWithOverrides(ctx context.Context, tx pgx.Tx, version
 	if e = loadCanaryCredentials(ctx, tx, next); e != nil {
 		return nil, e
 	}
-	if e = a.loadPolicyBindings(ctx, tx, next, overrides.PolicyID, overrides.PolicySpec); e != nil {
+	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	if e = loadTemporaryBlocks(ctx, tx, next); e != nil {
@@ -547,7 +532,7 @@ func (a *App) buildSnapshotWithOverrides(ctx context.Context, tx pgx.Tx, version
 		return nil, e
 	}
 	wireDeceptionActions(next)
-	if e = a.loadManagedSignatures(ctx, tx, next, overrides.ManagedSet); e != nil {
+	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {
 		return nil, e
 	}
 	if e = a.loadGeo(ctx, tx, next); e != nil {
