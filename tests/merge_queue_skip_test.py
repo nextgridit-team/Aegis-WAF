@@ -8,6 +8,7 @@ against a local stand-in for the GitHub API, and the workflow wiring around it
 is checked.
 """
 import http.server
+import importlib.util
 import json
 import os
 import re
@@ -22,6 +23,11 @@ _ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = _ROOT / ".github" / "workflows"
 IMAGE = WORKFLOWS / "image.yml"
 PR_INTEGRATION = WORKFLOWS / "pr-integration.yml"
+_MATRIX_SCRIPT = _ROOT / "tests" / "matrix_tests.py"
+_MATRIX_SPEC = importlib.util.spec_from_file_location("matrix_tests", _MATRIX_SCRIPT)
+assert _MATRIX_SPEC is not None and _MATRIX_SPEC.loader is not None
+matrix_tests = importlib.util.module_from_spec(_MATRIX_SPEC)
+_MATRIX_SPEC.loader.exec_module(matrix_tests)
 
 COMMIT = "3a81e347794b75cea90c1fc153124a6c7663d220"
 OTHER_COMMIT = "0323e91f967d5dd815c7ecb06409df266a839cdd"
@@ -796,6 +802,129 @@ class WorkflowWiringTests(unittest.TestCase):
         jobs = job_blocks(text)
         self.assertIn(f"    name: {INTEGRATION_SUITE}", jobs["integration"])
         self.assertIn(f"    name: {MATRICES_SUITE}", jobs["matrices"])
+
+
+class MatrixPartsWorkflowTests(unittest.TestCase):
+    """The matrix tests run in side-by-side parts under one final required check."""
+
+    GUARD_STEP = "Confirm every matrix test part passed"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.text = PR_INTEGRATION.read_text(encoding="utf-8")
+        cls.jobs = job_blocks(cls.text)
+        cls.parts = len(matrix_tests.MATRIX_PARTS)
+        cls.part_jobs = [f"matrix-part-{number}" for number in range(1, cls.parts + 1)]
+
+    def test_one_job_runs_each_declared_part_once(self) -> None:
+        scheduled = sorted(name for name in self.jobs if name.startswith("matrix-part-"))
+        self.assertEqual(scheduled, sorted(self.part_jobs))
+        covered = set()
+        for number, job_id in enumerate(self.part_jobs, start=1):
+            with self.subTest(job=job_id):
+                command = step_run(
+                    self.jobs[job_id], f"Run matrix test part {number} without race"
+                )
+                self.assertEqual(
+                    command, f"python3 tests/matrix_tests.py run --part {number}"
+                )
+                covered.add(number)
+        self.assertEqual(covered, set(range(1, self.parts + 1)))
+
+    def test_parts_are_gated_checkout_the_repository_and_keep_a_shorter_test_timeout(self) -> None:
+        for job_id in self.part_jobs:
+            with self.subTest(job=job_id):
+                block = self.jobs[job_id]
+                self.assertEqual(
+                    job_if(block),
+                    "${{ always() && needs.scope.outputs.documentation-only != 'true' }}",
+                )
+                needs = [
+                    line.strip()
+                    for line in block.splitlines()
+                    if line.strip().startswith("needs:")
+                ]
+                self.assertEqual(needs, ["needs: scope"])
+                self.assertIn("actions/checkout@", block)
+                self.assertIn("persist-credentials: false", block)
+                self.assertIn("actions/setup-go@", block)
+                self.assertIn("go-version-file: go.mod", block)
+                self.assertNotIn("permissions:", block)
+                limits = [
+                    int(line.split(":", 1)[1].strip())
+                    for line in block.splitlines()
+                    if line.strip().startswith("timeout-minutes:")
+                ]
+                self.assertEqual(len(limits), 1, block)
+                self.assertLess(
+                    matrix_tests.PART_TIMEOUT_MINUTES,
+                    limits[0],
+                    "the Go timeout must be shorter than the job limit",
+                )
+
+    def test_final_required_check_waits_for_every_part_and_adds_no_permission(self) -> None:
+        block = self.jobs["matrices"]
+        self.assertIn(f"    name: {MATRICES_SUITE}", block)
+        needs = [
+            line.strip()
+            for line in block.splitlines()
+            if line.strip().startswith("needs:")
+        ]
+        self.assertEqual(needs, [f"needs: [scope, {', '.join(self.part_jobs)}]"])
+        self.assertEqual(
+            job_if(block),
+            "${{ always() && needs.scope.outputs.documentation-only != 'true' }}",
+        )
+        self.assertNotIn("continue-on-error", block)
+        self.assertIn("timeout-minutes: 5", block)
+        self.assertEqual(top_level(self.text, "permissions").strip(), "contents: read")
+        for job_id, job_block in self.jobs.items():
+            with self.subTest(job=job_id):
+                self.assertNotIn("permissions:", job_block)
+
+    def test_final_check_reads_every_part_result(self) -> None:
+        step = step_block(self.jobs["matrices"], self.GUARD_STEP)
+        for number, job_id in enumerate(self.part_jobs, start=1):
+            with self.subTest(part=number):
+                self.assertIn(
+                    f"PART_{number}_RESULT: ${{{{ needs.{job_id}.result }}}}", step
+                )
+
+    def guard_environment(self, **overrides: str) -> dict[str, str]:
+        environment = {
+            "PATH": f"/usr/bin{os.pathsep}/bin",
+            "HOME": tempfile.gettempdir(),
+        }
+        for number in range(1, self.parts + 1):
+            environment[f"PART_{number}_RESULT"] = "success"
+        environment.update(overrides)
+        return environment
+
+    def run_guard(self, **overrides: str) -> subprocess.CompletedProcess:
+        script = step_script(self.jobs["matrices"], self.GUARD_STEP)
+        return subprocess.run(
+            ["bash", "-c", script],
+            env=self.guard_environment(**overrides),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    def test_final_check_passes_only_when_every_part_succeeded(self) -> None:
+        completed = self.run_guard()
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+
+    def test_final_check_fails_when_a_part_failed_was_skipped_or_was_cancelled(self) -> None:
+        for number in range(1, self.parts + 1):
+            for result in ("failure", "skipped", "cancelled", "missing"):
+                value = "" if result == "missing" else result
+                with self.subTest(part=number, result=result):
+                    completed = self.run_guard(**{f"PART_{number}_RESULT": value})
+                    output = completed.stdout + completed.stderr
+                    self.assertNotEqual(completed.returncode, 0, output)
+                    self.assertEqual(output.count("::error::"), 1, output)
+                    self.assertIn(f"part {number}", output)
 
 
 if __name__ == "__main__":
