@@ -167,12 +167,17 @@ async function fetchState(): Promise<State> {
   addressInventory = await addressUI.load();
   return { sites, protection_totals, certs, accounts, jobs, gateway, dns };
 }
-function notice(message: string, error = false) {
+function notice(message: string, error: boolean | "warning" = false) {
   const area =
     document.querySelector<HTMLDivElement>("#editor[open] #form-message") ||
     document.querySelector<HTMLDivElement>("#message");
-  if (area)
-    area.innerHTML = `<div class="notice ${error ? "error" : ""}" role="${error ? "alert" : "status"}">${icon(error ? "activity" : "check")}<span>${esc(message)}</span></div>`;
+  if (area) {
+    const isError = error === true;
+    const isWarning = error === "warning";
+    const cls = isError ? "error" : isWarning ? "warning" : "";
+    const mark = isError ? icon("activity") : isWarning ? "" : icon("check");
+    area.innerHTML = `<div class="notice ${cls}" role="${isError ? "alert" : "status"}">${mark}<span>${esc(message)}</span></div>`;
+  }
 }
 async function handleError(error: unknown) {
   if (error instanceof APIError && error.status === 401) {

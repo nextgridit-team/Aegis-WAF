@@ -780,7 +780,14 @@ CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
 CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
 INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
 
--- Version 59: opt-in rule set watching (#717). A policy may opt in to watch a
+-- Version 59: optional bounded technology labels per application (#551). An
+-- application names the stack it runs so an agent can find which protected
+-- application a CVE exposes; an application without labels stores an empty
+-- list. Technology-scoped catalogue guards enforce against these labels.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+
+-- Version 60: opt-in rule set watching (#717). A policy may opt in to watch a
 -- newer bundled rule set beside its current one for a bounded window before
 -- the policy switches to it. The setting names the window, the traffic floor
 -- and the result that allows the switch; one watch row records each run and
@@ -832,4 +839,4 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
   candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
-INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (60) ON CONFLICT DO NOTHING;
