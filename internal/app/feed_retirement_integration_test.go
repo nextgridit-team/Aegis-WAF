@@ -41,6 +41,16 @@ func signedSelectionRelease(t *testing.T, authority testReleaseAuthority, spec s
 	return &followRelease{manifest: retirementJSON(t, manifest), archive: archive, etag: fmt.Sprintf("selection-%d", spec.revision)}
 }
 
+// bumpRuleRevision increments one fixture rule's numeric revision.
+func bumpRuleRevision(t *testing.T, rule map[string]any) {
+	t.Helper()
+	revision, ok := rule["revision"].(float64)
+	if !ok {
+		t.Fatal("fixture rule has no numeric revision")
+	}
+	rule["revision"] = int(revision) + 1
+}
+
 func retirementFiles(t *testing.T) (map[string][]byte, []string) {
 	t.Helper()
 	_, files := communityFixture(t)
@@ -132,10 +142,10 @@ func TestCommunityRetirementAndSelectionSync(t *testing.T) {
 	decodeRetirementJSON(t, files[newID+".json"], &newRule)
 	oldRule["schema_version"] = 2
 	oldRule["deprecated_by"] = newID
-	oldRule["revision"] = int(oldRule["revision"].(float64)) + 1
+	bumpRuleRevision(t, oldRule)
 	newRule["schema_version"] = 2
 	newRule["supersedes"] = []string{oldID}
-	newRule["revision"] = int(newRule["revision"].(float64)) + 1
+	bumpRuleRevision(t, newRule)
 	oldRaw := retirementJSON(t, oldRule)
 	newRaw := retirementJSON(t, newRule)
 	retiredFiles[oldID+".json"] = oldRaw
