@@ -7,7 +7,7 @@ An administrator enables **Agent access**, creates a named expiring key and choo
 | Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets` | Always available: application/policy/rule/certificate metadata, aggregates, status and audit/history; no request records or client addresses |
 | Evidence | `get_attack_summary`, `list_access_logs`, `get_request_details`, `explain_request`, `list_evidence`, `replay_rule` | Live traffic summary and event tail (request records and client addresses), retained samples, details containing samples, offline replay, read-only request decision explanations |
 | Draft | `propose_rule` | Create disabled custom rule proposals |
-| Enforce | `activate_rule`, `disable_rule`, `save_policy` | Modify/activate/disable/rollback rules, policies, signatures and feeds; these convenience tools sit beside `management_operation` |
+| Enforce | `activate_rule`, `disable_rule`, `block_temporary`, `cancel_temporary_block`, `save_policy` | Modify/activate/disable/rollback rules, policies, signatures and feeds, and place or cancel temporary per-application blocks; these convenience tools sit beside `management_operation` |
 | Configuration | — | Applications, routing/headers/proxy trust/exemptions, address objects/groups, Geo, shared rate-state and traffic settings; can affect security boundaries |
 | Certificates | — | Upload/replace/delete certs, DNS credentials, issuance/jobs and directory lookup (only through `management_operation`: it contacts the CA); no stored secret readback |
 | Agent administration | — | Read existing key metadata, revoke keys, enable/disable endpoint; cannot create keys/accounts |
@@ -28,7 +28,7 @@ Handle failures:
 - 429/busy: back off and retry within the operator's budget; do not start parallel retry storms.
 - 503/database errors: retain the intended change, report failure accurately and retry later if authorized. Do not report a successful mutation without readback.
 
-MCP operation errors are also returned as tool results with `isError=true`; read the error rather than treating a transport success as a successful operation. The transport is stateless: a load balancer can route requests to any replica. It permits eight concurrent MCP HTTP requests per replica with a 30-second deadline; long tasks such as queued Geo sync need later status polling.
+MCP operation errors are also returned as tool results with `isError=true`; read the error rather than treating a transport success as a successful operation. The transport is stateless: a load balancer can route requests to any replica. It admits up to 64 concurrent MCP HTTP requests per replica (24 per key, 16 authorization checks); a full request waits up to two seconds, then receives HTTP 429 with Retry-After. Simulations keep two concurrent runs per replica. Requests have a 30-second deadline; long tasks such as queued Geo sync need later status polling.
 
 Read keys can also authenticate management HTTPS `/metrics` scrapes even while MCP is disabled. Source restrictions, expiry and revocation still apply. Metrics contain no request payloads or client-IP labels.
 
