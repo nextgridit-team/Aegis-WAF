@@ -99,6 +99,10 @@ func (e clientRiskEvidence) counts() [riskSignalCount]int {
 	if e.challengeFailed {
 		counts[riskSignalChallengeFailures] = 1
 	}
+	intelligence := botIntelligenceCounts(e.signals)
+	counts[riskSignalSessionBehaviour] = intelligence[0]
+	counts[riskSignalEndpointSequences] = intelligence[1]
+	counts[riskSignalBotReputation] = intelligence[2]
 	for _, signal := range e.signals {
 		switch signal {
 		case "client_rate", "endpoint_rate", "fingerprint_rate":

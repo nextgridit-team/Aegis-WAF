@@ -43,6 +43,13 @@ const (
 )
 
 var (
+	// statementNumber matches a number before a statement verb: a plain
+	// number, a decimal or exponent, an ordinal suffix and a comma directly
+	// behind it (issue #604).
+	statementNumber = `[0-9]+(?:\.[0-9]+)?(?:[a-z]+[0-9]*)?[.,)]?`
+	// statementComment is a SQL comment standing in place of white space
+	// between a verb and its first word (issue #604).
+	statementComment = `/[*][^*]*[*]+(?:[^/*][^*]*[*]+)*/|--[^\n]*\n?|#[^\n]*\n?`
 	// statementVerb is the branch of rule 942360 and of detection pack rules
 	// 600140 and 600150 for a verb behind the start of a line and signs, or
 	// behind a number that follows words on the same line. It also names the
@@ -51,7 +58,7 @@ var (
 	// first group holds verbs that always count. The exception reads every line
 	// 600140 matches; CRS 942360 itself reads the branch only at the start of
 	// the value since Coraza v3.9.0.
-	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?[0-9]+[.)]?[\s\x0b]+)(?:(alter|union[\s\x0b]*(?:all|sele|distin)|(?:truncate|desc)[\s\x0b]+[@0-9a-z_*])|((?:create|delete|drop|insert|load|rename|select|update|union|grant|merge|backup|use)[\s\x0b]+[@0-9a-z_*]|exec(?:ute)?\b[\s\x0b]*(?:['"@(]|[0-9a-z_])|shutdown\b))`)
+	statementVerb = regexp.MustCompile(`(?ism)(?:^(?:json\.)?[^a-z_]+|[a-z][a-z0-9_]*[ 	,;:(\[-]+(?:json\.)?` + statementNumber + `[\s\x0b]+)(?:(alter|union(?:[\s\x0b]|` + statementComment + `)*(?:all|sele|distin)|(?:truncate|desc)(?:[\s\x0b]|` + statementComment + `)+[@0-9a-z_*])|((?:create|delete|drop|insert|load|rename|select|update|union|grant|merge|backup|use)(?:[\s\x0b]|` + statementComment + `)+[@0-9a-z_*]|exec(?:ute)?\b(?:[\s\x0b]|` + statementComment + `)*(?:['"@(]|[0-9a-z_])|shutdown\b))`)
 	// statementOther covers the other parts of the rule, and encoded characters,
 	// which the rule decodes before it looks at the text.
 	statementOther = regexp.MustCompile(`(?is)%(?:[0-9a-f]{2}|u)|load_file|group_concat|regexp|(?:alter|create|truncate|update|rename|delete|desc|insert|select|load)[\s\x0b]+char|end[\s\x0b]*\)|["'0-9A-Z_-z][\s\x0b]+as\b[\s\x0b]*["'0-9A-Z_-z]+[\s\x0b]*\bfrom`)

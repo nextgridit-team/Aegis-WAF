@@ -20,7 +20,10 @@ import (
 // changes the response; the only mutation is restoring a bounded request body
 // so the rest of the pipeline still forwards the complete body.
 
-var errContractJSONLimit = errors.New("contract JSON validation limit")
+var (
+	errContractJSONLimit     = errors.New("contract JSON validation limit")
+	errContractJSONDuplicate = errors.New("contract JSON duplicate key")
+)
 
 // contractMatchResult describes how a request's method and path matched the
 // compiled path-template trie.
@@ -102,6 +105,9 @@ func contractAdvanceStep(step contractWalkStep, segments []string, method string
 	var next []contractWalkStep
 	for i := len(step.node.params) - 1; i >= 0; i-- {
 		param := step.node.params[i]
+		if segment == "" {
+			continue
+		}
 		captured := make(map[string]string, len(step.captured)+1)
 		for key, value := range step.captured {
 			captured[key] = value
@@ -209,33 +215,65 @@ func contractParameterRaw(r *http.Request, param contractParamValidator, capture
 		}
 		return []string{value}, true
 	case "query":
-		return contractQueryParameter(param.Name, query)
+		return contractQueryParameter(param, query)
 	case "header":
 		values := r.Header.Values(param.Name)
 		return values, len(values) > 0
 	case "cookie":
-		cookie, e := r.Cookie(param.Name)
-		if e != nil {
-			return nil, false
-		}
-		return []string{cookie.Value}, true
+		values := contractCookieValues(r, param.Name)
+		return values, len(values) > 0
 	}
 	return nil, false
 }
 
-// contractQueryParameter finds a query parameter by name, or by the bracket
-// or dotted prefix forms used by serializations this validator flags as
-// unsupported, so those are still seen and reported instead of ignored.
-func contractQueryParameter(name string, query url.Values) ([]string, bool) {
-	if values := query[name]; len(values) > 0 {
+// contractCookieValues collects every cookie value sent under one name, from
+// one header or several. Cookie array parameters repeat the name, so reading
+// only the first would leave later values uninspected.
+func contractCookieValues(r *http.Request, name string) []string {
+	var values []string
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == name {
+			values = append(values, cookie.Value)
+		}
+	}
+	return values
+}
+
+// contractQueryParameter finds a query parameter under its exact name. The
+// bracket (name[...]) and dotted (name.key) forms used by serializations this
+// validator refuses to decode are still surfaced so the parameter's anomaly is
+// recorded instead of ignored; for a supported scalar or flat array parameter
+// they are just undeclared query keys and never satisfy presence.
+func contractQueryParameter(param contractParamValidator, query url.Values) ([]string, bool) {
+	if values := query[param.Name]; len(values) > 0 {
 		return values, true
 	}
+	if !contractParameterExtendedForm(param) {
+		return nil, false
+	}
 	for key := range query {
-		if strings.HasPrefix(key, name+"[") || strings.HasPrefix(key, name+".") {
+		if strings.HasPrefix(key, param.Name+"[") || strings.HasPrefix(key, param.Name+".") {
 			return []string{""}, true
 		}
 	}
 	return nil, false
+}
+
+// contractParameterExtendedForm reports whether a parameter's declared shape
+// is one this validator refuses to decode.
+func contractParameterExtendedForm(param contractParamValidator) bool {
+	if param.Problem != "" {
+		return true
+	}
+	role := contractTypeRole(contractSchemaTypes(param.Schema))
+	if role == "object" {
+		return true
+	}
+	if role != "array" {
+		return false
+	}
+	itemRole := contractTypeRole(contractSchemaTypes(contractArrayItemSchema(param.Schema)))
+	return itemRole == "object" || itemRole == "array"
 }
 
 // coerceParameter turns raw serialized parameter values into the typed value
@@ -543,6 +581,10 @@ func (cv *contractValidation) validateJSONBody(payload []byte, schema *contractS
 			cv.failAnomaly("body", problem)
 			return
 		}
+		if problem == errContractJSONDuplicate.Error() {
+			cv.record("body", "invalid_json", "duplicate key")
+			return
+		}
 		cv.record("body", "invalid_json", "")
 		return
 	}
@@ -557,6 +599,9 @@ func contractDecodeJSON(payload []byte) (any, string) {
 	if e != nil {
 		if errors.Is(e, errContractJSONLimit) {
 			return nil, e.Error()
+		}
+		if errors.Is(e, errContractJSONDuplicate) {
+			return nil, errContractJSONDuplicate.Error()
 		}
 		return nil, "invalid JSON"
 	}
@@ -601,6 +646,9 @@ func contractDecodeJSONObject(decoder *json.Decoder, depth int, nodes *int) (any
 		key, ok := keyToken.(string)
 		if !ok {
 			return nil, errors.New("invalid JSON object key")
+		}
+		if _, duplicate := object[key]; duplicate {
+			return nil, errContractJSONDuplicate
 		}
 		value, e := contractDecodeJSONValue(decoder, depth+1, nodes)
 		if e != nil {

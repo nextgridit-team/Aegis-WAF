@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "verified-crawler-passthrough",
+  "description": "A client whose gateway address reverse-resolves and forward-confirms to the vendor crawler domain claims the Googlebot user agent. With the verified-crawler signal set to allow, the verified claim passes the bot challenge and the access row records the verifying method.",
+  "host": "example.com",
+  "client": "host",
+  "policy": {
+    "mode": "block",
+    "bot_enabled": true,
+    "bot_challenge": {"enabled": true, "verified_crawler_mode": "allow"},
+    "bot_intelligence": {"session_behaviour": "off", "endpoint_sequences": "off", "reputation": "signal"},
+    "client_risk": {"mode": "observe"}
+  },
+  "fp_check": "legit-corpus",
+  "requests": [
+    {"method": "GET", "path": "/", "user_agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "accept": "text/html", "delay_ms": 200},
+    {"method": "GET", "path": "/pricing", "user_agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "accept": "text/html", "delay_ms": 200}
+  ],
+  "expect": {
+    "statuses": [200],
+    "signals": ["verified_crawler_rdns"]
+  }
+}
