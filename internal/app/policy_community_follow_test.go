@@ -290,24 +290,49 @@ func TestCommunityScheduledFollowEnforcement(t *testing.T) {
 
 func TestCommunityFollowMigration(t *testing.T) {
 	t.Parallel()
-	a, _, _, _, _ := captchaFixture(t)
+	a, _, api, site, _ := captchaFixture(t)
 	ctx := context.Background()
 	var baseline int64
 	if e := a.db.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key='baseline-protection'").Scan(&baseline); e != nil {
 		t.Fatal(e)
 	}
 	spec, _ := readFollowingPolicy(t, a, baseline)
+	ids := []int64{}
+	rows, e := a.db.Query(ctx, "SELECT id FROM rule_catalog WHERE available ORDER BY id")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			t.Fatal(e)
+		}
+		ids = append(ids, id)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	// A policy holding every active official rule, used as the migrated
+	// complete-selection fixture.
+	fullPolicy := mustID(t, api.call("POST", "/api/policies", policyInput{Spec: policySpecInput{Name: "Complete official selection", Mode: "observe", RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, Community: &policyCommunityInput{Enabled: true, RuleIDs: ids, UpdateMode: "pinned"}}, Applications: []policyAssignment{{SiteID: site, SourceCIDRs: []string{}}}}, 200))
+	fullSpec, _ := readFollowingPolicy(t, a, fullPolicy)
+	old := fullSpec.Community.Rules
 	legacyRaw, _ := community.Files.ReadFile("manifest.json")
 	var legacy ruleManifest
-	json.Unmarshal(legacyRaw, &legacy)
-	wanted := map[string]bool{}
-	for _, r := range legacy.Rules {
-		wanted[r.ID] = true
+	if e := json.Unmarshal(legacyRaw, &legacy); e != nil {
+		t.Fatal(e)
 	}
-	old := []policyRule{}
-	for _, r := range spec.Community.Rules {
-		if wanted[r.Feed.EntryID] {
-			old = append(old, r)
+	wanted := map[string]bool{}
+	for _, entry := range legacy.Rules {
+		wanted[entry.ID] = true
+	}
+	legacySelection := []policyRule{}
+	for _, rule := range old {
+		if wanted[rule.Feed.EntryID] {
+			legacySelection = append(legacySelection, rule)
 		}
 	}
 	for _, tc := range []struct {
@@ -317,6 +342,7 @@ func TestCommunityFollowMigration(t *testing.T) {
 		want             string
 	}{
 		{"old full feed after download", old, false, false, "follow"},
+		{"frozen legacy full feed", legacySelection, false, false, "follow"},
 		{"disabled full feed", old, true, false, "follow"},
 		{"custom subset", old[:1], false, false, "pinned"},
 		{"scoped full selection", old, false, true, "pinned"},

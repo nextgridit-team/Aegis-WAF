@@ -283,5 +283,8 @@ func parseCataloguePackage(ctx context.Context, manifest ruleManifest, raw []byt
 	if len(detections) != detectionCount {
 		return nil, nil, invalid("catalogue package detection file count mismatch")
 	}
+	if e := validateCatalogueRetirement(manifest, items); e != nil {
+		return nil, nil, e
+	}
 	return items, detections, nil
 }

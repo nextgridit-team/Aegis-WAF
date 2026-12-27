@@ -449,6 +449,13 @@ func inheritCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	if input.Community != nil && input.Community.UpdateMode == "" && prior.Community != nil {
 		input.Community.UpdateMode = prior.Community.UpdateMode
 	}
+	if input.Community != nil && input.Community.Selection == "" && prior.Community != nil {
+		if prior.Community.Selection != "" {
+			input.Community.Selection = prior.Community.Selection
+		} else if prior.Community.UpdateMode == "follow" {
+			input.Community.Selection = "all"
+		}
+	}
 }
 
 // canaryPriorSpec locks the policy row, checks the expected revision and that

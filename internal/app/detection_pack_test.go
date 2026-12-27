@@ -32,8 +32,11 @@ func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if manifest.SchemaVersion != 4 {
-		t.Fatalf("shipped release must be schema 4 (detections), got %d", manifest.SchemaVersion)
+	if manifest.SchemaVersion != 4 && manifest.SchemaVersion != 5 {
+		t.Fatalf("shipped release must be schema 4 or schema 5 (detections), got %d", manifest.SchemaVersion)
+	}
+	if manifest.Package.Detections == nil {
+		t.Fatal("shipped release must declare a detection pack")
 	}
 	raw, e = os.ReadFile("../../rules/community/" + manifest.Package.Path)
 	if e != nil {

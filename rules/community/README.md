@@ -2,7 +2,7 @@
 
 This directory is the public Aegis workspace feed. `release.json` is a small release descriptor pointing to `community-rules.zip`. Each source JSON file defines one independently versioned rule. The archive contains separate rule files, not one combined rule. Rule packs are labels used for selecting related rules together, not executable plugins.
 
-Rules are partial mitigations selected in policies; the shipped baseline selects all bundled rules and automatically follows official updates after upgrading to the following-mode application version. They include compatibility risks and links to upstream advisories. Runtime patching remains necessary. See [operator workflow and coverage limits](../../docs/rule-feeds.md).
+Rules are partial mitigations selected in policies; the shipped baseline selects the curated recommended set and automatically follows official updates after upgrading to the following-mode application version. They include compatibility risks and links to upstream advisories. Runtime patching remains necessary. See [operator workflow and coverage limits](../../docs/rule-feeds.md).
 
 Anyone may submit a fork/PR or request a rule. Follow the [reviewed contribution workflow](../../docs/rule-contributions.md); tests do not replace maintainer approval.
 
@@ -11,6 +11,7 @@ Anyone may submit a fork/PR or request a rule. Follow the [reviewed contribution
 1. Copy an existing individual rule file. Use a stable unique ID and matching `<id>.json` filename. New rules start at revision 1; increment an existing rule's revision whenever its bytes change, including metadata or formatting.
 2. Describe applicability, coverage, limitations and false positive risk honestly. Include CVEs, technology and public HTTPS primary advisory references. Do not imply full vulnerability coverage from a broad header guard.
 3. Use the [bounded native rule format](../../docs/rules.md). The placeholder scope is replaced for assigned applications; the proposed action is Observe. Policy mode controls enforcement.
+   A rule that retires another uses `schema_version: 2`, `deprecated_by` (the active successor's ID in the same release) and the successor's inverse `supersedes`. Temporary endpoint-containment guards stay out of the default selection; the curated default list lives in `selection.json`.
 4. Include 2–16 regression cases with matching **and** nonmatching requests. Test normal traffic, case variants and near matches. These are harmless matcher inputs, not live exploit attempts.
 5. Validate the rule sources without committing generated artifacts:
 
@@ -18,6 +19,8 @@ Anyone may submit a fork/PR or request a rule. Follow the [reviewed contribution
 python3 scripts/build-rule-feed.py --check --sources
 go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'
 ```
+
+`selection.json` lists the reviewed default selection (`recommended` IDs and a `rationale`). The publisher gate applies the 100-rule ceiling to both the active rules and the recommended list, and requires a release revision bump when the selection changes.
 
 Commit the individual rule file and its tests only. The generated package and
 release descriptor are rebuilt centrally after merges (the community feed

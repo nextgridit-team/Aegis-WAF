@@ -13,6 +13,7 @@ type policyCommunity struct {
 	Enabled      bool         `json:"enabled"`
 	Mode         string       `json:"mode"`
 	UpdateMode   string       `json:"update_mode"`
+	Selection    string       `json:"selection,omitempty"`
 	Technologies []string     `json:"technologies,omitempty"`
 	Rules        []policyRule `json:"rules"`
 	// Deselected records the official rules a follow-mode operator keeps out
@@ -23,6 +24,7 @@ type policyCommunityInput struct {
 	Enabled      bool     `json:"enabled"`
 	Mode         string   `json:"mode"`
 	UpdateMode   string   `json:"update_mode,omitempty"`
+	Selection    string   `json:"selection,omitempty"`
 	RuleIDs      []int64  `json:"rule_ids"`
 	Technologies []string `json:"technologies,omitempty"`
 	// Rules accepts the read view's expanded `rules` array verbatim so a
@@ -168,7 +170,16 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 	if e != nil {
 		return nil, e
 	}
-	out := &policyCommunity{Enabled: input.Enabled, Mode: mode, UpdateMode: updateMode, Technologies: technologies, Rules: []policyRule{}}
+	selection, e := normalizeCommunitySelection(input.Selection)
+	if e != nil {
+		return nil, e
+	}
+	if updateMode != "follow" {
+		selection = ""
+	} else if selection == "" {
+		selection = "recommended"
+	}
+	out := &policyCommunity{Enabled: input.Enabled, Mode: mode, UpdateMode: updateMode, Selection: selection, Technologies: technologies, Rules: []policyRule{}}
 	seen := map[int64]bool{}
 	for _, id := range input.RuleIDs {
 		if id < 1 || seen[id] {
@@ -189,16 +200,16 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 		out.Rules = append(out.Rules, rule)
 	}
 	if out.UpdateMode == "follow" {
-		feedID, rules, e := officialCommunityRules(ctx, tx)
+		feed, e := loadOfficialFeedState(ctx, tx, out.Selection)
 		if e != nil {
 			return nil, e
 		}
-		if feedID != 0 {
+		if feed.FeedID != 0 {
 			// A follow-mode operator may keep official rules out of the
 			// policy; the deselection persists across syncs instead of being
 			// silently resurrected.
 			deselected := map[int64]bool{}
-			for _, rule := range rules {
+			for _, rule := range feed.Rules {
 				deselected[rule.RuleID] = true
 			}
 			for _, id := range input.RuleIDs {
@@ -209,7 +220,7 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 				out.Deselected = append(out.Deselected, id)
 			}
 			sort.Slice(out.Deselected, func(i, j int) bool { return out.Deselected[i] < out.Deselected[j] })
-			out.Rules = followedCommunityRules(out.Rules, feedID, rules, deselected)
+			out.Rules = followedCommunityRules(out.Rules, feed.FeedID, feed.Rules, deselected)
 		}
 	}
 	if input.Enabled && len(out.Rules) == 0 {
@@ -218,25 +229,15 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 	return out, nil
 }
 func communitySelection(ctx context.Context, tx pgx.Tx) (*policyCommunity, error) {
-	rows, e := tx.Query(ctx, "SELECT id FROM rule_catalog WHERE available AND feed_id=(SELECT feed_id FROM built_in_rule_feeds WHERE key='aegis-community') ORDER BY id LIMIT 101")
+	feed, e := loadOfficialFeedState(ctx, tx, "recommended")
 	if e != nil {
 		return nil, e
 	}
-	ids := []int64{}
-	for rows.Next() {
-		var id int64
-		if e = rows.Scan(&id); e != nil {
-			rows.Close()
-			return nil, e
-		}
-		ids = append(ids, id)
+	ids := make([]int64, 0, len(feed.Rules))
+	for _, rule := range feed.Rules {
+		ids = append(ids, rule.RuleID)
 	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return nil, e
-	}
-	return (&App{}).normalizeCommunity(ctx, tx, &policyCommunityInput{Enabled: len(ids) > 0, RuleIDs: ids, UpdateMode: "follow"}, nil)
+	return (&App{}).normalizeCommunity(ctx, tx, &policyCommunityInput{Enabled: len(ids) > 0, RuleIDs: ids, UpdateMode: "follow", Selection: "recommended"}, nil)
 }
 
 // Bundle the shipped feed so the baseline is protected before the first network

@@ -678,3 +678,11 @@ CREATE TABLE IF NOT EXISTS alert_rule_offers(
 );
 INSERT INTO schema_version VALUES (54) ON CONFLICT DO NOTHING;
 
+-- Version 55: rule retirement metadata and curated default selection (#67).
+-- A schema-5 release descriptor names the reviewed default selection; this
+-- column stores that descriptor object for the official feed. Per-rule
+-- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
+-- no existing row is rewritten.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (55) ON CONFLICT DO NOTHING;
+

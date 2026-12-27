@@ -75,6 +75,16 @@ type manifestState struct {
 	Revision  int
 	Digest    string
 	OldDigest string
+	Selection []byte
+}
+
+// manifestSelectionJSON encodes the descriptor's curated selection, or an
+// empty object for releases that carry none.
+func manifestSelectionJSON(manifest ruleManifest) ([]byte, error) {
+	if manifest.Selection == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(manifest.Selection)
 }
 
 // checkManifestRevision reads the feed's committed manifest state and returns
@@ -91,6 +101,9 @@ func checkManifestRevision(ctx context.Context, tx pgx.Tx, commit catalogueCommi
 		return state, e
 	}
 	hash := sha256.Sum256(raw)
+	if state.Selection, e = manifestSelectionJSON(commit.Manifest); e != nil {
+		return state, e
+	}
 	state.Revision = commit.Manifest.Revision
 	state.Digest = hex.EncodeToString(hash[:])
 	state.OldDigest = oldDigest
@@ -199,7 +212,7 @@ func writeCatalogue(ctx context.Context, tx pgx.Tx, commit catalogueCommit, pack
 // publishCatalogue records the new manifest revision and serializes the
 // catalogue change with config writes.
 func publishCatalogue(ctx context.Context, tx pgx.Tx, id int64, state manifestState) error {
-	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET manifest_revision=$2,manifest_digest=$3 WHERE id=$1", id, state.Revision, state.Digest); e != nil {
+	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET manifest_revision=$2,manifest_digest=$3,selection=$4 WHERE id=$1", id, state.Revision, state.Digest, state.Selection); e != nil {
 		return e
 	}
 	// Policy application and MCP receipts depend on catalogue definitions. Serialize
@@ -240,11 +253,11 @@ func commitCatalogue(ctx context.Context, tx pgx.Tx, commit catalogueCommit) err
 }
 func catalogueAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/rule-catalog", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT c.id,c.feed_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.metadata->>'pack' AS pack,c.metadata->'cves' AS cves,f.name AS feed_name,c.available,(f.url='`+communityFeedURL+`' AND EXISTS(SELECT 1 FROM built_in_rule_feeds b WHERE b.key='aegis-community' AND b.feed_id=f.id)) AS official FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available ORDER BY c.id`)
+		return a.list(w, r, `SELECT c.id,c.feed_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.metadata->>'pack' AS pack,c.metadata->'cves' AS cves,f.name AS feed_name,c.available,(coalesce(c.metadata->>'deprecated_by','') <> '') AS retired,coalesce(c.metadata->>'deprecated_by','') AS replaced_by,((f.url='`+communityFeedURL+`' AND EXISTS(SELECT 1 FROM built_in_rule_feeds b WHERE b.key='aegis-community' AND b.feed_id=f.id)) AND (coalesce(jsonb_exists(f.selection->'recommended',c.entry_id),false) OR (NOT coalesce(f.selection ? 'recommended',false) AND coalesce(c.metadata->>'deprecated_by','')=''))) AS recommended,(f.url='`+communityFeedURL+`' AND EXISTS(SELECT 1 FROM built_in_rule_feeds b WHERE b.key='aegis-community' AND b.feed_id=f.id)) AS official FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available ORDER BY c.id`)
 	}))
 }
 func (a *App) listCatalogueItems(w http.ResponseWriter, r *http.Request, id int64) error {
-	return a.list(w, r, `SELECT c.id AS catalog_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.available,
+	return a.list(w, r, `SELECT c.id AS catalog_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.available,(coalesce(c.metadata->>'deprecated_by','') <> '') AS retired,coalesce(c.metadata->>'deprecated_by','') AS replaced_by,
  coalesce((SELECT jsonb_agg(DISTINCT jsonb_build_object('id',p.id,'name',p.spec->>'name','revision',r->'feed'->'revision','update_available',(r->'feed'->>'digest') IS DISTINCT FROM c.digest)) FROM policies p CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.spec->'groups','[]') || jsonb_build_array(jsonb_build_object('rules',coalesce(p.spec->'community_mitigations'->'rules','[]')))) g CROSS JOIN LATERAL jsonb_array_elements(g->'rules') r WHERE (r->>'rule_id')::bigint=c.id),'[]') AS policies
  FROM rule_catalog c WHERE c.feed_id=`+strconv.FormatInt(id, 10)+` ORDER BY c.entry_id`)
 }

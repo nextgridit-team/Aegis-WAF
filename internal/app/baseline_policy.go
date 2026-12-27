@@ -111,7 +111,7 @@ func baselinePolicySpec(ctx context.Context, tx pgx.Tx, variant baselineVariant,
 	if spec.Community, e = communitySelection(ctx, tx); e != nil {
 		return spec, e
 	}
-	spec.Description += " All shipped community mitigations are enabled; review multipart/Brotli upload compatibility."
+	spec.Description += " Recommended community mitigations are enabled; review compatibility and select All available for the full catalogue."
 	if spec.BotChallenge, e = normalizeBotChallenge(spec.BotChallenge); e != nil {
 		return spec, e
 	}
