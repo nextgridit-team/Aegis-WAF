@@ -374,13 +374,16 @@ func TestJobAdSentencesMatchMain(t *testing.T) {
 			for ni, name := range names {
 				for si, sep := range separators {
 					for vi := range variants {
+						// The answer on main belongs to the attack, not to its
+						// placement, so it is asked once for all placements.
+						attack := variants[vi](word, name, sep)
+						refusedOnMain := patternRefuses(files, patterns, attack, true)
 						for pi := range placements {
 							seenNames[ni] = true
 							seenSeps[si] = true
 							seenVariants[vi] = true
 							seenPlacements[pi] = true
-							attack := variants[vi](word, name, sep)
-							if !patternRefuses(files, patterns, attack, true) {
+							if !refusedOnMain {
 								continue
 							}
 							refused++
