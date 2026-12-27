@@ -105,6 +105,40 @@ func TestTimePhraseAfterSemicolonPassesWithEvidence(t *testing.T) {
 	}
 }
 
+// TestTimePhraseStrictWordChecksKeepWeight pins the declared limit of #804:
+// rules 932230 and 932250 are the strict word checks, and they do not set a
+// time phrase aside while its word in front stands after a semicolon. The
+// recorded held-out case ben-address matches them, so it keeps their weight
+// and only rule 932235 is waived for it; the same message with a comma in
+// place of the semicolon passes.
+func TestTimePhraseStrictWordChecksKeepWeight(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := proseRuntime(t, "block", nil)
+	refused := "My invoice shows the wrong delivery address.\r\nI have ordered from you for a long time; this time the label is wrong.\r\nPlease look at the details below."
+	result, blocked := markupInspect(a, runtime, options, proseRequest("POST", "/contact", "name=Dana+Moss&message="+url.QueryEscape(refused)))
+	if !blocked {
+		t.Fatalf("ben-address must keep the strict word checks: ids=%v waived=%v", result.RuleIDs, result.ProseWaived)
+	}
+	for _, id := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule} {
+		if !slices.Contains(result.RuleIDs, id) {
+			t.Errorf("rule %d missing from ids=%v", id, result.RuleIDs)
+		}
+	}
+	if !slices.Contains(result.ProseWaived, unixCommandRule) {
+		t.Errorf("rule %d must be waived with evidence: waived=%v", unixCommandRule, result.ProseWaived)
+	}
+	for _, id := range []int{unixShortCommandRule, unixDirectCommandRule} {
+		if slices.Contains(result.ProseWaived, id) {
+			t.Errorf("strict rule %d must keep its weight: waived=%v", id, result.ProseWaived)
+		}
+	}
+	comma := strings.Replace(refused, "long time; this time", "long time, this time", 1)
+	commaResult, commaBlocked := markupInspect(a, runtime, options, proseRequest("POST", "/contact", "name=Dana+Moss&message="+url.QueryEscape(comma)))
+	if commaBlocked {
+		t.Errorf("the comma form must pass: ids=%v waived=%v", commaResult.RuleIDs, commaResult.ProseWaived)
+	}
+}
+
 func FuzzTimePhraseAfterSemicolon(f *testing.F) {
 	for _, seed := range append(append([]string{}, timePhraseBenign...), timePhraseAttacks...) {
 		f.Add(seed)
