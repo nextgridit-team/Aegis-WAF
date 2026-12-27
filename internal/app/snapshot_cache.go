@@ -43,7 +43,9 @@ const snapshotCacheLimit = 64 << 20
 // Format 10 added per-application API contract validators (#237 stage 2):
 // older caches carry no compiled contract, so they are rejected and rebuilt.
 // Numbered 10 because the canary credential work already claimed 9 on main.
-const snapshotCacheFormat = 10
+// Format 11 added temporary per-application block overlays (#554): older
+// caches carry no overlay, so they are rejected and rebuilt from the database.
+const snapshotCacheFormat = 11
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -96,6 +98,15 @@ type cachedCanaryCredential struct {
 	Expires   *time.Time `json:"expires,omitempty"`
 }
 
+// cachedTemporaryBlock is one active temporary overlay in the sealed
+// snapshot cache.
+type cachedTemporaryBlock struct {
+	ExpiresAt   time.Time
+	SourceCIDRs []string
+	PathPrefix  string
+	ID, SiteID  int64
+}
+
 // cachedCanary is one open policy canary shadow in the sealed snapshot cache.
 type cachedCanary struct {
 	PriorRevision   int64
@@ -111,22 +122,23 @@ type cachedCanary struct {
 	ManagedKey   string
 }
 type cachedSnapshot struct {
-	Canaries     map[int64]cachedCanary
-	RateState    *storedRateState
-	LocalGeo     *localGeoPolicy
-	ManagedSets  map[string]signatureSet
-	Declarations map[int64][]fieldDeclaration
-	Contracts    map[int64]json.RawMessage
-	Format       int
-	At           time.Time
-	Version      int64
-	Certificates map[int64]cachedCertificate
-	Sites        []Site
-	Rules        map[int64][]cachedRule
-	Capture      map[int64]TrafficSettings
-	Protection   map[int64]ProtectionSettings
-	Bindings     map[int64][]cachedBinding
-	Geo          []byte
+	Canaries        map[int64]cachedCanary
+	RateState       *storedRateState
+	LocalGeo        *localGeoPolicy
+	ManagedSets     map[string]signatureSet
+	Declarations    map[int64][]fieldDeclaration
+	Contracts       map[int64]json.RawMessage
+	Format          int
+	At              time.Time
+	Version         int64
+	Certificates    map[int64]cachedCertificate
+	Sites           []Site
+	Rules           map[int64][]cachedRule
+	Capture         map[int64]TrafficSettings
+	Protection      map[int64]ProtectionSettings
+	Bindings        map[int64][]cachedBinding
+	TemporaryBlocks map[int64][]cachedTemporaryBlock
+	Geo             []byte
 }
 
 // resolveCachedBindingSet returns the signature set a cached binding used,
@@ -192,7 +204,12 @@ func (a *App) cacheAAD() string {
 	return a.cfg.KeyID + ":snapshot-cache:v1:" + hex.EncodeToString(identity[:])
 }
 func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
-	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}}
+	cache := cachedSnapshot{LocalGeo: s.localGeo, ManagedSets: s.managedSets, Declarations: map[int64][]fieldDeclaration{}, Contracts: map[int64]json.RawMessage{}, Format: snapshotCacheFormat, At: now, Version: s.version, Certificates: map[int64]cachedCertificate{}, Sites: []Site{}, Rules: map[int64][]cachedRule{}, Capture: map[int64]TrafficSettings{}, Protection: map[int64]ProtectionSettings{}, Bindings: map[int64][]cachedBinding{}, TemporaryBlocks: map[int64][]cachedTemporaryBlock{}, Geo: s.geoData, Canaries: map[int64]cachedCanary{}}
+	for site, blocks := range s.temporaryBlocks {
+		for _, block := range blocks {
+			cache.TemporaryBlocks[site] = append(cache.TemporaryBlocks[site], temporaryBlockJSON(block))
+		}
+	}
 	for id, shadow := range s.canaries {
 		setID := ""
 		if shadow.ManagedSet != nil {
@@ -286,7 +303,19 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 	if cached.Format != snapshotCacheFormat || cached.Version < 1 || cached.At.IsZero() || now.Sub(cached.At) > age || cached.At.After(now.Add(5*time.Minute)) {
 		return nil, errors.New("snapshot cache format or freshness rejected")
 	}
-	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}}
+	s := &snapshot{managedSets: map[string]signatureSet{}, version: cached.Version, certificates: map[int64]*tls.Certificate{}, routes: map[string]*route{}, rules: map[int64][]compiledRule{}, capture: map[int64]*capturePolicy{}, protection: map[int64]*protectionPolicy{}, policyBindings: map[int64][]compiledPolicyBinding{}, temporaryBlocks: map[int64][]compiledTemporaryBlock{}, siteDeclarations: map[int64][]fieldDeclaration{}, contracts: map[int64]*apiContractValidator{}}
+	for site, blocks := range cached.TemporaryBlocks {
+		if len(blocks) > maxActiveTemporaryBlocks {
+			return nil, errors.New("cached temporary block capacity exceeded")
+		}
+		for _, block := range blocks {
+			restored, e := restoreTemporaryBlock(block)
+			if e != nil {
+				return nil, e
+			}
+			s.temporaryBlocks[site] = append(s.temporaryBlocks[site], restored)
+		}
+	}
 	for site, declarations := range cached.Declarations {
 		normalized, e := normalizeFieldDeclarations(declarations)
 		if e != nil {
