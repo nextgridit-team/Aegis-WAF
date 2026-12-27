@@ -14,32 +14,31 @@ import (
 
 // heldOutBody returns a recorded case's request body as tests/efficacy.py
 // sends it: "body" after template expansion, or "body_json" expanded and
-// rendered with the harness's own JSON rendering (jsonBody reports which).
-// A case with neither has an empty body.
-func heldOutBody(testCase map[string]any) (body string, jsonBody bool, e error) {
+// rendered with the harness's own JSON rendering. A case with neither
+// has an empty body.
+func heldOutBody(testCase map[string]any) (string, error) {
 	if raw, ok := testCase["body"].(string); ok {
-		body, e = expandHeldOutTemplates(raw)
-		return body, false, e
+		return expandHeldOutTemplates(raw)
 	}
 	document, ok := testCase["body_json"]
 	if !ok {
-		return "", false, nil
+		return "", nil
 	}
 	expanded, e := expandHeldOutJSON(document)
 	if e != nil {
-		return "", false, fmt.Errorf("body_json: %w", e)
+		return "", fmt.Errorf("body_json: %w", e)
 	}
 	encoded, e := marshalHeldOutJSON(expanded)
 	if e != nil {
-		return "", false, fmt.Errorf("body_json: %w", e)
+		return "", fmt.Errorf("body_json: %w", e)
 	}
-	return encoded, true, nil
+	return encoded, nil
 }
 
 // heldOutRequestBody returns a case's body as heldOutBody does, or, for a
 // case with neither "body" nor "body_json", its "multipart" parts rendered
 // as tests/efficacy.py renders them (corpus_request_body).
-func heldOutRequestBody(t *testing.T, testCase map[string]any) (body string, jsonBody, multipartBody bool, e error) {
+func heldOutRequestBody(t *testing.T, testCase map[string]any) (string, error) {
 	t.Helper()
 	if _, hasGenerate := testCase["generate"]; hasGenerate {
 		// The harness sends a generated body here; the walker has no
@@ -50,10 +49,9 @@ func heldOutRequestBody(t *testing.T, testCase map[string]any) (body string, jso
 	_, hasBody := testCase["body"]
 	_, hasJSON := testCase["body_json"]
 	if parts, ok := testCase["multipart"].([]any); ok && !hasBody && !hasJSON {
-		return heldOutMultipartBody(t, parts), false, true, nil
+		return heldOutMultipartBody(t, parts), nil
 	}
-	body, jsonBody, e = heldOutBody(testCase)
-	return body, jsonBody, false, e
+	return heldOutBody(testCase)
 }
 
 // heldOutHeaders returns a recorded case's headers with {{...}} templates
@@ -100,7 +98,7 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	if path == "" {
 		path = "/"
 	}
-	body, _, _, e := heldOutRequestBody(t, testCase)
+	body, e := heldOutRequestBody(t, testCase)
 	if e != nil {
 		t.Fatalf("%s: %v", id, e)
 	}
