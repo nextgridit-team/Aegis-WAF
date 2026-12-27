@@ -1,0 +1,274 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The rule set watch shadow (#717). On a request whose selected policy has an
+// open rule set watch, the candidate policy spec (same policy with the newer
+// bundled signature set) is evaluated on a clone of the request after the
+// active inspection. The response keeps the active set's decision; the
+// comparison is recorded for the watch decision at window end.
+
+type ruleSetWatchShadow struct {
+	WatchID        int64
+	PolicyID       int64
+	FromSetID      string
+	ToSetID        string
+	WindowEnd      time.Time
+	MinCompared    int64
+	AllowedResult  string
+	ManagedOptions managedSignatureOptions
+	ManagedKey     string
+	ManagedSet     *signatureSet
+	dropped        atomic.Uint64
+}
+
+func (a *App) loadRuleSetWatches(ctx context.Context, tx pgx.Tx, next *snapshot) error {
+	next.ruleSetWatches = map[int64]*ruleSetWatchShadow{}
+	bundled, e := bundledSignatureSet()
+	if e != nil {
+		return e
+	}
+	rows, e := tx.Query(ctx, "SELECT w.id,w.policy_id,w.from_set_id,w.to_set_id,w.window_end,w.min_compared_requests,w.allowed_result,p.spec FROM policy_rule_set_watches w JOIN policies p ON p.id=w.policy_id WHERE w.status='watching'")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var shadow ruleSetWatchShadow
+		var raw []byte
+		if e := rows.Scan(&shadow.WatchID, &shadow.PolicyID, &shadow.FromSetID, &shadow.ToSetID, &shadow.WindowEnd, &shadow.MinCompared, &shadow.AllowedResult, &raw); e != nil {
+			return e
+		}
+		var spec policySpec
+		if e := json.Unmarshal(raw, &spec); e != nil {
+			return e
+		}
+		candidate, _ := policyRuleSetCandidate(spec, bundled)
+		options, e := normalizeManagedSignatures(candidate.ManagedSignatures)
+		if e != nil {
+			return errors.New("rule set watch candidate holds an invalid managed-signature configuration")
+		}
+		shadow.ManagedOptions = effectiveManagedOptions(options, candidate.Mode)
+		next.ruleSetWatches[shadow.PolicyID] = &shadow
+	}
+	return rows.Err()
+}
+
+// attachRuleSetWatchEngines resolves each open watch's candidate set and
+// shared-engine key the same way a canary's pending revision resolves: by
+// options hash, with the detection pack digest joined when the policy asks for
+// the pack. Nothing compiles here; the engine cache compiles on first use and
+// a matching configuration reuses the active policy's engine.
+func (a *App) attachRuleSetWatchEngines(ctx context.Context, tx pgx.Tx, next *snapshot, pack *detectionPack) error {
+	for _, shadow := range next.ruleSetWatches {
+		options := shadow.ManagedOptions
+		if options.Mode == "off" || options.Mode == "" {
+			continue
+		}
+		set, suffix, e := canaryResolvedSet(ctx, tx, next, pack, options)
+		if e != nil {
+			return e
+		}
+		validated, e := validateManagedOptions(set, options)
+		if e != nil {
+			return e
+		}
+		shadow.ManagedOptions = validated
+		shadow.ManagedKey = managedEngineKey(validated) + suffix
+		shadow.ManagedSet = &set
+	}
+	return nil
+}
+
+// evaluateRuleSetWatch compares the candidate set's managed decision with the
+// active one on the same request and records every complete comparison. The
+// response is never touched.
+func (a *App) evaluateRuleSetWatch(shadow *ruleSetWatchShadow, r *http.Request, primary primaryDecision) {
+	managed := a.ruleSetWatchEngine(shadow)
+	if managed == nil {
+		return
+	}
+	shadowReq := shadowRequest(r, shadow.ManagedOptions, primary.declarations)
+	result, blocked, _ := a.inspectManaged(managed, shadow.ManagedOptions, shadowReq, primary.clientIP, primary.reliable)
+	releaseShadowBody(shadowReq)
+	if result.Inspection != "complete" {
+		return
+	}
+	changed := blocked != primary.blocked || !sameRuleIDs(result.RuleIDs, primary.result.RuleIDs)
+	recorded := a.ruleSetWatchRecorder.record(ruleSetWatchRecord{watchID: shadow.WatchID, policyID: shadow.PolicyID, method: shadowReq.Method, path: shadowReq.URL.Path, currentBlocked: primary.blocked, candidateBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), candidateRuleIDs: int64s(result.RuleIDs), changed: changed})
+	if !recorded {
+		shadow.dropped.Add(1)
+	}
+}
+
+func (a *App) ruleSetWatchEngine(shadow *ruleSetWatchShadow) *managedSignatureRuntime {
+	if shadow == nil || shadow.ManagedKey == "" || shadow.ManagedSet == nil {
+		return nil
+	}
+	managed, e := a.acquireManagedEngine(shadow.ManagedSet, shadow.ManagedKey, shadow.ManagedOptions)
+	if e != nil {
+		slog.Warn("rule set watch shadow engine unavailable", "policy_id", shadow.PolicyID, "error", e)
+	}
+	return managed
+}
+
+type ruleSetWatchRecord struct {
+	watchID          int64
+	policyID         int64
+	method, path     string
+	currentBlocked   bool
+	candidateBlocked bool
+	currentRuleIDs   []int64
+	candidateRuleIDs []int64
+	changed          bool
+}
+
+type ruleSetWatchRecorder struct {
+	ch      chan ruleSetWatchRecord
+	started atomic.Bool
+}
+
+const ruleSetWatchRecordBuffer = 256
+
+func (c *ruleSetWatchRecorder) record(r ruleSetWatchRecord) bool {
+	if c.ch == nil {
+		return false
+	}
+	select {
+	case c.ch <- r:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *ruleSetWatchRecorder) run(ctx context.Context, a *App) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case first := <-c.ch:
+			batch := []ruleSetWatchRecord{first}
+			timer := time.NewTimer(2 * time.Millisecond)
+		collect:
+			for len(batch) < 32 {
+				select {
+				case next := <-c.ch:
+					batch = append(batch, next)
+				case <-timer.C:
+					break collect
+				}
+			}
+			timer.Stop()
+			c.write(ctx, a, batch)
+		}
+	}
+}
+
+type ruleSetWatchBatchTotal struct {
+	compared, newlyBlocked, newlyAllowed, wouldChange int64
+}
+
+func (c *ruleSetWatchRecorder) write(ctx context.Context, a *App, batch []ruleSetWatchRecord) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, e := a.db.Begin(ctx)
+	if e != nil {
+		ruleSetWatchWriteFailed(batch, "begin", e)
+		return
+	}
+	defer rollbackConfigExport(ctx, tx)
+	totals, order := aggregateRuleSetWatchBatch(batch)
+	for _, id := range order {
+		if e := writeRuleSetWatchTotals(ctx, tx, id, totals[id]); e != nil {
+			ruleSetWatchWriteFailed(batch, "update", e)
+			return
+		}
+		if e := insertRuleSetWatchSamples(ctx, tx, id, batch); e != nil {
+			ruleSetWatchWriteFailed(batch, "insert", e)
+			return
+		}
+	}
+	if e = tx.Commit(ctx); e != nil {
+		ruleSetWatchWriteFailed(batch, "commit", e)
+	}
+}
+
+func aggregateRuleSetWatchBatch(batch []ruleSetWatchRecord) (map[int64]*ruleSetWatchBatchTotal, []int64) {
+	totals := map[int64]*ruleSetWatchBatchTotal{}
+	order := []int64{}
+	for _, r := range batch {
+		total, ok := totals[r.watchID]
+		if !ok {
+			total = &ruleSetWatchBatchTotal{}
+			totals[r.watchID] = total
+			order = append(order, r.watchID)
+		}
+		total.add(r)
+	}
+	return totals, order
+}
+
+func (t *ruleSetWatchBatchTotal) add(r ruleSetWatchRecord) {
+	t.compared++
+	if r.candidateBlocked && !r.currentBlocked {
+		t.newlyBlocked++
+	}
+	if r.currentBlocked && !r.candidateBlocked {
+		t.newlyAllowed++
+	}
+	if r.changed {
+		t.wouldChange++
+	}
+}
+
+func writeRuleSetWatchTotals(ctx context.Context, tx pgx.Tx, id int64, total *ruleSetWatchBatchTotal) error {
+	_, e := tx.Exec(ctx, "UPDATE policy_rule_set_watches SET compared=compared+$2,newly_blocked=newly_blocked+$3,newly_allowed=newly_allowed+$4,would_change=would_change+$5 WHERE id=$1 AND status='watching'", id, total.compared, total.newlyBlocked, total.newlyAllowed, total.wouldChange)
+	return e
+}
+
+func insertRuleSetWatchSamples(ctx context.Context, tx pgx.Tx, id int64, batch []ruleSetWatchRecord) error {
+	for _, r := range batch {
+		if r.watchID != id || !r.changed {
+			continue
+		}
+		if _, e := tx.Exec(ctx, "INSERT INTO policy_rule_set_watch_samples(watch_id,method,path,current_blocked,candidate_blocked,current_rule_ids,candidate_rule_ids) SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (SELECT count(*) FROM policy_rule_set_watch_samples s WHERE s.watch_id=$1) < $8", r.watchID, r.method, r.path, r.currentBlocked, r.candidateBlocked, r.currentRuleIDs, r.candidateRuleIDs, ruleSetWatchSampleCap); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func ruleSetWatchWriteFailed(batch []ruleSetWatchRecord, stage string, e error) {
+	slog.Warn("rule set watch batch write failed", "stage", stage, "policy_ids", watchBatchPolicyIDs(batch), "batch_size", len(batch), "error", e)
+}
+
+func watchBatchPolicyIDs(batch []ruleSetWatchRecord) []int64 {
+	seen := map[int64]bool{}
+	ids := []int64{}
+	for _, r := range batch {
+		if !seen[r.policyID] {
+			seen[r.policyID] = true
+			ids = append(ids, r.policyID)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func (a *App) startRuleSetWatchRecorder(ctx context.Context) {
+	if a.ruleSetWatchRecorder.started.CompareAndSwap(false, true) {
+		go a.ruleSetWatchRecorder.run(ctx, a)
+	}
+}

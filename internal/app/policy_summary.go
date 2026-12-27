@@ -28,17 +28,18 @@ type policyCounts struct {
 }
 
 type policySummaryView struct {
-	ID                          int64                  `json:"id"`
-	Name                        string                 `json:"name"`
-	Mode                        string                 `json:"mode"`
-	Revision                    int64                  `json:"revision"`
-	BuiltInKey                  *string                `json:"built_in_key"`
-	BuiltIn                     bool                   `json:"built_in"`
-	Applications                json.RawMessage        `json:"applications"`
-	Counts                      policyCounts           `json:"counts"`
-	ClientRiskZeroWeightsNotice bool                   `json:"client_risk_zero_weights_notice"`
-	RuleSetUpdate               *policyRuleSetUpdate   `json:"rule_set_update,omitempty"`
-	RuleSetRollback             *policyRuleSetRollback `json:"rule_set_rollback,omitempty"`
+	ID                          int64                   `json:"id"`
+	Name                        string                  `json:"name"`
+	Mode                        string                  `json:"mode"`
+	Revision                    int64                   `json:"revision"`
+	BuiltInKey                  *string                 `json:"built_in_key"`
+	BuiltIn                     bool                    `json:"built_in"`
+	Applications                json.RawMessage         `json:"applications"`
+	Counts                      policyCounts            `json:"counts"`
+	ClientRiskZeroWeightsNotice bool                    `json:"client_risk_zero_weights_notice"`
+	RuleSetUpdate               *policyRuleSetUpdate    `json:"rule_set_update,omitempty"`
+	RuleSetRollback             *policyRuleSetRollback  `json:"rule_set_rollback,omitempty"`
+	RuleSetWatch                *policyRuleSetWatchView `json:"rule_set_watch,omitempty"`
 }
 
 // policyListProjection is the shared policy list projection for complete
@@ -105,15 +106,21 @@ func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where 
 	out := []policySummaryView{}
 	for rows.Next() {
 		var view policySummaryView
-		var applications, curationRaw, rollbackRaw []byte
+		var applications, curationRaw, rollbackRaw, watchSettingsRaw, watchLatestRaw []byte
 		var setID, setName, setVersion string
-		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw); e != nil {
+		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw, &watchSettingsRaw, &watchLatestRaw); e != nil {
 			return e
 		}
 		view.Applications = json.RawMessage(applications)
 		ref := decodeRuleSetRef(setID, setName, setVersion, curationRaw)
 		view.RuleSetUpdate = policyRuleSetNotice(ref, bundled)
 		view.RuleSetRollback = decodeRuleSetRollback(rollbackRaw)
+		if view.RuleSetWatch, e = buildRuleSetWatchView(watchSettingsRaw, watchLatestRaw, nil, bundled); e != nil {
+			return e
+		}
+		if view.RuleSetWatch == nil && view.RuleSetUpdate != nil && view.RuleSetUpdate.SwitchAvailable {
+			view.RuleSetWatch = defaultPolicyRuleSetWatchView()
+		}
 		out = append(out, view)
 	}
 	if e = rows.Err(); e != nil {

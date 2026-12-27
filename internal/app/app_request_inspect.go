@@ -396,6 +396,9 @@ func (f *requestFlow) armManagedInspection(managed *managedSignatureRuntime, opt
 	if shadow := f.s.canaries[f.policyID]; shadow != nil {
 		f.app.evaluateCanary(shadow, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
 	}
+	if watch := f.s.ruleSetWatches[f.policyID]; watch != nil {
+		f.app.evaluateRuleSetWatch(watch, cleanup.inspected, primaryDecision{result: f.managedResult, blocked: f.managedBlocked, declarations: f.s.siteDeclarations[f.rt.site.ID], clientIP: f.clientIP, reliable: f.reliableIdentity})
+	}
 	return cleanup.run
 }
 
