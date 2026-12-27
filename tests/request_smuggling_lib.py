@@ -741,6 +741,79 @@ def compact(value, limit=120):
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+def case_path_prefix(case_id):
+    """Path prefix that gives one HTTP/2 case its own recorded path class."""
+    return "/cases/" + case_id
+
+
+def case_path(case_id, path):
+    """Prefix an HTTP/2 request path with the case id."""
+    if not path.startswith("/"):
+        path = "/" + path
+    return case_path_prefix(case_id) + path
+
+
+def row_matches_case(case_id, method, row):
+    """True when an access row was recorded for this HTTP/2 case.
+
+    The request path carries the case id as a leading segment, so the
+    recorded path class identifies exactly one case and one request.
+    """
+    if row.get("method") != method:
+        return False
+    segments = (row.get("path_class") or "").split("/")
+    return len(segments) >= 3 and segments[1] == "cases" and segments[2] == case_id
+
+
+def match_h2_rows(cases_list, h2_rows):
+    """Match each HTTP/2 case to its own access row by path class and method.
+
+    Each case sends a path prefixed with the case id, so the recorded
+    path class names the case. Time plays no part in the match: access
+    rows can arrive late and neighbouring cases run close together.
+    """
+    matched = {}
+    consumed = set()
+    for case in cases_list:
+        if case["transport"] != "h2":
+            continue
+        for stage in SERVICES:
+            for row in h2_rows.get(stage, []):
+                row_id = row.get("id")
+                if row_id in consumed:
+                    continue
+                if not row_matches_case(case["id"], case["method"], row):
+                    continue
+                consumed.add(row_id)
+                matched[(case["id"], stage)] = row
+                break
+    return matched
+
+
+def row_identity(row):
+    """Return the access-row fields that identify which request a row belongs to."""
+    if not row:
+        return None
+    keys = ("id", "at", "method", "host", "path_class", "status", "blocked", "response_source", "request_id")
+    return {key: row.get(key) for key in keys}
+
+
+def mismatch_lines(case_id, stages):
+    """Render the matched rows, receipts and wire result for a mismatched case."""
+    lines = [f"{case_id}: access rows, receipts and wire result"]
+    for name, stage in stages.items():
+        lines.append(f"  {name} row: {compact(stage.get('aegis_row'), limit=400)}")
+        lines.append(f"  {name} row detail: {compact(stage.get('aegis_detail'), limit=400)}")
+        receipts = f"count={stage.get('receipt_count')} requests={stage.get('requests') or []}"
+        lines.append(f"  {name} receipts: {compact(receipts, limit=400)}")
+        if stage.get("h2") is not None:
+            lines.append(f"  {name} h2: {compact(stage.get('h2'), limit=400)}")
+        else:
+            wire = f"statuses={stage.get('wire_statuses') or []} error={stage.get('wire_error') or ''} closed={bool(stage.get('wire_closed'))}"
+            lines.append(f"  {name} wire: {compact(wire, limit=400)}")
+    return lines
+
+
 def classify_case(case, stages, reference=None):
     """Return (outcome, details) for one case from its per-stage results.
 
