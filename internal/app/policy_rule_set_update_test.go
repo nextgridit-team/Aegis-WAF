@@ -163,7 +163,7 @@ func readRuleSetPolicy(t *testing.T, api testAPI, id int64) ruleSetPolicyView {
 
 func TestPolicyRuleSetSwitchPreviewRollback(t *testing.T) {
 	a, _, api, site, _ := captchaFixture(t)
-	oldSet := testPolicyRuleSet(t, a, "old", "REQUEST-905-OLD-TEST.conf", `SecRule REQUEST_URI "@contains /old-only" "id:942997,phase:1,deny,status:403,msg:'Old only active'"
+	oldSet := testPolicyRuleSet(t, a, "old", "REQUEST-905-OLD-TEST.conf", `SecRuleRemoveById 949110
 SecRule REQUEST_URI "@contains /old-only" "id:942999,phase:1,pass,msg:'Old only excluded',severity:'CRITICAL',tag:'paranoia-level/1',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"
 SecRule ARGS "@contains old-scope" "id:942998,phase:1,pass,msg:'Old scoped',severity:'CRITICAL',tag:'paranoia-level/1',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"`)
 	id := testPolicyWithOldSet(t, api, site, oldSet, "Old set policy")
@@ -188,9 +188,9 @@ SecRule ARGS "@contains old-scope" "id:942998,phase:1,pass,msg:'Old scoped',seve
 		t.Fatal("policy summary did not carry the rule set update notice")
 	}
 
-	// Recorded traffic: one evaluable request blocked only by the old set's
-	// extra rule (newly allowed), and one without a captured path (unknown).
-	evidence := `{"schema_version":1,"facts":{"path:":{"state":"present","values":["/old-only"]}}}`
+	// Recorded traffic: one evaluable SQL injection request blocked only by
+	// the bundled set (newly blocked), and one without a captured path (unknown).
+	evidence := `{"schema_version":1,"facts":{"path:":{"state":"present","values":["/search"]},"query:q":{"state":"present","values":["1' UNION SELECT password FROM users --"]}}}`
 	if _, e := a.db.Exec(context.Background(), "INSERT INTO traffic_evidence(id,at,site_id,expires_at,data) VALUES('old-rule-evidence',now(),$1,now()+interval '1 hour',$2)", site, evidence); e != nil {
 		t.Fatal(e)
 	}
@@ -213,7 +213,7 @@ SecRule ARGS "@contains old-scope" "id:942998,phase:1,pass,msg:'Old scoped',seve
 		}
 	}
 	if preview.RecordedTraffic == nil || preview.RecordedTraffic.SampledRequests != 2 || preview.RecordedTraffic.EvaluatedRequests != 1 ||
-		preview.RecordedTraffic.NewlyUnblocked != 1 || preview.RecordedTraffic.UnknownRequests != 1 ||
+		preview.RecordedTraffic.NewlyBlocked != 1 || preview.RecordedTraffic.UnknownRequests != 1 ||
 		preview.RecordedTraffic.UnknownPathNotRecorded != 1 || len(preview.RecordedTraffic.Warnings) == 0 {
 		t.Fatalf("recorded traffic preview wrong: %+v", preview.RecordedTraffic)
 	}
