@@ -109,9 +109,13 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
     def test_amd64_and_arm_builds_run_in_parallel_own_jobs(self):
         build = self.jobs["build-image"]
         arm_build = self.jobs["arm-build"]
+        self.assertIn("needs: [main-security-regressions, main-community-rules, main-browser-suites]", arm_build)
+        self.assertIn(
+            "needs: [main-security-regressions, main-community-rules, main-browser-suites, merge-queue-passed]",
+            build,
+        )
         for name, block in (("build-image", build), ("arm-build", arm_build)):
             with self.subTest(job=name):
-                self.assertIn("needs: [main-security-regressions, main-community-rules, main-browser-suites]", block)
                 self.assertIn("if: inputs.release_tag != '' || github.ref == 'refs/heads/main'", block)
                 self.assertIn("Decide whether the image needs building", block)
                 self.assertIn("Manifest.Annotations", block)

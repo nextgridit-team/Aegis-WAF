@@ -26,7 +26,7 @@ func TestSentences(t *testing.T) {
 	for _, value := range []string{
 		"Hi\nLook at this", "Look at this\nFind it", "Hi\r\nInstall the app", "Hi\n \tMake tea", "Hi\nFile\nBye", "Hi\nDone, thanks", "Hi\nPost (by air)",
 		"Hi\nRoute 66 is closed", "Hi\nMail \"Sam\" today", "Hi\nJoin über uns", "<p>Hi</p>\nMake tea</p>", "Hi\nLook at example.com/shop and/or call",
-		"Hi\nLook - there", "This time we find a way", "Time to look at it\nBye", "What time will you mail it?", "Overtime is fine, find a day", "(The time to find a way)",
+		"Hi\nLook - there", "This time find a way", "Time look at it\nBye", "What time mail it?", "Overtime find a day", "(The time find a way)",
 	} {
 		if !matches(value) {
 			t.Errorf("the rule does not match %q", value)
@@ -49,7 +49,7 @@ func TestCommandsAreNotSentences(t *testing.T) {
 		"Hi\nFind / a", "Hi\nFind a /etc", "Hi\nFind a ~/x", "Hi\nFind a ../x", "Hi\nFind a -name", "Hi\nFind a --name", "Hi\nFind a *", "Hi\nFind a $b", "Hi\nFind a `b`",
 		"Hi\nFind a \\b", "Hi\nSort a | b", "Hi\nMail a <b", "Hi\nMail a < b", "Hi\nMail a >b", "Hi\nFind ~ a", "Hi\nFind a ^b", "Hi\nSleep 20", "Hi\nSleep 20\nBye", "Hi\nFind & a",
 		// "time" where a command can stand.
-		"time find a", "x; time find a", "x\ntime find a", "x; if time find a", "x; exec time find a", "x -a time find a", "x; for time in a; do find a", "This time; time find a",
+		"time find a", "x; time find a", "x\ntime find a", "x; if time find a", "x; exec time find a", "x -a time find a", "x; for time find a", "This time; time find a",
 		"This time; find a", "Hi\nLook at this\xff", "Hi\nLook at " + strings.Repeat("a", sentenceMaxBytes),
 	} {
 		if !matches(value) {
@@ -124,7 +124,7 @@ func TestSentencesPassWithEvidence(t *testing.T) {
 
 func FuzzSentences(f *testing.F) {
 	_, _, sentences := bundledUnixCommands(f)
-	for _, seed := range []string{"Hi\nLook at this", "This time we find a way", "Hi\nFind a -b", "a\r\nMail <b>x</b>"} {
+	for _, seed := range []string{"Hi\nLook at this", "This time find a way", "Hi\nFind a -b", "a\r\nMail <b>x</b>"} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, value string) {

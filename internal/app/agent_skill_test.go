@@ -57,3 +57,36 @@ func TestAgentSkillPackage(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentSkillSelection(t *testing.T) {
+	files, e := agentSkillFiles()
+	if e != nil {
+		t.Fatal(e)
+	}
+	start, e := selectAgentSkillFiles(files, agentSkillInput{})
+	if e != nil || len(start) != 1 || start[0].Path != "aegis-waf/SKILL.md" {
+		t.Fatalf("default skill selection = %v, %v; want only SKILL.md", start, e)
+	}
+	for name, want := range map[string]string{
+		"references/permissions.md":         "aegis-waf/references/permissions.md",
+		"aegis-waf/references/playbooks.md": "aegis-waf/references/playbooks.md",
+		"playbooks.md":                      "aegis-waf/references/playbooks.md",
+		"LICENSE":                           "aegis-waf/LICENSE",
+	} {
+		got, e := selectAgentSkillFiles(files, agentSkillInput{File: name})
+		if e != nil || len(got) != 1 || got[0].Path != want {
+			t.Fatalf("skill file %q = %v, %v; want %s", name, got, e, want)
+		}
+	}
+	withLicense, e := selectAgentSkillFiles(files, agentSkillInput{IncludeLicense: true})
+	if e != nil || len(withLicense) != 2 {
+		t.Fatalf("include_license selection = %v, %v", withLicense, e)
+	}
+	paths := map[string]bool{withLicense[0].Path: true, withLicense[1].Path: true}
+	if !paths["aegis-waf/SKILL.md"] || !paths["aegis-waf/LICENSE"] {
+		t.Fatalf("include_license selection = %v", withLicense)
+	}
+	if _, e := selectAgentSkillFiles(files, agentSkillInput{File: "references/missing.md"}); e == nil {
+		t.Fatal("unknown skill file accepted")
+	}
+}
