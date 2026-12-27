@@ -10,8 +10,10 @@ import (
 // The sentence check for rule 932235 reads each line as the rule reads it,
 // part of sentence confirmation (sentence_confirmation.go). Ordinary text
 // around "time" is neutralized only where command syntax before it cannot
-// place a command after it. Plain HTML tags are set aside where they are
-// ordinary markup.
+// place a command after it. A time phrase whose word in front follows a
+// semicolon is neutralized only when the rest of its line reads as plain
+// words (#804). Plain HTML tags are set aside where they are ordinary
+// markup.
 
 const (
 	// sentenceTimePunctuation ends a word or a sentence around "time".
@@ -70,7 +72,7 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 			moreLines = true
 		}
 		if legacyEnds[at[1]] {
-			if risk {
+			if risk || sentenceTimeSemicolonBefore(value, wordStart) {
 				if !namesLoaded {
 					names = sentenceTimeShellNames(files)
 					namesLoaded = true
@@ -95,6 +97,17 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 	}
 	out.WriteString(value[copied:])
 	return out.String()
+}
+
+// sentenceTimeSemicolonBefore reports whether a semicolon stands directly
+// before the word at wordStart, with only spaces or tabs between them. The
+// word then stands in the command position after that separator.
+func sentenceTimeSemicolonBefore(value string, wordStart int) bool {
+	j := wordStart - 1
+	for j >= 0 && (value[j] == ' ' || value[j] == '\t') {
+		j--
+	}
+	return j >= 0 && value[j] == ';'
 }
 
 // sentenceTimeReadings reads a value once, from its start, carrying three

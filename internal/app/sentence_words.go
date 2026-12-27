@@ -613,9 +613,12 @@ func sentenceTimePrefixOK(value string, wordStart int) bool {
 }
 
 // sentenceTimePrefixSyntax reports whether c is command syntax rather than
-// sentence punctuation in front of the word before "time".
+// sentence punctuation in front of the word before "time". A semicolon is
+// allowed here because the word in front of "time" is checked as not a
+// command name, and neutralTime checks the rest of the line after "time"
+// before it sets the phrase aside (#804).
 func sentenceTimePrefixSyntax(c byte) bool {
-	return strings.IndexByte("/\\$`=[]{};&|-", c) >= 0
+	return strings.IndexByte("/\\$`=[]{}&|-", c) >= 0
 }
 
 // sentencePreviousWordStart returns the start of the word whose last byte is
