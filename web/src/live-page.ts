@@ -142,6 +142,10 @@ export function makeLivePage(c: C) {
   let dispose = () => {};
   let state = initialState();
   let pressed = false;
+  // Set on a pause and on a reset during a pause: the next paused tick marks
+  // the feed it fetched as a baseline before counting, so the waiting figure
+  // holds only requests that arrive from that moment.
+  let pausedBaseline = false;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
     active = false;
@@ -155,6 +159,7 @@ export function makeLivePage(c: C) {
   async function mount(view: HTMLElement) {
     stop();
     active = true;
+    pausedBaseline = false;
     state = initialState();
     view.innerHTML = shellMarkup();
     const root = view.querySelector<HTMLElement>(".live-page")!;
@@ -197,23 +202,22 @@ export function makeLivePage(c: C) {
       state.rows = 50;
       setLogRows(50);
     };
-    // The waiting count is the requests that arrived after the pause, so the
-    // events already carried by the last feed are marked seen before counting
-    // starts; otherwise a reset just before a pause counts them all as waiting.
-    const seedSeenFromFeed = () => {
-      for (const event of state.feed?.events || []) state.seen.add(event.id);
-    };
     const resetAndPoll = () => {
       resetLog();
       if (state.paused) {
-        // The paused poll keeps running and reads the new range and filters on
-        // its next tick, so there is nothing to restart. Reseeding seen keeps
-        // the waiting count to requests that arrive from now on instead of
-        // counting the whole feed again. Cancelling the paused timer here is
-        // what froze the count when a search debounce or a range change landed
-        // during a pause: poll() returns at once while paused, so nothing was
-        // left to reschedule pollPaused.
-        seedSeenFromFeed();
+        // Restart the paused poll rather than leaving it to its pending tick:
+        // the generation bump drops any tick in flight, and the fresh tick
+        // takes the feed it fetches as the baseline before counting (see
+        // pollPaused). The last feed was fetched with the previous filter, so
+        // seeding seen from it would count the whole wider feed as waiting when
+        // a reset clears or widens a filter. Cancelling the paused timer
+        // without rescheduling is what froze the count when a search debounce
+        // or a range change landed during a pause: poll() returns at once
+        // while paused, so nothing was left to reschedule pollPaused.
+        generation++;
+        clearTimeout(timer);
+        pausedBaseline = true;
+        void pollPaused();
         return;
       }
       generation++;
@@ -269,11 +273,12 @@ export function makeLivePage(c: C) {
         // on the next pause, fires into a second pollPaused loop.
         generation++;
         clearTimeout(timer);
+        pausedBaseline = false;
         void poll();
       } else {
         generation++;
         clearTimeout(timer);
-        seedSeenFromFeed();
+        pausedBaseline = true;
         void pollPaused();
       }
       if (state.minute)
@@ -445,8 +450,19 @@ export function makeLivePage(c: C) {
           "/live-traffic" + (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
         );
         if (!active || stamp !== generation || !state.paused) return;
-        for (const event of feed.events || [])
-          if (!state.seen.has(event.id)) state.waiting.add(event.id);
+        const events = feed.events || [];
+        if (pausedBaseline) {
+          // First tick after a pause or a reset: mark the feed's own events
+          // seen before counting, so the waiting figure holds only requests
+          // that arrive from now on. The last feed may have been fetched with
+          // an older filter, so seeding from it instead would count every
+          // event of a widened feed as waiting.
+          for (const event of events) state.seen.add(event.id);
+          pausedBaseline = false;
+        } else {
+          for (const event of events)
+            if (!state.seen.has(event.id)) state.waiting.add(event.id);
+        }
         if (state.minute)
           updateVerdict(root.querySelector<HTMLElement>("#live-verdict")!, state.minute, {
             paused: true,
