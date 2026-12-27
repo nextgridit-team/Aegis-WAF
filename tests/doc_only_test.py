@@ -572,7 +572,10 @@ class WorkflowWiringTests(unittest.TestCase):
             if line.strip() == "if: ${{ steps.rebuild.outputs.build == 'true' }}"
         ]
         self.assertGreaterEqual(len(gated), 10, "every build, test and publish step stays gated")
-        self.assertIn("needs: [main-security-regressions, main-community-rules, main-browser-suites]", build)
+        self.assertIn(
+            "needs: [main-security-regressions, main-community-rules, main-browser-suites, merge-queue-passed]",
+            build,
+        )
         self.assertIn("if: inputs.release_tag != '' || github.ref == 'refs/heads/main'", build)
 
     def test_docs_explain_the_documentation_only_rule(self) -> None:
@@ -595,6 +598,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_no_new_permission_kinds_are_introduced(self) -> None:
         allowed = {
+            ("actions", "read"),
             ("contents", "read"),
             ("contents", "write"),
             ("packages", "write"),

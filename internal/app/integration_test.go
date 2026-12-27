@@ -84,7 +84,14 @@ func mustID(t *testing.T, data []byte) int64 {
 }
 func eventually(t *testing.T, fn func() bool) {
 	t.Helper()
-	until := time.Now().Add(5 * time.Second)
+	// The ceiling is a safety bound for a stuck condition, not a speed
+	// expectation: on a busy machine under the race detector a background
+	// managed-signature engine compile or a database round trip can take far
+	// more than a few seconds. The test binary's own deadline caps the wait.
+	until := time.Now().Add(time.Minute)
+	if limit, ok := t.Deadline(); ok && limit.Before(until) {
+		until = limit
+	}
 	for time.Now().Before(until) {
 		if fn() {
 			return

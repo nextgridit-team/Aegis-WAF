@@ -87,7 +87,8 @@ func TestAgentSkillPermissionsMatchCatalog(t *testing.T) {
 			}
 		}
 		for _, path := range skillAPIPathRe.FindAllString(skill, -1) {
-			if !catalogPaths[path] {
+			// The skill writes `/api/...` as a path placeholder, not a route.
+			if !catalogPaths[path] && !strings.HasSuffix(path, "...") {
 				t.Errorf("skill names path %q which is not in the management operation catalog", path)
 			}
 		}
