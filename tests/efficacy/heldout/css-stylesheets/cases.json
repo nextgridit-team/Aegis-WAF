@@ -1,6 +1,12 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for a theme editor's custom CSS stylesheet that begins with a font @import such as @import url('https://fonts.example.com/css');, which CRS rule 941170 reads as an attribute injection. Self-authored and synthetic, example.com only. Benign cases (expect=allow) are plain stylesheets whose only detector hit is 941170 on the @import. Attack cases (expect=block) are @import values and look-alikes carrying a script URL, data URL, HTML tag, event handler, legacy active-CSS form, unbalanced quoting or an active form in a second value. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for a theme editor's custom CSS stylesheet that begins with a font @import such as @import url('https://fonts.example.com/css');, which CRS rule 941170 reads as an attribute injection. Self-authored and synthetic, example.com only. Benign cases (expect=allow) are plain stylesheets whose only detector hit is 941170 on the @import. Attack cases (expect=block) are @import values and look-alikes carrying a script URL, data URL, HTML tag, event handler, legacy active-CSS form, unbalanced quoting or an active form in a second value. Recorded before the fix; never tune against these cases, add new ones instead. The theme fields of these paths are declared theme-css with the import host fonts.example.com (#769), so the recorded theme saves keep their requests; the cases with a 769- prefix record the declared-host boundary.",
+  "declarations": [
+    {"path_prefix": "/admin/theme", "location": "form", "field_name": "css", "content_type": "theme-css", "import_hosts": ["fonts.example.com"]},
+    {"path_prefix": "/admin/theme", "location": "query", "field_name": "css", "content_type": "theme-css", "import_hosts": ["fonts.example.com"]},
+    {"path_prefix": "/admin/theme", "location": "json", "field_name": "custom_css", "content_type": "theme-css", "import_hosts": ["fonts.example.com"]},
+    {"path_prefix": "/admin/theme", "location": "json", "field_name": "theme.stylesheet", "content_type": "theme-css", "import_hosts": ["fonts.example.com"]}
+  ],
   "cases": [
     {
       "id": "ben-import-url-quoted",
@@ -604,6 +610,123 @@
         "theme": "@import url('javascript:alert(1)');"
       },
       "note": "A valid stylesheet beside a javascript: import in another JSON string value."
+    },
+    {
+      "id": "ben-769-relative-undeclared",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "style=%40import+url%28%2Fassets%2Ffonts.css%29%3B%0Abody+%7B+line-height%3A+1.5%3B+%7D",
+      "note": "Relative theme import in a field no declaration covers."
+    },
+    {
+      "id": "ben-769-http-declared",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27http%3A%2F%2Ffonts.example.com%2Fbase.css%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import over http to the declared host."
+    },
+    {
+      "id": "ben-769-port-declared",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%3A8443%2Fbase.css%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import to the declared host on a port."
+    },
+    {
+      "id": "atk-769-remote-undeclared-field",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%2F%2Fexample.net%2Fpull.css%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Import of a stylesheet from a host the application did not declare."
+    },
+    {
+      "id": "atk-769-remote-other-field",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "style=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fbase.css%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import to the declared host in a field no declaration covers."
+    },
+    {
+      "id": "atk-769-remote-unlisted-host",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Fexample.net%2Fpull.css%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import to a host the declaration does not list."
+    },
+    {
+      "id": "atk-769-remote-subdomain",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Fcdn.fonts.example.com%2Fpull.css%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import to a subdomain of the declared host."
+    },
+    {
+      "id": "atk-769-remote-userinfo",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%40example.net%2Fpull.css%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import whose URL carries userinfo before the host."
+    },
+    {
+      "id": "atk-769-scheme-only",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/theme/custom-css",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27http%3Aexample.net%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import whose URL has a scheme and no slashes."
+    },
+    {
+      "id": "atk-769-remote-other-path",
+      "expect": "block",
+      "method": "POST",
+      "path": "/admin/other/preview",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "css=%40import+url%28%27https%3A%2F%2Ffonts.example.com%2Fbase.css%27%29%3B%0Abody+%7B+color%3A+%23222%3B+%7D",
+      "note": "Theme import to the declared host on a path no declaration covers."
+    },
+    {
+      "id": "atk-769-remote-query-undeclared",
+      "expect": "block",
+      "method": "GET",
+      "path": "/admin/theme/preview?style=%40import%20url%28%27https%3A//fonts.example.com/base.css%27%29%3B%0Abody%20%7B%20color%3A%20%23222%3B%20%7D",
+      "note": "Theme import to the declared host in a query field no declaration covers."
     }
   ]
 }
