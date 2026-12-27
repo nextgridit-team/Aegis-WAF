@@ -210,13 +210,13 @@ func clientRiskRequestCounts(path string, managedRuleHits int, signals []string)
 }
 
 // clientRiskResponseCounts is the deferred response-time contribution
-// subset in enforce mode: the upstream 4xx and the bot-challenge failure,
-// so a request's other contributions are never double-counted between the
-// request-time evaluation and the deferred update. The challenge failure is
-// the response-time evidence the observe path also reads; the deferred
+// subset in enforce mode: the upstream 4xx, the bot-challenge failure and
+// the bot intelligence classes (whose signals are computed once the response
+// is complete), so a request's other contributions are never double-counted
+// between the request-time evaluation and the deferred update. The deferred
 // application raises the record after the response completes and the next
 // request's evaluation acts on it, like the upstream-4xx contribution.
-func clientRiskResponseCounts(status int, responseSource string, decision botResult) [riskSignalCount]int {
+func clientRiskResponseCounts(status int, responseSource string, decision botResult, signals []string) [riskSignalCount]int {
 	var counts [riskSignalCount]int
 	if responseSource == "upstream" {
 		switch status {
@@ -227,5 +227,9 @@ func clientRiskResponseCounts(status int, responseSource string, decision botRes
 	if decision.ChallengeFailed {
 		counts[riskSignalChallengeFailures] = 1
 	}
+	intelligence := botIntelligenceCounts(signals)
+	counts[riskSignalSessionBehaviour] = intelligence[0]
+	counts[riskSignalEndpointSequences] = intelligence[1]
+	counts[riskSignalBotReputation] = intelligence[2]
 	return counts
 }
