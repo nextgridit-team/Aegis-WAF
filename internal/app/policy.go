@@ -33,6 +33,7 @@ type policySpec struct {
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
+	BotIntelligence       *botIntelligenceSettings `json:"bot_intelligence,omitempty"`
 	Deception             *deceptionSettings       `json:"deception,omitempty"`
 	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
@@ -67,6 +68,7 @@ type policySpecInput struct {
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
+	BotIntelligence       *botIntelligenceSettings `json:"bot_intelligence,omitempty"`
 	Deception             *deceptionSettingsInput  `json:"deception,omitempty"`
 	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
@@ -164,6 +166,7 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 	// Field learning (#326, stage 1): the policy spec carries the option, so
 	// it overrides the site-protection base like every other overlaid field.
 	p.FieldLearning = s.FieldLearning
+	p.BotIntelligence = s.BotIntelligence
 	compiled, e := compileProtection(p)
 	if e == nil {
 		compiled.connectionLimits, e = normalizeConnectionLimits(s.ConnectionLimits)
@@ -336,6 +339,10 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
+	intelligence, e := normalizeBotIntelligence(in.BotIntelligence)
+	if e != nil {
+		return policySpec{}, e
+	}
 	rates, e := normalizeEndpointRates(in.EndpointRates)
 	if e != nil {
 		return policySpec{}, e
@@ -344,7 +351,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if in.DeceptionActions != nil {
 		actions := *in.DeceptionActions
 		s.DeceptionActions = &actions

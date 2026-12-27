@@ -6,6 +6,10 @@ import "time"
 // inspection results, connection limits) onto the request's signal list and
 // enqueues the access row once the response is complete. Public defers it.
 func (f *requestFlow) recordAccessEvent() {
+	// Bot intelligence stage 2 runs first: its signals are computed once the
+	// response status is known, and the client risk update below reads them
+	// on the same request.
+	f.observeBotIntelligence()
 	f.appendClientRiskSignals()
 	f.observeFieldLearning()
 	f.signals = append(f.signals, managedResultSignals(f.managedResult)...)
@@ -64,7 +68,7 @@ func (f *requestFlow) appendClientRiskSignals() {
 		contrib := clientRiskEvidence{path: f.path, signals: f.signals, managedRuleHits: len(f.managedResult.RuleIDs), challengeFailed: f.botDecision.ChallengeFailed, status: f.rec.status, responseSource: f.rec.responseSource}
 		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: contrib.counts()})...)
 	case "enforce":
-		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision)})...)
+		f.signals = append(f.signals, f.app.accumulateClientRisk(f.r, clientRiskRequest{cfg: policy.ClientRisk, site: f.rt.site.ID, clientIP: f.clientIP, fingerprint: f.fingerprint, reliable: f.reliableIdentity, counts: clientRiskResponseCounts(f.rec.status, f.rec.responseSource, f.botDecision, f.signals)})...)
 	}
 }
 
