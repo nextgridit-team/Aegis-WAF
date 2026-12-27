@@ -1,0 +1,7 @@
+---
+category: Fixed
+title: Policy canary lifecycle routes are in the MCP operation catalog
+---
+- **All four policy-canary routes are catalogued at `enforce`.** `POST /api/policies/{id}/canary`, `GET /api/policies/{id}/canary`, `POST /api/policies/{id}/canary/promote` and `POST /api/policies/{id}/canary/cancel` join the MCP operation catalog and the served operation index at the scope the policy area file documents, so an enforcement key can start an Observe canary, read its `would_change` state in one call, promote it and cancel it instead of receiving "operation is unavailable or requires an additional permission". The three mutations keep the usual policy simulation-receipt requirement, and the state read requires `enforce` because its samples name the request paths where the pending revision would decide differently. The change serves as the catalog review `docs/agent-access.md` requires before exposure.
+- **Scoped callers reach their own policies.** The four routes resolve their policy's applications in the administrator application-scope map like the other policy routes, so a scoped administrator or an application-scoped key manages canaries on its own applications and is refused another application's.
+- **Documentation.** The policy area file again states the routes' `enforce` scope and simulation-receipt rule instead of describing them as administrator-session only and absent from the catalog.
