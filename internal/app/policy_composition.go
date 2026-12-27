@@ -578,6 +578,9 @@ func composeManagedOptions(members []scopeMember) (managedSignatureOptions, erro
 		if options.SAMLConfirmation == "off" {
 			out.SAMLConfirmation = "off"
 		}
+		if options.XMLDocumentConfirmation == "off" {
+			out.XMLDocumentConfirmation = "off"
+		}
 		if options.StreamWindowBytes != 0 && (out.StreamWindowBytes == 0 || options.StreamWindowBytes < out.StreamWindowBytes) {
 			out.StreamWindowBytes = options.StreamWindowBytes
 		}
