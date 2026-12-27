@@ -13,7 +13,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -135,7 +134,6 @@ func run() error {
 	if cfg.ManagementPlaintextNonLoopback() {
 		slog.Warn("management listener serves plaintext HTTP on a non-loopback bind; administrator credentials, session tokens and MCP keys cross the network unencrypted — set MANAGEMENT_TLS=true with a stored certificate, bind MANAGEMENT_ADDR to loopback, or front the listener with a TLS-terminating proxy", "management_addr", cfg.ManagementAddr)
 	}
-	var wg sync.WaitGroup
 	var servers []*http.Server
 	var listeners []net.Listener
 	roles := []app.ListenerRole{app.RolePublicHTTP, app.RolePublicHTTPS, app.RoleManagement}
@@ -162,18 +160,7 @@ func run() error {
 	}
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	defer stopWorkers()
-	wg.Add(6)
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "configuration", a.Background) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "acme", a.ACMEWorker) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "rule-feeds", a.FeedWorker) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "geolocation-sync", a.GeoSyncWorker) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "region-cache", a.RegionCacheWorker) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "bot-challenge-cleanup", a.BotChallengeWorker) }()
-	wg.Add(4)
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "alert-evaluation", a.AlertWorker) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "notification-delivery", a.NotificationWorker) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "log-maintenance", a.LogMaintenanceWorker) }()
-	go func() { defer wg.Done(); a.RunWorker(workerCtx, "traffic-minutes", a.TrafficMinuteWorker) }()
+	waitWorkers := a.StartWorkers(workerCtx)
 	errs := make(chan error, 3)
 	for i, s := range servers {
 		go func(i int, s *http.Server) {
@@ -206,7 +193,7 @@ func run() error {
 	}
 	cancel()
 	stopWorkers()
-	wg.Wait()
+	waitWorkers()
 	// Background waits for access persistence, and every audit producer has
 	// stopped. Export their final committed records using a fresh context.
 	flush, stopFlush := context.WithTimeout(context.Background(), 5*time.Second)
