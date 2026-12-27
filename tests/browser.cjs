@@ -722,7 +722,7 @@ const { execFileSync } = require("node:child_process");
       .getByRole("heading", { name: "Incoming traffic", exact: true })
       .waitFor();
     await page
-      .getByLabel("Application", { exact: true })
+      .getByRole("combobox", { name: "Application", exact: true })
       .selectOption({ label: "Manual TLS" });
     await page.getByLabel("Time range", { exact: true }).selectOption("5");
     await page
@@ -1262,7 +1262,7 @@ const { execFileSync } = require("node:child_process");
     await message("Address entry saved").waitFor();
     await page.waitForTimeout(2200); // Configuration refresh applies local flags to future logs.
     await nav("Dashboard").click();
-    await page.getByLabel("Application",{exact:true}).selectOption("");
+    await page.getByRole("combobox",{name:"Application",exact:true}).selectOption("");
     const namedRow=page.getByRole("region",{name:"Recent requests",exact:true}).getByRole("row").filter({hasText:"Recorded client"}).first();
     await namedRow.waitFor();
     await namedRow.getByRole("button",{name:"View details",exact:true}).click();

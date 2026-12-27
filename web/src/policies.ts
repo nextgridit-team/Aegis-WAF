@@ -399,7 +399,7 @@ export function makePolicyUI(c: Context) {
               )}</div><div id="replay-output" aria-live="polite"></div>${actions("Evaluate locally")}</form>`
           : empty(
               "No evidence for this application",
-              "Enable traffic capture, send requests through its application, and try again.",
+              "Enable traffic capture, send requests through it, and try again.",
             )
       }`,
     );
