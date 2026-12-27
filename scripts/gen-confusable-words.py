@@ -14,7 +14,9 @@ header states version and date) and pass its path:
     python3 scripts/gen-confusable-words.py /path/to/confusables.txt
 
 The generated table is committed; regenerate it only for a new Unicode
-version and say so in the pull request. Its license terms are recorded in
+version and say so in the pull request. The output is written in the
+aligned form gofmt produces, so the regenerated file needs no formatting
+pass afterwards. Its license terms are recorded in
 third_party_licenses/unicode/.
 """
 import argparse
@@ -74,8 +76,15 @@ def write_table(entries: list[tuple[int, str]], meta: dict[str, str]) -> None:
         "// SQL uses, beside the value as it stands and its folded image.",
         "var confusableASCII = map[rune]string{",
     ]
+    # The value of an entry starts one column behind the widest key of the
+    # table, as gofmt aligns the entries of a composite literal: the
+    # generator's output is the gofmt'd form, so regenerating the table
+    # needs no formatting pass afterwards.
+    width = max(len(f"{source:#06x}") for source, _ in entries)
     for source, target in entries:
-        lines.append(f"\t{source:#06x}: {go_quote(target)},")
+        key = f"{source:#06x}"
+        pad = " " * (width - len(key) + 1)
+        lines.append(f"\t{key}:{pad}{go_quote(target)},")
     lines.append("}")
     OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
