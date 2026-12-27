@@ -34,7 +34,7 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   Each import is versioned and audited (`api_contract.imported`) and replaces the endpoint inventory wholesale.
   An imported contract also validates requests in Observe: violations are recorded in the access row's `api_contract_violations` array (endpoint, field, rule, optional detail), with the `api_contract_violation` signal and `api_contract_anomaly` for unsupported keywords or bound limits; responses are unchanged.
   See [API contract validation](../api-contract.md).
-- `GET /certificates`: metadata, validity, and assignments.
+- `GET /certificates`: metadata, validity, and assignments; for ACME certificates, `renewal_due_at` is the planned renewal time and `renewal_source` is `ca` (CA ARI suggestion), `manual` or `default`, both null/omitted for uploads or before issuance.
   `POST /certificates`, `PUT /certificates/{id}`: `name`, `chain_pem`, `private_key_pem`.
   PUT replaces an uploaded certificate only.
   `DELETE /certificates/{id}` requires no assignments or active jobs.
@@ -53,7 +53,7 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   Null or an omitted field restores the default: the shorter of 30 days or one-third of certificate lifetime.
   A custom window equal to or longer than the entire issued lifetime falls back to one-third of that lifetime.
   Returns 200 `{id,renew_before_days}`; uploaded certificates return 409 and missing IDs return 404.
-  `GET /certificates` includes nullable `renew_before_days` and `renewal_due_at` (window start, not guaranteed completion; null before issuance or for uploads).
+  `GET /certificates` includes nullable `renew_before_days`, `renewal_due_at` (planned renewal time: the earlier of the CA's ARI suggestion and the automatic or manual window, not a guaranteed completion; null before issuance or for uploads) and `renewal_source` (`ca`, `manual` or `default`).
   Settings are audited and retained after renewal.
   The next worker check uses the saved value; existing jobs and retry backoff are unchanged.
   Requires session/CSRF or MCP certificates scope.

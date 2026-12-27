@@ -36,6 +36,7 @@ const assert = require("node:assert/strict"),
       errors = [],
       created = [],
       offer = { open: true, created: 0, dismissed: 0 },
+      certificateOffer = { open: false, created: 0, dismissed: 0 },
       defaultRule = {
         id: 3,
         revision: 0,
@@ -148,7 +149,12 @@ const assert = require("node:assert/strict"),
       }
       if (p === "/api/alerts") json = inbox;
       if (p === "/api/alert-setup")
-        json = { default_rule_offer: offer.open, default_rule: defaultRule };
+        json = {
+          default_rule_offer: offer.open,
+          default_rule: defaultRule,
+          certificate_rules_offer: certificateOffer.open,
+          certificate_rules: [],
+        };
       if (p === "/api/alert-setup/default-rule" && req.method() === "POST") {
         offer.created++;
         offer.open = false;
@@ -158,6 +164,22 @@ const assert = require("node:assert/strict"),
       if (p === "/api/alert-setup/default-rule/dismiss" && req.method() === "POST") {
         offer.dismissed++;
         offer.open = false;
+        json = { dismissed: true };
+      }
+      if (
+        p === "/api/alert-setup/certificate-rules" &&
+        req.method() === "POST"
+      ) {
+        certificateOffer.created++;
+        certificateOffer.open = false;
+        json = { ids: [4, 5] };
+      }
+      if (
+        p === "/api/alert-setup/certificate-rules/dismiss" &&
+        req.method() === "POST"
+      ) {
+        certificateOffer.dismissed++;
+        certificateOffer.open = false;
         json = { dismissed: true };
       }
       if (p === "/api/alert-deliveries") json = [];
@@ -191,6 +213,16 @@ const assert = require("node:assert/strict"),
       .getByText("Signature inspection saturation")
       .waitFor();
     await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    // A rule without a destination says plainly that nobody is notified.
+    await page
+      .locator("[data-alert-no-destination]")
+      .getByText("No destination is set")
+      .waitFor();
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Unusual blocked requests" })
+      .getByText("No destination — nobody is notified")
+      .waitFor();
     await page
       .getByRole("button", { name: "Add alert rule", exact: true })
       .click();
@@ -329,6 +361,27 @@ const assert = require("node:assert/strict"),
       .getByRole("button", { name: "Close dialog" })
       .click();
     await storageDetail.waitFor({ state: "detached" });
+    // Existing installations are offered the certificate alert rules once.
+    certificateOffer.open = true;
+    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    const certBanner = page.locator("[data-alert-certificate-offer]");
+    await certBanner
+      .getByText("Certificate alert rules are available")
+      .waitFor();
+    await certBanner.getByText(/nobody is notified/).waitFor();
+    await certBanner
+      .getByRole("button", { name: "Dismiss", exact: true })
+      .click();
+    await certBanner.waitFor({ state: "detached" });
+    assert.equal(certificateOffer.dismissed, 1);
+    certificateOffer.open = true;
+    await page.locator("[data-alert-refresh]").click();
+    await certBanner.waitFor();
+    await certBanner
+      .getByRole("button", { name: "Create certificate rules", exact: true })
+      .click();
+    await certBanner.waitFor({ state: "detached" });
+    assert.equal(certificateOffer.created, 1);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       assert.ok(

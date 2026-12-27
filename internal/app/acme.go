@@ -58,10 +58,14 @@ func signer(b []byte) (crypto.Signer, error) {
 // this cause instead of flattening every transport failure to redirect advice.
 var errACMERedirect = errors.New("acme redirects are not accepted")
 
-func acmeClient(directory string, key crypto.Signer, kid string) *acme.Client {
+func acmeHTTPClient() *http.Client {
 	// Legitimate ACME directories do not redirect; a directory URL that does
 	// must not steer signed ACME traffic (or probes) anywhere else.
-	return &acme.Client{Key: key, KID: acme.KeyID(kid), DirectoryURL: directory, HTTPClient: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errACMERedirect }}, UserAgent: "aegis-waf/0.1"}
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errACMERedirect }}
+}
+
+func acmeClient(directory string, key crypto.Signer, kid string) *acme.Client {
+	return &acme.Client{Key: key, KID: acme.KeyID(kid), DirectoryURL: directory, HTTPClient: acmeHTTPClient(), UserAgent: "aegis-waf/0.1"}
 }
 
 // Some authorities omit Location when finalization returns "processing".
@@ -306,13 +310,18 @@ func (a *App) ACMEWorker(ctx context.Context) {
 			}
 			a.schedule(ctx)
 			a.runJobs(ctx)
+			pollCtx, cancelPoll := context.WithTimeout(ctx, 2*time.Minute)
+			a.pollARI(pollCtx)
+			cancelPoll()
 		}
 	}
 }
 func (a *App) schedule(ctx context.Context) {
 	c, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_, _ = a.db.Exec(c, `INSERT INTO jobs(certificate_id) SELECT c.id FROM certificates c WHERE c.origin='acme' AND (c.not_after IS NULL OR c.not_after<=now()+(`+certificateRenewalWindowSQL+`)) ON CONFLICT DO NOTHING`)
+	if _, err := a.db.Exec(c, `INSERT INTO jobs(certificate_id) SELECT c.id FROM certificates c WHERE c.origin='acme' AND (c.not_after IS NULL OR `+certificateRenewalDueSQL+`<=now()) ON CONFLICT DO NOTHING`); err != nil {
+		slog.Warn("ACME renewal scheduling failed", "error", err)
+	}
 	_, _ = a.db.Exec(c, "DELETE FROM sessions WHERE expires_at<now(); DELETE FROM login_limits WHERE expires_at<now(); DELETE FROM acme_challenges WHERE expires_at<now()")
 	_ = a.cleanupDNSRecords(c, 0, true)
 }
@@ -434,9 +443,9 @@ func (a *App) runJob(parent context.Context, job, cert int64) {
 }
 func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 	var hosts []string
-	var directory, kid, keyID, challengeType string
+	var directory, kid, keyID, challengeType, storedChain string
 	var encrypted []byte
-	if e := a.db.QueryRow(ctx, "SELECT c.domains,a.directory,a.account_url,a.key_cipher,a.key_id,c.challenge_type FROM certificates c JOIN acme_accounts a ON a.id=c.account_id WHERE c.id=$1", cert).Scan(&hosts, &directory, &kid, &encrypted, &keyID, &challengeType); e != nil {
+	if e := a.db.QueryRow(ctx, "SELECT c.domains,a.directory,a.account_url,a.key_cipher,a.key_id,c.challenge_type,c.chain_pem FROM certificates c JOIN acme_accounts a ON a.id=c.account_id WHERE c.id=$1", cert).Scan(&hosts, &directory, &kid, &encrypted, &keyID, &challengeType, &storedChain); e != nil {
 		return e
 	}
 	sealingKey, e := a.cfg.keyFor(keyID)
@@ -452,7 +461,7 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 		return e
 	}
 	client := acmeClient(directory, key, kid)
-	order, e := client.AuthorizeOrder(ctx, acme.DomainIDs(hosts...))
+	order, e := orderForCertificate(ctx, acmeOrderInput{Client: client, Key: key, KID: kid, Hosts: hosts, Predecessor: predecessorCertID(storedChain)})
 	if e != nil {
 		return issuanceError{"order creation", e}
 	}
@@ -587,7 +596,7 @@ func (a *App) obtain(ctx context.Context, job, cert int64, owner string) error {
 		if e != nil {
 			return e
 		}
-		if _, e = tx.Exec(ctx, "UPDATE certificates SET chain_pem=$2,key_cipher=$3,key_id=$4,domains=$5,issuer=$6,not_before=$7,not_after=$8,updated_at=now() WHERE id=$1", cert, chain.String(), encrypted, a.cfg.KeyID, leaf.DNSNames, leaf.Issuer.String(), leaf.NotBefore, leaf.NotAfter); e != nil {
+		if _, e = tx.Exec(ctx, "UPDATE certificates SET chain_pem=$2,key_cipher=$3,key_id=$4,domains=$5,issuer=$6,not_before=$7,not_after=$8,ari_window_start=NULL,ari_window_end=NULL,ari_suggested_at=NULL,ari_checked_at=NULL,ari_next_check_at=now(),ari_failures=0,updated_at=now() WHERE id=$1", cert, chain.String(), encrypted, a.cfg.KeyID, leaf.DNSNames, leaf.Issuer.String(), leaf.NotBefore, leaf.NotAfter); e != nil {
 			return e
 		}
 		if e = reconcileSitesUsingCertificate(ctx, tx, cert); e != nil {

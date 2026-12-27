@@ -1,14 +1,20 @@
 # Alerts and notification destinations
 
-Open **Alerts** in the sidebar. The **Inbox** records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts. No destination is enabled automatically; a new installation starts with one cautious trigger rule and an alert without a destination only appears in this inbox — nobody is notified. Aegis runs no AI model or agent.
+Open **Alerts** in the sidebar. The **Inbox** records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts. No destination is enabled automatically; a new installation starts with three cautious trigger rules and alerts without a destination only appear in this inbox — nobody is notified. Aegis runs no AI model or agent.
 
 ![Alert inbox with a recorded WAF block and administrator acknowledgement](screenshots/alerts.png)
 
-## Default rule, new and existing installations
+## Default rules, new and existing installations
 
-A new installation starts with one enabled trigger rule, **Unusual blocked requests**: at least 4 blocked requests in any 5-minute window across all applications, with a 15-minute cooldown and no destination selected. It puts a live attack in the inbox without any setup, and it notifies nobody until you add a destination and select it on the rule. The threshold is measured against the bundled baseline policy: one ordinary background scanner pass over the documented scanner probe paths (`/admin`, `/phpmyadmin`, `/server-status`, `/wp-login.php`, `/.env`, `/config.json`) blocks 2 requests, below the threshold, while the unattended drill's four blocked requests reach it.
+A new installation starts with three enabled trigger rules and no destination: **Unusual blocked requests**, **Certificate close to expiry** and **Failed certificate renewals**. They put live incidents in the inbox without any setup, and they notify nobody until you add a destination and select it on the rule.
 
-Existing installations are not changed by the upgrade: no rule is added, edited or removed. Their Alerts page shows a one-time offer to create that same rule with one click, or **Dismiss** to hide the offer for good. The choice is remembered across restarts and administrators and is also available through the API (`GET /api/alert-setup`, `POST /api/alert-setup/default-rule`, `POST /api/alert-setup/default-rule/dismiss`; see the [management API](management-api/13-alerts.md)). The offer stays hidden while any alert rule exists and is cleared permanently when a rule is saved or imported.
+- **Unusual blocked requests**: at least 4 blocked requests in any 5-minute window across all applications, with a 15-minute cooldown. The threshold is measured against the bundled baseline policy: one ordinary background scanner pass over the documented scanner probe paths (`/admin`, `/phpmyadmin`, `/server-status`, `/wp-login.php`, `/.env`, `/config.json`) blocks 2 requests, below the threshold, while the unattended drill's four blocked requests reach it.
+- **Certificate close to expiry**: follows each certificate's renewal schedule instead of a fixed number of days, so 45-day and 6-day certificates stay quiet while renewal is on schedule. An ACME certificate alerts when it has expired, or when its planned renewal time passed by more than an hour with no active renewal job. An uploaded certificate, which does not renew automatically, alerts when fewer than 14 days or one-third of its lifetime remain, whichever is shorter. A manual certificate-expiry rule can instead use threshold days (1–90).
+- **Failed certificate renewals**: at least 1 ACME issuance or renewal job currently retrying after a failed attempt, with a 30-minute cooldown.
+
+Existing installations are not changed by the upgrade: no rule is added, edited or removed. Installations that already exist when the certificate rules arrive are offered them once, with one click to create both rules or **Dismiss** to hide the offer for good. The choice is remembered across restarts and administrators. A rule an administrator deletes stays deleted. The upgraded installation's Alerts page shows a one-time offer to create the original blocked-requests rule when it has no rules, and the certificate-rules offer is also available through the API (`GET /api/alert-setup`, `POST /api/alert-setup/default-rule`, `POST /api/alert-setup/default-rule/dismiss`, `POST /api/alert-setup/certificate-rules`, `POST /api/alert-setup/certificate-rules/dismiss`; see the [management API](management-api/13-alerts.md)). The blocked-requests offer stays hidden while any alert rule exists; both offers are cleared permanently when a rule is saved or imported.
+
+The interface states plainly when an enabled rule has no destination: the trigger rules list marks it "No destination — nobody is notified" and shows a warning above the list, and the destinations view says no destination is configured. Alerts with no destination stay in the inbox only.
 
 ## Set up notifications
 
@@ -43,7 +49,7 @@ An emergency rule raises one inbox `emergency_rule_expiring` warning by itself w
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Blocked request volume           | At least threshold recorded blocks within the traffic window (1–60 minutes)                                                  |
 | Upstream / gateway failures      | At least threshold recorded 5xx responses from upstream or connection errors; WAF-generated response rejections are excluded |
-| Certificate expiration           | Any scoped certificate already expired or expiring within threshold days (1–90); global includes unassigned certificates     |
+| Certificate expiration           | Any scoped certificate already expired or expiring within threshold days (1–90); with `follows_renewal`, ACME certificates count only when expired or past their planned renewal time by more than an hour with no active renewal job, and uploaded certificates within the threshold days or one-third of their lifetime, whichever is shorter; global includes unassigned certificates |
 | ACME renewal / issuance failures | At least threshold currently retrying jobs with prior failures; scoped through assigned certificates                         |
 | Signature inspection saturation  | At least threshold requests that skipped signature inspection because the inspection pool was full                           |
 | Stale rule feeds                   | Any rule feed with a recorded sync error or whose last successful sync is older than threshold hours (1–2160)            |

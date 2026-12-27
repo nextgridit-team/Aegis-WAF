@@ -206,8 +206,8 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 			t.Fatalf("dry run mutated %s (%d rows)", table, n)
 		}
 	}
-	if n := countRows(t, b, "alert_rules"); n != 1 {
-		t.Fatalf("dry run changed fresh alert rules to %d, want only the seeded default", n)
+	if n := countRows(t, b, "alert_rules"); n != 3 {
+		t.Fatalf("dry run changed fresh alert rules to %d, want only the three seeded defaults", n)
 	}
 
 	// APPLY.

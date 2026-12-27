@@ -32,13 +32,18 @@ They do not require rule simulation.
   `DELETE /alert-rules/{id}` removes the trigger, preserving prior inbox/history records; editing or deleting a rule clears its active storage alert.
   A rule with an empty `channel_ids` list keeps alerts in the inbox only: no delivery is queued and nobody is notified.
   MCP stays stateless and never pushes an alert; configure the signed automation webhook and select it on the rule to wake an agent.
-- `GET /alert-setup` (Read): returns `{default_rule_offer, default_rule}`.
+- `GET /alert-setup` (Read): returns `{default_rule_offer, default_rule, certificate_rules_offer, certificate_rules}`.
   `default_rule` is the cautious rule `{name:"Unusual blocked requests",enabled:true,kind:"blocked_volume",site_id:0,threshold:4,window_minutes:5,cooldown_minutes:15,channel_ids:[]}`.
   `default_rule_offer` is true only on an existing installation upgraded to schema 54 that has no alert rule and has not answered the offer; a new installation seeds the rule automatically and never offers it.
+  `certificate_rules` lists the two certificate rules `{name:"Certificate close to expiry",enabled:true,kind:"certificate_expiry",site_id:0,threshold:14,window_minutes:5,cooldown_minutes:60,follows_renewal:true,channel_ids:[]}` and `{name:"Failed certificate renewals",enabled:true,kind:"acme_failure",site_id:0,threshold:1,window_minutes:5,cooldown_minutes:30,channel_ids:[]}`.
+  `certificate_rules_offer` is true on an existing installation upgraded to schema 60 that has not answered the certificate-rules offer; a new installation seeds both rules automatically and never offers them.
   `POST /alert-setup/default-rule` (Configuration) with `{}` creates that rule, records the choice, audits `alert_rule.default_created` and returns `{id}`.
   `POST /alert-setup/default-rule/dismiss` (Configuration) with `{}` remembers dismissal for good, audits `alert_rule.offer_dismissed` and returns `{"dismissed":true}`.
-  Both return 409 when no offer is open.
-  An upgrade never adds, edits or removes existing alert rules.
+  `POST /alert-setup/certificate-rules` (Configuration) with `{}` creates both certificate rules, records the choice, audits `alert_rule.default_created` for each and returns `{ids:[...]}`.
+  `POST /alert-setup/certificate-rules/dismiss` (Configuration) with `{}` remembers dismissal for good, audits `alert_rule.offer_dismissed` and returns `{"dismissed":true}`.
+  Each offer endpoint returns 409 when no offer is open.
+  An upgrade never adds, edits or removes existing alert rules, and a rule an administrator deletes stays deleted.
+  Alert rules accept `follows_renewal` (boolean) only on `certificate_expiry`: the rule then alerts ACME certificates only when expired or past their planned renewal time by more than an hour with no active renewal job, and uploaded certificates within the threshold days or one-third of their lifetime, whichever is shorter.
 
 See [setup, provider credentials, HMAC verification, delivery guarantees and MCP workflow](../alerts.md).
 
