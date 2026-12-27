@@ -356,7 +356,7 @@ func (d *managedInspection) exceptionScope() exceptionRequest {
 // phase 1 runs; the body arguments arrive later and are checked after the
 // body processor ran (foldedParameterConflict).
 func (d *managedInspection) applyParameterExclusions() error {
-	applied, e := applySignatureParameterExceptions(d.transaction, d.options.ScopedExclusions, d.exceptionScope(), d.declinedParameters)
+	applied, e := applySignatureParameterExceptions(d.transaction, d.runtime.ParameterRuleHelpers, d.options.ScopedExclusions, d.exceptionScope(), d.declinedParameters)
 	if e != nil {
 		return e
 	}
@@ -440,7 +440,7 @@ func (d *managedInspection) tune(tx types.Transaction, profile string) (bool, in
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
-	if e := applyManagedMethods(tx, profile, d.options.AllowedMethods, d.request.Method); e != nil {
+	if e := applyManagedMethods(tx, d.runtime, profile, d.options.AllowedMethods, d.request.Method); e != nil {
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
@@ -734,6 +734,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		odata:           d.options.odataLiteralLimit(),
 		domains:         d.options.DomainConfirmation == "on",
 		windowsCommands: windowsCommands,
+		jsonSQL:         d.runtime.JSONSQL,
 	}
 	evaluated, block, outcome := proseDecision(tx, d.options.Threshold, modes)
 	d.result.ProseWaived = outcome.waived

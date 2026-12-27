@@ -210,7 +210,10 @@ func riskListLimitFromQuery(query url.Values) (int, error) {
 // known names only, a positive site id, a bounded limit and a well-formed
 // cursor, mirroring the investigation listing's discipline.
 func riskListQueryFromRequest(r *http.Request) (riskListQuery, error) {
-	query := r.URL.Query()
+	query, e := strictQueryValues(r)
+	if e != nil {
+		return riskListQuery{}, e
+	}
 	for name := range query {
 		switch name {
 		case "site_id", "limit", "cursor":
