@@ -365,10 +365,16 @@ func createAutomationChannelViaAgent(t *testing.T, a *App, owner testAPI, receiv
 func attachChannelToDefaultRule(t *testing.T, owner testAPI, channel int64) {
 	t.Helper()
 	rules := fetchAlertRules(t, owner)
-	if len(rules) != 1 {
+	var rule alertRule
+	for _, candidate := range rules {
+		if candidate.Name == defaultAlertRuleName {
+			rule = candidate
+			break
+		}
+	}
+	if rule.ID == 0 {
 		t.Fatalf("default rule missing: %+v", rules)
 	}
-	rule := rules[0]
 	rule.ChannelIDs = []int64{channel}
 	owner.call("PUT", fmt.Sprintf("/api/alert-rules/%d", rule.ID), map[string]any{
 		"name": rule.Name, "enabled": rule.Enabled, "kind": rule.Kind, "site_id": rule.SiteID,

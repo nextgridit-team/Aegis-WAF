@@ -156,17 +156,23 @@ func TestConfigExportImportRestoreDrill(t *testing.T) {
 	if len(bundle.Sites) != 1 || len(bundle.Rules) != 1 || len(bundle.AddressObjects) != 1 || len(bundle.AddressGroups) != 1 {
 		t.Fatalf("bundle sections incomplete: sites=%d rules=%d objects=%d groups=%d", len(bundle.Sites), len(bundle.Rules), len(bundle.AddressObjects), len(bundle.AddressGroups))
 	}
-	if len(bundle.AlertRules) != 2 {
-		t.Fatalf("bundle alert rules = %d, want the default rule and the drill rule: %+v", len(bundle.AlertRules), bundle.AlertRules)
+	if len(bundle.AlertRules) != 4 {
+		t.Fatalf("bundle alert rules = %d, want the three default rules and the drill rule: %+v", len(bundle.AlertRules), bundle.AlertRules)
 	}
-	drillRule := false
+	drillRule, expiryFollowsRenewal := false, false
 	for _, rule := range bundle.AlertRules {
 		if rule.Name == "drill blocked volume" && len(rule.Channels) == 1 && rule.Channels[0] == "ops webhook" {
 			drillRule = true
 		}
+		if rule.Name == defaultExpiryRuleName && rule.FollowsRenewal {
+			expiryFollowsRenewal = true
+		}
 	}
 	if !drillRule {
 		t.Fatalf("alert rule not exported by channel name: %+v", bundle.AlertRules)
+	}
+	if !expiryFollowsRenewal {
+		t.Fatalf("default certificate expiry rule lost follows_renewal in export: %+v", bundle.AlertRules)
 	}
 	if bundle.Settings == nil || bundle.Settings.LogRetentionHours == nil || *bundle.Settings.LogRetentionHours != 12 {
 		t.Fatalf("log settings missing from bundle: %+v", bundle.Settings)
