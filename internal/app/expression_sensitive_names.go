@@ -16,16 +16,18 @@ import "strings"
 // sqlitemaster. A word that ends in a credential word or system name with no
 // ordinary-word homograph, behind at least two other letters, is found too, so
 // userpwd and userpw are found while timetable, monkey and bypass keep the
-// exception. An ambiguous ending (key, keys, pass, pin, salt, salts, session,
-// sessions, table, tables) is found behind an owner prefix, so userpass,
-// dbpass and sessionkey are found while bypass, monkey, basalt, timetable and
+// exception. An ambiguous ending (key, keys, pass, passes, pin, pins, salt,
+// salts, session, sessions, table, tables) is found directly behind an owner
+// word or its plural, anywhere in the name and with capitals and underscores
+// ignored, so userpass, dbpass, sessionkey, userspass, uSeRpass, systemstable
+// and userpassport are found while bypass, monkey, basalt, timetable and
 // possession keep the exception.
 // Digits inside a name are also read as the letters they commonly stand for
 // in leetspeak, so pa55word is found and t0kenizer is not. A hash-algorithm
 // name counts only when a digit run follows it, directly, behind underscores
-// or in an all-capital acronym, so sha256, user_sha_256, myhash, dbhash and
-// USHA256 are found while commit_sha, page_md and rehash stay ordinary
-// (issue #565, #632).
+// or in an acronym ending in one, so sha256, user_sha_256, myhash, dbhash,
+// USHA256 and Usha256 are found while commit_sha, page_md and pasha256 stay
+// ordinary (issue #565, #632).
 
 const (
 	// expressionJoinedMinBytes is the shortest joined word that is found at
@@ -55,8 +57,9 @@ const (
 // similar).
 var expressionSensitiveWords = wordSet(`
 	apikey auth authorization bearer cookie cookies cred creds credential credentials
-	hash hashes jwt key keys oauth pass passcode passphrase passwd password
-	passwords pin pw pwd salt salts secret secrets session sessions ssn
+	hash hashes jwt key keys oauth pass passes passcode passphrase passwd
+	password passwords pin pins pw pwd salt salts secret secrets session
+	sessions ssn
 	token tokens catalog catalogs column columns schema schemas table tables
 	tablespace tablespaces pgshadow pgclass pgattribute sqlitemaster
 	sqlitetempmaster sysobjects syscolumns syscomments sysdatabases sysdepends
@@ -88,11 +91,13 @@ var expressionJoinedWords = wordSet(`
 var expressionJoinedLongWords = wordSet(`hash hashes`)
 
 // expressionAmbiguousJoinedWords lists the listed words that ordinary English
-// words also end in. They are found at the end of a longer word only behind an
-// owner prefix, so userpass, dbpass and sessionkey are found while bypass,
-// monkey, basalt, timetable and possession keep the exception.
+// words also end in. They are found directly behind an owner word or its
+// plural, with capitals and underscores ignored and letters allowed after
+// them, so userpass, dbpass, sessionkey, userspass, uSeRpass, systemstable and
+// userpassport are found while bypass, monkey, basalt, timetable, passport and
+// possession keep the exception.
 var expressionAmbiguousJoinedWords = wordSet(`
-	key keys pass pin salt salts session sessions table tables`)
+	key keys pass passes pin pins salt salts session sessions table tables`)
 
 // expressionOwnerPrefixes lists ordinary field-name words that name the owner
 // of a credential or record.
@@ -109,8 +114,7 @@ var expressionShortHashPrefixes = wordSet(`db my`)
 // suffixes expressionEndsSensitiveWord tests.
 var expressionJoinedMaxWordBytes = max(
 	expressionLongestWordBytes(expressionJoinedWords),
-	expressionLongestWordBytes(expressionJoinedLongWords),
-	expressionLongestWordBytes(expressionAmbiguousJoinedWords))
+	expressionLongestWordBytes(expressionJoinedLongWords))
 
 // expressionSensitiveName reports whether a plain field name stands for a
 // credential or names a system table or column.
@@ -128,8 +132,19 @@ func expressionSensitiveName(name string) bool {
 }
 
 // expressionNameSensitive reports whether one spelling of a field name holds a
-// listed word.
+// listed word, checked with capitals splitting words and again with capitals
+// folded so a capital inside a name does not hide the owner or the ending.
 func expressionNameSensitive(name string) bool {
+	if expressionNameWordsSensitive(name) || expressionOwnerEndingSensitive(name) {
+		return true
+	}
+	lower := strings.ToLower(name)
+	return lower != name && expressionNameWordsSensitive(lower)
+}
+
+// expressionNameWordsSensitive reports whether the words of a spelling hold a
+// listed word, a listed joined pair or a listed whole joined name.
+func expressionNameWordsSensitive(name string) bool {
 	words := expressionNameWords(name)
 	for i, word := range words {
 		if expressionWordSensitive(word) || i > 0 && expressionSensitiveWords[words[i-1]+word] {
@@ -137,6 +152,49 @@ func expressionNameSensitive(name string) bool {
 		}
 	}
 	return len(words) > 2 && expressionSensitiveWords[strings.Join(words, "")]
+}
+
+// expressionOwnerEndingSensitive reports whether a name holds an owner word,
+// or its plural, directly followed by an ambiguous ending, anywhere in the
+// name with capitals and underscores ignored: userpass, userspass, uSeRpass,
+// systemstable and userpassport are found while bypass, monkey, basalt,
+// timetable, passport and mytable keep the exception.
+func expressionOwnerEndingSensitive(name string) bool {
+	joined := strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	for i := 0; i < len(joined); i++ {
+		if expressionOwnerStartsAmbiguous(joined[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// expressionOwnerStartsAmbiguous reports whether the text starts with an owner
+// word, or with an owner word and a plural s, directly followed by an
+// ambiguous ending.
+func expressionOwnerStartsAmbiguous(text string) bool {
+	for owner := range expressionOwnerPrefixes {
+		if !strings.HasPrefix(text, owner) {
+			continue
+		}
+		rest := text[len(owner):]
+		if expressionStartsAmbiguous(rest) ||
+			strings.HasPrefix(rest, "s") && expressionStartsAmbiguous(rest[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// expressionStartsAmbiguous reports whether text begins with an ambiguous
+// ending, so pass, passes, passport and pins all count.
+func expressionStartsAmbiguous(text string) bool {
+	for word := range expressionAmbiguousJoinedWords {
+		if strings.HasPrefix(text, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // expressionHashName reports whether a name holds a hash-algorithm word (md
@@ -179,13 +237,26 @@ func expressionHashEndsAt(name string, start, at int) bool {
 }
 
 // expressionHashWord reports whether a word is a hash-algorithm word, or an
-// all-capital acronym ending in one, as USHA is.
+// acronym ending in one, as USHA and Usha are.
 func expressionHashWord(word string) bool {
 	lower := strings.ToLower(word)
 	if expressionHashWords[lower] {
 		return true
 	}
-	return expressionAllCapitals(word) && expressionHashSuffix(lower)
+	return expressionAcronymHashSuffix(word, lower)
+}
+
+// expressionAcronymHashSuffix reports whether an acronym ending in a
+// hash-algorithm word has capitals in front of the hash word, so USHA and
+// Usha are found while pasha is not.
+func expressionAcronymHashSuffix(word, lower string) bool {
+	for hash := range expressionHashWords {
+		if len(lower) > len(hash) && strings.HasSuffix(lower, hash) &&
+			expressionAllCapitals(word[:len(word)-len(hash)]) {
+			return true
+		}
+	}
+	return false
 }
 
 // expressionAllCapitals reports whether every byte is an ASCII capital letter.
@@ -199,17 +270,6 @@ func expressionAllCapitals(word string) bool {
 		}
 	}
 	return true
-}
-
-// expressionHashSuffix reports whether a word ends in a hash-algorithm word,
-// so an acronym such as USHA is found.
-func expressionHashSuffix(word string) bool {
-	for hash := range expressionHashWords {
-		if strings.HasSuffix(word, hash) {
-			return true
-		}
-	}
-	return false
 }
 
 // expressionNextWordStart returns the start of the next word after a boundary
@@ -243,8 +303,8 @@ func expressionEndsSensitiveWord(word string) bool {
 }
 
 // expressionJoinedEndingSensitive reports whether a word ending tail behind
-// prefix is sensitive: a credential compound or system name, a hash compound
-// behind a long or owner prefix, or an ambiguous word behind an owner prefix.
+// prefix is sensitive: a credential compound or system name, or a hash
+// compound behind a long or owner prefix.
 func expressionJoinedEndingSensitive(prefix, tail string) bool {
 	if len(prefix) < expressionJoinedMinPrefixBytes {
 		return false
@@ -255,7 +315,7 @@ func expressionJoinedEndingSensitive(prefix, tail string) bool {
 	if expressionJoinedLongWords[tail] {
 		return len(prefix) >= expressionJoinedLongPrefixBytes || expressionShortHashPrefixes[prefix]
 	}
-	return expressionAmbiguousJoinedWords[tail] && expressionOwnerPrefixes[prefix]
+	return false
 }
 
 // expressionLeetForm returns a spelling with every digit read as its leet

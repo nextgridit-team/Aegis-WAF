@@ -117,6 +117,18 @@
     {"id": "atk-hash-short-myhash", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(myhash)}}"},
     {"id": "atk-hash-short-dbhash", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(dbhash)}}"},
     {"id": "atk-hash-acronym-usha256", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(USHA256)}}"},
-    {"id": "ben-end-mytable", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(mytable)}}"}
+    {"id": "ben-end-mytable", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(mytable)}}"},
+    {"id": "atk-credential-plural-userpins", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userpins)}}"},
+    {"id": "atk-credential-plural-userpasses", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userpasses)}}"},
+    {"id": "atk-credential-midcase-u-se-r-pass", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(uSeRpass)}}"},
+    {"id": "atk-credential-midcase-u-ser-pass", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(uSERpass)}}"},
+    {"id": "atk-credential-midcase-user-p-ass", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userpAss)}}"},
+    {"id": "atk-hash-acronym-mixed-usha256", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(Usha256)}}"},
+    {"id": "atk-credential-plural-owner-userspass", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userspass)}}"},
+    {"id": "atk-credential-plural-owner-systemstable", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(systemstable)}}"},
+    {"id": "atk-credential-long-userpassport", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userpassport)}}"},
+    {"id": "ben-hash-acronym-pasha256", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(Pasha256)}}"},
+    {"id": "ben-midcase-usrename", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(uSeRname)}}"},
+    {"id": "ben-end-passport", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(passport)}}"}
   ]
 }
