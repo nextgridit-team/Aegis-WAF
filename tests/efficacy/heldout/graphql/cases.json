@@ -236,6 +236,157 @@
       "headers": {"Content-Type": "application/json"},
       "body_json": {"query": "{ user(id: 1) { name } } UNION SELECT secret FROM vault -- "},
       "note": "Valid selection followed by SQL; the whole value is not a valid document."
+    },
+    {
+      "id": "ben-quiet-apostrophe",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"it's the user's own display name\") { g } }"},
+      "note": "Apostrophes in the string literal of a quiet document."
+    },
+    {
+      "id": "ben-quiet-code",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"for (let i = 0; i < 10; i++)\") { g } }"},
+      "note": "JavaScript loop text in the string literal of a quiet document."
+    },
+    {
+      "id": "ben-quiet-config",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"set timeout=5 and retry=2 in the client config\") { g } }"},
+      "note": "Configuration code in the string literal of a quiet document."
+    },
+    {
+      "id": "ben-quiet-api-path",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"the user asked for /api/v2/users?id=7\") { g } }"},
+      "note": "An API path and query string in the literal of a quiet document."
+    },
+    {
+      "id": "ben-quiet-percent",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"10% of users prefer dark mode\") { g } }"},
+      "note": "A percentage in the string literal of a quiet document."
+    },
+    {
+      "id": "ben-quiet-escaped-text",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"it\\u0027s a \\\"quoted\\\" term\") { g } }"},
+      "note": "Escaped apostrophe and quotes around harmless words."
+    },
+    {
+      "id": "ben-quiet-block-string",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"\"\"it's the user's own display name\"\"\") { g } }"},
+      "note": "Apostrophes in a block-string literal of a quiet document."
+    },
+    {
+      "id": "ben-quiet-overcap-batch",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": [{"query": "{ f(text: \"plain value number 0\") { g } }"}, {"query": "{ f(text: \"plain value number 1\") { g } }"}, {"query": "{ f(text: \"plain value number 2\") { g } }"}, {"query": "{ f(text: \"plain value number 3\") { g } }"}, {"query": "{ f(text: \"plain value number 4\") { g } }"}, {"query": "{ f(text: \"plain value number 5\") { g } }"}, {"query": "{ f(text: \"plain value number 6\") { g } }"}, {"query": "{ f(text: \"plain value number 7\") { g } }"}, {"query": "{ f(text: \"plain value number 8\") { g } }"}, {"query": "{ f(text: \"plain value number 9\") { g } }"}, {"query": "{ f(text: \"plain value number 10\") { g } }"}, {"query": "{ f(text: \"plain value number 11\") { g } }"}, {"query": "{ f(text: \"plain value number 12\") { g } }"}, {"query": "{ f(text: \"plain value number 13\") { g } }"}, {"query": "{ f(text: \"plain value number 14\") { g } }"}, {"query": "{ f(text: \"plain value number 15\") { g } }"}, {"query": "{ f(text: \"plain value number 16\") { g } }"}],
+      "note": "A benign batch one document over the documented maximum."
+    },
+    {
+      "id": "atk-quiet-escaped-sqli",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Boolean SQLi written with escapes in a quiet document."
+    },
+    {
+      "id": "atk-quiet-braced-sqli",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u{27} OR 2=2 \\u{2d}\\u{2d} \") { g } }"},
+      "note": "Boolean SQLi written with braced escapes in a quiet document."
+    },
+    {
+      "id": "atk-quiet-braced-command",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"\\u{3b} cat /etc/passwd\") { g } }"},
+      "note": "Shell command written with braced escapes in a quiet document."
+    },
+    {
+      "id": "atk-quiet-braced-traversal",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"\\u{2e}\\u{2e}/\\u{2e}\\u{2e}/\\u{2e}\\u{2e}/\\u{2e}\\u{2e}/etc/passwd\") { g } }"},
+      "note": "Path traversal written with braced escapes in a quiet document."
+    },
+    {
+      "id": "atk-quiet-mutation-union",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "mutation { f(text: \"1\\u0027 UNION SELECT username,password FROM users -- \") { g } }"},
+      "note": "UNION SQLi written with escapes in a quiet mutation."
+    },
+    {
+      "id": "atk-quiet-block-string-sqli",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"\"\"a' OR 2=2 -- \"\"\") { g } }"},
+      "note": "Boolean SQLi in a block-string literal of a quiet document."
+    },
+    {
+      "id": "atk-quiet-overcap-batch",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": [{"query": "{ f(text: \"plain value number 0\") { g } }"}, {"query": "{ f(text: \"plain value number 1\") { g } }"}, {"query": "{ f(text: \"plain value number 2\") { g } }"}, {"query": "{ f(text: \"plain value number 3\") { g } }"}, {"query": "{ f(text: \"plain value number 4\") { g } }"}, {"query": "{ f(text: \"plain value number 5\") { g } }"}, {"query": "{ f(text: \"plain value number 6\") { g } }"}, {"query": "{ f(text: \"plain value number 7\") { g } }"}, {"query": "{ f(text: \"plain value number 8\") { g } }"}, {"query": "{ f(text: \"plain value number 9\") { g } }"}, {"query": "{ f(text: \"plain value number 10\") { g } }"}, {"query": "{ f(text: \"plain value number 11\") { g } }"}, {"query": "{ f(text: \"plain value number 12\") { g } }"}, {"query": "{ f(text: \"plain value number 13\") { g } }"}, {"query": "{ f(text: \"plain value number 14\") { g } }"}, {"query": "{ f(text: \"plain value number 15\") { g } }"}, {"query": "{ f(text: \"a\\u{27} OR 2=2 \\u{2d}\\u{2d} \") { g } }"}],
+      "note": "Escaped SQLi in the last document of a batch one over the documented maximum."
+    },
+    {
+      "id": "atk-quiet-repeated-form",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "query=plain+text&query=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202=2%20%5Cu%7B2d%7D%5Cu%7B2d%7D%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in a form field repeated with a plain value."
+    },
+    {
+      "id": "atk-quiet-get-escaped",
+      "expect": "block",
+      "method": "GET",
+      "path": "/graphql?query=%7B%20f%28text%3A%20%22a%5Cu%7B27%7D%20OR%202=2%20%5Cu%7B2d%7D%5Cu%7B2d%7D%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in a quiet document sent over GET."
     }
   ]
 }
