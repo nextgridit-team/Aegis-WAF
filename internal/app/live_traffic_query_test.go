@@ -48,6 +48,22 @@ func TestParseLiveTrafficDetailQueryRefusesUnknownParameters(t *testing.T) {
 	if _, e := parseLiveTrafficDetailQuery(r); e == nil {
 		t.Fatal("an invalid source value must still be refused")
 	}
+	// A query the standard parser cannot fully represent is refused too: a
+	// pair it skips never reaches the allowlist, so a semicolon-joined
+	// unknown parameter, a semicolon inside the source pair, or a bad
+	// percent escape must not answer as if only the known parameters came.
+	for _, query := range []string{
+		"/api/live-traffic/applications/3?source=lan&nonsense=1;x=2",
+		"/api/live-traffic/applications/3?nonsense=1;x=2",
+		"/api/live-traffic/applications/3?source=lan;nonsense=1",
+		"/api/live-traffic/applications/3?source=lan&nonsense=%zz",
+	} {
+		r = httptest.NewRequestWithContext(context.Background(), "GET", query, nil)
+		_, e = parseLiveTrafficDetailQuery(r)
+		if !errors.As(e, &ae) || ae.status != 400 || !strings.Contains(ae.message, "nonsense") {
+			t.Fatalf("%s: an unrepresentable pair must be refused with 400 naming it: %v", query, e)
+		}
+	}
 }
 
 func TestLiveTrafficQueryRejectsUnknownParameters(t *testing.T) {
@@ -95,6 +111,13 @@ func TestLiveTrafficQueryValidationIntegration(t *testing.T) {
 		"/api/live-traffic?site_id=" + intString(site) + "&nonsense=1",
 		"/api/live-traffic/applications/" + intString(site) + "?nonsense=1",
 		"/api/live-traffic/applications/" + intString(site) + "?source=lan&nonsense=1",
+		"/api/live-traffic/applications/" + intString(site) + "?source=lan&nonsense=1;x=2",
+		"/api/live-traffic/applications/" + intString(site) + "?nonsense=1;x=2",
+		"/api/live-traffic/applications/" + intString(site) + "?source=lan;nonsense=1",
+		"/api/live-traffic/applications/" + intString(site) + "?source=lan&nonsense=%zz",
+		"/api/live-traffic?source=lan&nonsense=1;x=2",
+		"/api/live-traffic?source=lan;nonsense=1",
+		"/api/live-traffic?source=lan&nonsense=%zz",
 	} {
 		body := c.call("GET", path, nil, 400)
 		if !strings.Contains(string(body), "nonsense") {

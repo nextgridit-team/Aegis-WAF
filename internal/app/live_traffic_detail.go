@@ -123,9 +123,14 @@ SELECT now(),
 
 // parseLiveTrafficDetailQuery reads the detail route's only switch, the
 // source filter, refusing unknown parameters by name so a mistyped filter
-// cannot silently widen the breakdown.
+// cannot silently widen the breakdown. The query string is read strictly,
+// like the access-log listing and the event tail, so a pair the standard
+// parser skips is refused instead of escaping the allowlist.
 func parseLiveTrafficDetailQuery(r *http.Request) (string, error) {
-	values := r.URL.Query()
+	values, e := strictQueryValues(r)
+	if e != nil {
+		return "", e
+	}
 	for name := range values {
 		switch name {
 		case "source":
