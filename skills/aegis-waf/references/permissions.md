@@ -2,18 +2,7 @@
 
 An administrator enables **Agent access**, creates a named expiring key and chooses allowed IP objects/groups. Configure the agent's MCP client with the native management HTTPS URL ending in `/mcp` and `Authorization: Bearer <key>` from its secret store. Custom bearer credentials are required; OAuth discovery/browser consent is not implemented. Never put a real key in this file, tool arguments, examples, chat output or a committed MCP config.
 
-| Scope | Authority |
-| --- | --- |
-| Read | Always available: application/policy/rule/certificate metadata, aggregates, status and audit/history; no request records or client addresses |
-| Evidence | Live traffic summary and event tail (request records and client addresses), retained samples, details containing samples, offline replay, read-only request decision explanations |
-| Draft | Create disabled custom rule proposals |
-| Propose | Stage a simulated change for console approval (`propose_change`, `list_proposals`); cannot apply changes |
-| Enforce | Modify/activate/disable/rollback rules, policies, signatures and feeds |
-| Configuration | Applications, routing/headers/proxy trust/exemptions, address objects/groups, Geo, shared rate-state and traffic settings; can affect security boundaries |
-| Certificates | Upload/replace/delete certs, DNS credentials, issuance/jobs and directory lookup (only through `management_operation`: it contacts the CA); no stored secret readback |
-| Agent administration | Read existing key metadata, revoke keys, enable/disable endpoint; cannot create keys/accounts |
-
-Select only the scopes the operator's playbook needs. Scopes cover the whole workspace, not individual applications. Exact permitted routes come from `list_management_operations`; `get_management_contract` describes one operation at a time given an `operation` pattern. Use `management_read` for GET reads (refusing every other method, marked read-only for every key) and `management_operation` for changes (still accepting GET for existing clients); both enforce the same per-route scopes. Even a key with every scope cannot create accounts, sessions or new keys.
+Scope names and their authority are listed in SKILL.md. Select only the scopes the operator's playbook needs; scopes cover the whole workspace, not individual applications. Exact permitted routes come from `list_management_operations`; `get_management_contract` describes them one operation at a time when given an `operation` pattern (the unfiltered contract includes the full operation index). Use `management_read` for GET reads (it refuses every other method and is marked read-only for every key) and `management_operation` for changes; `management_operation` keeps accepting GET for existing clients. Both enforce the same per-route scopes. Convenience tools remain alongside the management tools. Even a key with every scope cannot create accounts, sessions or new keys.
 
 A Propose key stages a simulated change for a person to approve or reject in the console; it cannot apply changes and may keep at most 10 open proposals. Approval re-simulates and asks to confirm when the result or configuration changed.
 

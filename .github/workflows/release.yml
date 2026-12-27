@@ -70,7 +70,10 @@ jobs:
   build:
     needs: resolve
     uses: ./.github/workflows/image.yml
+    # actions: read lets the image workflow's merge-queue lookup read runs; a
+    # called workflow can only request permissions the caller grants.
     permissions:
+      actions: read
       contents: read
       packages: write
     with:
