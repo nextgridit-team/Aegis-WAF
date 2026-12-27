@@ -125,13 +125,25 @@ func TestStoragePressureAlertLifecycle(t *testing.T) {
 	a := newTestReplica(t, cfg)
 	ctx := context.Background()
 	api := storageTestManagement(t, a, cfg)
-	mustID(t, api.call("POST", "/api/alert-rules", alertRule{Name: "Database volume", Enabled: true, Kind: "storage_pressure", WindowMinutes: 5, CooldownMinutes: 1}, 200))
+	ruleID := mustID(t, api.call("POST", "/api/alert-rules", alertRule{Name: "Database volume", Enabled: true, Kind: "storage_pressure", WindowMinutes: 5, CooldownMinutes: 1}, 200))
 	var rules []alertRule
 	if e := json.Unmarshal(api.call("GET", "/api/alert-rules", nil, 200), &rules); e != nil {
 		t.Fatal(e)
 	}
-	if len(rules) != 1 || rules[0].Threshold != 80 || rules[0].CriticalThreshold != 90 {
-		t.Fatalf("stored defaults wrong: %+v", rules)
+	// A new installation also carries the cautious default blocked-volume rule,
+	// so look up this rule by id instead of expecting it to be the only one.
+	stored := false
+	for _, rule := range rules {
+		if rule.ID != ruleID {
+			continue
+		}
+		stored = true
+		if rule.Threshold != 80 || rule.CriticalThreshold != 90 {
+			t.Fatalf("stored defaults wrong: %+v", rule)
+		}
+	}
+	if !stored {
+		t.Fatalf("created storage rule %d missing: %+v", ruleID, rules)
 	}
 	api.call("POST", "/api/alert-rules", map[string]any{"name": "Too high", "enabled": true, "kind": "storage_pressure", "threshold": 100, "critical_threshold": 99, "window_minutes": 5, "cooldown_minutes": 10}, 400)
 	total := int64(1000)

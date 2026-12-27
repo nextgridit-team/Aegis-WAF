@@ -143,6 +143,7 @@ const fixtures = {
   ],
   "/api/notification-channels": [],
   "/api/alerts": [], "/api/alert-rules": [], "/api/alert-deliveries": [],
+  "/api/alert-setup": { default_rule_offer: false, default_rule: { name: "Unusual blocked requests", enabled: true, kind: "blocked_volume", site_id: 0, threshold: 4, window_minutes: 5, cooldown_minutes: 15, channel_ids: [] } },
   "/api/rule-feeds": [], "/api/signature-sets": [
     { id: "crs-fixture", name: "OWASP CRS", version: "4.30.0", rule_count: 627, digest: "a".repeat(64) },
   ],

@@ -29,6 +29,7 @@ MATRIX_TESTS = (
     "TestJobAdTimeLetterVariantsMatchMain",
     "TestJobAdTimeShapesMatchMain",
     "TestJobAdTimeUnicodeSpaces",
+    "TestJobAdWordSentencesMatchMain",
     "TestMarkupConfirmationRepeatedValuesStayLinear",
     "TestSentenceTimeCommandSyntaxThroughRequests",
     "TestTextMediaTypes",
