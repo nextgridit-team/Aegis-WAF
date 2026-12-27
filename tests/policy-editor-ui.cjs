@@ -225,6 +225,38 @@ const path = require("node:path");
           },
         ];
       if (p === "/api/policies") json = policies;
+      if (p === "/api/emergency-rules")
+        json = [
+          {
+            id: 1,
+            site_id: 1,
+            rule_id: 44,
+            rule_name: "Virtual patch for CVE-2023-42793",
+            rule_action: "block",
+            reason: "Virtual patch while the CVE is unpatched",
+            created_by: "agent-key:3",
+            created_at: "2026-12-25T14:20:00Z",
+            expires_at: "2026-12-25T15:20:00Z",
+            permanent: false,
+            status: "active",
+            remaining_seconds: 600,
+            warning: true,
+          },
+          {
+            id: 2,
+            site_id: 2,
+            rule_id: 46,
+            rule_name: "Block scanner source",
+            rule_action: "block",
+            reason: "Live attack campaign",
+            created_by: "operator",
+            created_at: "2026-12-20T09:00:00Z",
+            permanent: true,
+            status: "permanent",
+            remaining_seconds: 0,
+            warning: false,
+          },
+        ];
       if (
         /\/api\/policies(?:\/1)?$/.test(p) &&
         ["POST", "PUT"].includes(request.method())
@@ -277,6 +309,45 @@ const path = require("node:path");
         await d.locator(":scope > summary").click();
     };
     await page.goto(`http://127.0.0.1:${server.address().port}/#policies`);
+    // Emergency rules row actions: every button stays on the row's action line
+    // with a visible gap, so no two click targets touch or stack.
+    await page.locator('[aria-label="Emergency rules"] tbody tr').first().waitFor();
+    const emergencyActions = await page.evaluate(() => {
+      const wrap = document.querySelector('[aria-label="Emergency rules"]');
+      if (!wrap) return null;
+      return [...wrap.querySelectorAll("tbody tr")].map((row) => ({
+        actions: [...row.querySelectorAll("td:last-child button")].map((b) => {
+          const r = b.getBoundingClientRect();
+          return {
+            text: b.textContent.trim(),
+            left: r.left,
+            right: r.right,
+            top: r.top,
+          };
+        }),
+      }));
+    });
+    assert.ok(emergencyActions, "emergency rules table renders");
+    const activeRow = emergencyActions.find((row) => row.actions.length === 3);
+    assert.ok(activeRow, "active emergency rule renders extend, permanent and cancel");
+    assert.deepEqual(
+      activeRow.actions.map((a) => a.text),
+      ["Extend", "Make permanent", "Cancel"],
+    );
+    for (const row of emergencyActions) {
+      for (let i = 1; i < row.actions.length; i++) {
+        const before = row.actions[i - 1],
+          after = row.actions[i];
+        assert.ok(
+          Math.abs(after.top - before.top) <= 1,
+          `emergency rule actions share one line: ${before.text} vs ${after.text}`,
+        );
+        assert.ok(
+          after.left >= before.right + 4,
+          `emergency rule actions keep a gap: ${before.text} vs ${after.text}`,
+        );
+      }
+    }
     await open();
     assert.equal(await form().locator(".policy-editor-nav button").count(), 6);
     assert.match(

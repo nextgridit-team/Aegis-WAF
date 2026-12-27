@@ -158,7 +158,7 @@ func requiresRuleSimulation(pattern string) bool {
 	if pattern == "PUT /api/application-declarations/{id}" {
 		return true
 	}
-	if strings.HasPrefix(path, "/api/temporary-blocks") {
+	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/sites") || strings.HasPrefix(path, "/api/protection-settings") || pattern == "PUT /api/rate-state" {
@@ -696,6 +696,13 @@ func simulationMetadata(snapshot *snapshot, site int64, peer, country string, ge
 		}
 	}
 	ids := []int64{}
+	if emergencyIDs, emergencyBlocked, emergencyUnknown := emergencyRuleSimulation(snapshot.emergencyRules[site], get, time.Now()); emergencyBlocked {
+		return "block", emergencyIDs
+	} else if emergencyUnknown {
+		unknown = true
+	} else {
+		ids = append(ids, emergencyIDs...)
+	}
 	for _, rule := range rules {
 		if rule.PolicyID == 0 && !time.Now().Before(rule.Expires) {
 			continue

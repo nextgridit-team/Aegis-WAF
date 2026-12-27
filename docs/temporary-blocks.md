@@ -31,6 +31,10 @@ The request path stops matching a block at its `expires_at` immediately; no poli
 
 Temporary blocks match only public application traffic on the protected listeners. The separate management listener, dashboard, sign-in and management API never evaluate application overlays, so a block that names any address or path — including loopback or `/` — cannot block management access.
 
+## Emergency rules
+
+A temporary block covers source-CIDR and path-prefix conditions. To attach a full scoped native rule (a virtual patch or a source-block rule) to one application outside the assigned policy's 100-rule budget, use an [emergency rule](emergency-rules.md). It shares this overlay layer: it applies over any assigned policy, ends at its TTL, warns before expiry and never affects management access.
+
 ## Standalone rule activation on a policy-bound application
 
 An assigned policy still replaces standalone rule activation for that application. `POST /api/rules/{id}/activate` remains available for drafting an activation state, but its response now reports `in_effect` and `effective_source` so an agent can see that the application's assigned policy owns its traffic. Use a temporary block or add the rule to the policy instead.

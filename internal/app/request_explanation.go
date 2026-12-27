@@ -128,18 +128,20 @@ type blockCandidate struct {
 }
 
 type decisionBuilder struct {
-	ev          requestEvaluation
-	exp         requestExplanation
-	unknownSeen map[string]bool
-	matchedSeen map[string]bool
-	blocks      map[string]blockCandidate
-	policy      *protectionPolicy
-	selected    *compiledPolicyBinding
-	rules       []compiledRule
+	ev             requestEvaluation
+	exp            requestExplanation
+	unknownSeen    map[string]bool
+	matchedSeen    map[string]bool
+	blocks         map[string]blockCandidate
+	policy         *protectionPolicy
+	selected       *compiledPolicyBinding
+	rules          []compiledRule
+	emergencyRules []compiledEmergencyRule
 
 	networkBypass     bool
 	protectionBlocked bool
 	customBlocked     bool
+	emergencyBlocked  bool
 	methodBlocked     bool
 	managedBlocked    bool
 	botRequired       bool
@@ -229,7 +231,7 @@ func (b *decisionBuilder) addReason(reason string) {
 // bot, client risk) answer before a plain custom-rule block and the method
 // allowlist; the application sign-in gate answers before all of them, and the
 // temporary block overlay right after it.
-var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "custom_rule", "method"}
+var blockPrecedence = []string{"application_access", "temporary_block", "network_access", "managed_signatures", "rate_limit", "bot", "client_risk", "emergency_rule", "custom_rule", "method"}
 
 func (b *decisionBuilder) finish() requestExplanation {
 	switch {
@@ -315,6 +317,7 @@ func evaluateRequestDecision(ctx context.Context, ev requestEvaluation) (request
 		return b.finish(), nil
 	}
 	b.policy, b.selected, b.rules = resolveDecisionPolicy(ev)
+	b.emergencyRules = ev.snapshot.emergencyRules[ev.route.site.ID]
 	if b.selected != nil {
 		b.exp.Policy = &explainPolicy{ID: b.selected.ID, Revision: b.selected.Revision, Name: b.selected.Name}
 	}
@@ -329,6 +332,7 @@ func evaluateRequestDecision(ctx context.Context, ev requestEvaluation) (request
 	}
 	b.applyRateAndLegacyBot()
 	b.applyBotChallenge()
+	b.applyEmergencyRules()
 	b.applyCustomRules()
 	b.applyMethodPolicy()
 	b.applyTrapPolicy()

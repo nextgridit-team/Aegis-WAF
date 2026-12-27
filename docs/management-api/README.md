@@ -41,3 +41,4 @@ This directory is the **single source of truth** for the management API referenc
 | `24-request-explanations.md` | Read-only request decision explanation for a described or recorded request |
 | `25-temporary-blocks.md` | Temporary per-application blocks: create, list, cancel, expiry and management-listener isolation |
 | `26-change-feed.md` | Change feed: cursor-based "what changed since" over the audit trail and alerts |
+| `26-emergency-rules.md` | Emergency rules: attach a scoped native rule per application outside the policy budget, extend, make permanent, cancel, expiry warning and audit |

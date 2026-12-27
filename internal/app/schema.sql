@@ -678,7 +678,35 @@ CREATE TABLE IF NOT EXISTS alert_rule_offers(
 );
 INSERT INTO schema_version VALUES (54) ON CONFLICT DO NOTHING;
 
--- Version 55: agent change proposals (#616). A key holding the propose scope
+-- Version 55: per-application emergency rules (#553). A scoped native rule
+-- attached to one application for a bounded time on the same overlay layer as
+-- temporary blocks, outside the assigned policy's rule budget. Extending,
+-- making permanent, cancelling and expiring each retain their own audit row;
+-- warning_at schedules the pre-expiry warning and warned_at makes it once.
+CREATE TABLE IF NOT EXISTS emergency_rules(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  rule_id bigint NOT NULL REFERENCES rules ON DELETE CASCADE,
+  reason text NOT NULL,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  permanent boolean NOT NULL DEFAULT false,
+  warning_at timestamptz,
+  warned_at timestamptz,
+  cancelled_at timestamptz,
+  cancelled_by text NOT NULL DEFAULT '',
+  expired_audited_at timestamptz,
+  extended_at timestamptz,
+  extended_by text NOT NULL DEFAULT '',
+  made_permanent_at timestamptz,
+  made_permanent_by text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS emergency_rules_site_active ON emergency_rules(site_id) WHERE cancelled_at IS NULL AND expired_audited_at IS NULL;
+CREATE INDEX IF NOT EXISTS emergency_rules_warning ON emergency_rules(warning_at) WHERE cancelled_at IS NULL AND NOT permanent AND warned_at IS NULL;
+INSERT INTO schema_version VALUES (55) ON CONFLICT DO NOTHING;
+
+-- Version 56: agent change proposals (#616). A key holding the propose scope
 -- can stage an operation it may simulate; a person decides in the console.
 -- The row holds the exact operation, the reason, the simulation parameters and
 -- result, the configuration version the simulation ran against, and an
@@ -704,4 +732,4 @@ CREATE TABLE IF NOT EXISTS agent_proposals(
 );
 CREATE INDEX IF NOT EXISTS agent_proposals_key_open ON agent_proposals(key_id,status,expires_at);
 CREATE INDEX IF NOT EXISTS agent_proposals_status ON agent_proposals(status,expires_at);
-INSERT INTO schema_version VALUES (55) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (56) ON CONFLICT DO NOTHING;
