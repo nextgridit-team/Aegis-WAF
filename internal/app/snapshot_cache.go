@@ -136,8 +136,11 @@ type cachedCanary struct {
 	ManagedSetID string
 	ManagedKey   string
 	// Rules is the pending revision's compiled policy rule set for the
-	// policy-rules comparison and RulesReady says whether it compiled.
+	// policy-rules comparison, for an application without its own technology
+	// labels; SiteRules is the set for each application that carries its
+	// own. RulesReady says whether they compiled.
 	Rules      []cachedRule
+	SiteRules  map[int64][]cachedRule
 	RulesReady bool
 }
 type cachedSnapshot struct {
@@ -198,6 +201,20 @@ func cacheRules(rules []compiledRule) []cachedRule {
 	}
 	return out
 }
+
+// restoreCanarySiteRules restores the per-application rule set a cached
+// canary shadow carries for applications with their own technology labels.
+func restoreCanarySiteRules(siteRules map[int64][]cachedRule) (map[int64][]compiledRule, error) {
+	out := make(map[int64][]compiledRule, len(siteRules))
+	for site, rules := range siteRules {
+		restored, e := restoreRules(rules)
+		if e != nil {
+			return nil, errors.New("cached canary policy rules are invalid")
+		}
+		out[site] = restored
+	}
+	return out, nil
+}
 func restoreRules(rules []cachedRule) ([]compiledRule, error) {
 	if len(rules) > maxRulesTotal {
 		return nil, errors.New("cache rule capacity exceeded")
@@ -240,7 +257,11 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 		if shadow.ManagedSet != nil {
 			setID = shadow.ManagedSet.ID
 		}
-		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey, Rules: cacheRules(shadow.Rules), RulesReady: shadow.RulesReady}
+		siteRules := map[int64][]cachedRule{}
+		for site, rules := range shadow.SiteRules {
+			siteRules[site] = cacheRules(rules)
+		}
+		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey, Rules: cacheRules(shadow.Rules), SiteRules: siteRules, RulesReady: shadow.RulesReady}
 	}
 	if s.rateState != nil {
 		stored := s.rateState.stored
@@ -588,6 +609,11 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 			return nil, errors.New("cached canary policy rules are invalid")
 		}
 		shadow.Rules = rules
+		siteRules, restoreErr := restoreCanarySiteRules(c.SiteRules)
+		if restoreErr != nil {
+			return nil, restoreErr
+		}
+		shadow.SiteRules = siteRules
 		if options.Mode != "off" && options.Mode != "" {
 			set, ok := s.managedSets[c.ManagedSetID]
 			if !ok {
