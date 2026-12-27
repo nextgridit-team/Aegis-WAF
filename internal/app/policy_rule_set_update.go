@@ -22,6 +22,10 @@ import (
 
 const curatedReviewReason = "Curated sets need a review of their selected detections against the new source before switching; create an updated curated set and select it in the policy."
 
+// ruleSetPreviewWorkLimit bounds concurrent rule set preview computations, each
+// of which compiles two complete configuration snapshots in the gateway process.
+const ruleSetPreviewWorkLimit = 2
+
 type policyRuleSetRef struct {
 	SetID         string
 	Name          string
@@ -375,6 +379,11 @@ func (a *App) policyRuleSetPreviewHandler(w http.ResponseWriter, r *http.Request
 	if e != nil {
 		return e
 	}
+	release, e := a.acquireRuleSetPreviewWork()
+	if e != nil {
+		return e
+	}
+	defer release()
 	preview, e := a.buildPolicyRuleSetPreview(r.Context(), id, lookback, maxEvents)
 	if e != nil {
 		return e
@@ -399,7 +408,7 @@ func policyRuleSetPreviewFromPlan(id, revision int64, plan policyRuleSetPlan) po
 }
 
 func (a *App) buildPolicyRuleSetPreview(ctx context.Context, id int64, lookback, maxEvents int) (policyRuleSetPreview, error) {
-	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	tx, e := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if e != nil {
 		return policyRuleSetPreview{}, e
 	}
@@ -449,7 +458,7 @@ func (a *App) previewRuleSetTraffic(ctx context.Context, tx pgx.Tx, in ruleSetTr
 	if e != nil {
 		return policyRuleSetTraffic{}, e
 	}
-	original, candidate, e := a.policyRuleSetSnapshots(ctx, tx, in.PolicyID, in.Plan.Candidate)
+	original, candidate, e := a.policyRuleSetSnapshots(ctx, tx, in.PolicyID, in.Plan.Candidate, in.Plan.Target)
 	if e != nil {
 		return policyRuleSetTraffic{}, e
 	}
@@ -477,8 +486,10 @@ func policyAssignedSites(ctx context.Context, tx pgx.Tx, id int64) ([]int64, err
 }
 
 // policyRuleSetSnapshots builds the current snapshot and a candidate snapshot
-// in a transaction that is rolled back afterwards; no stored policy changes.
-func (a *App) policyRuleSetSnapshots(ctx context.Context, tx pgx.Tx, id int64, candidate policySpec) (*snapshot, *snapshot, error) {
+// for a policy carrying the proposed spec and the target signature set. Both
+// come from the stored rows with in-memory replacements, so the preview
+// writes nothing and takes no row lock.
+func (a *App) policyRuleSetSnapshots(ctx context.Context, tx pgx.Tx, id int64, candidate policySpec, target signatureSet) (*snapshot, *snapshot, error) {
 	var version int64
 	if e := tx.QueryRow(ctx, "SELECT version FROM config_version WHERE id").Scan(&version); e != nil {
 		return nil, nil, e
@@ -487,21 +498,24 @@ func (a *App) policyRuleSetSnapshots(ctx context.Context, tx pgx.Tx, id int64, c
 	if e != nil {
 		return nil, nil, e
 	}
-	raw, e := json.Marshal(candidate)
-	if e != nil {
-		return nil, nil, e
-	}
-	if _, _, e = insertBundledSignatureSetRow(ctx, tx); e != nil {
-		return nil, nil, e
-	}
-	if _, e = tx.Exec(ctx, "UPDATE policies SET spec=$2 WHERE id=$1", id, raw); e != nil {
-		return nil, nil, e
-	}
-	next, e := a.buildSnapshot(ctx, tx, version+1)
+	overrides := snapshotOverrides{PolicyID: id, PolicySpec: &candidate, ManagedSet: &target}
+	next, e := a.buildSnapshotWithOverrides(ctx, tx, version+1, overrides)
 	if e != nil {
 		return nil, nil, apiError{409, "the policy cannot switch to the bundled set: " + e.Error()}
 	}
 	return original, next, nil
+}
+
+func (a *App) acquireRuleSetPreviewWork() (func(), error) {
+	if a.ruleSetPreviewWork == nil {
+		return func() {}, nil
+	}
+	select {
+	case a.ruleSetPreviewWork <- struct{}{}:
+		return func() { <-a.ruleSetPreviewWork }, nil
+	default:
+		return nil, apiError{429, "rule set preview capacity busy; retry"}
+	}
 }
 
 type ruleSetChangeRequest struct {

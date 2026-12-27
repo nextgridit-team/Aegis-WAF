@@ -3,10 +3,15 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // TestRuleSetReleaseMetadata pins the security-fix table to the bundled CRS
@@ -316,4 +321,70 @@ func TestPolicyRuleSetCuratedNeedsReview(t *testing.T) {
 		t.Fatalf("curated preview wrong: %+v", preview)
 	}
 	api.call("POST", fmt.Sprintf("/api/policies/%d/rule-set/switch", id), map[string]any{"revision": view.Revision}, 409)
+}
+
+// TestPolicyRuleSetPreviewCapacity pins the bounded preview work slot: once
+// every slot is occupied the preview refuses with 429 instead of compiling
+// another pair of snapshots in the gateway process.
+func TestPolicyRuleSetPreviewCapacity(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "capacity", "REQUEST-999-OLD-CAP.conf", "SecRuleRemoveById 942100\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Capacity policy")
+	if got := cap(a.ruleSetPreviewWork); got != ruleSetPreviewWorkLimit {
+		t.Fatalf("rule set preview concurrency limit = %d, want %d", got, ruleSetPreviewWorkLimit)
+	}
+	for i := 0; i < ruleSetPreviewWorkLimit; i++ {
+		a.ruleSetPreviewWork <- struct{}{}
+	}
+	defer func() {
+		for i := 0; i < ruleSetPreviewWorkLimit; i++ {
+			<-a.ruleSetPreviewWork
+		}
+	}()
+	body := api.call("GET", fmt.Sprintf("/api/policies/%d/rule-set-update", id), nil, 429)
+	if !strings.Contains(string(body), "rule set preview capacity busy") {
+		t.Fatalf("refusal body = %q, want rule set preview capacity busy", body)
+	}
+}
+
+// TestPolicyRuleSetPreviewDoesNotLockPolicy proves the preview is a read: while
+// another transaction holds the policy row lock the preview still answers 200
+// instead of blocking on a write it should never issue.
+func TestPolicyRuleSetPreviewDoesNotLockPolicy(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "nolock", "REQUEST-999-OLD-LOCK.conf", "SecRuleRemoveById 942100\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "No lock policy")
+	ctx := context.Background()
+	lockTx, e := a.db.Begin(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		if e := lockTx.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error("rollback lock transaction:", e)
+		}
+	}()
+	if _, e = lockTx.Exec(ctx, "UPDATE policies SET spec=spec WHERE id=$1", id); e != nil {
+		t.Fatal(e)
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, e := http.NewRequestWithContext(reqCtx, "GET", api.base+fmt.Sprintf("/api/policies/%d/rule-set-update", id), nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	req.Header.Set("X-Requested-With", "aegis-waf")
+	req.Header.Set("X-CSRF-Token", api.csrf)
+	res, e := api.client.Do(req)
+	if e != nil {
+		t.Fatalf("preview blocked on the policy row lock: %v", e)
+	}
+	defer func() {
+		if e := res.Body.Close(); e != nil {
+			t.Error(e)
+		}
+	}()
+	if res.StatusCode != 200 {
+		t.Fatalf("preview status = %d, want 200", res.StatusCode)
+	}
 }

@@ -161,6 +161,7 @@ type App struct {
 	simulationTimeout             time.Duration
 	agentEndpoint                 agentEndpointLimiter
 	explanationWork               chan struct{}
+	ruleSetPreviewWork            chan struct{}
 	botClearances                 botClearanceCache
 	riskScores                    riskLimiter
 	riskChallengeFailures         botClearanceCache
@@ -228,7 +229,7 @@ func New(ctx context.Context, cfg Config) (*App, error) {
 	if e != nil {
 		return nil, errors.New("database pool initialization failed")
 	}
-	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}}
+	a := &App{identitySlots: make(chan struct{}, 8), upstreamTests: make(chan struct{}, 4), notificationTests: make(chan struct{}, 2), simulationWork: make(chan struct{}, 2), simulationTimeout: defaultSimulationTimeout, explanationWork: make(chan struct{}, 4), ruleSetPreviewWork: make(chan struct{}, ruleSetPreviewWorkLimit), botWork: make(chan struct{}, 8), managedSlots: make(chan struct{}, 64), engines: newEngineCache(cfg.ManagedEngineMemory), captureSlots: make(chan struct{}, 64), replicaID: token(), cfg: cfg, db: db, access: make(chan accessEvent, 8192), canaryRecorder: canaryRecorder{ch: make(chan canaryRecord, canaryRecordBuffer)}}
 	a.prom = newGatewayTelemetry(a)
 	if cfg.AccessSpoolDir != "" {
 		spool, e := newAccessSpool(cfg.AccessSpoolDir, cfg.AccessSpoolMaxBytes, cfg.AccessSpoolMaxAge)
@@ -398,9 +399,24 @@ func (a *App) refresh(ctx context.Context) error {
 	return nil
 }
 
+// snapshotOverrides substitutes stored state while compiling a candidate
+// snapshot, so a preview can evaluate a policy and a signature set that are
+// not (yet) stored in the database.
+type snapshotOverrides struct {
+	PolicyID   int64
+	PolicySpec *policySpec
+	ManagedSet *signatureSet
+}
+
 // buildSnapshot compiles a complete candidate without committing database state
 // or changing the active pointer. Refresh and offline simulation share it.
 func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*snapshot, error) {
+	return a.buildSnapshotWithOverrides(ctx, tx, version, snapshotOverrides{})
+}
+
+// buildSnapshotWithOverrides compiles a candidate snapshot with optional
+// in-memory replacements for one policy's spec and one signature set.
+func (a *App) buildSnapshotWithOverrides(ctx context.Context, tx pgx.Tx, version int64, overrides snapshotOverrides) (*snapshot, error) {
 	// Certificates restored from a configuration bundle carry the public
 	// chain only (private keys are never exported), so rows without sealed
 	// key material provide no TLS here. A site restored with such a
@@ -518,7 +534,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e = loadCanaryCredentials(ctx, tx, next); e != nil {
 		return nil, e
 	}
-	if e = a.loadPolicyBindings(ctx, tx, next); e != nil {
+	if e = a.loadPolicyBindings(ctx, tx, next, overrides.PolicyID, overrides.PolicySpec); e != nil {
 		return nil, e
 	}
 	if e = loadTemporaryBlocks(ctx, tx, next); e != nil {
@@ -531,7 +547,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 		return nil, e
 	}
 	wireDeceptionActions(next)
-	if e = a.loadManagedSignatures(ctx, tx, next); e != nil {
+	if e = a.loadManagedSignatures(ctx, tx, next, overrides.ManagedSet); e != nil {
 		return nil, e
 	}
 	if e = a.loadGeo(ctx, tx, next); e != nil {

@@ -803,12 +803,12 @@ func recordPolicySave(ctx context.Context, tx pgx.Tx, record policySaveRecord) e
 	}
 	return audit(ctx, tx, actor, "policy.saved", strconv.FormatInt(id, 10))
 }
-func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot) error {
+func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot, replacementID int64, replacement *policySpec) error {
 	catalog, e := loadAddressCatalog(ctx, tx)
 	if e != nil {
 		return e
 	}
-	scopes, e := loadPolicyScopes(ctx, tx, 0, nil)
+	scopes, e := loadPolicyScopes(ctx, tx, replacementID, replacement)
 	if e != nil {
 		return e
 	}

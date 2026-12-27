@@ -762,8 +762,11 @@ func mountedPackContributionsDigest(feeds map[string]map[string]bool) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot) error {
+func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot, extra *signatureSet) error {
 	next.managedSets = map[string]signatureSet{}
+	if extra != nil {
+		next.managedSets[extra.ID] = *extra
+	}
 	var pack *detectionPack
 	for site, bindings := range next.policyBindings {
 		for n := range bindings {
