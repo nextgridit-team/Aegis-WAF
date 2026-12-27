@@ -232,12 +232,13 @@ func TestAmbiguousObjectTextStaysProse(t *testing.T) {
 	}
 }
 
-// TestMidlineUseAndShutdownStayProse records the documented limit: USE and
-// SHUTDOWN are not read mid-line, so short forms behind words are accepted as
-// text, while behind a number at the start of a value they stay refused above.
-func TestMidlineUseAndShutdownStayProse(t *testing.T) {
+// TestMidlineBareShutdownStaysProse records the documented limit: a bare
+// SHUTDOWN behind words on the line is accepted as text because it cannot be
+// told apart from an ordinary sentence such as "Reactor 4 shutdown", while
+// SHUTDOWN WITH NOWAIT and USE of a system database are refused above.
+func TestMidlineBareShutdownStaysProse(t *testing.T) {
 	a, runtime, options := packRuntime(t)
-	for _, value := range []string{"please 2 use master", "please 2 shutdown", "x 1 use master"} {
+	for _, value := range []string{"please 2 shutdown", "Reactor 4 shutdown", "Reactor 4 shutdown planned for May"} {
 		if result, blocked := inspectNumberValue(a, runtime, options, "form", value); blocked {
 			t.Errorf("%q: blocked: ids=%v waived=%v", value, result.RuleIDs, result.ProseWaived)
 		}
