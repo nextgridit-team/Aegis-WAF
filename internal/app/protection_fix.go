@@ -84,9 +84,12 @@ func (f *protectionFixer) apply() error {
 	return f.block()
 }
 
+// statusSiteByID reads the site with the labels that decide its
+// technology-scoped guards, so the fix flow judges the same scope the
+// protection status read does.
 func statusSiteByID(ctx context.Context, tx pgx.Tx, id int64) (statusSite, error) {
 	var site statusSite
-	e := tx.QueryRow(ctx, "SELECT id,name,enabled FROM sites WHERE id=$1", id).Scan(&site.id, &site.name, &site.enabled)
+	e := tx.QueryRow(ctx, "SELECT id,name,enabled,technologies FROM sites WHERE id=$1", id).Scan(&site.id, &site.name, &site.enabled, &site.technologies)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return site, apiError{404, "site not found"}
 	}
@@ -454,7 +457,7 @@ func (f *protectionFixer) moveToBlockingPolicy(scope protectionScopeStatus, memb
 	if e := json.Unmarshal(raw, &spec); e != nil {
 		return e
 	}
-	targetID, e := findBlockingMatch(f.ctx, f.tx, blockingSpec(spec), member.ID, f.site.id)
+	targetID, e := f.findBlockingMatch(blockingSpec(spec), member.ID)
 	if e != nil {
 		return e
 	}
@@ -496,16 +499,19 @@ func removeAssignment(ctx context.Context, tx pgx.Tx, policyID, siteID int64) er
 	return e
 }
 
-func findBlockingMatch(ctx context.Context, tx pgx.Tx, target policySpec, excluding, siteID int64) (int64, error) {
+// findBlockingMatch looks for an existing blocking policy that matches the
+// watching policy raised to blocking, judged with the application's own
+// technology labels.
+func (f *protectionFixer) findBlockingMatch(target policySpec, excluding int64) (int64, error) {
 	want, e := json.Marshal(comparablePolicySpec(target))
 	if e != nil {
 		return 0, e
 	}
-	preferred, e := builtInPolicyID(ctx, tx, baselinePolicyKey)
+	preferred, e := builtInPolicyID(f.ctx, f.tx, baselinePolicyKey)
 	if e != nil {
 		return 0, e
 	}
-	candidates, e := blockingCandidates(ctx, tx, excluding, siteID)
+	candidates, e := blockingCandidates(f.ctx, f.tx, excluding, f.site.id, f.site.technologies)
 	if e != nil {
 		return 0, e
 	}
@@ -541,7 +547,7 @@ func (c blockingCandidate) matches(want string) bool {
 	return c.spec == want
 }
 
-func blockingCandidates(ctx context.Context, tx pgx.Tx, excluding, siteID int64) ([]blockingCandidate, error) {
+func blockingCandidates(ctx context.Context, tx pgx.Tx, excluding, siteID int64, siteLabels []string) ([]blockingCandidate, error) {
 	rows, e := tx.Query(ctx, `SELECT p.id,p.spec FROM policies p WHERE p.id<>$1 AND NOT EXISTS(SELECT 1 FROM policy_assignments b WHERE b.policy_id=p.id AND b.site_id=$2) ORDER BY p.id`, excluding, siteID)
 	if e != nil {
 		return nil, e
@@ -555,7 +561,7 @@ func blockingCandidates(ctx context.Context, tx pgx.Tx, excluding, siteID int64)
 			return nil, e
 		}
 		var candidate policySpec
-		if e = json.Unmarshal(raw, &candidate); e != nil || !policyBlocksAttacks(candidate) {
+		if e = json.Unmarshal(raw, &candidate); e != nil || !policyBlocksAttacks(candidate, siteLabels) {
 			continue
 		}
 		got, e := json.Marshal(comparablePolicySpec(blockingSpec(candidate)))
@@ -573,7 +579,7 @@ func comparablePolicySpec(spec policySpec) policySpec {
 	return spec
 }
 
-func policyBlocksAttacks(spec policySpec) bool {
+func policyBlocksAttacks(spec policySpec, siteLabels []string) bool {
 	if spec.Mode != "block" {
 		return false
 	}
@@ -586,7 +592,7 @@ func policyBlocksAttacks(spec policySpec) bool {
 	}
 	for _, group := range effectivePolicyGroups(spec) {
 		for _, rule := range group.Rules {
-			action := effectivePolicyRuleAction(spec, rule)
+			action := effectivePolicyRuleActionForSite(spec, rule, siteLabels)
 			if action == "block" || deceptionAction(action) {
 				return true
 			}
