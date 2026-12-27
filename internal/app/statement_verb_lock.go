@@ -127,6 +127,9 @@ func lockTableModeEnd(tokens []stmtToken, i int) (int, bool) {
 }
 
 func lockShortComplete(tokens []stmtToken, i int) bool {
+	if hasWordAt(tokens, i, "only") {
+		i++
+	}
 	if i >= len(tokens) || !isIdent(tokens[i]) {
 		return false
 	}

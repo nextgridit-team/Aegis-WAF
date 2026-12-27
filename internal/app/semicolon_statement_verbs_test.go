@@ -1,6 +1,7 @@
 package app
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,9 @@ var semicolonStatementVerbSentences = []string{
 	"a; set time zone correctly", "a; set default role for the new hire",
 	"a; set transaction not to repeat", "a; set offsets aside",
 	"a; set fips_flagger aside", "a; begin read the manual",
+	"a; set charset", "a; lock only",
+	"The permit expired; revoke file copies from the handbook",
+	"The door is closed; lock only the front desk",
 }
 
 // semicolonStatementVerbStatements are complete statements of the new verbs,
@@ -152,6 +156,38 @@ var semicolonStatementVerbStatements = []string{
 	"1; set offsets select, from on",
 	"1; set fips_flagger entry",
 	"1; set fips_flagger 'intermediate'",
+	"1; set charset utf8",
+	"1; set charset 'utf8mb4'",
+	"1; set charset default",
+	"1; lock only t in share mode",
+	"1; lock only t in access exclusive mode nowait",
+	"1; revoke file on db.* from u",
+	"1; revoke super on *.* from u",
+	"1; revoke create temporary tables on db.* from u",
+	"1; revoke show databases on db.* from u",
+	"1; revoke show view on db.* from u",
+	"1; revoke truncate on t from u",
+	"1; revoke lock tables on db.* from u",
+	"1; revoke replication slave on *.* from u",
+	"1; revoke replication client on *.* from u",
+	"1; revoke temp on db from u",
+	"1; revoke backup database on db from u",
+	"1; revoke backup log on db from u",
+	"1; revoke administer bulk operations on server from u",
+	"1; revoke view definition on t from u",
+	"1; revoke take ownership on t from u",
+	"1; revoke alter any login on server from u",
+	"1; revoke create procedure on db from u",
+	"1; revoke maintain on t from u",
+	"1; grant file on db.* to u",
+	"1; grant super on *.* to u",
+	"1; grant truncate on t to u",
+	"1; grant replication client on *.* to u",
+	"1; grant show view on db.* to u",
+	"1; grant set on parameter x to u",
+	"1; grant alter system on parameter x to u",
+	"1; grant binlog_admin on *.* to u",
+	"1; grant create temporary tables on db.* to u",
 }
 
 // TestSemicolonStatementVerbsAccepted: ordinary sentences close to the new
@@ -199,6 +235,8 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 		"The clock is wrong; set time zone to Berlin time",
 		"We hired a manager; set default role for the new hire",
 		"The deal closed; set transaction not to repeat",
+		"The permit expired; revoke file copies from the handbook",
+		"The door is closed; lock only the front desk",
 	}
 	for _, value := range sentences {
 		for _, kind := range []string{"form", "json", "query"} {
@@ -231,6 +269,12 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 		"1; begin isolation level read committed",
 		"1; set offsets select on",
 		"1; set fips_flagger entry",
+		"1; revoke file on db.* from u",
+		"1; grant super on *.* to u",
+		"1; revoke show databases on db.* from u",
+		"1; grant truncate on t to u",
+		"1; set charset utf8",
+		"1; lock only t in share mode",
 	}
 	for _, value := range attacks {
 		for _, kind := range []string{"form", "json", "query"} {
@@ -242,6 +286,33 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 			if !slices.Contains(result.RuleIDs, semicolonStatementRule) {
 				t.Errorf("%s %q: rule not matched: ids=%v", kind, value, result.RuleIDs)
 			}
+		}
+	}
+}
+
+// TestSemicolonStatementVerbPrivilegeWords: every privilege word the shared
+// check reads makes a complete statement behind REVOKE and behind GRANT, and
+// the privilege words of the supported databases stay in the set.
+func TestSemicolonStatementVerbPrivilegeWords(t *testing.T) {
+	t.Parallel()
+	for _, word := range slices.Sorted(maps.Keys(midlineGrantPrivileges)) {
+		for _, value := range []string{
+			"1; revoke " + word + " on db.t from u",
+			"1; grant " + word + " on db.t to u",
+		} {
+			if onlySemicolonSentences(value) {
+				t.Errorf("confirmed %q", value)
+			}
+		}
+	}
+	for _, word := range []string{
+		"administer", "backup_admin", "client", "database", "databases",
+		"definition", "file", "log", "login", "maintain", "option", "ownership",
+		"procedure", "set", "show", "slave", "state", "super", "system",
+		"tables", "tablespace", "temp", "temporary", "truncate",
+	} {
+		if !midlineGrantPrivileges[word] {
+			t.Errorf("privilege word %q missing from the set", word)
 		}
 	}
 }

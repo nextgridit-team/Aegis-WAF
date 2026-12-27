@@ -35,6 +35,7 @@ var (
 // than an assignment.
 var setKeywordParsers = map[string]func([]stmtToken, int) bool{
 	"names":           setNamesComplete,
+	"charset":         setOperandEnd,
 	"character":       setCharacterComplete,
 	"transaction":     setTransactionComplete,
 	"role":            setListEndComplete,
