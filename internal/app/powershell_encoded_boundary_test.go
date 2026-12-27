@@ -59,12 +59,19 @@ func TestEnginePowerShellEncodedBoundary(t *testing.T) {
 		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5Cu000aGet-Content%20x%22%7D",
 		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5Cu000dNew-Object%20x%22%7D",
 		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5Cu0009Invoke-WebRequest%20x%22%7D",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5Cu003bGet-Content%20x%22%7D",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5C073Get-Content%20x%22%7D",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%25u003bNew-Object%20x%22%7D",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22%5CfGet-Content%20x%22%7D",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22%5CvInvoke-Expression%20x%22%7D",
 	} {
 		requirePowerShellBlocked(t, a, runtime, options, postRequest("application/x-www-form-urlencoded", body))
 	}
 	requirePowerShellBlocked(t, a, runtime, options, postRequest("application/json", `{"title":"Note","text":"127.0.0.1\\x0apowershell whoami"}`))
 	for _, body := range []string{
 		"title=Note&text=widget-content",
+		"title=Note&text=offset-content",
+		"title=Note&text=offset-location",
 		"title=Note&text=gadget-content",
 		"title=Note&text=xGet-Process",
 		"title=Note&text=-Remove-Item",

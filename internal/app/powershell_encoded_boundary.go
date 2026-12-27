@@ -15,14 +15,16 @@ import "strings"
 // escape ("x0a") before the command name. The transform also drops the
 // backslash of a written-out escape, so a command name can stand directly
 // behind the escape's letter; the patched boundary accepts that residue —
-// the letter of a written-out escape, or the remains of an escaped code
-// point written as "u000" and a digit — in front of every name of the rule,
+// the letter of a written-out line break, return or tab, the remains of a
+// code point ("u003b", also behind "%") or of an octal escape ("073"), and,
+// where a command can start, the letter of a form feed or vertical tab — in
+// front of every name of the rule,
 // not only the shell's own, while a name glued to an ordinary word or a
 // hyphen keeps the rule's plain boundary and does not match. The stored set
 // bytes, digest, rule ids and confirmation behavior stay unchanged.
 const (
 	powerShellRuleBoundary    = `(?i)(?:^|[^\-0-9a-z])(?:`
-	powerShellEncodedBoundary = `(?i)(?:^|[^\-0-9a-z]|%[0-9a-f]{2}|%[0-9a-f]{4}|x[0-9a-f]{2})(?:[a-z0-9]*(?:[nrt]|u000[ad9]))?(?:`
+	powerShellEncodedBoundary = `(?i)(?:^|[^\-0-9a-z]|%[0-9a-f]{2}|%[0-9a-f]{4}|x[0-9a-f]{2})(?:[a-z0-9]*(?:[nrt]|u[0-9a-f]{4}|[0-7]{3})|[fv])?(?:`
 )
 
 // engineSignatureFiles returns the files compiled into the engine. For a CRS
