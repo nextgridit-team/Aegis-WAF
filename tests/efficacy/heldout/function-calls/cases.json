@@ -133,6 +133,17 @@
     {"id": "atk-credential-long-userpassport", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(userpassport)}}"},
     {"id": "ben-hash-acronym-pasha256", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(Pasha256)}}"},
     {"id": "ben-midcase-usrename", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(uSeRname)}}"},
-    {"id": "ben-end-passport", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(passport)}}"}
+    {"id": "ben-end-passport", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(passport)}}"},
+    {"id": "atk-lookalike-capital-credentials", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(credentIaIs)}}"},
+    {"id": "atk-lookalike-letter-credentials", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(credentla1s)}}"},
+    {"id": "atk-lookalike-letters-credentials", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(credentLaLs)}}"},
+    {"id": "atk-trailing-digit-password", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(p4ssw0rd1)}}"},
+    {"id": "atk-trailing-digit-credentials", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(credent1a1s1)}}"},
+    {"id": "atk-trailing-digit-wrong-letter", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(passw0rd7)}}"},
+    {"id": "atk-second-reading-sysobjects", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(syso6jects)}}"},
+    {"id": "atk-leet-hash-sha", "expect": "block", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(sh4256)}}"},
+    {"id": "ben-lookalike-timetab1e", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(t1metab1e)}}"},
+    {"id": "ben-lookalike-passport", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(p4ssport)}}"},
+    {"id": "ben-second-reading-column", "expect": "allow", "method": "POST", "path": "/automations/test", "headers": {"Content-Type": "application/x-www-form-urlencoded"}, "body": "expr={{url:trim(co6umn)}}"}
   ]
 }
