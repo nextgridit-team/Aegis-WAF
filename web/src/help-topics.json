@@ -394,7 +394,7 @@
     "detail": "The hostname selects the configured application; routing and upstream connection settings determine where the request goes. An HTTPS connection from the visitor to Aegis and an HTTPS connection from Aegis to the upstream are separate connections with separate certificate trust requirements.",
     "guide": "getting-started.md",
     "labels": [
-      "Proxy host",
+      "Application",
       "Upstream URL",
       "Upstreams",
       "Upstream",
