@@ -158,6 +158,13 @@ const http = require("node:http");
         .getByRole("heading", { name: "Certificates", exact: true })
         .waitFor();
       await page
+        .getByText("Connect an application", { exact: true })
+        .waitFor();
+      assert.doesNotMatch(
+        await page.locator("#view").innerText(),
+        /proxy host/i,
+      );
+      await page
         .getByRole("button", { name: "Request certificate", exact: true })
         .click();
       const dialog = page.getByRole("dialog");

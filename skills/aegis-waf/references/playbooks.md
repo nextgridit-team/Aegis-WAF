@@ -12,7 +12,7 @@ Example: read current policies with `management_read` (summary; omit `?summary=t
 {"method":"GET","path":"/api/policies?summary=true"}
 ```
 
-Example: create a reusable subnet object with Configuration permission through `management_operation`:
+Example: create a reusable subnet object with `POST /api/address-objects` (Configuration) through `management_operation`:
 
 ```json
 {"method":"POST","path":"/api/address-objects","input":{"name":"Office network","description":"Approved office clients","value":"192.168.10.0/24"}}
@@ -26,6 +26,7 @@ Policy order is verified identity → policy selection → CIDR block → CIDR a
 
 ## Investigate a flagged or allowed request
 
+0. After a pause, call `get_changes` with the cursor you kept: configuration edits with actor and object, new alerts, rule and feed updates and certificate or geolocation changes since then, in time order. A refusal naming the retained window means the cursor is too old; read without a cursor and keep the new one.
 1. Call `get_attack_summary` for status, grouped attacks, sources and what got through, within 8 KB by default; name a part in `parts` for a larger part.
 2. Read the dashboard and latest access logs; identify the application and request ID. The summary, `list_access_logs` and the event tail share the same filters (site, country or LAN, address, kind, rule, result, text search).
 3. With Evidence permission call `get_request_details` for that ID. Separate the recorded policy/version and matches from any current-library fallback.

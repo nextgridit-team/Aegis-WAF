@@ -675,6 +675,20 @@ jobs:
               exit 1
               ;;
           esac
+          # Verify each staged image is the expected platform at the expected
+          # source revision before any tag is created, so a wrong or mislabeled
+          # image is never published under the build, version or latest tag.
+          # The finished index is checked again after publishing.
+          for staged in "linux/amd64 $AMD64_DIGEST" "linux/arm64 $ARM64_DIGEST"; do
+            platform="${staged%% *}"
+            digest="${staged#* }"
+            inspected="$(docker buildx imagetools inspect "$IMAGE@$digest" \
+              --format '{{.Image.OS}}/{{.Image.Architecture}} {{index .Image.Config.Labels "org.opencontainers.image.revision"}}')"
+            if [ "$inspected" != "$platform $REVISION" ]; then
+              echo "::error::staged $platform image $IMAGE@$digest is '$inspected', expected '$platform $REVISION'"
+              exit 1
+            fi
+          done
           # Only builds of main move latest. A release run, candidate or
           # final, pushes its own version tag and the immutable build tag and
           # never latest: a version tag can name a commit older than main.
