@@ -54,23 +54,28 @@ func (a *App) proposalDiff(ctx context.Context, pattern, path string, input json
 	return changes, nil
 }
 
+// proposalDiffContributors lets a feature register the readable-difference
+// builders for its own routes in its own file, so adding a proposable route
+// does not edit this list. Each contributor is called once per builder map.
+var proposalDiffContributors []func(*App, map[string]proposalDiffBuilder)
+
+func registerProposalDiffContributor(install func(*App, map[string]proposalDiffBuilder)) {
+	proposalDiffContributors = append(proposalDiffContributors, install)
+}
+
 func (a *App) proposalDiffBuilders() map[string]proposalDiffBuilder {
-	create := func(_ context.Context, _, _ string, input json.RawMessage) (map[string]any, map[string]any, error) {
-		after, e := proposalJSONObject(input)
-		return map[string]any{}, after, e
-	}
-	return map[string]proposalDiffBuilder{
+	builders := map[string]proposalDiffBuilder{
 		"PUT /api/rules/{id}":                    a.proposalRuleUpdateDiff,
 		"DELETE /api/rules/{id}":                 a.proposalRuleDeleteDiff,
 		"POST /api/rules/{id}/activate":          a.proposalRuleStateDiff,
 		"POST /api/rules/{id}/disable":           a.proposalRuleStateDiff,
 		"POST /api/rules/{id}/rollback":          a.proposalRuleRollbackDiff,
-		"POST /api/policies":                     create,
+		"POST /api/policies":                     proposalCreateDiff,
 		"PUT /api/policies/{id}":                 a.proposalPolicyUpdateDiff,
 		"POST /api/policies/{id}/edits":          a.proposalPolicyEditDiff,
 		"POST /api/policies/{id}/rollback":       a.proposalPolicyRollbackDiff,
 		"DELETE /api/policies/{id}":              a.proposalPolicyDeleteDiff,
-		"POST /api/sites":                        create,
+		"POST /api/sites":                        proposalCreateDiff,
 		"PUT /api/sites/{id}":                    a.proposalSiteUpdateDiff,
 		"DELETE /api/sites/{id}":                 a.proposalSiteDeleteDiff,
 		"PUT /api/protection-settings/{id}":      a.proposalProtectionDiff,
@@ -81,9 +86,20 @@ func (a *App) proposalDiffBuilders() map[string]proposalDiffBuilder {
 		"PUT /api/address-groups/{id}":           a.proposalAddressDiff,
 		"DELETE /api/address-groups/{id}":        a.proposalAddressDiff,
 		"POST /api/rule-feeds/{id}/import":       a.proposalFeedImportDiff,
-		"POST /api/temporary-blocks":             create,
+		"POST /api/temporary-blocks":             proposalCreateDiff,
 		"POST /api/temporary-blocks/{id}/cancel": a.proposalTemporaryBlockCancelDiff,
 	}
+	for _, install := range proposalDiffContributors {
+		install(a, builders)
+	}
+	return builders
+}
+
+// proposalCreateDiff shows a creation as the submitted payload, since the
+// entry does not exist in the present configuration.
+func proposalCreateDiff(_ context.Context, _, _ string, input json.RawMessage) (map[string]any, map[string]any, error) {
+	after, e := proposalJSONObject(input)
+	return map[string]any{}, after, e
 }
 
 // proposalPathParam extracts one {name} path value from a concrete path.
