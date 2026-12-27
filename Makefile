@@ -1,4 +1,4 @@
-.PHONY: build dashboard test integration container-test browser-test rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test docs-check doc-screenshots
+.PHONY: build dashboard test integration container-test browser-test rehearsal ha-rehearsal production-test fmt lint management-api-check resource-test memory-check docs-check doc-screenshots
 build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -16,6 +16,9 @@ container-test:
 production-test:
 	docker build -t aegis-waf:verification .
 	python3 tests/production-deploy.py --image aegis-waf:verification
+memory-check:
+	@test -n "$(TEST_DATABASE_URL)" || (echo 'TEST_DATABASE_URL is required' && exit 1)
+	AEGIS_MEMORY_CHECK=1 go test ./internal/app -run '^TestPolicyChangeMemoryGrowth$$' -count=1 -v -timeout 20m
 resource-test:
 	docker build -t aegis-waf:exhaustion .
 	python3 tests/resource-exhaustion.py --short --no-build --out /tmp/aegis-resource-exhaustion
