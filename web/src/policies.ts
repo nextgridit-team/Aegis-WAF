@@ -58,7 +58,7 @@ type Context = {
   closeEditor: () => void;
   formHandler: (id: string, submit: (f: FormData) => Promise<void>) => void;
   refresh: () => Promise<void>;
-  notice: (message: string, error?: boolean) => void;
+  notice: (message: string, error?: boolean | "warning") => void;
 };
 const esc = (v: unknown) =>
   String(v ?? "").replace(
@@ -554,6 +554,7 @@ export function makePolicyUI(c: Context) {
             (action === "block-rule"
               ? "Blocking activated with a bounded expiry."
               : "Observation activated. Matching traffic will continue to the upstream."),
+          ruleEffectNeedsWarning(result) ? "warning" : false,
         );
         break;
       }
