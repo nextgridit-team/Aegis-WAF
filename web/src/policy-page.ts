@@ -30,6 +30,8 @@ import type {
   PolicySection,
   PolicySummary,
   Rule,
+  RuleSetRollback,
+  RuleSetUpdate,
   Site,
   Spec,
 } from "./policy-sections/types";
@@ -45,11 +47,45 @@ export type {
   ExceptionDraft,
   Policy,
   PolicySummary,
+  RuleSetRollback,
+  RuleSetUpdate,
 } from "./policy-sections/types";
 
 // An access row inspected with the detection pack records the derived set
 // identifier <set>+pack:<digest>; compare the stored curated set id behind it.
 const storedSetID = (id: string) => id.split("+pack:")[0];
+
+type RuleSetExclusionDrop = {
+  rule_id: number;
+  path_prefix?: string;
+  parameters?: string[];
+  client_cidrs?: string[];
+};
+type RuleSetPreview = {
+  policy_id: number;
+  revision: number;
+  current: { set_id: string; name: string; version: string; source_version?: string; curated: boolean };
+  available: { set_id: string; name: string; version: string; curated: boolean };
+  notice: boolean;
+  security_fixes: boolean;
+  switch_available: boolean;
+  needs_review: boolean;
+  review_reason?: string;
+  incompatible_exclusions: RuleSetExclusionDrop[];
+  recorded_traffic?: {
+    lookback_minutes: number;
+    covered_applications: number;
+    sampled_requests: number;
+    sample_truncated: boolean;
+    evaluated_requests: number;
+    newly_blocked: number;
+    newly_unblocked: number;
+    unknown_requests: number;
+    unknown_path_not_recorded: number;
+    warnings: string[];
+  };
+  rollback?: RuleSetRollback;
+};
 
 const sections: PolicySection[] = [
   basics,
@@ -130,6 +166,26 @@ export function makePoliciesPage(c: C) {
           `<div class="notice warning client-risk-notice" role="status" data-client-risk-zero-notice="${p.id}"><div><strong>${esc(p.spec.name)} · deception client-risk signals are off</strong><p>Trap-path weight scores requests to decoy routes that legitimate clients never ask for; canary-trip weight scores requests carrying a planted decoy credential. Both weights are 0 now, so these signals add nothing to a client's risk score. Restoring sets them to 8 and 100. The earlier policy editor saved these zeros silently.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="client-risk-restore-defaults" data-id="${p.id}">Restore defaults</button><button type="button" class="secondary compact" data-action="client-risk-keep-off" data-id="${p.id}">Keep them off</button></div></div></div>`,
       )
       .join("");
+    const ruleSetNotices = policies
+      .filter((p) => p.rule_set_update)
+      .map((p) => {
+        const u = p.rule_set_update!;
+        const security = u.security_fixes
+          ? "The newer set includes security fixes."
+          : "The newer set does not list security fixes.";
+        const curved = u.curated
+          ? ` ${esc(u.review_reason || "Curated sets need review before switching.")}`
+          : "";
+        return `<div class="notice warning rule-set-update-notice" role="status" data-rule-set-update-notice="${p.id}"><div><strong>${esc(p.spec.name)} · uses older rule set ${esc(u.current_version)}</strong><p>Bundled set is ${esc(u.available_version)}. ${security}${curved}</p><div class="row-actions">${u.switch_available ? `<button type="button" class="secondary compact" data-action="review-rule-set-switch" data-id="${p.id}">Review switch</button>` : ""}</div></div></div>`;
+      })
+      .join("");
+    const rollbackNotices = policies
+      .filter((p) => p.rule_set_rollback)
+      .map((p) => {
+        const r = p.rule_set_rollback!;
+        return `<div class="notice rule-set-rollback-notice" role="status" data-rule-set-rollback-notice="${p.id}"><div><strong>${esc(p.spec.name)} · switched from ${esc(r.from_version)} to ${esc(r.to_version)}</strong><p>Return to the previous set and settings in one step.</p><div class="row-actions"><button type="button" class="secondary compact" data-action="rollback-rule-set" data-id="${p.id}">Return to ${esc(r.from_version)}</button></div></div></div>`;
+      })
+      .join("");
     return (
       c.heading(
         "Policies",
@@ -138,6 +194,8 @@ export function makePoliciesPage(c: C) {
       ) +
       `<div class="info-panel"><h3>Match the client, then choose its policy</h3><p>Assign an External default policy first, then add Internal or trusted-office CIDRs at a higher priority. Smaller numbers match first. A CIDR assignment selects a policy; it does not automatically allow all traffic.</p></div>` +
       clientRiskNotices +
+      ruleSetNotices +
+      rollbackNotices +
       (policies.length
         ? c.table(
             ["Policy", "Mode", "Groups / rules", "Applications", ""],
@@ -353,6 +411,51 @@ export function makePoliciesPage(c: C) {
         `<p class="muted">Restore changes the policy's protection and rule snapshots for its current assignments. It does not restore old assignments.</p>`,
     );
   }
+  async function reviewRuleSetSwitch(id: number) {
+    const p = policies.find((item) => item.id === id);
+    if (!p || !p.rule_set_update) return;
+    const u: RuleSetUpdate = p.rule_set_update;
+    const preview = await api<RuleSetPreview>(`/policies/${id}/rule-set-update`);
+    const drops = preview.incompatible_exclusions.length
+      ? `<div class="notice warning" role="status"><div><strong>Exclusions that no longer fit ${esc(preview.available.version)}</strong><p>${preview.incompatible_exclusions
+          .map(
+            (drop: RuleSetExclusionDrop) =>
+              `#${drop.rule_id}${drop.path_prefix ? ` on ${esc(drop.path_prefix)}` : ""}${drop.parameters?.length ? ` (${esc(drop.parameters.join(", "))})` : ""}`,
+          )
+          .join(", ")}</p><p>They are removed by the switch.</p></div></div>`
+      : `<p class="muted">No exclusions need to be dropped.</p>`;
+    const traffic = preview.recorded_traffic;
+    const coveredApps = traffic
+      ? `${traffic.covered_applications} application${traffic.covered_applications === 1 ? "" : "s"}`
+      : "";
+    const trafficText = traffic
+      ? traffic.sampled_requests
+        ? `${traffic.evaluated_requests} of ${traffic.sampled_requests} recorded requests in the last ${traffic.lookback_minutes} minutes were re-evaluated for ${coveredApps}: ${traffic.newly_blocked} newly blocked, ${traffic.newly_unblocked} newly allowed, ${traffic.unknown_requests} unknown.${traffic.sample_truncated ? " The sample was truncated." : ""}`
+        : `No recorded requests in the last ${traffic.lookback_minutes} minutes for the ${coveredApps} using this policy.`
+      : "";
+    const warnings = traffic?.warnings?.length
+      ? `<small>${traffic.warnings.map(esc).join(" ")}</small>`
+      : "";
+    const action = preview.switch_available
+      ? `<form id="rule-set-switch-form"><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Switch to ${esc(preview.available.version)}">Switch to ${esc(preview.available.version)}</button></div></form>`
+      : `<div class="form-actions"><button type="button" class="secondary" data-action="cancel">Close</button></div>`;
+    const review = preview.needs_review
+      ? `<div class="notice warning" role="status"><div><strong>Review before switching</strong><p>${esc(preview.review_reason || "Curated sets need review before switching.")}</p></div></div>`
+      : "";
+    c.openEditor(
+      `Rule set update · ${p.spec.name}`,
+      `<p class="form-intro">${esc(u.current_version)} → ${esc(preview.available.version)} · ${preview.security_fixes ? "The newer set includes security fixes." : "The newer set does not list security fixes."}</p>${review}${drops}<div class="info-panel"><h3>Recorded traffic</h3><p>${esc(trafficText)}</p>${warnings}</div>${action}`,
+    );
+    if (preview.switch_available)
+      c.formHandler("rule-set-switch-form", async () => {
+        await api(`/policies/${id}/rule-set/switch`, "POST", {
+          revision: p.revision,
+        });
+        c.closeEditor();
+        await c.refresh();
+        c.notice(`Policy switched to ${preview.available.version}.`);
+      });
+  }
   async function handle(
     action: string | undefined,
     id: number,
@@ -374,6 +477,27 @@ export function makePoliciesPage(c: C) {
       case "policy-history":
         await history(id);
         return true;
+      case "review-rule-set-switch":
+        await reviewRuleSetSwitch(id);
+        return true;
+      case "rollback-rule-set": {
+        const rollback = p?.rule_set_rollback;
+        if (!p || !rollback) return true;
+        if (
+          confirm(
+            `Return this policy to ${rollback.from_version} with its previous set and settings?`,
+          )
+        ) {
+          await api(`/policies/${id}/rule-set/rollback`, "POST", {
+            revision: p.revision,
+          });
+          await c.refresh();
+          c.notice(
+            `Policy returned to ${rollback.from_version} with its previous set and settings.`,
+          );
+        }
+        return true;
+      }
       case "client-risk-restore-defaults": {
         const weights = p?.spec.client_risk?.weights;
         if (!p || !weights) return true;
