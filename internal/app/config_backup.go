@@ -94,6 +94,7 @@ type exportSignatureSet struct {
 type exportSite struct {
 	Name           string          `json:"name"`
 	Hostnames      []string        `json:"hostnames"`
+	Technologies   []string        `json:"technologies,omitempty"`
 	Upstream       string          `json:"upstream"`
 	Certificate    string          `json:"certificate"`
 	AccessRequired bool            `json:"access_required,omitempty"`

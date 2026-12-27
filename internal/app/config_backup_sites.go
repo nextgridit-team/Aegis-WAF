@@ -143,7 +143,7 @@ func (s *importScope) buildImportedSite(item exportSite) (Site, error) {
 		return Site{}, e
 	}
 	site := Site{
-		Name: name, Hostnames: item.Hostnames, Upstream: item.Upstream,
+		Name: name, Hostnames: item.Hostnames, Technologies: item.Technologies, Upstream: item.Upstream,
 		RedirectHTTPS: item.RedirectHTTPS, PreserveHost: item.PreserveHost, Enabled: item.Enabled,
 		TrafficProfile: item.TrafficProfile, StreamWindowBytes: item.StreamWindow,
 		BlockTitle: item.BlockTitle, BlockContact: item.BlockContact, BlockReference: item.BlockReference,
@@ -236,6 +236,13 @@ func (s *importScope) decodeImportedHeaders(site *Site, item exportSite) error {
 func normalizeImportedSite(site *Site) error {
 	if e := normalizeSiteTraffic(site); e != nil {
 		return e
+	}
+	if site.Technologies != nil {
+		normalized, e := normalizeTechnologyLabels(site.Technologies)
+		if e != nil {
+			return invalid("site '" + site.Name + "': " + e.Error())
+		}
+		site.Technologies = normalized
 	}
 	if site.Headers != nil {
 		normalized, e := normalizeHeaders(*site.Headers)
@@ -334,12 +341,12 @@ func (s *importScope) upsertImportedSite(site Site) (int64, string, error) {
 	e := s.tx.QueryRow(s.ctx, "SELECT id FROM sites WHERE name=$1", site.Name).Scan(&id)
 	switch {
 	case e == nil:
-		if _, e = s.tx.Exec(s.ctx, "UPDATE sites SET name=$2,hostnames=$3,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=$11,block_title=$12,block_contact=$13,block_reference=$14 WHERE id=$1", id, site.Name, site.Hostnames, site.Upstream, site.CertificateID, site.RedirectHTTPS, site.PreserveHost, site.Enabled, site.TrafficProfile, site.StreamWindowBytes, marshalUpstreamTLS(site.UpstreamTLS), site.BlockTitle, site.BlockContact, site.BlockReference); e != nil {
+		if _, e = s.tx.Exec(s.ctx, "UPDATE sites SET name=$2,hostnames=$3,technologies=CASE WHEN $15::text[] IS NULL THEN technologies ELSE $15::text[] END,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=$11,block_title=$12,block_contact=$13,block_reference=$14 WHERE id=$1", id, site.Name, site.Hostnames, site.Upstream, site.CertificateID, site.RedirectHTTPS, site.PreserveHost, site.Enabled, site.TrafficProfile, site.StreamWindowBytes, marshalUpstreamTLS(site.UpstreamTLS), site.BlockTitle, site.BlockContact, site.BlockReference, site.Technologies); e != nil {
 			return 0, "", e
 		}
 	case errors.Is(e, pgx.ErrNoRows):
 		action = "create"
-		if e = s.tx.QueryRow(s.ctx, "INSERT INTO sites(name,hostnames,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id", site.Name, site.Hostnames, site.Upstream, site.CertificateID, site.RedirectHTTPS, site.PreserveHost, site.Enabled, site.TrafficProfile, site.StreamWindowBytes, marshalUpstreamTLS(site.UpstreamTLS), site.BlockTitle, site.BlockContact, site.BlockReference).Scan(&id); e != nil {
+		if e = s.tx.QueryRow(s.ctx, "INSERT INTO sites(name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,coalesce($3::text[],'{}'),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id", site.Name, site.Hostnames, site.Technologies, site.Upstream, site.CertificateID, site.RedirectHTTPS, site.PreserveHost, site.Enabled, site.TrafficProfile, site.StreamWindowBytes, marshalUpstreamTLS(site.UpstreamTLS), site.BlockTitle, site.BlockContact, site.BlockReference).Scan(&id); e != nil {
 			return 0, "", e
 		}
 	default:
