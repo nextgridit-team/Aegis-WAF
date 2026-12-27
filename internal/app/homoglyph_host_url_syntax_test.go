@@ -9,8 +9,10 @@ import (
 // spellings outside the scheme:// shape: any URL scheme name, the WHATWG
 // scheme-separator forms (zero, one or many slashes or backslashes), the
 // scheme-relative // prefix, and ASCII tab, CR or LF inside the scheme or
-// between its separators (clients strip them before fetching). Hosts are
-// made up; nothing contacts any host.
+// between its separators (clients strip them before fetching). The widened
+// spellings require a label dot in the authority, so the homoglyph may sit
+// before or after that dot, and a standard scheme:// single-label host still
+// matches. Hosts are made up; nothing contacts any host.
 var homoglyphHostURLSyntaxAttacks = []string{
 	"http:/ⓔxample.com/fetch",
 	"https:/ⓔxample.com/fetch",
@@ -21,7 +23,12 @@ var homoglyphHostURLSyntaxAttacks = []string{
 	"http:\\/ⓔxample.com/fetch",
 	"http:/\\ⓔxample.com/fetch",
 	"//ⓔxample.com/fetch",
+	"//example.ⓔxample.com/fetch",
+	"//sub.examⓔle.com/fetch",
 	"ssh://ⓔxample.com/repo",
+	"ssh://example.ⓔxample.com/repo",
+	"http:sub.examⓔle.com/fetch",
+	"file://ⓕⓧⓐⓦⓝⓤⓕ/share/config",
 	"ws://ⓔxample.com/socket",
 	"wss://ⓔxample.com/socket",
 	"gopher://ⓔxample.com/_probe",
@@ -37,9 +44,10 @@ var homoglyphHostURLSyntaxAttacks = []string{
 
 // homoglyphHostURLSyntaxOrdinaryText keeps no URL-host shape: homoglyphs in
 // the path of a URL of any scheme-separator spelling, scheme names that carry
-// no authority (mailto, urn, a bare label), Windows paths with backslashes
-// and fullwidth or halfwidth ideographic sentence stops in CJK prose, which
-// are not label dots.
+// no authority (mailto, urn, a bare label), Windows paths with backslashes,
+// fullwidth or halfwidth ideographic sentence stops in CJK prose, which are
+// not label dots, fullwidth prose directly after a scheme-relative // prefix
+// and after a bare scheme colon, neither of which carries a label dot.
 var homoglyphHostURLSyntaxOrdinaryText = []string{
 	"http://example.com/ⓔxample.com",
 	"http:/example.com/ⓔxample.com",
@@ -53,6 +61,10 @@ var homoglyphHostURLSyntaxOrdinaryText = []string{
 	"C:\\\\Users\\\\ⓔxample.com",
 	"詳細はｗｅｂ。example.com を参照",
 	"詳細はｗｅｂ｡example.com を参照",
+	"update //ＡＩ搭載機能",
+	"//ＦＵＬＬＷＩＤＴ steps",
+	"note: //Ｎｅｘｔ steps",
+	"http:ＴＥＳＴ plain prose",
 }
 
 // TestHomoglyphHostURLSyntaxRefused: a homoglyph host behind any URL scheme
