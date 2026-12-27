@@ -10136,6 +10136,866 @@
       "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "transfer_note=WTN-2026-88214&epermit=EP-4471&ewc_code=20+03+01&tonnes=4.6&carrier=Example+Waste+Haulage+Ltd&destination=Exampleton+transfer+station&collected_from=Mill+Lane+bring+site",
       "note": "Waste transfer note."
+    },
+    {
+      "id": "sei-001",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/stations/EX01/readings",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "station=EX01&date=2026-12-22&instrument=Broadband+seismometer&peak_ground_acceleration_gal=0.42&duration_s=38&notes=Small+local+event+recorded+at+04%3A12%3B+waveform+copied+to+archive.&operator=R.+Quinn",
+      "note": "Station reading record for a small local event."
+    },
+    {
+      "id": "sei-002",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/api/events/2026-1127",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event_id": "EX-2026-1127", "magnitude": 3.4, "depth_km": 12.5, "location": "18 km west of Exampleton", "origin_time": "2026-12-22T04:12:07Z", "phases": ["Pn", "Sg"], "stations_reporting": 14, "felt_reports": 36, "review": "confirmed by analyst"},
+      "note": "Local seismic event record."
+    },
+    {
+      "id": "sei-003",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/reports/daily",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Daily station summary, 22 December: 11 triggers, 3 reviewed events. Clock drift 0.8 ms, battery 12.6 V, enclosure temperature 4 C. Data link uptime 100%. One packet gap of 2.5 s at 18:40, recovered from the station buffer.\n",
+      "note": "Daily seismology station report."
+    },
+    {
+      "id": "sei-004",
+      "category": "Seismology and observatory station logs",
+      "method": "GET",
+      "path": "/api/stations?network=EX&status=online",
+      "note": "Online stations in one network."
+    },
+    {
+      "id": "sei-005",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/observatory/night-log",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "night=2026-12-21&telescope=EX-0.6m&seeing_arcsec=1.4&target=HIP+91768&filter=V&exposures=12+x+180+s&sky=Clear%2C+moon+12%25&observer=L.+Brennan",
+      "note": "Observatory night log entry."
+    },
+    {
+      "id": "sei-006",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/api/observatory/observations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"target": "M31 field 2", "ra": "00:42:44", "dec": "+41:16:09", "magnitude": 8.2, "filter": "B", "exposure_s": 180, "binning": 2, "notes": "Slight wind shake on last three frames; dome closed at 23:10."},
+      "note": "Observatory observation record."
+    },
+    {
+      "id": "sei-007",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/reports/weather-log",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Dome weather log for the night of 21 December. Wind 3 m/s gusting 7, humidity 68%, outside temperature -1 C, mirror temperature 2.4 C, dew heater on. Dome opened 19:40 and closed 23:10 after cloud cover rose to 7 octas.\n",
+      "note": "Observatory weather log."
+    },
+    {
+      "id": "sei-008",
+      "category": "Seismology and observatory station logs",
+      "method": "GET",
+      "path": "/api/events?min_magnitude=2.5&window=7d",
+      "note": "Recent events above a magnitude threshold."
+    },
+    {
+      "id": "sei-009",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/api/maintenance/calibration",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "sensor=EX01-Z&date=2026-12-20&pulse_response=pass&step_test_ok=Yes&technician=D.+Okafor&next_due=2027-03-20",
+      "note": "Sensor calibration record."
+    },
+    {
+      "id": "sei-010",
+      "category": "Seismology and observatory station logs",
+      "method": "POST",
+      "path": "/api/schedules/observing",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"night": "2026-12-23", "moon_illumination_pct": 18, "targets": ["HIP 91768", "M42 field 1", "NGC 2244"], "start_twilight": "17:52", "end_twilight": "06:41", "observer": "L. Brennan"},
+      "note": "Observing schedule for one night."
+    },
+    {
+      "id": "tim-001",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/harvest/plans/2026-14",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "compartment=C-14&species=Sitka+spruce+and+Scots+pine&area_ha=18.4&volume_m3=2150&method=Motor+manual&start=2027-01-12&supervisor=M.+Fenwick",
+      "note": "Harvesting plan for one compartment."
+    },
+    {
+      "id": "tim-002",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/api/stands/ST-0412",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"stand": "ST-0412", "species_mix": {"spruce": 70, "pine": 25, "birch": 5}, "mean_dbh_cm": 24.6, "height_m": 19.2, "stems_per_ha": 480, "age_years": 42, "notes": "Good form, light browsing on the east edge."},
+      "note": "Stand inventory record."
+    },
+    {
+      "id": "tim-003",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/reports/timber-cruise",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Timber cruise summary, compartment C-14: 12 sample plots, mean basal area 31.4 m2/ha, estimated standing volume 2,150 m3 over 18.4 ha. Sawlog share 58%, pulpwood 42%. No windblow observed.\n",
+      "note": "Timber cruise report."
+    },
+    {
+      "id": "tim-004",
+      "category": "Forestry and timber harvesting records",
+      "method": "GET",
+      "path": "/api/stands?compartment=C14&species=spruce",
+      "note": "Stands in one compartment by species."
+    },
+    {
+      "id": "tim-005",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/api/planting/site-prep",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "site=Block+B-7&method=Shallow+scarify&date=2027-03-04&area_ha=6.2&contractor=Example+Forestry+Services&notes=Avoid+wet+hollows%3B+keep+5+m+buffer+beside+the+burn.",
+      "note": "Planting site preparation record."
+    },
+    {
+      "id": "tim-006",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/api/roads/harvest",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"road": "C-14 access spur", "length_km": 2.8, "culverts": 4, "surface": "Crushed stone", "inspection": "pass", "action": "Clear leaf litter from two culvert inlets before haulage."},
+      "note": "Forest road inspection record."
+    },
+    {
+      "id": "tim-007",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/reports/chain-of-custody",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Chain of custody, 22 December: 6 loads left C-14 for Exampleton Sawmill. Load tickets 4410 to 4415, total 168 m3. Species Sitka spruce, average length 5.2 m. All loads covered and strapped; no spills recorded at the weighbridge.\n",
+      "note": "Chain of custody load report."
+    },
+    {
+      "id": "tim-008",
+      "category": "Forestry and timber harvesting records",
+      "method": "GET",
+      "path": "/api/felling-licences?status=approved",
+      "note": "Approved felling licences."
+    },
+    {
+      "id": "tim-009",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/api/safety/briefing",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-21&crew_size=6&wind_ms=4&tasks=Scrub+clearance+and+road+edge+felling&hazards=Hanging+branches+near+the+public+path%3B+exclusion+signs+set.&briefed_by=M.+Fenwick",
+      "note": "Daily safety briefing record."
+    },
+    {
+      "id": "tim-010",
+      "category": "Forestry and timber harvesting records",
+      "method": "POST",
+      "path": "/api/firebreaks/inspection",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"compartment": "C-14", "width_m": 6.0, "condition": "Clear", "signage": "intact", "water_sources": ["Mill pond", "Tank 2"], "next_check": "2027-01-20", "notes": "One fallen birch limb cleared from the west edge."},
+      "note": "Firebreak inspection record."
+    },
+    {
+      "id": "brw-001",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/brew/batches",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "batch=WB-2026-114&style=Best+bitter&mash_temp_c=66&liquor_litres=1150&hops=Challenger%2C+East+Kent+Goldings&yeast=Example+Ale+Yeast+1&target_og=1.044&brewer=T.+Brennan",
+      "note": "Brewing batch record."
+    },
+    {
+      "id": "brw-002",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/api/batches/WB-2026-114",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"batch": "WB-2026-114", "og": 1.044, "fg": 1.009, "abv_pct": 4.5, "fermentation_temp_c": 19.5, "ph": 4.4, "dry_hops": ["East Kent Goldings 12 kg"], "notes": "Healthy krausen at 24 hours, dropped clean on day 5."},
+      "note": "Fermentation record for one batch."
+    },
+    {
+      "id": "brw-003",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/reports/cellar-daily",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Cellar report, 22 December. Tanks 3 and 5 fermenting at 19.5 C and 18.8 C, gravities 1.016 and 1.022. Dry hops added to tank 3 this morning. CO2 header pressure 1.4 bar. No leaks or blow-offs overnight.\n",
+      "note": "Daily cellar report."
+    },
+    {
+      "id": "brw-004",
+      "category": "Brewery and winery production batches",
+      "method": "GET",
+      "path": "/api/tanks?site=Exampleton&state=fermenting",
+      "note": "Tanks fermenting at one site."
+    },
+    {
+      "id": "brw-005",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/api/winery/fruit-intake",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "grower=Hillside+Vineyard&variety=Pinot+noir&tonnes=4.8&brix=22.4&harvest_date=2026-09-18&lot=HV-0918-A&receiver=S.+Patel",
+      "note": "Grape intake record."
+    },
+    {
+      "id": "brw-006",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/api/winery/fermentation",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"tank": "W-07", "lot": "HV-0918-A", "yeast": "Burgundy strain", "temperature_c": 26.0, "brix": 8.2, "density": 1.012, "punchdowns_per_day": 2, "notes": "Cap healthy, no volatile acidity noted."},
+      "note": "Winery fermentation record."
+    },
+    {
+      "id": "brw-007",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/reports/bottling",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Bottling run 22 December: 4,860 bottles of Best bitter in 500 ml format. Filler speed 42 bottles per minute, CO2 1.9 volumes, dissolved oxygen 38 ppb. 12 bottles rejected for low fill, labels aligned and palletised for wholesale.\n",
+      "note": "Bottling run report."
+    },
+    {
+      "id": "brw-008",
+      "category": "Brewery and winery production batches",
+      "method": "GET",
+      "path": "/api/batches?style=stout&open=1",
+      "note": "Open stout batches."
+    },
+    {
+      "id": "brw-009",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/api/quality/tasting",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-21&panel=Quality+panel+2&sample=WB-2026-108&aroma=Biscuit%2C+light+citrus&clarity=Bright%2C+slight+chill+haze&score=36+of+40&notes=Condition+good%3B+finish+slightly+dry.",
+      "note": "Beer tasting panel record."
+    },
+    {
+      "id": "brw-010",
+      "category": "Brewery and winery production batches",
+      "method": "POST",
+      "path": "/api/casks/dispatch",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"casks": 14, "volume_litres": 630, "abv_pct": 4.5, "destination": "The Old Mill Arms, Exampleton", "dispatch_date": "2026-12-27", "collector": "Exampleton Freight", "contact": "orders@example.com"},
+      "note": "Cask dispatch record."
+    },
+    {
+      "id": "ems-001",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/runs/2026-4412",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "run=EMS-2026-4412&vehicle=E12&dispatched=2026-12-22+14%3A06&on_scene=2026-12-22+14%3A14&location=9+Chapel+Close%2C+Exampleton&complaint=Shortness+of+breath+after+stair+climb&observations=Chest+clear+on+auscultation%2C+oxygen+saturation+94%25+on+air&handover=Exampleton+General+Hospital%2C+14%3A52&crew=Paramedic+N.+Shah",
+      "note": "Ambulance run report."
+    },
+    {
+      "id": "ems-002",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/api/runs/EMS-2026-4412",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"run": "EMS-2026-4412", "response_minutes": 8, "on_scene_minutes": 16, "vitals": {"pulse": 92, "bp": "138/84", "resp": 20, "spo2": 94}, "interventions": ["Reassurance", "Oxygen 2 L/min via nasal cannula"], "destination": "Exampleton General Hospital", "priority": 2},
+      "note": "Structured run record."
+    },
+    {
+      "id": "ems-003",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/reports/daily-crew",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Crew daily report, 22 December: 7 calls, 6 conveyed to hospital, one treated at scene. Average response 7.8 minutes. Two stopped clocks noted on the shift board. Vehicle restocked and fuel at three quarters. No adverse incidents.\n",
+      "note": "Daily ambulance crew report."
+    },
+    {
+      "id": "ems-004",
+      "category": "Ambulance and paramedic run reports",
+      "method": "GET",
+      "path": "/api/vehicles?station=E12&status=available",
+      "note": "Available vehicles at one station."
+    },
+    {
+      "id": "ems-005",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/api/clinical-observations",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient_ref=EX-P-5518&conscious=Yes&pulse=104&breaths_per_min=22&oxygen_litres=2&pain_score=4+of+10&notes=Reassured+and+kept+warm%3B+monitoring+continued+en+route.",
+      "note": "Clinical observation record."
+    },
+    {
+      "id": "ems-006",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/api/restock",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"vehicle": "E12", "items": [{"name": "Dressings", "quantity": 6}, {"name": "Saline", "quantity": 4}, {"name": "Oxygen cylinders", "quantity": 2}], "checked_by": "N. Shah", "date": "2026-12-22"},
+      "note": "Vehicle restock record."
+    },
+    {
+      "id": "ems-007",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/reports/handover-delay",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Handover delay report, 22 December. Two crews waited 38 and 44 minutes at Exampleton General Hospital before handover. Both delays were due to bed availability on the medical assessment unit. Mitigation: crews available again by 17:10.\n",
+      "note": "Handover delay report."
+    },
+    {
+      "id": "ems-008",
+      "category": "Ambulance and paramedic run reports",
+      "method": "GET",
+      "path": "/api/runs?date=2026-12-22&priority=2",
+      "note": "Priority-two runs on one day."
+    },
+    {
+      "id": "ems-009",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/api/equipment/checks",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "vehicle=E12&defibrillator=Pass&suction_unit=Pass&batteries=Charged+and+spare+fitted&expiry_first_aid=2027-05-31&checked_by=Paramedic+N.+Shah",
+      "note": "Vehicle equipment check."
+    },
+    {
+      "id": "ems-010",
+      "category": "Ambulance and paramedic run reports",
+      "method": "POST",
+      "path": "/api/training/sessions",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"topic": "Paediatric assessment and early warning scores", "date": "2026-12-19", "hours": 3.0, "attendees": 9, "trainer": "A. Doyle", "notes": "Practical scenarios concluded with debrief."},
+      "note": "Training session record."
+    },
+    {
+      "id": "the-001",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/productions/EX-12/call-sheet",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-22&unit=Main+unit&location=The+Old+Mill+Theatre%2C+Exampleton&crew_call=07%3A30&first_shot=09%3A00&scenes=Scenes+14+to+17&cast=A.+Patel%2C+R.+Shaw%2C+J.+Morris&notes=Morning+exterior%2C+rain+cover+script+2.",
+      "note": "Shooting call sheet."
+    },
+    {
+      "id": "the-002",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/api/shoots/2026-12-22",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"production": "EX-12", "scenes": [14, 15, 16, 17], "pages": 4.2, "cast": ["A. Patel", "R. Shaw"], "extras": 8, "camera": "Camera 1 on dolly", "lenses": ["24 mm", "50 mm"], "weather_cover": "Outtake 076 pages 2 to 3", "wrap_time": "18:30"},
+      "note": "Shoot day record."
+    },
+    {
+      "id": "the-003",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/reports/daily-production",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Daily production report, 22 December. Scenes 14 to 17 completed, 4.2 pages on a five-and-two-eighths day. 18 takes; scene 16 had a lighting reset for the afternoon sun. Continuity: red scarf on the bench in scene 15, practical lamp on the left. No incidents.\n",
+      "note": "Daily production report."
+    },
+    {
+      "id": "the-004",
+      "category": "Theatre and film production call sheets",
+      "method": "GET",
+      "path": "/api/productions/EX-12/schedule?week=1",
+      "note": "First week schedule for a production."
+    },
+    {
+      "id": "the-005",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/api/rehearsals",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "play=The+Harbour+Lights&act_scene=Act+2%2C+scene+1&date=2026-12-21&start=19%3A00&musicians=3&notes=Blocking+for+the+kitchen+table+scene%3B+lines+called+from+page+42.",
+      "note": "Rehearsal record."
+    },
+    {
+      "id": "the-006",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/api/cast/availability",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "A. Patel", "role": "Mara", "dates": ["2026-12-22", "2026-12-23"], "conflicts": ["Radio interview 12:00 to 13:00 on 23rd"], "travel": "Own car, parking booked at Mill Lane"},
+      "note": "Cast availability record."
+    },
+    {
+      "id": "the-007",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/reports/costume-department",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Costume report, 22 December. Two fittings for the harbour-master coat, sleeve shortened by 3 cm. Three shirts laundered overnight. Boots returned to the store with a note for the scene 14 damage. All returns signed by J. Morris.\n",
+      "note": "Costume department report."
+    },
+    {
+      "id": "the-008",
+      "category": "Theatre and film production call sheets",
+      "method": "GET",
+      "path": "/api/locations?production=EX-12&permit=1",
+      "note": "Permitted locations for a production."
+    },
+    {
+      "id": "the-009",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/api/tickets/group-sales",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "group=Exampleton+Arts+Society&performance=2027-01-14+19%3A30&seats=12&price=14.50&contact=arts%40example.com&notes=Wheelchair+space+for+one+member%2C+aisle+seats+held.",
+      "note": "Group ticket sale."
+    },
+    {
+      "id": "the-010",
+      "category": "Theatre and film production call sheets",
+      "method": "POST",
+      "path": "/api/lighting/cue-sheet",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"cue": "LX 24", "act": "Act 1", "transition": "House lights to 40% then blackout", "notes": "Follow spot on bench after the door slam.", "equipment": ["Spot 2", "Wash 4", "Hazer"]},
+      "note": "Lighting cue record."
+    },
+    {
+      "id": "hot-001",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/front-desk/shift-log",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "shift=Early%2C+07%3A00+to+15%3A00&arrivals=18&departures=14&rooms_out_of_order=204%2C+317&requests=6&handover=Late+arrival+for+room+210+expects+23%3A30%3B+extra+pillows+sent+to+118.&receptionist=K.+Holloway",
+      "note": "Front desk shift log."
+    },
+    {
+      "id": "hot-002",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/api/rooms/status",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"floor": 2, "rooms": [{"number": 201, "status": "clean"}, {"number": 202, "status": "dirty"}, {"number": 204, "status": "out of order"}], "notes": "204 waiting on shower thermostat replacement."},
+      "note": "Room status record for one floor."
+    },
+    {
+      "id": "hot-003",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/reports/housekeeping",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Housekeeping report, 22 December. 42 rooms serviced, 6 stayovers, 4 deep cleans outstanding. Linen replenished from the morning delivery. Minibar restocked on floors 1 and 3. Two defects logged: bedside lamp in 118, leaking tap in 307.\n",
+      "note": "Housekeeping report."
+    },
+    {
+      "id": "hot-004",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "GET",
+      "path": "/api/bookings?checkin=2026-12-22&status=arriving",
+      "note": "Arrivals for one day."
+    },
+    {
+      "id": "hot-005",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/api/maintenance/requests",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "room=204&issue=Shower+thermostat+stuck+at+38+C&priority=High&reported_by=Housekeeping&assigned_to=Exampleton+Building+Services&notes=Room+blocked+until+repaired.",
+      "note": "Maintenance request."
+    },
+    {
+      "id": "hot-006",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/api/conference",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "Exampleton Textile Forum", "rooms": ["Oak", "Willow"], "delegates": 64, "av": "Projector and lapel microphones", "catering": "Buffet lunch for 64, vegetarian 12", "times": {"setup": "08:00", "start": "09:30", "close": "16:45"}},
+      "note": "Conference booking record."
+    },
+    {
+      "id": "hot-007",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/reports/night-audit",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Night audit, 21 to 22 December. Occupancy 78%, 112 of 144 rooms sold, average room rate 96.50 GBP. Three late checkouts and one no-show charged under the standard terms. Cash drawer balanced at 184.20 GBP, card batch posted.\n",
+      "note": "Night audit report."
+    },
+    {
+      "id": "hot-008",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "GET",
+      "path": "/api/rates?date=2026-12-31&room_type=double",
+      "note": "Room rates for one date."
+    },
+    {
+      "id": "hot-009",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/api/guest-notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "room=118&note=Extra+pillows+requested+and+delivered.+Guest+prefers+decaffeinated+coffee.&recorded_by=K.+Holloway",
+      "note": "Guest note on a room record."
+    },
+    {
+      "id": "hot-010",
+      "category": "Hotel front desk and housekeeping logs",
+      "method": "POST",
+      "path": "/api/housekeeping/inspection",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"room": 307, "checker": "L. Shaw", "scores": {"bathroom": 4, "bedding": 5, "dusting": 4}, "actions": ["Retrain tap polishing", "Replace bath mat"], "date": "2026-12-22"},
+      "note": "Housekeeping inspection record."
+    },
+    {
+      "id": "den-001",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/patients/EX-01842/treatment",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "tooth=16&procedure=Composite+filling%2C+occlusal&anaesthetic=Lidocaine+2%25+with+adrenaline%2C+1.8+ml&time_minutes=25&clinician=D.+Osei&notes=Caries+removed%2C+margins+checked+with+articulating+paper.&next_visit=2027-06-15",
+      "note": "Dental treatment record."
+    },
+    {
+      "id": "den-002",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/api/sterilisation/cycles",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"autoclave": "AUT-02", "cycle": 1187, "temperature_c": 134.0, "pressure_bar": 2.1, "holding_time_min": 3.0, "indicator": "passed", "operator": "M. Fenwick", "date": "2026-12-22"},
+      "note": "Autoclave cycle record."
+    },
+    {
+      "id": "den-003",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/reports/recall",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Recall report, December. 46 patients due for a six-month examination were contacted by post and text. 31 appointments booked, 9 declined, 6 no reply after two attempts. Eight overdue recalls from the previous month remain open.\n",
+      "note": "Patient recall report."
+    },
+    {
+      "id": "den-004",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "GET",
+      "path": "/api/appointments?date=2026-12-22&clinician=D.%20Osei",
+      "note": "Appointments for one clinician on one day."
+    },
+    {
+      "id": "den-005",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/api/charting",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "tooth=36&finding=Restoration+intact&mobility=0&probing_depth_mm=2+to+3&bleeding=No&recorded_by=D.+Osei",
+      "note": "Periodontal charting record."
+    },
+    {
+      "id": "den-006",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/api/lab-cases",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"case": "LAB-2026-441", "lab": "Exampleton Dental Laboratory", "item": "Porcelain crown, upper left second premolar", "shade": "A2", "sent": "2026-12-17", "due": "2026-12-29", "received": null},
+      "note": "Dental laboratory case record."
+    },
+    {
+      "id": "den-007",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/reports/infection-control",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Infection control audit, December quarter. Hand hygiene compliance 94% over 26 observed contacts. Sharps bins replaced before the fill line in all surgeries. Spill kit checked and sealed. Waste transfer notes filed for three collections.\n",
+      "note": "Infection control audit report."
+    },
+    {
+      "id": "den-008",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "GET",
+      "path": "/api/treatment-plans?status=open&clinician=D.%20Osei",
+      "note": "Open treatment plans for one clinician."
+    },
+    {
+      "id": "den-009",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/api/reception/check-in",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient_ref=EX-01904&appointment=2026-12-22+10%3A40&medical_history_update=New+allergy+noted%3A+penicillin&consent_form=Signed&receptionist=S.+Patel",
+      "note": "Reception check-in record."
+    },
+    {
+      "id": "den-010",
+      "category": "Dental clinic treatment and sterilisation records",
+      "method": "POST",
+      "path": "/api/stock/orders",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"item": "Composite resin, shade A2", "size": "4 g syringes", "quantity": 12, "lot": "CR-55412", "supplier": "Example Dental Supplies", "delivery": "2026-12-29"},
+      "note": "Dental stock order."
+    },
+    {
+      "id": "kil-001",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/studio/firings/2026-088",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "kiln=K2&cone=Cone+6&ramp_c_per_h=120&soak_min=10&shelves=3&glaze=Satin+white&result=Good+melt%2C+no+pinholing&operator=R.+Quinn",
+      "note": "Kiln firing record."
+    },
+    {
+      "id": "kil-002",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/api/firings/K-2026-088",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"kiln": "K2", "program": [{"temp_c": 110, "rate_c_per_h": 60, "hold_min": 10}, {"temp_c": 1220, "rate_c_per_h": 120, "hold_min": 10}], "load": ["6 mugs", "2 bowls", "1 platter"], "cones": ["cone 5", "cone 6", "cone 7"], "notes": "Vent open until 600 C."},
+      "note": "Kiln firing program and load."
+    },
+    {
+      "id": "kil-003",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/reports/kiln-log",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Kiln log, firing 88 on 22 December. Peak temperature 1,224 C, soak 10 minutes, cooling 80 C per hour with the lid cracked at 200 C. Cone 6 down, cone 7 upright. Shelf 2 bowls show slight warping on the rim.\n",
+      "note": "Kiln firing log report."
+    },
+    {
+      "id": "kil-004",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "GET",
+      "path": "/api/kilns?studio=Example%20Pottery&state=idle",
+      "note": "Kilns idle at one studio."
+    },
+    {
+      "id": "kil-005",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/api/glazes/mixing",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "glaze=Satin+white&recipe=Feldspar+45%25%2C+quartz+25%25%2C+whiting+15%25%2C+kaolin+10%25%2C+silica+5%25&water_ratio=42+ml+per+100+g&specific_gravity=1.42&mixed_by=R.+Quinn",
+      "note": "Glaze mixing record."
+    },
+    {
+      "id": "kil-006",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/api/loads/shelves",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"shelves": [{"number": 1, "items": ["2 bowls"], "support": "Alumina wash"}, {"number": 2, "items": ["6 mugs"], "support": "Kiln posts"}], "date": "2026-12-22", "notes": "Leave 1 cm clearance from the elements."},
+      "note": "Kiln shelf loading record."
+    },
+    {
+      "id": "kil-007",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/reports/glass-annealing",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Glass annealing report, 22 December. Annealer set to 516 C for 25 minutes, ramp down at 55 C per hour to 60 C. Five of five fused panels cleared with no visible strain under polarised light. Last panel has a small bubble near the top edge.\n",
+      "note": "Glass annealing report."
+    },
+    {
+      "id": "kil-008",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "GET",
+      "path": "/api/firings?kiln=K2&from=2026-12-01&to=2026-12-31",
+      "note": "Firings for one kiln in a date range."
+    },
+    {
+      "id": "kil-009",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/api/maintenance/elements",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "kiln=K2&element_bank=Top&resistance_ohms=18.4&tested_by=M.+Fenwick&replaced=No&notes=Within+specification%3B+retest+at+the+next+quarterly+check.",
+      "note": "Kiln element check."
+    },
+    {
+      "id": "kil-010",
+      "category": "Ceramics and glass kiln firing schedules",
+      "method": "POST",
+      "path": "/api/classes/roster",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"class": "Thursday beginners wheel", "session": 6, "attendees": 7, "clay": "Stoneware 1120 C", "pieces": ["7 cylinders", "4 bowls"], "notes": "Two legged pieces trimmed and left to dry on the shelf."},
+      "note": "Pottery class roster."
+    },
+    {
+      "id": "cad-001",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/surveys/EX-2401",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "project=EX-2401+Mill+Lane+boundary&date=2026-12-22&instrument=Total+station+TS-04&benchmark=BM-EX-14&closure_error_mm=6&surveyor=R.+Quinn",
+      "note": "Survey job record."
+    },
+    {
+      "id": "cad-002",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/api/parcels/EX-0042",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"parcel": "EX-0042", "boundary": [{"bearing": "112 14 30", "distance_m": 64.82}, {"bearing": "202 14 10", "distance_m": 41.15}], "area_ha": 0.286, "monument": "Iron pin and stone", "adjoining": ["EX-0041", "EX-0043"], "notes": "Fence line agrees within 0.05 m."},
+      "note": "Boundary survey record."
+    },
+    {
+      "id": "cad-003",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/reports/field-book",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Field book, 22 December. Traverse stations 1 to 5 from BM-EX-14 on Mill Lane. Backsight to station 1 checked at the closed traverse, closure 6 mm over 212 m. Weather dry, light wind, visibility good. Angles booked left face and right face.\n",
+      "note": "Survey field book summary."
+    },
+    {
+      "id": "cad-004",
+      "category": "Land surveying and boundary notes",
+      "method": "GET",
+      "path": "/api/plans?township=Exampleton&status=filed",
+      "note": "Filed plans for one township."
+    },
+    {
+      "id": "cad-005",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/api/elevations/benchmarks",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "benchmark=BM-EX-14&northing=512341.28&easting=484112.60&level_m=24.618&datum=Exampleton+datum&checked_by=R.+Quinn",
+      "note": "Benchmark elevation record."
+    },
+    {
+      "id": "cad-006",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/api/encroachments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"parcel": "EX-0042", "feature": "Timber fence", "offset_m": 0.38, "direction": "West", "action": "Letter to neighbour, survey extract enclosed", "contact": "owner@example.com"},
+      "note": "Boundary encroachment record."
+    },
+    {
+      "id": "cad-007",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/reports/setting-out",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Setting-out report, plot 12. Grid pegs set from station 3, three pegs checked against the design coordinates: offsets 4 mm, 6 mm and 3 mm, all inside the 10 mm tolerance. Two pegs protected with stakes. No services encountered during excavation.\n",
+      "note": "Setting-out report."
+    },
+    {
+      "id": "cad-008",
+      "category": "Land surveying and boundary notes",
+      "method": "GET",
+      "path": "/api/surveys?from=2026-12-01&to=2026-12-31&surveyor=R.%20Quinn",
+      "note": "Surveys for one surveyor in a date range."
+    },
+    {
+      "id": "cad-009",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/api/permits/works",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "permit=RM-2026-118&road=Mill+Lane&lane_closure=One+lane&start=2027-01-11&end=2027-01-15&traffic_management=Stop+and+go+boards+with+two+marshals",
+      "note": "Road works permit record."
+    },
+    {
+      "id": "cad-010",
+      "category": "Land surveying and boundary notes",
+      "method": "POST",
+      "path": "/api/control/traverse",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"points": [{"id": "S1", "easting": 484112.6, "northing": 512341.28}, {"id": "S2", "easting": 484176.42, "northing": 512321.77}], "instrument_height_m": 1.512, "target_height_m": 1.48, "notes": "Both faces observed, mean accepted."},
+      "note": "Control traverse record."
+    },
+    {
+      "id": "aqa-001",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/ponds/P-04/reading",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-22&time=07%3A30&water_temp_c=12.4&dissolved_oxygen_mg_l=8.9&ph=7.6&ammonia_mg_l=0.02&feeding_kg=18&recorded_by=M.+Fenwick",
+      "note": "Pond water reading."
+    },
+    {
+      "id": "aqa-002",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/api/tanks/T-12",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"tank": "T-12", "species": "Rainbow trout", "stock_count": 4200, "mean_weight_g": 186, "feed_kg_today": 22.5, "mortalities": 3, "notes": "Feeding response good; graders due next week."},
+      "note": "Tank stock record."
+    },
+    {
+      "id": "aqa-003",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/reports/hatchery-daily",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Hatchery daily report, 22 December. 18 egg trays in incubation at 9.8 C, average flow 14 litres per minute. Eyed eggs 92% at day 21. Hatch tray 7 hatched overnight with 96% hatch rate. Three dead eggs picked and recorded.\n",
+      "note": "Hatchery daily report."
+    },
+    {
+      "id": "aqa-004",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "GET",
+      "path": "/api/ponds?site=Example%20Fishery&status=active",
+      "note": "Active ponds at one fishery."
+    },
+    {
+      "id": "aqa-005",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/api/health/treatments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "tank=T-12&condition=Gill+flukes%2C+low+burden&treatment=Salt+bath&dose=20+g+per+litre+for+30+minutes&withdrawal_days=7&vet=D.+Okafor&date=2026-12-22",
+      "note": "Fish health treatment record."
+    },
+    {
+      "id": "aqa-006",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/api/harvest",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"lot": "AQ-2026-220", "date": "2026-12-22", "weight_kg": 640, "size_grade": "2 to 3 kg", "destination": "Exampleton Fish Market", "core_temp_c": 2.1, "ice_kg": 120},
+      "note": "Harvest dispatch record."
+    },
+    {
+      "id": "aqa-007",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/reports/algae",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Water quality monitoring, 22 December. Turbidity 4.6 NTU, chlorophyll 3.2 micrograms per litre, secchi depth 1.8 m. No bloom risk at current temperatures. Sampling point at the outlet weir; winds light from the west.\n",
+      "note": "Algae monitoring report."
+    },
+    {
+      "id": "aqa-008",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "GET",
+      "path": "/api/samples?week=51&species=trout",
+      "note": "Samples for one species in a week."
+    },
+    {
+      "id": "aqa-009",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/api/maintenance/screens",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "pond=P-04&screen=Inlet+screen+1&condition=Clear&action=Cleared+debris+after+the+weekend+rain&checked_by=M.+Fenwick&date=2026-12-22",
+      "note": "Inlet screen maintenance record."
+    },
+    {
+      "id": "aqa-010",
+      "category": "Aquaculture and fish hatchery records",
+      "method": "POST",
+      "path": "/api/water/quality-checks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"site": "Example Fishery", "sampler": "M. Fenwick", "parameters": ["pH", "dissolved oxygen", "temperature", "ammonia"], "results": {"pH": 7.6, "dissolved_oxygen_mg_l": 8.9, "temperature_c": 12.4, "ammonia_mg_l": 0.02}, "calibration": "Probes calibrated 2026-12-20"},
+      "note": "Water quality check record."
     }
 
   ]
