@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/corazawaf/coraza/v3/collection"
@@ -113,10 +114,23 @@ func (d *xmlDocument) append(chain, value string) bool {
 	return true
 }
 
+// xmlDocumentOwnText is the text directly inside one open element: written
+// joined long or raw so that a word cut by a comment or CDATA section is also
+// inspected joined when neither side of the cut holds white space, as a DOM
+// reader concatenates the text nodes of an element.
+type xmlDocumentOwnText struct {
+	sb      strings.Builder
+	pieces  int
+	tight   bool
+	endsSp  bool
+	hasPrev bool
+}
+
 // xmlDocumentParser walks one value's tokens.
 type xmlDocumentParser struct {
 	decoder  *xml.Decoder
 	document *xmlDocument
+	own      []*xmlDocumentOwnText
 	tokens   int
 	depth    int
 	root     bool // an element was opened
@@ -218,6 +232,7 @@ func (p *xmlDocumentParser) start(tok xml.StartElement) bool {
 	if p.depth > xmlDocumentMaxDepth {
 		return false
 	}
+	p.own = append(p.own, &xmlDocumentOwnText{})
 	for _, attr := range tok.Attr {
 		if xmlDocumentBinding(attr) {
 			continue
@@ -244,9 +259,13 @@ func xmlDocumentExternalLink(element xml.Name, attr xml.Attr) bool {
 	return false
 }
 
-// end closes one element; closing the root marks the document complete.
+// end closes one element and records its joined own text; closing the root
+// marks the document complete.
 func (p *xmlDocumentParser) end() bool {
 	if p.depth == 0 {
+		return false
+	}
+	if !p.closeOwnText() {
 		return false
 	}
 	p.depth--
@@ -256,13 +275,56 @@ func (p *xmlDocumentParser) end() bool {
 	return true
 }
 
-// text collects element text for separate inspection; outside the root
-// element only white space may stand.
+// closeOwnText records the element's joined own text when it was cut by a
+// boundary and neither side of the cut holds white space. The value bound
+// counts it like every other inspected piece.
+func (p *xmlDocumentParser) closeOwnText() bool {
+	n := len(p.own)
+	if n == 0 {
+		return true
+	}
+	o := p.own[n-1]
+	p.own = p.own[:n-1]
+	if o.pieces <= 1 || !o.tight {
+		return true
+	}
+	joined := strings.TrimSpace(o.sb.String())
+	if joined == "" {
+		return true
+	}
+	return p.document.append("xml_text", joined)
+}
+
+// text collects element text for separate inspection and tracks the open
+// element's own text; outside the root element only white space may stand.
 func (p *xmlDocumentParser) text(tok xml.CharData) bool {
 	if p.depth == 0 {
 		return strings.TrimSpace(string(tok)) == ""
 	}
-	return p.document.addText(string(tok))
+	if !p.document.addText(string(tok)) {
+		return false
+	}
+	if n := len(p.own); n > 0 {
+		p.trackOwnText(p.own[n-1], tok)
+	}
+	return true
+}
+
+// trackOwnText appends one text run to the open element's own text and notes
+// whether the runs meet without white space on either side of the cut.
+func (p *xmlDocumentParser) trackOwnText(o *xmlDocumentOwnText, tok xml.CharData) {
+	if len(tok) > 0 {
+		first, _ := utf8.DecodeRune(tok)
+		last, _ := utf8.DecodeLastRune(tok)
+		if o.hasPrev && !o.endsSp && !unicode.IsSpace(first) {
+			o.tight = true
+		}
+		o.endsSp, o.hasPrev = unicode.IsSpace(last), true
+	}
+	o.sb.Write(tok)
+	if strings.TrimSpace(string(tok)) != "" {
+		o.pieces++
+	}
 }
 
 // xmlDocumentBinding reports whether an attribute is a namespace declaration
