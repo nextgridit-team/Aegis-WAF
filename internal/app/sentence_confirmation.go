@@ -83,9 +83,9 @@ var unixCommands struct {
 	patterns map[int]*regexp.Regexp
 }
 
-// unixCommandPatterns returns the patterns of 932230, 932235 and 932250 in a
-// rule set by rule id, compiled as the engine compiles them. A rule that cannot
-// be read or compiled is left out, and nothing is confirmed for it.
+// unixCommandPatterns returns the patterns of 932230, 932235, 932250 and
+// 932340 in a rule set by rule id, compiled as the engine compiles them. A rule
+// that cannot be read or compiled is left out, and nothing is confirmed for it.
 func unixCommandPatterns(set signatureSet) map[int]*regexp.Regexp {
 	found := unixCommandSource.FindAllSubmatch(set.Files[unixCommandFile], -1)
 	var source strings.Builder

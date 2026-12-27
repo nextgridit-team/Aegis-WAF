@@ -93,8 +93,8 @@ type managedSignatureRuntime struct {
 	// image confirmations only change the blocking decision when it does;
 	// those per-request switches live in the binding's options, not this
 	// shared runtime (issue #236).
-	HasBlockingRule bool // UnixCommands are the patterns of 932230, 932235 and 932250, for sentence confirmation
-	// (issues #334, #500). They are extracted from the set's rules, so the
+	HasBlockingRule bool // UnixCommands are the patterns of 932230, 932235, 932250 and 932340, for sentence confirmation
+	// (issues #334, #500, #600). They are extracted from the set's rules, so the
 	// shared runtime carries them and the per-transaction modes gate their use
 	// on prose confirmation.
 	UnixCommands map[int]*regexp.Regexp
