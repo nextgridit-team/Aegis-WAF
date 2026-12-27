@@ -15,7 +15,9 @@ const formatSpecifierRunRule = 600201
 // formatSpecifierRunAttacks are values that hold a directly-adjacent run of
 // two or more printf-style conversion specifiers, in the spellings the rule
 // reads: runs of read conversions, a write conversion behind them, widths,
-// precisions, flags, positional indexes and length modifiers.
+// precisions, flags, positional indexes and length modifiers, and a run
+// that reaches the rule percent-encoded and decodes to the spelling as
+// written.
 var formatSpecifierRunAttacks = []string{
 	"note: %n%n%n overflow",
 	"%x%x%x%x%x%x%n",
@@ -26,6 +28,7 @@ var formatSpecifierRunAttacks = []string{
 	"%1$d%2$s",
 	"count: %d%d items",
 	"%ld%ld",
+	"%253a%25n",
 }
 
 // formatSpecifierRunOrdinaryText is ordinary text with single percent signs
@@ -49,6 +52,18 @@ var formatSpecifierRunOrdinaryText = []string{
 	"logger.info(\"%s has %d items\", name, count)",
 	"https%3A%2F%2Fexample.com%2Fpath",
 	"a%20b%20c",
+}
+
+// formatSpecifierRunNestedEncodedText is URL text one percent-encoding
+// layer deeper than the values the shared decoding resolves in place: the
+// decoding opens the outer layer and leaves the inner escape text. A run
+// whose every member is also spellable as a bare percent escape — a percent
+// sign and two hexadecimal digits — carries no weight, so the leftover
+// escape text passes like the encoded values the decoding resolves.
+var formatSpecifierRunNestedEncodedText = []string{
+	"https%253a%252f%252fexample.com%252fpath",
+	"https%253A%252F%252Fexample.com%252Fpath",
+	"filter%253d%253dactive%2526sort%253dasc",
 }
 
 // formatSpecifierRunRequests returns one request per placement for the
@@ -177,6 +192,29 @@ func TestFormatSpecifierRunsSingleSpecifiersStayUncovered(t *testing.T) {
 			result, _ := inspectAdvisory(t, a, runtime, options, request.r)
 			if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
 				t.Errorf("%q, %s: rule matched: %v", value, request.name, result.RuleIDs)
+			}
+		}
+	}
+}
+
+// TestFormatSpecifierRunsNestedEncodedTextPasses: URL text one
+// percent-encoding layer deeper than the values the shared decoding
+// resolves in place keeps passing in every placement that hands the value
+// over where the decoding opens the outer layer, without the detection
+// pack rule. The percent-encoded cookie placement hands the value over
+// with the outer layer still closed; such a value keeps the recorded
+// nested-text limit.
+func TestFormatSpecifierRunsNestedEncodedTextPasses(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range formatSpecifierRunNestedEncodedText {
+		for _, request := range formatSpecifierRunRequests(t, value) {
+			if request.name == "cookie encoded" {
+				continue
+			}
+			result, blocked := inspectAdvisory(t, a, runtime, options, request.r)
+			if blocked || slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
+				t.Errorf("%q, %s: blocked=%v rules=%v", value, request.name, blocked, result.RuleIDs)
 			}
 		}
 	}
