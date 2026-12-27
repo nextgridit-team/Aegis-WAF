@@ -228,6 +228,11 @@ const fixtures = {
         label,
         `${href} sets the breadcrumb`,
       );
+      assert.doesNotMatch(
+        await page.locator("#content").innerText(),
+        /proxy host/i,
+        `${href} uses application wording`,
+      );
     }
 
     // An unknown address opens the Dashboard, not Certificates.
@@ -280,6 +285,13 @@ const fixtures = {
       "#dashboard",
       "the sign-in logo links to the Dashboard",
     );
+    const signInText = await signedOut.locator("body").innerText();
+    assert.match(
+      signInText,
+      /manage certificates and applications/,
+      "the sign-in page uses application wording",
+    );
+    assert.doesNotMatch(signInText, /proxy host/i);
     await signedOut.close();
 
     assert.deepEqual(errors, []);

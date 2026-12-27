@@ -111,5 +111,14 @@ func TestAddressObjectsIntegration(t *testing.T) {
 	p.TrustedAddresses = addressSelection{}
 	c.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), p, 200)
 	c.call("DELETE", fmt.Sprintf("/api/address-groups/%d", group), nil, 200)
+	// An object referenced directly by an application cannot be removed.
+	p.TrustedAddresses = addressSelection{ObjectIDs: []int64{obj}}
+	c.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), p, 200)
+	refusal := c.call("DELETE", fmt.Sprintf("/api/address-objects/%d", obj), nil, 409)
+	if !strings.Contains(string(refusal), "address change would invalidate an application: selected address object does not exist") {
+		t.Fatalf("missing application conflict message: %s", refusal)
+	}
+	p.TrustedAddresses = addressSelection{}
+	c.call("PUT", fmt.Sprintf("/api/protection-settings/%d", site), p, 200)
 	c.call("DELETE", fmt.Sprintf("/api/address-objects/%d", obj), nil, 200)
 }
