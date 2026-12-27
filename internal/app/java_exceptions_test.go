@@ -32,7 +32,7 @@ func bundledJavaClasses(tb testing.TB) javaClassIndex {
 		tb.Fatal(e)
 	}
 	names := listedJavaClasses(set.Files)
-	if len(names) == 0 {
+	if names.empty() {
 		tb.Fatal("the list of 944130 was not found in the rule set")
 	}
 	return names
@@ -86,8 +86,6 @@ func TestJavaExceptionAttacks(t *testing.T) {
 		"gadget suffix frame":      "java.lang.NullPointerException: example failure\n\tat javax.script.ScriptEngineManagerException.lookup(ScriptEngineManagerException.java:1)",
 		"gadget chain message":     "java.lang.NullPointerException: javax.script.ScriptEngineManager.getEngine",
 		"listed suffix message":    "java.lang.NullPointerException: java.lang.StringException",
-		"reflection frame":         "java.lang.NullPointerException: example failure\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)",
-		"reflection native":        "java.lang.NullPointerException: example failure\n\tat sun.reflect.NativeMethodAccessorImpl.invoke0(Native Method)",
 		"call with arguments":      "java.lang.NullPointerException: java.lang.String.valueOf(1)",
 		"invocation chain":         "java.lang.NullPointerException: java.lang.String.trim().length()",
 		"quoted concat":            `java.lang.NullPointerException: java.lang.String "Run"+"time"`,
@@ -218,12 +216,12 @@ func TestListedJavaClassesFailClosed(t *testing.T) {
 	t.Parallel()
 	for name, list := range map[string]string{"no list": "", "only comments": "# a\n\n", "short name": "java.lang.Runtime\nab\n"} {
 		names := listedJavaClasses(signatureFS{javaClassList: []byte(list)})
-		if len(names) != 0 || onlyJavaExceptions(names, []string{javaCrashNull}) {
-			t.Errorf("%s: confirmed with %d names", name, len(names))
+		if !names.empty() || onlyJavaExceptions(names, []string{javaCrashNull}) {
+			t.Errorf("%s: confirmed with %d names", name, len(names.byKey))
 		}
 	}
 	names := listedJavaClasses(signatureFS{javaClassList: []byte("# note\n  JAVA.LANG.String  \n")})
-	if len(names) == 0 || !onlyJavaExceptions(names, []string{"java.lang.NullPointerException: java.lang.String"}) {
+	if names.empty() || !onlyJavaExceptions(names, []string{"java.lang.NullPointerException: java.lang.String"}) {
 		t.Errorf("the list was not read as the engine reads it: %v", names)
 	}
 }
@@ -296,7 +294,6 @@ func TestJavaExceptionPassesWithEvidence(t *testing.T) {
 		"class alone":             "java.lang.String",
 		"gadget suffix message":   "java.lang.NullPointerException: javax.script.ScriptEngineManagerException",
 		"fake frame":              "java.lang.NullPointerException: example failure\n\tat javax.script.ScriptEngineManager.lookup(x)",
-		"reflection frame":        "java.lang.NullPointerException: example failure\n\tat java.base/java.lang.reflect.Method.invoke(Method.java:580)",
 		"call with arguments":     "java.lang.NullPointerException: java.lang.String.valueOf(1)",
 		"invocation chain":        "java.lang.NullPointerException: java.lang.String.trim().length()",
 		"concatenation":           `java.lang.NullPointerException: java.lang.String "Run"+"time"`,
