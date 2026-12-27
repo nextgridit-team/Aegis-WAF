@@ -454,7 +454,7 @@ func (a *App) listAudit(w http.ResponseWriter, r *http.Request, _ identity) erro
 	}
 	for name := range query {
 		switch name {
-		case "from", "to", "actor", "action", "limit", "cursor":
+		case "from", "to", "actor", "action", "resource", "rule_id", "policy_id", "limit", "cursor":
 		default:
 			return invalid("unknown filter " + name)
 		}
@@ -479,8 +479,17 @@ func (a *App) listAudit(w http.ResponseWriter, r *http.Request, _ identity) erro
 	}
 	actor := strings.TrimSpace(query.Get("actor"))
 	action := strings.TrimSpace(query.Get("action"))
-	if len(actor) > accessFilterTextMax || len(action) > accessFilterTextMax {
+	resource := strings.TrimSpace(query.Get("resource"))
+	if len(actor) > accessFilterTextMax || len(action) > accessFilterTextMax || len(resource) > accessFilterTextMax {
 		return invalid("filter value is too long")
+	}
+	ruleID, e := parseAuditObjectFilter(query.Get("rule_id"), "rule_id")
+	if e != nil {
+		return e
+	}
+	policyID, e := parseAuditObjectFilter(query.Get("policy_id"), "policy_id")
+	if e != nil {
+		return e
 	}
 	limit, e := parseLimit(r, auditPageSizeMax)
 	if e != nil {
@@ -508,15 +517,26 @@ func (a *App) listAudit(w http.ResponseWriter, r *http.Request, _ identity) erro
 	if action != "" {
 		add("action = $%d", action)
 	}
+	if resource != "" {
+		add("resource = $%d", resource)
+	}
+	if ruleID > 0 {
+		add("resource = $%d", strconv.FormatInt(ruleID, 10))
+		conds = append(conds, "action LIKE 'rule.%'")
+	}
+	if policyID > 0 {
+		add("resource = $%d", strconv.FormatInt(policyID, 10))
+		conds = append(conds, "action LIKE 'policy.%'")
+	}
 	where := strings.Join(conds, " AND ")
 	if hasCursor {
 		args = append(args, cursor.at, cursor.id)
 		where += fmt.Sprintf(" AND (at,id) < ($%d,$%d)", len(args)-1, len(args))
 	}
 	args = append(args, limit+1)
-	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT * FROM audit_events WHERE " + where + " ORDER BY at DESC, id DESC LIMIT $%d) t"
+	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT * FROM audit_events WHERE " + where + " ORDER BY at DESC, id DESC LIMIT $" + itoa(int64(len(args))) + ") t"
 	var raw []byte
-	if e := a.db.QueryRow(r.Context(), fmt.Sprintf(sql, len(args)), args...).Scan(&raw); e != nil {
+	if e := a.db.QueryRow(r.Context(), sql, args...).Scan(&raw); e != nil {
 		return e
 	}
 	var rows []json.RawMessage
@@ -692,6 +712,20 @@ func (a *App) exportAccessLogs(w http.ResponseWriter, r *http.Request, _ identit
 	}
 	csvOut.Flush()
 	return csvOut.Error()
+}
+
+// parseAuditObjectFilter reads an optional positive object id filter for the
+// audit listing (#557). An empty value means the filter is absent.
+func parseAuditObjectFilter(raw, name string) (int64, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return 0, nil
+	}
+	id, e := strconv.ParseInt(value, 10, 64)
+	if e != nil || id < 1 {
+		return 0, invalid("invalid " + name)
+	}
+	return id, nil
 }
 
 // accessLogQueryFromInput translates an agent tool input object into the query

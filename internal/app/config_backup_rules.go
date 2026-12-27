@@ -39,7 +39,7 @@ func (s *importScope) importRule(item *exportRule) error {
 			s.report.record("rules", "skip", spec.Name, "")
 			return nil
 		}
-		if _, e = s.tx.Exec(s.ctx, "UPDATE rules SET spec=$2,enabled=$3,expires_at=$4,revision=revision+1,updated_at=now() WHERE id=$1", matchID, data, item.Enabled, item.ExpiresAt); e != nil {
+		if _, e = s.tx.Exec(s.ctx, "UPDATE rules SET spec=$2,enabled=$3,expires_at=$4,revision=revision+1,updated_at=now(),updated_by=$5 WHERE id=$1", matchID, data, item.Enabled, item.ExpiresAt, s.actor); e != nil {
 			return e
 		}
 		s.report.record("rules", "update", spec.Name, "")
@@ -49,7 +49,7 @@ func (s *importScope) importRule(item *exportRule) error {
 		return e
 	}
 	var newID int64
-	if e = s.tx.QueryRow(s.ctx, "INSERT INTO rules(site_id,spec,enabled,expires_at) VALUES($1,$2,$3,$4) RETURNING id", site, data, item.Enabled, item.ExpiresAt).Scan(&newID); e != nil {
+	if e = s.tx.QueryRow(s.ctx, "INSERT INTO rules(site_id,spec,enabled,expires_at,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$5) RETURNING id", site, data, item.Enabled, item.ExpiresAt, s.actor).Scan(&newID); e != nil {
 		return e
 	}
 	s.rules[item.ID] = newID
