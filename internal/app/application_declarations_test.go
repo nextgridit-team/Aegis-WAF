@@ -32,7 +32,7 @@ func TestNormalizeFieldDeclarations(t *testing.T) {
 		{PathPrefix: "/b", Location: "form", FieldName: "a", ContentType: "rich-text"},
 		{PathPrefix: "/b", Location: "form", FieldName: "z", ContentType: "rich-text"},
 	}
-	if !slices.Equal(normalized, want) {
+	if !slices.EqualFunc(normalized, want, sameDeclaration) {
 		t.Fatalf("declarations not canonical: %+v want %+v", normalized, want)
 	}
 	// Defaults: a missing location is a form argument and a missing content
@@ -47,13 +47,20 @@ func TestNormalizeFieldDeclarations(t *testing.T) {
 	}
 	// Invalid declarations are rejected by name.
 	for name, declarations := range map[string][]fieldDeclaration{
-		"empty path":       {{PathPrefix: "", FieldName: "body"}},
-		"path without /":   {{PathPrefix: "kb/articles", FieldName: "body"}},
-		"path too long":    {{PathPrefix: "/" + strings.Repeat("a", 1024), FieldName: "body"}},
-		"bad location":     {{PathPrefix: "/kb", Location: "header", FieldName: "body"}},
-		"bad content type": {{PathPrefix: "/kb", ContentType: "csv", FieldName: "body"}},
-		"bad field name":   {{PathPrefix: "/kb", FieldName: "body content"}},
-		"empty field name": {{PathPrefix: "/kb", FieldName: ""}},
+		"empty path":         {{PathPrefix: "", FieldName: "body"}},
+		"path without /":     {{PathPrefix: "kb/articles", FieldName: "body"}},
+		"path too long":      {{PathPrefix: "/" + strings.Repeat("a", 1024), FieldName: "body"}},
+		"bad location":       {{PathPrefix: "/kb", Location: "header", FieldName: "body"}},
+		"bad content type":   {{PathPrefix: "/kb", ContentType: "csv", FieldName: "body"}},
+		"bad field name":     {{PathPrefix: "/kb", FieldName: "body content"}},
+		"empty field name":   {{PathPrefix: "/kb", FieldName: ""}},
+		"hosts on rich text": {{PathPrefix: "/kb", ContentType: "rich-text", FieldName: "body", ImportHosts: []string{"fonts.example.com"}}},
+		"host with port":     {{PathPrefix: "/kb", ContentType: themeCSSContentType, FieldName: "css", ImportHosts: []string{"fonts.example.com:8443"}}},
+		"host with at sign":  {{PathPrefix: "/kb", ContentType: themeCSSContentType, FieldName: "css", ImportHosts: []string{"user@fonts.example.com"}}},
+		"host with percent":  {{PathPrefix: "/kb", ContentType: themeCSSContentType, FieldName: "css", ImportHosts: []string{"fonts%2eexample.com"}}},
+		"host with scheme":   {{PathPrefix: "/kb", ContentType: themeCSSContentType, FieldName: "css", ImportHosts: []string{"https://fonts.example.com"}}},
+		"host too long":      {{PathPrefix: "/kb", ContentType: themeCSSContentType, FieldName: "css", ImportHosts: []string{strings.Repeat("a", 254)}}},
+		"too many hosts":     {{PathPrefix: "/kb", ContentType: themeCSSContentType, FieldName: "css", ImportHosts: []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com", "f.example.com", "g.example.com", "h.example.com", "i.example.com", "j.example.com", "k.example.com", "l.example.com", "m.example.com", "n.example.com", "o.example.com", "p.example.com", "q.example.com"}}},
 		"too many entries": func() []fieldDeclaration {
 			entries := make([]fieldDeclaration, 33)
 			for n := range entries {
@@ -65,6 +72,21 @@ func TestNormalizeFieldDeclarations(t *testing.T) {
 		if _, e := normalizeFieldDeclarations(declarations); e == nil {
 			t.Errorf("%s: invalid declarations accepted", name)
 		}
+	}
+	// A theme-css declaration's import hosts are canonicalized: lower case,
+	// sorted and deduplicated; an empty list is dropped.
+	theme, e := normalizeFieldDeclarations([]fieldDeclaration{
+		{PathPrefix: "/admin/theme", Location: "form", FieldName: "css", ContentType: themeCSSContentType, ImportHosts: []string{"Fonts.Example.COM", "fonts.example.com", "cdn.example.org"}},
+	})
+	if e != nil {
+		t.Fatalf("theme-css declaration rejected: %v", e)
+	}
+	if !slices.Equal(theme[0].ImportHosts, []string{"cdn.example.org", "fonts.example.com"}) {
+		t.Fatalf("import hosts not canonicalized: %v", theme[0].ImportHosts)
+	}
+	bare, e := normalizeFieldDeclarations([]fieldDeclaration{{PathPrefix: "/admin/theme", FieldName: "css", ContentType: themeCSSContentType}})
+	if e != nil || len(bare) != 1 || bare[0].ContentType != themeCSSContentType {
+		t.Fatalf("theme-css declaration without hosts rejected: %+v %v", bare, e)
 	}
 	// The policy-side switches validate too: on/off with on as the default,
 	// and the content-type allowlist accepts only known types.
@@ -295,13 +317,13 @@ func TestRichTextFieldMigrationMovesLegacyPolicyEntries(t *testing.T) {
 			{PathPrefix: "/kb/articles", Location: "query", FieldName: "body", ContentType: "rich-text"},
 			{PathPrefix: "/kb/articles", Location: "query", FieldName: "summary", ContentType: "rich-text"},
 		}
-		if !slices.Equal(canonical, want) || row.Revision != 1 {
+		if !slices.EqualFunc(canonical, want, sameDeclaration) || row.Revision != 1 {
 			t.Fatalf("application %d migrated to %+v (revision %d)", site, canonical, row.Revision)
 		}
 	}
 	before := read(cmsID)
 	runMigration() // the block is idempotent: nothing changes on a re-run
-	if after := read(cmsID); after.Revision != before.Revision || !slices.Equal(before.Declarations, after.Declarations) {
+	if after := read(cmsID); after.Revision != before.Revision || !slices.EqualFunc(before.Declarations, after.Declarations, sameDeclaration) {
 		t.Fatalf("re-running the migration changed the stored set: %+v -> %+v", before.Declarations, after.Declarations)
 	}
 	// The policy keeps everything except the removed key.
