@@ -4,7 +4,7 @@ An administrator enables **Agent access**, creates a named expiring key and choo
 
 | Scope | Tools | Authority |
 | --- | --- | --- |
-| Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets` | Always available: application/policy/rule/certificate metadata, aggregates, status and audit/history; no request records or client addresses |
+| Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes` | Always available: application/policy/rule/certificate metadata, aggregates, status and audit/history; no request records or client addresses |
 | Evidence | `get_attack_summary`, `list_access_logs`, `get_request_details`, `explain_request`, `list_evidence`, `replay_rule` | Live traffic summary and event tail (request records and client addresses), retained samples, details containing samples, offline replay, read-only request decision explanations |
 | Draft | `propose_rule` | Create disabled custom rule proposals |
 | Enforce | `activate_rule`, `disable_rule`, `block_temporary`, `cancel_temporary_block`, `save_policy`, `edit_policy` | Modify/activate/disable/rollback rules, policies, signatures and feeds, make small named policy edits, and place or cancel temporary per-application blocks; these convenience tools sit beside `management_operation` |
