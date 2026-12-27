@@ -354,13 +354,15 @@ def build_stage(case, stage, wire, receipts, nginx_log, rows):
             rejected = True
     if not rejected and receipts:
         forwarded = True
+    summary = row_summary(row)
     stage_result = {
         "aegis_rejected": rejected,
         "forwarded": forwarded,
         "receipt_count": len(receipts),
         "requests": requests,
-        "aegis_body_error": (row_summary(row) or {}).get("request_body_error", ""),
-        "aegis_detail": row_summary(row),
+        "aegis_body_error": (summary or {}).get("request_body_error", ""),
+        "aegis_detail": summary,
+        "aegis_row": lib.row_identity(row),
         "wire_statuses": wire_statuses(wire),
     }
     if case["transport"] == "h2":
@@ -395,16 +397,6 @@ def nginx_receipts(stack):
         if entry.get("event") == "receipt":
             lines.append(entry)
     return lines
-
-
-def iso_to_epoch(value):
-    if not value:
-        return None
-    text = value.replace("Z", "+00:00")
-    try:
-        return datetime.datetime.fromisoformat(text).timestamp()
-    except ValueError:
-        return None
 
 
 def fetch_rows_for_ids(client, request_ids, seconds=30):
@@ -457,42 +449,14 @@ def run_http_cases(cases_list, http_port, direct_port, results, request_ids):
 
 
 def run_h2_cases(cases_list, https_port, results):
-    timings = {}
     for case in cases_list:
         if case["transport"] != "h2":
             continue
         for stage in lib.SERVICES:
             host = lib.HOSTS[stage]
             spec = case["h2"](host, case["id"])
-            started = time.time()
             wire = lib.h2_exchange(https_port, host, spec["headers"], spec.get("body") or b"", timeout=5.0)
-            finished = time.time()
             results.setdefault(case["id"], {})[stage] = {"wire": wire}
-            timings[(case["id"], stage)] = (started, finished, spec.get("method") or "GET")
-    return timings
-
-
-def match_h2_rows(cases_list, h2_rows, timings):
-    matched = {}
-    consumed = set()
-    for case in cases_list:
-        if case["transport"] != "h2":
-            continue
-        for stage in lib.SERVICES:
-            started, finished, method = timings[(case["id"], stage)]
-            for row in h2_rows[stage]:
-                row_id = row.get("id")
-                if row_id in consumed:
-                    continue
-                at = iso_to_epoch(row.get("at"))
-                if at is None or at < started - 1 or at > finished + 10:
-                    continue
-                if row.get("method") != method:
-                    continue
-                consumed.add(row_id)
-                matched[(case["id"], stage)] = row
-                break
-    return matched
 
 
 def main():
@@ -528,17 +492,17 @@ def main():
             results = {}
             request_ids = []
             run_http_cases(catalogue, http_port, direct_port, results, request_ids)
-            # Run HTTP/2 cases before reading receipts so access rows can be matched by time.
+            # Run HTTP/2 cases before reading receipts so access rows can be matched by case path.
             time.sleep(1.2)
             h2_start = datetime.datetime.now(datetime.timezone.utc)
-            timings = run_h2_cases(catalogue, https_port, results)
+            run_h2_cases(catalogue, https_port, results)
 
             go_receipts = fetch_receipts(go_port, "/__control/receipts")
             node_receipts = fetch_receipts(node_port, "/__control/receipts")
             nginx_lines = nginx_receipts(stack)
             rows_by_id = fetch_rows_for_ids(management, request_ids)
             start_for_rows = (h2_start - datetime.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            h2_rows = match_h2_rows(catalogue, fetch_h2_rows(management, site_ids, start_for_rows), timings)
+            h2_rows = lib.match_h2_rows(catalogue, fetch_h2_rows(management, site_ids, start_for_rows))
 
             report_cases = []
             mismatches = []
@@ -582,6 +546,9 @@ def main():
                 print(f"{case_id:<34} {case['group']:<16} expect={case['expected']:<12} actual={outcome:<12} {marker}")
                 for detail in details:
                     print(f"    {detail}")
+                if not matched:
+                    for line in lib.mismatch_lines(case_id, stages):
+                        print(f"    {line}")
 
             summary = {}
             for group in lib.GROUPS:

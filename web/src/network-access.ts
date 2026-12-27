@@ -61,7 +61,7 @@ export function networkAccessMarkup(
       ["geo", "Bypass Geo only · keep other WAF protections"],
       ["all", "Bypass all WAF protections · trusted clients"],
     ],
-  )}<small>An allow decision skips the Geo lookup. Full bypass also skips bot, flood and signature checks; routing, TLS and logging remain active. Only reliable resolved client identities can use an allow entry. Proxy trust stays on the proxy host.</small>${select(
+  )}<small>An allow decision skips the Geo lookup. Full bypass also skips bot, flood and signature checks; routing, TLS and logging remain active. Only reliable resolved client identities can use an allow entry. Proxy trust stays on the application.</small>${select(
     "network_geo_mode",
     "Geo mode",
     s.geo_mode,
