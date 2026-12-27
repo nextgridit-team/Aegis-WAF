@@ -60,7 +60,7 @@ func (s *fieldLearningSettings) normalize() error {
 	switch s.Mode {
 	case "off", "observe":
 	default:
-		return invalid("field_learning mode must be off or observe")
+		return refused("field_learning mode must be off or observe", refusalProblem{Code: codeInvalidValue, Field: "spec.field_learning.mode", Received: s.Mode, Allowed: []string{"off", "observe"}, Hint: "set field_learning mode to off or observe"})
 	}
 	return nil
 }
@@ -364,7 +364,7 @@ func isSearchSyntax(value string) bool {
 func (a *App) listFieldLearning(w http.ResponseWriter, r *http.Request, _ identity) error {
 	site, e := strconv.ParseInt(r.URL.Query().Get("site_id"), 10, 64)
 	if e != nil || site < 1 {
-		return invalid("site_id must be a positive integer")
+		return refused("site_id must be a positive integer", refusalProblem{Code: codeInvalidValue, Field: "site_id", Hint: "pass site_id as a positive integer"})
 	}
 	respond(w, 200, a.learning().snapshot(site))
 	return nil

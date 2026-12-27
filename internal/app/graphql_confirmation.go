@@ -592,7 +592,7 @@ func normalizeGraphQLOptions(o *managedSignatureOptions) error {
 		o.GraphQLConfirmation = "on"
 	}
 	if o.GraphQLConfirmation != "on" && o.GraphQLConfirmation != "off" {
-		return invalid("GraphQL confirmation must be on or off")
+		return refused("GraphQL confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "graphql_confirmation", Received: o.GraphQLConfirmation, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

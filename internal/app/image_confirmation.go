@@ -98,7 +98,7 @@ func normalizeImageConfirmation(value string) (string, error) {
 	case "on", "off":
 		return value, nil
 	}
-	return value, invalid("image confirmation must be on or off")
+	return value, refused("image confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.image_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 }
 
 // image data-URL confirmation options (#405: moved from normalizeManagedSignatures;

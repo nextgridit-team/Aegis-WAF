@@ -80,6 +80,18 @@ func (c boundaryClient) mustCall(name string, arguments map[string]any) string {
 	return text
 }
 
+// refusalSentence returns the human sentence inside a structured MCP refusal
+// (#873), or the text unchanged when it is not the JSON refusal object.
+func refusalSentence(text string) string {
+	var body struct {
+		Error string `json:"error"`
+	}
+	if e := json.Unmarshal([]byte(text), &body); e == nil && body.Error != "" {
+		return body.Error
+	}
+	return text
+}
+
 // mustRefuse invokes a tool and fails unless it was refused with at least
 // one of the expected message fragments.
 func (c boundaryClient) mustRefuse(name string, arguments map[string]any, want ...string) {
@@ -88,8 +100,9 @@ func (c boundaryClient) mustRefuse(name string, arguments map[string]any, want .
 	if !isErr {
 		c.t.Fatalf("%s accepted, want refusal %q: %.200s", name, want, text)
 	}
+	sentence := refusalSentence(text)
 	for _, fragment := range want {
-		if strings.Contains(text, fragment) {
+		if strings.Contains(text, fragment) || strings.Contains(sentence, fragment) {
 			return
 		}
 	}

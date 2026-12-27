@@ -453,7 +453,7 @@ func normalizeMarkupConfirmation(value string) (string, error) {
 	case "on", "off":
 		return value, nil
 	}
-	return value, invalid("markup confirmation must be on or off")
+	return value, refused("markup confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.markup_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 }
 
 // appliesThreshold reports whether Aegis has to apply the inbound threshold

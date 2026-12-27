@@ -624,13 +624,13 @@ func normalizeProseOptions(o *managedSignatureOptions) error {
 		o.ProseConfirmation = "on"
 	}
 	if o.ProseConfirmation != "on" && o.ProseConfirmation != "off" {
-		return invalid("prose confirmation must be on or off")
+		return refused("prose confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.prose_confirmation", Received: o.ProseConfirmation, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	if o.ProseDecoded == "" {
 		o.ProseDecoded = "on"
 	}
 	if o.ProseDecoded != "on" && o.ProseDecoded != "off" {
-		return invalid("prose confirmation of decoded values must be on or off")
+		return refused("prose confirmation of decoded values must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.prose_confirmation_decoded", Received: o.ProseDecoded, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	v, e := normalizeStructuredText(o.ProseStructured)
 	if e != nil {

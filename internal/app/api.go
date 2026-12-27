@@ -167,7 +167,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 				var refusal agentRefusedError
 				if errors.As(e, &refusal) {
 					a.auditAgentRefusal(ctx, invocation.Principal, refusal, r.Pattern)
-					respond(w, 403, map[string]string{"error": refusal.message})
+					respond(w, 403, refusal.payload())
 					return
 				}
 				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
@@ -253,6 +253,11 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 		}
 		e = fn(w, r, who)
 		if e != nil {
+			var re *refusalError
+			if errors.As(e, &re) {
+				respond(w, re.status, re.payload())
+				return
+			}
 			var ae apiError
 			if errors.As(e, &ae) {
 				respond(w, ae.status, map[string]string{"error": ae.message})
