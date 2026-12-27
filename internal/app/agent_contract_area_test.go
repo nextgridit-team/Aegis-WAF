@@ -60,14 +60,15 @@ func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 // were split one sentence per line (#847): with every run of white space
 // collapsed to one space, so line breaks do not count, its SHA-256 equals the
 // digest of the area files concatenated in name order and collapsed the same
-// way, including the canary rollback text this branch adds and the change
-// attribution sentences it adds to the rule, policy and audit reads, as well
-// as the text the default branch added while the branch was open (#817 and the
+// way, including the canary rollback text and the change attribution
+// sentences the default branch adds to the rule, policy and audit reads, the
+// graphql literal-inspection sentences this branch adds (#863), as well as
+// the text the default branch added while the branch was open (#817 and the
 // merges after it). The digest was taken over that served contract with the
 // same white-space collapse, one line of Go: sha256 of
 // strings.Join(strings.Fields(contract), " ").
 func TestManagementContractTextUnchangedBySentenceSplit(t *testing.T) {
-	const before = "a4d5692c787a1dacba8b6869c0a317f8c99f8a829240ba34c00df9db7752f297"
+	const before = "254ee9b3f87d65b46eba105cb9ab43a6f65fb4e697bd037396f10b65dcae11c4"
 	normalized := strings.Join(strings.Fields(agentManagementContract), " ")
 	sum := sha256.Sum256([]byte(normalized))
 	if got := fmt.Sprintf("%x", sum); got != before {
