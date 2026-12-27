@@ -64,6 +64,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/notification-channels` | read |
 | `GET /api/policies/{id}/canary-credentials` | read |
 | `GET /api/policies/{id}/history` | read |
+| `GET /api/policies/{id}/rule-set-update` | read |
 | `GET /api/policies` | read |
 | `GET /api/policies/{id}` | read |
 | `GET /api/policy-capacity` | read |
@@ -119,6 +120,8 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/policies/{id}/canary-credentials` | enforce |
 | `POST /api/policies/{id}/edits` | enforce |
 | `POST /api/policies/{id}/rollback` | enforce |
+| `POST /api/policies/{id}/rule-set/rollback` | enforce |
+| `POST /api/policies/{id}/rule-set/switch` | enforce |
 | `POST /api/rate-state/test` | configuration |
 | `POST /api/request-explanations` | evidence |
 | `POST /api/rule-feeds` | enforce |

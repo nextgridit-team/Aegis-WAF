@@ -36,28 +36,29 @@ MATRIX_TESTS = (
     "TestJobAdTimeShapesMatchMain",
     "TestJobAdTimeUnicodeSpaces",
     "TestJobAdWordSentencesMatchMain",
+    "TestJobAdWordSentencesMatchMainSecondHalf",
     "TestMarkupConfirmationRepeatedValuesStayLinear",
     "TestSentenceTimeCommandSyntaxThroughRequests",
     "TestTextMediaTypes",
 )
-# Three balanced parts, measured by runtime: the heavy job-ad matrices are
-# split across the parts. check_parts() enforces the exact coverage.
+# Three parts, split by measured processor time: the three heaviest tests take
+# most of it, so they never share a part. check_parts() enforces the exact
+# coverage.
 MATRIX_PARTS = (
     (
         "TestJobAdSentencesMatchMain",
-        "TestJobAdTimeLetterVariantsMatchMain",
-        "TestJobAdWordSentencesMatchMain",
-    ),
-    (
-        "TestJavaCastExplanationsThroughEngine",
         "TestJobAdTimeFragmentsStayRefused",
+        "TestJobAdTimeLetterVariantsMatchMain",
         "TestJobAdTimeShapesMatchMain",
     ),
+    ("TestJobAdWordSentencesMatchMain",),
     (
         "TestArgumentLimitBulkAndTuning",
         "TestGraphQLBatchLiteralsAlwaysInspected",
+        "TestJavaCastExplanationsThroughEngine",
         "TestJobAdSentencesBlockCommandsInEveryPlacement",
         "TestJobAdTimeUnicodeSpaces",
+        "TestJobAdWordSentencesMatchMainSecondHalf",
         "TestMarkupConfirmationRepeatedValuesStayLinear",
         "TestSentenceTimeCommandSyntaxThroughRequests",
         "TestTextMediaTypes",
