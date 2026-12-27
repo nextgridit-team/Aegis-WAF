@@ -121,6 +121,30 @@ SELECT now(),
 		FROM (SELECT id, at, peer, lan, method, path_class, reason FROM recent ORDER BY at DESC, id DESC LIMIT 5) z), '[]'::jsonb)`
 }
 
+// parseLiveTrafficDetailQuery reads the detail route's only switch, the
+// source filter, refusing unknown parameters by name so a mistyped filter
+// cannot silently widen the breakdown. The query string is read strictly,
+// like the access-log listing and the event tail, so a pair the standard
+// parser skips is refused instead of escaping the allowlist.
+func parseLiveTrafficDetailQuery(r *http.Request) (string, error) {
+	values, e := strictQueryValues(r)
+	if e != nil {
+		return "", e
+	}
+	for name := range values {
+		switch name {
+		case "source":
+		default:
+			return "", invalid("unknown filter " + name)
+		}
+	}
+	source := values.Get("source")
+	if source != "" && source != liveSourceLAN && source != liveSourceInternet {
+		return "", invalid("source must be lan or internet")
+	}
+	return source, nil
+}
+
 // liveTrafficApplication serves one application's last-minute blocked
 // breakdown for its open Live traffic flow row.
 func (a *App) liveTrafficApplication(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -128,9 +152,9 @@ func (a *App) liveTrafficApplication(w http.ResponseWriter, r *http.Request, _ i
 	if e != nil || site < 1 {
 		return invalid("invalid application id")
 	}
-	source := r.URL.Query().Get("source")
-	if source != "" && source != liveSourceLAN && source != liveSourceInternet {
-		return invalid("source must be lan or internet")
+	source, e := parseLiveTrafficDetailQuery(r)
+	if e != nil {
+		return e
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
