@@ -45,6 +45,9 @@ func TestLiveBlockReasonListHasATypeForEveryReason(t *testing.T) {
 	if liveBlockTypeForReason("application_auth") != liveBlockTypeLogin {
 		t.Fatal("login protection must keep its own type")
 	}
+	if liveBlockTypeForReason("temporary_block") != liveBlockTypeTemp {
+		t.Fatal("temporary block must keep its own type")
+	}
 }
 
 func TestLiveClipTextBoundsAndCleansRecordedValues(t *testing.T) {
@@ -241,6 +244,9 @@ func TestLiveApplicationDetailReasonsAndLANIntegration(t *testing.T) {
 			e.responseSource = "application_auth"
 			e.status = 401
 			e.signals = []string{"application_auth"}
+		}},
+		{"temporary_block", liveBlockTypeTemp, func(e *accessEvent) {
+			e.signals = []string{"temporary_block"}
 		}},
 		{"network:geo_block", liveBlockTypeGeo, func(e *accessEvent) { e.network = networkAccessResult{Decision: "geo_block", Blocked: true} }},
 		{"network:cidr_block", liveBlockTypeACL, func(e *accessEvent) { e.network = networkAccessResult{Decision: "cidr_block", Blocked: true} }},

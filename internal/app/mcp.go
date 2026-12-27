@@ -311,8 +311,41 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	}
 	return p, tx.Commit(r.Context())
 }
+
+// agentBusy answers an MCP request refused for concurrency with the bounded
+// retry hint.
+func agentBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", strconv.Itoa(agentEndpointRetryAfterSeconds))
+	respond(w, 429, map[string]string{"error": "agent endpoint busy"})
+}
+
+// authorizeAgent runs one MCP request's authorization under the endpoint's
+// bounded authorization concurrency and writes the refusal itself, so false
+// means the response is complete.
+func (a *App) authorizeAgent(w http.ResponseWriter, r *http.Request) (agentPrincipal, bool) {
+	release, ok := a.agentEndpoint.acquireAuth(r.Context())
+	if !ok {
+		agentBusy(w)
+		return agentPrincipal{}, false
+	}
+	defer release()
+	p, e := a.authenticateAgent(r)
+	if e == nil {
+		return p, true
+	}
+	var ae apiError
+	if errors.As(e, &ae) {
+		if ae.status == 401 {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="aegis-mcp"`)
+		}
+		respond(w, ae.status, map[string]string{"error": ae.message})
+	} else {
+		respond(w, 503, map[string]string{"error": "agent authorization unavailable"})
+	}
+	return p, false
+}
+
 func (a *App) agentHandler(mux *http.ServeMux) http.Handler {
-	slots := make(chan struct{}, 8)
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		p, _ := r.Context().Value(agentContextKey{}).(agentPrincipal)
 		return a.agentServer(p, mux)
@@ -320,29 +353,21 @@ func (a *App) agentHandler(mux *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			respond(w, 429, map[string]string{"error": "agent endpoint busy"})
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
 		r = r.WithContext(ctx)
-		p, e := a.authenticateAgent(r)
-		if e != nil {
-			var ae apiError
-			if errors.As(e, &ae) {
-				if ae.status == 401 {
-					w.Header().Set("WWW-Authenticate", `Bearer realm="aegis-mcp"`)
-				}
-				respond(w, ae.status, map[string]string{"error": ae.message})
-			} else {
-				respond(w, 503, map[string]string{"error": "agent authorization unavailable"})
-			}
+		p, ok := a.authorizeAgent(w, r)
+		if !ok {
 			return
 		}
+		// Each key gets its own share of the replica total, so one busy
+		// agent cannot use up the endpoint for the others (#611).
+		release, admitted := a.agentEndpoint.acquire(ctx, p.ID)
+		if !admitted {
+			agentBusy(w)
+			return
+		}
+		defer release()
 		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		r = r.WithContext(context.WithValue(r.Context(), agentContextKey{}, p))
 		handler.ServeHTTP(w, r)
@@ -390,6 +415,8 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
 		{"activate_rule", "Activate rule id using input {action:observe|block,ttl_seconds}. This changes live traffic behavior.", "enforce", "POST", a.activateRule, true, true},
 		{"disable_rule", "Disable a custom rule id. This removes live protection.", "enforce", "POST", a.disableRule, true, false},
+		{"block_temporary", "Place a scoped temporary block on one application for a bounded time. Input is {site_id, source_cidrs, path_prefix, ttl_seconds, reason}. This changes live traffic behavior.", "enforce", "POST", a.createTemporaryBlock, false, true},
+		{"cancel_temporary_block", "Stop an active temporary block early by id. This removes that block's protection.", "enforce", "POST", a.cancelTemporaryBlock, true, false},
 		{"save_policy", "Update an existing policy id. Input matches the management API policy payload, including revision and applications. This can immediately change protection and assignments.", "enforce", "PUT", a.savePolicy, true, true},
 	}
 	for _, t := range tools {
@@ -458,6 +485,12 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 				action := strings.TrimSuffix(t.name, "_rule")
 				path = fmt.Sprintf("/api/rules/%d/%s", args.ID, action)
 				pattern = t.method + " /api/rules/{id}/" + action
+			case "block_temporary":
+				path = "/api/temporary-blocks"
+				pattern = "POST /api/temporary-blocks"
+			case "cancel_temporary_block":
+				path = fmt.Sprintf("/api/temporary-blocks/%d/cancel", args.ID)
+				pattern = "POST /api/temporary-blocks/{id}/cancel"
 			case "save_policy":
 				path = fmt.Sprintf("/api/policies/%d", args.ID)
 				pattern = "PUT /api/policies/{id}"

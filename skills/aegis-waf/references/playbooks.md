@@ -85,6 +85,10 @@ Read feed candidate changes before import; a synced candidate is not an active p
 
 For CIDR controls create one IP/subnet per object, group objects and reference them in the intended host/policy control. Keep explicit block precedence and the selected Geo-only/full-WAF allow behavior; unknown location stays the operator's choice. Do not convert a flood exemption into a full bypass.
 
+## Temporary blocks
+
+To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}` after a simulation receipt; `cancel_temporary_block` stops it early. The assigned policy stays unchanged.
+
 ## Roll back an authorized change
 
 Read current policy/rule history and revision. Select the recorded target, simulate that rollback and call the operation with its receipt and concurrency fields. Verify assignments as well as definitions; rollback never recreates deleted objects or reinstates bindings. Reconcile a missing reference explicitly rather than applying a partial policy. Verify logs/behavior and report the new revision.
@@ -104,7 +108,7 @@ Operate within that authorization without asking repeatedly. Stop dependent muta
 
 ## Mandatory simulation receipts
 
-Before live protection changes, call `simulate_rule_impact` with the exact method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`; never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule` or `save_policy`. Receipts last two minutes, are bound to this key/configuration and are single-use. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an extra human approval requirement.
+Before live protection changes, call `simulate_rule_impact` with the exact method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`; never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule`, `block_temporary`, `cancel_temporary_block` or `save_policy`. Receipts last two minutes, are bound to this key/configuration and are single-use. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an extra human approval requirement.
 
 ## Investigate a received alert
 

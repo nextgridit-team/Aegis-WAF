@@ -62,5 +62,5 @@ func (f *requestFlow) validateAPIContract() {
 // was answered at the gateway, bypassed the WAF, or already blocked is not
 // contract-validated.
 func (f *requestFlow) skipContractValidation() bool {
-	return f.botEndpoint || f.trapHit || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked || f.methodBlocked
+	return f.botEndpoint || f.trapHit || f.temporaryBlocked || f.network.Blocked || f.network.BypassWAF || f.protectionBlocked || f.blocked || f.methodBlocked
 }
