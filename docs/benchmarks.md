@@ -127,3 +127,14 @@ Prose confirmation checks a request argument against the directory setting shape
 | Value scan, full bound | 8.8–9.0 µs | 16 B | 1 |
 
 The scan is single pass over at most 4 KiB of values, with at most 12 distinguished-name pairs and exactly two filter clauses, so cost is linear in the value length (the full-bound value takes about twice the half-bound one) and bounded by the size guard. The single 16 B allocation is the lower-cased copy of an attribute type that carries capitals, such as `objectClass`.
+
+## Plain-text field view with bare percent signs (2026-12-26)
+
+The plain-text field view decodes valid `%XX` escapes in one pass and keeps any other percent sign as a literal byte (issue #734). `BenchmarkPlainTextFieldsBarePercent` measures `plainTextFields` over a 64 KiB-bounded body of fields such as `metric_name = value%20with+percent%zz and ordinary prose text here` at two sizes (32 KiB and 64 KiB, both under the 1000-field argument limit). Run with `go test ./internal/app -run '^$' -bench '^BenchmarkPlainTextFieldsBarePercent$' -benchmem -benchtime=500ms -count=3` (Linux/amd64, AMD Ryzen 9 7950X3D; the shared host carried other lanes' tests, load average about 40, so the times are noisy).
+
+| Workload | Cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Field view, 32 KiB | 0.56–0.95 ms | 133 KiB | 506 |
+| Field view, 64 KiB | 2.15–6.17 ms | 281 KiB | 998 |
+
+Allocations scale with the body length (2.1× the bytes and 2× the allocations for twice the input); the decoder visits each byte once, and the field count is capped by the argument limit (a body with more `=` characters than the limit is refused before splitting). The earlier run on the same host measured 0.32–0.41 ms and 0.83–1.41 ms for the two sizes.
