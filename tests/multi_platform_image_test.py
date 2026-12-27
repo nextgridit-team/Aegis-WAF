@@ -184,6 +184,25 @@ class MultiPlatformWorkflowTests(unittest.TestCase):
         self.assertIn("digest=$published", publish)
         self.assertIn("value: ${{ jobs.publish.outputs.digest }}", self.image)
 
+    def test_publish_verifies_both_staged_platform_images_before_creating_tags(self):
+        publish = self.jobs["publish"]
+        # Each staged platform image is inspected for its platform and source
+        # revision before any tag is created.
+        loop = 'for staged in "linux/amd64 $AMD64_DIGEST" "linux/arm64 $ARM64_DIGEST"'
+        self.assertIn(loop, publish)
+        self.assertIn("{{.Image.OS}}/{{.Image.Architecture}}", publish)
+        self.assertIn('{{index .Image.Config.Labels "org.opencontainers.image.revision"}}', publish)
+        verify = publish.index(loop)
+        # Creating the tags pushes the build, version and latest tags; it must
+        # run only after both staged images passed the check above, so a bad
+        # image is never tagged.
+        create = publish.index("docker buildx imagetools create")
+        self.assertLess(verify, create)
+        # The staged check must fail the run on a mismatch, not just report it.
+        self.assertIn("exit 1", publish[verify:create])
+        # The check of the finished index stays, after publishing.
+        self.assertGreater(publish.index("scripts/check-image-index.py"), create)
+
     def test_every_job_that_runs_a_repository_script_checks_out_the_repository(self):
         for name, block in self.jobs.items():
             commands = [line for line in block.splitlines() if "python3 scripts/" in line or "python3 tests/" in line]
