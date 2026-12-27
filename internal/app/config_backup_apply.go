@@ -11,11 +11,12 @@ import (
 // transaction. Sections run in dependency order and every write goes through
 // the same validators the dashboard API uses, so a malformed bundle fails with
 // the API's own errors instead of reaching the load path.
-func (a *App) applyBundle(ctx context.Context, tx pgx.Tx, bundle *configBundle) (*importReport, error) {
+func (a *App) applyBundle(ctx context.Context, tx pgx.Tx, bundle *configBundle, actor string) (*importReport, error) {
 	s := &importScope{
 		ctx:     ctx,
 		tx:      tx,
 		bundle:  bundle,
+		actor:   actor,
 		report:  &importReport{Changes: []importChange{}, Summary: map[string][3]int{}},
 		certs:   map[string]int64{},
 		sites:   map[string]int64{},
@@ -55,6 +56,7 @@ type importScope struct {
 	ctx    context.Context
 	tx     pgx.Tx
 	bundle *configBundle
+	actor  string
 	report *importReport
 
 	certs   map[string]int64 // certificate name -> target ID

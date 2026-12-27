@@ -109,38 +109,28 @@ def _summarize_false_positives(session, context, fp_rows):
         "raw rows client-side")
 
 
-def _audit_rows(session, action):
-    result = session.op("GET", f"/api/audit?action={action}&limit=20")
-    return result.get("rows", []) if isinstance(result, dict) else result
-
-
 def _attribute(session, context):
-    created_rows = _audit_rows(session, "rule.created")
-    session.observe("audit_rule_created_rows", len(created_rows))
-    session.observe("audit_rule_created_actors",
-        sorted({row.get("actor") for row in created_rows}))
-    saved_rows = _audit_rows(session, "policy.saved")
-    session.observe("audit_policy_saved_bytes", session.steps[-1]["bytes"])
-    _record_history(session, context)
-    session.friction("change_attribution_scattered",
-        "attributing the block to the agent's own change needed a hand-filtered audit query by "
-        "action (audit has no rule_id filter and the key does not read its own id without "
-        "agent_admin), then list_rules, list_policies and the full policy history payload")
-    actors = sorted({row.get("actor") for row in created_rows + saved_rows})
-    session.observe("attribution_actors", actors)
-
-
-def _record_history(session, context):
+    """Attribute the block in at most two reads without full history or specs."""
+    start = len(session.steps)
     rules = session.call("list_rules")
     rule = next((r for r in rules if r["id"] == context["rule_id"]), None)
     session.observe("rule_found", bool(rule))
     policies = session.call("list_policies")
     policy = next(p for p in policies if p["id"] == context["policy_id"])
     session.observe("policy_revision", policy.get("revision"))
-    history = session.op("GET", f"/api/policies/{context['policy_id']}/history")
-    history_rows = history if isinstance(history, list) else history.get("rows", [])
-    session.observe("policy_history_revisions", [row.get("revision") for row in history_rows][:5])
-    session.observe("policy_history_bytes", session.steps[-1]["bytes"])
+    session.observe("attribution_rule", {
+        "created_by": rule.get("created_by") if rule else None,
+        "updated_by": rule.get("updated_by") if rule else None,
+        "revision": rule.get("revision") if rule else None})
+    session.observe("attribution_policy", {
+        "created_by": policy.get("created_by"),
+        "updated_by": policy.get("updated_by"),
+        "revision": policy.get("revision")})
+    session.observe("attribution_calls", len(session.steps) - start)
+    actors = sorted({value for value in (
+        rule.get("created_by") if rule else None, rule.get("updated_by") if rule else None,
+        policy.get("created_by"), policy.get("updated_by")) if value})
+    session.observe("attribution_actors", actors)
 
 
 def _roll_back(session, context):

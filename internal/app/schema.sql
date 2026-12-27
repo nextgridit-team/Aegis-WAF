@@ -816,3 +816,19 @@ ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS detail jsonb;
 UPDATE policy_canaries c SET sites=(SELECT coalesce(array_agg(a.site_id ORDER BY a.site_id),'{}') FROM policy_assignments a WHERE a.policy_id=c.policy_id)
 WHERE c.status='canary' AND cardinality(c.sites)=0;
 INSERT INTO schema_version VALUES (60) ON CONFLICT DO NOTHING;
+
+-- Version 61: actor provenance on custom rules (#557). Reads name the actor
+-- that created and last changed a rule so a blocked request can be attributed
+-- without hand-filtering the audit trail. Existing rows are backfilled from
+-- the rule audit rows and rule revision history where retained. Numbered 61
+-- because the canary rollback trigger (#356) already claimed 60 on this
+-- branch.
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS updated_by text NOT NULL DEFAULT '';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=61) THEN
+    UPDATE rules r SET created_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action='rule.created' AND a.resource=r.id::text ORDER BY a.id LIMIT 1),'') WHERE created_by='';
+    UPDATE rules r SET updated_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action LIKE 'rule.%' AND a.resource=r.id::text ORDER BY a.id DESC LIMIT 1),(SELECT v.actor FROM rule_revisions v WHERE v.rule_id=r.id ORDER BY v.id DESC LIMIT 1),created_by) WHERE updated_by='';
+    INSERT INTO schema_version VALUES (61);
+  END IF;
+END $$;

@@ -9,6 +9,7 @@ Run with: python3 tests/agent_defence_drills_test.py
 (the Go wrapper tests/agent_defence_drills_test.go runs this through go test).
 """
 
+import json
 import sys
 import time
 import unittest
@@ -131,6 +132,20 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("attack_started", session.timeline)
         self.assertIn("T", session.window_from("attack_started"))
         self.assertEqual(session.window_from("missing"), "")
+
+
+class AttributionTest(unittest.TestCase):
+    def test_false_positive_attribution_uses_at_most_two_reads(self):
+        session = empty_session({
+            "list_rules": json.dumps([{"id": 101, "created_by": "agent-key:1",
+                "updated_by": "agent-key:1", "revision": 1}]),
+            "list_policies": json.dumps([{"id": 5, "created_by": "agent-key:1",
+                "updated_by": "agent-key:1", "revision": 2}])})
+        scenario_false_positive._attribute(session, {"rule_id": 101, "policy_id": 5})
+        self.assertEqual(session.observations["attribution_calls"], 2)
+        self.assertEqual(session.observations["attribution_actors"], ["agent-key:1"])
+        self.assertEqual(session.observations["attribution_rule"]["revision"], 1)
+        self.assertEqual(session.observations["attribution_policy"]["revision"], 2)
 
 
 class GroupingTest(unittest.TestCase):
