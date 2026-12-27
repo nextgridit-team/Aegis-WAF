@@ -110,6 +110,9 @@ func (a *App) canarySubmitTx(ctx context.Context, tx pgx.Tx, id int64, input str
 	CanaryWindowMinutes json.Number `json:"canary_window_minutes"`
 	AutoPromote         bool        `json:"auto_promote"`
 }, actor string) (int64, error) {
+	if len(input.RuleUpdates) > 0 {
+		return 0, invalid("a canary submission cannot carry rule_updates; save the policy to edit the rule and refresh its snapshot")
+	}
 	revision, raw, e := canaryPriorSpec(ctx, tx, id, input.Revision)
 	if e != nil {
 		return 0, e
