@@ -732,9 +732,37 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_switches(
 CREATE INDEX IF NOT EXISTS policy_rule_set_switches_open ON policy_rule_set_switches(policy_id, id DESC) WHERE rolled_back_at IS NULL AND superseded_at IS NULL;
 INSERT INTO schema_version VALUES (56) ON CONFLICT DO NOTHING;
 
--- Version 57: optional bounded technology labels per application (#551). An
+-- Version 57: agent change proposals (#616). A key holding the propose scope
+-- can stage an operation it may simulate; a person decides in the console.
+-- The row holds the exact operation, the reason, the simulation parameters and
+-- result, the configuration version the simulation ran against, and an
+-- expiry. Approval re-simulates against the present configuration and applies
+-- the change only after matching or re-confirming that result.
+CREATE TABLE IF NOT EXISTS agent_proposals(
+  id bigserial PRIMARY KEY,
+  key_id bigint NOT NULL REFERENCES agent_keys ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','approved','rejected','expired')),
+  method text NOT NULL CHECK(method IN ('POST','PUT','DELETE')),
+  path text NOT NULL,
+  input jsonb NOT NULL,
+  operation text NOT NULL,
+  reason text NOT NULL,
+  simulation_params jsonb NOT NULL DEFAULT '{}'::jsonb,
+  simulation jsonb NOT NULL,
+  diff jsonb NOT NULL DEFAULT '[]'::jsonb,
+  config_version bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  decided_at timestamptz,
+  decided_by text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS agent_proposals_key_open ON agent_proposals(key_id,status,expires_at);
+CREATE INDEX IF NOT EXISTS agent_proposals_status ON agent_proposals(status,expires_at);
+INSERT INTO schema_version VALUES (57) ON CONFLICT DO NOTHING;
+
+-- Version 58: optional bounded technology labels per application (#551). An
 -- application names the stack it runs so an agent can find which protected
 -- application a CVE exposes; an application without labels stores an empty
 -- list. Technology-scoped catalogue guards enforce against these labels.
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (57) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
