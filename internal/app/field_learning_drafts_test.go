@@ -136,6 +136,39 @@ func TestFieldLearningDraftDominantShape(t *testing.T) {
 	}
 }
 
+// TestFieldLearningDraftWarnsOnObservedMarkup pins the warning for a
+// rich-text draft whose window holds markup that is not the dominant shape:
+// the waiver exempts the HTML-tag and script families in the field whether or
+// not markup outnumbers prose, so any observed markup sample must warn.
+func TestFieldLearningDraftWarnsOnObservedMarkup(t *testing.T) {
+	t.Parallel()
+	clock := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	store := draftTestStore(&clock)
+	thresholds := fieldLearningThresholds{MinSamples: 10, MinClients: 2, WindowSeconds: 3600}
+	prose := []learningField{{source: "body", name: "note", value: "thanks that helps"}}
+	markup := []learningField{{source: "body", name: "note", value: "<p>hello team</p>"}}
+	for i := 0; i < 6; i++ {
+		store.observe(learnVisit(1, "POST", "/notes", "client-a").withFields(prose, time.Hour))
+	}
+	for i := 0; i < 4; i++ {
+		store.observe(learnVisit(1, "POST", "/notes", "client-b").withFields(markup, time.Hour))
+	}
+	drafts := store.drafts(1, thresholds)
+	if len(drafts) != 1 {
+		t.Fatalf("expected one draft, got %+v", drafts)
+	}
+	draft := drafts[0]
+	if draft.Declaration.ContentType != "rich-text" || draft.Evidence.Shape != "prose" {
+		t.Fatalf("prose-dominant window drafted %+v with shape %q", draft.Declaration, draft.Evidence.Shape)
+	}
+	if draft.Evidence.Shapes["markup"] != 4 || draft.Evidence.Shapes["prose"] != 6 {
+		t.Fatalf("window shape counts = %+v", draft.Evidence.Shapes)
+	}
+	if !strings.Contains(draft.Warning, "markup") {
+		t.Fatalf("a rich-text draft whose window holds markup must carry the markup warning, got %q", draft.Warning)
+	}
+}
+
 func TestFieldLearningDraftContentTypesAndWarnings(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

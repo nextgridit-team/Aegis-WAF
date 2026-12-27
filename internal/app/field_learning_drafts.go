@@ -202,7 +202,7 @@ func draftForField(endpoint *learningEndpointSummary, key string, summary learni
 			WindowSeconds: thresholds.WindowSeconds,
 			Shapes:        shapes,
 		},
-		Warning: draftWarning(shape, contentType),
+		Warning: draftWarning(shape, shapes, contentType),
 	}, true
 }
 
@@ -260,12 +260,16 @@ func draftContentType(shape string) (string, bool) {
 }
 
 // draftWarning returns the warning shown when the proposed declaration would
-// exempt content matching an attack signature: the dominant shape carries
-// syntax the content type's waived rule families detect. It is empty for a
-// draft that waives no such family on an ordinary shape.
-func draftWarning(shape, contentType string) string {
+// exempt content matching an attack signature: the window holds syntax the
+// content type's waived rule families detect. A rich-text draft warns on any
+// observed markup sample, whether or not markup is the dominant shape,
+// because the waiver exempts the HTML-tag and script families in the field
+// for the whole window; a sql draft warns on search-expression syntax, the
+// shape that drafts it. It is empty when nothing the declaration waives was
+// observed.
+func draftWarning(shape string, shapes map[string]int, contentType string) string {
 	switch {
-	case shape == "markup" && declarationWaivesRule(contentType, 941160):
+	case contentType == "rich-text" && shapes["markup"] > 0 && declarationWaivesRule(contentType, 941160):
 		return "observed values contain markup; accepting this declaration exempts the HTML-tag and script signature families in this field, so markup that matches an attack signature there does not count toward the threshold"
 	case shape == "search" && declarationWaivesRule(contentType, 942100):
 		return "observed values contain search-expression syntax; accepting this declaration exempts the SQL-injection signature family in this field, so such content that matches an attack signature there does not count toward the threshold"
