@@ -425,10 +425,13 @@ export function makePoliciesPage(c: C) {
           .join(", ")}</p><p>They are removed by the switch.</p></div></div>`
       : `<p class="muted">No exclusions need to be dropped.</p>`;
     const traffic = preview.recorded_traffic;
+    const coveredApps = traffic
+      ? `${traffic.covered_applications} application${traffic.covered_applications === 1 ? "" : "s"}`
+      : "";
     const trafficText = traffic
       ? traffic.sampled_requests
-        ? `${traffic.evaluated_requests} of ${traffic.sampled_requests} recorded requests in the last ${traffic.lookback_minutes} minutes were re-evaluated for ${traffic.covered_applications} applications: ${traffic.newly_blocked} newly blocked, ${traffic.newly_unblocked} newly allowed, ${traffic.unknown_requests} unknown.${traffic.sample_truncated ? " The sample was truncated." : ""}`
-        : `No recorded requests in the last ${traffic.lookback_minutes} minutes for the ${traffic.covered_applications} applications using this policy.`
+        ? `${traffic.evaluated_requests} of ${traffic.sampled_requests} recorded requests in the last ${traffic.lookback_minutes} minutes were re-evaluated for ${coveredApps}: ${traffic.newly_blocked} newly blocked, ${traffic.newly_unblocked} newly allowed, ${traffic.unknown_requests} unknown.${traffic.sample_truncated ? " The sample was truncated." : ""}`
+        : `No recorded requests in the last ${traffic.lookback_minutes} minutes for the ${coveredApps} using this policy.`
       : "";
     const warnings = traffic?.warnings?.length
       ? `<small>${traffic.warnings.map(esc).join(" ")}</small>`

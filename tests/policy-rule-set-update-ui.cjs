@@ -292,7 +292,7 @@ const assert = require("node:assert/strict"),
     assert.match(dialogText, /#942998 on \/old \(q\)/);
     assert.match(
       dialogText,
-      /1 of 2 recorded requests in the last 60 minutes were re-evaluated for 1 applications: 0 newly blocked, 1 newly allowed, 1 unknown/,
+      /1 of 2 recorded requests in the last 60 minutes were re-evaluated for 1 application: 0 newly blocked, 1 newly allowed, 1 unknown/,
     );
     assert.match(
       dialogText,
