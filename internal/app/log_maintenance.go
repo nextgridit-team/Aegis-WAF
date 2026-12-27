@@ -27,10 +27,26 @@ func (a *App) exportStoredLogBatch(ctx context.Context, logger *slog.Logger) (bo
 	return audits == storedLogBatchSize || access == storedLogBatchSize, err
 }
 
+// storedLogFlushRetryDelay bounds how long the final flush waits between
+// attempts for rows locked by a transaction that is ending. The server-side
+// abort of a cancelled export normally finishes in milliseconds, so a short
+// fixed delay keeps the retry loop responsive without busy-polling.
+const storedLogFlushRetryDelay = 100 * time.Millisecond
+
 // FlushStoredLogs drains committed records after handlers and background log
 // producers have stopped. The caller supplies a fresh shutdown deadline. It
 // bounds database work and checks between records; a blocked stdout Write itself
 // cannot be interrupted by context cancellation.
+//
+// A short batch does not prove the drain. The batch queries use FOR UPDATE
+// SKIP LOCKED, which silently skips rows a transaction that is ending still
+// holds: a cancelled background export returns to its caller immediately while
+// the driver delivers the abort in the background, so committed rows can stay
+// pending and locked after the worker has stopped. The flush therefore confirms
+// every short batch against the pending count and retries within the deadline.
+// If records remain locked when the deadline expires, the flush returns the
+// deadline error and leaves the records pending for the next start rather than
+// reporting a drain that never happened.
 func (a *App) FlushStoredLogs(ctx context.Context) error {
 	if !a.initialized.Load() {
 		return nil
@@ -40,10 +56,38 @@ func (a *App) FlushStoredLogs(ctx context.Context) error {
 			return err
 		}
 		more, err := a.exportStoredLogBatch(ctx, slog.Default())
-		if err != nil || !more {
+		if err != nil {
 			return err
 		}
+		if more {
+			continue
+		}
+		pending, err := a.pendingStoredLogCount(ctx)
+		if err != nil {
+			return err
+		}
+		if pending == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(storedLogFlushRetryDelay):
+		}
 	}
+}
+
+// pendingStoredLogCount counts committed records the output has not taken yet.
+// The partial stdout-pending indexes keep both counts cheap, and the count only
+// runs after a short batch, so the confirmed-drain check adds negligible work
+// to a flush that already exported everything.
+func (a *App) pendingStoredLogCount(ctx context.Context) (int, error) {
+	var pending int
+	err := a.db.QueryRow(ctx, "SELECT (SELECT count(*) FROM access_logs WHERE NOT stdout_emitted)+(SELECT count(*) FROM audit_events WHERE NOT stdout_emitted)").Scan(&pending)
+	if err != nil {
+		return 0, err
+	}
+	return pending, nil
 }
 func (a *App) exportAuditBatch(ctx context.Context, logger *slog.Logger) (int, error) {
 	tx, err := a.db.Begin(ctx)
