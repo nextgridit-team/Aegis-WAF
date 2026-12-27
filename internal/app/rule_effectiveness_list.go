@@ -3,10 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"time"
 )
 
-const ruleListSelect = `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules ORDER BY id`
+const ruleListSelect = `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules WHERE ($1::bigint[] IS NULL OR site_id=ANY($1)) ORDER BY id`
 
 // ruleListRow is one rule list record with the rule's effectiveness verdict.
 type ruleListRow struct {
@@ -26,8 +27,26 @@ type ruleListRow struct {
 	EffectivePolicies []ruleEffectPolicy `json:"effective_policies"`
 }
 
-func (a *App) readRuleList(ctx context.Context) ([]ruleListRow, error) {
-	rows, e := a.db.Query(ctx, ruleListSelect)
+// serveRuleList answers with the rules of the selected applications and
+// whether each one takes effect; a nil scope selects every application.
+func (a *App) serveRuleList(w http.ResponseWriter, r *http.Request, scope []int64) error {
+	entries, e := a.readRuleList(r.Context(), scope)
+	if e != nil {
+		return e
+	}
+	effects, e := loadRuleEffectiveness(r.Context(), a.db, scope)
+	if e != nil {
+		return e
+	}
+	for n := range entries {
+		setRuleEffectiveness(&entries[n], effects[entries[n].SiteID])
+	}
+	respond(w, 200, entries)
+	return nil
+}
+
+func (a *App) readRuleList(ctx context.Context, scope []int64) ([]ruleListRow, error) {
+	rows, e := a.db.Query(ctx, ruleListSelect, scope)
 	if e != nil {
 		return nil, e
 	}

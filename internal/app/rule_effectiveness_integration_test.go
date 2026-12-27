@@ -225,3 +225,26 @@ func TestRuleEffectivenessReportsOffPolicySelection(t *testing.T) {
 		t.Fatalf("off policy activation answer wrong: %v", answer)
 	}
 }
+
+func TestScopedAgentKeyReadsRuleEffectiveness(t *testing.T) {
+	t.Parallel()
+	f := newRuleEffectFixture(t)
+	createEffectRule(t, f.api, f.freeSite)
+	shopRule := createEffectRule(t, f.api, f.shopSite)
+	server := httptest.NewTLSServer(f.app.Management())
+	t.Cleanup(server.Close)
+	peer := mustID(t, f.api.call("POST", "/api/address-objects", map[string]string{"name": "Rule effect peer", "value": "127.0.0.1"}, 200))
+	f.api.call("PUT", "/api/agent-access", map[string]bool{"enabled": true}, 200)
+	base := map[string]any{"name": "Rule effect key", "allowed_addresses": addressSelection{ObjectIDs: []int64{peer}}}
+	secret := boundaryKey(t, f.api, boundaryInput(base, map[string]any{"scopes": []string{"read"}, "application_scope": []int64{f.shopSite}}))
+	var rows []ruleEffectListRow
+	if e := json.Unmarshal([]byte(boundaryKeySession(t, server, secret).mustCall("list_rules", map[string]any{})), &rows); e != nil {
+		t.Fatal(e)
+	}
+	if len(rows) != 1 || rows[0].ID != shopRule {
+		t.Fatalf("key for one application reads other rules: %+v", rows)
+	}
+	if got := rows[0]; got.Effective || got.EffectiveReason != ruleReasonAssigned || len(got.EffectivePolicies) != 1 {
+		t.Fatalf("key for one application misses the verdict: %+v", got)
+	}
+}

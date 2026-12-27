@@ -66,19 +66,7 @@ func checkRuleSite(ctx context.Context, tx pgx.Tx, site, id int64) error {
 	return nil
 }
 func (a *App) listRules(w http.ResponseWriter, r *http.Request, _ identity) error {
-	entries, e := a.readRuleList(r.Context())
-	if e != nil {
-		return e
-	}
-	effects, e := loadRuleEffectiveness(r.Context(), a.db, nil)
-	if e != nil {
-		return e
-	}
-	for n := range entries {
-		setRuleEffectiveness(&entries[n], effects[entries[n].SiteID])
-	}
-	respond(w, 200, entries)
-	return nil
+	return a.serveRuleList(w, r, nil)
 }
 func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error {
 	var spec RuleSpec

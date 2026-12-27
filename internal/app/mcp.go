@@ -377,7 +377,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		return a.serveSiteList(w, r, principal.ApplicationScope)
 	}
 	scopedRules := func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.listArgs(w, r, `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules WHERE site_id=ANY($1) ORDER BY id`, principal.ApplicationScope)
+		return a.serveRuleList(w, r, principal.ApplicationScope)
 	}
 	applications, policies, rules := a.listSites, listPolicies, a.listRules
 	if principal.ApplicationScope != nil {
