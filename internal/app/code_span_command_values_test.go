@@ -10,7 +10,7 @@ import (
 )
 
 // The detection pack scores a request value that consists only of a command
-// substitution in backticks (rule 600190): the whole value is one substitution
+// substitution in backticks (rule 600200): the whole value is one substitution
 // with a Unix command name the paranoia-level-1 command lists leave out, bare
 // or with arguments, in every placement. Backtick-quoted words inside a
 // sentence stay documentation text and keep passing.
@@ -57,8 +57,8 @@ func TestCodeSpanCommandValuesScore(t *testing.T) {
 		"argument name": func() *http.Request { return beaconRequest(beaconType, "`id`=1", nil) },
 	} {
 		result, blocked := inspect(request())
-		if !blocked || !slices.Contains(result.RuleIDs, 600190) {
-			t.Errorf("%s: blocked=%v rules=%v; want rule 600190", name, blocked, result.RuleIDs)
+		if !blocked || !slices.Contains(result.RuleIDs, 600200) {
+			t.Errorf("%s: blocked=%v rules=%v; want rule 600200", name, blocked, result.RuleIDs)
 		}
 	}
 }
@@ -81,7 +81,7 @@ func TestCodeSpanCommandSentencesPass(t *testing.T) {
 		r := beaconRequest(beaconType, "note="+url.QueryEscape(value), nil)
 		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
 		_ = r.Body.Close()
-		if blocked || slices.Contains(result.RuleIDs, 600190) {
+		if blocked || slices.Contains(result.RuleIDs, 600200) {
 			t.Errorf("%s: blocked=%v rules=%v; must pass", name, blocked, result.RuleIDs)
 		}
 	}
