@@ -136,6 +136,10 @@ func TestSensitiveNameSpellingsKeepTheirWeight(t *testing.T) {
 	for _, value := range []string{
 		"trim(pa55word)", "trim(sha256)", "trim(md5)", "trim(pw)", "trim(cred)",
 		"trim(pass)", "trim(userpwd)", "trim(sysobjects)", "trim(syscolumns)",
+		"trim(userpass)", "trim(dbpass)", "trim(userkey)", "trim(sessionkey)", "trim(userpin)",
+		"trim(usersalt)", "trim(usertable)", "trim(usersession)", "trim(user_session_key)",
+		"trim(user_sha_256)", "trim(user_md_5)", "trim(myhash)", "trim(dbhash)",
+		"trim(USHA256)", "trim(USHA_256)",
 	} {
 		result, blocked := inspectExpressionValue(t, a, runtime, options, value)
 		if !blocked {
@@ -145,6 +149,7 @@ func TestSensitiveNameSpellingsKeepTheirWeight(t *testing.T) {
 	for _, value := range []string{
 		"trim(tokenizer)", "trim(secretary)", "trim(t0kenizer)", "trim(s3cretary)",
 		"trim(pa55enger)", "trim(shared)", "trim(admin)", "trim(passenger)", "trim(credit)", "trim(cmd)",
+		"trim(mytable)",
 	} {
 		result, blocked := inspectExpressionValue(t, a, runtime, options, value)
 		if blocked || len(result.ProseWaived) == 0 {
