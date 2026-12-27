@@ -678,3 +678,29 @@ CREATE TABLE IF NOT EXISTS alert_rule_offers(
 );
 INSERT INTO schema_version VALUES (54) ON CONFLICT DO NOTHING;
 
+-- Version 55: one-step policy rule set switches and their return (#716). A
+-- switch swaps only the policy's managed signature set and drops exclusions
+-- that no longer exist in the target set; the complete prior managed
+-- signature settings are kept here so one click can go back. History keeps
+-- every switch and return in the audit log, and rows are retained after a
+-- rollback or when a later switch supersedes them.
+CREATE TABLE IF NOT EXISTS policy_rule_set_switches(
+  id bigserial PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  from_set_id text NOT NULL,
+  to_set_id text NOT NULL,
+  from_version text NOT NULL,
+  to_version text NOT NULL,
+  from_managed jsonb NOT NULL,
+  to_managed jsonb NOT NULL,
+  from_revision bigint NOT NULL,
+  to_revision bigint NOT NULL,
+  actor text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  rolled_back_at timestamptz,
+  rolled_back_by text NOT NULL DEFAULT '',
+  superseded_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS policy_rule_set_switches_open ON policy_rule_set_switches(policy_id, id DESC) WHERE rolled_back_at IS NULL AND superseded_at IS NULL;
+INSERT INTO schema_version VALUES (55) ON CONFLICT DO NOTHING;
+
