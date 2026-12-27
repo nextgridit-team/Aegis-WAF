@@ -727,6 +727,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		files:           d.runtime.Set.Files,
 		declarations:    requestDeclarationWaivers(d.request),
 		markup:          d.options.MarkupConfirmation == "on",
+		xmlDocuments:    d.options.XMLDocumentConfirmation == "on",
 		uploads:         d.options.UploadNames == "on",
 		images:          d.options.ImageConfirmation == "on",
 		templates:       d.options.TemplateConfirmation == "on",
@@ -743,6 +744,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 	d.result.RichTextWaived = outcome.richTextWaived
 	d.result.FieldDeclarationWaivers = outcome.declarationWaivers
 	d.result.MarkupWaived = outcome.markupWaived
+	d.result.XMLDocumentWaived = outcome.xmlDocumentWaived
 	d.result.ImageWaived = outcome.imageWaived
 	d.result.ODataWaived = outcome.odataWaived
 	d.result.DomainWaived = outcome.domainWaived
@@ -767,6 +769,9 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 		}
 	}
 	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.odataStrings); reject {
+		return true, code
+	}
+	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.xmlDocumentValues); reject {
 		return true, code
 	}
 	if len(outcome.graphqlWaived) == 0 {

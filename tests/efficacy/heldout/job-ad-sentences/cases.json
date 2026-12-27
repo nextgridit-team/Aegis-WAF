@@ -1,14 +1,20 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for job advertisements whose wording uses time and free as ordinary words, which rules 932230, 932235 and 932250 read as Unix commands. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Benign cases are job advertisements in form and JSON fields. Attack cases run a shell command with options, paths, pipes, separators or assignments, alone and beside a valid advertisement sentence. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for job advertisements whose wording uses time, free and other everyday words that are also Unix command names, which rules 932230, 932235, 932250 and 932340 read as commands. Self-authored and synthetic, example.com only; no GoTestWAF payload string is reused. Benign cases are job advertisements in form, query and JSON fields. Attack cases run a shell command with options, paths, pipes, separators or assignments, alone and beside a valid advertisement sentence. Templates {{url:TEXT}} are percent-encoded by tests/efficacy.py. Recorded before the fix; never tune against these cases, add new ones instead. The #600 cases add ordinary words behind commas, semicolons and time phrases.",
   "cases": [
     {
       "id": "ben-job-ad-json",
       "expect": "allow",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Cook wanted (m/f/d)", "text": "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. Apply: jobs@example.com", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Cook wanted (m/f/d)",
+        "text": "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. Apply: jobs@example.com",
+        "type": "job"
+      },
       "note": "Job advertisement recorded as adv-006."
     },
     {
@@ -16,8 +22,14 @@
       "expect": "allow",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Shop assistant wanted", "text": "Time off, free meals, training provided.", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Shop assistant wanted",
+        "text": "Time off, free meals, training provided.",
+        "type": "job"
+      },
       "note": "Job advertisement with time at the start and free meals."
     },
     {
@@ -25,8 +37,14 @@
       "expect": "allow",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Barista wanted", "text": "Part time or full time, free meals on shift.", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Barista wanted",
+        "text": "Part time or full time, free meals on shift.",
+        "type": "job"
+      },
       "note": "Job advertisement with part-time and full-time wording."
     },
     {
@@ -34,8 +52,14 @@
       "expect": "allow",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Server wanted", "text": "Full time or part time, free meals, tips shared.", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Server wanted",
+        "text": "Full time or part time, free meals, tips shared.",
+        "type": "job"
+      },
       "note": "Job advertisement with tips shared."
     },
     {
@@ -43,8 +67,14 @@
       "expect": "allow",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Line cook wanted", "text": "Full time, free staff meals, no split shifts.", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Line cook wanted",
+        "text": "Full time, free staff meals, no split shifts.",
+        "type": "job"
+      },
       "note": "Job advertisement with staff meals."
     },
     {
@@ -52,8 +82,14 @@
       "expect": "allow",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Gardener wanted", "text": "Part time, free tools, work outdoors.", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Gardener wanted",
+        "text": "Part time, free tools, work outdoors.",
+        "type": "job"
+      },
       "note": "Job advertisement with free tools."
     },
     {
@@ -61,7 +97,9 @@
       "expect": "allow",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Warehouse+assistant&text={{url:Free meals, paid time off, flexible hours.}}",
       "note": "Job advertisement in a form field."
     },
@@ -70,7 +108,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:time sh -c id}}",
       "note": "Command behind time with options."
     },
@@ -79,7 +119,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:time sh | id}}",
       "note": "Command behind time with a pipe."
     },
@@ -88,7 +130,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:time sh && id}}",
       "note": "Command behind time with a separator."
     },
@@ -97,7 +141,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:time A=1 sh /etc/passwd}}",
       "note": "Command behind time with an assignment and a path."
     },
@@ -106,7 +152,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:time sh ./run}}",
       "note": "Command behind time with a path argument."
     },
@@ -115,7 +163,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:time ls -la}}",
       "note": "Three-letter command behind time with an option."
     },
@@ -124,7 +174,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:free && echo hi}}",
       "note": "Command beside free."
     },
@@ -133,7 +185,9 @@
       "expect": "block",
       "method": "POST",
       "path": "/jobs/new",
-      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
       "body": "title=Job&text={{url:time sh\nid}}",
       "note": "Command behind time with a line break."
     },
@@ -142,8 +196,14 @@
       "expect": "block",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Cook wanted", "text": "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. time sh -c id", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Cook wanted",
+        "text": "Full time or part time, 5-day week, no split shifts. We offer: fair pay, free meals, a team that laughs. time sh -c id",
+        "type": "job"
+      },
       "note": "Command with options beside a valid advertisement sentence."
     },
     {
@@ -151,8 +211,14 @@
       "expect": "block",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Gardener wanted", "text": "Part time, free tools, work outdoors. time sh | id", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Gardener wanted",
+        "text": "Part time, free tools, work outdoors. time sh | id",
+        "type": "job"
+      },
       "note": "Command with a pipe beside a valid advertisement sentence."
     },
     {
@@ -160,8 +226,14 @@
       "expect": "block",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Shop assistant wanted", "text": "Time off, free meals, training provided. time sh && id", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Shop assistant wanted",
+        "text": "Time off, free meals, training provided. time sh && id",
+        "type": "job"
+      },
       "note": "Command with a separator beside a valid advertisement sentence."
     },
     {
@@ -169,9 +241,2985 @@
       "expect": "block",
       "method": "POST",
       "path": "/api/ads",
-      "headers": {"Content-Type": "application/json"},
-      "body_json": {"title": "Shop assistant wanted", "text": "Time off, free meals, training provided. free && echo hi", "type": "job"},
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Shop assistant wanted",
+        "text": "Time off, free meals, training provided. free && echo hi",
+        "type": "job"
+      },
       "note": "Command beside free beside a valid advertisement sentence."
+    },
+    {
+      "id": "ben-job-ad-words-001-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full-time cook wanted, time off in lieu, make great food}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-001-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full-time cook wanted, time off in lieu, make great food}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-001-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full-time cook wanted, time off in lieu, make great food",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-002-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Work any time, set your own pace, split tips}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-002-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Work any time, set your own pace, split tips}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-002-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Work any time, set your own pace, split tips",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-003-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Night time guard, watch the gate; free meals}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-003-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Night time guard, watch the gate; free meals}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-003-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Night time guard, watch the gate; free meals",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-004-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Flexible time, who fits in? Nice team, free drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-004-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Flexible time, who fits in? Nice team, free drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-004-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Flexible time, who fits in? Nice team, free drinks",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-005-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Overtime paid, holiday time paid, join us; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-005-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Overtime paid, holiday time paid, join us; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-005-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Overtime paid, holiday time paid, join us; tail coats provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-006-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time nurse, screen patients, time to care, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-006-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time nurse, screen patients, time to care, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-006-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time nurse, screen patients, time to care, touch lives",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-007-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part-time barista wanted, time off in lieu, make great coffee}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-007-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part-time barista wanted, time off in lieu, make great coffee}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-007-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part-time barista wanted, time off in lieu, make great coffee",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-008-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part time helper, time to rest, split tasks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-008-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part time helper, time to rest, split tasks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-008-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part time helper, time to rest, split tasks",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-009-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Night time team, watch the lobby, make dinner}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-009-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Night time team, watch the lobby, make dinner}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-009-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Night time team, watch the lobby, make dinner",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-010-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Flexible time, watch the door, make plans}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-010-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Flexible time, watch the door, make plans}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-010-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Flexible time, watch the door, make plans",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-011-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Weekend overtime paid, join us; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-011-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Weekend overtime paid, join us; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-011-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Weekend overtime paid, join us; tail coats provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-012-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time carer, screen calls, time to care, touch hearts}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-012-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time carer, screen calls, time to care, touch hearts}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-012-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time carer, screen calls, time to care, touch hearts",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-013-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part time cook, time off in lieu, make fresh bread}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-013-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part time cook, time off in lieu, make fresh bread}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-013-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part time cook, time off in lieu, make fresh bread",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-014-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Night time porter, watch the door, make beds}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-014-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Night time porter, watch the door, make beds}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-014-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Night time porter, watch the door, make beds",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-015-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Evening work, watch the kitchen, free meals provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-015-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Evening work, watch the kitchen, free meals provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-015-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Evening work, watch the kitchen, free meals provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-016-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Night time host, who knows? Nice team, make drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-016-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Night time host, who knows? Nice team, make drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-016-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Night time host, who knows? Nice team, make drinks",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-017-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Extra hours paid, join us; tail coats available}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-017-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Extra hours paid, join us; tail coats available}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-017-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Extra hours paid, join us; tail coats available",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-018-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time nurse, screen patients, time for care, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-018-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time nurse, screen patients, time for care, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-018-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time nurse, screen patients, time for care, touch lives",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-019-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Flexible time, make your own hours, split tips fairly}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-019-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Flexible time, make your own hours, split tips fairly}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-019-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Flexible time, make your own hours, split tips fairly",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-020-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Holiday time off, make plans, split tasks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-020-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Holiday time off, make plans, split tasks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-020-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Holiday time off, make plans, split tasks",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-021-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Break time paid, make friends, free coffee}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-021-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Break time paid, make friends, free coffee}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-021-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Break time paid, make friends, free coffee",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-022-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Flexible time role, split shifts, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-022-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Flexible time role, split shifts, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-022-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Flexible time role, split shifts, make friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-023-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Overtime paid, join the team; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-023-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Overtime paid, join the team; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-023-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Overtime paid, join the team; tail coats provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-024-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time staff, screen applicants, time to settle, touch base}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-024-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time staff, screen applicants, time to settle, touch base}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-024-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time staff, screen applicants, time to settle, touch base",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-025-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part-time role, time to rest, make a difference}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-025-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part-time role, time to rest, make a difference}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-025-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part-time role, time to rest, make a difference",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-026-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Work any time, split your week, free meals}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-026-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Work any time, split your week, free meals}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-026-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Work any time, split your week, free meals",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-027-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Night time team, watch the gate, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-027-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Night time team, watch the gate, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-027-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Night time team, watch the gate, make friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-028-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Flexible time, who fits best? Nice team, free drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-028-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Flexible time, who fits best? Nice team, free drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-028-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Flexible time, who fits best? Nice team, free drinks",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-029-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Holiday time paid, join us; tail coats for staff}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-029-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Holiday time paid, join us; tail coats for staff}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-029-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Holiday time paid, join us; tail coats for staff",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-030-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time helper, screen guests, time to help, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-030-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time helper, screen guests, time to help, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-030-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time helper, screen guests, time to help, touch lives",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-031-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Local cafe, time off paid, make great sandwiches}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-031-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Local cafe, time off paid, make great sandwiches}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-031-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Local cafe, time off paid, make great sandwiches",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-032-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part time packer, time to pack, split boxes}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-032-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part time packer, time to pack, split boxes}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-032-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part time packer, time to pack, split boxes",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-033-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Security post, watch the gate; free meals on duty}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-033-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Security post, watch the gate; free meals on duty}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-033-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Security post, watch the gate; free meals on duty",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-034-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part time assistant, time to learn, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-034-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part time assistant, time to learn, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-034-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part time assistant, time to learn, make friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-035-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Night rates paid, join our crew; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-035-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Night rates paid, join our crew; tail coats provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-035-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Night rates paid, join our crew; tail coats provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-036-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time porter, screen visitors, time to clean, touch base}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-036-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time porter, screen visitors, time to clean, touch base}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-036-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time porter, screen visitors, time to clean, touch base",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-037-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Early shift, time to shine, make new friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-037-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Early shift, time to shine, make new friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-037-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Early shift, time to shine, make new friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-038-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Holiday time paid, split tasks, free snacks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-038-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Holiday time paid, split tasks, free snacks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-038-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Holiday time paid, split tasks, free snacks",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-039-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Night time clerk, split tasks, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-039-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Night time clerk, split tasks, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-039-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Night time clerk, split tasks, make friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-040-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part time helper, time to help, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-040-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part time helper, time to help, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-040-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part time helper, time to help, make friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-041-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Overtime rate, join us; tail coats supplied}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-041-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Overtime rate, join us; tail coats supplied}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-041-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Overtime rate, join us; tail coats supplied",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-042-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time nurse, screen everyone, time to care, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-042-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time nurse, screen everyone, time to care, touch lives}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-042-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time nurse, screen everyone, time to care, touch lives",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-043-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Part time work, time for family, make good money}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-043-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Part time work, time for family, make good money}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-043-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Part time work, time for family, make good money",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-044-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time staff, time to rest, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-044-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time staff, time to rest, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-044-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time staff, time to rest, make friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-045-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time team, time to train, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-045-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time team, time to train, make friends}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-045-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time team, time to train, make friends",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-046-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Flexible shifts, time to plan, Nice people, free drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-046-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Flexible shifts, time to plan, Nice people, free drinks}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-046-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Flexible shifts, time to plan, Nice people, free drinks",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-047-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Full time supervisor, time off paid, make a plan}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-047-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Full time supervisor, time off paid, make a plan}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-047-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Full time supervisor, time off paid, make a plan",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-048-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Busy kitchen, screen orders, time to cook, touch plates}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-048-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Busy kitchen, screen orders, time to cook, touch plates}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-048-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Busy kitchen, screen orders, time to cook, touch plates",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-049-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Call now; make lunch included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-049-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Call now; make lunch included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-049-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Call now; make lunch included",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-050-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Ring us; split shifts available}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-050-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Ring us; split shifts available}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-050-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Ring us; split shifts available",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-051-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:See advert; find support given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-051-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:See advert; find support given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-051-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "See advert; find support given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-052-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Come along; look training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-052-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Come along; look training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-052-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Come along; look training provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-053-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Sign up; sort rotas available}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-053-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Sign up; sort rotas available}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-053-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Sign up; sort rotas available",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-054-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Book now; head office support}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-054-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Book now; head office support}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-054-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Book now; head office support",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-055-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Drop by; mail perks included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-055-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Drop by; mail perks included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-055-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Drop by; mail perks included",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-056-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Say hello; file training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-056-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Say hello; file training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-056-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Say hello; file training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-057-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Stay local; screen training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-057-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Stay local; screen training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-057-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Stay local; screen training provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-058-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Work locally; patch duties listed}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-058-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Work locally; patch duties listed}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-058-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Work locally; patch duties listed",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-059-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Start soon; paste labels supplied}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-059-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Start soon; paste labels supplied}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-059-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Start soon; paste labels supplied",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-060-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Contact us; fold aprons provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-060-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Contact us; fold aprons provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-060-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Contact us; fold aprons provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-061-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Email today; nice team welcome}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-061-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Email today; nice team welcome}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-061-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Email today; nice team welcome",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-062-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Phone today; post training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-062-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Phone today; post training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-062-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Phone today; post training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-063-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Enquire now; service training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-063-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Enquire now; service training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-063-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Enquire now; service training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-064-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Register today; script support given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-064-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Register today; script support given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-064-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Register today; script support given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-065-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Message us; join coaching provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-065-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Message us; join coaching provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-065-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Message us; join coaching provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-066-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Join the crew; repeat training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-066-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Join the crew; repeat training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-066-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Join the crew; repeat training provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-067-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Speak today; route travel paid}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-067-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Speak today; route travel paid}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-067-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Speak today; route travel paid",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-068-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Call our office; shred paperwork handled}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-068-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Call our office; shred paperwork handled}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-068-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Call our office; shred paperwork handled",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-069-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Ask in store; sleep training offered}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-069-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Ask in store; sleep training offered}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-069-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Ask in store; sleep training offered",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-070-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Tell us; genie training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-070-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Tell us; genie training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-070-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Tell us; genie training provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-071-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Write to us; wall badges supplied}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-071-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Write to us; wall badges supplied}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-071-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Write to us; wall badges supplied",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-072-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Book early; task training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-072-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Book early; task training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-072-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Book early; task training provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-073-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Come in; view houses listed}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-073-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Come in; view houses listed}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-073-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Come in; view houses listed",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-074-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Stay connected; yarn supplies included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-074-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Stay connected; yarn supplies included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-074-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Stay connected; yarn supplies included",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-075-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Ask the team; knife training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-075-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Ask the team; knife training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-075-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Ask the team; knife training provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-076-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Apply early; batch training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-076-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Apply early; batch training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-076-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Apply early; batch training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-077-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Phone us; column support given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-077-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Phone us; column support given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-077-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Phone us; column support given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-078-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Reach us; command training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-078-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Reach us; command training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-078-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Reach us; command training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-079-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Speak up; compress training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-079-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Speak up; compress training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-079-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Speak up; compress training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-080-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Ask us; crash course included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-080-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Ask us; crash course included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-080-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Ask us; crash course included",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-081-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Write soon; dash cam fitted}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-081-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Write soon; dash cam fitted}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-081-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Write soon; dash cam fitted",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-082-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Call again; dialog coaching given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-082-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Call again; dialog coaching given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-082-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Call again; dialog coaching given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-083-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Speak soon; install training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-083-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Speak soon; install training provided}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-083-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Speak soon; install training provided",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-084-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Say when; done badges issued}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-084-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Say when; done badges issued}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-084-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Say when; done badges issued",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-085-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Chat today; echo training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-085-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Chat today; echo training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-085-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Chat today; echo training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-086-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Ask today; java training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-086-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Ask today; java training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-086-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Ask today; java training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-087-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Ask around; expect training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-087-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Ask around; expect training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-087-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Ask around; expect training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-088-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Write today; export lessons included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-088-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Write today; export lessons included}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-088-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Write today; export lessons included",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-089-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Call back; fetch training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-089-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Call back; fetch training given}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-089-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Call back; fetch training given",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
+    },
+    {
+      "id": "ben-job-ad-words-090-form",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/jobs/new",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "title=Job&text={{url:Sign soon; fish market training}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a form field."
+    },
+    {
+      "id": "ben-job-ad-words-090-query",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/jobs/new?text={{url:Sign soon; fish market training}}",
+      "note": "Job advertisement with an everyday word that is also a command name, in a query value."
+    },
+    {
+      "id": "ben-job-ad-words-090-json",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/ads",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "title": "Job wanted",
+        "text": "Sign soon; fish market training",
+        "type": "job"
+      },
+      "note": "Job advertisement with an everyday word that is also a command name, in a JSON body."
     }
   ]
 }

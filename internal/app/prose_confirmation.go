@@ -42,7 +42,10 @@ import (
 // and sql covers the 942 family. A content type never waives a rule outside
 // its fixed mapping, and undeclared fields count as before. Markup
 // confirmation (issue #231, markup_confirmation.go) removes HTML-tag weight
-// on inert markup. 930120 does not count on text that mentions a file (issue
+// on inert markup. XML document confirmation (issue #664, xml_document.go)
+// removes HTML-shape weight from a request argument that is one complete,
+// well-formed XML document and inspects its element text and attribute values
+// on their own. 930120 does not count on text that mentions a file (issue
 // #371, file_mentions.go), and 932280 not on the counts of regular
 // expressions (issue #397, regex_counts.go). 600010 and the Unix command rules
 // 932230, 932235 and 932250 do not count on a directory distinguished name or
@@ -179,8 +182,8 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
-	// unixCommands are the patterns of 932230, 932235 and 932250, for sentence
-	// confirmation (#334, #500); nil without prose confirmation.
+	// unixCommands are the patterns of 932230, 932235, 932250 and 932340, for
+	// sentence confirmation (#334, #500, #600); nil without prose confirmation.
 	unixCommands map[int]*regexp.Regexp
 	// mailHeaders is the pattern of 600020, for mail confirmation (#355); nil
 	// without prose confirmation or without the detection pack.
@@ -200,6 +203,9 @@ type waiverModes struct {
 	// policy does not honour declarations.
 	declarations declarationWaivers
 	markup       bool
+	// xmlDocuments: a request argument that is one complete, well-formed XML
+	// document (issue #664).
+	xmlDocuments bool
 	uploads      bool
 	images       bool
 	// templates: the ${name} text waiver (#305).
@@ -226,6 +232,8 @@ type waiverOutcome struct {
 	richTextWaived     []int
 	declarationWaivers []declarationWaiver
 	markupWaived       []int
+	xmlDocumentWaived  []int
+	xmlDocumentValues  []decodeCandidate
 	uploadNames        []string
 	imageWaived        []int
 	quotedWaived       []int // part of prose confirmation (#308)
@@ -284,9 +292,14 @@ type waiverContext struct {
 	expressions expressionArguments
 	markup      waiverFamily
 	arguments   markupArguments
-	operators   operatorVariables
-	uploads     uploadNames
-	quoted      waiverFamily
+	// xmlDocuments and xmlDocumentKeys: the confirmed XML documents of the
+	// request (issue #664) and the arguments whose weight was waived.
+	xmlDocument     waiverFamily
+	xmlDocuments    map[string]*xmlDocument
+	xmlDocumentKeys map[string]bool
+	operators       operatorVariables
+	uploads         uploadNames
+	quoted          waiverFamily
 	// quotedArgs is the per-argument memo of placeholder_confirmation.go.
 	quotedArgs placeholderArguments
 	sentences  sentenceArguments
@@ -455,7 +468,7 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 			if !w.statementWaivable(state, id, data) {
 				continue
 			}
-			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
+			if !w.waiveDomain(state, id, data, weight) && !w.waiveImage(state, id, data, weight) && !w.waiveOData(state, id, data, weight) && !w.waiveMarkup(state, id, data, weight) && !w.waiveXMLDocument(state, id, data, weight) && !w.waiveUploadName(state, id, data, weight) && !w.waivePlaceholder(state, id, data, weight) && !w.waiveTemplate(state, id, data, weight) && !w.waiveSentence(state, id, data, weight) && !w.waiveJavaException(state, id, data, weight) {
 				w.waiveData(state, id, data, weight)
 			}
 		}
@@ -528,6 +541,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		javaExceptions: javaArguments{},
 		arguments:      markupArguments{},
 		markup:         waiverFamily{seen: map[int]bool{}},
+		xmlDocument:    waiverFamily{seen: map[int]bool{}},
 		image:          waiverFamily{seen: map[int]bool{}},
 		images:         imageArguments{},
 		odata:          odataArguments{limit: modes.odata, verdicts: map[string]bool{}},
@@ -539,12 +553,16 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 	if modes.graphql {
 		ctx.documents = graphqlArguments(tx)
 	}
+	if modes.xmlDocuments {
+		ctx.xmlDocuments = xmlDocumentArguments(tx)
+	}
 	ctx.scan(tx, state)
 	sort.Ints(ctx.prose.ids)
 	sort.Ints(ctx.search.ids)
 	sort.Ints(ctx.graphql.ids)
 	sort.Ints(ctx.richText.ids)
 	sort.Ints(ctx.markup.ids)
+	sort.Ints(ctx.xmlDocument.ids)
 	sort.Ints(ctx.image.ids)
 	sort.Ints(ctx.odataRules.ids)
 	sort.Ints(ctx.template.ids)
@@ -555,6 +573,8 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		richTextWaived:     ctx.richText.ids,
 		declarationWaivers: declarationWaiverEvidence(ctx.declarationRules),
 		markupWaived:       ctx.markup.ids,
+		xmlDocumentWaived:  ctx.xmlDocument.ids,
+		xmlDocumentValues:  xmlDocumentCandidates(ctx.xmlDocuments, ctx.xmlDocumentKeys),
 		uploadNames:        ctx.uploads.confirmed,
 		quotedWaived:       ctx.quoted.ids,
 		templateWaived:     ctx.template.ids,

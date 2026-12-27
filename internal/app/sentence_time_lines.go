@@ -19,6 +19,10 @@ const (
 )
 
 var (
+	// sentenceTimeToken finds "time" as a word or at the end of a longer word
+	// (issue #600). Whether it stands in an ordinary sentence position is
+	// decided by sentenceTimeTokenPosition.
+	sentenceTimeToken = regexp.MustCompile(`(?i)time\b`)
 	// sentenceTimeCommand finds syntax after "time" that belongs to a command:
 	// options, paths, variables, substitutions, redirections, wildcards,
 	// separators, brackets and assignments.
@@ -29,10 +33,14 @@ var (
 )
 
 // neutralTime replaces "time" by the neutral word where the logical line reads
-// as an ordinary sentence for rule 932235.
+// as an ordinary sentence for rule 932235 or 932340.
 func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string {
-	found := sentenceTime.FindAllStringSubmatchIndex(value, -1)
+	found := sentenceTimeToken.FindAllStringIndex(value, -1)
 	if len(found) == 0 {
+		return value
+	}
+	set := sentenceWordNameSet(pattern, files)
+	if set == nil {
 		return value
 	}
 	reads := newSentenceTimeReadings(value)
@@ -40,8 +48,18 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 	copied := 0
 	var names map[string]struct{}
 	namesLoaded := false
+	legacyEnds := make(map[int]bool)
+	for _, at := range sentenceTime.FindAllStringSubmatchIndex(value, -1) {
+		legacyEnds[at[1]] = true
+	}
 	for _, at := range found {
-		wordStart := sentenceTimeWordStart(value, at)
+		if !sentenceTimeBoundary(value, at[1]) {
+			continue
+		}
+		wordStart, ok := sentenceTimeTokenPosition(value, at[0], set)
+		if !ok {
+			continue
+		}
 		reads.advanceTo(wordStart)
 		risk := reads.riskAt(wordStart)
 		reads.advanceTo(at[1])
@@ -51,17 +69,27 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 			lineEnd = at[1] + next
 			moreLines = true
 		}
-		if risk {
-			if !namesLoaded {
-				names = sentenceTimeShellNames(files)
-				namesLoaded = true
+		if legacyEnds[at[1]] {
+			if risk {
+				if !namesLoaded {
+					names = sentenceTimeShellNames(files)
+					namesLoaded = true
+				}
+				rest := value[at[1]:lineEnd]
+				if (moreLines && strings.TrimSpace(rest) == "") || !sentenceTimeSafe(pattern, names, rest) {
+					continue
+				}
+			}
+		} else {
+			if risk {
+				continue
 			}
 			rest := value[at[1]:lineEnd]
-			if (moreLines && strings.TrimSpace(rest) == "") || !sentenceTimeSafe(pattern, names, rest) {
+			if safe, _, _ := sentenceRestSafe(rest, set, pattern); !safe {
 				continue
 			}
 		}
-		out.WriteString(value[copied:at[3]])
+		out.WriteString(value[copied:at[0]])
 		out.WriteString(sentenceWord)
 		copied = at[1]
 	}
@@ -90,6 +118,9 @@ type sentenceTimeReading struct {
 	lineStart  int  // the start of the logical line
 	tokenEq    bool // the current shell word holds an unescaped '='
 	redirect   bool // a redirection stands outside quotes on this line
+	emptyWord  bool // an empty quoted word stands outside quotes on this line
+	emptyTrack bool // empty quoted words count as syntax before the word
+	emptyQuote bool // the open quote holds no byte yet
 	skipTagTo  int  // a plain HTML tag runs to here; its brackets are text
 }
 
@@ -98,6 +129,9 @@ func newSentenceTimeReadings(value string) *sentenceTimeReadings {
 	reads := &sentenceTimeReadings{value: value}
 	reads.reads[1].quote = '\''
 	reads.reads[2].quote = '"'
+	for i := range reads.reads {
+		reads.reads[i].emptyTrack = true
+	}
 	return reads
 }
 
@@ -125,7 +159,7 @@ func (s *sentenceTimeReadings) riskAt(wordStart int) bool {
 
 // riskAt reports whether the reading finds such syntax before wordStart.
 func (r *sentenceTimeReading) riskAt(value string, wordStart int) bool {
-	if r.redirect || r.tokenEq {
+	if r.redirect || r.tokenEq || (r.emptyTrack && r.emptyWord) {
 		return true
 	}
 	if r.quote != 0 || wordStart < 2 || wordStart-2 < r.lineStart {
@@ -154,12 +188,18 @@ func (r *sentenceTimeReading) step(value string, at int) {
 // quoted reads one byte inside the open quote.
 func (r *sentenceTimeReading) quoted(c byte) {
 	if c == '\\' && (r.quote != '\'' || r.ansi) {
+		r.emptyQuote = false
 		r.escaped = true
 		return
 	}
-	if c == '\'' || c == '"' {
-		r.toggleQuote(c, false)
+	if c == r.quote {
+		if r.emptyQuote {
+			r.emptyWord = true
+		}
+		r.quote, r.ansi, r.emptyQuote = 0, false, false
+		return
 	}
+	r.emptyQuote = false
 }
 
 // unquoted reads one byte outside quotes.
@@ -199,6 +239,7 @@ func (r *sentenceTimeReading) breakLine(value string, at int) {
 	r.lineStart = at + 1 + sentenceTimeLineFeed(value, at)
 	r.tokenEq = false
 	r.redirect = false
+	r.emptyWord = false
 	r.skipTagTo = 0
 }
 
@@ -211,28 +252,11 @@ func sentenceTimeLineFeed(value string, at int) int {
 	return 0
 }
 
-// toggleQuote opens or closes the quote c in this reading.
+// toggleQuote opens the quote c in this reading.
 func (r *sentenceTimeReading) toggleQuote(c byte, prevDollar bool) {
-	if c == '\'' {
-		if r.quote == '"' {
-			return
-		}
-		if r.quote == '\'' {
-			r.quote, r.ansi = 0, false
-			return
-		}
-		r.quote = '\''
-		r.ansi = prevDollar
-		return
-	}
-	if r.quote == '\'' {
-		return
-	}
-	if r.quote == '"' {
-		r.quote = 0
-		return
-	}
-	r.quote = '"'
+	r.quote = c
+	r.ansi = c == '\'' && prevDollar
+	r.emptyQuote = true
 }
 
 // openAngle records an angle bracket outside quotes, unless it belongs to a
@@ -336,6 +360,16 @@ func sentenceTimeRuneWordStart(value string, end int) int {
 		start -= size
 	}
 	return start
+}
+
+// sentenceTimeBoundary reports whether the "time" ending at end is a word on
+// its own or the end of a word.
+func sentenceTimeBoundary(value string, end int) bool {
+	if end >= len(value) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(value[end:])
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
 }
 
 // sentenceTimeLetter reports whether c is an ASCII letter.
