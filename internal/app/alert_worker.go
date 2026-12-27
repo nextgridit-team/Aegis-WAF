@@ -13,6 +13,9 @@ import (
 )
 
 func (a *App) AlertWorker(ctx context.Context) {
+	if !a.waitInitialized(ctx) {
+		return
+	}
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -283,6 +286,9 @@ func accessLossReason(id string, queueFull, database, crash int64) (int64, strin
 	return increase, fmt.Sprintf("replica %s lost %s", label, strings.Join(causes, ", "))
 }
 func (a *App) NotificationWorker(ctx context.Context) {
+	if !a.waitInitialized(ctx) {
+		return
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
