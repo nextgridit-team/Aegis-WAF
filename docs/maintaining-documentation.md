@@ -50,3 +50,5 @@ For shipped changes, add a fragment in [changelog.d/](../changelog.d/README.md) 
 ## Management API reference lives in the area files
 
 The management API reference lives only in the split area files under [docs/management-api/](management-api/README.md). The Go binary embeds those files and concatenates them at runtime for the `get_management_contract` MCP tool, so there is nothing to regenerate: make the change in the area file and commit it. Continuous integration runs `make management-api-check`, which proves the served contract equals the area files on disk.
+
+The area files and the [agent access guide](agent-access.md) keep one sentence per line, so that changes to different sentences do not collide in git. List items keep their marker on the first line and continue on indented lines; table rows and code blocks stay on one line each. A sentence longer than 600 characters wraps at a clause boundary. `make docs-check` refuses any prose line over 600 characters in these files outside table rows and code blocks, and the served contract joins the wrapped lines again, so the text an agent reads is unchanged.

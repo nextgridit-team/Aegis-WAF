@@ -1,11 +1,14 @@
 # Management API — split by area
 
-This directory is the **single source of truth** for the management API reference. The numbered files (`[0-9][0-9]-*.md`, one per area) concatenate, in numeric name order, into the contract served by the `get_management_contract` MCP tool: the Go binary embeds them and joins them at startup, so the served contract is always exactly the area files the binary was built from. There is no generated single-page copy and nothing to regenerate.
+This directory is the **single source of truth** for the management API reference.
+The numbered files (`[0-9][0-9]-*.md`, one per area) concatenate, in numeric name order, into the contract served by the `get_management_contract` MCP tool: the Go binary embeds them and joins them at startup, so the served contract is always exactly the area files the binary was built from.
+There is no generated single-page copy and nothing to regenerate.
 
 ## How to change the management API docs
 
 1. Edit the matching area file below (or add a new numbered file in the right position; the number sets the contract order).
-2. Commit the area file. There is no second step: no twins are generated, and the served contract follows the area files by construction.
+2. Commit the area file.
+   There is no second step: no twins are generated, and the served contract follows the area files by construction.
 
 `make management-api-check` (and CI) runs `TestAgentManagementContractMatchesAreaFiles`, which reads the area files from disk and proves the served contract equals them — so a broken concatenation (lost, reordered or duplicated files) cannot merge.
 
