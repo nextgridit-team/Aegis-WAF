@@ -71,22 +71,34 @@ func fieldLearningRoutes(a *App, m *http.ServeMux) {
 }
 
 // listFieldLearningDrafts serves GET /api/field-learning/drafts?site_id=. The
-// thresholds are the application's effective field_learning option, so the
-// listing shows the gates the drafts were measured against.
+// thresholds are the resolved field_learning option's, so the listing shows
+// the gates the drafts were measured against; nothing is listed while the
+// application does not observe.
 func (a *App) listFieldLearningDrafts(w http.ResponseWriter, r *http.Request, _ identity) error {
 	site, e := siteIDParam(r)
 	if e != nil {
 		return e
 	}
-	thresholds := fieldLearningThresholdsFor(a.fieldLearningSettingsForSite(site))
-	respond(w, 200, fieldLearningDrafts{SiteID: site, Thresholds: thresholds, Drafts: a.learning().drafts(site, thresholds)})
+	settings := a.fieldLearningSettingsForSite(site)
+	thresholds := fieldLearningThresholdsFor(settings)
+	drafts := []fieldDeclarationDraft{}
+	if settings != nil && settings.Mode == "observe" {
+		drafts = a.learning().drafts(site, thresholds)
+	}
+	respond(w, 200, fieldLearningDrafts{SiteID: site, Thresholds: thresholds, Drafts: drafts})
 	return nil
 }
 
-// fieldLearningSettingsForSite returns the field_learning option that applies
-// to one application, resolved the way a request resolves its policy: the
-// first binding that applies without an address filter, else the first
-// binding, else the application's protection settings. Nil means absent.
+// fieldLearningSettingsForSite returns the field_learning option the drafts
+// listing measures against. Bindings are walked in priority order, the order
+// a request selects one in, and the first observing binding supplies the
+// option; an unfiltered binding serves every client, so no later binding is
+// ever selected and the walk stops there. When only address-filtered bindings
+// exist and none observes, clients outside their ranges run under the
+// application's protection settings, whose option is used. A listing has no
+// client address, so an address-filtered observing binding is an
+// approximation of the per-address selection a request makes. Nil means the
+// application does not observe.
 func (a *App) fieldLearningSettingsForSite(site int64) *fieldLearningSettings {
 	snap := a.active.Load()
 	if snap == nil {
@@ -94,12 +106,15 @@ func (a *App) fieldLearningSettingsForSite(site int64) *fieldLearningSettings {
 	}
 	bindings := snap.policyBindings[site]
 	for n := range bindings {
-		if len(bindings[n].CIDRs) == 0 {
-			return bindings[n].Protection.FieldLearning
+		if bindings[n].Protection == nil {
+			continue
 		}
-	}
-	if len(bindings) > 0 {
-		return bindings[0].Protection.FieldLearning
+		if settings := bindings[n].Protection.FieldLearning; settings != nil && settings.Mode == "observe" {
+			return settings
+		}
+		if len(bindings[n].CIDRs) == 0 {
+			return nil
+		}
 	}
 	if protection := snap.protection[site]; protection != nil {
 		return protection.FieldLearning

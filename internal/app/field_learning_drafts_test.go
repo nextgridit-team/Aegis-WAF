@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -324,6 +325,123 @@ func TestFieldLearningDraftSettingsValidation(t *testing.T) {
 	}
 }
 
+// TestFieldLearningDraftSettingsResolution pins how the drafts listing picks
+// the option it measures against: the first observing binding in priority
+// order, the application's protection settings only when no unfiltered
+// binding serves its traffic, and nothing while the application does not
+// observe.
+func TestFieldLearningDraftSettingsResolution(t *testing.T) {
+	t.Parallel()
+	compile := func(learning *fieldLearningSettings) *protectionPolicy {
+		settings := defaultProtection()
+		settings.FieldLearning = learning
+		compiled, e := compileProtection(settings)
+		if e != nil {
+			t.Fatalf("compile protection: %v", e)
+		}
+		return compiled
+	}
+	observe := compile(&fieldLearningSettings{Mode: "observe", MinSamples: 5, MinClients: 2, WindowSeconds: 86400})
+	off := compile(&fieldLearningSettings{Mode: "off"})
+	siteObserve := compile(&fieldLearningSettings{Mode: "observe", MinSamples: 7, MinClients: 2, WindowSeconds: 120})
+	scoped := []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
+	cases := []struct {
+		name       string
+		bindings   []compiledPolicyBinding
+		protection *protectionPolicy
+		want       *fieldLearningSettings
+	}{
+		{"observing range before unfiltered off", []compiledPolicyBinding{{CIDRs: scoped, Protection: observe}, {Protection: off}}, nil, observe.FieldLearning},
+		{"unfiltered off shadows a later observing range", []compiledPolicyBinding{{Protection: off}, {CIDRs: scoped, Protection: observe}}, nil, nil},
+		{"observing range only", []compiledPolicyBinding{{CIDRs: scoped, Protection: observe}}, nil, observe.FieldLearning},
+		{"unfiltered observe", []compiledPolicyBinding{{Protection: observe}}, nil, observe.FieldLearning},
+		{"filtered off falls back to observing protection settings", []compiledPolicyBinding{{CIDRs: scoped, Protection: off}}, siteObserve, siteObserve.FieldLearning},
+		{"no bindings uses protection settings", nil, siteObserve, siteObserve.FieldLearning},
+		{"unfiltered off over observing protection settings", []compiledPolicyBinding{{Protection: off}}, siteObserve, nil},
+		{"nothing configured", nil, nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := &App{}
+			snap := &snapshot{policyBindings: map[int64][]compiledPolicyBinding{1: tc.bindings}, protection: map[int64]*protectionPolicy{}}
+			if tc.protection != nil {
+				snap.protection[1] = tc.protection
+			}
+			a.active.Store(snap)
+			if got := a.fieldLearningSettingsForSite(1); got != tc.want {
+				t.Fatalf("resolved settings = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFieldLearningDraftListingFollowsObservingBinding drives the listing
+// through the management API: an address-filtered binding observing with its
+// own thresholds drafts even though the unfiltered binding is off, the
+// listing reports the observing policy's thresholds, and turning observation
+// off hides drafts the store still holds.
+func TestFieldLearningDraftListingFollowsObservingBinding(t *testing.T) {
+	a, api, upstreamURL := fieldLearningAPI(t)
+	ctx := context.Background()
+	site := mustID(t, api.call("POST", "/api/sites", map[string]any{"initial_policy_id": 0, "name": "Field learning range app", "hostnames": []string{"drafts.test"}, "upstream": upstreamURL, "enabled": true, "redirect_https": false, "protection": defaultProtection()}, 200))
+	unfiltered := fieldLearningPolicyInput(t, "Unfiltered off", site, &fieldLearningSettings{Mode: "off"})
+	api.call("POST", "/api/policies", unfiltered, 200)
+	inspecting := fieldLearningPolicyInput(t, "Observing range", site, &fieldLearningSettings{Mode: "observe", MinSamples: 3, MinClients: 3, WindowSeconds: 60})
+	inspecting.Applications = []policyAssignment{{SiteID: site, SourceCIDRs: []string{"203.0.113.0/24"}, Priority: 10}}
+	observing := mustID(t, api.call("POST", "/api/policies", inspecting, 200))
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	send := func(ip string) int {
+		r := httptest.NewRequestWithContext(ctx, "GET", "http://drafts.test/search?q=status:ok", nil)
+		r.RemoteAddr = ip + ":3000"
+		w := httptest.NewRecorder()
+		a.Public(w, r)
+		return w.Code
+	}
+	for _, ip := range []string{"203.0.113.5", "203.0.113.6", "203.0.113.7"} {
+		if code := send(ip); code != 200 {
+			t.Fatalf("request from %s must forward, got %d", ip, code)
+		}
+	}
+	read := func() struct {
+		Thresholds fieldLearningThresholds `json:"thresholds"`
+		Drafts     []fieldDeclarationDraft `json:"drafts"`
+	} {
+		t.Helper()
+		var out struct {
+			Thresholds fieldLearningThresholds `json:"thresholds"`
+			Drafts     []fieldDeclarationDraft `json:"drafts"`
+		}
+		if e := json.Unmarshal(api.call("GET", fmt.Sprintf("/api/field-learning/drafts?site_id=%d", site), nil, 200), &out); e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	listed := read()
+	if listed.Thresholds.MinSamples != 3 || listed.Thresholds.MinClients != 3 || listed.Thresholds.WindowSeconds != 60 {
+		t.Fatalf("thresholds = %+v, want the observing binding's", listed.Thresholds)
+	}
+	if len(listed.Drafts) != 1 || listed.Drafts[0].Declaration.PathPrefix != "/search" {
+		t.Fatalf("expected the observing binding's draft, got %+v", listed.Drafts)
+	}
+	// Turning observation off hides drafts the store still holds.
+	stopped := inspecting
+	stopped.Spec.FieldLearning = &fieldLearningSettings{Mode: "off"}
+	stopped.Revision = 1
+	api.call("PUT", fmt.Sprintf("/api/policies/%d", observing), stopped, 200)
+	if e := a.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if stored := a.learning().snapshot(site); len(stored.Endpoints) == 0 {
+		t.Fatalf("the summaries must remain in the store for the refusal to mean anything")
+	}
+	if after := read(); len(after.Drafts) != 0 {
+		t.Fatalf("drafts listed while the application does not observe: %+v", after.Drafts)
+	}
+}
+
 func TestFieldLearningDraftCatalog(t *testing.T) {
 	t.Parallel()
 	if scope := agentOperationCatalog()["GET /api/field-learning/drafts"]; scope != "read" {
@@ -336,6 +454,12 @@ func TestFieldLearningDraftCatalog(t *testing.T) {
 // audit row recorded like every other management call.
 func TestFieldLearningDraftsThroughAgentToolkit(t *testing.T) {
 	f := newManagementReadFixture(t)
+	protection := defaultProtection()
+	protection.FieldLearning = &fieldLearningSettings{Mode: "observe"}
+	f.api.call("PUT", fmt.Sprintf("/api/sites/%d", f.siteA), map[string]any{"name": "Read app", "hostnames": []string{"read-a.test"}, "upstream": "http://127.0.0.1:9", "enabled": true, "protection": protection}, 200)
+	if e := f.a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
 	fields := []learningField{{source: "query", name: "q", value: "status:ok"}}
 	for i := 0; i < fieldLearningDefaultMinSamples; i++ {
 		client := fmt.Sprintf("client-%d", i%fieldLearningDefaultMinClients)
