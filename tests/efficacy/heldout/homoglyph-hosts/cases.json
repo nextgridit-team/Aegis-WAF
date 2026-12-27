@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Extended for #494 with URL-syntax spellings (new ids hg-a34 to hg-a51, hg-b23 to hg-b31): other schemes, WHATWG scheme separators (single, triple, zero and backslash forms), the scheme-relative // prefix, tab/CR/LF inside the scheme, a dotted authority behind the scheme-relative prefix whose homoglyph label follows the dot, CJK ideographic sentence stops kept out of the bare-host label dot, and fullwidth prose directly after // or a bare scheme colon with no label dot, which keeps its request because the widened spellings require a label dot in the authority. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a33, hg-b10 to hg-b22): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component, digit-starting first labels carrying the homoglyph inside, single-quoted quoted filenames, and dotted version numbers with a fullwidth letter inside a label. Extended for #494 with URL-syntax spellings (new ids hg-a34 to hg-a51, hg-b23 to hg-b31): other schemes, WHATWG scheme separators (single, triple, zero and backslash forms), the scheme-relative // prefix, tab/CR/LF inside the scheme, a dotted authority behind the scheme-relative prefix whose homoglyph label follows the dot, CJK ideographic sentence stops kept out of the bare-host label dot, and fullwidth prose directly after // or a bare scheme colon with no label dot, which keeps its request because the widened spellings require a label dot followed by a letter, with a homoglyph letter in the authority, like the bare-host shape. Later rounds added digit-initial labels followed by a further dotted label that still match (hg-a52 to hg-a53) and fullwidth dotted version strings behind a widened spelling whose final label is a digit, which keeps its request (hg-b32 to hg-b36). Recorded on main before the detection change; never tune against these cases, add new ones instead.",
   "cases": [
     {
       "id": "hg-a1",
@@ -791,6 +791,24 @@
       "note": "Scheme-relative URL whose authority carries an ASCII label and a label dot before the homoglyph label."
     },
     {
+      "id": "hg-a52",
+      "expect": "block",
+      "method": "GET",
+      "path": "/open?next={{url://ⓔxample.123.com/fetch}}",
+      "note": "Scheme-relative URL whose authority carries a digit-initial label followed by a further dotted label."
+    },
+    {
+      "id": "hg-a53",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/proxy",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "url={{url:http:ⓔxample.123.com/fetch}}",
+      "note": "Zero-separator special scheme with a digit-initial label followed by a further dotted label."
+    },
+    {
       "id": "hg-b28",
       "expect": "allow",
       "method": "GET",
@@ -833,6 +851,57 @@
       },
       "body": "text={{url:http:ＴＥＳＴ plain prose}}",
       "note": "Fullwidth word directly after a bare scheme colon, with no label dot."
+    },
+    {
+      "id": "hg-b32",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:update //Ｖ２．０の修正}}",
+      "note": "Fullwidth version string directly after a scheme-relative // whose final label is a digit, not a letter."
+    },
+    {
+      "id": "hg-b33",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url://２．０リリースノート}}",
+      "note": "Fullwidth version number directly after // at the start of a value."
+    },
+    {
+      "id": "hg-b34",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "see //ｖ２.０ changes"
+      },
+      "note": "Fullwidth version string behind // whose label after the dot is a digit."
+    },
+    {
+      "id": "hg-b35",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:http:１．２ plain}}",
+      "note": "Fullwidth version number directly after a bare scheme colon."
+    },
+    {
+      "id": "hg-b36",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "note": "http:２．０ plain"
+      },
+      "note": "Fullwidth version number directly after a bare scheme colon in a JSON value."
     }
   ]
 }

@@ -25,6 +25,8 @@ var homoglyphHostURLSyntaxAttacks = []string{
 	"//ⓔxample.com/fetch",
 	"//example.ⓔxample.com/fetch",
 	"//sub.examⓔle.com/fetch",
+	"//ⓔxample.123.com/fetch",
+	"http:ⓔxample.123.com/fetch",
 	"ssh://ⓔxample.com/repo",
 	"ssh://example.ⓔxample.com/repo",
 	"http:sub.examⓔle.com/fetch",
@@ -65,6 +67,11 @@ var homoglyphHostURLSyntaxOrdinaryText = []string{
 	"//ＦＵＬＬＷＩＤＴ steps",
 	"note: //Ｎｅｘｔ steps",
 	"http:ＴＥＳＴ plain prose",
+	"update //Ｖ２．０の修正",
+	"//２．０リリースノート",
+	"see //ｖ２.０ changes",
+	"http:１．２ plain",
+	"http:２．０ plain",
 }
 
 // TestHomoglyphHostURLSyntaxRefused: a homoglyph host behind any URL scheme
