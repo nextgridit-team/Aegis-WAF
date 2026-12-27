@@ -462,6 +462,9 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 			case "save_policy":
 				path = fmt.Sprintf("/api/policies/%d", args.ID)
 				pattern = "PUT /api/policies/{id}"
+			case "edit_policy":
+				path = fmt.Sprintf("/api/policies/%d/edits", args.ID)
+				pattern = "POST /api/policies/{id}/edits"
 			case "list_policies", "list_applications", "list_rules":
 				query, err := listDetailQuery(t.name, payload)
 				if err != nil {
@@ -562,5 +565,6 @@ func (a *App) agentTools() []agentTool {
 		{"block_temporary", "Place a scoped temporary block on one application for a bounded time. Input is {site_id, source_cidrs, path_prefix, ttl_seconds, reason}. This changes live traffic behavior.", "enforce", "POST", a.createTemporaryBlock, false, true},
 		{"cancel_temporary_block", "Stop an active temporary block early by id. This removes that block's protection.", "enforce", "POST", a.cancelTemporaryBlock, true, false},
 		{"save_policy", "Update an existing policy id. Input matches the management API policy payload, including revision and applications. This can immediately change protection and assignments.", "enforce", "PUT", a.savePolicy, true, true},
+		{"edit_policy", "Make one small named edit to an existing policy id without sending the whole policy. Input is {revision, edit:{kind, ...}} for add_scoped_exclusion, remove_scoped_exclusion, set_mode, set_threshold, add_rule or remove_rule. Returns the new revision and changed spec fields. This can immediately change protection.", "enforce", "POST", a.editPolicy, true, true},
 	}
 }
