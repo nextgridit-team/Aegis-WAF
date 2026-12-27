@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -19,6 +20,10 @@ type agentInvocation struct {
 	Principal                   agentPrincipal
 	Pattern, Scope              string
 	SimulationID, CandidateHash string
+	// Proposed is set on a rolled-back candidate evaluation for the proposal
+	// workflow: a key holding the propose scope may simulate an operation
+	// outside its other scopes because the evaluation changes nothing.
+	Proposed bool
 }
 type agentOperation struct {
 	Pattern string `json:"operation"`
@@ -369,12 +374,13 @@ func contractSections() (index string, docs []string) {
 
 // contractOperationEntry returns the contract text documenting one catalog
 // operation: the documentation sections naming it, or its operation-index row
-// when only the index mentions it. An empty result means it is undocumented.
+// with an explicit note when only the index mentions it. An empty result means
+// it is undocumented.
 func contractOperationEntry(op string) string {
 	index, docs := contractSections()
 	var found []string
 	for _, doc := range docs {
-		if strings.Contains(doc, op) {
+		if contractSectionHasOperation(doc, op) {
 			found = append(found, doc)
 		}
 	}
@@ -382,8 +388,8 @@ func contractOperationEntry(op string) string {
 		return strings.Join(found, "\n\n")
 	}
 	for _, ln := range strings.Split(index, "\n") {
-		if strings.Contains(ln, op) {
-			return ln
+		if contractSectionHasOperation(ln, op) {
+			return ln + "\n\n" + managementContractNoPayloadNote
 		}
 	}
 	return ""
@@ -411,4 +417,69 @@ func (a *App) addAgentContract(server *mcp.Server) {
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: input.Operation + " — required MCP scope: " + scope + "\n\n" + entry}}}, nil, nil
 	})
+}
+
+// managementContractNoPayloadNote is appended when a catalog operation has
+// only its operation-index row, so the answer does not read as complete.
+const managementContractNoPayloadNote = "no payload documentation for this route; see the full contract"
+
+// agentContractNoBodyOperations lists catalog operations that take no request
+// body, so they have no payload documentation to resolve in the contract.
+func agentContractNoBodyOperations() []string {
+	return []string{
+		"GET /api/rules/schema",
+		"POST /api/rule-feeds/{id}/import",
+		"DELETE /api/rule-feeds/{id}",
+		"DELETE /api/rules/{id}",
+	}
+}
+
+// contractRoutePattern finds route references in contract prose. A reference
+// may name one route or several verbs sharing a path (`GET/POST /sites`), and
+// the path may include the /api prefix and a query string.
+var contractRoutePattern = regexp.MustCompile(`\b((?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)(?:\s*[/,|]\s*(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS))*)\s+(/[A-Za-z0-9_{}/.-]+)`)
+
+// contractSectionHasOperation reports whether a contract section documents
+// operation, matching parsed route references rather than one prose style.
+func contractSectionHasOperation(section, operation string) bool {
+	method, path, ok := strings.Cut(operation, " ")
+	if !ok {
+		return false
+	}
+	want := contractNormalizedPath(path)
+	for _, match := range contractRoutePattern.FindAllStringSubmatch(section, -1) {
+		if contractNormalizedPath(match[2]) != want {
+			continue
+		}
+		for _, verb := range strings.FieldsFunc(match[1], func(r rune) bool {
+			return r == '/' || r == ',' || r == '|' || r == ' '
+		}) {
+			if verb == method {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// contractNormalizedPath reduces a route path to the catalog's relative form:
+// no /api prefix, placeholder names collapsed, and trailing punctuation gone.
+func contractNormalizedPath(path string) string {
+	if after, found := strings.CutPrefix(path, "/api/"); found {
+		path = "/" + after
+	}
+	path = strings.TrimRight(path, ".,;:)")
+	var b strings.Builder
+	for i := 0; i < len(path); {
+		if path[i] == '{' {
+			if end := strings.IndexByte(path[i:], '}'); end > 0 {
+				b.WriteString("{}")
+				i += end + 1
+				continue
+			}
+		}
+		b.WriteByte(path[i])
+		i++
+	}
+	return b.String()
 }
