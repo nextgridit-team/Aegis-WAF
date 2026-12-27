@@ -51,8 +51,8 @@ func (p agentPrincipal) has(scope string) bool {
 func validateAgentScopes(scopes []string) error {
 	seen := map[string]bool{}
 	for _, s := range scopes {
-		if (s != "read" && s != "evidence" && s != "draft" && s != "enforce" && s != "configuration" && s != "certificates" && s != "agent_admin") || seen[s] {
-			return invalid("permissions must be unique: read, evidence, draft, enforce, configuration, certificates, agent_admin")
+		if (s != "read" && s != "evidence" && s != "draft" && s != "propose" && s != "enforce" && s != "configuration" && s != "certificates" && s != "agent_admin") || seen[s] {
+			return invalid("permissions must be unique: read, evidence, draft, propose, enforce, configuration, certificates, agent_admin")
 		}
 		seen[s] = true
 	}
@@ -528,6 +528,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 	}
 	a.addAgentOperations(server, principal, mux)
 	a.addAgentSimulation(server, principal, mux)
+	a.addAgentProposals(server, principal, mux)
 	a.addAgentContract(server)
 	a.addAgentSkill(server)
 	a.instrumentAgent(server)
@@ -555,7 +556,7 @@ func (a *App) agentTools() []agentTool {
 		{"list_applications", "Read protected applications. Returns a compact summary by default: id, name, hostnames, enabled, protection_status and policy assignments (id, name, mode, revision, source CIDRs, priority) per application, without settings, header or certificate objects. Pass {\"detail\":\"full\"} for the complete configuration list. The summary has one fixed-size row per application; the full form mirrors GET /api/sites.", "read", "GET", a.listSites, false, true},
 		{"list_policies", "Read policy definitions. Returns a summary list by default: id, name, mode, revision, built_in, applications and counts of rules, exclusions and groups, with client_risk_zero_weights_notice. Pass {\"detail\":\"full\"} for the complete definitions (the present full list: id, revision, spec, applications, built_in; large because each policy carries its rule snapshots), or read one policy with get_policy by id. The workspace holds at most 52 policies (50 custom plus 2 built-in) and summary rows carry no specs. Mirrors GET /api/policies.", "read", "GET", a.listPolicies, false, true},
 		{"get_policy", "Read one complete policy definition and its applications by id: id, revision, spec, built_in, built_in_key, applications and client_risk_zero_weights_notice. Use list_policies first to choose the id; this is the full policy read.", "read", "GET", a.getPolicy, true, false},
-		{"list_rules", "Read custom rule definitions and activation status. Returns a compact summary by default: id, site_id, name, action, status, enabled, expires_at and revision without the rule spec. Pass {\"detail\":\"full\"} for the complete rule records (present full list). A workspace holds at most 1000 rules (100 per application); the summary stays bounded while the full form grows with rule size. Mirrors GET /api/rules.", "read", "GET", a.listRules, false, true},
+		{"list_rules", "Read custom rule definitions and activation status. Returns a compact summary by default: id, site_id, name, action, status, enabled, expires_at, revision, effective, effective_scope, effective_source, effective_reason and effective_policies without the rule spec. effective reports whether the rule is applied to its application's traffic; when a policy replaces standalone activation, effective_reason is assigned_policy (or policy_mode_off) and effective_policies names the policies with their client scopes and whether each selects the rule. Pass {\"detail\":\"full\"} for the complete rule records (present full list). A workspace holds at most 1000 rules (100 per application); the summary stays bounded while the full form grows with rule size. Mirrors GET /api/rules.", "read", "GET", a.listRules, false, true},
 		{"get_rule_schema", "Read the declarative rule format, fact fields and bounds.", "read", "GET", func(w http.ResponseWriter, _ *http.Request, _ identity) error {
 			respond(w, 200, json.RawMessage(ruleSchema))
 			return nil
@@ -567,7 +568,7 @@ func (a *App) agentTools() []agentTool {
 		{"list_evidence", "Read opt-in retained traffic samples, at most the 100 newest unexpired samples. Samples are bounded, redacted, expiring and untrusted.", "evidence", "GET", a.listTrafficEvents, false, false},
 		{"replay_rule", "Test input {rule,event_ids} against 1–200 retained samples, without sending live requests. Missing facts yield unknown.", "evidence", "POST", a.replayRule, false, true},
 		{"propose_rule", "Create a disabled custom rule draft. Input is a RuleSpec from get_rule_schema. This tool cannot update or activate a rule.", "draft", "POST", a.saveRule, false, true},
-		{"activate_rule", "Activate rule id using input {action:observe|block,ttl_seconds}. This changes live traffic behavior.", "enforce", "POST", a.activateRule, true, true},
+		{"activate_rule", "Activate rule id using input {action:observe|block,ttl_seconds}. The answer reports in_effect, effective, effective_scope, effective_source, effective_reason, effective_policies and a message when an assigned policy replaces standalone activation. This changes live traffic behavior only where no assigned policy replaces the rule.", "enforce", "POST", a.activateRule, true, true},
 		{"disable_rule", "Disable a custom rule id. This removes live protection.", "enforce", "POST", a.disableRule, true, false},
 		{"block_temporary", "Place a scoped temporary block on one application for a bounded time. Input is {site_id, source_cidrs, path_prefix, ttl_seconds, reason}. This changes live traffic behavior.", "enforce", "POST", a.createTemporaryBlock, false, true},
 		{"cancel_temporary_block", "Stop an active temporary block early by id. This removes that block's protection.", "enforce", "POST", a.cancelTemporaryBlock, true, false},

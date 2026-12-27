@@ -46,11 +46,13 @@ func (c *managedValidationCache) add(key string) {
 // validateManagedSignatures returns the same verdict as
 // compileManagedSignatures for a policy's managed-signature options, reusing
 // a memoized success for an identical set digest and engine key. Failures are
-// never cached.
+// never cached. A successful compile made here is short-lived: when no test
+// seam supplies a shared runtime, it is closed before returning so Coraza
+// releases this WAF's memoized-pattern ownership instead of keeping one
+// owner entry per saved policy change forever.
 func (a *App) validateManagedSignatures(set signatureSet, options managedSignatureOptions) error {
 	if a.testValidationCache == nil {
-		_, _, e := a.compileManagedEngine(set, options)
-		return e
+		return a.validateManagedCompile(set, options)
 	}
 	validated, e := validateManagedOptions(set, options)
 	if e != nil {
@@ -60,9 +62,24 @@ func (a *App) validateManagedSignatures(set signatureSet, options managedSignatu
 	if a.testValidationCache.has(key) {
 		return nil
 	}
-	if _, _, e = a.compileManagedEngine(set, options); e != nil {
+	if e = a.validateManagedCompile(set, options); e != nil {
 		return e
 	}
 	a.testValidationCache.add(key)
+	return nil
+}
+
+// validateManagedCompile compiles one engine family for validation and
+// releases it when this replica owns the result. A test seam returns a
+// process-wide shared runtime that other replicas still use, so it is not
+// closed here.
+func (a *App) validateManagedCompile(set signatureSet, options managedSignatureOptions) error {
+	runtime, _, e := a.compileManagedEngine(set, options)
+	if e != nil {
+		return e
+	}
+	if a.testCompileEngine == nil {
+		closeManagedRuntime(runtime)
+	}
 	return nil
 }
