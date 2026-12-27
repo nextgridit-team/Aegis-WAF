@@ -543,7 +543,7 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 			}
 			raw, _ := json.Marshal(item.Rule)
 			var rule int64
-			if e = tx.QueryRow(ctx, "INSERT INTO rules(site_id,spec) VALUES($1,$2) RETURNING id", site, raw).Scan(&rule); e != nil {
+			if e = tx.QueryRow(ctx, "INSERT INTO rules(site_id,spec,created_by,updated_by) VALUES($1,$2,$3,$3) RETURNING id", site, raw, i.Username).Scan(&rule); e != nil {
 				return e
 			}
 			if _, e = tx.Exec(ctx, "UPDATE rule_feed_items SET imported_spec=spec,rule_id=$3 WHERE feed_id=$1 AND entry_id=$2", id, item.ID, rule); e != nil {

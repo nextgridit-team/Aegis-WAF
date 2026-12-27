@@ -102,7 +102,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 		}
 		action := "rule.created"
 		if id == 0 {
-			if e := tx.QueryRow(ctx, "INSERT INTO rules(site_id,spec) VALUES($1,$2) RETURNING id", spec.Scope.SiteID, data).Scan(&id); e != nil {
+			if e := tx.QueryRow(ctx, "INSERT INTO rules(site_id,spec,created_by,updated_by) VALUES($1,$2,$3,$3) RETURNING id", spec.Scope.SiteID, data, i.Username).Scan(&id); e != nil {
 				return e
 			}
 		} else {
@@ -138,7 +138,7 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 			if e := ruleHistory(ctx, tx, id, i.Username); e != nil {
 				return e
 			}
-			if _, e := tx.Exec(ctx, "UPDATE rules SET site_id=$2,spec=$3,enabled=false,expires_at=NULL,revision=revision+1,updated_at=now() WHERE id=$1", id, spec.Scope.SiteID, data); e != nil {
+			if _, e := tx.Exec(ctx, "UPDATE rules SET site_id=$2,spec=$3,enabled=false,expires_at=NULL,revision=revision+1,updated_at=now(),updated_by=$4 WHERE id=$1", id, spec.Scope.SiteID, data, i.Username); e != nil {
 				return e
 			}
 			action = "rule.updated"
@@ -192,7 +192,7 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 			return e
 		}
 		data, _ := json.Marshal(record.Spec)
-		if _, e = tx.Exec(ctx, "UPDATE rules SET spec=$2,enabled=true,expires_at=now()+$3::integer*interval '1 second',revision=revision+1,updated_at=now() WHERE id=$1", id, data, body.TTLSeconds); e != nil {
+		if _, e = tx.Exec(ctx, "UPDATE rules SET spec=$2,enabled=true,expires_at=now()+$3::integer*interval '1 second',revision=revision+1,updated_at=now(),updated_by=$4 WHERE id=$1", id, data, body.TTLSeconds, i.Username); e != nil {
 			return e
 		}
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM policy_assignments WHERE site_id=$1)", record.Spec.Scope.SiteID).Scan(&policyBound); e != nil {
@@ -238,7 +238,7 @@ func (a *App) disableRule(w http.ResponseWriter, r *http.Request, i identity) er
 		if e := ruleHistory(ctx, tx, id, i.Username); e != nil {
 			return e
 		}
-		if _, e := tx.Exec(ctx, "UPDATE rules SET enabled=false,revision=revision+1,updated_at=now() WHERE id=$1", id); e != nil {
+		if _, e := tx.Exec(ctx, "UPDATE rules SET enabled=false,revision=revision+1,updated_at=now(),updated_by=$2 WHERE id=$1", id, i.Username); e != nil {
 			return e
 		}
 		return audit(ctx, tx, i.Username, "rule.disabled", strconv.FormatInt(id, 10))
@@ -306,7 +306,7 @@ func (a *App) rollbackRule(w http.ResponseWriter, r *http.Request, i identity) e
 		if e = ruleHistory(ctx, tx, id, i.Username); e != nil {
 			return e
 		}
-		if _, e = tx.Exec(ctx, "UPDATE rules SET site_id=$2,spec=$3,enabled=$4,expires_at=$5,revision=revision+1,updated_at=now() WHERE id=$1", id, spec.Scope.SiteID, data, enabled, expires); e != nil {
+		if _, e = tx.Exec(ctx, "UPDATE rules SET site_id=$2,spec=$3,enabled=$4,expires_at=$5,revision=revision+1,updated_at=now(),updated_by=$6 WHERE id=$1", id, spec.Scope.SiteID, data, enabled, expires, i.Username); e != nil {
 			return e
 		}
 		return audit(ctx, tx, i.Username, "rule.rolled_back", strconv.FormatInt(id, 10))
