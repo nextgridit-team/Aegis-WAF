@@ -152,11 +152,17 @@ func endedExclusionSetup(t *testing.T) endedExclusionFixture {
 // view returns one policy's current view.
 func (f endedExclusionFixture) view(id int64) policyView {
 	f.t.Helper()
-	var current policyView
-	if e := json.Unmarshal(f.api.call("GET", fmt.Sprintf("/api/policies/%d", id), nil, 200), &current); e != nil {
+	var policies []policyView
+	if e := json.Unmarshal(f.api.call("GET", "/api/policies", nil, 200), &policies); e != nil {
 		f.t.Fatal(e)
 	}
-	return current
+	for _, current := range policies {
+		if current.ID == id {
+			return current
+		}
+	}
+	f.t.Fatalf("policy %d is not in the list", id)
+	return policyView{}
 }
 
 // age moves the stored exclusion's end time one hour into the past, in the

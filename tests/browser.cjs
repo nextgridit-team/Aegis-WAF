@@ -772,11 +772,13 @@ const { execFileSync } = require("node:child_process");
       "Not in use: the application uses the policy Baseline protection (Observe), which replaces standalone rule activation",
     ).waitFor();
     await screenshot("rules-policy-bound");
-    const boundResponse = await page.request.get(
-      process.env.BROWSER_PROXY_URL + "/.env",
-      { headers: { Host: "policy.example.test", "User-Agent": "browser" } },
-    );
-    assert.equal(boundResponse.status(), 200);
+    await eventually(async () => {
+      const boundResponse = await page.request.get(
+        process.env.BROWSER_PROXY_URL + "/.env",
+        { headers: { Host: "policy.example.test", "User-Agent": "browser" } },
+      );
+      assert.equal(boundResponse.status(), 200);
+    });
     await nav("Activity").click();
     await page
       .getByRole("region", { name: "Application requests", exact: true })
