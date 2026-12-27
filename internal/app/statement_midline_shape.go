@@ -256,7 +256,7 @@ func scanQuoted(text string, start int, quote byte) (int, bool) {
 }
 
 func isWordStart(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '@' || b == '#'
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '@'
 }
 
 // isWordByte reports whether b can continue a word. Bytes from 0x80 on are

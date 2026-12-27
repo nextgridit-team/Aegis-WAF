@@ -29,6 +29,7 @@ var spellings604 = []string{
 	"foo 1 drop /* x */ table members",
 	"foo 1 drop--x\ntable members",
 	"foo 1 drop #x\ntable members",
+	"foo 1 drop#x\ntable members",
 	"foo 1 select/*x*/secret from members",
 	"foo 1 update/*x*/members set admin=1",
 	"foo 1 grant/*x*/all privileges on *.* to x",
