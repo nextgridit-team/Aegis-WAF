@@ -219,7 +219,7 @@ func TestNumberStatementHeldOutSet(t *testing.T) {
 			t.Errorf("%s: a benign numbered step or task was blocked (rules %v)", id, verdict.ruleIDs)
 		}
 	}
-	if attacks != 420 || benign < 980 {
+	if attacks != 531 || benign < 1034 {
 		t.Errorf("held-out set changed: %d attacks, %d benign", attacks, benign)
 	}
 }
