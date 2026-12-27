@@ -21,6 +21,10 @@ func TestSensitiveNameSpellingsNotConfirmed(t *testing.T) {
 		"trim(sysobjects)", "trim(syscolumns)", "trim(sysObjects)", "trim(sys_columns)",
 		"length(userpwd) > 20", "length(pa55word) = 0", "trim(lower(pa55word))",
 		"concat(name, userpwd)",
+		"trim(userpass)", "trim(dbpass)", "trim(userkey)", "trim(sessionkey)", "trim(userpin)",
+		"trim(usersalt)", "trim(usertable)", "trim(usersession)", "trim(user_session_key)",
+		"trim(user_sha_256)", "trim(user_md_5)", "trim(myhash)", "trim(dbhash)", "trim(USHA256)",
+		"trim(USHA_256)", "length(dbhash) > 0",
 	} {
 		if onlyFunctionCallExpressions([]string{value}) || isFunctionCallExpression(value) {
 			t.Errorf("confirmed %q", value)
@@ -31,9 +35,7 @@ func TestSensitiveNameSpellingsNotConfirmed(t *testing.T) {
 // TestSensitiveNameSpellingsKeepException: ordinary names, including leetspeak
 // spellings of words that merely begin like a listed word, ordinary words that
 // end in an ambiguous listed word and bare hash-algorithm fields keep the
-// exception (#565). userpass and dbpass also keep it because the pass ending
-// belongs to bypass, compass and overpass; pass, user_pass and userPass are
-// still refused.
+// exception (#565, #632).
 func TestSensitiveNameSpellingsKeepException(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{
@@ -50,7 +52,7 @@ func TestSensitiveNameSpellingsKeepException(t *testing.T) {
 		"trim(lupin)", "trim(misha)", "length(timetable) > 20",
 		"trim(commit_sha)", "trim(git_sha)", "length(sha) > 0",
 		"trim(content_md)", "trim(page_md)", "trim(md)",
-		"trim(userpass)", "trim(dbpass)",
+		"trim(mytable)",
 	} {
 		if !onlyFunctionCallExpressions([]string{value}) {
 			t.Errorf("not confirmed: %q", value)
@@ -70,9 +72,8 @@ func TestSensitiveNameListSpellingForms(t *testing.T) {
 				t.Errorf("list word %q not found in %q", word, name)
 			}
 		}
-		joined := expressionJoinedWords[word] || expressionJoinedLongWords[word]
-		if got := expressionSensitiveName("user" + word); got != joined {
-			t.Errorf("joined form of list word %q: sensitive=%v, want %v", word, got, joined)
+		if !expressionSensitiveName("user"+word) || !expressionSensitiveName("db"+word) {
+			t.Errorf("joined form of list word %q not found", word)
 		}
 		for _, spelled := range sensitiveLeetForms(word) {
 			if !expressionSensitiveName(spelled) {
@@ -135,6 +136,10 @@ func TestSensitiveNameSpellingsKeepTheirWeight(t *testing.T) {
 	for _, value := range []string{
 		"trim(pa55word)", "trim(sha256)", "trim(md5)", "trim(pw)", "trim(cred)",
 		"trim(pass)", "trim(userpwd)", "trim(sysobjects)", "trim(syscolumns)",
+		"trim(userpass)", "trim(dbpass)", "trim(userkey)", "trim(sessionkey)", "trim(userpin)",
+		"trim(usersalt)", "trim(usertable)", "trim(usersession)", "trim(user_session_key)",
+		"trim(user_sha_256)", "trim(user_md_5)", "trim(myhash)", "trim(dbhash)",
+		"trim(USHA256)", "trim(USHA_256)",
 	} {
 		result, blocked := inspectExpressionValue(t, a, runtime, options, value)
 		if !blocked {
@@ -144,6 +149,7 @@ func TestSensitiveNameSpellingsKeepTheirWeight(t *testing.T) {
 	for _, value := range []string{
 		"trim(tokenizer)", "trim(secretary)", "trim(t0kenizer)", "trim(s3cretary)",
 		"trim(pa55enger)", "trim(shared)", "trim(admin)", "trim(passenger)", "trim(credit)", "trim(cmd)",
+		"trim(mytable)",
 	} {
 		result, blocked := inspectExpressionValue(t, a, runtime, options, value)
 		if blocked || len(result.ProseWaived) == 0 {
