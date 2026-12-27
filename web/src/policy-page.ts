@@ -143,9 +143,73 @@ export function policySummary(
     ? `<div class="info-panel"><strong>Managed by policies</strong><p>${policies.map((p) => `${esc(p.name)} · ${esc(p.mode)} · ${p.source_cidrs.length ? esc(p.source_cidrs.join(", ")) : "Default / all other clients"}`).join("<br>")}</p><a href="#policies">Manage policies and application assignments</a></div>`
     : "";
 }
+type RuleSetWatchDraft = {
+  enabled: boolean;
+  window: string;
+  min: string;
+  result: string;
+};
+// The Policies page re-renders on each background poll. The watch setting is
+// a form, so edits that are still being made are kept across that render and
+// dropped once they match the stored setting again.
+const ruleSetWatchDrafts = new Map<number, RuleSetWatchDraft>();
+
+function captureRuleSetWatchDrafts(): void {
+  for (const box of document.querySelectorAll<HTMLElement>(
+    "[data-rule-set-watch]",
+  )) {
+    const id = Number(box.dataset.ruleSetWatch);
+    const enabled = box.querySelector<HTMLInputElement>(
+      'input[name="rule-set-watch-enabled"]',
+    );
+    const windowInput = box.querySelector<HTMLInputElement>(
+      'input[name="rule-set-watch-window"]',
+    );
+    const minInput = box.querySelector<HTMLInputElement>(
+      'input[name="rule-set-watch-min"]',
+    );
+    const resultInput = box.querySelector<HTMLSelectElement>(
+      'select[name="rule-set-watch-result"]',
+    );
+    if (
+      !Number.isFinite(id) ||
+      !enabled ||
+      !windowInput ||
+      !minInput ||
+      !resultInput
+    )
+      continue;
+    ruleSetWatchDrafts.set(id, {
+      enabled: enabled.checked,
+      window: windowInput.value,
+      min: minInput.value,
+      result: resultInput.value,
+    });
+  }
+}
+
+function settleRuleSetWatchDrafts(policies: Policy[]): void {
+  for (const [id, draft] of ruleSetWatchDrafts) {
+    const saved = policies.find((p) => p.id === id)?.rule_set_watch;
+    if (
+      !saved ||
+      (draft.enabled === saved.enabled &&
+        draft.window === String(saved.window_minutes) &&
+        draft.min === String(saved.min_compared_requests) &&
+        draft.result === saved.allowed_result)
+    )
+      ruleSetWatchDrafts.delete(id);
+  }
+}
+
 function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
   const w: RuleSetWatch | undefined = p.rule_set_watch;
   if (!w) return "";
+  const draft = ruleSetWatchDrafts.get(p.id);
+  const enabled = draft ? draft.enabled : w.enabled;
+  const windowValue = draft ? draft.window : String(w.window_minutes);
+  const minValue = draft ? draft.min : String(w.min_compared_requests);
+  const resultValue = draft ? draft.result : w.allowed_result;
   const latest = w.latest;
   const state = w.state;
   const cost = w.cost;
@@ -162,7 +226,11 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
           ? " The comparison is inactive: the newer set inspects no managed signatures."
           : " The comparison is inactive: the current policy inspects no managed signatures."
         : "";
-    summary = `Compared ${latest.compared} requests: ${latest.newly_blocked} would be newly blocked and ${latest.newly_allowed} blocked today would get through.${latest.decision_reason ? ` ${latest.decision_reason}` : ""}${inactive}`;
+    const dropped =
+      latest.dropped > 0
+        ? ` ${latest.dropped} comparisons were dropped before they could be counted.`
+        : "";
+    summary = `Compared ${latest.compared} requests: ${latest.newly_blocked} would be newly blocked and ${latest.newly_allowed} blocked today would get through.${latest.decision_reason ? ` ${latest.decision_reason}` : ""}${dropped}${inactive}`;
   } else if (state === "kept" && latest) {
     title = `${p.spec.name} · did not switch to ${to}`;
     summary = `${latest.decision_reason || "The watch result did not allow the switch."} Automatic switching is paused for this rule set; turn it on again to watch once more.`;
@@ -179,7 +247,7 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
       "Going back to the previous rule set stopped automatic switches until you turn them on again.";
   }
   const costText = `Watching a second set adds about ${cost.per_request_ms} ms of inspection per watched request and about ${cost.engine_memory_mib} MiB of engine memory per watched policy, per replica.`;
-  return `<div class="notice rule-set-watch-notice" role="status" data-rule-set-watch="${p.id}"><div><strong>${esc(title)}</strong><p>${esc(summary)}</p><label class="check"><input type="checkbox" name="rule-set-watch-enabled" ${w.enabled ? "checked" : ""}><span>Watch a newer rule set before switching</span></label><div class="form-grid"><label class="field">Watch for (minutes)<input type="number" name="rule-set-watch-window" min="1" max="1440" step="1" required value="${w.window_minutes}"></label><label class="field">Switch only after compared requests<input type="number" name="rule-set-watch-min" min="1" max="1000000" step="1" required value="${w.min_compared_requests}"></label><label class="field">Result that allows the switch<select name="rule-set-watch-result"><option value="clean" ${w.allowed_result === "clean" ? "selected" : ""}>No request changes outcome</option><option value="exact" ${w.allowed_result === "exact" ? "selected" : ""}>No rule matches change either</option></select></label></div><small>${esc(costText)}</small><div class="row-actions"><button type="button" class="secondary compact" data-action="save-rule-set-watch" data-id="${p.id}">Save watch setting</button></div></div></div>`;
+  return `<div class="notice rule-set-watch-notice" role="status" data-rule-set-watch="${p.id}"><div><strong>${esc(title)}</strong><p>${esc(summary)}</p><label class="check"><input type="checkbox" name="rule-set-watch-enabled" ${enabled ? "checked" : ""}><span>Watch a newer rule set before switching</span></label><div class="form-grid"><label class="field">Watch for (minutes)<input type="number" name="rule-set-watch-window" min="1" max="1440" step="1" required value="${esc(windowValue)}"></label><label class="field">Switch only after compared requests<input type="number" name="rule-set-watch-min" min="1" max="1000000" step="1" required value="${esc(minValue)}"></label><label class="field">Result that allows the switch<select name="rule-set-watch-result"><option value="clean" ${resultValue === "clean" ? "selected" : ""}>No request changes outcome</option><option value="exact" ${resultValue === "exact" ? "selected" : ""}>No rule matches change either</option></select></label></div><small>${esc(costText)}</small><div class="row-actions"><button type="button" class="secondary compact" data-action="save-rule-set-watch" data-id="${p.id}">Save watch setting</button></div></div></div>`;
 }
 export function makePoliciesPage(c: C) {
   const { api, esc } = c;
@@ -189,7 +257,9 @@ export function makePoliciesPage(c: C) {
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
+    captureRuleSetWatchDrafts();
     policies = await api<Policy[]>("/policies");
+    settleRuleSetWatchDrafts(policies);
     const assignments = c.sites().map((site) => {
       const bindings = policies
         .flatMap((p) =>

@@ -159,6 +159,7 @@ export type RuleSetWatchRun = {
   newly_blocked: number;
   newly_allowed: number;
   would_change: number;
+  dropped: number;
   decision_reason?: string;
 };
 export type RuleSetWatch = {

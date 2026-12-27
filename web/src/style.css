@@ -848,6 +848,31 @@ td small {
 .info-panel + :is(.client-risk-notice, .rule-set-update-notice, .rule-set-rollback-notice) {
   margin-top: 22px;
 }
+.rule-set-watch-notice > div {
+  flex: 1;
+  min-width: 0;
+}
+.rule-set-watch-notice .form-grid {
+  display: grid;
+  gap: 12px 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 12px;
+}
+.rule-set-watch-notice .field {
+  margin: 0;
+}
+.rule-set-watch-notice small {
+  display: block;
+  margin-top: 12px;
+}
+.rule-set-watch-notice .row-actions {
+  margin-top: 12px;
+}
+@media (max-width: 600px) {
+  .rule-set-watch-notice .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .simple-empty {
   padding: 30px;
   border: 1px dashed #dce5e8;

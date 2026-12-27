@@ -128,6 +128,7 @@ const assert = require("node:assert/strict"),
             newly_blocked: 2,
             newly_allowed: 0,
             would_change: 2,
+            dropped: 0,
             decision_reason: "Not switched: 2 requests would be newly blocked.",
           },
         },
@@ -196,6 +197,7 @@ const assert = require("node:assert/strict"),
                         newly_blocked: 0,
                         newly_allowed: 0,
                         would_change: 0,
+                        dropped: 2,
                       },
                     }
                   : { ...defaultWatch(), enabled: false, state: "stopped" },
@@ -234,12 +236,39 @@ const assert = require("node:assert/strict"),
     assert.match(secondText, /2 requests would be newly blocked/);
     assert.match(secondText, /Automatic switching is paused/);
     await page.screenshot({ path: path.join(artifacts, "light-1440.png") });
+    const card = await watchFor(1).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const inner = el.firstElementChild.getBoundingClientRect();
+      const small = el.querySelector("small").getBoundingClientRect();
+      const actions = el.querySelector(".row-actions").getBoundingClientRect();
+      const fields = [...el.querySelectorAll(".form-grid > .field")].map(
+        (field) => field.getBoundingClientRect(),
+      );
+      return {
+        cardWidth: box.width,
+        innerWidth: inner.width,
+        actionGap: actions.top - small.bottom,
+        fieldLefts: fields.map((f) => Math.round(f.left)),
+      };
+    });
+    assert.ok(
+      card.cardWidth - card.innerWidth <= 40,
+      `watch notice inner column ${card.innerWidth} of ${card.cardWidth}px card`,
+    );
+    assert.ok(
+      card.actionGap >= 11,
+      `watch notice action gap ${card.actionGap}px, want at least 12px`,
+    );
+    assert.equal(new Set(card.fieldLefts).size, 3, "three watch fields side by side");
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
       for (const theme of ["light", "dark"]) {
         await page.evaluate(async (next) => {
           document.documentElement.dataset.theme = next;
           await new Promise((resolve) => requestAnimationFrame(resolve));
+          // Let the 150 ms colour transitions finish so the capture shows the
+          // settled theme, not buttons frozen mid-transition.
+          await new Promise((resolve) => setTimeout(resolve, 250));
         }, theme);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth + 1,
@@ -251,6 +280,13 @@ const assert = require("node:assert/strict"),
         });
       }
     }
+    await page.setViewportSize({ width: 390, height: 900 });
+    const narrowLefts = await watchFor(1).evaluate((el) =>
+      [...el.querySelectorAll(".form-grid > .field")].map((field) =>
+        Math.round(field.getBoundingClientRect().left),
+      ),
+    );
+    assert.equal(new Set(narrowLefts).size, 1, "three watch fields stack at 390px");
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "light";
@@ -263,6 +299,20 @@ const assert = require("node:assert/strict"),
     await watchFor(1)
       .locator('select[name="rule-set-watch-result"]')
       .selectOption("exact");
+    // The page re-renders on its 4-second background poll; typed values stay.
+    await page.waitForTimeout(4500);
+    assert.equal(
+      await watchFor(1).locator('input[name="rule-set-watch-window"]').inputValue(),
+      "90",
+    );
+    assert.equal(
+      await watchFor(1).locator('input[name="rule-set-watch-min"]').inputValue(),
+      "5",
+    );
+    assert.equal(
+      await watchFor(1).locator('select[name="rule-set-watch-result"]').inputValue(),
+      "exact",
+    );
     await watchFor(1)
       .getByRole("button", { name: "Save watch setting", exact: true })
       .click();
@@ -277,6 +327,7 @@ const assert = require("node:assert/strict"),
     });
     const watchingText = await watchFor(1).innerText();
     assert.match(watchingText, /Compared 4 requests: 0 would be newly blocked and 0 blocked today would get through/);
+    assert.match(watchingText, /2 comparisons were dropped before they could be counted/);
     await watchFor(1)
       .getByRole("checkbox", { name: "Watch a newer rule set before switching" })
       .uncheck();
