@@ -16,8 +16,9 @@ const sqlTerminatorCommentRule = 600180
 // statement terminator and a SQL comment sign, in the spellings the rule
 // reads: dashes, a hash sign or a block comment opener, behind a single or a
 // double quote, with nothing, close-parens or white space between the quote
-// and the terminator, and the sign directly behind the terminator, or a
-// block comment opener behind white space.
+// and the terminator, the sign directly behind the terminator or a block
+// comment opener behind white space, and a quote that follows an escaped
+// quote inside the value (a doubled quote or a backslash-escaped quote).
 var sqlTerminatorCommentAttacks = []string{
 	"admin';-- ",
 	"admin';--x",
@@ -33,12 +34,22 @@ var sqlTerminatorCommentAttacks = []string{
 	"admin'));-- ",
 	"admin');--x",
 	"admin' );#",
+	"it''s admin';-- ",
+	"''admin';-- ",
+	"a''b admin');-- ",
+	"rock''n roll';-- ",
+	"it\\' admin';-- ",
+	"it\\'s admin';-- ",
+	"a\"\"b admin\";-- ",
+	"\"\"admin\";-- ",
+	"it\\\" admin\";-- ",
 }
 
 // sqlTerminatorCommentOrdinaryText is ordinary text with a semicolon behind
 // a closing quote: prose keeps white space between the terminator and the
-// sign, quoted cookie values sit in front of a pair separator, and names
-// with apostrophes carry no terminator behind the quote.
+// sign, quoted cookie values sit in front of a pair separator, names with
+// apostrophes carry no terminator behind the quote, and prose with doubled
+// quotes or contractions keeps its lone quotes.
 var sqlTerminatorCommentOrdinaryText = []string{
 	"he said 'no'; #tag",
 	"he said 'no'; -- and left",
@@ -54,6 +65,11 @@ var sqlTerminatorCommentOrdinaryText = []string{
 	"admin' #spaced",
 	"the '90s were great",
 	"don't #tag",
+	"she said ''no''; #tag",
+	"quote=''; #note",
+	"empty '' then text; #tag",
+	"don't; #tag",
+	"rock'n'roll'; #tag",
 }
 
 // sqlTerminatorCommentRequests returns one request per placement for the
