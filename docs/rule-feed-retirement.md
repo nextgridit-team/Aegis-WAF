@@ -386,6 +386,9 @@ in here.
 
 ## Facts verified for this document
 
+These are the 2026-12-08 design-time snapshot the proposal was written against;
+the shipped catalogue now carries the schema-5 descriptor and 42 recommended rules.
+
 - `python3 scripts/build-rule-feed.py --check` → `PASS: release 9, 100 individual
 rules, 133447 archive bytes`; `rules/community/release.json` records
   `sha256: dbae927c06b37d69d85762fd66d0d7a380111b43539ac4e11842ba675722ae55`.
