@@ -8415,6 +8415,867 @@
       "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "group=Blue+room&message=Please+bring+wellies+tomorrow%3B+we+will+walk+to+the+park+%28weather+permitting%29.&sent_by=Ana+Ruiz",
       "note": "Message to parents about tomorrow."
+    },
+
+    {
+      "id": "ins-001",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/claims/motor/notify",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "policy=MP-2048-71&claimant=Sam+Okafor&incident_date=2026-12-18&incident=Rear+window+smashed+overnight+in+Station+Road+car+park%2C+no+other+vehicle+involved.&estimate_gbp=284.50",
+      "note": "Motor claim notification with incident description."
+    },
+    {
+      "id": "ins-002",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/api/claims/53019",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"claim_id": "CLM/2026/53019", "policy": "HOME-118-204", "status": "open (awaiting survey)", "items": [{"room": "kitchen", "damage": "water leak under sink", "estimate": 1180.0}, {"room": "hallway", "damage": "floorboards warped", "estimate": 640.5}], "adjuster": "Dana Whitfield", "next_step": "book survey for 2027-01-08"},
+      "note": "Home claim with line items and an adjuster."
+    },
+    {
+      "id": "ins-003",
+      "category": "Insurance claims",
+      "method": "GET",
+      "path": "/claims?status=pending&type=travel&from=2026-11-01&to=2026-11-30",
+      "note": "Open travel claims for a month."
+    },
+    {
+      "id": "ins-004",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/api/claims/53019/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"author": "Dana Whitfield", "note": "Customer called to add a laptop to the luggage list (receipt attached). Excess of 75.00 GBP (policy schedule s.4.2) applies per claim; handled under claim CLM/2026/53019."},
+      "note": "Claim note recording a phone call."
+    },
+    {
+      "id": "ins-005",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/claims/travel/notify",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "policy=TR-9081-3&traveller=Ana+Ruiz&reason=Flight+BA+412+delayed+over+6+hours+at+Gate+B12%3B+hotel+receipt+attached.&amount_eur=142.80",
+      "note": "Travel delay claim."
+    },
+    {
+      "id": "ins-006",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/claims/desk/summary",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Open motor claims at 09:00: 14 total (6 awaiting survey, 3 awaiting police report; refs PR-2026-118 and PR-2026-121). 32% of claims settled within 7 days; target is 80%. Oldest claim: CLM/2026/52774, opened 2026-11-02.\n",
+      "note": "Short plain-text claims desk summary."
+    },
+    {
+      "id": "ins-007",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/api/claims",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"policy": "PET-441-0", "pet": "cat, 4 years", "incident": "swallowed a hair tie on 2026-12-14", "vet_invoice": 216.4, "currency": "EUR"},
+      "note": "Pet insurance claim."
+    },
+    {
+      "id": "ins-008",
+      "category": "Insurance claims",
+      "method": "GET",
+      "path": "/api/claims/CLM-52774?fields=claim_id,status,documents,events",
+      "note": "Partial claim read with a field mask."
+    },
+    {
+      "id": "ins-009",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/api/claims/CLM-52774/documents",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "invoice-8821.pdf", "type": "receipt", "amount": 216.4, "received": "2026-12-22"},
+      "note": "Document attached to a claim."
+    },
+    {
+      "id": "ins-010",
+      "category": "Insurance claims",
+      "method": "POST",
+      "path": "/claims/property/notify",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "policy=HOME-118-204&incident=Storm+damage+to+garden+fence+on+2026-12-19%3B+two+panels+leaning+after+gusts+of+70+km%2Fh.&estimate_gbp=390",
+      "note": "Storm damage notification."
+    },
+    {
+      "id": "law-001",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/matters/2026-118/notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Order+to+disclose+documents&note=The+judge+directed+both+parties+to+disclose+the+contract+drafts+by+2027-01-15.%0ANo+costs+order+was+made.&author=M.+Chen",
+      "note": "Matter note after a case management hearing."
+    },
+    {
+      "id": "law-002",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/api/matters/2026-118/filings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"filing": "Statement of claim", "court": "Example County Court", "case_no": "CC-2026-004118", "filed": "2026-12-20", "parties": ["Harbour Supplies Ltd", "North Quay Logistics Ltd"], "relief": "unpaid invoice of 18,420.00 GBP plus interest under s.35A of the Senior Courts Act 1981 (and costs, CPR 44.2)", "fee": 455.0},
+      "note": "Claim form filing record."
+    },
+    {
+      "id": "law-003",
+      "category": "Legal case files",
+      "method": "GET",
+      "path": "/matters?status=open&court=family&hearing_from=2027-01-01",
+      "note": "Open family matters with hearings next year."
+    },
+    {
+      "id": "law-004",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/api/matters/2026-118/hearings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2027-02-11T10:30:00Z", "room": "Courtroom 3", "judge": "HHJ Example", "purpose": "Case management conference (CPR 29; bundle per PD 55B para 6.4)", "attendees": ["M. Chen", "R. Patel"]},
+      "note": "Listing details of a hearing."
+    },
+    {
+      "id": "law-005",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/api/tasks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"matter": "2026-118", "task": "Draft witness statement of the site manager", "due": "2027-01-09", "assignee": "R. Patel", "estimate_min": 90},
+      "note": "Task on a legal matter."
+    },
+    {
+      "id": "law-006",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/matters/2026-118/summary",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Hearing 2027-02-11 at 10:30 in Courtroom 3 (HHJ Example). Bundle due 14 days before (2027-01-28); CPR 31.5 applies. Opponent's solicitors asked for a two-week extension; client instructed us to agree.\n",
+      "note": "Short matter summary."
+    },
+    {
+      "id": "law-007",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/api/matters",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"client": "Example Holdings", "matter_type": "licensing", "ref": "2026-121", "description": "Premises licence variation for a cafe at 14 Market Street, Springfield (hours 07:00-23:00; sale of alcohol 11:00-22:30 Mon-Sun)", "opened": "2026-12-21"},
+      "note": "New licensing matter."
+    },
+    {
+      "id": "law-008",
+      "category": "Legal case files",
+      "method": "GET",
+      "path": "/api/matters/2026-121?include=parties,deadlines,tasks",
+      "note": "Matter read with related records."
+    },
+    {
+      "id": "law-009",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/matters/2026-121/enquiry",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Application+fee&message=Is+the+100+GBP+band+the+fee+band+for+a+variation+with+licensable+activities+after+23%3A00%3F&from=clerk%40example.com",
+      "note": "Enquiry about a licence fee band."
+    },
+    {
+      "id": "law-010",
+      "category": "Legal case files",
+      "method": "POST",
+      "path": "/api/forms/court-fee",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"form": "N461", "court": "County Court", "claim_value": 18420.0, "fee_band": "over 10,000 up to 200,000", "fee": 455.0},
+      "note": "Court fee form calculation."
+    },
+    {
+      "id": "trn-001",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/rail/incidents",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "line=R1&time=07%3A42&location=Junction+44&delay_min=12&cause=Signal+fault+between+platforms+2+and+3%3B+crew+restored+service+by+07%3A58.&severity=minor",
+      "note": "Line incident note."
+    },
+    {
+      "id": "trn-002",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/api/services/2026-12-22",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"train": "IC 214", "route": "Example Central to Springfield", "stops": [{"station": "Example South", "sched": "08:12", "actual": "08:13"}, {"station": "River Cross", "sched": "08:29", "actual": "08:33"}], "stock": "4-car DMU", "platform": 5},
+      "note": "Service running record with actuals."
+    },
+    {
+      "id": "trn-003",
+      "category": "Rail and transit operations",
+      "method": "GET",
+      "path": "/timetables/line-r1?direction=north&date=2027-01-04&after=07:00",
+      "note": "Timetable for a line after a time."
+    },
+    {
+      "id": "trn-004",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/api/depots/3/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"note": "Carriage 4412 moved to bay 2 for brake pads (parts delivered 2026-12-21). Inspection due 2027-01-03.", "author": "Lee Park"},
+      "note": "Depot maintenance note."
+    },
+    {
+      "id": "trn-005",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/rail/delay-log",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "line=R3&date=2026-12-22&minutes=8&reason=Heavy+rain+caution+for+60+minutes+over+the+river+bridge.%0ALine+back+to+schedule+with+the+09%3A15+service.",
+      "note": "Delay log entry."
+    },
+    {
+      "id": "trn-006",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/rail/daily-summary",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Tuesday 22 December: 214 services ran (98% of timetable), 207 on time, 5 delayed under 10 minutes, 2 cancelled. Oldest outstanding delay claim: 2026-12-14 (ref D-4419).\n",
+      "note": "Short daily operating summary."
+    },
+    {
+      "id": "trn-007",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/api/requests",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "delay claim", "ref": "D-4420", "journey": "2026-12-18 IC214", "delay_min": 22, "ticket": "T-99381", "contact": "r.patel@example.com"},
+      "note": "Passenger delay claim."
+    },
+    {
+      "id": "trn-008",
+      "category": "Rail and transit operations",
+      "method": "GET",
+      "path": "/api/incidents?line=R1&from=2026-12-01&to=2026-12-31&severity=major",
+      "note": "Major incidents on one line for a month."
+    },
+    {
+      "id": "trn-009",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/rail/announcements",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "line=R2&text=Good+evening.+Services+from+Platform+4+are+running+up+to+6+minutes+late+because+of+a+points+failure+at+Kings+Junction.&until=21%3A30",
+      "note": "Passenger announcement."
+    },
+    {
+      "id": "trn-010",
+      "category": "Rail and transit operations",
+      "method": "POST",
+      "path": "/api/maintenance/44",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"asset": "points 44", "type": "preventive", "work": "lubricate and check switch blades (points 44, track 2A)", "window": "2027-01-04T01:00:00Z to 04:00:00Z", "permit": "POS-2027-012"},
+      "note": "Planned maintenance on a track asset."
+    },
+    {
+      "id": "bld-001",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/sites/7/daily-logs",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-22&weather=dry%2C+4+%C2%B0C&trade=concrete&work=Pour+ground+footing+grid+B%2FC+%28~18+m%C2%B3+C30%2F37%2C+1200+x+2400+x+450+mm%29+from+pump+2.%0ATwo+cube+samples+taken+for+7-day+test+%28BS+EN+12390-3%29.&hours=6",
+      "note": "Concrete pour daily log."
+    },
+    {
+      "id": "bld-002",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/api/permits/2026-441",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"permit": "BP-2026-441", "site": "14 Market Street", "work": "Single-storey rear extension", "inspector": "D. Osei", "inspected": "2026-12-22", "result": "passed", "notes": ["Damp proof course continuous", "Foundation depth approx. 1.2 m below ground"]},
+      "note": "Building control inspection result."
+    },
+    {
+      "id": "bld-003",
+      "category": "Construction site logs and permits",
+      "method": "GET",
+      "path": "/sites?status=active&region=east&trade_id=14",
+      "note": "Active sites in a region."
+    },
+    {
+      "id": "bld-004",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/api/sites/7/snags",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"items": [{"id": "S-12", "room": "Hall", "issue": "skirting board gap 6 mm", "status": "open"}, {"id": "S-13", "room": "Kitchen", "issue": "socket cover missing next to sink", "status": "open"}], "raised_by": "Site manager"},
+      "note": "Snag list for a site."
+    },
+    {
+      "id": "bld-005",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/api/deliveries",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"site": 7, "date": "2026-12-22", "supplier": "Example Quarry Ltd", "material": "sharp sand", "qty": "24 t", "ticket": "DQ-8812", "vehicle": "REG EXAMPLE 1"},
+      "note": "Delivery ticket."
+    },
+    {
+      "id": "bld-006",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/sites/7/reports",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Day log 2026-12-22: 9 on site (4 bricklayers, 2 groundworkers, 2 electricians, 1 foreman). Foundation 60% complete; concrete C30/37 pour scheduled 08:00 on 2026-12-23. No incidents. Scaffold inspection overdue from 2026-12-19, booked for Thursday.\n",
+      "note": "Short site day report."
+    },
+    {
+      "id": "bld-007",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/sites/7/rfi",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "subject=Sump+pump+discharge+point&message=The+drawings+show+the+sump+discharging+to+the+rear+soakaway+but+the+landscape+plan+shows+a+rain+bed.+Please+confirm+the+outfall+for+the+permit.&raised_by=R.+Kim",
+      "note": "Request for information on site."
+    },
+    {
+      "id": "bld-008",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/api/inspections",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"id": "INS-7720", "permit": "BP-2026-441", "stage": "pre-pour", "date": "2026-12-22", "checklist": [{"item": "rebar spacing 200 mm c/c", "ok": true}, {"item": "cover blocks 40 mm", "ok": true}], "outcome": "approved"},
+      "note": "Pre-pour inspection checklist."
+    },
+    {
+      "id": "bld-009",
+      "category": "Construction site logs and permits",
+      "method": "GET",
+      "path": "/api/permits?status=pending&from=2026-12-01",
+      "note": "Pending permits since a date."
+    },
+    {
+      "id": "bld-010",
+      "category": "Construction site logs and permits",
+      "method": "POST",
+      "path": "/sites/7/incidents",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-22&time=13%3A10&person=Contractor+electrician&detail=Minor+cut+to+left+hand+from+an+offcut+of+trunking+%28first+aid+kit+used%29.%0ANo+further+treatment+needed.&reported_to=Foreman",
+      "note": "Minor first-aid incident."
+    },
+    {
+      "id": "min-001",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/quarry/blast-logs",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "bench=B3&date=2026-12-22&holes=42&depth_m=12.5&explosive=ANFO+18+kg%2Fhole&delay_ms=25&area=Zone+2+north&blast_time=14%3A05",
+      "note": "Blast log entry."
+    },
+    {
+      "id": "min-002",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/api/crusher/production",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-22", "plant": "Crusher 1", "feed_t": 1240, "output_20mm_t": 520, "output_10mm_t": 405, "waste_t": 315, "runtime_h": 9.5},
+      "note": "Crusher production numbers."
+    },
+    {
+      "id": "min-003",
+      "category": "Mining and quarry operations",
+      "method": "GET",
+      "path": "/quarry/batches?grade=G2&from=2026-12-01&to=2026-12-22",
+      "note": "Batches of one grade in a date range."
+    },
+    {
+      "id": "min-004",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/api/blocks/118/assay",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"block": "118", "sample_id": "S-7712", "weights": {"au_g_t": 1.24, "cu_pct": 0.42, "as_ppm": 12}, "lab": "Example Assay Labs", "received": "2026-12-21"},
+      "note": "Assay result for a block."
+    },
+    {
+      "id": "min-005",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/quarry/safety-notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "area=Access+road&note=Haul+truck+14+reported+loose+material+on+the+ramp+after+the+09%3A00+shift+change%3B+cleared+and+signposted.&author=A.+Silva",
+      "note": "Safety note about a haul road."
+    },
+    {
+      "id": "min-006",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/quarry/daily-report",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Shift A, 22 December: processed 1,240 t of G2 feed (recovery 74.6%); 925 t of saleable 10/20 mm; 315 t to stockpile. Diesel use 412 L (0.33 L/t). Nearest adverse event: rockfall on bench B3 at 11:20, no injuries, area closed 40 minutes.\n",
+      "note": "Daily quarry report."
+    },
+    {
+      "id": "min-007",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/api/environmental",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"site": "Quarry 2", "date": "2026-12-22", "pm10_ug_m3": 38, "noise_db": 52, "wind_m_s": 4.2, "limit_pm10": 50, "status": "compliant"},
+      "note": "Environmental monitoring record."
+    },
+    {
+      "id": "min-008",
+      "category": "Mining and quarry operations",
+      "method": "GET",
+      "path": "/api/stockpiles?site=2&material=20mm",
+      "note": "Stockpiles for one product."
+    },
+    {
+      "id": "min-009",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/api/drills",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-19", "type": "controlled blasting", "bench": "B4", "holes": 36, "shotfirer": "P. Novak", "permit": "BL-2026-114", "result": "successful"},
+      "note": "Blasting record."
+    },
+    {
+      "id": "min-010",
+      "category": "Mining and quarry operations",
+      "method": "POST",
+      "path": "/quarry/hours",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-22&hours=09%3A30&reason=Loaded+2+extra+trucks+for+the+Station+Road+contract+before+the+forecast+snow.&approved_by=Site+manager",
+      "note": "Extended operating hours request."
+    },
+    {
+      "id": "txt-001",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/styles/4412/specs",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "style=4412&garment=Men%27s+chore+jacket&fabric=12+oz+cotton+canvas+%2870%25+cotton+%2F+30%25+linen%3B+410+g%2Fm%C2%B2%29&sizes=S-XXL&colors=indigo%2Clinnet&dye_lot=DL-2026-114",
+      "note": "Style specification."
+    },
+    {
+      "id": "txt-002",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/api/cutting-orders/8891",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"style": "4412", "color": "indigo", "sizes": [{"size": "S", "qty": 120}, {"size": "M", "qty": 260}, {"size": "L", "qty": 240}], "plies": 42, "marker": "M-4412-A", "fabric_m": 612.5},
+      "note": "Cutting order."
+    },
+    {
+      "id": "txt-003",
+      "category": "Textile and apparel production",
+      "method": "GET",
+      "path": "/styles?season=FW27&stage=sewing",
+      "note": "Styles in production by stage."
+    },
+    {
+      "id": "txt-004",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/api/quality-checks/8891",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-22", "check": "stitch density", "spec": "12-14 stitches per inch", "measured": [12, 13, 12, 14], "defects": 2, "defect_notes": "Two skipped stitches at left cuff on unit 118"},
+      "note": "Quality check result."
+    },
+    {
+      "id": "txt-005",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/styles/4412/dye-lots",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "lot=DL-2026-114&weight_kg=480&shade=indigo+medium&lot_approval=conditional&note=Slight+red-tone+shift+compared+with+DL-2026-102%3B+approved+for+chore+jackets+only+after+wash+test.",
+      "note": "Dye lot approval."
+    },
+    {
+      "id": "txt-006",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/factory/floor-report",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Line 2 (chore jackets, 4412): 84 completed today, target 90. Sewing machines 4 and 9 stopped for thread tension (20 min total). Fabric roll F-119 has a 1.5 m misweave near the selvedge - flagged to cutting.\n",
+      "note": "Floor production report."
+    },
+    {
+      "id": "txt-007",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/api/purchase-orders",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"po": "PO-2027-014", "supplier": "Example Textiles", "item": "12 oz cotton canvas", "color": "dyed indigo", "weight_g_m2": 410, "rolls": 18, "total_m": 903.0, "eta": "2027-01-12"},
+      "note": "Fabric purchase order."
+    },
+    {
+      "id": "txt-008",
+      "category": "Textile and apparel production",
+      "method": "GET",
+      "path": "/api/fabric-rolls/F-119",
+      "note": "Read one fabric roll."
+    },
+    {
+      "id": "txt-009",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/styles/4412/care-label",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "label=Machine+wash+warm+%2840+%C2%B0C%29+with+like+colors%3B+do+not+bleach%3B+tumble+dry+low.+Warm+iron+if+needed.&market=US",
+      "note": "Care label text."
+    },
+    {
+      "id": "txt-010",
+      "category": "Textile and apparel production",
+      "method": "POST",
+      "path": "/api/samples/4412",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"type": "fit sample", "size": "M", "model": "size M dummy", "measurements": {"chest_cm": 60.5, "waist_cm": 56.0, "length_cm": 70.0}, "comments": "Shoulder seam sits 1 cm back; adjust pattern for production."},
+      "note": "Fit sample measurements."
+    },
+    {
+      "id": "fds-001",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/kitchens/12/temperature-logs",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "unit=Fridge+2&date=2026-12-22&time=07%3A15&temp_c=3.2&checked_by=Ana+Ruiz&action=None+required",
+      "note": "Fridge temperature log."
+    },
+    {
+      "id": "fds-002",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/api/inspections/2026-442",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"premises": "Example Bistro, 9 High Street", "date": "2026-12-22", "inspector": "J. Halvorsen", "outcome": "improvement required", "findings": [{"area": "cold room", "issue": "hand-wash basin had no warm water", "severity": "minor"}, {"area": "dry store", "issue": "flour spilled behind shelving", "severity": "minor"}]},
+      "note": "Food hygiene inspection result."
+    },
+    {
+      "id": "fds-003",
+      "category": "Food safety and kitchen inspections",
+      "method": "GET",
+      "path": "/kitchens?district=north&last_inspection_from=2026-11-01",
+      "note": "Kitchens in a district by last inspection."
+    },
+    {
+      "id": "fds-004",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/api/allergen-records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"menu_item": "Chicken biryani", "serves": 4, "allergens": ["celery", "milk", "mustard"], "may_contain": ["nuts"], "checked_by": "Chef M. Ali", "date": "2026-12-22"},
+      "note": "Allergen record for a dish."
+    },
+    {
+      "id": "fds-005",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/kitchens/12/cleaning-log",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "area=Prep+table&date=2026-12-22&time=12%3A40&product=Food-safe+sanitiser+%28200+ppm%29&sign=K.+Sato",
+      "note": "Cleaning log entry."
+    },
+    {
+      "id": "fds-006",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/kitchens/12/reports",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Closing check 22 Dec: all fridges in range (cold room 3.1 °C, raw meat 2.4 °C, salad 4.5 °C; checks done 100%). Hothold: soup 65 °C, gravy 68 °C. Hand-wash sink in the dishwash area is still slow to drain; maintenance called.\n",
+      "note": "Closing temperature and cleaning report."
+    },
+    {
+      "id": "fds-007",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/api/haccp/plan",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"kitchen": 12, "version": "2026.4", "steps": [{"step": "receive chilled goods", "ccp": true, "limit": "<= 5 C", "monitor": "probe each delivery"}, {"step": "cook poultry", "ccp": true, "limit": ">= 75 C for 30 s", "monitor": "probe thickest part"}]},
+      "note": "HACCP plan with critical control points."
+    },
+    {
+      "id": "fds-008",
+      "category": "Food safety and kitchen inspections",
+      "method": "GET",
+      "path": "/api/temperature-logs?unit=Fridge+2&date=2026-12-22",
+      "note": "Temperature logs for one unit and day."
+    },
+    {
+      "id": "fds-009",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/kitchens/12/pests",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "date=2026-12-22&pest_contractor=Example+Pest+Services&visited=true&findings=No+signs+in+kitchen+or+dry+store+%28score+2%2F5%2C+next+audit+2027-01%29.+One+sticky+pad+under+the+back+stair+replaced.&next_visit=2027-01-19",
+      "note": "Pest control visit record."
+    },
+    {
+      "id": "fds-010",
+      "category": "Food safety and kitchen inspections",
+      "method": "POST",
+      "path": "/api/training/records",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"employee": "K. Sato", "course": "Food hygiene level 2", "completed": "2026-12-18", "expires": "2029-12-18", "certificate": "FH-44190"},
+      "note": "Food hygiene training record."
+    },
+    {
+      "id": "frt-001",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/shipments/SE-2026-118/entry",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "incoterm=CIF&origin=Felixstowe%2C+GB&hs_code=8471.30.00&goods=50+tablet+computers+%28ADP+machines%2C+HS+8471.30.00%3B+net+1%2C010.5+kg%29&gross_kg=1120.5&value_eur=14250.00",
+      "note": "Customs entry line."
+    },
+    {
+      "id": "frt-002",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/api/customs/declarations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"declaration": "IMP-2026-8821", "importer": "Example Retail Ltd", "consignor": "Example Electronics GmbH", "invoice": "INV-2026-8812", "currency": "EUR", "invoice_total": 14250.0, "freight": 320.0, "insurance": 45.0, "terms": "CIF"},
+      "note": "Customs declaration with charges."
+    },
+    {
+      "id": "frt-003",
+      "category": "Freight forwarding and customs",
+      "method": "GET",
+      "path": "/shipments?status=in_transit&port=Hamburg",
+      "note": "Shipments in transit to a port."
+    },
+    {
+      "id": "frt-004",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/api/containers",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"number": "EXAU 123456 7", "seal": "S-88419", "type": "40 HC (high cube)", "gross_kg": 11860, "tare_kg": 3740, "shipment": "SE-2026-118"},
+      "note": "Container record."
+    },
+    {
+      "id": "frt-005",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/shipments/SE-2026-118/notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "note=Carrier+advised+ETA+at+Rotterdam+is+2027-01-06+%28two+days+later%29+due+to+weather+in+the+Channel.&author=O.+Bakker",
+      "note": "Shipment note."
+    },
+    {
+      "id": "frt-006",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/shipping/daily-report",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "22 December: 18 containers sailing, 4 cleared, 2 held for document check (DR-118, DR-121). Yard occupancy 71% (48 of 68 slots). Empty returns: 6 booked for tomorrow morning.\n",
+      "note": "Shipping daily report."
+    },
+    {
+      "id": "frt-007",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/api/bookings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"booking": "BK-2027-004", "carrier": "Example Line", "vessel": "MV North Star 4", "voyage": "NS427E", "etd": "2027-01-08", "pol": "Rotterdam", "pod": "New York", "equipment": "2 x 40 HC"},
+      "note": "Sailing booking."
+    },
+    {
+      "id": "frt-008",
+      "category": "Freight forwarding and customs",
+      "method": "GET",
+      "path": "/api/declarations/IMP-2026-8821?fields=status,charges,documents",
+      "note": "Partial declaration read."
+    },
+    {
+      "id": "frt-009",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/api/charges",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"declaration": "IMP-2026-8821", "duty": 285.0, "import_vat": 2850.0, "agent_fee": 65.0, "deferment": "CDS-4412"},
+      "note": "Declaration charge breakdown."
+    },
+    {
+      "id": "frt-010",
+      "category": "Freight forwarding and customs",
+      "method": "POST",
+      "path": "/shipments/SE-2026-118/documents",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "doc=packing+list&pages=3&received=2026-12-22&checked_by=O.+Bakker&remark=All+cartons+numbered+1+to+50%3B+weight+tally+matches+the+invoice.",
+      "note": "Document received note."
+    },
+    {
+      "id": "uni-001",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/api/applications/2027-04118",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"programme": "BSc Computer Science (UCAS G400)", "applicant": "Maya Lindqvist", "qualifications": [{"subject": "Mathematics (with Mechanics)", "grade": "A", "level": "A2"}, {"subject": "Physics", "grade": "B", "level": "A2"}], "personal_statement": "I built a small weather station with a Raspberry Pi and published the data on my school intranet."},
+      "note": "Admissions application."
+    },
+    {
+      "id": "uni-002",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/admissions/enquiries",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "ref=2027-04118&subject=Deadline+for+transcripts&message=Do+you+accept+a+scanned+transcript+by+e-mail%2C+or+must+the+school+send+it+directly%3F&from=maya%40example.com",
+      "note": "Admissions enquiry."
+    },
+    {
+      "id": "uni-003",
+      "category": "University admissions and transcripts",
+      "method": "GET",
+      "path": "/programmes/bsc-cs?year=2027&faculty=science",
+      "note": "Programme catalogue entry."
+    },
+    {
+      "id": "uni-004",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/api/enrolments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"student": "S-2026-7741", "course": "CS101", "term": "2027-spring", "credits": 6, "sections": ["L1", "T3"], "status": "enrolled"},
+      "note": "Course enrolment."
+    },
+    {
+      "id": "uni-005",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/api/grades/CS101",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"course": "CS101", "term": "2026-autumn", "assessments": [{"name": "midterm", "weight": 30, "score": 78}, {"name": "project", "weight": 40, "score": 88}, {"name": "exam", "weight": 30, "score": 71}], "final": 80},
+      "note": "Grade breakdown for a course."
+    },
+    {
+      "id": "uni-006",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/registrar/notices",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Spring 2027 registration opens 2027-01-11 for final-year students and 2027-01-13 for all others. Late fee of 25 EUR (about 8% of the course fee) applies from 2027-01-27. CS101 tutorials move to Room B2-14 from week 2.\n",
+      "note": "Registrar notice."
+    },
+    {
+      "id": "uni-007",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/api/timetables",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"course": "CS101", "term": "2027-spring", "events": [{"type": "lecture", "day": "Mon", "time": "10:00-12:00", "room": "A1-02"}, {"type": "tutorial", "day": "Wed", "time": "14:00-15:00", "room": "B2-14"}]},
+      "note": "Course timetable."
+    },
+    {
+      "id": "uni-008",
+      "category": "University admissions and transcripts",
+      "method": "GET",
+      "path": "/api/courses/CS101?term=2027-spring",
+      "note": "Course read for a term."
+    },
+    {
+      "id": "uni-009",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/api/appeals",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"student": "S-2026-7741", "course": "CS101", "assessment": "exam", "claimed_grade": 74, "reason": "Question 4(a) (20 marks) was marked against the 2025 rubric instead of the 2026 one.", "deadline": "2027-01-15"},
+      "note": "Grade appeal."
+    },
+    {
+      "id": "uni-010",
+      "category": "University admissions and transcripts",
+      "method": "POST",
+      "path": "/registrar/letters",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "student=S-2026-7741&type=proof+of+enrolment&recipient=Example+Bank&delivery=email&note=Needed+for+the+student+loan+application+before+2027-01-10.",
+      "note": "Request for a registrar letter."
+    },
+    {
+      "id": "mun-001",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/city/permits/2026-7712",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "permit=Event+on+public+land&location=Market+Square+%28north+side%29%2C+permit+ref.+EL%2F2026%2F7712&date=2027-05-15&hours=09%3A00-18%3A00&expected_attendance=450&applicant=Example+Chamber+of+Commerce",
+      "note": "Event permit application."
+    },
+    {
+      "id": "mun-002",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/api/waste-routes/12",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-22", "vehicle": "WR-04", "crew": ["T. Novak", "L. Byrne"], "stops": [{"street": "Elm Road", "bins": 42, "weight_kg": 1840}, {"street": "Quay Lane", "bins": 18, "weight_kg": 790}], "tonnes_total": 2.63, "type": "general"},
+      "note": "Waste collection round record."
+    },
+    {
+      "id": "mun-003",
+      "category": "Municipal services and permits",
+      "method": "GET",
+      "path": "/city/requests?category=street_lighting&ward=3&status=open",
+      "note": "Open street lighting requests in a ward."
+    },
+    {
+      "id": "mun-004",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/api/council/notices",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"title": "Road closure - Station Road", "dates": "2027-01-05 to 2027-01-09", "reason": "Water main replacement (contract WM/2027/04; expected duration 5 days)", "effect": "No through traffic between Market Square and Mill Lane; signed diversion via Quay Road.", "contact": "works@example.com"},
+      "note": "Council road closure notice."
+    },
+    {
+      "id": "mun-005",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/city/requests",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "category=pothole&location=Corner+of+Mill+Lane+and+Elm+Road&detail=Roughly+40+cm+wide+and+8+cm+deep+%28about+0.3+m%C2%B2%29%3B+cyclists+swerve+around+it.&reporter=Resident&contact=anon%40example.com",
+      "note": "Resident pothole report."
+    },
+    {
+      "id": "mun-006",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/city/daily-brief",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "Refuse rounds 1-8 running on schedule (98% of households served). Round 12 missed the top of Hill Road (blocked by parked van) and will return tomorrow 06:30. Two street lights out on Quay Lane, both on the same feeder, crew booked for 2026-12-23.\n",
+      "note": "Municipal daily operations brief."
+    },
+    {
+      "id": "mun-007",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/api/licenses/2026-3341",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"licence": "2026-3341", "type": "street trading", "holder": "Example Coffee Cart", "location": "Outside 12 High Street", "days": ["Mon", "Tue", "Wed", "Thu", "Fri"], "hours": "07:30-15:00", "fee": 640.0, "status": "granted"},
+      "note": "Street trading licence."
+    },
+    {
+      "id": "mun-008",
+      "category": "Municipal services and permits",
+      "method": "GET",
+      "path": "/api/permits/2026-7712",
+      "note": "Read one permit application."
+    },
+    {
+      "id": "mun-009",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/city/events/2026-118/notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "note=Organisers+asked+to+move+the+stage+2+m+west+so+the+emergency+exit+stays+clear.+Approved+by+the+safety+officer+on+2026-12-19.&officer=R.+Delgado",
+      "note": "Event safety note."
+    },
+    {
+      "id": "mun-010",
+      "category": "Municipal services and permits",
+      "method": "POST",
+      "path": "/api/playgrounds/5/inspections",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"playground": "Elm Road", "date": "2026-12-22", "inspector": "S. Okafor", "items": [{"item": "swing A-frame bolts", "ok": true}, {"item": "climbing frame handrail", "ok": false, "note": "loose bracket, area taped off"}], "outcome": "minor repairs needed"},
+      "note": "Playground inspection."
     }
 
   ]

@@ -2,50 +2,56 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // heldOutBody returns a recorded case's request body as tests/efficacy.py
 // sends it: "body" after template expansion, or "body_json" expanded and
-// marshalled (jsonBody reports which). A case with neither has an empty body.
-func heldOutBody(testCase map[string]any) (body string, jsonBody bool, e error) {
+// rendered with the harness's own JSON rendering. A case with neither
+// has an empty body.
+func heldOutBody(testCase map[string]any) (string, error) {
 	if raw, ok := testCase["body"].(string); ok {
-		body, e = expandHeldOutTemplates(raw)
-		return body, false, e
+		return expandHeldOutTemplates(raw)
 	}
 	document, ok := testCase["body_json"]
 	if !ok {
-		return "", false, nil
+		return "", nil
 	}
 	expanded, e := expandHeldOutJSON(document)
 	if e != nil {
-		return "", false, fmt.Errorf("body_json: %w", e)
+		return "", fmt.Errorf("body_json: %w", e)
 	}
-	encoded, e := json.Marshal(expanded)
+	encoded, e := marshalHeldOutJSON(expanded)
 	if e != nil {
-		return "", false, fmt.Errorf("body_json: %w", e)
+		return "", fmt.Errorf("body_json: %w", e)
 	}
-	return string(encoded), true, nil
+	return encoded, nil
 }
 
 // heldOutRequestBody returns a case's body as heldOutBody does, or, for a
 // case with neither "body" nor "body_json", its "multipart" parts rendered
 // as tests/efficacy.py renders them (corpus_request_body).
-func heldOutRequestBody(t *testing.T, testCase map[string]any) (body string, jsonBody, multipartBody bool, e error) {
+func heldOutRequestBody(t *testing.T, testCase map[string]any) (string, error) {
 	t.Helper()
+	if _, hasGenerate := testCase["generate"]; hasGenerate {
+		// The harness sends a generated body here; the walker has no
+		// rendering for one, so it must fail loudly instead of
+		// inspecting an empty body.
+		t.Fatalf("%s: a generated body has no walker rendering", testCaseString(testCase, "id"))
+	}
 	_, hasBody := testCase["body"]
 	_, hasJSON := testCase["body_json"]
 	if parts, ok := testCase["multipart"].([]any); ok && !hasBody && !hasJSON {
-		return heldOutMultipartBody(t, parts), false, true, nil
+		return heldOutMultipartBody(t, parts), nil
 	}
-	body, jsonBody, e = heldOutBody(testCase)
-	return body, jsonBody, false, e
+	return heldOutBody(testCase)
 }
 
 // heldOutHeaders returns a recorded case's headers with {{...}} templates
@@ -74,9 +80,10 @@ func heldOutHeaders(testCase map[string]any) (map[string]string, error) {
 
 // heldOutRequest builds the request a recorded held-out case describes, as
 // tests/efficacy.py sends it: method, expanded path, body and Content-Type
-// (the case's own, else application/json for body_json, else the corpus
-// multipart type for multipart parts, else a form type for a plain body).
-// A template that fails to expand fails the test.
+// (the case's own, else the corpus multipart type for multipart parts,
+// else application/octet-stream, the default the harness's held-out loop
+// applies to every case that carries a body). A template that fails to
+// expand fails the test.
 func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	t.Helper()
 	id := testCaseString(testCase, "id")
@@ -91,28 +98,32 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	if path == "" {
 		path = "/"
 	}
-	body, jsonBody, multipartBody, e := heldOutRequestBody(t, testCase)
+	body, e := heldOutRequestBody(t, testCase)
 	if e != nil {
 		t.Fatalf("%s: %v", id, e)
 	}
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, strings.NewReader(body))
 	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 	r.Header.Set("Accept", "text/html")
-	_, hasHeaders := testCase["headers"].(map[string]any)
 	headers, headerErr := heldOutHeaders(testCase)
 	if headerErr != nil {
 		t.Fatalf("%s: %v", id, headerErr)
 	}
+	// The harness's held-out loop sends every case whose body is not None
+	// as application/octet-stream when no Content-Type is recorded;
+	// multipart parts carry the corpus boundary type, which corpus_headers
+	// sets before that default applies.
+	_, hasBody := testCase["body"]
+	_, hasJSON := testCase["body_json"]
+	_, hasParts := testCase["multipart"]
 	contentType, hasContentType := headers["Content-Type"]
 	switch {
 	case hasContentType:
 		r.Header.Set("Content-Type", contentType)
-	case jsonBody:
-		r.Header.Set("Content-Type", "application/json")
-	case multipartBody:
+	case hasParts:
 		r.Header.Set("Content-Type", heldOutMultipartContentType)
-	case !hasHeaders && body != "":
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	case hasBody || hasJSON:
+		r.Header.Set("Content-Type", "application/octet-stream")
 	}
 	// Every header the case records is sent, as tests/efficacy.py sends it:
 	// a case header wins over the defaults above (a recorded Accept or
@@ -135,6 +146,14 @@ type heldOutVerdict struct {
 func inspectHeldOutCase(t *testing.T, a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, testCase map[string]any) heldOutVerdict {
 	t.Helper()
 	r := heldOutRequest(t, testCase)
+	return inspectHeldOutRequest(t, a, runtime, options, r)
+}
+
+// inspectHeldOutRequest sends one prebuilt request through the pack
+// runtime and returns the engine's verdict. The request body is closed
+// before return.
+func inspectHeldOutRequest(t *testing.T, a *App, runtime *managedSignatureRuntime, options managedSignatureOptions, r *http.Request) heldOutVerdict {
+	t.Helper()
 	defer func() {
 		if e := r.Body.Close(); e != nil {
 			t.Error(e)
@@ -171,8 +190,9 @@ func TestExpandHeldOutTemplates(t *testing.T) {
 	}
 }
 
-// TestHeldOutRequestContentType pins the Content-Type the builder sends: the
-// case's own, else JSON for body_json, else a form type for a plain body.
+// TestHeldOutRequestContentType pins the Content-Type the builder sends:
+// the case's own, else the corpus multipart type for multipart parts,
+// else application/octet-stream for every case that carries a body.
 func TestHeldOutRequestContentType(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -180,8 +200,9 @@ func TestHeldOutRequestContentType(t *testing.T) {
 		want     string
 	}{
 		{"own header", map[string]any{"body": "a=1", "headers": map[string]any{"Content-Type": "text/plain"}}, "text/plain"},
-		{"body_json", map[string]any{"body_json": map[string]any{"q": "{{url:a b}}"}}, "application/json"},
-		{"plain body", map[string]any{"body": "a=1"}, "application/x-www-form-urlencoded"},
+		{"body_json", map[string]any{"body_json": map[string]any{"q": "{{url:a b}}"}}, "application/octet-stream"},
+		{"plain body", map[string]any{"body": "a=1"}, "application/octet-stream"},
+		{"body beside a header map without one", map[string]any{"body": "a=1", "headers": map[string]any{"X-Note": "n"}}, "application/octet-stream"},
 		{"multipart", map[string]any{"method": "POST", "multipart": []any{map[string]any{"name": "note", "content": "hi"}}}, heldOutMultipartContentType},
 		{"no body", map[string]any{"path": "/x?q={{url:a b}}"}, ""},
 	} {
@@ -283,6 +304,140 @@ func TestInspectHeldOutCaseVerdicts(t *testing.T) {
 		verdict := inspectHeldOutCase(t, a, runtime, options, c.testCase)
 		if verdict.blocked != c.blocked || (len(verdict.packIDs) != 0) != c.pack {
 			t.Errorf("%s: blocked=%v packIDs=%v rules=%v; want blocked=%v pack=%v", c.name, verdict.blocked, verdict.packIDs, verdict.ruleIDs, c.blocked, c.pack)
+		}
+	}
+}
+
+// TestHeldOutRequestMatchesHarnessShape pins, for cases that carry a body
+// without a recorded Content-Type, that the walker builds the request the
+// harness sends: same method, path, body bytes and Content-Type. The
+// expected bodies are the harness's own rendering of the recorded values,
+// written out here so the pin never passes through the walker's code.
+func TestHeldOutRequestMatchesHarnessShape(t *testing.T) {
+	for _, c := range []struct {
+		name                         string
+		testCase                     map[string]any
+		method, path, body, wantType string
+	}{
+		{
+			name: "recorded form body",
+			testCase: map[string]any{
+				"id": "atk-ma-xfo-form", "expect": "block", "method": "POST", "path": "/contact",
+				"body": "message=%e5%98%8aX-Frame-Options%3aevil",
+			},
+			method: "POST", path: "/contact",
+			body:     "message=%e5%98%8aX-Frame-Options%3aevil",
+			wantType: "application/octet-stream",
+		},
+		{
+			name: "recorded json body with a non-ASCII value",
+			testCase: map[string]any{
+				"id": "atk-mod-ctype-json", "expect": "block", "method": "POST", "path": "/api/notes",
+				"body_json": map[string]any{"text": "\u560dContent-Type: text/html"},
+			},
+			method: "POST", path: "/api/notes",
+			body:     `{"text": "\u560dContent-Type: text/html"}`,
+			wantType: "application/octet-stream",
+		},
+		{
+			name: "recorded json body with a line separator",
+			testCase: map[string]any{
+				"id": "atk-u2028-setcookie-json", "expect": "block", "method": "POST", "path": "/api/notes",
+				"body_json": map[string]any{"text": "\u2028Set-Cookie: ***"},
+			},
+			method: "POST", path: "/api/notes",
+			body:     `{"text": "\u2028Set-Cookie: ***"}`,
+			wantType: "application/octet-stream",
+		},
+		{
+			name: "pinned multi-key json body without a Content-Type",
+			testCase: map[string]any{
+				"id": "pinned-json-shape", "method": "POST", "path": "/api/notes",
+				"body_json": map[string]any{"note": "caf\u00e9 <b>menu</b>", "size": 44, "tags": []any{"a", "b"}},
+			},
+			method: "POST", path: "/api/notes",
+			body:     `{"note": "caf\u00e9 <b>menu</b>", "size": 44, "tags": ["a", "b"]}`,
+			wantType: "application/octet-stream",
+		},
+	} {
+		r := heldOutRequest(t, c.testCase)
+		body, e := io.ReadAll(r.Body)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e := r.Body.Close(); e != nil {
+			t.Fatal(e)
+		}
+		if r.Method != c.method || r.URL.Path != c.path || string(body) != c.body || r.Header.Get("Content-Type") != c.wantType {
+			t.Errorf("%s: %s %s CT=%q body=%q; want %s %s CT=%q body=%q",
+				c.name, r.Method, r.URL.Path, r.Header.Get("Content-Type"), body, c.method, c.path, c.wantType, c.body)
+		}
+	}
+}
+
+// heldOutHarnessRequest builds, straight from the recorded fields and with
+// the harness's own defaults, the request tests/efficacy.py sends for a
+// case that carries a body without a recorded Content-Type — independent
+// of the walker's request building.
+func heldOutHarnessRequest(method, path, body, contentType string) *http.Request {
+	r := httptest.NewRequestWithContext(context.Background(), method, "http://example.com"+path, strings.NewReader(body))
+	r.Host = "example.com"
+	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
+	if contentType != "" {
+		r.Header.Set("Content-Type", contentType)
+	}
+	return r
+}
+
+// TestHeldOutVerdictsMatchHarnessShape asserts, for the recorded cases
+// that carry a body without a recorded Content-Type, that the request the
+// walker inspects and the request the harness sends produce the same rule
+// set: the walker must not report coverage the harness's request does not
+// produce.
+func TestHeldOutVerdictsMatchHarnessShape(t *testing.T) {
+	a, runtime, options := packRuntime(t)
+	for _, c := range []struct {
+		name     string
+		testCase map[string]any
+		harness  *http.Request
+	}{
+		{
+			name: "recorded form body",
+			testCase: map[string]any{
+				"id": "atk-ma-xfo-form", "expect": "block", "method": "POST", "path": "/contact",
+				"body": "message=%e5%98%8aX-Frame-Options%3aevil",
+			},
+			harness: heldOutHarnessRequest("POST", "/contact",
+				"message=%e5%98%8aX-Frame-Options%3aevil", "application/octet-stream"),
+		},
+		{
+			name: "recorded json body with a non-ASCII value",
+			testCase: map[string]any{
+				"id": "atk-mod-ctype-json", "expect": "block", "method": "POST", "path": "/api/notes",
+				"body_json": map[string]any{"text": "\u560dContent-Type: text/html"},
+			},
+			harness: heldOutHarnessRequest("POST", "/api/notes",
+				`{"text": "\u560dContent-Type: text/html"}`, "application/octet-stream"),
+		},
+		{
+			name: "recorded json body with a line separator",
+			testCase: map[string]any{
+				"id": "atk-u2028-setcookie-json", "expect": "block", "method": "POST", "path": "/api/notes",
+				"body_json": map[string]any{"text": "\u2028Set-Cookie: ***"},
+			},
+			harness: heldOutHarnessRequest("POST", "/api/notes",
+				`{"text": "\u2028Set-Cookie: ***"}`, "application/octet-stream"),
+		},
+	} {
+		walker := inspectHeldOutCase(t, a, runtime, options, c.testCase)
+		harness := inspectHeldOutRequest(t, a, runtime, options, c.harness)
+		walkerRules := slices.Clone(walker.ruleIDs)
+		harnessRules := slices.Clone(harness.ruleIDs)
+		slices.Sort(walkerRules)
+		slices.Sort(harnessRules)
+		if !slices.Equal(walkerRules, harnessRules) || walker.blocked != harness.blocked {
+			t.Errorf("%s: walker blocked=%v rules=%v; harness blocked=%v rules=%v",
+				c.name, walker.blocked, walker.ruleIDs, harness.blocked, harness.ruleIDs)
 		}
 	}
 }

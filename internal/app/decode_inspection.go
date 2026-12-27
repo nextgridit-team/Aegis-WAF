@@ -247,7 +247,7 @@ func decodeQueryEscape(s string) string {
 
 // inspectDecodedValues runs the decoded values through the decode engine.
 // It returns whether the request must be rejected and the status to use.
-func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, int) {
+func (d *managedInspection) inspectDecodedValues(main types.Transaction, inspected []byte) (bool, int) {
 	candidates, limit := decodeCandidates(main, d.request)
 	if limit {
 		d.result.Inspection = "decode_limit"
@@ -262,9 +262,10 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, 
 		d.result.SAMLConfirmed = confirmSAML(candidates)
 		candidates = separateSAMLValues(candidates, d.options.ArgumentLimit)
 	}
-	// The joined element text of XML argument values (issue #738) is a
-	// derived value like a decoded layer: it rides the same inspection.
-	joined, xmlLimit := xmlTextCandidates(main)
+	// The joined element text of XML request values (issues #738, #747,
+	// #755 and #756) is a derived value like a decoded layer: it rides the
+	// same inspection, including the values the decode pass unwrapped.
+	joined, xmlLimit := xmlTextCandidates(main, d.request, inspected, candidates)
 	if xmlLimit {
 		d.result.Inspection = "xml_limit"
 		if d.options.Mode == "block" {
@@ -387,11 +388,9 @@ func (d *managedInspection) runDecodeEnvelope(tx types.Transaction, candidates [
 // collectDecodeMatches records the field, chain and rule ids of every
 // reportable decode match into result.Decoded and result.RuleIDs.
 func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidates []decodeCandidate) {
-	byName := map[string]decodeCandidate{}
+	byName := map[string][]decodeCandidate{}
 	for _, candidate := range candidates {
-		if _, ok := byName[candidate.name]; !ok {
-			byName[candidate.name] = candidate
-		}
+		byName[candidate.name] = append(byName[candidate.name], candidate)
 	}
 	fields := map[string]*decodedField{}
 	ids := map[int]bool{}
@@ -407,12 +406,21 @@ func (d *managedInspection) collectDecodeMatches(tx types.Transaction, candidate
 }
 
 // recordDecodeEvidence attributes one match's data to the decoded fields it
-// came from, up to the evidence bound.
-func (d *managedInspection) recordDecodeEvidence(id int, match types.MatchedRule, byName map[string]decodeCandidate, fields map[string]*decodedField) {
+// came from, up to the evidence bound. Several candidates can share one
+// name (a value and its joined element text, or a repeated parameter), so
+// the candidate whose value the rule saw is preferred.
+func (d *managedInspection) recordDecodeEvidence(id int, match types.MatchedRule, byName map[string][]decodeCandidate, fields map[string]*decodedField) {
 	for _, data := range match.MatchedDatas() {
-		candidate, ok := byName[data.Key()]
-		if !ok {
+		named := byName[data.Key()]
+		if len(named) == 0 {
 			continue
+		}
+		candidate := named[0]
+		for _, option := range named {
+			if option.value == data.Value() {
+				candidate = option
+				break
+			}
 		}
 		field := fields[candidate.field]
 		if field == nil {
