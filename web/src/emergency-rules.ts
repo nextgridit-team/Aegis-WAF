@@ -75,7 +75,7 @@ export function makeEmergencyRules(c: C) {
       }
       const statusClass = live ? "danger" : "neutral";
       const actions = live && c.canManage()
-        ? `${active ? `<button type="button" class="secondary compact" data-action="extend-emergency-rule" data-id="${e.id}">Extend</button>` : ""}${active ? `<button type="button" class="secondary compact" data-action="permanent-emergency-rule" data-id="${e.id}">Make permanent</button>` : ""}<button type="button" class="danger compact" data-action="cancel-emergency-rule" data-id="${e.id}">Cancel</button>`
+        ? `<div class="row-actions">${active ? `<button type="button" class="secondary compact" data-action="extend-emergency-rule" data-id="${e.id}">Extend</button>` : ""}${active ? `<button type="button" class="secondary compact" data-action="permanent-emergency-rule" data-id="${e.id}">Make permanent</button>` : ""}<button type="button" class="danger compact" data-action="cancel-emergency-rule" data-id="${e.id}">Cancel</button></div>`
         : "";
       return [
         `<strong>${esc(siteName(e.site_id))}</strong>`,
