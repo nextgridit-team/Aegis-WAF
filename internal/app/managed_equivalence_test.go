@@ -89,7 +89,7 @@ func equivalenceDecoded(fields []decodedField) string {
 
 const (
 	equivalenceSQLi    = "1' UNION SELECT password FROM users --"
-	equivalenceProse   = "the union really did select a great new logo"
+	equivalenceProse   = "the union select a great new logo"
 	equivalenceGraphQL = `query Account($id: ID!) { user(id: $id) { name schema { version } } }`
 	equivalenceRichMD  = "title=Enabling+audit+logs&body=%23+Overview%0A%0AUse+%3Cstrong%3ESettings+%26gt%3B+Audit%3C%2Fstrong%3E.%0A%0A%60%60%60bash%0Aaegis+audit+enable%0A%60%60%60"
 	equivalenceRichHT  = "slug=about-us&content=%3Csection+style%3D%22max-width%3A48rem%22%3E%3Ch2%3EAbout%3C%2Fh2%3E%3Cp%3EWe+build+tooling+for+small+teams.%3C%2Fp%3E%3C%2Fsection%3E"

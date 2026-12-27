@@ -295,11 +295,11 @@ func (d *managedInspection) tune(tx types.Transaction, profile string) (bool, in
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
-	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
+	if e := applySignatureExceptions(tx, d.runtime.ParameterRuleHelpers, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
-	if e := applyManagedMethods(tx, profile, d.options.AllowedMethods, d.request.Method); e != nil {
+	if e := applyManagedMethods(tx, d.runtime, profile, d.options.AllowedMethods, d.request.Method); e != nil {
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
@@ -539,6 +539,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		odata:           d.options.odataLiteralLimit(),
 		domains:         d.options.DomainConfirmation == "on",
 		windowsCommands: windowsCommands,
+		jsonSQL:         d.runtime.JSONSQL,
 	})
 	d.result.ProseWaived = outcome.waived
 	d.result.SearchWaived = outcome.searchWaived

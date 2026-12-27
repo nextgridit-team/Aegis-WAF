@@ -111,6 +111,16 @@ type managedSignatureRuntime struct {
 	// #364). Set-derived like UnixCommands, so the shared runtime carries
 	// them and the modes gate their use on prose confirmation.
 	WindowsCommands map[int]*regexp.Regexp
+	// WrappedMethodList reports whether the set's method rule (911100) reads
+	// pipe-wrapped method tokens (CRS v4.31.0 and later) instead of a plain
+	// space-separated list (v4.30.0).
+	WrappedMethodList bool
+	// ParameterRuleHelpers lists the helper rules whose ARGS targets a
+	// parameter-scoped exclusion must remove alongside the scoring rule.
+	ParameterRuleHelpers map[int][]int
+	// JSONSQL is rule 942550's expression from the stored set, for placeholder
+	// confirmation across v4.30.0 and v4.32.0 sets.
+	JSONSQL *regexp.Regexp
 }
 type managedSignatureResult struct {
 	StreamBytes int64 `json:"stream_bytes,omitempty"`

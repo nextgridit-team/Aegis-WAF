@@ -258,7 +258,7 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	if e := applyManagedTuning(tx, s.options); e != nil {
 		return b.failure("stream_error")
 	}
-	if e := applySignatureExceptions(tx, s.options.ScopedExclusions, request, s.clientIP, s.reliable); e != nil {
+	if e := applySignatureExceptions(tx, s.runtime.ParameterRuleHelpers, s.options.ScopedExclusions, request, s.clientIP, s.reliable); e != nil {
 		return b.failure("stream_error")
 	}
 	// This engine contains CRS initialization and response rules only. Windows

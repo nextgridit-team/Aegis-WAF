@@ -22,6 +22,11 @@ func managedPublicFixture(t *testing.T, upstreamURL string, overrides ...managed
 	if e != nil {
 		t.Fatal(e)
 	}
+	return managedSignatureFixtureForSet(t, set, upstreamURL, overrides...)
+}
+
+func managedSignatureFixtureForSet(t *testing.T, set signatureSet, upstreamURL string, overrides ...managedSignatureOptions) *App {
+	t.Helper()
 	options := managedSignatureOptions{SetID: set.ID, Mode: "block"}
 	if len(overrides) > 0 {
 		options = overrides[0]

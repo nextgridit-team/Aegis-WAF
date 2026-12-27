@@ -29,9 +29,13 @@ const jsonSQLRule = 942550
 // placeholderMaxBytes bounds the values considered; longer ones always count.
 const placeholderMaxBytes = 64 << 10
 
-// jsonSQLPattern is the expression of rule 942550. A test compares it with the
-// rule set in use.
-const jsonSQLPattern = "(?i)[\"'`][\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|(?:[\\-@]>?|<@|@[\\?@]|\\?(?:(?:)|&|\\|#>)|#(?:>>|-)|->>|[<>])[\"'`](?:[\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|\\$[\\.\\[])|\\bjson_extract\\b[^\\(]*\\([^\\)]*\\)"
+// jsonSQLPattern is the expression of rule 942550 in CRS v4.32.0. A test
+// compares it with the bundled rule set.
+const jsonSQLPattern = "(?i)[\"'`][\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|(?:[\\-@]>?|<@|@[\\?@]|\\?[&\\|]?|#(?:>>?|-)|->>|[<>])[\"'`](?:[\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|\\$[\\.\\[])|\\bjson_extract\\b[^\\(]*\\([^\\)]*\\)"
+
+// jsonSQLPatternLegacy is the v4.30.0 expression, kept for stored sets that
+// still carry that rule.
+const jsonSQLPatternLegacy = "(?i)[\"'`][\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|(?:[\\-@]>?|<@|@[\\?@]|\\?(?:(?:)|&|\\|#>)|#(?:>>|-)|->>|[<>])[\"'`](?:[\\[\\{][^#\\]\\}]*[\\]\\}]+[\"'`]|\\$[\\.\\[])|\\bjson_extract\\b[^\\(]*\\([^\\)]*\\)"
 
 const (
 	placeholderName = `[$@]?[\p{L}\p{N}_][\p{L}\p{N}_.\-]*`
@@ -46,6 +50,7 @@ const (
 
 var (
 	jsonSQL           = regexp.MustCompile(jsonSQLPattern)
+	jsonSQLLegacy     = regexp.MustCompile(jsonSQLPatternLegacy)
 	placeholder       = regexp.MustCompile(placeholderForm)
 	quotedPlaceholder = regexp.MustCompile(quotedForm)
 	wholePlaceholder  = regexp.MustCompile(`^(?:` + quotedForm + `)$`)
@@ -58,6 +63,23 @@ var (
 	// condition or another statement, as an injection begins.
 	sqlContinuation = regexp.MustCompile(`(?i)[\d"'` + "`" + `]\s*\)*\s*(?:(?:x?or|and|union|having)\b|;\s*select\b)`)
 )
+
+// jsonSQLPatternForSet selects the rule expression stored in the set: the
+// v4.30.0 expression for an old stored set, the bundled v4.32.0 expression
+// otherwise.
+func jsonSQLPatternForSet(files signatureFS) *regexp.Regexp {
+	for _, data := range files {
+		text := string(data)
+		if !strings.Contains(text, "id:942550,") {
+			continue
+		}
+		if strings.Contains(text, "(?:(?:)|&|") {
+			return jsonSQLLegacy
+		}
+		return jsonSQL
+	}
+	return jsonSQL
+}
 
 // decodePercent decodes percent escapes once, as the rule does. A plus sign
 // stays, because it is an operator if the application does not decode it. The
@@ -75,10 +97,17 @@ func decodePercent(value string) (string, bool) {
 	}), true
 }
 
-// matchesJSONSQL applies rule 942550 to a decoded value, which it reads
-// without white space.
+// matchesJSONSQL applies the bundled rule 942550 expression to a decoded
+// value, which it reads without white space.
 func matchesJSONSQL(decoded string) bool {
-	return jsonSQL.MatchString(strings.Map(func(r rune) rune {
+	return matchesJSONSQLWith(decoded, jsonSQL)
+}
+
+func matchesJSONSQLWith(decoded string, pattern *regexp.Regexp) bool {
+	if pattern == nil {
+		pattern = jsonSQL
+	}
+	return pattern.MatchString(strings.Map(func(r rune) rune {
 		if r == '+' || unicode.IsSpace(r) {
 			return -1
 		}
@@ -124,6 +153,10 @@ func usableInSQL(text string) bool {
 // onlyPlaceholders reports whether rule 942550 matches nothing in a decoded
 // value except quoted placeholders.
 func onlyPlaceholders(decoded string) bool {
+	return onlyPlaceholdersWith(decoded, jsonSQL)
+}
+
+func onlyPlaceholdersWith(decoded string, pattern *regexp.Regexp) bool {
 	var text, neutral strings.Builder
 	addText := func(part string) {
 		text.WriteString(part)
@@ -137,12 +170,16 @@ func onlyPlaceholders(decoded string) bool {
 		end = at[1]
 	}
 	addText(decoded[end:])
-	return !usableInSQL(text.String()) && !matchesJSONSQL(neutral.String())
+	return !usableInSQL(text.String()) && !matchesJSONSQLWith(neutral.String(), pattern)
 }
 
 // allPlaceholders reports whether rule 942550 matches at least one of the
 // values, and nothing but quoted placeholders in any of them.
 func allPlaceholders(values []string) bool {
+	return allPlaceholdersWith(values, jsonSQL)
+}
+
+func allPlaceholdersWith(values []string, pattern *regexp.Regexp) bool {
 	found := false
 	for _, value := range values {
 		if len(value) > placeholderMaxBytes {
@@ -152,10 +189,10 @@ func allPlaceholders(values []string) bool {
 		if !ok {
 			return false
 		}
-		if !matchesJSONSQL(decoded) {
+		if !matchesJSONSQLWith(decoded, pattern) {
 			continue
 		}
-		if !onlyPlaceholders(decoded) {
+		if !onlyPlaceholdersWith(decoded, pattern) {
 			return false
 		}
 		found = true
@@ -185,11 +222,11 @@ func argumentValues(state plugintypes.TransactionState, data types.MatchData) []
 // not be checked again for every match.
 type placeholderArguments map[string]bool
 
-func (m placeholderArguments) confirmed(state plugintypes.TransactionState, data types.MatchData) bool {
+func (m placeholderArguments) confirmed(state plugintypes.TransactionState, data types.MatchData, pattern *regexp.Regexp) bool {
 	id := data.Variable().Name() + ":" + data.Key()
 	verdict, known := m[id]
 	if !known {
-		verdict = allPlaceholders(argumentValues(state, data))
+		verdict = allPlaceholdersWith(argumentValues(state, data), pattern)
 		m[id] = verdict
 	}
 	return verdict
@@ -198,7 +235,7 @@ func (m placeholderArguments) confirmed(state plugintypes.TransactionState, data
 // waivePlaceholder removes the weight of one matched value when placeholder
 // confirmation claims it, and reports whether it did.
 func (w *waiverContext) waivePlaceholder(state plugintypes.TransactionState, id int, data types.MatchData, weight int) bool {
-	if !w.modes.prose || id != jsonSQLRule || !w.quotedArgs.confirmed(state, data) {
+	if !w.modes.prose || id != jsonSQLRule || !w.quotedArgs.confirmed(state, data, w.modes.jsonSQL) {
 		return false
 	}
 	w.removed += weight
