@@ -233,20 +233,26 @@ func divertTargetFor(upstream string) (*url.URL, error) {
 	return target, nil
 }
 
-// deceptionReadyFor reports whether the binding's deception settings can
-// execute a deception action: a divert needs its upstream and window, a
-// tarpit its duration, a decoy its byte budget.
-func (b *compiledPolicyBinding) deceptionReadyFor(action string) bool {
-	if b.DeceptionActions == nil {
+// deceptionReady reports whether the settings can execute a deception action:
+// a divert needs its upstream and window, a tarpit its duration, a decoy its
+// byte budget.
+func deceptionReady(actions *compiledDeceptionActions, action string) bool {
+	if actions == nil {
 		return false
 	}
 	switch action {
 	case deceptionDivert:
-		return b.DeceptionActions.DivertTarget != nil && b.DeceptionActions.Settings.DivertSeconds >= 1
+		return actions.DivertTarget != nil && actions.Settings.DivertSeconds >= 1
 	case deceptionTarpit:
-		return b.DeceptionActions.Settings.TarpitSeconds >= 1
+		return actions.Settings.TarpitSeconds >= 1
 	case deceptionDecoy:
-		return b.DeceptionActions.Settings.DecoyBytes >= 1
+		return actions.Settings.DecoyBytes >= 1
 	}
 	return false
+}
+
+// deceptionReadyFor reports whether the binding's deception settings can
+// execute a deception action.
+func (b *compiledPolicyBinding) deceptionReadyFor(action string) bool {
+	return deceptionReady(b.DeceptionActions, action)
 }
