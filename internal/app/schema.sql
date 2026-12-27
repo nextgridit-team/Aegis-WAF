@@ -780,10 +780,17 @@ CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
 CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
 INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
 
--- Version 59: rule retirement metadata and curated default selection (#67).
+-- Version 59: optional bounded technology labels per application (#551). An
+-- application names the stack it runs so an agent can find which protected
+-- application a CVE exposes; an application without labels stores an empty
+-- list. Technology-scoped catalogue guards enforce against these labels.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+
+-- Version 60: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
 -- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
 -- no existing row is rewritten.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (60) ON CONFLICT DO NOTHING;
