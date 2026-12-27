@@ -123,10 +123,13 @@ func TestTrafficStatusIntegration(t *testing.T) {
 	longAttack := createStatusSite(t, a, "LongAttack", true)
 	quiet := createStatusSite(t, a, "Quiet", true)
 	disabled := createStatusSite(t, a, "Disabled", false)
-	// A: 677 busy minutes older than 30 minutes and 29 busy minutes inside the
-	// last 30. Without excluding the last 30 the median would already be 100.
+	// A: 677 busy minutes older than 30 minutes and 33 busy minutes covering
+	// the last 30 plus the current minute and the next three. The status query
+	// reads its own minute, so a minute that changes while the test runs would
+	// otherwise leave the trend's newest complete slot empty. Without excluding
+	// the last 30 minutes the median would already be 100.
 	insertMinuteRows(t, a, minuteSpan{recentAttack, 30, 706, 100})
-	insertMinuteRows(t, a, minuteSpan{recentAttack, 1, 29, 100})
+	insertMinuteRows(t, a, minuteSpan{recentAttack, -3, 29, 100})
 	// B: 800 minutes at 30 blocked, more than half the usual window.
 	insertMinuteRows(t, a, minuteSpan{longAttack, 30, 829, 30})
 	batch := blockedEvents(recentAttack, 100, "198.51.100.20")

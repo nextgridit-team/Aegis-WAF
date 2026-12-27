@@ -57,7 +57,7 @@ func proseRequest(method, target, form string) *http.Request {
 }
 
 // The sentence CRS 942190 scores as SQLi (union ... select) in plain words.
-const proseSentence = "the union really did select a great new logo"
+const proseSentence = "the union select a great new logo"
 
 func TestProseConfirmationLetsPlainSentencesThrough(t *testing.T) {
 	off, offRuntime, offOptions := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseConfirmation = "off" })
