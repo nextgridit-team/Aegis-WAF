@@ -412,6 +412,47 @@ func TestFlushStoredLogsWritesRowsLockedByAnEndingTransaction(t *testing.T) {
 	}
 }
 
+// TestFlushStoredLogsReportsDeadlineForRowsStillLocked pins the other half of
+// the shutdown flush contract (#753): when a row stays locked past the flush
+// deadline, the flush must report the deadline error and leave the record
+// pending for the next start instead of returning success on a short batch.
+func TestFlushStoredLogsReportsDeadlineForRowsStillLocked(t *testing.T) {
+	a := newTestReplica(t, testDB(t))
+	ctx := context.Background()
+	var auditID int64
+	if err := a.db.QueryRow(ctx, "INSERT INTO audit_events(at,actor,action,resource) VALUES(now(),'admin','test.locked-deadline','safe') RETURNING id").Scan(&auditID); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := a.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = holder.Exec(ctx, "SELECT id FROM audit_events WHERE id=$1 FOR UPDATE", auditID); err != nil {
+		t.Fatal(err)
+	}
+	var out logTestBuffer
+	restore := swapDefaultLogger(&out)
+	defer restore()
+	flushCtx, cancelFlush := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancelFlush()
+	if err = a.FlushStoredLogs(flushCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("flush with a locked row past the deadline returned %v, want context.DeadlineExceeded", err)
+	}
+	if got := strings.Count(out.String(), `"action":"test.locked-deadline"`); got != 0 {
+		t.Fatalf("locked audit exported %d times under the deadline, want 0: %s", got, out.String())
+	}
+	var emitted bool
+	if err = a.db.QueryRow(ctx, "SELECT stdout_emitted FROM audit_events WHERE id=$1", auditID).Scan(&emitted); err != nil {
+		t.Fatal(err)
+	}
+	if emitted {
+		t.Fatal("locked audit was marked stdout_emitted although the flush timed out")
+	}
+	if err = holder.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLogRetentionCleanupCatchup(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
