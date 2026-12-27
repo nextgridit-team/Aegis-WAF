@@ -133,9 +133,10 @@ func (a *App) scopeProtectionStatuses(ctx context.Context, scope []int64) ([]pro
 }
 
 type statusSite struct {
-	id      int64
-	name    string
-	enabled bool
+	id           int64
+	name         string
+	enabled      bool
+	technologies []string
 }
 
 type managedSetLoad struct {
@@ -156,7 +157,7 @@ type protectionEvaluator struct {
 }
 
 func loadStatusSites(ctx context.Context, tx pgx.Tx, scope []int64) ([]statusSite, error) {
-	rows, e := tx.Query(ctx, "SELECT id,name,enabled FROM sites WHERE ($1::bigint[] IS NULL OR id=ANY($1)) ORDER BY id", scope)
+	rows, e := tx.Query(ctx, "SELECT id,name,enabled,technologies FROM sites WHERE ($1::bigint[] IS NULL OR id=ANY($1)) ORDER BY id", scope)
 	if e != nil {
 		return nil, e
 	}
@@ -164,7 +165,7 @@ func loadStatusSites(ctx context.Context, tx pgx.Tx, scope []int64) ([]statusSit
 	out := []statusSite{}
 	for rows.Next() {
 		var site statusSite
-		if e = rows.Scan(&site.id, &site.name, &site.enabled); e != nil {
+		if e = rows.Scan(&site.id, &site.name, &site.enabled, &site.technologies); e != nil {
 			return nil, e
 		}
 		out = append(out, site)
@@ -263,7 +264,7 @@ func (e *protectionEvaluator) application(site statusSite, inputs []protectionSc
 	scopes := []protectionScopeStatus{}
 	total := 0
 	for n := range inputs {
-		scopes = append(scopes, e.scope(site.id, &inputs[n], &total))
+		scopes = append(scopes, e.scope(site.id, &inputs[n], &total, site.technologies))
 	}
 	if !site.enabled {
 		return protectionStatus{State: protectionStateOff, Reason: "Application is disabled.", Scopes: scopes}
@@ -317,9 +318,9 @@ func hasDefaultScope(scopes []protectionScopeStatus) bool {
 	return false
 }
 
-func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, total *int) protectionScopeStatus {
+func (e *protectionEvaluator) scope(site int64, input *protectionScopeInput, total *int, technologies []string) protectionScopeStatus {
 	status := protectionScopeStatus{Addresses: append([]string{}, input.cidrs...), Policies: scopePolicySummaries(input.members), Level: protectionStateUnprotected}
-	scope := policyScope{CIDRs: input.cidrs, Members: make([]scopeMember, 0, len(input.members))}
+	scope := policyScope{CIDRs: input.cidrs, Technologies: technologies, Members: make([]scopeMember, 0, len(input.members))}
 	for n := range input.members {
 		if input.members[n].err != nil {
 			status.Reason = input.members[n].err.Error()

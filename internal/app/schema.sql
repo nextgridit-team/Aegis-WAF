@@ -731,3 +731,10 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_switches(
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_switches_open ON policy_rule_set_switches(policy_id, id DESC) WHERE rolled_back_at IS NULL AND superseded_at IS NULL;
 INSERT INTO schema_version VALUES (56) ON CONFLICT DO NOTHING;
+
+-- Version 57: optional bounded technology labels per application (#551). An
+-- application names the stack it runs so an agent can find which protected
+-- application a CVE exposes; an application without labels stores an empty
+-- list. Technology-scoped catalogue guards enforce against these labels.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (57) ON CONFLICT DO NOTHING;

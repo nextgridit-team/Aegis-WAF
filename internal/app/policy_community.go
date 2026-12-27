@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"sort"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 	community "github.com/nextgridit-team/Aegis-WAF/rules/community"
@@ -44,63 +43,22 @@ func normalizeCommunityMode(mode string) (string, error) {
 
 // Technologies name the protected application's stack. Guards scoped to a
 // technology enforce only on policies that select it; omitted on update, the
-// stored selection is preserved.
+// stored selection is preserved. An application's own labels take precedence.
 func normalizeCommunityTechnologies(values []string) ([]string, error) {
-	if len(values) > 16 {
-		return nil, invalid("at most 16 technologies per policy")
-	}
-	out := []string{}
-	seen := map[string]bool{}
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if len(value) < 1 || len(value) > 64 {
-			return nil, invalid("technology labels must be 1-64 bytes")
-		}
-		if seen[value] {
-			return nil, invalid("select each technology only once")
-		}
-		seen[value] = true
-		out = append(out, value)
-	}
-	return out, nil
+	return normalizeTechnologyLabels(values)
 }
 
 // Catalogue actions describe safe import defaults. Their policy-owned mode is
 // explicit; native rules retain their saved action. Policy mode caps both.
 func effectivePolicyRuleAction(s policySpec, rule policyRule) string {
-	action := rule.Spec.Action
-	if rule.Feed != nil {
-		action = "block" // Follow policy, including legacy feed-derived groups.
-		if s.Community != nil && s.Community.Mode == "observe" {
-			action = "observe"
-		}
-		if !communityTechnologySelected(s.Community, rule.Feed) {
-			action = "observe"
-		}
-	}
-	if s.Mode == "observe" {
-		return "observe"
-	}
-	return action
+	return effectivePolicyRuleActionForSite(s, rule, nil)
 }
 
-// A technology-scoped guard enforces only when the policy selects a matching
-// technology; catalogue rules without a scoped technology enforce as before.
+// A technology-scoped guard enforces only when the effective selection names
+// a matching technology; catalogue rules without a scoped technology enforce
+// as before.
 func communityTechnologySelected(c *policyCommunity, feed *policyFeedRule) bool {
-	if feed == nil || !feed.TechnologyScoped || len(feed.Technology) == 0 {
-		return true
-	}
-	if c == nil {
-		return false
-	}
-	for _, technology := range c.Technologies {
-		for _, scoped := range feed.Technology {
-			if technology == scoped {
-				return true
-			}
-		}
-	}
-	return false
+	return communityTechnologySelectedFor(c, feed, nil)
 }
 
 // Stored groups retain snapshots even when disabled. Effective groups gate all
