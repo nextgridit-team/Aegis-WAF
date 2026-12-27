@@ -192,8 +192,9 @@ const path = require("node:path");
           })),
         };
       if (p === "/api/rule-catalog") json = [
-        {id: 101, official: true, revision: 1, spec: {name: "Official guard"}},
+        {id: 101, official: true, recommended: true, revision: 1, spec: {name: "Official guard"}},
         {id: 102, official: false, revision: 1, spec: {name: "Custom guard"}},
+        {id: 103, official: true, revision: 1, spec: {name: "Containment guard"}},
       ];
       if (p === "/api/policy-capacity")
         json = {
@@ -245,6 +246,9 @@ const path = require("node:path");
                   enabled: saved.spec.community_mitigations.enabled,
                   mode: saved.spec.community_mitigations.mode,
                   update_mode: saved.spec.community_mitigations.update_mode,
+                  ...(saved.spec.community_mitigations.selection
+                    ? { selection: saved.spec.community_mitigations.selection }
+                    : {}),
                   technologies:
                     saved.spec.community_mitigations.technologies || [],
                   rules: [],
@@ -815,10 +819,22 @@ const path = require("node:path");
     await form().getByLabel("Follow official feed automatically", { exact: true }).check();
     const officialRule = form().locator('[data-community-rule][value="101"]');
     const customRule = form().locator('[data-community-rule][value="102"]');
+    const containmentRule = form().locator('[data-community-rule][value="103"]');
+    const selectionField = form().locator("[name=community_selection]");
+    // A following policy defaults to the curated Recommended set: the
+    // recommended official rule is checked and the other official rule is not.
+    assert.equal(await selectionField.inputValue(), "recommended");
     assert.equal(await officialRule.isChecked(), true);
     assert.equal(await officialRule.isDisabled(), true);
+    assert.equal(await containmentRule.isChecked(), false);
+    assert.equal(await containmentRule.isDisabled(), true);
     assert.equal(await customRule.isChecked(), false);
     assert.equal(await customRule.isDisabled(), false);
+    await selectionField.selectOption("all");
+    assert.equal(await containmentRule.isChecked(), true);
+    await selectionField.selectOption("recommended");
+    assert.equal(await containmentRule.isChecked(), false);
+    assert.equal(await officialRule.isChecked(), true);
     await form().getByLabel("Follow official feed automatically", { exact: true }).uncheck();
     assert.equal(await officialRule.isDisabled(), false);
     await officialRule.uncheck();
@@ -893,6 +909,7 @@ const path = require("node:path");
     assert.equal(saved.spec.mode, "observe");
     assert.equal(saved.spec.community_mitigations.mode, "observe");
     assert.equal(saved.spec.community_mitigations.update_mode, "follow");
+    assert.equal(saved.spec.community_mitigations.selection, "recommended");
     assert.deepEqual(saved.spec.community_mitigations.rule_ids, [101]);
     assert.deepEqual(saved.spec.community_mitigations.technologies, ["php"]);
     assert.equal(saved.spec.managed_signatures.body_limit_bytes, 1048576);

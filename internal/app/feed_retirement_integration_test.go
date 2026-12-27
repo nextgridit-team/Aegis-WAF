@@ -132,8 +132,10 @@ func TestCommunityRetirementAndSelectionSync(t *testing.T) {
 	decodeRetirementJSON(t, files[newID+".json"], &newRule)
 	oldRule["schema_version"] = 2
 	oldRule["deprecated_by"] = newID
+	oldRule["revision"] = int(oldRule["revision"].(float64)) + 1
 	newRule["schema_version"] = 2
 	newRule["supersedes"] = []string{oldID}
+	newRule["revision"] = int(newRule["revision"].(float64)) + 1
 	oldRaw := retirementJSON(t, oldRule)
 	newRaw := retirementJSON(t, newRule)
 	retiredFiles[oldID+".json"] = oldRaw
