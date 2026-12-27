@@ -192,15 +192,17 @@ func (a *App) proposalCanaryCancelDiff(ctx context.Context, pattern, path string
 }
 
 // proposalCanaryNextRevision names the pending revision a submit would record:
-// one past the highest revision the policy history carries and never below the
-// active revision, the same arithmetic the submit handler runs.
+// one past the policy history, every pending revision any canary row of the
+// policy recorded and the active revision, the same arithmetic the submit
+// handler runs (a rolled-back or cancelled canary's number is never reused).
 func (a *App) proposalCanaryNextRevision(ctx context.Context, id, active int64) (int64, error) {
 	var highest int64
-	if e := a.db.QueryRow(ctx, "SELECT coalesce(max(revision),0) FROM policy_revisions WHERE policy_id=$1", id).Scan(&highest); e != nil {
+	e := a.db.QueryRow(ctx, `SELECT greatest(
+		coalesce((SELECT max(revision) FROM policy_revisions WHERE policy_id=$1),0),
+		coalesce((SELECT max(pending_revision) FROM policy_canaries WHERE policy_id=$1),0),
+		$2)`, id, active).Scan(&highest)
+	if e != nil {
 		return 0, e
-	}
-	if highest < active {
-		highest = active
 	}
 	return highest + 1, nil
 }
