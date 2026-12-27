@@ -66,7 +66,7 @@ var (
 all alter any authenticate backup checkpoint connect control create delete
 drop event exec execute function impersonate index insert lock privilege
 privileges process proxy receive references reload replication role routine
-schema select server showplan shutdown table take trigger update usage user
+schema select send server showplan shutdown table take trigger update usage user
 view
 admin administer assembly asymmetric audit availability binlog bulk catalog
 certificate client collection column connection contract credential database
@@ -75,7 +75,7 @@ group history key linked log login maintain mask master message monitor
 notification operations option ownership policy procedure read_only remote
 replay replica resource route scoped security sequence service session set
 show slave specification state stoplist super symmetric system tables
-tablespace temp temporary truncate type xml
+tablespace temp temporary trace truncate type unmask xml
 application_password_admin audit_abort_exempt audit_admin
 authentication_policy_admin backup_admin binlog_admin binlog_encryption_admin
 clone_admin connection_admin create_spatial_reference_system

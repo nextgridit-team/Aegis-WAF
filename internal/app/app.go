@@ -220,6 +220,10 @@ type App struct {
 	// compared against the request arrival time; a test may supply a clock
 	// to observe expiry without waiting for the wall clock.
 	ruleClock func() time.Time
+	// canaryRollbackChecked is when the background loop last evaluated the
+	// canary rollback trigger, keeping its recent-traffic query off most
+	// refresh ticks.
+	canaryRollbackChecked atomic.Int64
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -357,6 +361,9 @@ func (a *App) Background(ctx context.Context) {
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)
+			if a.canaryRollbackCheckDue(time.Now()) {
+				a.rollbackTriggeredCanaries(c)
+			}
 			if e = a.sweepOverlays(c); e == nil {
 				e = a.refresh(c)
 			}

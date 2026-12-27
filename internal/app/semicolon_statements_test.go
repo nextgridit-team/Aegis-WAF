@@ -30,6 +30,8 @@ func TestSemicolonStatements(t *testing.T) {
 		"Please log in; use the new password", "We agree; grant them a wish", "A+B is wrong; update+it.",
 		"Héllo; update it.", "Check this; update it; then close the file", "a; update",
 		"a; grant", "a; exec", "a; use", "a; waitfor", "a; select your plan", "1; grant\u00a0it",
+		"The board met; grant temporary badges at the door", "Per the policy; grant show tickets to volunteers",
+		"They decided; grant set menus to large groups",
 	} {
 		if !onlySemicolonSentences(value) {
 			t.Errorf("not confirmed: %q", value)
@@ -38,7 +40,13 @@ func TestSemicolonStatements(t *testing.T) {
 	for name, value := range map[string]string{
 		"no semicolon": "update it", "no verb": "a; b",
 		"grant": "1; grant all on x to y", "grant privileges": "1; grant all privileges on db.t to x",
-		"grant behind a quote": "x'); grant all on x to y", "grant attached": "1;grant all on x to y",
+		"grant file": "1; grant file on db.* to u", "grant super": "1; grant super on *.* to u",
+		"grant temporary tables":  "1; grant create temporary tables on db.* to u",
+		"grant show databases":    "1; grant show databases on *.* to u",
+		"grant replication slave": "1; grant replication slave on *.* to u",
+		"grant truncate":          "1; grant truncate on t to u",
+		"grant take ownership":    "1; grant take ownership on x to y",
+		"grant behind a quote":    "x'); grant all on x to y", "grant attached": "1;grant all on x to y",
 		"grant behind a line comment":      "1; -- a\ngrant -- a\nall -- a\non -- a\nx -- a\nto -- a\ny",
 		"grant behind a bare line comment": "1;--\ngrant--\nall--\non--\nx--\nto--\ny",
 		"grant behind a hash comment":      "1; #a\ngrant #a\nall #a\non #a\nx #a\nto #a\ny",
@@ -84,6 +92,8 @@ func TestSemicolonStatementsPassWithEvidence(t *testing.T) {
 	for _, value := range []string{
 		"The date is wrong; update it.", "Please log in; use the new password",
 		"We agree; grant them a wish", "Héllo; update it.",
+		"The board met; grant temporary badges at the door",
+		"Per the policy; grant show tickets to volunteers",
 	} {
 		for _, kind := range []string{"form", "json", "query"} {
 			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
@@ -103,6 +113,13 @@ func TestSemicolonStatementsPassWithEvidence(t *testing.T) {
 	for _, value := range []string{
 		"1; grant all on x to y",
 		"1; grant all privileges on db.t to x",
+		"1; grant file on db.* to u",
+		"1; grant super on *.* to u",
+		"1; grant create temporary tables on db.* to u",
+		"1; grant show databases on *.* to u",
+		"1; grant replication slave on *.* to u",
+		"1; grant truncate on t to u",
+		"1; grant take ownership on x to y",
 		"1;grant all on x to y",
 		"1; -- a\ngrant -- a\nall -- a\non -- a\nx -- a\nto -- a\ny",
 		"1; #a\ngrant #a\nall #a\non #a\nx #a\nto #a\ny",
@@ -154,8 +171,9 @@ func TestSemicolonStatementXMLStaysAccepted(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
 	for sentence, attack := range map[string]string{
-		"Please log in; use the new password": "1;/**/grant/**/all/**/on/**/x/**/to/**/y",
-		"We agree; grant them a wish here":    "1;--\nexec--\nsp_who",
+		"Please log in; use the new password":              "1;/**/grant/**/all/**/on/**/x/**/to/**/y",
+		"We agree; grant them a wish here":                 "1;--\nexec--\nsp_who",
+		"Per the policy; grant show tickets to volunteers": "1; grant file on db.* to u",
 	} {
 		result, blocked := markupInspect(a, runtime, options, xmlSemicolonRequest(sentence))
 		if blocked {

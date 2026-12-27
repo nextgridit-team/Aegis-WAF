@@ -109,6 +109,13 @@ var levelOneStatements = []string{
 	"1 select @@version",
 	"foo 1 exec 'proc'",
 	"foo 1 exec 'proc' 1, 2",
+	"1 grant file on db.* to u",
+	"foo 1 grant create temporary tables on db.* to u",
+	"1 grant super on *.* to u",
+	"please 2 grant show databases on *.* to u",
+	"1 grant take ownership on x to y",
+	"foo 1 grant set on parameter work_mem to r",
+	"1 grant truncate on t to u # note",
 }
 
 // incompleteStatements are statements behind a number that are not complete
