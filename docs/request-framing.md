@@ -193,6 +193,12 @@ For each case the harness records:
 - the Go reference's parse of the unproxied request, which stands in for
   Aegis's Go-based inbound inspection view.
 
+Each HTTP/2 case prefixes the request path with `/cases/<case id>`, so the
+path class recorded on its access row identifies that case and no other, and
+rows are matched by path class and method instead of by time. A mismatched
+case prints the matched access rows, the upstream receipts and the HTTP/2
+result for every reference target.
+
 Each case is classified as **rejected** (Aegis refused it and no upstream acted
 on it), **normalised** (Aegis forwarded it and its inspected view equals what
 every upstream acted on) or **differential** (Aegis forwarded a request that
