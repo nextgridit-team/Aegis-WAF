@@ -345,6 +345,13 @@ func TestPolicyRuleUpdateChecks(t *testing.T) {
 		}
 	}
 	refuse(f.agent, "without refresh", saveWith(func(s *policySaveInput) { s.RefreshRuleIDs = nil }), "needs refresh_rule_ids naming it or refresh_rules:true")
+	refuse(f.agent, "no rule id", saveWith(func(s *policySaveInput) { s.RuleUpdates[0].RuleID = 0 }), "positive rule_id")
+	refuse(f.agent, "too many rules", saveWith(func(s *policySaveInput) {
+		s.RuleUpdates = make([]policyRuleUpdate, 101)
+		for n := range s.RuleUpdates {
+			s.RuleUpdates[n] = policyRuleUpdate{RuleID: ruleID, Spec: block}
+		}
+	}), "at most 100 rule updates")
 	refuse(f.agent, "duplicate rule", saveWith(func(s *policySaveInput) { s.RuleUpdates = append(s.RuleUpdates, s.RuleUpdates[0]) }), "more than once")
 	refuse(f.agent, "invalid spec", saveWith(func(s *policySaveInput) { s.RuleUpdates[0].Spec.Action = "execute" }), "is invalid")
 	refuse(f.agent, "rule not selected", saveWith(func(s *policySaveInput) {
