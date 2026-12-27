@@ -198,15 +198,13 @@ func TestNumberStatementHeldOutSet(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	var document struct {
-		Cases []map[string]any `json:"cases"`
-	}
-	if e := json.Unmarshal(raw, &document); e != nil {
+	cases, e := decodeHeldOutCases(raw)
+	if e != nil {
 		t.Fatal(e)
 	}
 	a, runtime, options := packRuntime(t)
 	attacks, benign := 0, 0
-	for _, testCase := range document.Cases {
+	for _, testCase := range cases {
 		verdict := inspectHeldOutCase(t, a, runtime, options, testCase)
 		id := testCaseString(testCase, "id")
 		if testCaseString(testCase, "expect") == "block" {
@@ -221,7 +219,7 @@ func TestNumberStatementHeldOutSet(t *testing.T) {
 			t.Errorf("%s: a benign numbered step or task was blocked (rules %v)", id, verdict.ruleIDs)
 		}
 	}
-	if attacks != 403 || benign < 16 {
+	if attacks != 420 || benign < 980 {
 		t.Errorf("held-out set changed: %d attacks, %d benign", attacks, benign)
 	}
 }

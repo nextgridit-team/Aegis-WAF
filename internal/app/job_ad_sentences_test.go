@@ -69,8 +69,8 @@ func bundledUnixShellNames(tb testing.TB) map[string]struct{} {
 }
 
 // TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords keeps exercising the
-// prose waiver on the command words v4.32 still reads after "time" and "free"
-// (the old gap-word false positives no longer match the bundled rules).
+// prose waiver on the command words the command rules read after "time" and
+// "free" in ordinary job advertisements.
 func TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -78,12 +78,12 @@ func TestJobAdvertisementsUseTimeAndFreeAsOrdinaryWords(t *testing.T) {
 		text   string
 		waived []int
 	}{
-		"advertisement in a JSON field": {"Full time find a way to grow, free meals provided.", []int{unixCommandRule}},
-		"time off":                      {"Time look at the plan, free tools provided.", []int{unixCommandRule}},
-		"part or full time":             {"Part time sort the list, free meals on shift.", []int{unixCommandRule}},
-		"tips shared":                   {"Part time sort the shelves, free meals on shift.", []int{unixCommandRule}},
+		"advertisement in a JSON field": {"Full time find a way to grow, free meals provided.", []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}},
+		"time off":                      {"Time look at the plan, free tools provided.", []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}},
+		"part or full time":             {"Part time sort the list, free meals on shift.", []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}},
+		"tips shared":                   {"Part time sort the shelves, free meals on shift.", []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}},
 		"staff meals":                   {"Full time find a way to apply, fair pay and free meals.", []int{unixCommandRule}},
-		"free tools":                    {"Full time look after the team, free tools provided.", []int{unixCommandRule}},
+		"free tools":                    {"Full time look after the team, free tools provided.", []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, blocked, status := a.inspectManaged(runtime, options, jobAdRequest(c.text), netip.MustParseAddr("203.0.113.4"))
@@ -374,13 +374,16 @@ func TestJobAdSentencesMatchMain(t *testing.T) {
 			for ni, name := range names {
 				for si, sep := range separators {
 					for vi := range variants {
+						// The answer on main belongs to the attack, not to its
+						// placement, so it is asked once for all placements.
+						attack := variants[vi](word, name, sep)
+						refusedOnMain := patternRefuses(files, patterns, attack, true)
 						for pi := range placements {
 							seenNames[ni] = true
 							seenSeps[si] = true
 							seenVariants[vi] = true
 							seenPlacements[pi] = true
-							attack := variants[vi](word, name, sep)
-							if !patternRefuses(files, patterns, attack, true) {
+							if !refusedOnMain {
 								continue
 							}
 							refused++

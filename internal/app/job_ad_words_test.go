@@ -274,50 +274,87 @@ func jobAdWordForms() []func(word, name string) string {
 	}
 }
 
-// TestJobAdWordSentencesMatchMain checks every ordinary word, every shell and
-// command name of the rule set and every generated form, alone and beside a
-// valid job advertisement: the branch keeps refused everything the default
-// branch refused. The complete matrix runs in "swarm gate quick"; the race job
-// runs a fixed rotation sample that still holds every word, name, form and
-// placement at least once. Both modes assert that nothing is left out.
+// jobAdWordHalves returns the word list in two halves, one for each of the two
+// tests below, so the complete matrix can run in two parts.
+func jobAdWordHalves() (first, second []string) {
+	words := jobAdWordList()
+	return words[:len(words)/2], words[len(words)/2:]
+}
+
+// TestJobAdWordSentencesMatchMain checks the first half of the ordinary words
+// with every shell and command name of the rule set and every generated form,
+// alone and beside a valid job advertisement: the branch keeps refused
+// everything the default branch refused. The complete matrix runs in "swarm
+// gate quick"; the race job runs a fixed rotation sample that still holds every
+// word, name, form and placement at least once. Both modes assert that nothing
+// is left out.
 func TestJobAdWordSentencesMatchMain(t *testing.T) {
 	t.Parallel()
+	words, _ := jobAdWordHalves()
+	if raceDetectorEnabled {
+		requireJobAdWordSample(t, words)
+		return
+	}
+	requireJobAdWordMatrix(t, words)
+}
+
+// TestJobAdWordSentencesMatchMainSecondHalf checks the second half of the words
+// the same way.
+func TestJobAdWordSentencesMatchMainSecondHalf(t *testing.T) {
+	t.Parallel()
+	_, words := jobAdWordHalves()
+	if raceDetectorEnabled {
+		requireJobAdWordSample(t, words)
+		return
+	}
+	requireJobAdWordMatrix(t, words)
+}
+
+// requireJobAdWordSample checks the fixed rotation sample of the words.
+func requireJobAdWordSample(t *testing.T, words []string) {
+	t.Helper()
 	patterns := bundledUnixCommandPatterns(t)
 	files := bundledUnixFiles(t)
-	words := jobAdWordList()
 	names := jobAdSortedNames(bundledUnixShellNames(t))
 	forms := jobAdWordForms()
 	placements := jobAdPlacements()
-	if raceDetectorEnabled {
-		count := jobAdMatrixSize(len(words), len(names), len(forms), len(placements))
-		seenWords, seenNames := map[string]bool{}, map[string]bool{}
-		seenForms, seenPlacements := map[int]bool{}, map[int]bool{}
-		refused := 0
-		for i := 0; i < count; i++ {
-			word := words[i%len(words)]
-			name := names[i%len(names)]
-			form := i % len(forms)
-			placement := i % len(placements)
-			seenWords[word], seenNames[name] = true, true
-			seenForms[form], seenPlacements[placement] = true, true
-			value := placements[placement].value(forms[form](word, name))
-			if !mainRefuses(patterns, files, value) {
-				continue
-			}
-			refused++
-			if !branchRefuses(patterns, files, value) {
-				t.Fatalf("main refused but the branch confirmed %q", value)
-			}
+	count := jobAdMatrixSize(len(words), len(names), len(forms), len(placements))
+	seenWords, seenNames := map[string]bool{}, map[string]bool{}
+	seenForms, seenPlacements := map[int]bool{}, map[int]bool{}
+	refused := 0
+	for i := 0; i < count; i++ {
+		word := words[i%len(words)]
+		name := names[i%len(names)]
+		form := i % len(forms)
+		placement := i % len(placements)
+		seenWords[word], seenNames[name] = true, true
+		seenForms[form], seenPlacements[placement] = true, true
+		value := placements[placement].value(forms[form](word, name))
+		if !mainRefuses(patterns, files, value) {
+			continue
 		}
-		requireJobAdCovered(t, "word", words, seenWords)
-		requireJobAdCovered(t, "name", names, seenNames)
-		requireJobAdIndicesCovered(t, "form", len(forms), seenForms)
-		requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
-		if refused == 0 {
-			t.Fatal("no generated value was refused on main")
+		refused++
+		if !branchRefuses(patterns, files, value) {
+			t.Fatalf("main refused but the branch confirmed %q", value)
 		}
-		return
 	}
+	requireJobAdCovered(t, "word", words, seenWords)
+	requireJobAdCovered(t, "name", names, seenNames)
+	requireJobAdIndicesCovered(t, "form", len(forms), seenForms)
+	requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
+	if refused == 0 {
+		t.Fatal("no generated value was refused on main")
+	}
+}
+
+// requireJobAdWordMatrix checks the words in every combination.
+func requireJobAdWordMatrix(t *testing.T, words []string) {
+	t.Helper()
+	patterns := bundledUnixCommandPatterns(t)
+	files := bundledUnixFiles(t)
+	names := jobAdSortedNames(bundledUnixShellNames(t))
+	forms := jobAdWordForms()
+	placements := jobAdPlacements()
 	seenWords := make([]bool, len(words))
 	for wi, word := range words {
 		seenWords[wi] = true
