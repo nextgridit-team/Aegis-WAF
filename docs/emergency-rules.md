@@ -9,7 +9,7 @@ Use a [temporary block](temporary-blocks.md) for an inline source-CIDR or path-p
 - One application may hold at most **5** active or permanent emergency rules. That limit is fixed and enforced on the server; a sixth answers 409 `emergency rule limit reached for this application (5 active)`.
 - `ttl_seconds` is 60–86400 (24 hours at most). `reason` is required (1–500 bytes after trimming) and is shown with the creator.
 - The rule must belong to the same application (`scope.site_id`), and the same rule cannot be attached twice while active.
-- Attaching a rule needs the rule to exist; create a draft with `POST /api/rules` first. Editing the native rule's spec changes what the attached entries evaluate on the next refresh; deleting the rule removes its attachments.
+- Attaching a rule needs the rule to exist; create a draft with `POST /api/rules` first. Editing the native rule's spec changes what the attached entries evaluate on the next refresh. While an entry is active, moving the rule to another application, rolling it back to a revision from another application, or deleting it answers 409 `rule is attached to an active emergency rule`; cancel the emergency rule first. Cancelled or expired attachments are removed with the rule.
 
 ## Attach, extend, make permanent, stop
 

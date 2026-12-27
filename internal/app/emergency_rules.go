@@ -111,6 +111,16 @@ func emergencyRuleAuditResource(id, site, rule int64) string {
 	return fmt.Sprintf("emergency_rule:%d site:%d rule:%d", id, site, rule)
 }
 
+// ruleAttachedToActiveEmergencyRule reports whether ruleID is attached to an
+// emergency rule that is still in force. An active attachment records the
+// application the rule protects, so the rule may not be moved, rolled back to
+// another application, or deleted until the entry is cancelled or expires.
+func ruleAttachedToActiveEmergencyRule(ctx context.Context, q rowQuerier, ruleID int64) (bool, error) {
+	var attached bool
+	e := q.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM emergency_rules WHERE rule_id=$1 AND cancelled_at IS NULL AND (permanent OR expires_at>now()))", ruleID).Scan(&attached)
+	return attached, e
+}
+
 // agentActiveEmergencyRuleCount counts a key's active emergency rules under
 // the shared active-blocking-entry cap.
 func agentActiveEmergencyRuleCount(ctx context.Context, q rowQuerierAgent, actor string) (int, error) {

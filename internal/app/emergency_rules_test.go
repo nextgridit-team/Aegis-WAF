@@ -124,6 +124,53 @@ func TestEmergencyRuleLimitAndDuplicateRejection(t *testing.T) {
 	attachEmergencyRule(t, f.api, f.siteB, otherRule, 900)
 }
 
+func TestEmergencyRuleAttachedRuleIsNotMovedRolledBackOrDeleted(t *testing.T) {
+	t.Parallel()
+	f := newTemporaryFixture(t)
+	ctx := context.Background()
+	spec := emergencyPathRule(f.siteB, "Cross-site virtual patch", "/patch", "block")
+	ruleID := proposeEmergencyRule(t, f.api, spec)
+	spec.Scope.SiteID = f.siteA
+	f.api.call("PUT", fmt.Sprintf("/api/rules/%d", ruleID), spec, 200)
+	entryID := attachEmergencyRule(t, f.api, f.siteA, ruleID, 900)
+	if e := f.a.refresh(ctx); e != nil {
+		t.Fatal(e)
+	}
+	moved := spec
+	moved.Scope.SiteID = f.siteB
+	body := f.api.call("PUT", fmt.Sprintf("/api/rules/%d", ruleID), moved, 409)
+	if !strings.Contains(string(body), "rule is attached to an active emergency rule") {
+		t.Fatalf("move refusal message = %s", body)
+	}
+	body = f.api.call("POST", fmt.Sprintf("/api/rules/%d/rollback", ruleID), map[string]any{}, 409)
+	if !strings.Contains(string(body), "rule is attached to an active emergency rule") {
+		t.Fatalf("rollback refusal message = %s", body)
+	}
+	body = f.api.call("DELETE", fmt.Sprintf("/api/rules/%d", ruleID), nil, 409)
+	if !strings.Contains(string(body), "rule is attached to an active emergency rule") {
+		t.Fatalf("delete refusal message = %s", body)
+	}
+	if site := scopeBodyRuleSite(t, f.a, ruleID); site != f.siteA {
+		t.Fatalf("rule moved to application %d after refused changes", site)
+	}
+	if e := f.a.refresh(ctx); e != nil {
+		t.Fatalf("refresh after refused changes: %v", e)
+	}
+	blocked, event := temporaryProbe(t, f.a, "bound.test", "198.51.100.20", "/patch/page")
+	if blocked.Code != http.StatusForbidden || !emergencyBlockedByRule(event, ruleID) {
+		t.Fatalf("attached emergency rule stopped blocking: code=%d results=%+v", blocked.Code, event.results)
+	}
+	f.api.call("POST", fmt.Sprintf("/api/emergency-rules/%d/cancel", entryID), map[string]any{}, 200)
+	f.api.call("POST", fmt.Sprintf("/api/rules/%d/rollback", ruleID), map[string]any{}, 200)
+	if site := scopeBodyRuleSite(t, f.a, ruleID); site != f.siteB {
+		t.Fatalf("rollback after cancel left the rule on application %d", site)
+	}
+	if e := f.a.refresh(ctx); e != nil {
+		t.Fatalf("refresh after rollback to another application: %v", e)
+	}
+	f.api.call("DELETE", fmt.Sprintf("/api/rules/%d", ruleID), nil, 200)
+}
+
 func TestEmergencyRuleExtendMakePermanentAndCancel(t *testing.T) {
 	t.Parallel()
 	f := newTemporaryFixture(t)
