@@ -158,6 +158,7 @@ type App struct {
 	botWork                       chan struct{}
 	simulationWork                chan struct{}
 	simulationTimeout             time.Duration
+	agentEndpoint                 agentEndpointLimiter
 	explanationWork               chan struct{}
 	botClearances                 botClearanceCache
 	riskScores                    riskLimiter
