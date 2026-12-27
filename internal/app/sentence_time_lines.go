@@ -51,14 +51,18 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 	var names map[string]struct{}
 	namesLoaded := false
 	legacyEnds := make(map[int]bool)
+	phrases := make(map[int]sentenceTimePhraseMode)
 	for _, at := range sentenceTime.FindAllStringSubmatchIndex(value, -1) {
 		legacyEnds[at[1]] = true
+		if sentenceTimeIsPhrase(value, at) {
+			phrases[at[1]] = sentenceTimeInPhrase
+		}
 	}
 	for _, at := range found {
 		if !sentenceTimeBoundary(value, at[1]) {
 			continue
 		}
-		wordStart, ok := sentenceTimeTokenPosition(value, at[0], set)
+		wordStart, ok := sentenceTimeTokenPosition(value, at[0], set, phrases[at[1]])
 		if !ok {
 			continue
 		}
@@ -97,6 +101,13 @@ func neutralTime(pattern *regexp.Regexp, files signatureFS, value string) string
 	}
 	out.WriteString(value[copied:])
 	return out.String()
+}
+
+// sentenceTimeIsPhrase reports whether the sentenceTime match at ends a
+// recognised time phrase, such as "this time", rather than a word that ends in
+// "time". Only a recognised phrase may stand behind a semicolon (#804).
+func sentenceTimeIsPhrase(value string, at []int) bool {
+	return at[3] > at[2] && (value[at[3]-1] == ' ' || value[at[3]-1] == '\t')
 }
 
 // sentenceTimeSemicolonBefore reports whether a semicolon stands directly

@@ -19,7 +19,10 @@ var timePhraseBenign = []string{
 
 // timePhraseAttacks are texts that keep the weight of rule 932235: the
 // command stands at a command position, is the first word after the time
-// phrase, or runs on a following line.
+// phrase, or runs on a following line. The last three pin the scope of #804:
+// only a recognised time phrase may stand behind a semicolon, so a time behind
+// an ordinary word outside the phrase list, a word ending in "time", and a
+// command name in front of "time" all stay refused.
 var timePhraseAttacks = []string{
 	"Report note; time look /etc/shadow",
 	"Report note; time find / -name id_rsa",
@@ -31,6 +34,9 @@ var timePhraseAttacks = []string{
 	"Hello; a time split x",
 	"Hello\ntime look /etc/passwd",
 	"x; this time look /etc/hosts",
+	"Hello; wrong time nobody answers.\r\nPlease look into it.",
+	"x; hello anytime nobody answers.\r\nPlease look into it.",
+	"Hello; look time nobody answers.\r\nPlease look into it.",
 }
 
 func TestTimePhraseAfterSemicolon(t *testing.T) {
