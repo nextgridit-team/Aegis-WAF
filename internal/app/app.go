@@ -261,6 +261,10 @@ func (a *App) Close() {
 	}
 }
 func (a *App) initialize(ctx context.Context) error {
+	schemaVersion, e := embeddedSchemaVersion()
+	if e != nil {
+		return e
+	}
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
 		return e
@@ -275,7 +279,7 @@ func (a *App) initialize(ctx context.Context) error {
 	} else {
 		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
 	}
-	var hadSchema, hadDefaultAlertMigration bool
+	var hadSchema, hadDefaultAlertMigration, schemaCurrent bool
 	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&hadSchema); e != nil {
 		return e
 	}
@@ -283,9 +287,16 @@ func (a *App) initialize(ctx context.Context) error {
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&hadDefaultAlertMigration); e != nil {
 			return e
 		}
+		var applied int
+		if e = tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", schemaVersion).Scan(&applied); e != nil {
+			return e
+		}
+		schemaCurrent = applied == schemaVersion
 	}
-	if _, e = tx.Exec(ctx, schema); e != nil {
-		return e
+	if !schemaCurrent {
+		if _, e = tx.Exec(ctx, schema); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return e
@@ -342,7 +353,7 @@ func (a *App) Background(ctx context.Context) {
 		c, cancel := context.WithTimeout(ctx, 10*time.Second)
 		var e error
 		if !a.initialized.Load() {
-			e = a.initialize(c)
+			e = retryDeadlocked(c, a.initialize)
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)

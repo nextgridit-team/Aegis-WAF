@@ -417,6 +417,13 @@ func (a *App) simulateRuleImpact(parent context.Context, principal agentPrincipa
 	if output.status >= 400 {
 		return result, invalid("candidate validation failed: " + output.String())
 	}
+	if simulationRuleLibraryTouched(pattern) {
+		warnings, e := a.frozenRuleWarnings(ctx, tx, before)
+		if e != nil {
+			return result, e
+		}
+		result.Warnings = append(result.Warnings, warnings...)
+	}
 	candidate, e := a.buildSnapshot(ctx, tx, result.Version+1)
 	if e != nil {
 		return result, e

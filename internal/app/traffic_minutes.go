@@ -19,6 +19,9 @@ const (
 
 // TrafficMinuteWorker fills access_minute_totals from the durable access log.
 func (a *App) TrafficMinuteWorker(ctx context.Context) {
+	if !a.waitInitialized(ctx) {
+		return
+	}
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
