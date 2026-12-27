@@ -122,3 +122,67 @@ func TestContractIntegerRangeWithoutFormat(t *testing.T) {
 		}
 	}
 }
+
+func TestContractIntegerBeyondFloat64Range(t *testing.T) {
+	t.Parallel()
+	jsonHeader := map[string]string{"Content-Type": "application/json"}
+	cases := []struct {
+		name   string
+		schema map[string]any
+		body   string
+		rule   string
+	}{
+		{"int64 overflow", map[string]any{"type": "integer", "format": "int64"}, `{"v":1e400}`, "format"},
+		{"int64 negative overflow", map[string]any{"type": "integer", "format": "int64"}, `{"v":-1e400}`, "format"},
+		{"int32 overflow", map[string]any{"type": "integer", "format": "int32"}, `{"v":1e400}`, "format"},
+		{"int64 overflow with maximum", map[string]any{"type": "integer", "format": "int64", "maximum": 5}, `{"v":1e400}`, "maximum"},
+		{"int32 overflow with maximum", map[string]any{"type": "integer", "format": "int32", "maximum": 5}, `{"v":1e400}`, "maximum"},
+		{"int64 negative overflow with minimum", map[string]any{"type": "integer", "format": "int64", "minimum": 0}, `{"v":-1e400}`, "minimum"},
+		{"int64 extreme exponent", map[string]any{"type": "integer", "format": "int64"}, `{"v":1e1000000000}`, "format"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			validator := contractCompileDoc(t, contractValueDoc(tc.schema))
+			violations := contractRequestViolations(validator, "POST", "/t", tc.body, jsonHeader)
+			if !contractHasViolation(violations, "body.v", tc.rule) {
+				t.Fatalf("%s did not record %s: %s", tc.body, tc.rule, contractViolationSummary(violations))
+			}
+		})
+	}
+}
+
+func TestContractExactIntegerSpellings(t *testing.T) {
+	t.Parallel()
+	jsonHeader := map[string]string{"Content-Type": "application/json"}
+	int64Validator := contractCompileDoc(t, contractValueDoc(map[string]any{"type": "integer", "format": "int64"}))
+	for _, body := range []string{
+		`{"v":9223372036854775807.0}`,
+		`{"v":-9223372036854775808.0}`,
+		`{"v":9.223372036854775807e18}`,
+		`{"v":1.0}`,
+		`{"v":1e2}`,
+	} {
+		if violations := contractRequestViolations(int64Validator, "POST", "/t", body, jsonHeader); len(violations) != 0 {
+			t.Fatalf("exact int64 spelling %s rejected: %s", body, contractViolationSummary(violations))
+		}
+	}
+	for _, body := range []string{`{"v":9223372036854775808.0}`, `{"v":-9223372036854775809.0}`} {
+		violations := contractRequestViolations(int64Validator, "POST", "/t", body, jsonHeader)
+		if !contractHasViolation(violations, "body.v", "format") {
+			t.Fatalf("out-of-range int64 spelling %s not refused: %s", body, contractViolationSummary(violations))
+		}
+	}
+	int32Validator := contractCompileDoc(t, contractValueDoc(map[string]any{"type": "integer", "format": "int32"}))
+	for _, body := range []string{`{"v":2147483647.0}`, `{"v":-2147483648.0}`} {
+		if violations := contractRequestViolations(int32Validator, "POST", "/t", body, jsonHeader); len(violations) != 0 {
+			t.Fatalf("exact int32 spelling %s rejected: %s", body, contractViolationSummary(violations))
+		}
+	}
+	for _, body := range []string{`{"v":2147483648.0}`, `{"v":-2147483649.0}`} {
+		violations := contractRequestViolations(int32Validator, "POST", "/t", body, jsonHeader)
+		if !contractHasViolation(violations, "body.v", "format") {
+			t.Fatalf("out-of-range int32 spelling %s not refused: %s", body, contractViolationSummary(violations))
+		}
+	}
+}

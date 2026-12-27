@@ -89,10 +89,12 @@ The request validator implements this bounded subset of OpenAPI/JSON Schema:
 Supported string formats are `date-time`, `date`, `time`, `email`, `uuid`,
 `ipv4`, `ipv6`, `hostname`, `uri` and `byte`. Number formats `int32` and `int64`
 enforce their integer ranges; `float` and `double` accept any JSON number. An
-integer outside the int64 range is a `type` violation even when the schema names
-no format; when `format` is `int32` or `int64` the range is reported as a
-`format` violation. Unknown formats are open per OpenAPI and impose no
-constraint.
+integer is judged on its exact JSON value: a spelling such as `1.0`, `1e2` or
+`9223372036854775807.0` counts as that integer. An integer outside the int64
+range is a `type` violation even when the schema names no format; when `format`
+is `int32` or `int64` the range is reported as a `format` violation, including
+for values beyond the float64 range, where the numeric bounds are still checked
+exactly first. Unknown formats are open per OpenAPI and impose no constraint.
 
 ## Unsupported keywords and fail-closed behavior
 

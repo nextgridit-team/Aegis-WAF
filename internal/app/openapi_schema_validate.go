@@ -276,7 +276,11 @@ func (v *contractValidation) validateConstOnly(field string, value any, schema *
 func (v *contractValidation) validateNumber(field string, value any, schema *contractSchema) bool {
 	number, ok := contractNumericValue(value)
 	if !ok {
-		return true
+		decimal, exact := contractExactNumber(value)
+		if !exact {
+			return true
+		}
+		return v.validateExactNumber(field, decimal, schema)
 	}
 	if !v.validateBounds(field, number, schema) {
 		return false
@@ -356,11 +360,12 @@ func (v *contractValidation) validateNumberFormat(field string, value any, numbe
 func contractInt64Format(value any) bool {
 	switch v := value.(type) {
 	case json.Number:
-		if _, e := v.Int64(); e == nil {
-			return true
+		decimal, ok := contractParseDecimal(v.String())
+		if !ok {
+			return false
 		}
-		rational, ok := new(big.Rat).SetString(v.String())
-		return ok && rational.IsInt() && rational.Num().IsInt64()
+		_, fits := decimal.int64()
+		return fits
 	case int64:
 		return true
 	}
@@ -672,22 +677,17 @@ func contractIsInteger(value any) bool {
 }
 
 func contractNumberInteger(number json.Number) bool {
-	if _, e := number.Int64(); e == nil {
-		return true
-	}
-	value, ok := new(big.Rat).SetString(number.String())
-	if !ok || !value.IsInt() {
+	decimal, ok := contractParseDecimal(number.String())
+	if !ok || !decimal.integral() {
 		return false
 	}
-	return value.Num().IsInt64()
+	_, fits := decimal.int64()
+	return fits
 }
 
 func contractNumberIntegral(number json.Number) bool {
-	if _, e := number.Int64(); e == nil {
-		return true
-	}
-	value, ok := new(big.Rat).SetString(number.String())
-	return ok && value.IsInt()
+	decimal, ok := contractParseDecimal(number.String())
+	return ok && decimal.integral()
 }
 
 func contractFloatInteger(value float64) bool {
@@ -762,4 +762,334 @@ func contractCleanText(text string, limit int) string {
 		out = utf8.AppendRune(out, r)
 	}
 	return string(out)
+}
+
+// contractDecimal is an exact JSON decimal: sign * digits * 10^exp, with no
+// leading or trailing zeros in digits (an empty string is zero). It evaluates
+// integers and bounds exactly for numbers beyond the float64 range without
+// materialising powers of ten, so no input exponent can force a huge
+// allocation.
+type contractDecimal struct {
+	digits    string
+	exp       int
+	saturated bool
+	negative  bool
+}
+
+const contractDecimalExponentLimit = 1_000_000_000
+
+func contractParseDecimal(text string) (contractDecimal, bool) {
+	var decimal contractDecimal
+	if strings.HasPrefix(text, "-") {
+		decimal.negative = true
+		text = text[1:]
+	}
+	exponentText, hasExponent := "", false
+	if index := strings.IndexAny(text, "eE"); index >= 0 {
+		text, exponentText = text[:index], text[index+1:]
+		hasExponent = true
+	}
+	if hasExponent && exponentText == "" {
+		return contractDecimal{}, false
+	}
+	whole, fraction, ok := contractSplitFraction(text)
+	if !ok {
+		return contractDecimal{}, false
+	}
+	exponent, saturated, ok := contractParseExponent(exponentText)
+	if !ok {
+		return contractDecimal{}, false
+	}
+	decimal.digits, decimal.exp = whole+fraction, exponent-len(fraction)
+	decimal.normalize()
+	if decimal.exp > contractDecimalExponentLimit {
+		decimal.exp, saturated = contractDecimalExponentLimit, true
+	}
+	if decimal.exp < -contractDecimalExponentLimit {
+		decimal.exp, saturated = -contractDecimalExponentLimit, true
+	}
+	decimal.saturated = saturated
+	return decimal, true
+}
+
+func contractSplitFraction(text string) (string, string, bool) {
+	whole, fraction := text, ""
+	if index := strings.IndexByte(text, '.'); index >= 0 {
+		whole, fraction = text[:index], text[index+1:]
+		if fraction == "" {
+			return "", "", false
+		}
+	}
+	if whole == "" && fraction == "" {
+		return "", "", false
+	}
+	if !contractAllDigits(whole) || !contractAllDigits(fraction) {
+		return "", "", false
+	}
+	return whole, fraction, true
+}
+
+func contractAllDigits(text string) bool {
+	for index := 0; index < len(text); index++ {
+		if text[index] < '0' || text[index] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func contractParseExponent(text string) (int, bool, bool) {
+	if text == "" {
+		return 0, false, true
+	}
+	sign := 1
+	if text[0] == '+' || text[0] == '-' {
+		if text[0] == '-' {
+			sign = -1
+		}
+		text = text[1:]
+	}
+	if text == "" || !contractAllDigits(text) {
+		return 0, false, false
+	}
+	value, saturated := 0, false
+	for index := 0; index < len(text); index++ {
+		if value > contractDecimalExponentLimit/10 {
+			saturated = true
+			continue
+		}
+		value = value*10 + int(text[index]-'0')
+		if value > contractDecimalExponentLimit {
+			value, saturated = contractDecimalExponentLimit, true
+		}
+	}
+	return sign * value, saturated, true
+}
+
+// normalize strips leading and trailing zeros from digits and folds the
+// trailing zeros into the exponent, so an integral value has exp >= 0.
+func (d *contractDecimal) normalize() {
+	d.digits = strings.TrimLeft(d.digits, "0")
+	if d.digits == "" {
+		d.negative, d.exp = false, 0
+		return
+	}
+	trimmed := strings.TrimRight(d.digits, "0")
+	d.exp += len(d.digits) - len(trimmed)
+	d.digits = trimmed
+}
+
+func (d contractDecimal) integral() bool {
+	return d.digits == "" || d.exp >= 0
+}
+
+func (d contractDecimal) int64() (int64, bool) {
+	if d.digits == "" {
+		return 0, true
+	}
+	if d.exp < 0 || len(d.digits)+d.exp > len("-9223372036854775808")-1 {
+		return 0, false
+	}
+	text := d.digits + strings.Repeat("0", d.exp)
+	if d.negative {
+		text = "-" + text
+	}
+	number, e := strconv.ParseInt(text, 10, 64)
+	return number, e == nil
+}
+
+func (d contractDecimal) compare(other contractDecimal) int {
+	if d.digits == "" && other.digits == "" {
+		return 0
+	}
+	if d.digits == "" {
+		if other.negative {
+			return 1
+		}
+		return -1
+	}
+	if other.digits == "" {
+		if d.negative {
+			return -1
+		}
+		return 1
+	}
+	if d.negative != other.negative {
+		if d.negative {
+			return -1
+		}
+		return 1
+	}
+	comparison := contractCompareMagnitude(d, other)
+	if d.negative {
+		return -comparison
+	}
+	return comparison
+}
+
+func contractCompareMagnitude(left, right contractDecimal) int {
+	leftOrder := len(left.digits) + left.exp
+	rightOrder := len(right.digits) + right.exp
+	if leftOrder != rightOrder {
+		if leftOrder < rightOrder {
+			return -1
+		}
+		return 1
+	}
+	length := max(len(left.digits), len(right.digits))
+	for index := 0; index < length; index++ {
+		leftDigit, rightDigit := byte('0'), byte('0')
+		if index < len(left.digits) {
+			leftDigit = left.digits[index]
+		}
+		if index < len(right.digits) {
+			rightDigit = right.digits[index]
+		}
+		if leftDigit != rightDigit {
+			if leftDigit < rightDigit {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+func (d contractDecimal) cmpFloat64(bound float64) int {
+	switch {
+	case math.IsNaN(bound):
+		return 1
+	case math.IsInf(bound, 1):
+		return -1
+	case math.IsInf(bound, -1):
+		return 1
+	}
+	return d.compare(contractDecimalFromFloat(bound))
+}
+
+// contractDecimalFromFloat expands a finite float64 exactly through its
+// binary mantissa and exponent.
+func contractDecimalFromFloat(value float64) contractDecimal {
+	if value == 0 {
+		return contractDecimal{}
+	}
+	fraction, exponent := math.Frexp(math.Abs(value))
+	digits := new(big.Int).SetInt64(int64(fraction * (1 << 53)))
+	exp := exponent - 53
+	if exp >= 0 {
+		digits.Lsh(digits, uint(exp))
+		exp = 0
+	} else {
+		scale := new(big.Int).Exp(big.NewInt(5), big.NewInt(int64(-exp)), nil)
+		digits.Mul(digits, scale)
+	}
+	decimal := contractDecimal{negative: value < 0, digits: digits.String(), exp: exp}
+	decimal.normalize()
+	return decimal
+}
+
+func contractExactNumber(value any) (contractDecimal, bool) {
+	number, ok := value.(json.Number)
+	if !ok {
+		return contractDecimal{}, false
+	}
+	return contractParseDecimal(number.String())
+}
+
+func (v *contractValidation) validateExactNumber(field string, decimal contractDecimal, schema *contractSchema) bool {
+	if schema.Minimum != nil && !v.validateExactMinimum(field, decimal, schema) {
+		return false
+	}
+	if schema.Maximum != nil && !v.validateExactMaximum(field, decimal, schema) {
+		return false
+	}
+	if !v.validateExactRange(field, decimal, schema) {
+		return false
+	}
+	if schema.MultipleOf != nil && !contractExactMultiple(decimal, *schema.MultipleOf) {
+		v.record(field, "multipleOf", "")
+		return false
+	}
+	return v.validateExactNumberFormat(field, decimal, schema)
+}
+
+func (v *contractValidation) validateExactRange(field string, decimal contractDecimal, schema *contractSchema) bool {
+	if schema.ExclusiveMinimum != nil && decimal.cmpFloat64(*schema.ExclusiveMinimum) <= 0 {
+		v.record(field, "exclusiveMinimum", "")
+		return false
+	}
+	if schema.ExclusiveMaximum != nil && decimal.cmpFloat64(*schema.ExclusiveMaximum) >= 0 {
+		v.record(field, "exclusiveMaximum", "")
+		return false
+	}
+	return true
+}
+
+func (v *contractValidation) validateExactMinimum(field string, decimal contractDecimal, schema *contractSchema) bool {
+	comparison := decimal.cmpFloat64(*schema.Minimum)
+	if comparison < 0 {
+		v.record(field, "minimum", "")
+		return false
+	}
+	if comparison == 0 && schema.MinimumExclusive {
+		v.record(field, "exclusiveMinimum", "")
+		return false
+	}
+	return true
+}
+
+func (v *contractValidation) validateExactMaximum(field string, decimal contractDecimal, schema *contractSchema) bool {
+	comparison := decimal.cmpFloat64(*schema.Maximum)
+	if comparison > 0 {
+		v.record(field, "maximum", "")
+		return false
+	}
+	if comparison == 0 && schema.MaximumExclusive {
+		v.record(field, "exclusiveMaximum", "")
+		return false
+	}
+	return true
+}
+
+func (v *contractValidation) validateExactNumberFormat(field string, decimal contractDecimal, schema *contractSchema) bool {
+	switch schema.Format {
+	case "int32":
+		number, fits := decimal.int64()
+		if !fits || number < math.MinInt32 || number > math.MaxInt32 {
+			v.record(field, "format", "int32")
+			return false
+		}
+	case "int64":
+		if _, fits := decimal.int64(); !fits {
+			v.record(field, "format", "int64")
+			return false
+		}
+	}
+	return true
+}
+
+// contractExactMultiple checks multipleOf on the exact value for a decimal
+// beyond float64 range. The exact path only holds integers (type matching
+// required it); an exponent past the parse clamp skips the remainder test
+// because the range check records that value anyway.
+func contractExactMultiple(decimal contractDecimal, multiple float64) bool {
+	if decimal.digits == "" || decimal.exp < 0 || decimal.saturated {
+		return true
+	}
+	rational := new(big.Rat).SetFloat64(multiple)
+	if rational == nil {
+		return true
+	}
+	remainder, ok := new(big.Int).SetString(decimal.digits, 10)
+	if !ok {
+		return false
+	}
+	numerator := rational.Num()
+	remainder.Mod(remainder, numerator)
+	remainder.Mul(remainder, rational.Denom())
+	remainder.Mod(remainder, numerator)
+	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimal.exp)), numerator)
+	remainder.Mul(remainder, power)
+	remainder.Mod(remainder, numerator)
+	return remainder.Sign() == 0
 }
