@@ -49,6 +49,13 @@ var semicolonStatementVerbSentences = []string{
 	"a; set it to 5", "a; set the alarm to 6", "a; set total = 5 please",
 	"a; begin transaction with the team", "a; set @x = CONCAT('a',",
 	"a; begin mark",
+	"The clock is wrong; set time zone correctly",
+	"The clock is wrong; set time zone to Berlin time",
+	"We hired a manager; set default role for the new hire",
+	"The deal closed; set transaction not to repeat",
+	"a; set time zone correctly", "a; set default role for the new hire",
+	"a; set transaction not to repeat", "a; set offsets aside",
+	"a; set fips_flagger aside", "a; begin read the manual",
 }
 
 // semicolonStatementVerbStatements are complete statements of the new verbs,
@@ -119,6 +126,32 @@ var semicolonStatementVerbStatements = []string{
 	"1; lock table t in row exclusive mode nowait",
 	"1; lock t in share mode",
 	"1;--\nlock--\ntables--\nt--\nread",
+	"1; set a=b+c",
+	"1; set @a=@a+1",
+	"1; set a = b + c",
+	"1; set time zone local",
+	"1; set time zone default",
+	"1; set time zone interval '-08:00' hour to minute",
+	"1; set default role admin to u",
+	"1; set default role none to u",
+	"1; set default role all to u, v",
+	"1; set session characteristics as transaction read only",
+	"1; set characteristics as transaction isolation level serializable, read write",
+	"1; revoke proxy on u from v",
+	"1; grant proxy on u to v",
+	"1; begin isolation level read committed",
+	"1; begin read only",
+	"1; begin read write",
+	"1; begin deferrable",
+	"1; begin not deferrable",
+	"1; begin transaction isolation level read committed",
+	"1; begin transaction t1 read only",
+	"1; begin distributed tran",
+	"1; begin work read only",
+	"1; set offsets select on",
+	"1; set offsets select, from on",
+	"1; set fips_flagger entry",
+	"1; set fips_flagger 'intermediate'",
 }
 
 // TestSemicolonStatementVerbsAccepted: ordinary sentences close to the new
@@ -162,6 +195,10 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 		"The changes are ready; commit them after review",
 		"The door is open; lock it before you leave",
 		"Two tables are booked; lock tables for the event",
+		"The clock is wrong; set time zone correctly",
+		"The clock is wrong; set time zone to Berlin time",
+		"We hired a manager; set default role for the new hire",
+		"The deal closed; set transaction not to repeat",
 	}
 	for _, value := range sentences {
 		for _, kind := range []string{"form", "json", "query"} {
@@ -187,6 +224,13 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 		"1; begin transaction",
 		"1; commit work",
 		"1; lock tables t read",
+		"1; set @a=@a+1",
+		"1; set a=b+c",
+		"1; revoke proxy on u from v",
+		"1; begin read only",
+		"1; begin isolation level read committed",
+		"1; set offsets select on",
+		"1; set fips_flagger entry",
 	}
 	for _, value := range attacks {
 		for _, kind := range []string{"form", "json", "query"} {
@@ -198,6 +242,23 @@ func TestSemicolonStatementVerbsEngine(t *testing.T) {
 			if !slices.Contains(result.RuleIDs, semicolonStatementRule) {
 				t.Errorf("%s %q: rule not matched: ids=%v", kind, value, result.RuleIDs)
 			}
+		}
+	}
+}
+
+// TestSemicolonStatementVerbsXML: a statement whose value holds a plus keeps
+// the rule's weight in a parsed XML document too, where the matched value has
+// already passed through the rule's decoding.
+func TestSemicolonStatementVerbsXML(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range []string{"1; set a=b+c", "1; set @a=@a+1"} {
+		result, blocked := markupInspect(a, runtime, options, xmlSemicolonRequest(value))
+		if !blocked {
+			t.Errorf("%q: passed: ids=%v waived=%v", value, result.RuleIDs, result.ProseWaived)
+		}
+		if !slices.Contains(result.RuleIDs, semicolonStatementRule) {
+			t.Errorf("%q: rule not matched: ids=%v", value, result.RuleIDs)
 		}
 	}
 }
