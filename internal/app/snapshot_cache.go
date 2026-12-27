@@ -47,7 +47,9 @@ const snapshotCacheLimit = 64 << 20
 // caches carry no overlay, so they are rejected and rebuilt from the database.
 // Format 12 added per-application emergency rule overlays (#553): older caches
 // would silently drop an emergency rule over an assigned policy.
-const snapshotCacheFormat = 12
+// Format 13 added the policy-rules comparison to an open canary's shadow
+// (#356): an older cache would silently drop that would_change dimension.
+const snapshotCacheFormat = 13
 
 type cachedCertificate struct {
 	Chain [][]byte
@@ -133,6 +135,10 @@ type cachedCanary struct {
 	// cached: it compiles on first use from the replica's engine cache.
 	ManagedSetID string
 	ManagedKey   string
+	// Rules is the pending revision's compiled policy rule set for the
+	// policy-rules comparison and RulesReady says whether it compiled.
+	Rules      []cachedRule
+	RulesReady bool
 }
 type cachedSnapshot struct {
 	Canaries        map[int64]cachedCanary
@@ -234,7 +240,7 @@ func (a *App) archiveSnapshot(s *snapshot, now time.Time) ([]byte, error) {
 		if shadow.ManagedSet != nil {
 			setID = shadow.ManagedSet.ID
 		}
-		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey}
+		cache.Canaries[id] = cachedCanary{PriorRevision: shadow.PriorRevision, PendingRevision: shadow.PendingRevision, WindowEnd: shadow.WindowEnd, AutoPromote: shadow.AutoPromote, ManagedOptions: shadow.ManagedOptions, ManagedSetID: setID, ManagedKey: shadow.ManagedKey, Rules: cacheRules(shadow.Rules), RulesReady: shadow.RulesReady}
 	}
 	if s.rateState != nil {
 		stored := s.rateState.stored
@@ -576,7 +582,12 @@ func (a *App) decodeSnapshot(ciphertext []byte, now time.Time) (*snapshot, error
 		if e != nil {
 			return nil, e
 		}
-		shadow := &canaryShadow{PolicyID: id, PriorRevision: c.PriorRevision, PendingRevision: c.PendingRevision, WindowEnd: c.WindowEnd, AutoPromote: c.AutoPromote, ManagedOptions: options}
+		shadow := &canaryShadow{PolicyID: id, PriorRevision: c.PriorRevision, PendingRevision: c.PendingRevision, WindowEnd: c.WindowEnd, AutoPromote: c.AutoPromote, ManagedOptions: options, RulesReady: c.RulesReady}
+		rules, e := restoreRules(c.Rules)
+		if e != nil {
+			return nil, errors.New("cached canary policy rules are invalid")
+		}
+		shadow.Rules = rules
 		if options.Mode != "off" && options.Mode != "" {
 			set, ok := s.managedSets[c.ManagedSetID]
 			if !ok {
