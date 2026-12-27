@@ -33,6 +33,10 @@ URLs, tokens and signing secrets are encrypted together with AES-256-GCM before 
 
 Public receivers require verified HTTPS. Explicitly enable **Allow private-network destination** for self-hosted receivers. This permits private/loopback destinations and plain HTTP only to those addresses; link-local/metadata, unspecified and multicast addresses remain blocked. DNS results are checked and dialed directly on every send, redirects/environment proxies are disabled, and delivery has an eight-second deadline. Private HTTPS still verifies its certificate; configure deployment CA trust when needed.
 
+## Emergency rule warnings
+
+An emergency rule raises one inbox `emergency_rule_expiring` warning by itself when half its lifetime remains, capped at one hour before expiry. It needs no configured trigger rule; acknowledging it does not extend the rule. See [Emergency rules](emergency-rules.md).
+
 ## Trigger behavior
 
 | Trigger                          | Threshold and scope                                                                                                          |

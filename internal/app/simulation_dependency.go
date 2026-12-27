@@ -43,15 +43,16 @@ type simulationDependencyDocument struct {
 
 // simulationSiteDocument is one application's share of the dependency.
 type simulationSiteDocument struct {
-	SiteID       int64                  `json:"site_id"`
-	Site         *simulationSiteRow     `json:"site,omitempty"`
-	Headers      json.RawMessage        `json:"headers,omitempty"`
-	Protection   json.RawMessage        `json:"protection,omitempty"`
-	Traffic      json.RawMessage        `json:"traffic,omitempty"`
-	Access       json.RawMessage        `json:"access,omitempty"`
-	Declarations json.RawMessage        `json:"declarations,omitempty"`
-	Contract     json.RawMessage        `json:"contract,omitempty"`
-	Policies     []simulationSitePolicy `json:"policies"`
+	SiteID         int64                        `json:"site_id"`
+	Site           *simulationSiteRow           `json:"site,omitempty"`
+	Headers        json.RawMessage              `json:"headers,omitempty"`
+	Protection     json.RawMessage              `json:"protection,omitempty"`
+	Traffic        json.RawMessage              `json:"traffic,omitempty"`
+	Access         json.RawMessage              `json:"access,omitempty"`
+	Declarations   json.RawMessage              `json:"declarations,omitempty"`
+	Contract       json.RawMessage              `json:"contract,omitempty"`
+	Policies       []simulationSitePolicy       `json:"policies"`
+	EmergencyRules []simulationEmergencyRuleRow `json:"emergency_rules,omitempty"`
 }
 
 type simulationSiteRow struct {
@@ -99,6 +100,19 @@ type simulationRuleRow struct {
 	Enabled  bool            `json:"enabled"`
 	Expires  *time.Time      `json:"expires_at,omitempty"`
 	Revision int64           `json:"revision"`
+}
+
+// simulationEmergencyRuleRow is one emergency-rule overlay attachment on an
+// application, so a candidate that adds or extends one marks the application
+// as changed and a receipt depends on the attachment state it evaluated.
+type simulationEmergencyRuleRow struct {
+	ID          int64      `json:"id"`
+	SiteID      int64      `json:"site_id"`
+	RuleID      int64      `json:"rule_id"`
+	Reason      string     `json:"reason"`
+	Permanent   bool       `json:"permanent"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	CancelledAt *time.Time `json:"cancelled_at,omitempty"`
 }
 
 type simulationFeedRow struct {
@@ -178,23 +192,24 @@ type simulationReceiptDependency struct {
 // simulationConfigState is one read of the stored configuration rows that
 // feed the dependency document.
 type simulationConfigState struct {
-	Global       string
-	Geo          string
-	RateState    json.RawMessage
-	Rules        []simulationRuleRow
-	Feeds        []simulationFeedRow
-	FeedItems    []simulationFeedItemRow
-	Objects      map[int64]string
-	Groups       map[int64][]int64
-	Sites        map[int64]simulationSiteRow
-	Headers      map[int64]json.RawMessage
-	Protection   map[int64]json.RawMessage
-	Traffic      map[int64]json.RawMessage
-	Access       map[int64]json.RawMessage
-	Declarations map[int64]json.RawMessage
-	Contracts    map[int64]json.RawMessage
-	Policies     map[int64]json.RawMessage
-	Assignments  []simulationAssignmentRow
+	Global         string
+	Geo            string
+	RateState      json.RawMessage
+	Rules          []simulationRuleRow
+	EmergencyRules []simulationEmergencyRuleRow
+	Feeds          []simulationFeedRow
+	FeedItems      []simulationFeedItemRow
+	Objects        map[int64]string
+	Groups         map[int64][]int64
+	Sites          map[int64]simulationSiteRow
+	Headers        map[int64]json.RawMessage
+	Protection     map[int64]json.RawMessage
+	Traffic        map[int64]json.RawMessage
+	Access         map[int64]json.RawMessage
+	Declarations   map[int64]json.RawMessage
+	Contracts      map[int64]json.RawMessage
+	Policies       map[int64]json.RawMessage
+	Assignments    []simulationAssignmentRow
 }
 
 // loadEnabledSiteHosts reads the enabled applications and the hostname to
@@ -236,6 +251,7 @@ func loadSimulationConfigState(ctx context.Context, tx pgx.Tx) (simulationConfig
 		loadSimulationGeo,
 		loadSimulationRateState,
 		loadSimulationRuleRows,
+		loadSimulationEmergencyRuleRows,
 		loadSimulationFeedRows,
 		loadSimulationFeedItemRows,
 		loadSimulationAddressCatalog,
@@ -405,6 +421,23 @@ func loadSimulationRuleRows(ctx context.Context, tx pgx.Tx, state *simulationCon
 	return rows.Err()
 }
 
+func loadSimulationEmergencyRuleRows(ctx context.Context, tx pgx.Tx, state *simulationConfigState) error {
+	rows, e := tx.Query(ctx, "SELECT id,site_id,rule_id,reason,permanent,expires_at,cancelled_at FROM emergency_rules ORDER BY id")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	state.EmergencyRules = []simulationEmergencyRuleRow{}
+	for rows.Next() {
+		var row simulationEmergencyRuleRow
+		if e = rows.Scan(&row.ID, &row.SiteID, &row.RuleID, &row.Reason, &row.Permanent, &row.ExpiresAt, &row.CancelledAt); e != nil {
+			return e
+		}
+		state.EmergencyRules = append(state.EmergencyRules, row)
+	}
+	return rows.Err()
+}
+
 func loadSimulationFeedRows(ctx context.Context, tx pgx.Tx, state *simulationConfigState) error {
 	rows, e := tx.Query(ctx, "SELECT id,site_id,url,manifest_revision,manifest_digest FROM rule_feeds ORDER BY id")
 	if e != nil {
@@ -567,7 +600,12 @@ func loadSimulationPolicies(ctx context.Context, tx pgx.Tx, state *simulationCon
 // application. Absent rows stay nil or empty in a fixed shape so two states
 // with the same configuration always render the same bytes.
 func simulationSiteDocumentFor(state simulationConfigState, site int64) simulationSiteDocument {
-	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], Policies: []simulationSitePolicy{}}
+	doc := simulationSiteDocument{SiteID: site, Headers: state.Headers[site], Protection: state.Protection[site], Traffic: state.Traffic[site], Access: state.Access[site], Declarations: state.Declarations[site], Contract: state.Contracts[site], Policies: []simulationSitePolicy{}, EmergencyRules: []simulationEmergencyRuleRow{}}
+	for _, entry := range state.EmergencyRules {
+		if entry.SiteID == site {
+			doc.EmergencyRules = append(doc.EmergencyRules, entry)
+		}
+	}
 	if row, ok := state.Sites[site]; ok {
 		value := row
 		doc.Site = &value
@@ -623,6 +661,9 @@ func simulationStateSiteIDs(state simulationConfigState) []int64 {
 	}
 	for _, rule := range state.Rules {
 		seen[rule.SiteID] = true
+	}
+	for _, entry := range state.EmergencyRules {
+		seen[entry.SiteID] = true
 	}
 	return sortedSiteIDs(seen)
 }
@@ -769,6 +810,9 @@ func simulationDocumentReferences(doc simulationSiteDocument, rules, objects, gr
 		if e := simulationCollectReferences(policy.Spec, rules, objects, groups); e != nil {
 			return e
 		}
+	}
+	for _, entry := range doc.EmergencyRules {
+		rules[entry.RuleID] = true
 	}
 	return nil
 }
