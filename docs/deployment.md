@@ -1,6 +1,6 @@
 # Deployment and operations
 
-Start with the [README quick start](../README.md#deploy-with-docker-compose). This guide covers the deployment settings that live outside PostgreSQL. Sites, upstreams, certificates and policies are configured through the web interface or management API.
+Start with [Getting started](../README.md#getting-started). For Kubernetes, OKD and OpenShift, continue with [Kubernetes and OKD](kubernetes.md). This guide covers Docker Compose and the deployment settings that live outside PostgreSQL. Sites, upstreams, certificates and policies are configured through the web interface or management API.
 
 ## Requirements and image
 
