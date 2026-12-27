@@ -17,9 +17,11 @@ import "strings"
 // ordinary-word homograph, behind at least two other letters, is found too, so
 // userpwd and userpw are found while timetable, monkey and bypass keep the
 // exception. Digits inside a name are also read as the letters they commonly
-// stand for in leetspeak, so pa55word is found and t0kenizer is not. A
-// hash-algorithm name counts only when a digit run follows it, so sha256 and
-// md5 are found and commit_sha and page_md stay ordinary (issue #565).
+// stand for in leetspeak, so pa55word is found and t0kenizer is not; the digit
+// 1 reads as i or as l at each place it appears, so credent1a1s is found
+// (issue #628). A hash-algorithm name counts only when a digit run follows
+// it, so sha256 and md5 are found and commit_sha and page_md stay ordinary
+// (issue #565).
 
 const (
 	// expressionJoinedMinBytes is the shortest joined word that is found at
@@ -36,7 +38,7 @@ const (
 	// expressionLeetDigits are the digits read as letters inside a name.
 	expressionLeetDigits = "0123456789"
 	// expressionLeetLetters maps the digit 0 to 9 to the letter it commonly
-	// stands for in leetspeak; the digit 1 is read as i and as l.
+	// stands for in leetspeak; the digit 1 reads as i or as l.
 	expressionLeetLetters = "oizeasgtbg"
 )
 
@@ -96,10 +98,20 @@ func expressionSensitiveName(name string) bool {
 	if !strings.ContainsAny(name, expressionLeetDigits) {
 		return false
 	}
-	if expressionNameSensitive(expressionLeetForm(name, 'i')) {
-		return true
+	return expressionLeetNameSensitive(name)
+}
+
+// expressionLeetNameSensitive reports whether some reading of the leet digits
+// in a name holds a listed word, with the digit 1 read as i or as l at each
+// place it appears (issue #628).
+func expressionLeetNameSensitive(name string) bool {
+	words := expressionLeetWords(expressionLeetForm(name))
+	for i, word := range words {
+		if expressionLeetWordSensitive(word) || i > 0 && expressionLeetHolds(expressionSensitiveWords, words[i-1]+word) {
+			return true
+		}
 	}
-	return strings.IndexByte(name, '1') >= 0 && expressionNameSensitive(expressionLeetForm(name, 'l'))
+	return len(words) > 2 && expressionLeetHolds(expressionSensitiveWords, strings.Join(words, ""))
 }
 
 // expressionNameSensitive reports whether one spelling of a field name holds a
@@ -137,7 +149,7 @@ func expressionHashBoundary(name string, at, start int) bool {
 	if name[at] >= '0' && name[at] <= '9' || name[at] == '_' {
 		return true
 	}
-	return expressionCapitalStartsWord(name, at, start)
+	return expressionCapitalStartsWord(name, at, start, expressionRawLower)
 }
 
 // expressionHashEndsAt reports whether a hash-algorithm word begins at start
@@ -182,24 +194,63 @@ func expressionEndsSensitiveWord(word string) bool {
 	return false
 }
 
-// expressionLeetForm returns a spelling with every digit read as its leet
-// letter; one is the letter read from the digit 1.
-func expressionLeetForm(name string, one byte) string {
+// expressionLeetForm returns a spelling with every leet digit except 1
+// replaced by the letter it commonly stands for; the digit 1 stays as a place
+// holder that reads as i or as l.
+func expressionLeetForm(name string) string {
 	form := []byte(name)
 	for i, b := range form {
-		if b >= '0' && b <= '9' {
-			form[i] = expressionLeetLetter(b, one)
+		if b >= '0' && b <= '9' && b != '1' {
+			form[i] = expressionLeetLetters[b-'0']
 		}
 	}
 	return string(form)
 }
 
-// expressionLeetLetter returns the letter that a leet digit stands for.
-func expressionLeetLetter(digit, one byte) byte {
-	if digit == '1' {
-		return one
+// expressionLeetWordSensitive reports whether some reading of a leet word is
+// listed or ends in a joined sensitive word behind its required prefix.
+func expressionLeetWordSensitive(word string) bool {
+	if expressionLeetHolds(expressionSensitiveWords, word) {
+		return true
 	}
-	return expressionLeetLetters[digit-'0']
+	for size := expressionJoinedMinBytes; size <= expressionJoinedMaxWordBytes && size <= len(word); size++ {
+		tail := word[len(word)-size:]
+		prefix := len(word) - size
+		if prefix >= expressionJoinedMinPrefixBytes && expressionLeetHolds(expressionJoinedWords, tail) ||
+			prefix >= expressionJoinedLongPrefixBytes && expressionLeetHolds(expressionJoinedLongWords, tail) {
+			return true
+		}
+	}
+	return false
+}
+
+// expressionLeetHolds reports whether some reading of a leet word is a word
+// of the set.
+func expressionLeetHolds(set map[string]bool, word string) bool {
+	for candidate := range set {
+		if expressionLeetMatches(word, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+// expressionLeetMatches reports whether a leet word can be read as the target
+// word: every byte is the same, or a place holder 1 where the target has i or
+// l.
+func expressionLeetMatches(word, target string) bool {
+	if len(word) != len(target) {
+		return false
+	}
+	for i := 0; i < len(word); i++ {
+		if word[i] == target[i] {
+			continue
+		}
+		if word[i] != '1' || target[i] != 'i' && target[i] != 'l' {
+			return false
+		}
+	}
+	return true
 }
 
 // expressionLongestWordBytes returns the length of the longest word of a set.
@@ -216,17 +267,32 @@ func expressionLongestWordBytes(words map[string]bool) int {
 // expressionNameWords splits a field name into lower-case words at
 // underscores, at digits and at the start of a new capitalised word.
 func expressionNameWords(name string) []string {
+	return expressionSplitWords(name, expressionRawSeparates, expressionRawLower)
+}
+
+// expressionLeetWords splits a leet form into lower-case words at underscores
+// and at the start of a new capitalised word. The digit 1 reads as a
+// lower-case letter, so it neither ends a word nor changes where a capital
+// begins one.
+func expressionLeetWords(form string) []string {
+	return expressionSplitWords(form, expressionLeetSeparates, expressionLeetLower)
+}
+
+// expressionSplitWords splits a name into lower-case words at separators and
+// at the start of a new capitalised word; lower reports whether a byte is a
+// lower-case letter.
+func expressionSplitWords(name string, separates, lower func(byte) bool) []string {
 	words := make([]string, 0, 4)
 	start := 0
 	for i := 0; i < len(name); i++ {
-		if name[i] == '_' || name[i] >= '0' && name[i] <= '9' {
+		if separates(name[i]) {
 			if i > start {
 				words = append(words, strings.ToLower(name[start:i]))
 			}
 			start = i + 1
 			continue
 		}
-		if expressionCapitalStartsWord(name, i, start) {
+		if expressionCapitalStartsWord(name, i, start, lower) {
 			words = append(words, strings.ToLower(name[start:i]))
 			start = i
 		}
@@ -237,15 +303,38 @@ func expressionNameWords(name string) []string {
 	return words
 }
 
+// expressionRawSeparates reports whether a byte ends a word in the raw name:
+// an underscore or a digit.
+func expressionRawSeparates(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9'
+}
+
+// expressionRawLower reports whether a byte is a lower-case ASCII letter.
+func expressionRawLower(b byte) bool {
+	return b >= 'a' && b <= 'z'
+}
+
+// expressionLeetSeparates reports whether a byte ends a word in a leet form:
+// an underscore; the other leet digits are already letters.
+func expressionLeetSeparates(b byte) bool {
+	return b == '_'
+}
+
+// expressionLeetLower reports whether a byte is a lower-case letter in a leet
+// form; the digit 1 is one because it reads as i or as l.
+func expressionLeetLower(b byte) bool {
+	return b >= 'a' && b <= 'z' || b == '1'
+}
+
 // expressionCapitalStartsWord reports whether the byte at the index, a capital
 // after a non-empty word, begins a new word: it follows a lower-case letter,
 // or a capital run ends with it in front of a lower-case letter.
-func expressionCapitalStartsWord(name string, at, start int) bool {
+func expressionCapitalStartsWord(name string, at, start int, lower func(byte) bool) bool {
 	if at == start || name[at] < 'A' || name[at] > 'Z' {
 		return false
 	}
-	if previous := name[at-1]; previous >= 'a' && previous <= 'z' {
+	if lower(name[at-1]) {
 		return true
 	}
-	return at+1 < len(name) && name[at+1] >= 'a' && name[at+1] <= 'z'
+	return at+1 < len(name) && lower(name[at+1])
 }
