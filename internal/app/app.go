@@ -44,6 +44,7 @@ type Site struct {
 	ID                   int64                `json:"id"`
 	Name                 string               `json:"name"`
 	Hostnames            []string             `json:"hostnames"`
+	Technologies         []string             `json:"technologies"`
 	Upstream             string               `json:"upstream"`
 	CertificateID        *int64               `json:"certificate_id"`
 	RedirectHTTPS        bool                 `json:"redirect_https"`
@@ -260,6 +261,10 @@ func (a *App) Close() {
 	}
 }
 func (a *App) initialize(ctx context.Context) error {
+	schemaVersion, e := embeddedSchemaVersion()
+	if e != nil {
+		return e
+	}
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
 		return e
@@ -274,7 +279,7 @@ func (a *App) initialize(ctx context.Context) error {
 	} else {
 		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
 	}
-	var hadSchema, hadDefaultAlertMigration bool
+	var hadSchema, hadDefaultAlertMigration, schemaCurrent bool
 	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&hadSchema); e != nil {
 		return e
 	}
@@ -282,9 +287,16 @@ func (a *App) initialize(ctx context.Context) error {
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&hadDefaultAlertMigration); e != nil {
 			return e
 		}
+		var applied int
+		if e = tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", schemaVersion).Scan(&applied); e != nil {
+			return e
+		}
+		schemaCurrent = applied == schemaVersion
 	}
-	if _, e = tx.Exec(ctx, schema); e != nil {
-		return e
+	if !schemaCurrent {
+		if _, e = tx.Exec(ctx, schema); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return e
@@ -341,7 +353,7 @@ func (a *App) Background(ctx context.Context) {
 		c, cancel := context.WithTimeout(ctx, 10*time.Second)
 		var e error
 		if !a.initialized.Load() {
-			e = a.initialize(c)
+			e = retryDeadlocked(c, a.initialize)
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)
@@ -461,7 +473,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	if e != nil {
 		return nil, e
 	}
-	rows, e = tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.block_title,s.block_contact,s.block_reference,s.upstream_tls,coalesce(h.settings,'{}'::jsonb) FROM sites s LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.enabled AND NOT s.recovery_pending")
+	rows, e = tx.Query(ctx, "SELECT s.id,s.name,s.hostnames,s.technologies,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.block_title,s.block_contact,s.block_reference,s.upstream_tls,coalesce(h.settings,'{}'::jsonb) FROM sites s LEFT JOIN proxy_headers h ON h.site_id=s.id WHERE s.enabled AND NOT s.recovery_pending")
 	if e != nil {
 		return nil, e
 	}
@@ -469,7 +481,7 @@ func (a *App) buildSnapshot(ctx context.Context, tx pgx.Tx, version int64) (*sna
 	for rows.Next() {
 		var s Site
 		var rawHeaders, rawTLS []byte
-		if e = rows.Scan(&s.ID, &s.Name, &s.Hostnames, &s.Upstream, &s.CertificateID, &s.RedirectHTTPS, &s.PreserveHost, &s.Enabled, &s.TrafficProfile, &s.StreamWindowBytes, &s.BlockTitle, &s.BlockContact, &s.BlockReference, &rawTLS, &rawHeaders); e != nil {
+		if e = rows.Scan(&s.ID, &s.Name, &s.Hostnames, &s.Technologies, &s.Upstream, &s.CertificateID, &s.RedirectHTTPS, &s.PreserveHost, &s.Enabled, &s.TrafficProfile, &s.StreamWindowBytes, &s.BlockTitle, &s.BlockContact, &s.BlockReference, &rawTLS, &rawHeaders); e != nil {
 			rows.Close()
 			return nil, e
 		}

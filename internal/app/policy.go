@@ -98,6 +98,18 @@ type policyInput struct {
 	Revision       int64              `json:"revision"`
 	RefreshRules   bool               `json:"refresh_rules"`
 	RefreshRuleIDs []int64            `json:"refresh_rule_ids,omitempty"`
+	RuleUpdates    []policyRuleUpdate `json:"rule_updates,omitempty"`
+}
+
+// policyRuleUpdate is one rule-library change carried inline in a policy save
+// (#555). The save stores the new rule specification and refreshes the
+// policy's snapshot of that rule in the same transaction, so editing a rule
+// and publishing it into a policy is one candidate, one transaction and one
+// simulation receipt. The save must also refresh the rule (refresh_rule_ids
+// naming it or refresh_rules:true) and select it in a rule group.
+type policyRuleUpdate struct {
+	RuleID int64    `json:"rule_id"`
+	Spec   RuleSpec `json:"spec"`
 }
 type policyView struct {
 	ID           int64              `json:"id"`
@@ -604,6 +616,9 @@ func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input polic
 	if e := narrowRefreshRules(input.RefreshRuleIDs, prior.frozen); e != nil {
 		return result, e
 	}
+	if e := a.applyPolicyRuleUpdates(ctx, tx, input, i); e != nil {
+		return result, e
+	}
 	spec, e := a.normalizeSavePolicy(ctx, tx, &input, prior, i)
 	if e != nil {
 		return result, e
@@ -925,7 +940,7 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 				}
 				seen[rule.RuleID] = true
 				rule.Spec.Scope.SiteID = site
-				rule.Spec.Action = effectivePolicyRuleAction(member.Spec, rule)
+				rule.Spec.Action = effectivePolicyRuleActionForSite(member.Spec, rule, scope.Technologies)
 				// A deception action that lost its settings — the rule
 				// was edited after the policy was saved — degrades to a
 				// plain block rather than failing the snapshot: the
