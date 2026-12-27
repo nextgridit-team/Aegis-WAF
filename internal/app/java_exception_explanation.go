@@ -12,8 +12,8 @@ func (c javaMessageClass) classCast() bool {
 // JVM writes at the end of a ClassCastException message, and reports whether
 // the message may continue through the other checks. A bracketed remainder
 // that does not have one of the fixed JVM forms refuses the report. A module
-// name, module version or plain or array-type loader class name that holds a
-// listed name also refuses it.
+// name, module version or loader class name that holds a listed class or
+// package name, also inside a longer identifier, also refuses it.
 func javaStripCastExplanation(names javaClassIndex, class javaMessageClass, message string) (string, bool) {
 	if !class.classCast() {
 		return message, true
@@ -219,14 +219,16 @@ func (s *javaExplanationScan) modulePart() bool {
 }
 
 // moduleName parses a module name with its optional version. A module name
-// that as a whole is one of the listed names is refused, and so is a version
-// part that holds a listed name.
+// that as a whole is one of the listed names is refused, and so are a module
+// name and a version part that hold a listed class or package name, also
+// inside a longer identifier.
 func (s *javaExplanationScan) moduleName() bool {
 	moduleStart := s.pos
 	if !s.dottedName() {
 		return false
 	}
-	if s.names.exact(asciiLower(s.text[moduleStart:s.pos])) {
+	module := asciiLower(s.text[moduleStart:s.pos])
+	if s.names.exact(module) || s.names.containsClassName(module) {
 		return false
 	}
 	if s.peek() != '@' {
@@ -240,12 +242,13 @@ func (s *javaExplanationScan) moduleName() bool {
 	if s.pos == versionStart {
 		return false
 	}
-	return !s.names.holdsWholeName(asciiLower(s.text[versionStart:s.pos]))
+	version := asciiLower(s.text[versionStart:s.pos])
+	return !s.names.holdsWholeName(version) && !s.names.containsClassName(version)
 }
 
 // loader parses a built-in loader name or a class loader class with a hash.
-// A plain or array-type loader class name that is one of the listed names is
-// refused.
+// A loader class name, plain or as an array descriptor, that holds a listed
+// class or package name, also inside a longer identifier, is refused.
 func (s *javaExplanationScan) loader() bool {
 	for _, fixed := range [...]string{"'app'", "'bootstrap'", "'platform'"} {
 		if s.take(fixed) {
@@ -269,9 +272,10 @@ func (s *javaExplanationScan) loader() bool {
 }
 
 // loaderNameListed reports whether a loader class name, plain or as an array
-// descriptor, is one of the listed class names.
+// descriptor, holds a listed name: a listed class or package name anywhere
+// in it, or a listed bare word as the whole name or the whole element name.
 func (s *javaExplanationScan) loaderNameListed(name string) bool {
-	if s.names.exact(name) {
+	if s.names.exact(name) || s.names.containsClassName(name) {
 		return true
 	}
 	element, ok := javaArrayElementName(name)
