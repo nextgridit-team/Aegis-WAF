@@ -48,6 +48,30 @@ func heldOutRequestBody(t *testing.T, testCase map[string]any) (body string, jso
 	return body, jsonBody, false, e
 }
 
+// heldOutHeaders returns a recorded case's headers with {{...}} templates
+// expanded, as tests/efficacy.py's heldout_expand does before corpus_headers.
+// A template that fails to expand, or a header value that is not a string,
+// is an error: the harness would send a different request (or none).
+func heldOutHeaders(testCase map[string]any) (map[string]string, error) {
+	headers := map[string]string{}
+	recorded, ok := testCase["headers"].(map[string]any)
+	if !ok {
+		return headers, nil
+	}
+	for name, raw := range recorded {
+		value, isText := raw.(string)
+		if !isText {
+			return nil, fmt.Errorf("header %q is not a string", name)
+		}
+		expanded, e := expandHeldOutTemplates(value)
+		if e != nil {
+			return nil, fmt.Errorf("header %q: %w", name, e)
+		}
+		headers[name] = expanded
+	}
+	return headers, nil
+}
+
 // heldOutRequest builds the request a recorded held-out case describes, as
 // tests/efficacy.py sends it: method, expanded path, body and Content-Type
 // (the case's own, else application/json for body_json, else the corpus
@@ -74,13 +98,15 @@ func heldOutRequest(t *testing.T, testCase map[string]any) *http.Request {
 	r := httptest.NewRequestWithContext(context.Background(), method, "http://heldout.test"+path, strings.NewReader(body))
 	r.Header.Set("User-Agent", "Aegis-efficacy-heldout/1.0")
 	r.Header.Set("Accept", "text/html")
-	headers, hasHeaders := testCase["headers"].(map[string]any)
-	for name, raw := range headers {
-		if value, ok := raw.(string); ok {
-			r.Header.Set(name, value)
-		}
+	_, hasHeaders := testCase["headers"].(map[string]any)
+	headers, headerErr := heldOutHeaders(testCase)
+	if headerErr != nil {
+		t.Fatalf("%s: %v", id, headerErr)
 	}
-	contentType, hasContentType := headers["Content-Type"].(string)
+	for name, value := range headers {
+		r.Header.Set(name, value)
+	}
+	contentType, hasContentType := headers["Content-Type"]
 	switch {
 	case hasContentType:
 		r.Header.Set("Content-Type", contentType)
@@ -192,6 +218,47 @@ func TestHeldOutRequestAppliesHeaders(t *testing.T) {
 	}
 	if e := defaulted.Body.Close(); e != nil {
 		t.Fatal(e)
+	}
+}
+
+// TestHeldOutRequestExpandsHeaderTemplates pins header parity with
+// tests/efficacy.py: the harness expands {{...}} templates across the whole
+// case before sending it, so a templated header reaches the pack walker
+// expanded (including one that sets Content-Type). A non-string header value
+// or a broken template is an error instead of being skipped.
+func TestHeldOutRequestExpandsHeaderTemplates(t *testing.T) {
+	r := heldOutRequest(t, map[string]any{
+		"method": "GET", "path": "/",
+		"headers": map[string]any{
+			"Referer":      "https://{{url:a b}}.example.com/x",
+			"Content-Type": "{{url:text/plain}}",
+		},
+	})
+	if got := r.Header.Get("Referer"); got != "https://a%20b.example.com/x" {
+		t.Errorf("Referer %q, want the expanded template", got)
+	}
+	if got := r.Header.Get("Content-Type"); got != "text%2Fplain" {
+		t.Errorf("Content-Type %q, want the expanded template", got)
+	}
+	if e := r.Body.Close(); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// TestHeldOutHeadersRejectNonStringAndBadTemplate pins the two failure
+// paths: a header value that is not a string and an unknown encoder.
+func TestHeldOutHeadersRejectNonStringAndBadTemplate(t *testing.T) {
+	if _, e := heldOutHeaders(map[string]any{"headers": map[string]any{"X-Count": 3}}); e == nil {
+		t.Error("a non-string header value must be an error")
+	}
+	if _, e := heldOutHeaders(map[string]any{"headers": map[string]any{"X-Ref": "{{rot13:abc}}"}}); e == nil {
+		t.Error("an unknown header template encoder must be an error")
+	}
+	if headers, e := heldOutHeaders(map[string]any{"headers": map[string]any{"X-Ref": "{{url:a b}}"}}); e != nil || headers["X-Ref"] != "a%20b" {
+		t.Errorf("good header: %v, %q; want no error and a%%20b", e, headers["X-Ref"])
+	}
+	if headers, e := heldOutHeaders(map[string]any{}); e != nil || len(headers) != 0 {
+		t.Errorf("no headers: %v, %v; want an empty map", headers, e)
 	}
 }
 
