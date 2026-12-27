@@ -144,6 +144,18 @@ export function toggleTopList(key: string): boolean {
   return true;
 }
 
+// The ranked lists are replaced on every update. Keep keyboard focus on the
+// row or "more" control the person was on instead of dropping it to the page.
+function topFocusSelector(box: HTMLElement): string {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || !box.contains(active)) return "";
+  if (active.dataset.more !== undefined)
+    return `button[data-more="${CSS.escape(active.dataset.more)}"]`;
+  if (active.dataset.f !== undefined && active.dataset.v !== undefined)
+    return `button[data-f="${CSS.escape(active.dataset.f)}"][data-v="${CSS.escape(active.dataset.v)}"]`;
+  return "";
+}
+
 function topList(
   title: string,
   key: string,
@@ -232,7 +244,9 @@ export function renderTops(
     count: rule.blocked + rule.observed,
     blocked: rule.blocked,
   }));
-  root.querySelector("#live-tops")!.innerHTML =
+  const box = root.querySelector<HTMLElement>("#live-tops")!;
+  const focus = topFocusSelector(box);
+  box.innerHTML =
     topList("Where from", "src", where, options.active.src || "", false, sources.omitted) +
     topList("What was tried", "kind", kinds, options.active.kind || "", false, top.kinds_omitted) +
     topList(
@@ -251,4 +265,5 @@ export function renderTops(
       true,
       top.rules_omitted,
     );
+  if (focus) box.querySelector<HTMLElement>(focus)?.focus({ preventScroll: true });
 }
