@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -159,6 +158,7 @@ var nonPackClasses = map[string]bool{
 	"template-placeholders": true, // #305 template confirmation: ${name} texts, not pack rules
 	"http-version-text":     true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
 	"plain-text-documents":  true, // #665 INI, TOML and N-Triples documents sent as text/plain: body format handling, not pack rules
+	"plain-text-percent":    true, // #734 bare percent sign beside = in text/plain: body format handling, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
@@ -261,6 +261,16 @@ func expandHeldOutJSON(value any) (any, error) {
 			expanded[key] = value
 		}
 		return expanded, nil
+	case *heldOutJSONObject:
+		expanded := &heldOutJSONObject{values: make(map[string]any, len(typed.keys))}
+		for _, key := range typed.keys {
+			value, e := expandHeldOutJSON(typed.values[key])
+			if e != nil {
+				return nil, fmt.Errorf("body_json field %q: %w", key, e)
+			}
+			expanded.set(key, value)
+		}
+		return expanded, nil
 	case []any:
 		expanded := make([]any, len(typed))
 		for index, item := range typed {
@@ -301,13 +311,11 @@ func heldOutCases(t *testing.T) map[string][]map[string]any {
 		if e != nil {
 			t.Fatal(e)
 		}
-		var document struct {
-			Cases []map[string]any `json:"cases"`
+		cases, e := decodeHeldOutCases(raw)
+		if e != nil {
+			t.Fatalf("%s: %v", entry.Name(), e)
 		}
-		if e = json.Unmarshal(raw, &document); e != nil {
-			t.Fatal(e)
-		}
-		classes[entry.Name()] = document.Cases
+		classes[entry.Name()] = cases
 	}
 	return classes
 }

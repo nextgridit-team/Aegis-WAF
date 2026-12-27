@@ -50,7 +50,7 @@ The official community feed now requires a valid release signature. Upgrade orde
 
 ## Coraza v3.9.0 inspection changes
 
-The image now uses Coraza v3.9.0, which fixes 18 published advisories and matches ModSecurity v2 rule semantics in several places. No Aegis setting or API call changes. The bundled CRS is now v4.32.0; loaded sets stay pinned per policy until you explicitly select the newer stored version.
+The image now uses Coraza v3.9.0, which fixes 18 published advisories and matches ModSecurity v2 rule semantics in several places. No Aegis setting or API call changes. The bundled CRS is now v4.32.0; loaded sets stay pinned per policy until you explicitly select the newer stored version. For the maintainer update path — daily check for new stable Coraza and CRS releases, the before/after comparison command and the merge conditions — see [protection updates](protection-updates.md).
 
 - **`@rx` anchors `^` and `$` match the whole value.** Rules shipped by Aegis and the bundled CRS were checked; a pattern that needs per-line anchors writes `(?m)` in the pattern itself. Any detection file or curated/feed rule carrying `@rx` with `^` or `$` changes to the whole-value meaning after the update: add `(?m)` to restore per-line matching, or adjust the anchors. The old default can also be built with the `coraza.rule.regex_multiline` Go build tag, which is not recommended because CRS and ModSecurity expect whole-value anchors.
 - **`REQUEST_URI` is percent-decoded once** like `REQUEST_FILENAME`; `REQUEST_URI_RAW` keeps the target as sent. Rules matching encoded text in `REQUEST_URI` should use `REQUEST_URI_RAW`, and rules that applied `t:urlDecode` to `REQUEST_URI` now decode twice.

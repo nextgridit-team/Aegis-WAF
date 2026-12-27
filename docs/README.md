@@ -63,6 +63,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | Build, test and inspect verification results                   | [Development](development.md)                                                                                  |
 | List every resource limit, its default and how to change it    | [Resource limits](resource-limits.md)                                          |
 | Meet the engineering standard when changing Go code            | [Engineering standard](engineering-standards.md)                               |
+| Update Coraza or the bundled OWASP CRS with a before/after comparison | [Protection updates](protection-updates.md)                                  |
 | Rehearse a published image before adopting it                  | [Release gate rehearsal](operator-verification.md)                             |
 | Understand the interface and reproduce screenshots             | [Dashboard design](design.md) · [Screenshot provenance](screenshots/README.md) |
 | Maintain accurate public documentation                         | [Documentation guidelines](maintaining-documentation.md)                       |

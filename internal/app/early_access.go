@@ -40,7 +40,7 @@ func (a *App) earlyAccessEvent(req earlyRequest) accessEvent {
 	if req.r != nil {
 		host = hostField(req.r.Host)
 		method = req.r.Method
-		peer, clientIP = earlyClientAddress(req.r)
+		peer, clientIP = a.earlyClientAddress(req.r, host)
 	}
 	at := req.at
 	if at.IsZero() {
@@ -63,11 +63,47 @@ func (a *App) earlyAccessEvent(req earlyRequest) accessEvent {
 	return event
 }
 
-// earlyClientAddress returns the transport peer recorded on an early row and
-// the parsed address used for display-location lookup. Forwarding headers are
-// never read here; resolving a routed early row's client address through its
-// trusted-proxy policy is #507.
-func earlyClientAddress(r *http.Request) (string, netip.Addr) {
+// earlyHostPolicy returns the protection policy of the application the host
+// names, or nil when no active configuration is loaded or no configured
+// application matches. It is the policy a routed request on that host uses.
+func (a *App) earlyHostPolicy(host string) *protectionPolicy {
+	if host == "" {
+		return nil
+	}
+	s := a.active.Load()
+	if s == nil {
+		return nil
+	}
+	rt := s.routes[host]
+	if rt == nil {
+		return nil
+	}
+	return s.protection[rt.site.ID]
+}
+
+// earlyClientAddress returns the client address recorded on an early row and
+// the parsed address used for display-location lookup. When the request's Host
+// names a configured application, the address is resolved through that
+// application's trusted-proxy policy exactly as a routed request resolves it;
+// with no matching application (unknown hostname, configuration unavailable)
+// the transport peer stands, and forwarding headers are never read without a
+// trusted-proxy entry. A peer that is not an IP address is recorded as written.
+func (a *App) earlyClientAddress(r *http.Request, host string) (string, netip.Addr) {
+	peer, ip := earlyTransportPeer(r)
+	if !ip.IsValid() {
+		return peer, netip.Addr{}
+	}
+	if policy := a.earlyHostPolicy(host); policy != nil {
+		if resolved, _ := policy.resolveClientIP(r); resolved.IsValid() {
+			return resolved.String(), resolved
+		}
+	}
+	return peer, ip
+}
+
+// earlyTransportPeer returns the transport peer recorded on an early row and
+// its parsed address, or the raw peer text when it is not an IP address.
+func earlyTransportPeer(r *http.Request) (string, netip.Addr) {
 	peer, _, e := net.SplitHostPort(r.RemoteAddr)
 	if e != nil {
 		return "", netip.Addr{}
