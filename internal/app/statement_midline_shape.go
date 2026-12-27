@@ -1546,7 +1546,7 @@ func mergeTargetEnd(tokens []stmtToken, i int) int {
 	if end < 0 {
 		return -1
 	}
-	if hasWordAt(tokens, end, "as") && isIdent(tokens[end+1]) {
+	if hasWordAt(tokens, end, "as") && end+1 < len(tokens) && isIdent(tokens[end+1]) {
 		return end + 2
 	}
 	if end+1 < len(tokens) && isIdent(tokens[end]) && hasWordAt(tokens, end+1, "using") {

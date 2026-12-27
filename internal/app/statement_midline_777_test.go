@@ -63,7 +63,8 @@ var spellings777 = []string{
 // the verb inside the comment, a clause word without its operand does not
 // mark a select list of plain words, an AS alias or INTO tail does not either,
 // and a name and a plain word do not read as a table with an alias when the
-// clause behind it compares nothing.
+// clause behind it compares nothing. A table alias cut off by the end of the
+// value leaves the statement incomplete, like any other missing part.
 var ordinaryText777 = []string{
 	"foo 1# drop table members",
 	"foo 1-- drop table members",
@@ -91,6 +92,9 @@ var ordinaryText777 = []string{
 	"Desk 1st rename the file to draft 2",
 	"Page 5, drop the box at the depot",
 	"Room 2 select 4 for the team",
+	"foo 1 merge into a as",
+	"foo 1 merge a as",
+	"foo 1 merge into db.a as",
 }
 
 // TestSpellings777Refused: every further spelling of a complete statement
@@ -160,6 +164,23 @@ func TestStatementRuleParity777(t *testing.T) {
 					t.Errorf("rule %d matches %q but the shared statement match reads no %q", id, value, verb)
 				}
 			}
+		}
+	}
+}
+
+// TestCutOffAlias777StaysIncomplete: a table alias cut off by the end of the
+// value leaves the statement behind UPDATE, DELETE FROM or MERGE incomplete,
+// the same as any other missing part of the statement.
+func TestCutOffAlias777StaysIncomplete(t *testing.T) {
+	for _, value := range []string{
+		"merge into a as",
+		"merge a as",
+		"merge into db.a as",
+		"update b as",
+		"delete from b as",
+	} {
+		if midlineCompleteStatement(value) {
+			t.Errorf("%q: read as a complete statement", value)
 		}
 	}
 }
