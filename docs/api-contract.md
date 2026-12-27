@@ -25,11 +25,18 @@ A request whose method and path match no declared endpoint is recorded as an
 `undeclared_endpoint` violation. When the path matches a declared template but the
 method does not, the violation names that template (`POST /pets/{petId}`); when no
 template matches, it names the observed path, bounded and cleaned of control bytes
-and NUL. Literal path segments take precedence over template parameters.
+and NUL. Literal path segments take precedence over template parameters. A path
+parameter never captures an empty segment: `/users/` is not a match for
+`/users/{userId}`, while a template that declares the trailing slash itself
+still matches it as a literal.
 
 Query, header and cookie parameters the document does not declare are allowed;
-the contract validates what it declares. Unknown JSON body properties are allowed
-unless the schema sets `additionalProperties: false`.
+the contract validates what it declares. A query key that extends a declared
+parameter with brackets or a dot (`flag[x]`, `flag.a`) is not that parameter and
+does not satisfy its presence; it is surfaced only for a parameter whose
+declared shape (an unsupported style or an object) this validator refuses to
+decode, so the anomaly is recorded instead of ignored. Unknown JSON body
+properties are allowed unless the schema sets `additionalProperties: false`.
 
 ## Where violations are logged
 
@@ -81,8 +88,13 @@ The request validator implements this bounded subset of OpenAPI/JSON Schema:
 
 Supported string formats are `date-time`, `date`, `time`, `email`, `uuid`,
 `ipv4`, `ipv6`, `hostname`, `uri` and `byte`. Number formats `int32` and `int64`
-enforce their integer ranges; `float` and `double` accept any JSON number.
-Unknown formats are open per OpenAPI and impose no constraint.
+enforce their integer ranges; `float` and `double` accept any JSON number. An
+integer is judged on its exact JSON value: a spelling such as `1.0`, `1e2` or
+`9223372036854775807.0` counts as that integer. An integer outside the int64
+range is a `type` violation even when the schema names no format; when `format`
+is `int32` or `int64` the range is reported as a `format` violation, including
+for values beyond the float64 range, where the numeric bounds are still checked
+exactly first. Unknown formats are open per OpenAPI and impose no constraint.
 
 ## Unsupported keywords and fail-closed behavior
 
@@ -105,11 +117,16 @@ stops validating that request. External references are never fetched.
 
 - Query and cookie parameters use the default `form` style; `explode: true`
   passes arrays as repeated keys and `explode: false` splits comma-separated
-  values. Path and header parameters use `simple` (comma-separated arrays).
+  values. Path and header parameters use `simple` (comma-separated arrays). A
+  cookie array may repeat the cookie name, and every repeated value is
+  validated.
 - Parameter values are parsed into the declared schema type (`integer`, `number`,
   `boolean`, `string`); a value that cannot be parsed is a `type` violation.
 - Request bodies validate `application/json` and `*+json` as JSON, and
-  `application/x-www-form-urlencoded` as a flat form object. A declared XML,
+  `application/x-www-form-urlencoded` as a flat form object. Duplicate JSON
+  object keys are rejected as `invalid_json` with detail `duplicate key`, the
+  way the managed-inspection decoder rejects them, because readers that keep
+  the first value or reject duplicates can see a different body. A declared XML,
   multipart or other media type that matches a request is recorded as an anomaly
   because its body schema cannot be validated.
 

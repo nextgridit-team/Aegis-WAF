@@ -24,6 +24,9 @@ func javaCastExplanations() []string {
 		"java.lang.ClassCastException: class java.lang.Integer cannot be cast to class com.example.Cart (java.lang.Integer is in module com.example.app of loader org.example.Loader @1a2b3c4d; com.example.Cart is in unnamed module of loader org.example.Loader @1a2b3c4d)",
 		"java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base of loader jdk.internal.loader.ClassLoaders$AppClassLoader @18b4aac2)",
 		"java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer is in module java.base of loader jdk.internal.loader.ClassLoaders$PlatformClassLoader @1b6d3586; java.lang.String is in module java.base of loader 'bootstrap')",
+		"java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base@17.0.1 of loader 'bootstrap')",
+		"java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer is in module java.base@9-ea of loader 'bootstrap'; java.lang.String is in module java.base@9-ea of loader 'bootstrap')",
+		"java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base of loader [Lcom.example.Loader; @1a2b3c4d)",
 	}
 }
 
@@ -49,6 +52,11 @@ func javaBadCastExplanations() map[string]string {
 		"listed type bracket":    "java.lang.NullPointerException: java.lang.String (see the manual)",
 		"listed module name":     "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.lang.reflect of loader 'bootstrap')",
 		"listed module version":  "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.nio.file@9.0 of loader 'bootstrap')",
+		"listed version class":   "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base@java.lang.String of loader 'bootstrap')",
+		"listed version suffix":  "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base@1.0-java.lang.String of loader 'bootstrap')",
+		"listed version dotted":  "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base@17.0.1.java.lang.String of loader 'bootstrap')",
+		"listed loader array":    "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base of loader [Ljava.lang.String; @1a2b3c4d)",
+		"listed loader nested":   "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base of loader [[Ljava.lang.reflect; @1a2b3c4d)",
 		"listed loader name":     "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer and java.lang.String are in module java.base of loader javax.naming.InitialContext @1a2b3c4d)",
 		"listed loader word":     "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer is in module java.base of loader classLoader @1a2b3c4d; java.lang.String is in module java.base of loader 'bootstrap')",
 		"listed split module":    "java.lang.ClassCastException: class java.lang.Integer cannot be cast to class java.lang.String (java.lang.Integer is in module sun.reflect of loader 'bootstrap'; java.lang.String is in module java.base of loader 'bootstrap')",
