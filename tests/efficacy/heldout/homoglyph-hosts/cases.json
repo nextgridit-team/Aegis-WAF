@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a25, hg-b10 to hg-b14). Recorded on main before the detection change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for issue #422: URL hosts written in Unicode enclosed or fullwidth alphanumerics that IDNA mapping normalizes to ordinary ASCII host names (circled Latin letters U+24B6-U+24CF and U+24D0-U+24E9, fullwidth alphanumerics U+FF10-FF19, U+FF21-FF3A, U+FF41-FF5A), a filter-evasion technique for SSRF and URL-fetching commands. Self-authored, synthetic, example hosts and urn:example namespaces only; not derived from GoTestWAF payload strings. Attack cases (expect=block) carry the homoglyph host inside a URL scheme, a fetching command, an SSRF or redirect parameter, or as a bare dotted homoglyph host; benign cases (expect=allow) are circled list markers, decorative circled prose, fullwidth Latin in CJK text without a URL context, homoglyphs in a URL path or query value of an otherwise ASCII host, and mathematical alphanumeric symbols. Extended for #706 with mixed homoglyph/ASCII label spellings of the bare host shape (new ids hg-a16 to hg-a29, hg-b10 to hg-b19): the fullwidth full stop as a label separator, fullwidth digits inside a label, dotted fullwidth words inside a URL path, query value, quoted filename and Windows path component. Recorded on main before the detection change; never tune against these cases, add new ones instead.",
   "cases": [
     {
       "id": "hg-a1",
@@ -400,6 +400,93 @@
       "method": "GET",
       "path": "/search?q={{url:sub.example.com と client.example.org}}",
       "note": "Ordinary ASCII hosts only."
+    },
+    {
+      "id": "hg-a26",
+      "expect": "block",
+      "method": "POST",
+      "path": "/lookup",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "host={{url:ｍａｄｅｕｐｌａｂｅｌ123456789．webhook.site}}",
+      "note": "Fullwidth full stop between a homoglyph label and ASCII labels, scheme-less form value."
+    },
+    {
+      "id": "hg-a27",
+      "expect": "block",
+      "method": "GET",
+      "path": "/lookup?host={{url:ｅｘａｍｐｌｅ．ｊｐ}}",
+      "note": "All-homoglyph host with fullwidth full stops, scheme-less."
+    },
+    {
+      "id": "hg-a28",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "dns": "ｃａｌｌｂａｃｋ１２３.example.com"
+      },
+      "note": "Fullwidth digits inside a homoglyph label, scheme-less JSON value."
+    },
+    {
+      "id": "hg-a29",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/notes",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "body_json": {
+        "dns": "ｗｅｂ１.example.com"
+      },
+      "note": "Fullwidth digit at the end of a homoglyph label, JSON value."
+    },
+    {
+      "id": "hg-b15",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:https://example.com/images/ｌｏｇｏ.png}}",
+      "note": "Dotted fullwidth path segment of an ASCII-host URL."
+    },
+    {
+      "id": "hg-b16",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:https://example.com/photos/photo.ｎａｍｅ.jpg}}",
+      "note": "Multi-label dotted fullwidth word in the path of an ASCII-host URL."
+    },
+    {
+      "id": "hg-b17",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:https://example.com/?file=ｌｏｇｏ.png}}",
+      "note": "Dotted fullwidth query value of an ASCII-host URL."
+    },
+    {
+      "id": "hg-b18",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:attachment; filename=\"ｌｏｇｏ.png\"}}",
+      "note": "Dotted fullwidth filename inside a quoted string in a body value."
+    },
+    {
+      "id": "hg-b19",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/messages",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "text={{url:C:\\Users\\madeup\\ｌｏｇｏ.png}}",
+      "note": "Dotted fullwidth filename in a Windows path component in a body value."
     }
   ]
 }

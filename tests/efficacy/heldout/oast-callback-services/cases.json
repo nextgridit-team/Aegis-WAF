@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "Held-out set for issue #706: out-of-band callback hosts under the further public interaction services Webhook.site (webhook.site), RequestBin (requestbin.net) and Pipedream request endpoints (pipedream.net). Self-authored and synthetic; labels are made up. Per the owner decision on #391, this detection fixture may name the real public interaction-service domains as plain text so the rule can be tested, and nothing ever contacts them. Every other fixture keeps to reserved example names. Attack cases (expect=block) place a long random-looking label under one of those domains in the query string, a form body, a JSON body, a multipart part or an XML body element or attribute, including percent-encoded, double-percent-encoded, uppercase, trailing-dot, hyphenated, dotted, subdomain-prefixed and tab/CR/LF-separated spellings. Benign cases (expect=allow) are prose naming the services, the service home pages, short labels under the domains, long labels under reserved names, and the domains as inner labels of other hosts. Recorded on the default branch before the detection change; never tune against these cases, add new ones instead.",
+  "description": "Held-out set for issue #706: out-of-band callback hosts under the further public interaction services Webhook.site (webhook.site), RequestBin (requestbin.net) and Pipedream request endpoints (pipedream.net). Self-authored and synthetic; labels are made up. Per the owner decision on #391, this detection fixture may name the real public interaction-service domains as plain text so the rule can be tested, and nothing ever contacts them. Every other fixture keeps to reserved example names. Attack cases (expect=block) place a long random-looking label under one of those domains in the query string, a form body, a JSON body, a multipart part or an XML body element or attribute, including percent-encoded, double-percent-encoded, uppercase, trailing-dot, hyphenated, dotted, subdomain-prefixed, tab/CR/LF-separated and fullwidth-full-stop-separated spellings. Benign cases (expect=allow) are prose naming the services, the service home pages, short labels under the domains, long labels under reserved names, and the domains as inner labels of other hosts, also with a fullwidth full stop inside. Recorded on the default branch before the detection change; never tune against these cases, add new ones instead.",
   "cases": [
     {
       "id": "ocs-a1",
@@ -257,6 +257,57 @@
       },
       "body": "text=the%20request%20bin%20arrived%20piped%20ream%20fast%20today",
       "note": "Ordinary prose containing fragments of the service names."
+    },
+    {
+      "id": "ocs-a17",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb={{url:madeuplabel0123456789abcdef．webhook.site}}",
+      "note": "Fullwidth full stop between the label and the service domain."
+    },
+    {
+      "id": "ocs-a18",
+      "expect": "block",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb={{url:callback1234567890ab.webhook．site}}",
+      "note": "Fullwidth full stop inside the service domain."
+    },
+    {
+      "id": "ocs-a19",
+      "expect": "block",
+      "method": "GET",
+      "path": "/lookup?host={{url:madeuplabel0123456789abcdef.requestbin．net.}}",
+      "note": "Fullwidth full stop inside the service domain, with a trailing root dot."
+    },
+    {
+      "id": "ocs-b9",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb={{url:madeuplabel0123456789abcdef.webhook.site．evil.com}}",
+      "note": "Service domain as an inner label, separated by a fullwidth full stop."
+    },
+    {
+      "id": "ocs-b10",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/contact",
+      "headers": {
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      "body": "cb={{url:madeuplabel0123456789abcdef.webhook．site.evil.com}}",
+      "note": "Service domain with a fullwidth full stop inside, as an inner label of another host."
     }
   ]
 }

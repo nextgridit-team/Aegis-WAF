@@ -17,7 +17,8 @@ const oastServiceCallbackRule = 600180
 // of sixteen or more letters and digits, a hyphenated label, a label split
 // across dots, tab glue between label characters, tab glue in place of the
 // dot and between the letters of the service domain, mixed case, a trailing
-// root dot, and an ordinary subdomain in front of the label. Labels are made
+// root dot, an ordinary subdomain in front of the label, and the fullwidth
+// full stop between labels and inside the service domain. Labels are made
 // up; nothing contacts any host.
 var oastServiceCallbackAttacks = []string{
 	"madeuplabel0123456789abcdef.webhook.site",
@@ -33,12 +34,16 @@ var oastServiceCallbackAttacks = []string{
 	"MADEUPLABEL0123456789ABCDEF.WEBHOOK.SITE",
 	"madeuplabel0123456789abcdef.requestbin.net.",
 	"client.madeuplabel0123456789abcdef.pipedream.net",
+	"madeuplabel0123456789abcdef．webhook.site",
+	"callback1234567890ab.webhook．site",
+	"madeuplabel0123456789abcdef.requestbin．net",
 }
 
 // oastServiceCallbackOrdinaryText carries no callback host: prose naming the
 // services (webhook is an ordinary English word), a short label under the
-// domain, a long label under any other domain, and the service domain as an
-// inner label of another host.
+// domain, a long label under any other domain, the service domain as an
+// inner label of another host, and the same with a fullwidth full stop
+// inside.
 var oastServiceCallbackOrdinaryText = []string{
 	"register the endpoint at webhook site today",
 	"integration services such as webhook.site and requestbin.net",
@@ -50,6 +55,8 @@ var oastServiceCallbackOrdinaryText = []string{
 	"madeuplabel0123456789abcdef.requestbin.example.org",
 	"madeuplabel0123456789abcdef.pipedream.example.net",
 	"https://example.com/webhook.site/docs",
+	"madeuplabel0123456789abcdef.webhook.site．evil.com",
+	"madeuplabel0123456789abcdef.webhook．site.evil.com",
 }
 
 // oastServiceCallbackRequests returns one request per placement for the
