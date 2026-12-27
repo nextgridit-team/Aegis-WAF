@@ -114,11 +114,12 @@ func (d *xmlDocument) append(chain, value string) bool {
 	return true
 }
 
-// xmlDocumentOwnText is the text directly inside one open element: written
-// joined long or raw so that a word cut by a comment or CDATA section is also
-// inspected joined when neither side of the cut holds white space, as a DOM
-// reader concatenates the text nodes of an element.
-type xmlDocumentOwnText struct {
+// xmlDocumentText is the text under one open element: its own text runs and,
+// once a child closes, the child's text folded in. A word cut by a comment,
+// a CDATA section or a child element boundary is also inspected joined when
+// neither side of the cut holds white space, as a DOM reader concatenates the
+// text nodes of an element.
+type xmlDocumentText struct {
 	sb      strings.Builder
 	pieces  int
 	tight   bool
@@ -130,7 +131,7 @@ type xmlDocumentOwnText struct {
 type xmlDocumentParser struct {
 	decoder  *xml.Decoder
 	document *xmlDocument
-	own      []*xmlDocumentOwnText
+	open     []*xmlDocumentText
 	tokens   int
 	depth    int
 	root     bool // an element was opened
@@ -232,7 +233,7 @@ func (p *xmlDocumentParser) start(tok xml.StartElement) bool {
 	if p.depth > xmlDocumentMaxDepth {
 		return false
 	}
-	p.own = append(p.own, &xmlDocumentOwnText{})
+	p.open = append(p.open, &xmlDocumentText{})
 	for _, attr := range tok.Attr {
 		if xmlDocumentBinding(attr) {
 			continue
@@ -259,13 +260,13 @@ func xmlDocumentExternalLink(element xml.Name, attr xml.Attr) bool {
 	return false
 }
 
-// end closes one element and records its joined own text; closing the root
-// marks the document complete.
+// end closes one element and records its joined text; closing the root marks
+// the document complete.
 func (p *xmlDocumentParser) end() bool {
 	if p.depth == 0 {
 		return false
 	}
-	if !p.closeOwnText() {
+	if !p.closeText() {
 		return false
 	}
 	p.depth--
@@ -275,24 +276,48 @@ func (p *xmlDocumentParser) end() bool {
 	return true
 }
 
-// closeOwnText records the element's joined own text when it was cut by a
-// boundary and neither side of the cut holds white space. The value bound
-// counts it like every other inspected piece.
-func (p *xmlDocumentParser) closeOwnText() bool {
-	n := len(p.own)
+// closeText records the element's joined text when its subtree was cut by a
+// boundary and neither side of the cut holds white space, then folds the text
+// into the parent's accumulator. The value bound counts every joined value
+// like every other inspected piece.
+func (p *xmlDocumentParser) closeText() bool {
+	n := len(p.open)
 	if n == 0 {
 		return true
 	}
-	o := p.own[n-1]
-	p.own = p.own[:n-1]
-	if o.pieces <= 1 || !o.tight {
-		return true
+	closed := p.open[n-1]
+	p.open = p.open[:n-1]
+	if closed.pieces > 1 && closed.tight {
+		joined := strings.TrimSpace(closed.sb.String())
+		if joined != "" && !p.document.append("xml_text", joined) {
+			return false
+		}
 	}
-	joined := strings.TrimSpace(o.sb.String())
-	if joined == "" {
-		return true
+	if n > 1 {
+		foldXMLDocumentText(p.open[n-2], closed)
 	}
-	return p.document.append("xml_text", joined)
+	return true
+}
+
+// foldXMLDocumentText adds a closed child's text to the parent's accumulator
+// and notes whether the two meet without white space on either side of the
+// child-element boundary.
+func foldXMLDocumentText(parent, child *xmlDocumentText) {
+	s := child.sb.String()
+	if s == "" {
+		return
+	}
+	first, _ := utf8.DecodeRuneInString(s)
+	if parent.hasPrev && !parent.endsSp && !unicode.IsSpace(first) {
+		parent.tight = true
+	}
+	if child.tight {
+		parent.tight = true
+	}
+	parent.sb.WriteString(s)
+	parent.pieces += child.pieces
+	parent.endsSp = child.endsSp
+	parent.hasPrev = true
 }
 
 // text collects element text for separate inspection and tracks the open
@@ -304,15 +329,16 @@ func (p *xmlDocumentParser) text(tok xml.CharData) bool {
 	if !p.document.addText(string(tok)) {
 		return false
 	}
-	if n := len(p.own); n > 0 {
-		p.trackOwnText(p.own[n-1], tok)
+	if n := len(p.open); n > 0 {
+		p.trackOwnText(p.open[n-1], tok)
 	}
 	return true
 }
 
-// trackOwnText appends one text run to the open element's own text and notes
-// whether the runs meet without white space on either side of the cut.
-func (p *xmlDocumentParser) trackOwnText(o *xmlDocumentOwnText, tok xml.CharData) {
+// trackOwnText appends one text run to the innermost open element's
+// accumulator and notes whether the runs meet without white space on either
+// side of the cut.
+func (p *xmlDocumentParser) trackOwnText(o *xmlDocumentText, tok xml.CharData) {
 	if len(tok) > 0 {
 		first, _ := utf8.DecodeRune(tok)
 		last, _ := utf8.DecodeLastRune(tok)

@@ -92,14 +92,42 @@ func TestXMLDocuments(t *testing.T) {
 			t.Errorf("%s: joined element text not recorded: %+v", name, document.values)
 		}
 	}
-	// A cut beside white space does not join the runs.
-	document, ok = parseXMLDocument(`<note><to>docu<!-- x --> ment</to></note>`)
-	if !ok {
-		t.Fatal("spaced comment cut: document not confirmed")
+	// Text split across a closed child element is also inspected as the
+	// joined string an application's whole-element text read returns.
+	for name, value := range map[string]string{
+		"child cut":          `<note><to>docu<x>ment</x></to></note>`,
+		"child and comment":  `<note><to>docu<!-- c --><x>ment</x></to></note>`,
+		"three-way children": `<note><to><x><![CDATA[do]]></x><y><![CDATA[cu]]></y><z><![CDATA[ment]]></z></to></note>`,
+		"nested children":    `<note><to><x>do<y>cu</y></x>ment</to></note>`,
+	} {
+		document, ok = parseXMLDocument(value)
+		if !ok {
+			t.Fatalf("%s: document not confirmed", name)
+		}
+		joined := false
+		for _, piece := range document.values {
+			if piece.chain == "xml_text" && piece.value == "document" {
+				joined = true
+			}
+		}
+		if !joined {
+			t.Errorf("%s: joined element text not recorded: %+v", name, document.values)
+		}
 	}
-	for _, piece := range document.values {
-		if piece.chain == "xml_text" && piece.value == "docu ment" {
-			t.Errorf("spaced cut recorded a joined value: %+v", document.values)
+	// A cut beside white space does not join the runs, whether the boundary
+	// is a comment or a child element.
+	for name, value := range map[string]string{
+		"spaced comment cut": `<note><to>docu<!-- x --> ment</to></note>`,
+		"spaced child cut":   `<note><to>docu <x>ment</x></to></note>`,
+	} {
+		document, ok = parseXMLDocument(value)
+		if !ok {
+			t.Fatalf("%s: document not confirmed", name)
+		}
+		for _, piece := range document.values {
+			if piece.chain == "xml_text" && (piece.value == "docu ment" || piece.value == "document") {
+				t.Errorf("%s: spaced cut recorded a joined value: %+v", name, document.values)
+			}
 		}
 	}
 }
@@ -215,16 +243,21 @@ func TestXMLDocumentConfirmationInspectsContent(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, value := range map[string]string{
-		"escaped iframe in text":  `<rss version="2.0"><channel><description>&lt;iframe src="https://example.com/frame"&gt;&lt;/iframe&gt;</description></channel></rss>`,
-		"escaped stylesheet link": `<rss version="2.0"><channel><description>&lt;link rel="stylesheet" href="https://example.com/x.css"&gt;</description></channel></rss>`,
-		"escaped form in text":    `<note><body>see &lt;form action="https://example.com/post"&gt;&lt;/form&gt;</body></note>`,
-		"script URL in text":      `<rss version="2.0"><channel><link>javascript:alert(1)</link></channel></rss>`,
-		"script URL in attribute": `<feed xmlns="http://www.w3.org/2005/Atom"><link rel="alternate" href="javascript:alert(1)"/></feed>`,
-		"entity in attribute":     `<feed xmlns="http://www.w3.org/2005/Atom"><entry summary="&lt;img src=x onerror=alert(1)&gt;"/></feed>`,
-		"deny list in comment":    `<rss version="2.0"><channel><!-- document.cookie --><title>t</title></channel></rss>`,
-		"phrase cut by cdata":     `<rss version="2.0"><channel><description>document<![CDATA[.cookie]]></description></channel></rss>`,
-		"phrase cut by comment":   `<rss version="2.0"><channel><description>document<!-- x -->.cookie</description></channel></rss>`,
-		"markup cut by cdata":     `<rss version="2.0"><channel><description><![CDATA[<scr]]><![CDATA[ipt>a]]><![CDATA[lert(1)>]]></description></channel></rss>`,
+		"escaped iframe in text":          `<rss version="2.0"><channel><description>&lt;iframe src="https://example.com/frame"&gt;&lt;/iframe&gt;</description></channel></rss>`,
+		"escaped stylesheet link":         `<rss version="2.0"><channel><description>&lt;link rel="stylesheet" href="https://example.com/x.css"&gt;</description></channel></rss>`,
+		"escaped form in text":            `<note><body>see &lt;form action="https://example.com/post"&gt;&lt;/form&gt;</body></note>`,
+		"script URL in text":              `<rss version="2.0"><channel><link>javascript:alert(1)</link></channel></rss>`,
+		"script URL in attribute":         `<feed xmlns="http://www.w3.org/2005/Atom"><link rel="alternate" href="javascript:alert(1)"/></feed>`,
+		"entity in attribute":             `<feed xmlns="http://www.w3.org/2005/Atom"><entry summary="&lt;img src=x onerror=alert(1)&gt;"/></feed>`,
+		"deny list in comment":            `<rss version="2.0"><channel><!-- document.cookie --><title>t</title></channel></rss>`,
+		"phrase cut by cdata":             `<rss version="2.0"><channel><description>document<![CDATA[.cookie]]></description></channel></rss>`,
+		"phrase cut by comment":           `<rss version="2.0"><channel><description>document<!-- x -->.cookie</description></channel></rss>`,
+		"markup cut by cdata":             `<rss version="2.0"><channel><description><![CDATA[<scr]]><![CDATA[ipt>a]]><![CDATA[lert(1)>]]></description></channel></rss>`,
+		"phrase cut by child, atom":       `<feed xmlns="http://www.w3.org/2005/Atom"><entry><summary>docu<x>ment</x>.cookie</summary></entry></feed>`,
+		"phrase cut by child, rss":        `<rss version="2.0"><channel><description>docu<x>ment</x>.cookie</description><title>a<![CDATA[b]]>c</title></channel></rss>`,
+		"phrase cut by child and comment": `<feed xmlns="http://www.w3.org/2005/Atom"><entry><summary>docu<!-- c --><x>ment</x>.cookie</summary></entry></feed>`,
+		"markup cut by children":          `<feed xmlns="http://www.w3.org/2005/Atom"><entry><summary><x>&lt;scr</x><y>ipt&gt;a</y><z>lert(1)&gt;</z></summary></entry></feed>`,
+		"markup cut by child cdata":       `<feed xmlns="http://www.w3.org/2005/Atom"><entry><summary><x><![CDATA[<scr]]></x><y><![CDATA[ipt>a]]></y><z><![CDATA[lert(1)>]]></z></summary></entry></feed>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, blocked := xmlInspect(a, runtime, options, value)
@@ -245,8 +278,8 @@ func TestXMLDocumentConfirmationInspectsContent(t *testing.T) {
 	if !blocked || len(result.Decoded) != 1 || !slices.Contains(result.Decoded[0].Chain, "xml_comment") {
 		t.Errorf("content pass did not attribute the block to the comment text: %+v", result)
 	}
-	// Text cut across a boundary is attributed to the joined element text.
-	result, blocked = xmlInspect(a, runtime, options, `<rss version="2.0"><channel><description>document<![CDATA[.cookie]]></description></channel></rss>`)
+	// Text cut across a child element is attributed to the joined element text.
+	result, blocked = xmlInspect(a, runtime, options, `<feed xmlns="http://www.w3.org/2005/Atom"><entry><summary>docu<x>ment</x>.cookie</summary></entry></feed>`)
 	if !blocked || len(result.Decoded) != 1 || !slices.Contains(result.Decoded[0].Chain, "xml_text") {
 		t.Errorf("content pass did not attribute the block to the joined element text: %+v", result)
 	}
