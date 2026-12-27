@@ -52,6 +52,8 @@ var spellings604 = []string{
 	"foo 1 select a from #temp",
 	"foo 1 update members set admin=#on",
 	"foo 1 truncate table #temp",
+	"foo 1 select 1 where x != 1",
+	"foo 1 delete from users where a != b",
 	"foo 1 select one union select two",
 	"foo 1 select a, b union select c, d",
 	"foo 1 select chairs union all select tables",
@@ -125,6 +127,9 @@ var ordinaryText604 = []string{
 	"Floor 2 update the paint list",
 	"Shop 1 select 2 with a discount",
 	"Stage 3 select 4 as an encore",
+	"Room 3 select 1 where it ! works",
+	"Room 3 select 1 having it ! works",
+	"Step 2 delete from accounts where a ! b",
 	"Unit 2 shutdown planned for June",
 	"Reactor 4 shutdown",
 }

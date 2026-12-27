@@ -647,7 +647,7 @@ func conditionComplete(tokens []stmtToken, i int) bool {
 	for ; i < len(tokens); i++ {
 		t := tokens[i]
 		if t.kind == stmtPunct {
-			if t.text == "=" || t.text == "<" || t.text == ">" || t.text == "!" {
+			if comparisonOperatorEnd(tokens, i) >= 0 {
 				return true
 			}
 			if t.text == ";" {
@@ -660,6 +660,25 @@ func conditionComplete(tokens []stmtToken, i int) bool {
 		}
 	}
 	return false
+}
+
+// comparisonOperatorEnd returns the index of the last token of the comparison
+// operator at i, or -1 when tokens[i] does not begin one. A bare "!" is no
+// operator; only "!=" is.
+func comparisonOperatorEnd(tokens []stmtToken, i int) int {
+	t := tokens[i]
+	if t.kind != stmtPunct {
+		return -1
+	}
+	switch t.text {
+	case "=", "<", ">":
+		return i
+	case "!":
+		if i+1 < len(tokens) && isPunct(tokens[i+1], "=") {
+			return i + 1
+		}
+	}
+	return -1
 }
 
 func insertComplete(tokens []stmtToken) bool {
@@ -969,14 +988,10 @@ func tailConditionComplete(list []stmtToken, at int) bool {
 func tailComparisonAt(list []stmtToken, at, j int) bool {
 	t := list[j]
 	if t.kind == stmtPunct {
-		return j > at && j+1 < len(list) && isTailOperator(t)
+		end := comparisonOperatorEnd(list, j)
+		return j > at && end >= 0 && end+1 < len(list)
 	}
 	return t.kind == stmtWord && j > at && comparisonWords[t.lower] && tailComparisonOperand(list, j)
-}
-
-// isTailOperator reports whether a punctuation mark compares two operands.
-func isTailOperator(t stmtToken) bool {
-	return t.text == "=" || t.text == "<" || t.text == ">" || t.text == "!"
 }
 
 // tailComparisonOperand reports whether a comparison word has the operand SQL
