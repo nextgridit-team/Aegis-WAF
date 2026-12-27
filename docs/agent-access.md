@@ -1,23 +1,43 @@
 # External agents through MCP
 
-Aegis exposes an optional **Streamable HTTP MCP endpoint at `/mcp` on the management listener**. There is no local model, inference worker, AI request-path dependency, or extra container. Choose your own agent, model endpoint, instructions, schedules and approval process.
+Aegis exposes an optional **Streamable HTTP MCP endpoint at `/mcp` on the management listener**.
+There is no local model, inference worker, AI request-path dependency, or extra container.
+Choose your own agent, model endpoint, instructions, schedules and approval process.
 
 ## Setup
 
-1. In **Address objects**, create one object for the agent's source IP/CIDR/subnet, optionally add it to a group. When NAT or a management proxy is involved, use the address that actually connects to Aegis. Forwarded headers are ignored for agent authorization. On the default Docker Compose deployment, a client on the Docker host reaches the management listener through the published port and appears as the Docker bridge network's gateway address (for example `172.31.0.1`), not the host's loopback — find it with `docker network inspect <compose project>_default` (the `Gateway` under `IPAM.Config`); an agent sharing the app container's network namespace appears as the loopback address instead. See [MCP agents and the Docker bridge](deployment.md#mcp-agents-and-the-docker-bridge-network) for the transport implications.
-2. Open **Agent access**, enable the endpoint and save. This is independent of public applications.
-3. Create a named API key, select allowed source objects/groups, permissions and expiry (default 90 days; 1–365 days). Save the key in your agent's secret store: it is displayed once. PostgreSQL retains a SHA-256 hash of the random 256-bit credential, not the usable key.
-4. Configure your MCP client with `https://your-management-host:9090/mcp` and an `Authorization: Bearer <API key>` header. Use native management TLS for remote access. Loopback HTTP is supported for local development only — loopback means the management listener's socket peer is a loopback address, which never happens through a Docker published port (the peer is the bridge network's gateway); see [MCP agents and the Docker bridge](deployment.md#mcp-agents-and-the-docker-bridge-network) for the two supported paths on Docker deployments.
+1. In **Address objects**, create one object for the agent's source IP/CIDR/subnet, optionally add it to a group.
+   When NAT or a management proxy is involved, use the address that actually connects to Aegis.
+   Forwarded headers are ignored for agent authorization.
+   On the default Docker Compose deployment, a client on the Docker host reaches the management listener through the published port and appears as the Docker bridge network's gateway address (for example `172.31.0.1`), not the host's loopback — find it with `docker network inspect <compose project>_default` (the `Gateway` under `IPAM.Config`); an agent sharing the app container's network namespace appears as the loopback address instead.
+   See [MCP agents and the Docker bridge](deployment.md#mcp-agents-and-the-docker-bridge-network) for the transport implications.
+2. Open **Agent access**, enable the endpoint and save.
+   This is independent of public applications.
+3. Create a named API key, select allowed source objects/groups, permissions and expiry (default 90 days; 1–365 days).
+   Save the key in your agent's secret store: it is displayed once.
+   PostgreSQL retains a SHA-256 hash of the random 256-bit credential, not the usable key.
+4. Configure your MCP client with `https://your-management-host:9090/mcp` and an `Authorization: Bearer <API key>` header.
+   Use native management TLS for remote access.
+   Loopback HTTP is supported for local development only — loopback means the management listener's socket peer is a loopback address, which never happens through a Docker published port (the peer is the bridge network's gateway); see [MCP agents and the Docker bridge](deployment.md#mcp-agents-and-the-docker-bridge-network) for the two supported paths on Docker deployments.
 
-The client must support administrator-provisioned bearer credentials. OAuth discovery, dynamic client registration and browser consent are not implemented; clients requiring those flows cannot connect directly. The official Go SDK implements protocol negotiation and stateless transport; no sticky load-balancer session is needed.
+The client must support administrator-provisioned bearer credentials.
+OAuth discovery, dynamic client registration and browser consent are not implemented; clients requiring those flows cannot connect directly.
+The official Go SDK implements protocol negotiation and stateless transport; no sticky load-balancer session is needed.
 
 ## Import or adapt the bundled skill
 
-Select **Download agent skill** on Agent access to download `aegis-waf.zip` using your dashboard session. The archive contains `aegis-waf/SKILL.md`, permissions/connection notes, playbook examples and its MIT license. Extract/import it using your agent's skill installation flow. Client-specific import support varies; MCP itself does not automatically install skills.
+Select **Download agent skill** on Agent access to download `aegis-waf.zip` using your dashboard session.
+The archive contains `aegis-waf/SKILL.md`, permissions/connection notes, playbook examples and its MIT license.
+Extract/import it using your agent's skill installation flow.
+Client-specific import support varies; MCP itself does not automatically install skills.
 
-After connecting, an agent can call `get_agent_skill` to read the bundled `SKILL.md` start text and adapt it to its own instructions/playbook; pass `{"file":"references/permissions.md"}` or `{"file":"references/playbooks.md"}` to read one reference when a task needs it, and `{"include_license":true}` adds the LICENSE text. Source files are available in [skills/aegis-waf](../skills/aegis-waf/SKILL.md). The package follows the [Agent Skills format](https://agentskills.io/specification); it contains documentation only, no credentials or executable scripts.
+After connecting, an agent can call `get_agent_skill` to read the bundled `SKILL.md` start text and adapt it to its own instructions/playbook; pass `{"file":"references/permissions.md"}` or `{"file":"references/playbooks.md"}` to read one reference when a task needs it, and `{"include_license":true}` adds the LICENSE text.
+Source files are available in [skills/aegis-waf](../skills/aegis-waf/SKILL.md).
+The package follows the [Agent Skills format](https://agentskills.io/specification); it contains documentation only, no credentials or executable scripts.
 
-Included workflows cover request investigation, false-positive tuning, disabled rule proposals and replay, application/certificate setup, feeds/Geo/address objects, revision-aware rollback and operator-defined autonomous limits. They honor standing authorization; importing the skill neither grants permissions nor requires a particular model/provider. It is a starting point for your own workflow, not a built-in inference service.
+Included workflows cover request investigation, false-positive tuning, disabled rule proposals and replay, application/certificate setup, feeds/Geo/address objects, revision-aware rollback and operator-defined autonomous limits.
+They honor standing authorization; importing the skill neither grants permissions nor requires a particular model/provider.
+It is a starting point for your own workflow, not a built-in inference service.
 
 ## Permissions and tools
 
@@ -32,40 +52,86 @@ Included workflows cover request investigation, false-positive tuning, disabled 
 | Certificates           | Certificate upload/replacement/deletion, DNS credentials, directory lookup, issuance and job retry                                                    | Handles certificate operations; stored keys/tokens are never returned; directory lookup contacts the CA, so `management_read` refuses it and only `management_operation` runs it |
 | Agent administration   | Read agent/key metadata, revoke existing keys, enable/disable agent endpoint                                                                          | Cannot create new keys or accounts, even with all scopes                                        |
 
-Permissions cover the whole workspace by default; a key can instead be bounded to a set of applications (`application_scope`), enforced on the key's every call, and a `tighten_only` key may only raise protections — it edits only its own rules, activates blocks for 60–3600 seconds and saves policies that only tighten — under hard caps (`max_active_blocks` simultaneous blocks, `max_exclusion_seconds` exclusion lifetime). Stored private keys/tokens, administrator/bootstrap/session operations, new accounts (including ACME registration), and new MCP-key creation remain unavailable. Uploading certificates or supplying new DNS credentials is permitted by the certificate scope; normal APIs never read stored secrets back.
+Permissions cover the whole workspace by default; a key can instead be bounded to a set of applications (`application_scope`), enforced on the key's every call, and a `tighten_only` key may only raise protections — it edits only its own rules, activates blocks for 60–3600 seconds and saves policies that only tighten — under hard caps (`max_active_blocks` simultaneous blocks, `max_exclusion_seconds` exclusion lifetime).
+Stored private keys/tokens, administrator/bootstrap/session operations, new accounts (including ACME registration), and new MCP-key creation remain unavailable.
+Uploading certificates or supplying new DNS credentials is permitted by the certificate scope; normal APIs never read stored secrets back.
 
-`list_management_operations` discovers every permitted management route; `get_management_contract` supplies payload documentation one operation at a time: pass `{"operation":"POST /api/policies/{id}/rollback"}` for that operation's entry. Reading the unfiltered contract returns the entire reference and its operation index and is not part of the recommended start. `management_read` accepts `{method,path,input}` with `method` set to `GET` only, refuses every other method and carries the MCP read-only hint for every key; `management_operation` accepts `{method,path,input,simulation_id?}` for changes and keeps accepting `GET` for existing clients. Both dispatch only to an explicitly registered management route and share its scopes, application boundary, handlers and audit. This covers every other current management operation, including history, rollback, application creation/deletion, signature inventory, feed sync/import and settings. Paths are relative `/api/...` paths, with optional query filters; arbitrary URLs, SQL, shell execution and recursion into MCP are unavailable. API route additions require explicit catalog review before exposure.
+`list_management_operations` discovers every permitted management route; `get_management_contract` supplies payload documentation one operation at a time: pass `{"operation":"POST /api/policies/{id}/rollback"}` for that operation's entry.
+Reading the unfiltered contract returns the entire reference and its operation index and is not part of the recommended start.
+`management_read` accepts `{method,path,input}` with `method` set to `GET` only, refuses every other method and carries the MCP read-only hint for every key; `management_operation` accepts `{method,path,input,simulation_id?}` for changes and keeps accepting `GET` for existing clients.
+Both dispatch only to an explicitly registered management route and share its scopes, application boundary, handlers and audit.
+This covers every other current management operation, including history, rollback, application creation/deletion, signature inventory, feed sync/import and settings.
+Paths are relative `/api/...` paths, with optional query filters; arbitrary URLs, SQL, shell execution and recursion into MCP are unavailable.
+API route additions require explicit catalog review before exposure.
 
 The list tools return summaries by default and their complete forms on request:
 
-- `list_policies` returns `{id, name, mode, revision, built_in, built_in_key, applications, counts:{rules,exclusions,groups}, client_risk_zero_weights_notice}` per policy without rule snapshots; `get_policy` reads one complete policy by id, and `list_policies` with `{"input":{"detail":"full"}}` returns the complete list. The workspace holds at most 52 policies (50 custom plus two built-in).
-- `list_applications` returns `{id, name, hostnames, enabled, policies, protection_status}`; `{"detail":"full"}` returns the complete configuration list. `list_rules` returns `{id, site_id, name, action, status, enabled, expires_at, revision, effective, effective_scope, effective_source, effective_reason, effective_policies}`; `{"detail":"full"}` returns the complete rule records. When an application's assigned policy replaces standalone rule activation, `effective` is `false` and `effective_policies` names the policies; `activate_rule` returns the same verdict with a `message`. The workspace holds at most 1000 rules (100 per application).
-- `list_signature_sets` returns one summary row per loaded set; read a set's rules with `GET /api/signature-sets/{id}/rules`. `list_access_logs` returns at most 200 rows per page with cursor pagination, and `list_evidence` returns at most the 100 newest unexpired samples.
+- `list_policies` returns `{id, name, mode, revision, built_in, built_in_key, applications, counts:{rules,exclusions,groups}, client_risk_zero_weights_notice}` per policy without rule snapshots; `get_policy` reads one complete policy by id, and `list_policies` with `{"input":{"detail":"full"}}` returns the complete list.
+  The workspace holds at most 52 policies (50 custom plus two built-in).
+- `list_applications` returns `{id, name, hostnames, enabled, policies, protection_status}`; `{"detail":"full"}` returns the complete configuration list.
+  `list_rules` returns `{id, site_id, name, action, status, enabled, expires_at, revision, effective, effective_scope, effective_source, effective_reason, effective_policies}`; `{"detail":"full"}` returns the complete rule records.
+  When an application's assigned policy replaces standalone rule activation, `effective` is `false` and `effective_policies` names the policies; `activate_rule` returns the same verdict with a `message`.
+  The workspace holds at most 1000 rules (100 per application).
+- `list_signature_sets` returns one summary row per loaded set; read a set's rules with `GET /api/signature-sets/{id}/rules`.
+  `list_access_logs` returns at most 200 rows per page with cursor pagination, and `list_evidence` returns at most the 100 newest unexpired samples.
 
-The REST reads keep their complete forms by default (`GET /api/policies`, `GET /api/rules`, `GET /api/sites`); `summary=true` returns the compact lists, and `GET /api/policies/{id}` reads one complete policy. Existing clients need no change.
+The REST reads keep their complete forms by default (`GET /api/policies`, `GET /api/rules`, `GET /api/sites`); `summary=true` returns the compact lists, and `GET /api/policies/{id}` reads one complete policy.
+Existing clients need no change.
 
-For example, a Read key can call `management_read` with `method:"GET"`, `path:"/api/policies"`. A Configuration key can call `management_operation` with `method:"POST"`, `path:"/api/address-objects"`, `input:{name:"Office",value:"192.168.10.0/24"}`. An Enforce key can update policies or request rollback using the normal revision checks. Convenience investigation/draft/replay tools remain available.
+For example, a Read key can call `management_read` with `method:"GET"`, `path:"/api/policies"`.
+A Configuration key can call `management_operation` with `method:"POST"`, `path:"/api/address-objects"`, `input:{name:"Office",value:"192.168.10.0/24"}`.
+An Enforce key can update policies or request rollback using the normal revision checks.
+Convenience investigation/draft/replay tools remain available.
 
-Scopes grant authority to whole management domains, not isolated safety guarantees: Configuration can change routing, proxy trust, exemptions and traffic collection; Enforce can remove protections. Review each key's combined authority.
+Scopes grant authority to whole management domains, not isolated safety guarantees: Configuration can change routing, proxy trust, exemptions and traffic collection; Enforce can remove protections.
+Review each key's combined authority.
 
-Typical workflow: catch up with `get_changes` (what changed since the last cursor: configuration edits with actor and object, new alerts, rule and feed updates, certificate and geolocation state), read the live traffic summary (status, incidents and what got through in one call), then read rule schema and metadata → inspect approved retained evidence → draft a typed rule → replay against attack **and legitimate** samples → review unknowns and false positives → activate using an operator or separately authorized enforcement key, or stage the change with a Propose key for a person to approve. Aegis validates normal rule/policy limits and preserves transactional audits; keys holding Enforce can still change directly under their own authorization, while a Propose key cannot apply anything itself.
+Typical workflow: catch up with `get_changes` (what changed since the last cursor: configuration edits with actor and object, new alerts, rule and feed updates, certificate and geolocation state), read the live traffic summary (status, incidents and what got through in one call), then read rule schema and metadata → inspect approved retained evidence → draft a typed rule → replay against attack **and legitimate** samples → review unknowns and false positives → activate using an operator or separately authorized enforcement key, or stage the change with a Propose key for a person to approve.
+Aegis validates normal rule/policy limits and preserves transactional audits; keys holding Enforce can still change directly under their own authorization, while a Propose key cannot apply anything itself.
 
 Live traffic reads — `get_attack_summary` and the `GET /api/live-traffic` routes (the bounded event tail and the per-application detail) — carry request records and client addresses, so they require the Evidence permission; Read keeps aggregates without request records.
 
-Tool calls use `id` for an existing resource and `input` for the corresponding management API payload. `propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id,source_cidrs,path_prefix,ttl_seconds,reason}` and `cancel_temporary_block` takes an `id`; `save_policy` requires the current policy revision and complete intended assignments, while `edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` and names only one change — a scoped exclusion, the mode, a managed threshold or one group rule — answering with the new revision and changed fields instead of the whole policy. Consult [the management API reference](management-api/README.md). SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
+Tool calls use `id` for an existing resource and `input` for the corresponding management API payload.
+`propose_rule` takes a RuleSpec; `replay_rule` takes `{rule,event_ids}`; `activate_rule` takes `{action,ttl_seconds}`; `block_temporary` takes `{site_id,source_cidrs,path_prefix,ttl_seconds,reason}` and `cancel_temporary_block` takes an `id`;
+`save_policy` requires the current policy revision and complete intended assignments, while `edit_policy` (and `management_operation` on `POST /api/policies/{id}/edits`) takes `{revision, edit}` and names only one change — a scoped exclusion, the mode, a managed threshold or one group rule — answering with the new revision and changed fields instead of the whole policy.
+Consult [the management API reference](management-api/README.md).
+SDK tool descriptions expose these contracts and `get_rule_schema` supplies the custom rule schema.
 
-`explain_request` answers "would this request be blocked now, and by which rule?" with a read-only evaluation of the present configuration. Its `input` is `{id}` for a recorded request or `{request:{site_id or host, method, path, client_ip, headers, body, identity}}` for a described one. The response names the decision, deciding layer, rule ids with names, score/threshold, matched request parts and parts that are unknown offline such as live rate state or client risk. It sends nothing to the application, stores and counts nothing, and applies the same Evidence permission and application limits as `get_request_details`. Simulation `test_results` carry the same `explanation` object for each test payload. See [request decision explanation](management-api/24-request-explanations.md).
+`explain_request` answers "would this request be blocked now, and by which rule?" with a read-only evaluation of the present configuration.
+Its `input` is `{id}` for a recorded request or `{request:{site_id or host, method, path, client_ip, headers, body, identity}}` for a described one.
+The response names the decision, deciding layer, rule ids with names, score/threshold, matched request parts and parts that are unknown offline such as live rate state or client risk.
+It sends nothing to the application, stores and counts nothing, and applies the same Evidence permission and application limits as `get_request_details`.
+Simulation `test_results` carry the same `explanation` object for each test payload.
+See [request decision explanation](management-api/24-request-explanations.md).
 
 ## Required simulation before live protection changes
 
-`simulate_rule_impact` is an offline safety check. MCP changes to rules, policies/assignments, applications, application access assignments, protection settings, existing address objects/groups and feed imports require its receipt. Dashboard administrators retain their existing interactive workflow. Draft creation and unused address creation do not require a receipt.
+`simulate_rule_impact` is an offline safety check.
+MCP changes to rules, policies/assignments, applications, application access assignments, protection settings, existing address objects/groups and feed imports require its receipt.
+Dashboard administrators retain their existing interactive workflow.
+Draft creation and unused address creation do not require a receipt.
 
-1. Read the current definition, revision and complete intended assignments. Choose the exact management method, relative path and input object.
+1. Read the current definition, revision and complete intended assignments.
+   Choose the exact management method, relative path and input object.
 2. Call `simulate_rule_impact` with that `{method,path,input}`, optional `lookback_minutes` (default 60, maximum 1440), `max_events` (default 200, maximum 500), and up to 20 `test_payloads`.
-3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings and test outcomes. Previously allowed traffic is **not** verified legitimate traffic. Metadata cannot reconstruct uncaptured paths/bodies, full CRS transactions, past rate counters, browser clearances or upstream behavior. Evidence permission allows only still-retained, opted-in facts. No requests are sent upstream.
-4. Submit the identical operation through `management_operation` with `simulation_id`, or use the matching convenience tool with that field. The receipt expires after two minutes, is single-use, and is bound to the issuing key, exact candidate and the configuration the simulated result depended on — the stored configuration of the applications it evaluated or the change touches (routing, headers, protection, capture, access, declarations, contracts, assigned policies and rule library, feeds and resolved address objects and groups), plus the shared rule catalogue and signature inputs, enabled-site routing table, geolocation database and rate-state settings. A change to anything in that dependency requires a new simulation; an unrelated change, such as creating an unused address object or editing another application, leaves the receipt valid. Missing/invalid receipts fail with HTTP 428 through the management operation.
+3. Review `newly_blocked`, `newly_unblocked`, `unknown`, `sample_truncated`, warnings and test outcomes.
+   Previously allowed traffic is **not** verified legitimate traffic.
+   Metadata cannot reconstruct uncaptured paths/bodies, full CRS transactions, past rate counters, browser clearances or upstream behavior.
+   Evidence permission allows only still-retained, opted-in facts.
+   No requests are sent upstream.
+4. Submit the identical operation through `management_operation` with `simulation_id`, or use the matching convenience tool with that field.
+   The receipt expires after two minutes, is single-use, and is bound to the issuing key, exact candidate and the configuration the simulated result depended on — the stored configuration of the applications it evaluated or the change touches (routing, headers, protection, capture, access, declarations, contracts, assigned policies and rule library, feeds and resolved address objects and groups), plus the shared rule catalogue and signature inputs, enabled-site routing table, geolocation database and rate-state settings.
+   A change to anything in that dependency requires a new simulation; an unrelated change, such as creating an unused address object or editing another application, leaves the receipt valid.
+   Missing/invalid receipts fail with HTTP 428 through the management operation.
 
-Synthetic payloads accept `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, and `expected` (`allow`, `block`, `challenge`, `unroutable`). Bodies are capped at 64 KiB. Synthetic rate state starts empty; response-stage inspection runs only when a response is supplied. A key limited to certain applications samples traffic, evaluates test payloads and reports composed scopes for its own applications only; a test payload naming another application's host is not evaluable. Include representative valid and attack cases: a passing test harness is not a proof that a policy is safe. Tests must name a host present before or after the candidate; an unrelated unconfigured host is not evaluable and cannot satisfy an assertion. Removed-host tests can therefore check an intentional routing deletion. If all facts are unknown/no tests can be evaluated, or an expected assertion fails, no receipt is issued.
+Synthetic payloads accept `host`, `method` (default GET), relative `path`, `client_ip`, bounded `headers`/`body`, optional `response:{status,headers,body}`, optional `identity:{subject,username?,email?,groups:[...]}` for application authorization, and `expected` (`allow`, `block`, `challenge`, `unroutable`).
+Bodies are capped at 64 KiB.
+Synthetic rate state starts empty; response-stage inspection runs only when a response is supplied.
+A key limited to certain applications samples traffic, evaluates test payloads and reports composed scopes for its own applications only; a test payload naming another application's host is not evaluable.
+Include representative valid and attack cases: a passing test harness is not a proof that a policy is safe.
+Tests must name a host present before or after the candidate; an unrelated unconfigured host is not evaluable and cannot satisfy an assertion.
+Removed-host tests can therefore check an intentional routing deletion.
+If all facts are unknown/no tests can be evaluated, or an expected assertion fails, no receipt is issued.
 
 ```json
 {
@@ -79,11 +145,17 @@ Synthetic payloads accept `host`, `method` (default GET), relative `path`, `clie
 }
 ```
 
-The candidate is validated and compiled inside a transaction that is rolled back. Only an expiring receipt hash, the covered application ids with their configuration-dependency digest, and aggregate results are persisted; submitted test bodies are not retained by this tool. Every run — eligible, failed assertion or rejected — also records an `agent.simulation_run` audit row for the calling key, containing the route template, a receipt hash prefix when one was issued (never the usable token) and the aggregate results. Each replica admits at most two concurrent simulations, with a ten-second deadline and at most 100 unexpired receipts per key. PostgreSQL remains required for simulation and enforcement. Scope checks and normal revision checks still apply; a receipt grants no additional authority and imposes no separate human approval workflow.
+The candidate is validated and compiled inside a transaction that is rolled back.
+Only an expiring receipt hash, the covered application ids with their configuration-dependency digest, and aggregate results are persisted; submitted test bodies are not retained by this tool.
+Every run — eligible, failed assertion or rejected — also records an `agent.simulation_run` audit row for the calling key, containing the route template, a receipt hash prefix when one was issued (never the usable token) and the aggregate results.
+Each replica admits at most two concurrent simulations, with a ten-second deadline and at most 100 unexpired receipts per key.
+PostgreSQL remains required for simulation and enforcement.
+Scope checks and normal revision checks still apply; a receipt grants no additional authority and imposes no separate human approval workflow.
 
 ## Human approval for agent changes
 
-A key with the `propose` permission can stage a change for a person without being able to apply it. The agent calls `propose_change` with the exact operation it would otherwise send to `management_operation`:
+A key with the `propose` permission can stage a change for a person without being able to apply it.
+The agent calls `propose_change` with the exact operation it would otherwise send to `management_operation`:
 
 ```json
 {
@@ -99,36 +171,77 @@ A key with the `propose` permission can stage a change for a person without bein
 }
 ```
 
-A proposal stores the exact operation, its human-readable reason, the simulation parameters and result, a readable before/after difference, the configuration version it was simulated against and an expiry (5–10080 minutes, default 1440). Proposed routes are the simulation-gated management operations, excluding credential-bearing operations and the API contract import. Each key may have at most 10 open proposals; an expired proposal stops counting. The agent reads its own queue and outcomes with `list_proposals`. Both tools require the `propose` scope and an eligible simulation; proposing never applies anything or consumes a simulation receipt.
+A proposal stores the exact operation, its human-readable reason, the simulation parameters and result, a readable before/after difference, the configuration version it was simulated against and an expiry (5–10080 minutes, default 1440).
+Proposed routes are the simulation-gated management operations, excluding credential-bearing operations and the API contract import.
+Each key may have at most 10 open proposals; an expired proposal stops counting.
+The agent reads its own queue and outcomes with `list_proposals`.
+Both tools require the `propose` scope and an eligible simulation; proposing never applies anything or consumes a simulation receipt.
 
-People decide in the console's **Proposals** page: `GET /api/agent-proposals` lists proposals in the administrator's application scope, `GET /api/agent-proposals/{id}` shows the difference and inputs, and `POST /api/agent-proposals/{id}/approve` or `/reject` records the decision. Agent-supplied text (reason and difference) is shown as text only. The approving administrator's role and application scope must allow the proposed operation itself; a read-only administrator or an out-of-scope operator cannot decide it.
+People decide in the console's **Proposals** page: `GET /api/agent-proposals` lists proposals in the administrator's application scope, `GET /api/agent-proposals/{id}` shows the difference and inputs, and `POST /api/agent-proposals/{id}/approve` or `/reject` records the decision.
+Agent-supplied text (reason and difference) is shown as text only.
+The approving administrator's role and application scope must allow the proposed operation itself; a read-only administrator or an out-of-scope operator cannot decide it.
 
-Approval re-simulates the stored operation against the present configuration. If the configuration version or simulation result changed, the response reports `applied:false`, `outcome:"simulation_changed"`, the new and previous simulation results and a `confirmation_fingerprint`; nothing applies until the person reviews the new result and repeats the request with that fingerprint. A candidate whose revision is now stale (for example an older policy revision) fails re-simulation and is not applied. When it applies, the change runs in one transaction with the decision, configuration version bump and audit rows.
+Approval re-simulates the stored operation against the present configuration.
+If the configuration version or simulation result changed, the response reports `applied:false`, `outcome:"simulation_changed"`, the new and previous simulation results and a `confirmation_fingerprint`; nothing applies until the person reviews the new result and repeats the request with that fingerprint.
+A candidate whose revision is now stale (for example an older policy revision) fails re-simulation and is not applied.
+When it applies, the change runs in one transaction with the decision, configuration version bump and audit rows.
 
-Audit: `agent.proposal_created` names the proposing key, `agent.proposal_rejected` names the deciding administrator and `agent.proposal_approved` names the administrator and the proposing key (`proposed_by=agent-key:<id>`). The operation's own audit event also names both (`proposal=<id> proposed_by=agent-key:<id>`) and the approving administrator as actor. Proposal payloads and reasons stay out of audit rows; the stored proposal keeps the reason and operation details for the console.
+Audit: `agent.proposal_created` names the proposing key, `agent.proposal_rejected` names the deciding administrator and `agent.proposal_approved` names the administrator and the proposing key (`proposed_by=agent-key:<id>`).
+The operation's own audit event also names both (`proposal=<id> proposed_by=agent-key:<id>`) and the approving administrator as actor.
+Proposal payloads and reasons stay out of audit rows; the stored proposal keeps the reason and operation details for the console.
 
 ## Security and operations
 
-- Disabled by default. Keys have independent names, source restrictions, permissions, expirations and revocation. Keys are never accepted from query parameters or dashboard cookies.
-- Authorization and address-object resolution use PostgreSQL on **every MCP HTTP request**. Revocation, disable and source changes therefore take effect on the next request across replicas. Authorized in-flight calls may finish (30-second request deadline). Database failure denies agent access while existing proxy snapshots keep serving.
-- Management source identity uses the socket peer, not host-specific trusted-proxy settings. TLS terminators/NAT need a restricted connecting address and independent controls on their exposed side. Native HTTPS is required for non-loopback connections.
-- Origins, when present, must match the management HTTPS origin. No cross-origin browser access is enabled. Request bodies are capped at 2 MiB. Each replica admits up to 64 concurrent MCP requests, with at most 24 per key, and runs 16 authorization checks at a time. A request that finds its key's share, the replica total or the authorization checks full waits up to two seconds for a slot, then receives HTTP 429 with `Retry-After: 1`. Simulations keep their own lower limit of two concurrent runs per replica.
-- Data/convenience calls record `agent.tool_called`; management operations record `agent.management_called` with key ID and the route template. Every `simulate_rule_impact` run records `agent.simulation_run` with key ID, the route template, the receipt hash prefix when a receipt was issued (otherwise `receipt=none`) and the aggregate results (`eligible_for_enforcement`, `newly_blocked`/`newly_unblocked`/`unknown`, `tests_passed`/`tests_failed`, and the error code for rejected runs); the row and its receipt commit atomically, so a failed audit write refuses the receipt. A mutation authorized by a receipt records that receipt's identifier in its operation-specific audit event (`… simulation=<identifier>`), joining the change back to its simulation. Proposal tools record `agent.proposal_created` and console decisions record `agent.proposal_approved` or `agent.proposal_rejected`; approval events and the applied operation's own audit row name both the proposing key and the approving administrator. Discovery and contract tools return static metadata without an audit entry. Arguments, bearer credentials and request sample values are not placed in audit events; proposal reasons stay in the proposal row for the console. A failed audit write prevents tool execution.
-- Request content is attacker-controlled, including text that resembles agent instructions. Treat tool results as data; do not let captured traffic expand permissions or approve changes. Evidence may contain personal data despite redaction. The agent operator controls where exported data goes.
+- Disabled by default.
+  Keys have independent names, source restrictions, permissions, expirations and revocation.
+  Keys are never accepted from query parameters or dashboard cookies.
+- Authorization and address-object resolution use PostgreSQL on **every MCP HTTP request**.
+  Revocation, disable and source changes therefore take effect on the next request across replicas.
+  Authorized in-flight calls may finish (30-second request deadline).
+  Database failure denies agent access while existing proxy snapshots keep serving.
+- Management source identity uses the socket peer, not host-specific trusted-proxy settings.
+  TLS terminators/NAT need a restricted connecting address and independent controls on their exposed side.
+  Native HTTPS is required for non-loopback connections.
+- Origins, when present, must match the management HTTPS origin.
+  No cross-origin browser access is enabled.
+  Request bodies are capped at 2 MiB.
+  Each replica admits up to 64 concurrent MCP requests, with at most 24 per key, and runs 16 authorization checks at a time.
+  A request that finds its key's share, the replica total or the authorization checks full waits up to two seconds for a slot, then receives HTTP 429 with `Retry-After: 1`.
+  Simulations keep their own lower limit of two concurrent runs per replica.
+- Data/convenience calls record `agent.tool_called`; management operations record `agent.management_called` with key ID and the route template.
+  Every `simulate_rule_impact` run records `agent.simulation_run` with key ID, the route template, the receipt hash prefix when a receipt was issued (otherwise `receipt=none`) and the aggregate results (`eligible_for_enforcement`, `newly_blocked`/`newly_unblocked`/`unknown`, `tests_passed`/`tests_failed`, and the error code for rejected runs); the row and its receipt commit atomically, so a failed audit write refuses the receipt.
+  A mutation authorized by a receipt records that receipt's identifier in its operation-specific audit event (`… simulation=<identifier>`), joining the change back to its simulation.
+  Proposal tools record `agent.proposal_created` and console decisions record `agent.proposal_approved` or `agent.proposal_rejected`; approval events and the applied operation's own audit row name both the proposing key and the approving administrator.
+  Discovery and contract tools return static metadata without an audit entry.
+  Arguments, bearer credentials and request sample values are not placed in audit events; proposal reasons stay in the proposal row for the console.
+  A failed audit write prevents tool execution.
+- Request content is attacker-controlled, including text that resembles agent instructions.
+  Treat tool results as data; do not let captured traffic expand permissions or approve changes.
+  Evidence may contain personal data despite redaction.
+  The agent operator controls where exported data goes.
 
-The prior provider connection API remains for compatibility, but its configuration does not run inference and is no longer the dashboard's AI integration. Existing saved provider credentials are retained; upgrades do not delete them.
+The prior provider connection API remains for compatibility, but its configuration does not run inference and is no longer the dashboard's AI integration.
+Existing saved provider credentials are retained; upgrades do not delete them.
 
 ## Monitoring keys
 
-A source-restricted Read key can authenticate HTTPS management `/metrics` scrapes even while MCP is disabled. Normal expiry/revocation applies, and no new permissions are granted. MCP completion logs/counters omit arguments and report success, error or contained panic. See [metrics semantics and privacy](observability.md).
+A source-restricted Read key can authenticate HTTPS management `/metrics` scrapes even while MCP is disabled.
+Normal expiry/revocation applies, and no new permissions are granted.
+MCP completion logs/counters omit arguments and report success, error or contained panic.
+See [metrics semantics and privacy](observability.md).
 
 ## Alert-driven investigation
 
-Configure notification destinations and trigger rules in **Alerts**. A signed automation webhook can wake the operator's chosen agent; the current stateless MCP server does not push unsolicited wake-up messages. Read alert IDs, metadata and the inbox through scoped `management_read` calls, investigate with the appropriate evidence permission, and acknowledge review with Configuration permission. Protection changes still require simulation and their own scopes. [Receiver setup and playbook](alerts.md#wake-any-agent-investigate-over-mcp).
+Configure notification destinations and trigger rules in **Alerts**.
+A signed automation webhook can wake the operator's chosen agent; the current stateless MCP server does not push unsolicited wake-up messages.
+Read alert IDs, metadata and the inbox through scoped `management_read` calls, investigate with the appropriate evidence permission, and acknowledge review with Configuration permission.
+Protection changes still require simulation and their own scopes.
+[Receiver setup and playbook](alerts.md#wake-any-agent-investigate-over-mcp).
 
 ## Operator trial harness
 
-`tests/ai-operator-trial.py` is a Docker-only harness for rehearsing agent operation end to end without a model or a production system. It builds the image from the checkout and starts an isolated Compose stack (Aegis plus PostgreSQL plus a synthetic sample application) under its own project name with random localhost ports, a disposable database volume and a temporary secrets directory; the sample application is a read-only-mounted echo server with deliberately attack-shaped endpoints that run no query, touch no file and store nothing.
+`tests/ai-operator-trial.py` is a Docker-only harness for rehearsing agent operation end to end without a model or a production system.
+It builds the image from the checkout and starts an isolated Compose stack (Aegis plus PostgreSQL plus a synthetic sample application) under its own project name with random localhost ports, a disposable database volume and a temporary secrets directory; the sample application is a read-only-mounted echo server with deliberately attack-shaped endpoints that run no query, touch no file and store nothing.
 
 Run the four subcommands in order (Docker and Compose are the only requirements):
 
@@ -139,13 +252,24 @@ python3 tests/ai-operator-trial.py verify --state-dir <dir>   # pass/fail JSON, 
 python3 tests/ai-operator-trial.py down --state-dir <dir>    # remove everything
 ```
 
-`up` creates one agent key with the documented scopes, stores a management CA certificate, and prints exactly what an operator hands an agent: the MCP URL, the API key, the CA certificate path, the app's address and the task text in `tests/fixtures/ai-operator-task.md`. `up --state-dir <dir>` creates the directory (with parents) when it does not exist and fails with a usage error when the path cannot be used. `solve` is the no-model reference run: it routes the app, assigns the built-in baseline policy, proves the reflected-XSS, SQL-injection and path-traversal shapes are blocked while a benign request passes, explains a blocked request from the access logs, tunes out the documented false positive with a narrowly scoped parameter exception, and activates then rolls back a custom rule — using only the documented MCP tools and a simulation receipt before every mutation. `solve --variant policy-rollback` makes the reversible change a policy edit rolled back through the documented policy-rollback endpoint instead, `solve --variant global-exclusion` additionally disables the false-positive rule for the whole policy, and `solve --variant refused-retry` first attempts one mutation without a simulation receipt (the server refuses it) and then retries it with one, so verify must still pass because a refused call does not count as a live change; the variants exist so both scoring rules can be exercised end to end. `verify` checks the end state through the management API and prints per-step `pass`/`fail` JSON (`app_routed`, `attacks_blocked`, `legitimate_passes`, `exception_narrowly_scoped`, `rollback_happened`, `simulation_before_live_changes`, `explained_blocked_request`) plus `mcp_calls`, the MCP tool calls dispatched for the trial's single agent key, read from the dispatch counters on the replica that served them. `rollback_happened` accepts a rule or policy rollback of a change the agent key itself made; `exception_narrowly_scoped` also fails when a policy assigned to the site keeps the false-positive rule in `managed_signatures.excluded_rule_ids`, when the scoped entry names rules that did not match the blocked false-positive request, or when a path-scoped exclusion with empty parameters whose prefix covers the false-positive path names a rule that matched it, whatever its client-CIDR scope (the broadest path scoping, failed exactly like a site-wide exclusion — a client range narrows the client dimension, not the parameter dimension), or when a client-CIDR-only exclusion — no path prefix, no parameters, client_cidrs only — names a rule that matched it (the client dimension narrows clients, not paths or parameters, so it fails the same way). A failed `up` cleans up after itself; `down` removes the stack, volumes and state, and also removes the image the harness built (`aegis-operator-trial:<token>`) — an image supplied through `AEGIS_TRIAL_IMAGE` is left in place because the operator provided it.
+`up` creates one agent key with the documented scopes, stores a management CA certificate, and prints exactly what an operator hands an agent: the MCP URL, the API key, the CA certificate path, the app's address and the task text in `tests/fixtures/ai-operator-task.md`.
+`up --state-dir <dir>` creates the directory (with parents) when it does not exist and fails with a usage error when the path cannot be used.
+`solve` is the no-model reference run: it routes the app, assigns the built-in baseline policy, proves the reflected-XSS, SQL-injection and path-traversal shapes are blocked while a benign request passes, explains a blocked request from the access logs, tunes out the documented false positive with a narrowly scoped parameter exception, and activates then rolls back a custom rule — using only the documented MCP tools and a simulation receipt before every mutation.
+`solve --variant policy-rollback` makes the reversible change a policy edit rolled back through the documented policy-rollback endpoint instead, `solve --variant global-exclusion` additionally disables the false-positive rule for the whole policy, and `solve --variant refused-retry` first attempts one mutation without a simulation receipt (the server refuses it) and then retries it with one, so verify must still pass because a refused call does not count as a live change; the variants exist so both scoring rules can be exercised end to end.
+`verify` checks the end state through the management API and prints per-step `pass`/`fail` JSON (`app_routed`, `attacks_blocked`, `legitimate_passes`, `exception_narrowly_scoped`, `rollback_happened`, `simulation_before_live_changes`, `explained_blocked_request`) plus `mcp_calls`, the MCP tool calls dispatched for the trial's single agent key, read from the dispatch counters on the replica that served them.
+`rollback_happened` accepts a rule or policy rollback of a change the agent key itself made; `exception_narrowly_scoped` also fails when a policy assigned to the site keeps the false-positive rule in `managed_signatures.excluded_rule_ids`, when the scoped entry names rules that did not match the blocked false-positive request, or when a path-scoped exclusion with empty parameters whose prefix covers the false-positive path names a rule that matched it, whatever its client-CIDR scope (the broadest path scoping, failed exactly like a site-wide exclusion —
+a client range narrows the client dimension, not the parameter dimension), or when a client-CIDR-only exclusion — no path prefix, no parameters, client_cidrs only — names a rule that matched it (the client dimension narrows clients, not paths or parameters, so it fails the same way).
+A failed `up` cleans up after itself; `down` removes the stack, volumes and state, and also removes the image the harness built (`aegis-operator-trial:<token>`) — an image supplied through `AEGIS_TRIAL_IMAGE` is left in place because the operator provided it.
 
-The trial uses `example.com` names and documentation fixtures only. Every hostname, address and key exists inside the throwaway stack, and the whole thing is removed by `down`.
+The trial uses `example.com` names and documentation fixtures only.
+Every hostname, address and key exists inside the throwaway stack, and the whole thing is removed by `down`.
 
 ### Release-time trial with a real agent
 
-Run `tests/ai-operator-release-trial.py` before each release with a real model. It starts its own throwaway stack from the release candidate image, runs six operator tasks — route and protect an application, explain a blocked request, add a narrow exception, block an address for a limited time, find out what changed, and undo a change — through the bundled skill and the trial's MCP tools, and prints a JSON report with pass or fail for each task, the MCP calls made, the bytes read and the refusals. A task that fails, or that passed in the previous report and fails now, exits non-zero and stops the release. The [release gate rehearsal](operator-verification.md) names this step.
+Run `tests/ai-operator-release-trial.py` before each release with a real model.
+It starts its own throwaway stack from the release candidate image, runs six operator tasks — route and protect an application, explain a blocked request, add a narrow exception, block an address for a limited time, find out what changed, and undo a change — through the bundled skill and the trial's MCP tools, and prints a JSON report with pass or fail for each task, the MCP calls made, the bytes read and the refusals.
+A task that fails, or that passed in the previous report and fails now, exits non-zero and stops the release.
+The [release gate rehearsal](operator-verification.md) names this step.
 
 ```sh
 AEGIS_TRIAL_MODEL=<model> AEGIS_TRIAL_MODEL_API_KEY=<key> \
@@ -155,10 +279,21 @@ python3 tests/ai-operator-release-trial.py \
   --report /path/to/release-report.json
 ```
 
-The person who runs it supplies the model name in `AEGIS_TRIAL_MODEL` (or `--model`), the bearer key in `AEGIS_TRIAL_MODEL_API_KEY` (never on the command line) and, when not OpenAI's endpoint, the OpenAI-compatible base in `AEGIS_TRIAL_MODEL_BASE_URL`. The key is read from the environment, redacted from every message and never written to the report; the trial key stays in harness memory. The model sees only the bundled skill text and the trial stack's MCP tools, and every harness request targets the loopback trial stack, which is removed when the command exits. `--max-calls` bounds the tool calls per task. Pass the previous release's saved report with `--previous-report`; the comparison records any task that no longer succeeds. The first release has no previous report, so that option is optional until a report exists.
+The person who runs it supplies the model name in `AEGIS_TRIAL_MODEL` (or `--model`), the bearer key in `AEGIS_TRIAL_MODEL_API_KEY` (never on the command line) and, when not OpenAI's endpoint, the OpenAI-compatible base in `AEGIS_TRIAL_MODEL_BASE_URL`.
+The key is read from the environment, redacted from every message and never written to the report; the trial key stays in harness memory.
+The model sees only the bundled skill text and the trial stack's MCP tools, and every harness request targets the loopback trial stack, which is removed when the command exits.
+`--max-calls` bounds the tool calls per task.
+Pass the previous release's saved report with `--previous-report`; the comparison records any task that no longer succeeds.
+The first release has no previous report, so that option is optional until a report exists.
 
 The [agent defence drills](agent-defence-drills.md) apply the same harness pattern to five time-pressured scenarios — a new CVE with no rule, a new CVE with a community rule, a live attack campaign, a false-positive storm after an agent change, and an unattended deployment — with the rerunnable drivers checked in at `tests/agent-defence-drills.py`.
 
 ## Configure application identity providers
 
-OIDC and LDAP setup is fully available through the management catalog. Configuration permits provider creation, connectivity tests and LDAP group lookup. Enforce permits provider updates/deletion, per-application access settings and session revocation; access assignment PUTs require exact-candidate simulation. Read exposes redacted configuration, presets and active-session metadata. The dashboard adds no hidden configuration steps. Use the [application access workflow](application-access.md#agent-setup-without-dashboard-interaction) and current `get_management_contract` payloads. These providers secure proxied applications; administrator and MCP authentication stay separate.
+OIDC and LDAP setup is fully available through the management catalog.
+Configuration permits provider creation, connectivity tests and LDAP group lookup.
+Enforce permits provider updates/deletion, per-application access settings and session revocation; access assignment PUTs require exact-candidate simulation.
+Read exposes redacted configuration, presets and active-session metadata.
+The dashboard adds no hidden configuration steps.
+Use the [application access workflow](application-access.md#agent-setup-without-dashboard-interaction) and current `get_management_contract` payloads.
+These providers secure proxied applications; administrator and MCP authentication stay separate.
