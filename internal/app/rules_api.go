@@ -87,18 +87,8 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 		if e := checkRuleSite(ctx, tx, spec.Scope.SiteID, id); e != nil {
 			return e
 		}
-		if len(spec.EvidenceIDs) > 0 {
-			var n int
-			if e := tx.QueryRow(ctx, "SELECT count(*) FROM traffic_evidence WHERE site_id=$1 AND id=ANY($2) AND expires_at>now() AND at>now()-"+evidenceRetentionWindowSQL, spec.Scope.SiteID, spec.EvidenceIDs).Scan(&n); e != nil {
-				return e
-			}
-			seen := map[string]bool{}
-			for _, id := range spec.EvidenceIDs {
-				seen[id] = true
-			}
-			if n != len(seen) {
-				return invalid("one or more evidence IDs are unavailable for this site")
-			}
+		if e := validateRuleEvidence(ctx, tx, spec); e != nil {
+			return e
 		}
 		action := "rule.created"
 		if id == 0 {
@@ -122,23 +112,10 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 					return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
 				}
 			}
-			if i.TightenOnly {
-				// #224: a tighten-only key may only edit its own rules, and
-				// the edit may not weaken a block or exceed the block
-				// lifetime bound.
-				if prior.Spec.Action == "block" && spec.Action != "block" {
-					a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
-					return invalid("tighten-only keys cannot turn a blocking rule into a weaker action")
-				}
-				if spec.Action == "block" && spec.TTLSeconds != 0 && (spec.TTLSeconds < 60 || spec.TTLSeconds > 3600) {
-					a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
-					return invalid("tighten-only keys must keep blocking rules between 60 and 3600 seconds")
-				}
-			}
-			if e := ruleHistory(ctx, tx, id, i.Username); e != nil {
+			if e := a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
 				return e
 			}
-			if _, e := tx.Exec(ctx, "UPDATE rules SET site_id=$2,spec=$3,enabled=false,expires_at=NULL,revision=revision+1,updated_at=now(),updated_by=$4 WHERE id=$1", id, spec.Scope.SiteID, data, i.Username); e != nil {
+			if e := recordRuleEditTx(ctx, tx, id, spec, i.Username); e != nil {
 				return e
 			}
 			action = "rule.updated"
@@ -622,4 +599,78 @@ func ruleAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/traffic-settings", a.wrap(true, a.listTrafficSettings))
 	m.HandleFunc("PUT /api/traffic-settings/{id}", a.wrap(true, a.saveTrafficSettings))
 	m.HandleFunc("GET /api/traffic-events", a.wrap(true, a.listTrafficEvents))
+}
+
+// validateRuleEvidence checks that the evidence ids a rule edit names are
+// retained traffic evidence of the rule's application.
+func validateRuleEvidence(ctx context.Context, tx pgx.Tx, spec RuleSpec) error {
+	if len(spec.EvidenceIDs) == 0 {
+		return nil
+	}
+	var n int
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM traffic_evidence WHERE site_id=$1 AND id=ANY($2) AND expires_at>now() AND at>now()-"+evidenceRetentionWindowSQL, spec.Scope.SiteID, spec.EvidenceIDs).Scan(&n); e != nil {
+		return e
+	}
+	seen := map[string]bool{}
+	for _, id := range spec.EvidenceIDs {
+		seen[id] = true
+	}
+	if n != len(seen) {
+		return invalid("one or more evidence IDs are unavailable for this site")
+	}
+	return nil
+}
+
+// tightenRuleEdit refuses a tighten-only key's rule edit that would weaken a
+// block or exceed the bounded block lifetime (#224).
+func (a *App) tightenRuleEdit(ctx context.Context, i identity, prior, next RuleSpec) error {
+	if !i.TightenOnly {
+		return nil
+	}
+	if prior.Action == "block" && next.Action != "block" {
+		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys cannot turn a blocking rule into a weaker action")
+		return invalid("tighten-only keys cannot turn a blocking rule into a weaker action")
+	}
+	if next.Action == "block" && next.TTLSeconds != 0 && (next.TTLSeconds < 60 || next.TTLSeconds > 3600) {
+		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+		return invalid("tighten-only keys must keep blocking rules between 60 and 3600 seconds")
+	}
+	return nil
+}
+
+// recordRuleEditTx keeps the prior version in rule history and stores the
+// replacement specification, clearing the standalone activation state exactly
+// as PUT /api/rules/{id} does.
+func recordRuleEditTx(ctx context.Context, tx pgx.Tx, id int64, spec RuleSpec, actor string) error {
+	if e := ruleHistory(ctx, tx, id, actor); e != nil {
+		return e
+	}
+	data, e := json.Marshal(spec)
+	if e != nil {
+		return e
+	}
+	_, e = tx.Exec(ctx, "UPDATE rules SET site_id=$2,spec=$3,enabled=false,expires_at=NULL,revision=revision+1,updated_at=now(),updated_by=$4 WHERE id=$1", id, spec.Scope.SiteID, data, actor)
+	return e
+}
+
+// updateRuleTx applies one complete rule edit inside the caller's
+// transaction: the row is locked, ownership and tighten-only rules are
+// checked, and the replacement specification is stored in the rule's
+// application. A policy save carrying the edit inline (#555) cannot move the
+// rule to another application.
+func (a *App) updateRuleTx(ctx context.Context, tx pgx.Tx, id int64, spec RuleSpec, i identity) (ruleRecord, error) {
+	prior, e := readRule(ctx, tx, id, true)
+	if e != nil {
+		return prior, e
+	}
+	if e = a.agentOwnRule(ctx, tx, i, id); e != nil {
+		return prior, e
+	}
+	if spec.Scope.SiteID != prior.Spec.Scope.SiteID {
+		return prior, invalid("rule_updates cannot move a rule to another application; scope.site_id must stay " + strconv.FormatInt(prior.Spec.Scope.SiteID, 10))
+	}
+	if e = a.tightenRuleEdit(ctx, i, prior.Spec, spec); e != nil {
+		return prior, e
+	}
+	return prior, recordRuleEditTx(ctx, tx, id, spec, i.Username)
 }
