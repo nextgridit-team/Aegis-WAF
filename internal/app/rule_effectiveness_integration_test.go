@@ -66,10 +66,10 @@ func newRuleEffectFixture(t *testing.T) ruleEffectFixture {
 	return ruleEffectFixture{a, api, observe, free, shop}
 }
 
-func readRuleEffectRows(t *testing.T, api testAPI, path string) map[int64]ruleEffectListRow {
+func readRuleEffectRows(t *testing.T, api testAPI) map[int64]ruleEffectListRow {
 	t.Helper()
 	var rows []ruleEffectListRow
-	if e := json.Unmarshal(api.call("GET", path, nil, 200), &rows); e != nil {
+	if e := json.Unmarshal(api.call("GET", "/api/rules", nil, 200), &rows); e != nil {
 		t.Fatal(e)
 	}
 	out := map[int64]ruleEffectListRow{}
@@ -100,7 +100,7 @@ func TestRuleListAndActivationReportPolicyReplacement(t *testing.T) {
 	f := newRuleEffectFixture(t)
 	freeRule := createEffectRule(t, f.api, f.freeSite)
 	shopRule := createEffectRule(t, f.api, f.shopSite)
-	rows := readRuleEffectRows(t, f.api, "/api/rules")
+	rows := readRuleEffectRows(t, f.api)
 	if free := rows[freeRule]; free.Status != "draft" || free.Effective || free.EffectiveScope != ruleScopeNone || free.EffectiveReason != ruleReasonNotActivated || free.EffectiveSource != ruleSourceStandalone || len(free.EffectivePolicies) != 0 {
 		t.Fatalf("unpublished rule on a policy-free application misreported: %+v", free)
 	}
@@ -122,7 +122,7 @@ func TestRuleListAndActivationReportPolicyReplacement(t *testing.T) {
 	if !ok || !strings.Contains(message, "Baseline protection (Observe)") || strings.Contains(message, "(Observe) (Observe)") || !strings.Contains(message, "Add the rule to the policy") {
 		t.Fatalf("policy-bound activation answer does not name the policy and remedies: %q", message)
 	}
-	full := readRuleEffectRows(t, f.api, "/api/rules")
+	full := readRuleEffectRows(t, f.api)
 	if full[shopRule].Status != "block" || full[shopRule].Effective || len(full[shopRule].Spec) == 0 {
 		t.Fatalf("full list lost the activated policy-bound rule: %+v", full[shopRule])
 	}
@@ -172,7 +172,7 @@ func TestRuleEffectivenessReportsScopedPolicies(t *testing.T) {
 	if !ok || entry["name"] != "Office policy" || entry["uses_rule"] != false || len(scopes) != 1 || scopes[0] != "10.0.0.0/8" {
 		t.Fatalf("scoped policy entry wrong: %v", entry)
 	}
-	rows := readRuleEffectRows(t, f.api, "/api/rules")
+	rows := readRuleEffectRows(t, f.api)
 	if got := rows[rule]; !got.Effective || got.EffectiveScope != ruleScopeSome || got.EffectiveReason != ruleReasonScoped || len(got.EffectivePolicies) != 1 || len(got.EffectivePolicies[0].SourceCIDRs) != 1 {
 		t.Fatalf("rule list does not report the partial scoped effect: %+v", got)
 	}
@@ -187,7 +187,7 @@ func TestRuleEffectivenessReportsSelectedPolicyRules(t *testing.T) {
 		Applications: []policyAssignment{{SiteID: f.freeSite, SourceCIDRs: []string{}}},
 	}
 	mustID(t, f.api.call("POST", "/api/policies", policy, 200))
-	rows := readRuleEffectRows(t, f.api, "/api/rules")
+	rows := readRuleEffectRows(t, f.api)
 	if got := rows[rule]; !got.Effective || got.EffectiveScope != ruleScopeAll || got.EffectiveSource != ruleSourcePolicy || got.EffectiveReason != "" || len(got.EffectivePolicies) != 1 || !got.EffectivePolicies[0].UsesRule {
 		t.Fatalf("rule selected by its application's policy not reported in use: %+v", got)
 	}
@@ -216,7 +216,7 @@ func TestRuleEffectivenessReportsOffPolicySelection(t *testing.T) {
 		Applications: []policyAssignment{{SiteID: f.freeSite, SourceCIDRs: []string{}}},
 	}
 	mustID(t, f.api.call("POST", "/api/policies", policy, 200))
-	rows := readRuleEffectRows(t, f.api, "/api/rules")
+	rows := readRuleEffectRows(t, f.api)
 	if got := rows[rule]; got.Effective || got.EffectiveScope != ruleScopeNone || got.EffectiveReason != ruleReasonPolicyOff || len(got.EffectivePolicies) != 1 || !got.EffectivePolicies[0].UsesRule {
 		t.Fatalf("rule selected by an off policy misreported: %+v", got)
 	}
