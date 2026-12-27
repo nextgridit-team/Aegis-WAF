@@ -62,11 +62,12 @@ func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 // count, its SHA-256 equals the digest of the default branch's area files
 // concatenated in name order and collapsed the same way, including the text
 // the default branch added while the branch was open (#817 and the merges
-// after it). The digest was taken over that served contract with the same
-// white-space collapse, one line of Go: sha256 of
+// after it), plus the change attribution sentences this branch adds to the
+// rule, policy and audit reads. The digest was taken over that served contract
+// with the same white-space collapse, one line of Go: sha256 of
 // strings.Join(strings.Fields(contract), " ").
 func TestManagementContractTextUnchangedBySentenceSplit(t *testing.T) {
-	const before = "5d05dddc51199aa3f891fb84eb941143f33f42059e91fcd4b79e6bb601ef4bce"
+	const before = "3f80d4e26e8fdb465b8fb4c3cbeb749b0ea3b0484af06bb49f498223be7b9a1b"
 	normalized := strings.Join(strings.Fields(agentManagementContract), " ")
 	sum := sha256.Sum256([]byte(normalized))
 	if got := fmt.Sprintf("%x", sum); got != before {

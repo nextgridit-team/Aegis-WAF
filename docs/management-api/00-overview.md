@@ -58,7 +58,8 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   The next worker check uses the saved value; existing jobs and retry backoff are unchanged.
   Requires session/CSRF or MCP certificates scope.
 - `GET /audit`, `GET /access-logs`: filtered, cursor-paginated investigation history.
-  `GET /access-logs` accepts `from`/`to` (RFC3339), `site_id`, `client_ip` (exact address or CIDR), `blocked` (true/false), `status`, `rule_id`, `request_id`, `host`, `policy_id`, `path_class`, `method` (HTTP method, case-insensitive), `min_risk_tier` (`log`/`challenge`/`block`/`long_block` — rows whose client risk reached at least that tier) and `after_id` (only rows newer than that row id); `GET /audit` accepts `from`/`to`, `actor` and `action`.
+  `GET /access-logs` accepts `from`/`to` (RFC3339), `site_id`, `client_ip` (exact address or CIDR), `blocked` (true/false), `status`, `rule_id`, `request_id`, `host`, `policy_id`, `path_class`, `method` (HTTP method, case-insensitive), `min_risk_tier` (`log`/`challenge`/`block`/`long_block` — rows whose client risk reached at least that tier) and `after_id` (only rows newer than that row id); `GET /audit` accepts `from`/`to`, `actor`, `action`, `resource`, `rule_id` and `policy_id`.
+  `resource` matches the stored resource text exactly; `rule_id` and `policy_id` are positive object ids that match that resource id on `rule.*` and `policy.*` audit rows respectively, so one read joins a matched rule or changed policy to its change rows.
   All filters are optional and combine with AND; unknown parameters and malformed values return 400 instead of being ignored.
   Responses are `{rows:[...],next_cursor}` ordered newest first over a stable `(at,id)` keyset — traffic arriving while you page never shifts, duplicates or skips the captured window.
   `limit` caps each page at 200 (the default).
@@ -73,6 +74,7 @@ Use the dashboard for interactive management, or a cookie jar for automation:
   The same metadata the listing shows, with no retained request content.
   Requires the MCP `evidence` scope.
 - `GET /access-logs/{id}`: request metadata, recorded policy/custom-rule definitions, matched managed-signature metadata and only unexpired retained evidence.
+  Each matched custom rule in `custom_rules` also names `created_by`, `updated_by` and `revision` (the library rule actor and revision, when the rule still exists) beside its `definition_source` and recorded `policy_id`/`policy_revision`, so a blocked request attributes its rule in the same read.
   The frozen `policy_snapshot` is omitted by default: the `event` field names the policy and its revision, and matched custom rules keep their recorded definitions, so exception drafting needs nothing more.
   The `event` also carries `api_contract_violations` when the application has an imported contract and the request recorded mismatches.
   A request inspected with the detection pack records the derived set identifier `<set>+pack:<digest>`: its curated and detection pack rules resolve while that pack revision is loaded, and `managed_pack_metadata` reports `available`, `unavailable` (curated rules still resolve when the pack rules of the recorded revision are no longer available) or `not_recorded`.

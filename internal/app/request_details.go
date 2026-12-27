@@ -15,6 +15,49 @@ type detailedCustomRule struct {
 	Name             string    `json:"name"`
 	DefinitionSource string    `json:"definition_source"`
 	Definition       *RuleSpec `json:"definition,omitempty"`
+	CreatedBy        string    `json:"created_by"`
+	UpdatedBy        string    `json:"updated_by"`
+	Revision         int64     `json:"revision"`
+}
+
+// ruleProvenance carries the actor and library revision that introduced one
+// custom rule (#557).
+type ruleProvenance struct {
+	CreatedBy string
+	UpdatedBy string
+	Revision  int64
+}
+
+// requestRuleProvenance reads the library provenance of every rule id a
+// recorded request matched, so request detail names the actor and revision
+// that introduced each custom rule.
+func requestRuleProvenance(ctx context.Context, tx pgx.Tx, results []RuleResult) (map[int64]ruleProvenance, error) {
+	ids := []int64{}
+	seen := map[int64]bool{}
+	for _, result := range results {
+		if !seen[result.RuleID] {
+			seen[result.RuleID] = true
+			ids = append(ids, result.RuleID)
+		}
+	}
+	out := map[int64]ruleProvenance{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, e := tx.Query(ctx, "SELECT id,created_by,updated_by,revision FROM rules WHERE id=ANY($1)", ids)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var item ruleProvenance
+		if e = rows.Scan(&id, &item.CreatedBy, &item.UpdatedBy, &item.Revision); e != nil {
+			return nil, e
+		}
+		out[id] = item
+	}
+	return out, rows.Err()
 }
 
 func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -54,6 +97,10 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 		Managed        managedSignatureResult `json:"managed_signatures"`
 	}
 	if e = json.Unmarshal(raw, &event); e != nil {
+		return e
+	}
+	provenance, e := requestRuleProvenance(r.Context(), tx, event.Results)
+	if e != nil {
 		return e
 	}
 	var policyRaw []byte
@@ -110,6 +157,9 @@ func (a *App) requestDetails(w http.ResponseWriter, r *http.Request, _ identity)
 	custom := []detailedCustomRule{}
 	for _, result := range event.Results {
 		rule := detailedCustomRule{RuleResult: result, DefinitionSource: "unavailable"}
+		if item, ok := provenance[result.RuleID]; ok {
+			rule.CreatedBy, rule.UpdatedBy, rule.Revision = item.CreatedBy, item.UpdatedBy, item.Revision
+		}
 		if spec, ok := definitions[result.RuleID]; ok {
 			rule.Name = spec.Name
 			rule.Definition = &spec
