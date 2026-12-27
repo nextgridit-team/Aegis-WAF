@@ -34,7 +34,17 @@ var declarationLocations = []string{"form", "json", "query"}
 // allowlist can name. The first entry stays rich-text so the minimal
 // declaration default never changes (#301). Each type maps to a fixed rule
 // family set in declarationWaivesRule (#230); operators cannot edit it.
-var declarationContentTypes = []string{"rich-text", "shell", "sql", "code", "markdown"}
+var declarationContentTypes = []string{"rich-text", "shell", "sql", "code", "markdown", "theme-css"}
+
+// themeCSSContentType is the declaration content type of a theme custom CSS
+// field. It waives no rule through the fixed mapping of the other content
+// types: the stylesheet confirmation of prose confirmation reads its
+// import_hosts instead (css_stylesheet.go), so the value still has to be a
+// plain stylesheet.
+const themeCSSContentType = "theme-css"
+
+// declarationImportHostLimit bounds the import hosts one declaration lists.
+const declarationImportHostLimit = 16
 
 // declarationLimit bounds the declarations one application can carry.
 const declarationLimit = 32
@@ -45,6 +55,9 @@ type fieldDeclaration struct {
 	Location    string `json:"location"`
 	FieldName   string `json:"field_name"`
 	ContentType string `json:"content_type"`
+	// ImportHosts are the hosts a theme-css declaration allows the field's
+	// remote @import targets to name; every other content type refuses them.
+	ImportHosts []string `json:"import_hosts,omitempty"`
 }
 
 // applicationDeclarations is the stored per-application declaration set.
@@ -66,7 +79,58 @@ func declarationLess(a, b fieldDeclaration) bool {
 	if a.FieldName != b.FieldName {
 		return a.FieldName < b.FieldName
 	}
-	return a.ContentType < b.ContentType
+	if a.ContentType != b.ContentType {
+		return a.ContentType < b.ContentType
+	}
+	return strings.Join(a.ImportHosts, "\x00") < strings.Join(b.ImportHosts, "\x00")
+}
+
+// sameDeclaration reports whether two normalized declarations are equal; the
+// host list is compared element-wise because it is a slice.
+func sameDeclaration(a, b fieldDeclaration) bool {
+	return a.PathPrefix == b.PathPrefix && a.Location == b.Location &&
+		a.FieldName == b.FieldName && a.ContentType == b.ContentType &&
+		slices.Equal(a.ImportHosts, b.ImportHosts)
+}
+
+// normalizeImportHosts validates and canonicalizes a theme-css declaration's
+// import hosts: hostnames of letters, digits, dots and hyphens only, lower
+// case, sorted and deduplicated. A percent escape, a port or an at-sign is
+// refused instead of guessed.
+func normalizeImportHosts(values []string) ([]string, error) {
+	if len(values) > declarationImportHostLimit {
+		return nil, invalid("at most 16 import hosts per declaration")
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		host := asciiLower(value)
+		if !declarationHostBytes(host) {
+			return nil, invalid("import hosts must be 1-253 bytes of letters, digits, dots and hyphens")
+		}
+		if !slices.Contains(out, host) {
+			out = append(out, host)
+		}
+	}
+	sort.Strings(out)
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// declarationHostBytes reports whether a byte run is a host name a
+// declaration can list: 1-253 bytes of lower-case letters, digits, dots and
+// hyphens, so a URL parser cannot read it two ways.
+func declarationHostBytes(host string) bool {
+	if len(host) == 0 || len(host) > 253 {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		if !cssHostByte(host[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // normalizeFieldDeclaration validates and canonicalizes one declaration.
@@ -87,7 +151,17 @@ func normalizeFieldDeclaration(v fieldDeclaration) (fieldDeclaration, error) {
 		v.ContentType = declarationContentTypes[0]
 	}
 	if !slices.Contains(declarationContentTypes, v.ContentType) {
-		return v, invalid("field declaration content_type must be rich-text, shell, sql, code or markdown")
+		return v, invalid("field declaration content_type must be rich-text, shell, sql, code, markdown or theme-css")
+	}
+	if len(v.ImportHosts) > 0 && v.ContentType != themeCSSContentType {
+		return v, invalid("import hosts require the theme-css content type")
+	}
+	if v.ContentType == themeCSSContentType {
+		hosts, e := normalizeImportHosts(v.ImportHosts)
+		if e != nil {
+			return v, e
+		}
+		v.ImportHosts = hosts
 	}
 	if !exceptionParameter.MatchString(v.FieldName) {
 		return v, invalid("field names must contain 1-64 letters, digits, dots, underscores or hyphens")
@@ -113,7 +187,7 @@ func normalizeFieldDeclarations(values []fieldDeclaration) ([]fieldDeclaration, 
 	sort.Slice(out, func(i, j int) bool { return declarationLess(out[i], out[j]) })
 	deduped := make([]fieldDeclaration, 0, len(out))
 	for n, v := range out {
-		if n > 0 && v == out[n-1] {
+		if n > 0 && sameDeclaration(v, out[n-1]) {
 			continue
 		}
 		deduped = append(deduped, v)
@@ -142,7 +216,7 @@ func normalizeDeclarationContentTypes(values []string) ([]string, error) {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
 		if !slices.Contains(declarationContentTypes, value) {
-			return nil, invalid("declaration content types must be rich-text, shell, sql, code or markdown")
+			return nil, invalid("declaration content types must be rich-text, shell, sql, code, markdown or theme-css")
 		}
 		if !slices.Contains(out, value) {
 			out = append(out, value)

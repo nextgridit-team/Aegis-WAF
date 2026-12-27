@@ -1,4 +1,5 @@
 const { chromium } = require("playwright");
+const alertRuleLabels = require("./alert-rule-labels.cjs");
 const assert = require("node:assert/strict"),
   http = require("node:http"),
   fs = require("node:fs"),
@@ -250,6 +251,8 @@ const assert = require("node:assert/strict"),
       .getByLabel("Trigger", { exact: true })
       .selectOption("feed_stale");
     await dialog.getByLabel(/hours for feed staleness/).waitFor();
+    // The browser suite fills this field through the same shared pattern.
+    await dialog.getByLabel(alertRuleLabels.threshold).waitFor();
     await dialog.getByText(/threshold hours \(1–2160\)/).waitFor();
     await dialog.getByLabel("Name", { exact: true }).fill("Feeds stale");
     await dialog.getByLabel(/hours for feed staleness/).fill("48");

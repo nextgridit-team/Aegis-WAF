@@ -1,0 +1,6 @@
+---
+category: Fixed
+title: Simulation runs release their compiled engine families
+---
+- **Each simulation run closes the engines it compiles.** A simulation run compiled a separate managed-signature engine family for every synthetic test payload and never closed it, so Coraza's memoized-pattern ownership stayed retained per payload and grew with repeated runs (measured 454,480 bytes retained over 60 compiles of a 200-rule set). Each run now evaluates its test payloads through one engine cache bounded by `MANAGED_ENGINE_MEMORY`, shares a compiled family across payloads with the same engine key, and closes every family when the run ends; families replaced or evicted from the cache are closed as well, following the same `closeManagedRuntime` ownership rule the policy-capacity check already uses. The gateway's live engine cache is still never touched by simulation.
+- **Evidence.** `TestSimulationRunsReleaseEngineFamilies` drives 60 simulation runs against a 200-rule set and requires live-heap growth at most 256 KiB (2,456 bytes with the fix, 454,480 bytes without it); focused tests pin per-run sharing, the `MANAGED_ENGINE_MEMORY` budget, the drain and full-family close, eviction close, and that shared test caches and test compile seams are left open.
