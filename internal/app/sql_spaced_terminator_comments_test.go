@@ -22,7 +22,9 @@ const sqlCookieTerminatorCommentRule = 600191
 // the statement terminator, optional white space, and a SQL comment sign:
 // dashes, a hash sign or a block comment opener, behind a single or a double
 // quote, with close-parens in front of the terminator, white space between
-// the parens, and white space between the terminator and the sign.
+// the parens, white space between the terminator and the sign, and a quote
+// that follows an escaped quote inside the value (a doubled quote or a
+// backslash-escaped quote).
 var sqlSpacedTerminatorCommentAttacks = []string{
 	"admin'); --",
 	"admin');#",
@@ -43,13 +45,20 @@ var sqlSpacedTerminatorCommentAttacks = []string{
 	"'); --",
 	"')); #",
 	"';\t--",
+	"it''s admin'; --",
+	"''admin'); #",
+	"a''b admin')); --",
+	"rock''n roll'); #",
+	"it\\'s admin'; #",
+	"a\"\"b admin\"); --",
 }
 
 // sqlCookieTerminatorCommentHeaders are cookie header texts whose value
 // carries the same shape: a value-leading quote directly behind the pair
-// separator's equals sign, a mid-value quote, or a close-paren run, each
-// followed by the terminator, optional white space and a comment sign, in a
-// single pair or behind earlier pairs.
+// separator's equals sign, a mid-value quote, a close-paren run, or a quote
+// that follows an escaped quote inside the pair, each followed by the
+// terminator, optional white space and a comment sign, in a single pair or
+// behind earlier pairs.
 var sqlCookieTerminatorCommentHeaders = []string{
 	"user=';-- ",
 	"user=';#",
@@ -64,6 +73,10 @@ var sqlCookieTerminatorCommentHeaders = []string{
 	"user=admin';--x",
 	"a=1; user=';#",
 	"theme='dark'; user=admin'; --",
+	"user=it''s admin';-- ",
+	"user='' admin';-- ",
+	"user=it\\' admin'; --",
+	"theme='dark'; user=it''s admin'; #",
 }
 
 // sqlCookieTerminatorCommentEncodedHeaders are cookie header texts whose
@@ -78,8 +91,9 @@ var sqlCookieTerminatorCommentEncodedHeaders = []string{
 
 // sqlSpacedTerminatorCommentOrdinaryText is ordinary text with a terminator
 // behind a quote: prose keeps white space between the terminator and the
-// sign, quoted values sit in front of a pair separator, and names with
-// apostrophes carry no terminator behind the quote.
+// sign, quoted values sit in front of a pair separator, names with
+// apostrophes carry no terminator behind the quote, and prose with doubled
+// quotes or contractions keeps its lone quotes.
 var sqlSpacedTerminatorCommentOrdinaryText = []string{
 	"he said 'no'; #tag",
 	"he said 'no'; -- and left",
@@ -99,13 +113,20 @@ var sqlSpacedTerminatorCommentOrdinaryText = []string{
 	"it's fine'; #tag",
 	"where a='b'; -- comment",
 	"url('x'); /* comment */",
+	"she said ''no''; #tag",
+	"quote=''; #note",
+	"empty '' then text; #tag",
+	"don't; #tag",
+	"can't; #fail",
+	"I simply can't; --really",
+	"rock'n'roll'; #tag",
 }
 
 // sqlCookieTerminatorCommentOrdinaryHeaders are cookie header texts of
 // ordinary traffic: prose inside a value, quoted values in front of a pair
 // separator, multi-pair cookies, values with apostrophes, an open quote,
-// a spaced sign without a terminator, and a value that decodes twice into
-// plain text.
+// a spaced sign without a terminator, a value that decodes twice into
+// plain text, and prose with doubled quotes inside a value.
 var sqlCookieTerminatorCommentOrdinaryHeaders = []string{
 	"note=he said 'no'; #tag",
 	"note=he said 'no'; -- and left",
@@ -119,6 +140,8 @@ var sqlCookieTerminatorCommentOrdinaryHeaders = []string{
 	"cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE",
 	"ref=%252Fproduct%252Fx",
 	"lang=en-US",
+	"note=she said ''no''; #tag",
+	"note=rock'n'roll'; #tag",
 }
 
 // sqlSpacedTerminatorCommentRequests returns one request per placement for
