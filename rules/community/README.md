@@ -20,7 +20,7 @@ python3 scripts/build-rule-feed.py --check --sources
 go test ./internal/app -run 'TestCommunityCatalogue|TestCatalogue'
 ```
 
-`selection.json` lists the reviewed default selection (`recommended` IDs and a `rationale`). The publisher gate applies the 100-rule ceiling to both the active rules and the recommended list, and requires a release revision bump when the selection changes.
+`selection.json` lists the reviewed default selection (`recommended` IDs and a `rationale`). The publisher gate applies the 100-rule ceiling to both the active rules and the recommended list, requires a release revision bump when the selection changes, and packs the document into the archive as `selection.json` so the release signature covers it. A schema-5 descriptor whose `selection` differs from that packaged document is refused by the client.
 
 Commit the individual rule file and its tests only. The generated package and
 release descriptor are rebuilt centrally after merges (the community feed

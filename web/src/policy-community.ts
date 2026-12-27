@@ -84,6 +84,9 @@ export function mountCommunity(
   const officialIDs = new Set(
     available.filter((r) => r.official && !r.retired).map((r) => r.id),
   );
+  const retiredIDs = new Set(
+    available.filter((r) => r.retired).map((r) => r.id),
+  );
   const flagged = available.filter(
     (r) => r.official && !r.retired && r.recommended,
   );
@@ -102,7 +105,9 @@ export function mountCommunity(
     inputs.forEach((i) => {
       const value = Number(i.value);
       const official = officialIDs.has(value);
-      i.disabled = follow.checked && official;
+      const retired = retiredIDs.has(value);
+      i.disabled = follow.checked && (official || retired);
+      if (follow.checked && retired) i.checked = false;
       if (follow.checked && official)
         i.checked =
           selection.value === "recommended" ? recommendedIDs.has(value) : true;

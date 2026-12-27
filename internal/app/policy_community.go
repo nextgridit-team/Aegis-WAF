@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -207,20 +206,9 @@ func (a *App) normalizeCommunity(ctx context.Context, tx pgx.Tx, input *policyCo
 		if feed.FeedID != 0 {
 			// A follow-mode operator may keep official rules out of the
 			// policy; the deselection persists across syncs instead of being
-			// silently resurrected.
-			deselected := map[int64]bool{}
-			for _, rule := range feed.Rules {
-				deselected[rule.RuleID] = true
-			}
-			for _, id := range input.RuleIDs {
-				delete(deselected, id)
-			}
-			out.Deselected = []int64{}
-			for id := range deselected {
-				out.Deselected = append(out.Deselected, id)
-			}
-			sort.Slice(out.Deselected, func(i, j int) bool { return out.Deselected[i] < out.Deselected[j] })
-			out.Rules = followedCommunityRules(out.Rules, feed.FeedID, feed.Rules, deselected)
+			// silently resurrected. A retired rule is substituted or dropped
+			// exactly as the sync resolves it.
+			out.Rules, out.Deselected = followedCommunityRules(out.Rules, feed)
 		}
 	}
 	if input.Enabled && len(out.Rules) == 0 {

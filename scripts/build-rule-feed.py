@@ -148,6 +148,9 @@ if rule_count > 2000:
     raise SystemExit('Release exceeds the 2000-entry catalogue limit')
 validate_retirement(RULES)
 selection = load_selection(selection_path, RULES)
+# The curated selection ships inside the archive so the release signature over
+# the package bytes also signs the selection a following policy adopts.
+files['selection.json'] = (json.dumps(selection, indent=2) + '\n').encode()
 active_count = active_rule_count(RULES)
 if active_count > PER_POLICY_SELECTION_CAP:
     raise SystemExit(

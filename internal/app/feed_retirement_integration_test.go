@@ -32,11 +32,14 @@ func signedSelectionRelease(t *testing.T, authority testReleaseAuthority, spec s
 		names = append(names, "rules/"+id+".json")
 		contents = append(contents, raw)
 	}
+	selection := &releaseSelection{Recommended: spec.recommended, Rationale: "Test follow selection."}
+	names = append(names, selectionMemberName)
+	contents = append(contents, retirementJSON(t, selection))
 	archive := testArchive(t, names, contents, false)
 	manifest := packageDescriptor(archive, len(spec.ids))
 	manifest.SchemaVersion = 5
 	manifest.Revision = spec.revision
-	manifest.Selection = &releaseSelection{Recommended: spec.recommended, Rationale: "Test follow selection."}
+	manifest.Selection = selection
 	manifest.Signature = authority.sign(t, archive, testOfficialSignerURI, time.Now())
 	return &followRelease{manifest: retirementJSON(t, manifest), archive: archive, etag: fmt.Sprintf("selection-%d", spec.revision)}
 }
@@ -124,11 +127,11 @@ func TestCommunityRetirementAndSelectionSync(t *testing.T) {
 	recommendedID := create("Recommended follower", "follow", "", allIDs)
 	allID := create("All follower", "follow", "all", allIDs)
 	pinnedID := create("Pinned follower", "pinned", "", []int64{first[oldID]})
-	recSpec, _ := readFollowingPolicy(t, a, recommendedID)
+	recSpec, _ := readFollowingPolicy(ctx, t, a, recommendedID)
 	if recSpec.Community.Selection != "recommended" || len(recSpec.Community.Rules) != 2 || recSpec.Community.Rules[0].Feed.EntryID != oldID || recSpec.Community.Rules[1].Feed.EntryID != otherID {
 		t.Fatalf("recommended adoption selected the wrong set: selection=%q rules=%v", recSpec.Community.Selection, len(recSpec.Community.Rules))
 	}
-	allSpec, _ := readFollowingPolicy(t, a, allID)
+	allSpec, _ := readFollowingPolicy(ctx, t, a, allID)
 	if allSpec.Community.Selection != "all" || len(allSpec.Community.Rules) != len(ids) {
 		t.Fatalf("all-available adoption selected the wrong set: selection=%q rules=%d", allSpec.Community.Selection, len(allSpec.Community.Rules))
 	}
@@ -158,11 +161,11 @@ func TestCommunityRetirementAndSelectionSync(t *testing.T) {
 	if second[newID] == 0 || second[otherID] == 0 {
 		t.Fatal("successor not present in catalogue", second)
 	}
-	recSpec, _ = readFollowingPolicy(t, a, recommendedID)
+	recSpec, _ = readFollowingPolicy(ctx, t, a, recommendedID)
 	if len(recSpec.Community.Rules) != 2 || recSpec.Community.Rules[0].RuleID != second[newID] || recSpec.Community.Rules[1].RuleID != second[otherID] {
 		t.Fatalf("retirement was not substituted in place: %+v", recSpec.Community.Rules)
 	}
-	allSpec, _ = readFollowingPolicy(t, a, allID)
+	allSpec, _ = readFollowingPolicy(ctx, t, a, allID)
 	if len(allSpec.Community.Rules) != len(ids)-1 {
 		t.Fatalf("all-available follower kept the retired rule: %d rules", len(allSpec.Community.Rules))
 	}
@@ -176,9 +179,16 @@ func TestCommunityRetirementAndSelectionSync(t *testing.T) {
 	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='policy.feed_rule_retired' AND (resource LIKE $1 OR resource LIKE $2) AND resource LIKE $3", fmt.Sprintf("%d %%", recommendedID), fmt.Sprintf("%d %%", allID), retiredPattern).Scan(&retiredAudit); e != nil || retiredAudit != 2 {
 		t.Fatalf("retirement audit missing: %d %v", retiredAudit, e)
 	}
-	pinnedSpec, pinnedRev := readFollowingPolicy(t, a, pinnedID)
+	pinnedSpec, pinnedRev := readFollowingPolicy(ctx, t, a, pinnedID)
 	if len(pinnedSpec.Community.Rules) != 1 || pinnedSpec.Community.Rules[0].RuleID != first[oldID] || pinnedRev != 1 {
 		t.Fatalf("pinned policy mutated: rev=%d rules=%+v", pinnedRev, pinnedSpec.Community.Rules)
+	}
+	// An ordinary save of a following policy resolves a retired rule the same
+	// way the sync does: replaced in place by its in-set successor.
+	staleID := create("Stale follower save", "follow", "recommended", []int64{second[oldID], second[otherID]})
+	staleSpec, _ := readFollowingPolicy(ctx, t, a, staleID)
+	if len(staleSpec.Community.Rules) != 2 || staleSpec.Community.Rules[0].RuleID != second[newID] || staleSpec.Community.Rules[1].RuleID != second[otherID] || len(staleSpec.Community.Deselected) != 0 {
+		t.Fatalf("save path did not substitute the retired rule: rules=%+v deselected=%v", staleSpec.Community.Rules, staleSpec.Community.Deselected)
 	}
 	var items []struct {
 		Entry      string `json:"entry_id"`

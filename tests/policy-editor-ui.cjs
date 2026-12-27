@@ -195,6 +195,7 @@ const path = require("node:path");
         {id: 101, official: true, recommended: true, revision: 1, spec: {name: "Official guard"}},
         {id: 102, official: false, revision: 1, spec: {name: "Custom guard"}},
         {id: 103, official: true, revision: 1, spec: {name: "Containment guard"}},
+        {id: 104, official: true, retired: true, replaced_by: "Official guard", revision: 1, spec: {name: "Retired guard"}},
       ];
       if (p === "/api/policy-capacity")
         json = {
@@ -891,6 +892,7 @@ const path = require("node:path");
     const officialRule = form().locator('[data-community-rule][value="101"]');
     const customRule = form().locator('[data-community-rule][value="102"]');
     const containmentRule = form().locator('[data-community-rule][value="103"]');
+    const retiredRule = form().locator('[data-community-rule][value="104"]');
     const selectionField = form().locator("[name=community_selection]");
     // A following policy defaults to the curated Recommended set: the
     // recommended official rule is checked and the other official rule is not.
@@ -899,15 +901,22 @@ const path = require("node:path");
     assert.equal(await officialRule.isDisabled(), true);
     assert.equal(await containmentRule.isChecked(), false);
     assert.equal(await containmentRule.isDisabled(), true);
+    // A retired rule is never selected or editable while following.
+    assert.equal(await retiredRule.isChecked(), false);
+    assert.equal(await retiredRule.isDisabled(), true);
     assert.equal(await customRule.isChecked(), false);
     assert.equal(await customRule.isDisabled(), false);
     await selectionField.selectOption("all");
     assert.equal(await containmentRule.isChecked(), true);
+    assert.equal(await retiredRule.isChecked(), false);
+    assert.equal(await retiredRule.isDisabled(), true);
     await selectionField.selectOption("recommended");
     assert.equal(await containmentRule.isChecked(), false);
     assert.equal(await officialRule.isChecked(), true);
     await form().getByLabel("Follow official feed automatically", { exact: true }).uncheck();
     assert.equal(await officialRule.isDisabled(), false);
+    assert.equal(await retiredRule.isDisabled(), false);
+    assert.equal(await retiredRule.isChecked(), false);
     await officialRule.uncheck();
     await form().getByLabel("Follow official feed automatically", { exact: true }).check();
     // Technology selection drives technology-scoped guards; duplicates collapse.

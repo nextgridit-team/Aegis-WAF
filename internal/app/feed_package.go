@@ -9,11 +9,17 @@ import (
 	"encoding/hex"
 	"io"
 	"path"
+	"slices"
 	"strings"
 )
 
 const maxCataloguePackageBytes = 8 << 20
 const maxPackedCatalogueRules = 2000
+
+// selectionMemberName is the archive member carrying the curated default
+// selection. It travels inside the signed package so the release signature
+// covers the selection a following policy adopts.
+const selectionMemberName = "selection.json"
 
 type cataloguePackage struct {
 	Path       string             `json:"path"`
@@ -41,13 +47,14 @@ func findZipEnd(raw []byte) int {
 }
 
 // checkZipDirectoryCounts validates the disk fields and the central
-// directory's entry count against the manifest's declared rule and
-// detection file counts, returning the entry count.
-func checkZipDirectoryCounts(raw []byte, end, ruleCount, detectionCount int) (int, error) {
+// directory's entry count against the manifest's declared rule and detection
+// file counts plus extra allowed notices and documents. It returns the entry
+// count.
+func checkZipDirectoryCounts(raw []byte, end, ruleCount, detectionCount, extra int) (int, error) {
 	u16 := func(offset int) uint16 { return binary.LittleEndian.Uint16(raw[end+offset : end+offset+2]) }
 	count := int(u16(10))
 	expected := ruleCount + detectionCount
-	if u16(4) != 0 || u16(6) != 0 || int(u16(8)) != count || count < expected || count > expected+2 || count > maxPackedCatalogueRules+maxDetectionPackFiles+2 {
+	if u16(4) != 0 || u16(6) != 0 || int(u16(8)) != count || count < expected || count > expected+extra || count > maxPackedCatalogueRules+maxDetectionPackFiles+3 {
 		return 0, invalid("catalogue ZIP entry count or disk format is unsupported")
 	}
 	return count, nil
@@ -73,12 +80,12 @@ func checkZipEntryHeader(raw []byte, pos, end int) (name, extra, comment int, ex
 
 // Check the central directory before archive/zip can allocate for its records.
 // Packages use a single disk, no ZIP64, and only stored/deflated regular files.
-func boundedZipDirectory(raw []byte, ruleCount, detectionCount int) error {
+func boundedZipDirectory(raw []byte, ruleCount, detectionCount, extra int) error {
 	end := findZipEnd(raw)
 	if end < 0 {
 		return invalid("invalid catalogue ZIP directory")
 	}
-	count, e := checkZipDirectoryCounts(raw, end, ruleCount, detectionCount)
+	count, e := checkZipDirectoryCounts(raw, end, ruleCount, detectionCount, extra)
 	if e != nil {
 		return e
 	}
@@ -161,33 +168,55 @@ func readPackageMember(member *zip.File) ([]byte, error) {
 	return content, nil
 }
 
-// memberKind classifies a member as a license notice, detection file or
-// rule JSON file, rejecting every other kind.
-func memberKind(member *zip.File, descriptor *cataloguePackage) (license, detection bool, e error) {
-	license = member.Name == "LICENSE" || member.Name == "LICENSES/nuclei-templates.txt"
-	detection = descriptor.Detections != nil && strings.HasPrefix(member.Name, "detections/")
-	if !license && !detection && (!strings.HasPrefix(member.Name, "rules/") || !strings.HasSuffix(member.Name, ".json")) {
-		return false, false, invalid("package members must be rule JSON files, detection files or supported license notices")
+// packageMemberKind classifies one archive member by what it contributes.
+type packageMemberKind int
+
+const (
+	memberLicense packageMemberKind = iota
+	memberDetection
+	memberSelection
+	memberRule
+)
+
+// memberKind classifies a member as a license notice, detection file,
+// selection document or rule JSON file, rejecting every other kind. Only a
+// schema-5 package may carry the selection document.
+func memberKind(member *zip.File, descriptor *cataloguePackage, schemaVersion int) (packageMemberKind, error) {
+	name := member.Name
+	if name == "LICENSE" || name == "LICENSES/nuclei-templates.txt" {
+		return memberLicense, nil
 	}
-	return license, detection, nil
+	if name == selectionMemberName {
+		if schemaVersion != 5 {
+			return 0, invalid("package members must be rule JSON files, detection files or supported license notices")
+		}
+		return memberSelection, nil
+	}
+	if descriptor.Detections != nil && strings.HasPrefix(name, "detections/") {
+		return memberDetection, nil
+	}
+	if strings.HasPrefix(name, "rules/") && strings.HasSuffix(name, ".json") {
+		return memberRule, nil
+	}
+	return 0, invalid("package members must be rule JSON files, detection files or supported license notices")
 }
 
 // readValidatedMember checks a member's kind and path, returning its content
-// with its kind flags.
-func readValidatedMember(member *zip.File, descriptor *cataloguePackage, seen *packageSeen) (content []byte, license, detection bool, e error) {
+// and kind.
+func readValidatedMember(member *zip.File, descriptor *cataloguePackage, seen *packageSeen, schemaVersion int) (content []byte, kind packageMemberKind, e error) {
 	if seen.names[member.Name] || !member.Mode().IsRegular() || member.UncompressedSize64 > 64<<10 {
-		return nil, false, false, invalid("duplicate, nonregular or oversized package member")
+		return nil, 0, invalid("duplicate, nonregular or oversized package member")
 	}
 	seen.names[member.Name] = true
-	license, detection, e = memberKind(member, descriptor)
+	kind, e = memberKind(member, descriptor, schemaVersion)
 	if e != nil {
-		return nil, false, false, e
+		return nil, 0, e
 	}
 	if e := validatePackageMemberPath(member.Name); e != nil {
-		return nil, false, false, e
+		return nil, 0, e
 	}
 	content, e = readPackageMember(member)
-	return content, license, detection, e
+	return content, kind, e
 }
 
 // parseDetectionMember validates one packaged detection file and returns its
@@ -221,29 +250,71 @@ func parseRuleMember(ctx context.Context, id string, content []byte, seenIDs map
 	return catalogueCandidate{File: file, Digest: sum}, nil
 }
 
+// parsedPackageMember carries what one archive member contributed.
+type parsedPackageMember struct {
+	items      []catalogueCandidate
+	detections []detectionFile
+	selection  *releaseSelection
+	bytes      int
+}
+
+// parseSelectionMember decodes the packaged curated selection document.
+func parseSelectionMember(content []byte) (*releaseSelection, error) {
+	var sel releaseSelection
+	if e := strictFeedJSON(content, &sel); e != nil {
+		return nil, invalid("invalid selection document in catalogue package")
+	}
+	return &sel, nil
+}
+
 // parsePackageMember processes one archive member: license notices are read
-// and skipped, detection files and rule JSON files are validated and returned.
-func parsePackageMember(ctx context.Context, member *zip.File, descriptor *cataloguePackage, seen *packageSeen) ([]catalogueCandidate, []detectionFile, int, error) {
-	content, license, detection, e := readValidatedMember(member, descriptor, seen)
+// and skipped, while detection files, the selection document and rule JSON
+// files are validated and returned.
+func parsePackageMember(ctx context.Context, member *zip.File, descriptor *cataloguePackage, seen *packageSeen, schemaVersion int) (parsedPackageMember, error) {
+	var out parsedPackageMember
+	content, kind, e := readValidatedMember(member, descriptor, seen, schemaVersion)
 	if e != nil {
-		return nil, nil, 0, e
+		return out, e
 	}
-	if license {
-		return nil, nil, len(content), nil
-	}
-	if detection {
+	out.bytes = len(content)
+	switch kind {
+	case memberLicense:
+		return out, nil
+	case memberSelection:
+		out.selection, e = parseSelectionMember(content)
+		return out, e
+	case memberDetection:
 		file, e := parseDetectionMember(member.Name, content, descriptor, seen.detections)
 		if e != nil {
-			return nil, nil, 0, e
+			return out, e
 		}
-		return nil, []detectionFile{file}, len(content), nil
+		out.detections = []detectionFile{file}
+		return out, nil
+	default:
+		id := strings.TrimSuffix(path.Base(member.Name), ".json")
+		item, e := parseRuleMember(ctx, id, content, seen.ids)
+		if e != nil {
+			return out, e
+		}
+		out.items = []catalogueCandidate{item}
+		return out, nil
 	}
-	id := strings.TrimSuffix(path.Base(member.Name), ".json")
-	item, e := parseRuleMember(ctx, id, content, seen.ids)
-	if e != nil {
-		return nil, nil, 0, e
+}
+
+// validatePackageSelection requires the signed archive's selection document
+// to equal the descriptor's selection, so a descriptor rewritten to curate a
+// different subset cannot pass the release signature check.
+func validatePackageSelection(declared, archived *releaseSelection) error {
+	if archived == nil {
+		return invalid("catalogue package is missing its selection document")
 	}
-	return []catalogueCandidate{item}, nil, len(content), nil
+	if e := validateReleaseSelection(archived); e != nil {
+		return e
+	}
+	if declared == nil || declared.Rationale != archived.Rationale || !slices.Equal(declared.Recommended, archived.Recommended) {
+		return invalid("catalogue selection does not match the selection inside the signed package")
+	}
+	return nil
 }
 
 func parseCataloguePackage(ctx context.Context, manifest ruleManifest, raw []byte) ([]catalogueCandidate, []detectionFile, error) {
@@ -251,7 +322,11 @@ func parseCataloguePackage(ctx context.Context, manifest ruleManifest, raw []byt
 	if e != nil {
 		return nil, nil, e
 	}
-	if e := boundedZipDirectory(raw, descriptor.RuleCount, detectionCount); e != nil {
+	extra := 2
+	if manifest.SchemaVersion == 5 {
+		extra++
+	}
+	if e := boundedZipDirectory(raw, descriptor.RuleCount, detectionCount, extra); e != nil {
 		return nil, nil, e
 	}
 	archive, e := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -261,27 +336,36 @@ func parseCataloguePackage(ctx context.Context, manifest ruleManifest, raw []byt
 	seen := packageSeen{names: map[string]bool{}, ids: map[string]bool{}, detections: map[string]bool{}}
 	items := []catalogueCandidate{}
 	detections := []detectionFile{}
+	var selection *releaseSelection
 	total := 0
 	for _, member := range archive.File {
 		if e = ctx.Err(); e != nil {
 			return nil, nil, e
 		}
-		memberItems, memberDetections, bytes, e := parsePackageMember(ctx, member, descriptor, &seen)
+		memberOut, e := parsePackageMember(ctx, member, descriptor, &seen, manifest.SchemaVersion)
 		if e != nil {
 			return nil, nil, e
 		}
-		total += bytes
+		total += memberOut.bytes
 		if total > maxCataloguePackageBytes {
 			return nil, nil, invalid("expanded catalogue exceeds 8 MiB")
 		}
-		items = append(items, memberItems...)
-		detections = append(detections, memberDetections...)
+		if memberOut.selection != nil {
+			selection = memberOut.selection
+		}
+		items = append(items, memberOut.items...)
+		detections = append(detections, memberOut.detections...)
 	}
 	if len(items) != descriptor.RuleCount {
 		return nil, nil, invalid("catalogue package rule count mismatch")
 	}
 	if len(detections) != detectionCount {
 		return nil, nil, invalid("catalogue package detection file count mismatch")
+	}
+	if manifest.SchemaVersion == 5 {
+		if e := validatePackageSelection(manifest.Selection, selection); e != nil {
+			return nil, nil, e
+		}
 	}
 	if e := validateCatalogueRetirement(manifest, items); e != nil {
 		return nil, nil, e

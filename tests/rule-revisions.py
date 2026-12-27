@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 class RuleRevisionTests(unittest.TestCase):
@@ -170,5 +171,12 @@ class RuleRevisionTests(unittest.TestCase):
         code, text = self.build_message('--sources')
         self.assertNotEqual(code, 0)
         self.assertIn('retired', text)
+    def test_package_carries_the_signed_selection_document(self):
+        self.generate()
+        with zipfile.ZipFile(self.root / 'rules/community/community-rules.zip') as archive:
+            packaged = json.loads(archive.read('selection.json'))
+        self.assertEqual(packaged, self.selection())
+        release = json.loads((self.root / 'rules/community/release.json').read_text())
+        self.assertEqual(release['selection'], packaged)
 
 if __name__ == '__main__': unittest.main()

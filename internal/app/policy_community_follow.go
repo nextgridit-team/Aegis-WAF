@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
@@ -200,19 +201,33 @@ func loadOfficialFeedState(ctx context.Context, tx pgx.Tx, mode string) (officia
 	return state, nil
 }
 
-func followedCommunityRules(old []policyRule, feedID int64, current []policyRule, deselected map[int64]bool) []policyRule {
+// followedCommunityRules resolves the operator-submitted follow-mode rules:
+// official rules are matched against the selected catalogue set, a retired
+// rule is replaced by a successor in that set, and every selected rule the
+// operator left out becomes deselected.
+func followedCommunityRules(old []policyRule, feed officialFeedState) ([]policyRule, []int64) {
+	byID := ruleIndex(feed.Rules)
 	rules := []policyRule{}
+	chosen := map[int64]bool{}
 	for _, rule := range old {
-		if rule.Feed == nil || rule.Feed.FeedID != feedID {
+		if rule.Feed == nil || rule.Feed.FeedID != feed.FeedID {
 			rules = append(rules, rule)
+			continue
+		}
+		if next, keep, _ := feedRuleReplacement(rule, feed, byID); keep {
+			chosen[next.RuleID] = true
 		}
 	}
-	for _, rule := range current {
-		if !deselected[rule.RuleID] {
+	deselected := []int64{}
+	for _, rule := range feed.Rules {
+		if chosen[rule.RuleID] {
 			rules = append(rules, rule)
+		} else {
+			deselected = append(deselected, rule.RuleID)
 		}
 	}
-	return rules
+	sort.Slice(deselected, func(i, j int) bool { return deselected[i] < deselected[j] })
+	return rules, deselected
 }
 
 // ruleIndex maps catalogue rule IDs to their policy snapshots.
@@ -225,14 +240,17 @@ func ruleIndex(rules []policyRule) map[int64]policyRule {
 }
 
 // feedRuleReplacement returns the snapshot to keep for one stored official
-// rule: its current catalogue row, or its successor when retired. A withdrawn
-// rule with no successor is dropped.
+// rule: its current catalogue row, or its successor when retired and the
+// successor is inside the selected set. A retired rule whose successor is
+// outside that set, and a withdrawn rule with no successor, is dropped.
 func feedRuleReplacement(rule policyRule, feed officialFeedState, byID map[int64]policyRule) (next policyRule, keep, substituted bool) {
 	if current, found := byID[rule.RuleID]; found {
 		return current, true, false
 	}
 	if successor, found := feed.Successors[rule.RuleID]; found {
-		return successor, true, true
+		if current, ok := byID[successor.RuleID]; ok {
+			return current, true, true
+		}
 	}
 	return policyRule{}, false, false
 }
@@ -306,17 +324,20 @@ func applyGroupFeed(rules []policyRule, feed officialFeedState, deselected map[i
 			kept = append(kept, rule)
 			continue
 		}
-		if next, ok := byID[rule.RuleID]; ok {
+		if next, found := byID[rule.RuleID]; found {
 			if !seen[next.RuleID] {
 				seen[next.RuleID] = true
 				kept = append(kept, next)
 			}
 			continue
 		}
-		if next, ok := feed.Successors[rule.RuleID]; ok && !deselected[next.RuleID] && !seen[next.RuleID] {
-			seen[next.RuleID] = true
-			kept = append(kept, next)
-			retired = append(retired, retirementRecord{Old: rule.Feed.EntryID, New: next.Feed.EntryID})
+		if successor, ok := feed.Successors[rule.RuleID]; ok {
+			next, found := byID[successor.RuleID]
+			if found && !deselected[next.RuleID] && !seen[next.RuleID] {
+				seen[next.RuleID] = true
+				kept = append(kept, next)
+				retired = append(retired, retirementRecord{Old: rule.Feed.EntryID, New: next.Feed.EntryID})
+			}
 		}
 	}
 	return kept, retired

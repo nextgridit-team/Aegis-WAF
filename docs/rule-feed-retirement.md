@@ -347,12 +347,18 @@ Option **C**, adopted and shipped in three independently reviewable steps:
   substitution writes one `policy.feed_rule_retired` audit event whose resource
   is `<policy id> <old entry id> -> <new entry id>`. Pinned policies are never
   mutated; their picker shows the retired marker and successor.
-- **Upgrade.** `rule_feeds.selection` adds the schema-55 column. Existing
+- **Upgrade.** `rule_feeds.selection` adds the schema-56 column. Existing
   following policies without a selection move once to `recommended`; the shipped
   Baseline protection policy therefore narrows from all 100 rules to the 42
   recommended rules, with an upgrade note in `docs/updating.md`. Existing
   complete official selections that migrate from the pre-follow format keep the
   explicit `all` selection.
+- **Signed selection.** The curated selection is a `selection.json` member of
+  the package archive, and the client refuses a schema-5 descriptor whose
+  `selection` differs from that signed document (or whose package omits it), so
+  the release signature that authenticates the package also authenticates the
+  default set. A schema-3 or schema-4 descriptor cannot parse the schema-5
+  package, so an older schema cannot strip the curation.
 - **Curation.** `rules/community/selection.json` holds the reviewed default:
   currently the 40 request-pattern mitigations plus the technology-scoped Brotli
   and multipart guards. The 53 temporary endpoint-containment guards and five

@@ -73,6 +73,13 @@ func selectionManifest(t *testing.T, archive []byte, count int, recommended []st
 	}
 }
 
+// selectionMemberJSON renders the selection document packed inside a schema-5
+// archive.
+func selectionMemberJSON(t *testing.T, recommended []string) []byte {
+	t.Helper()
+	return retirementJSON(t, releaseSelection{Recommended: recommended, Rationale: "Test selection."})
+}
+
 // parseRetirementArchive parses a package of the given rules against a schema-5
 // descriptor whose selection is recommended, returning the parse error.
 func parseRetirementArchive(t *testing.T, rules map[string][]byte, recommended []string) error {
@@ -82,10 +89,31 @@ func parseRetirementArchive(t *testing.T, rules map[string][]byte, recommended [
 		names = append(names, "rules/"+id+".json")
 		contents = append(contents, raw)
 	}
+	names = append(names, selectionMemberName)
+	contents = append(contents, selectionMemberJSON(t, recommended))
 	archive := testArchive(t, names, contents, false)
 	manifest := selectionManifest(t, archive, len(rules), recommended)
 	_, _, e := parseCataloguePackage(context.Background(), manifest, archive)
 	return e
+}
+
+// TestSelectionArchiveDocumentRequired proves a schema-5 package must carry
+// the selection document and only a schema-5 descriptor may accept it, so an
+// official release cannot be replayed as an older schema that skips curation.
+func TestSelectionArchiveDocumentRequired(t *testing.T) {
+	_, files := communityFixture(t)
+	const id = "kev-ahsay-fromservlet-bypass"
+	archive := testArchive(t, []string{"rules/" + id + ".json"}, [][]byte{files[id+".json"]}, false)
+	manifest := selectionManifest(t, archive, 1, []string{id})
+	if _, _, e := parseCataloguePackage(context.Background(), manifest, archive); e == nil || !strings.Contains(e.Error(), "selection") {
+		t.Fatalf("schema-5 package without a selection document accepted: %v", e)
+	}
+	names := []string{"rules/" + id + ".json", selectionMemberName}
+	contents := [][]byte{files[id+".json"], selectionMemberJSON(t, []string{id})}
+	withSelection := testArchive(t, names, contents, false)
+	if _, _, e := parseCataloguePackage(context.Background(), packageDescriptor(withSelection, 1), withSelection); e == nil {
+		t.Fatal("selection document accepted under a schema-3 descriptor")
+	}
 }
 
 func TestCatalogueRetirementValidation(t *testing.T) {
@@ -248,5 +276,17 @@ func TestRetirementSnapshotSubstitution(t *testing.T) {
 	}}}
 	if got := applyCommunityFeed(&both, feed); len(got) != 1 || len(both.Community.Rules) != 1 || both.Community.Rules[0].RuleID != 9 {
 		t.Fatalf("duplicate successor kept: %+v", got)
+	}
+	// A recommended follower does not adopt a successor outside the curated
+	// set, in its community list or in a legacy group.
+	other := policyRule{RuleID: 3, Spec: RuleSpec{Name: "other"}, Feed: &policyFeedRule{FeedID: 7, EntryID: "other", Revision: 1, Digest: "c"}}
+	narrow := officialFeedState{FeedID: 7, Rules: []policyRule{other}, Successors: map[int64]policyRule{1: successor}}
+	outside := policySpec{Community: &policyCommunity{Enabled: true, UpdateMode: "follow", Selection: "recommended", Rules: []policyRule{
+		{RuleID: 1, Spec: RuleSpec{Name: "retired"}, Feed: &policyFeedRule{FeedID: 7, EntryID: "old", Revision: 1, Digest: "a"}},
+	}}, Groups: []policyGroup{{Name: "Legacy", Rules: []policyRule{
+		{RuleID: 1, Feed: &policyFeedRule{FeedID: 7, EntryID: "old"}},
+	}}}}
+	if got := applyCommunityFeed(&outside, narrow); len(got) != 0 || len(outside.Community.Rules) != 1 || outside.Community.Rules[0].RuleID != 3 || len(outside.Groups[0].Rules) != 0 {
+		t.Fatalf("successor outside the curated set adopted: retired=%+v rules=%+v group=%+v", got, outside.Community.Rules, outside.Groups[0].Rules)
 	}
 }
