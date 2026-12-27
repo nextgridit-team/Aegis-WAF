@@ -25,7 +25,9 @@ import (
 //   - other text is exposed whole as text_document and, when it holds a "=",
 //     also as form fields, because the receiver may read it either way; a
 //     field name never spans lines, so no argument name carries the line
-//     break that rule 921150 reads as header injection;
+//     break that rule 921150 reads as header injection; a percent sign not
+//     followed by two hex digits is literal text, because no form parser
+//     applies to the declared media type (issue #734);
 //   - an INI or TOML document that opens with a bracketed section header and
 //     an N-Triples or Turtle document whose "<" characters begin IRI
 //     references are such text documents (text_documents.go, issue #665);
@@ -66,7 +68,7 @@ SecRule REQBODY_PROCESSOR "@streq %[2]s" "id:%[3]d,phase:2,deny,status:403,t:non
 		jsonProcessor, plainRefusedProcessor, plainRefusedRule)
 }
 
-var errPlainTextFields = errors.New("text/plain body holds a broken escape or too many fields")
+var errPlainTextFields = errors.New("text/plain body holds too many fields")
 
 // selectPlainTextProcessor picks the body processor for a text/plain request
 // from its body, and returns the body in the form the processor reads, of at
@@ -185,15 +187,18 @@ type plainTextField struct{ name, value string }
 
 // plainTextFields reads a text as form fields in both forms a page can send:
 // split at "&" only, where a value may span lines, and with one field per line.
-// More fields than the limit, or a broken percent escape, is an error. Parts
-// without a "=" are only inspected as part of the whole text. A field name
-// never spans lines: the text before the first "=" of the "&" view can hold
-// earlier lines and then reads as a name with a line break in it, so such a
-// part is skipped (its lines are fields of the one-per-line view as well, and
-// the whole text stays in text_document). A percent-encoded name can decode
-// to a line break too; its line breaks are removed from the name, which rule
-// 921150 would otherwise read as header injection, and the part keeps its
-// value so the argument rules still inspect it.
+// More fields than the limit is an error. Parts without a "=" are only
+// inspected as part of the whole text. A field name never spans lines: the
+// text before the first "=" of the "&" view can hold earlier lines and then
+// reads as a name with a line break in it, so such a part is skipped (its
+// lines are fields of the one-per-line view as well, and the whole text stays
+// in text_document). A percent-encoded name can decode to a line break too;
+// its line breaks are removed from the name, which rule 921150 would otherwise
+// read as header injection, and the part keeps its value so the argument
+// rules still inspect it. A percent sign not followed by two hexadecimal
+// digits is literal text (issue #734): the body declares text/plain, so no
+// form parser downstream reads it as an escape, and the field view is only an
+// inspection aid beside the whole-text view.
 func plainTextFields(text string, limit int) ([]plainTextField, error) {
 	if !strings.Contains(text, "=") {
 		return nil, nil
@@ -211,14 +216,43 @@ func plainTextFields(text string, limit int) ([]plainTextField, error) {
 		if !found || strings.ContainsAny(name, "\r\n") {
 			continue
 		}
-		name, nameError := url.QueryUnescape(name)
-		value, valueError := url.QueryUnescape(value)
-		if nameError != nil || valueError != nil {
-			return nil, errPlainTextFields
-		}
-		fields = append(fields, plainTextField{plainTextFieldName(name), value})
+		name = plainTextFieldName(decodePlainTextField(name))
+		fields = append(fields, plainTextField{name, decodePlainTextField(value)})
 	}
 	return fields, nil
+}
+
+// decodePlainTextField decodes the form-style escapes of one text/plain field:
+// "+" becomes a space and "%" followed by two hexadecimal digits becomes that
+// byte. A percent sign not followed by two hexadecimal digits is literal text
+// (issue #734), because no downstream form parser applies to text/plain. On
+// input url.QueryUnescape accepts, both produce the same bytes.
+func decodePlainTextField(s string) string {
+	if !strings.ContainsAny(s, "%+") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '+':
+			b.WriteByte(' ')
+		case '%':
+			if i+2 < len(s) {
+				high, highOK := hexDigit(s[i+1])
+				low, lowOK := hexDigit(s[i+2])
+				if highOK && lowOK {
+					b.WriteByte(high<<4 | low)
+					i += 2
+					continue
+				}
+			}
+			b.WriteByte('%')
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
 }
 
 // plainTextFieldName removes line breaks from a decoded field name. Rule
