@@ -330,7 +330,7 @@ func (d *managedInspection) newDecodeTransaction(engine coraza.WAF) (types.Trans
 		closeDecodeTransaction(tx)
 		return nil, e
 	}
-	if e := applySignatureExceptions(tx, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
+	if e := applySignatureExceptions(tx, withHelperRules(d.options.ScopedExclusions, d.runtime.ParameterRuleHelpers), d.request, d.ip, d.reliable); e != nil {
 		closeDecodeTransaction(tx)
 		return nil, e
 	}

@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.9.0
-	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.30.0
+	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.32.0
 	github.com/corazawaf/coraza/v3 v3.9.0
 	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/dchest/captcha v1.1.0
@@ -24,6 +24,7 @@ require (
 
 require (
 	github.com/Azure/go-ntlmssp v0.1.1 // indirect
+	github.com/corazawaf/coraza-coreruleset/crs/tests/v4 v4.32.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 )
 

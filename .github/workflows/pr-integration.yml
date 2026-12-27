@@ -1,7 +1,7 @@
 name: PR integration
 # The PostgreSQL integration and race suite on every pull request and on every
 # merge-queue group, the same command and services the main build runs before
-# it publishes (image.yml, build-publish). The merge-queue run tests exactly the
+# it publishes (image.yml, build-image). The merge-queue run tests exactly the
 # commit that will land on main, so the suite gates every merge once, on the
 # merged result; lanes run quick, focused checks locally instead of the full
 # suite.

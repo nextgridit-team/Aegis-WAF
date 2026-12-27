@@ -80,7 +80,47 @@ func requestContentType(r *http.Request) string {
 	return value
 }
 
-func applyManagedMethods(tx types.Transaction, requestProfile string, configured []string, requestMethod string) error {
+// methodListWrapped reports whether the set's method rule reads pipe-wrapped
+// method tokens. CRS v4.31.0 wraps tx.allowed_methods entries in pipes and
+// captures the request method as |METHOD| before the @within check; v4.30.0
+// compares the raw REQUEST_METHOD against a space-separated list.
+func methodListWrapped(set signatureSet) bool {
+	for name, data := range set.Files {
+		if !strings.HasSuffix(name, ".conf") || !strings.Contains(string(data), "id:911100,") {
+			continue
+		}
+		return strings.Contains(string(data), "tx.request_method=|%{tx.0}|")
+	}
+	return false
+}
+
+// methodAllowList formats the allowed methods for the set's method rule.
+// @within is substring-based in CRS911100, so the list carries only tokens of
+// the configured methods: pipe-wrapped when the set wraps them, plain
+// space-separated for a v4.30.0 set. The request method must match a configured
+// method exactly, which keeps a substring from matching through @within.
+func methodAllowList(runtime *managedSignatureRuntime, methods []string, requestMethod string) string {
+	matched := false
+	for _, method := range methods {
+		if method == requestMethod {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return ""
+	}
+	if !runtime.WrappedMethodList {
+		return strings.Join(methods, " ")
+	}
+	tokens := make([]string, 0, len(methods))
+	for _, method := range methods {
+		tokens = append(tokens, "|"+method+"|")
+	}
+	return strings.Join(tokens, " ")
+}
+
+func applyManagedMethods(tx types.Transaction, runtime *managedSignatureRuntime, requestProfile string, configured []string, requestMethod string) error {
 	methods := configured
 	if len(methods) == 0 {
 		if requestProfile != "api" && requestProfile != "streaming" {
@@ -94,15 +134,7 @@ func applyManagedMethods(tx types.Transaction, requestProfile string, configured
 	if !ok {
 		return invalid("signature transaction methods unavailable")
 	}
-	// @within is substring-based in CRS911100. Preserve exact token matching.
-	allowed := ""
-	for _, method := range methods {
-		if method == requestMethod {
-			allowed = strings.Join(methods, " ")
-			break
-		}
-	}
-	accessor.Variables().TX().Set("allowed_methods", []string{allowed})
+	accessor.Variables().TX().Set("allowed_methods", []string{methodAllowList(runtime, methods, requestMethod)})
 	return nil
 }
 func withEndpointProfile(ctx context.Context, profile string) context.Context {

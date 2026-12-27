@@ -208,6 +208,9 @@ type waiverModes struct {
 	// windowsCommands holds the patterns of the rules for Windows commands by
 	// rule id (#364); nil without prose confirmation.
 	windowsCommands map[int]*regexp.Regexp
+	// jsonSQL is the stored rule 942550 expression for placeholder
+	// confirmation; nil falls back to the bundled expression.
+	jsonSQL *regexp.Regexp
 }
 
 // waiverOutcome carries the decision's evidence: the rule ids whose weight
