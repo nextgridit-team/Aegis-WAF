@@ -4,7 +4,7 @@ Technical term unfamiliar? Click the **?** beside it for a short explanation and
 
 ## Start Aegis and create an administrator
 
-Use the [four-command quickstart](../README.md#quickstart) or the [deployment guide](deployment.md). The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
+Use the [four-command quickstart](../README.md#quickstart) or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.
 
 For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management). A browser on your laptop cannot reach the server through the laptop's localhost address.
 

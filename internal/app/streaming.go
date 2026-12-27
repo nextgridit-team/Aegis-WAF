@@ -263,7 +263,7 @@ func (b *streamSignatureBody) inspectWindow() (err error) {
 	}
 	// The window's query arguments are in place; a parameter-scoped exclusion
 	// whose literal name has a folded alias filed under it is declined here.
-	if _, e := applySignatureParameterExceptions(tx, s.options.ScopedExclusions, exceptionRequest{r: request, ip: s.clientIP, reliable: s.reliable}, nil); e != nil {
+	if _, e := applySignatureParameterExceptions(tx, s.runtime.ParameterRuleHelpers, s.options.ScopedExclusions, exceptionRequest{r: request, ip: s.clientIP, reliable: s.reliable}, nil); e != nil {
 		return b.failure("stream_error")
 	}
 	// This engine contains CRS initialization and response rules only. Windows

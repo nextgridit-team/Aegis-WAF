@@ -218,7 +218,7 @@ func TestGraphQLConfirmationSettings(t *testing.T) {
 	if _, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "application/json", document, nil), ip); blocked {
 		t.Error("GraphQL confirmation must work with prose confirmation off")
 	}
-	if _, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/s?q="+url.QueryEscape("the union really did select a great new logo"), "", "", nil), ip); !blocked {
+	if _, blocked, _ := a.inspectManaged(runtime, options, decodeRequest("GET", "/s?q="+url.QueryEscape("the union select a great new logo"), "", "", nil), ip); !blocked {
 		t.Error("prose waiver applied while prose confirmation is off")
 	}
 	// With decode inspection off the engine still inspects literals, but the

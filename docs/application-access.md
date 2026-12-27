@@ -6,7 +6,7 @@ The two provider types are **OIDC** and **LDAP**. OIDC uses authorization code f
 
 ## Management contract
 
-All operations use the ordinary authenticated API and are discoverable through MCP `list_management_operations` and executable with `management_operation`. Configuration reads never return secrets. Writes use optimistic `revision` checks. Provider and application changes invalidate existing sessions.
+All operations use the ordinary authenticated API and are discoverable through MCP `list_management_operations`, readable with `management_read` and executable with `management_operation`. Configuration reads never return secrets. Writes use optimistic `revision` checks. Provider and application changes invalidate existing sessions.
 
 - `GET /api/identity-providers`: provider inventory, secret-presence flags and application assignments.
 - `GET /api/identity-providers/presets`: OIDC, Authentik, Entra ID, Google, OpenLDAP and Active Directory setup templates.

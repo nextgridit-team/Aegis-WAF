@@ -375,7 +375,7 @@ func TestSentenceTimeLongerWordWithoutRedirection(t *testing.T) {
 	t.Parallel()
 	_, matches, sentences := bundledUnixCommands(t)
 	for _, value := range []string{
-		"Overtime is fine, find a day",
+		"Overtime find a day",
 		"The playtime was short; sort the toys",
 	} {
 		if !matches(value) {

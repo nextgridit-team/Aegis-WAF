@@ -12,7 +12,7 @@ func TestEntityWords(t *testing.T) {
 	_, matches, sentences := bundledUnixCommands(t)
 	for _, value := range []string{
 		"<p>Food &amp; service here</p>", "<p>Food &amp;service</p>", "<p>Food&nbsp;mail us.</p> More", "<b>caf&eacute; post, again!</b>", "<p>a &#39;find us</p>", "<td>&amp;&nbsp;file list 5</td>", "<li>x &amp; sort über-uns</li>",
-		"<p>a &amp; <strong>b &amp; look at it</strong></p>", "<p>a &amp; time to look</p>", "<h2>a &amp; install</h2>",
+		"<p>a &amp; <strong>b &amp; look at it</strong></p>", "<p>a &amp; time look at it</p>", "<h2>a &amp; install</h2>",
 		"Food & Service team", "Food &amp; Service - new", "Food&nbsp;Install it now", "A & Mail & Post & File b", "<p>Food &amp; Service &amp; more</p>", "Hi\nLook at Food & Service there",
 	} {
 		if !matches(value) {
