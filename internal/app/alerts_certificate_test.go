@@ -163,7 +163,7 @@ func TestManualCertificateExpiryRuleKeepsFixedDays(t *testing.T) {
 func simulateCertificateAlertUpgrade(t *testing.T, a *App) {
 	t.Helper()
 	ctx := context.Background()
-	for _, statement := range []string{"DROP TABLE certificate_rule_offers", "DELETE FROM schema_version WHERE version=61"} {
+	for _, statement := range []string{"DROP TABLE certificate_rule_offers", "DELETE FROM schema_version WHERE version=62"} {
 		if _, e := a.db.Exec(ctx, statement); e != nil {
 			t.Fatal(e)
 		}

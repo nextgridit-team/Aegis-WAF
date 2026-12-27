@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -36,6 +37,15 @@ type canaryShadow struct {
 	// the pending revision inspects nothing and the shadow records no sample.
 	ManagedKey string
 	ManagedSet *signatureSet
+	// Rules is the pending revision's compiled policy rule set (the
+	// policy-rules dimension, #356) for an application without its own
+	// technology labels, and SiteRules holds the set compiled for each
+	// application that carries its own; RulesReady says whether they
+	// compiled: a revision whose rules cannot compile keeps the canary open
+	// with no rule sampling instead of failing the snapshot.
+	Rules      []compiledRule
+	SiteRules  map[int64][]compiledRule
+	RulesReady bool
 	// dropped counts comparisons the recorder could not persist because its
 	// buffer was full; the state endpoint reports it beside the samples.
 	dropped atomic.Uint64
@@ -68,6 +78,13 @@ func (a *App) loadCanaries(ctx context.Context, tx pgx.Tx, next *snapshot) error
 			return errors.New("canary pending revision holds an invalid managed-signature configuration")
 		}
 		shadow.ManagedOptions = effectiveManagedOptions(options, spec.Mode)
+		shadow.Rules, shadow.RulesReady = canaryShadowRuleSet(spec, shadow.PolicyID, shadow.PendingRevision, nil)
+		if shadow.RulesReady {
+			shadow.SiteRules, shadow.RulesReady = canaryShadowSiteRules(next, spec, shadow.PolicyID, shadow.PendingRevision)
+		}
+		if !shadow.RulesReady {
+			slog.Warn("canary policy-rules shadow unavailable", "policy_id", shadow.PolicyID, "revision", shadow.PendingRevision)
+		}
 		next.canaries[shadow.PolicyID] = &shadow
 	}
 	return rows.Err()

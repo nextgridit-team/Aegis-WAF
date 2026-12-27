@@ -22,7 +22,7 @@ python3 tests/agent-defence-drills.py --scenario live-attack --poll-seconds 10
 python3 tests/agent_defence_drills_test.py   # no-Docker self-test run by go test
 ```
 
-The harness builds one image when `--image` is omitted and removes it at the end; each scenario removes its own stack, helper containers, volumes and network. Scenarios: `cve-no-rule`, `cve-feed-rule`, `live-attack`, `false-positive-storm`, `unattended`.
+The harness builds one image when `--image` is omitted and removes it at the end; each scenario removes its own stack, helper containers, volumes and network. Scenarios: `cve-no-rule`, `cve-feed-rule`, `live-attack`, `false-positive-storm`, `canary-rollback`, `unattended`.
 
 ## Summary of the measured run
 
@@ -158,6 +158,10 @@ Friction points:
 - `no_default_alert_rule` — the attack ran with zero alerts, rules and destinations; nothing woke an agent.
 - `no_push_notification` — even with an inbox rule, there was no destination and MCP does not push; only polling saw the alert.
 - `evidence_retention_short` — the default 6-hour traffic window is shorter than an overnight window; the drill measured the configured value and did not wait six hours for deletion.
+
+### 6. Harmful policy edit reverted by the canary rollback trigger (`canary-rollback`)
+
+Added with #356 and not yet measured in a recorded run: the scenario is checked in at `tests/agent_defence/scenario_canary_rollback.py` and listed in `--list`. Setup puts one application on its own policy and sends 25 benign `GET /search?q=weather` requests so `/search` is a baseline route with steady traffic. The scripted agent then proposes a rule that blocks `/search`, submits it as a policy canary through `simulate_rule_impact` and `management_operation` (with `auto_promote: true` and a one-minute window), waits for the promotion to revision 2, sends 10 requests to the route (observed `403`) and polls `GET /api/policies/{id}/canary` until the automatic rollback trigger closes the canary as `rolled_back`. The scenario records the trigger, the restored revision, the rolled-back policy's answer (`200`), the `policy.canary_rolled_back` audit row and its change-feed entry, and `time_to_rollback_s` from the first blocked baseline request to the confirmed rollback. Its no-Docker helpers are covered by `tests/agent_defence_drills_test.py`.
 
 ## Ranked gap list
 

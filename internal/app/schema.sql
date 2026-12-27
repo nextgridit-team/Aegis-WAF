@@ -787,22 +787,53 @@ INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
 INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
 
+-- Version 60: automatic rollback trigger for policy canaries (#356, stage 2 of
+-- #225). A canary records the baseline routes (application, path class,
+-- requests and 403/5xx counts) of the hour before it started, the configured
+-- multiple and the assigned applications; promotion opens a post-promotion
+-- watch window; a rate rise past the multiple closes the canary as
+-- rolled_back, restores the prior revision and writes the rollback detail.
+-- Samples carry a dimension so the policy-rules comparison joins the
+-- managed-signature one, and audit rows may carry a structured detail (the
+-- rollback's trigger, rates, routes and revision IDs). Numbered 60 because
+-- the application technology labels (#551) already claimed 59 on main.
+ALTER TABLE policy_canaries DROP CONSTRAINT IF EXISTS policy_canaries_status_check;
+ALTER TABLE policy_canaries ADD CONSTRAINT policy_canaries_status_check CHECK(status IN ('canary','promoted','cancelled','rolled_back'));
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_multiple double precision NOT NULL DEFAULT 3;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_watch_minutes integer NOT NULL DEFAULT 30;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS promoted_at timestamptz;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS watch_until timestamptz;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS sites bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS baseline jsonb;
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS baseline_error text NOT NULL DEFAULT '';
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_trigger text NOT NULL DEFAULT '';
+ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_detail jsonb NOT NULL DEFAULT '{}'::jsonb;
+CREATE INDEX IF NOT EXISTS policy_canaries_watch ON policy_canaries(watch_until) WHERE status='promoted';
+ALTER TABLE canary_samples ADD COLUMN IF NOT EXISTS dimension text NOT NULL DEFAULT 'managed_signatures';
+ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS detail jsonb;
+-- An open canary from before this version watches its policy's assigned
+-- applications; its baseline is captured by the background check on first use.
+UPDATE policy_canaries c SET sites=(SELECT coalesce(array_agg(a.site_id ORDER BY a.site_id),'{}') FROM policy_assignments a WHERE a.policy_id=c.policy_id)
+WHERE c.status='canary' AND cardinality(c.sites)=0;
+INSERT INTO schema_version VALUES (60) ON CONFLICT DO NOTHING;
 
--- Version 60: actor provenance on custom rules (#557). Reads name the actor
+-- Version 61: actor provenance on custom rules (#557). Reads name the actor
 -- that created and last changed a rule so a blocked request can be attributed
 -- without hand-filtering the audit trail. Existing rows are backfilled from
--- the rule audit rows and rule revision history where retained.
+-- the rule audit rows and rule revision history where retained. Numbered 61
+-- because the canary rollback trigger (#356) already claimed 60 on this
+-- branch.
 ALTER TABLE rules ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
 ALTER TABLE rules ADD COLUMN IF NOT EXISTS updated_by text NOT NULL DEFAULT '';
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=60) THEN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=61) THEN
     UPDATE rules r SET created_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action='rule.created' AND a.resource=r.id::text ORDER BY a.id LIMIT 1),'') WHERE created_by='';
     UPDATE rules r SET updated_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action LIKE 'rule.%' AND a.resource=r.id::text ORDER BY a.id DESC LIMIT 1),(SELECT v.actor FROM rule_revisions v WHERE v.rule_id=r.id ORDER BY v.id DESC LIMIT 1),created_by) WHERE updated_by='';
-    INSERT INTO schema_version VALUES (60);
+    INSERT INTO schema_version VALUES (61);
   END IF;
 END $$;
 
--- Version 61: ACME Renewal Information (RFC 9773) and default certificate
+-- Version 62: ACME Renewal Information (RFC 9773) and default certificate
 -- alerts (#872). The ARI columns hold the CA's suggested window, the renewal
 -- time chosen inside it, when the answer was last checked and when to ask
 -- again. A missing, unreachable or invalid answer clears the suggestion so
@@ -823,8 +854,8 @@ CREATE TABLE IF NOT EXISTS certificate_rule_offers(
 );
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=61) THEN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=62) THEN
     UPDATE certificates SET ari_next_check_at=now() WHERE origin='acme' AND chain_pem<>'';
   END IF;
 END $$;
-INSERT INTO schema_version VALUES (61) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;

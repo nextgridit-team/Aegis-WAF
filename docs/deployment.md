@@ -220,6 +220,10 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 
 Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Changing the key or key identifier requires the rotation procedure below; changing either alone strands the rows it sealed.
 
+### PostgreSQL TLS
+
+`sslmode` in the database URL sets the transport level. `disable` sends no TLS; the supplied Compose deployment uses it for the private app-to-PostgreSQL container network. `require` encrypts the connection without verifying the server certificate, unless a root certificate is configured (`sslrootcert` or `~/.postgresql/root.crt`), in which case it verifies the certificate chain like `verify-ca`. `verify-ca` verifies the certificate chain against `sslrootcert` without checking the host name; with no root certificate configured it verifies the chain against the system roots and also checks the host name, like `verify-full`. `verify-full` verifies both the certificate chain and the host name. Use `sslmode=verify-full` with `sslrootcert` for verified remote PostgreSQL; `sslrootcert=system` verifies against the system roots and checks the host name.
+
 ### Encryption key rotation
 
 Every sealed secret stores the key identifier that sealed it, so a deployment can move to a new encryption key without downtime. The primary key (`ENCRYPTION_KEY` + `ENCRYPTION_KEY_ID`) is the only key that seals new material; `ENCRYPTION_KEY_PREVIOUS` configures a read-only ring of previous keys that reads resolve first. Rotate like this:

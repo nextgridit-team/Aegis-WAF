@@ -28,7 +28,15 @@ type canaryRecorder struct {
 	started atomic.Bool
 }
 
+// The canary comparison dimensions: the managed-signature decision stage 1
+// compares, and the policy-rules decision #356 adds.
+const (
+	canaryDimensionManaged     = "managed_signatures"
+	canaryDimensionPolicyRules = "policy_rules"
+)
+
 type canaryRecord struct {
+	dimension      string
 	policyID       int64
 	method, path   string
 	currentBlocked bool
@@ -86,7 +94,11 @@ func (c *canaryRecorder) write(ctx context.Context, a *App, batch []canaryRecord
 	}
 	defer rollbackConfigExport(ctx, tx)
 	for _, r := range batch {
-		if _, e = tx.Exec(ctx, "INSERT INTO canary_samples(canary_id,method,path,current_blocked,canary_blocked,current_rule_ids,canary_rule_ids) SELECT id,$2,$3,$4,$5,$6,$7 FROM policy_canaries WHERE policy_id=$1 AND status='canary' AND (SELECT count(*) FROM canary_samples s WHERE s.canary_id=policy_canaries.id) < $8", r.policyID, r.method, r.path, r.currentBlocked, r.canaryBlocked, r.currentRuleIDs, r.canaryRuleIDs, canarySampleCap); e != nil {
+		dimension := r.dimension
+		if dimension == "" {
+			dimension = canaryDimensionManaged
+		}
+		if _, e = tx.Exec(ctx, "INSERT INTO canary_samples(canary_id,dimension,method,path,current_blocked,canary_blocked,current_rule_ids,canary_rule_ids) SELECT id,$2,$3,$4,$5,$6,$7,$8 FROM policy_canaries WHERE policy_id=$1 AND status='canary' AND (SELECT count(*) FROM canary_samples s WHERE s.canary_id=policy_canaries.id) < $9", r.policyID, dimension, r.method, r.path, r.currentBlocked, r.canaryBlocked, r.currentRuleIDs, r.canaryRuleIDs, canarySampleCap); e != nil {
 			canaryWriteFailed(batch, "insert", e)
 			return
 		}
@@ -218,7 +230,7 @@ func (a *App) canaryShadowEngine(shadow *canaryShadow) *managedSignatureRuntime 
 // buffer drops the sample and counts the drop on the shadow; the gateway
 // never waits on the database to answer a request.
 func (a *App) recordCanarySample(shadow *canaryShadow, request *http.Request, primary primaryDecision, blocked bool, result managedSignatureResult) {
-	recorded := a.canaryRecorder.record(canaryRecord{policyID: shadow.PolicyID, method: request.Method, path: request.URL.Path, currentBlocked: primary.blocked, canaryBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), canaryRuleIDs: int64s(result.RuleIDs)})
+	recorded := a.canaryRecorder.record(canaryRecord{dimension: canaryDimensionManaged, policyID: shadow.PolicyID, method: request.Method, path: request.URL.Path, currentBlocked: primary.blocked, canaryBlocked: blocked, currentRuleIDs: int64s(primary.result.RuleIDs), canaryRuleIDs: int64s(result.RuleIDs)})
 	if !recorded {
 		shadow.dropped.Add(1)
 	}

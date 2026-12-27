@@ -36,7 +36,7 @@ They do not require rule simulation.
   `default_rule` is the cautious rule `{name:"Unusual blocked requests",enabled:true,kind:"blocked_volume",site_id:0,threshold:4,window_minutes:5,cooldown_minutes:15,channel_ids:[]}`.
   `default_rule_offer` is true only on an existing installation upgraded to schema 54 that has no alert rule and has not answered the offer; a new installation seeds the rule automatically and never offers it.
   `certificate_rules` lists the two certificate rules `{name:"Certificate close to expiry",enabled:true,kind:"certificate_expiry",site_id:0,threshold:14,window_minutes:5,cooldown_minutes:60,follows_renewal:true,channel_ids:[]}` and `{name:"Failed certificate renewals",enabled:true,kind:"acme_failure",site_id:0,threshold:1,window_minutes:5,cooldown_minutes:30,channel_ids:[]}`.
-  `certificate_rules_offer` is true on an existing installation upgraded to schema 61 that has not answered the certificate-rules offer; a new installation seeds both rules automatically and never offers them.
+  `certificate_rules_offer` is true on an existing installation upgraded to schema 62 that has not answered the certificate-rules offer; a new installation seeds both rules automatically and never offers them.
   `POST /alert-setup/default-rule` (Configuration) with `{}` creates that rule, records the choice, audits `alert_rule.default_created` and returns `{id}`.
   `POST /alert-setup/default-rule/dismiss` (Configuration) with `{}` remembers dismissal for good, audits `alert_rule.offer_dismissed` and returns `{"dismissed":true}`.
   `POST /alert-setup/certificate-rules` (Configuration) with `{}` creates both certificate rules, records the choice, audits `alert_rule.default_created` for each and returns `{ids:[...]}`.

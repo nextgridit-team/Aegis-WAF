@@ -220,6 +220,10 @@ type App struct {
 	// compared against the request arrival time; a test may supply a clock
 	// to observe expiry without waiting for the wall clock.
 	ruleClock func() time.Time
+	// canaryRollbackChecked is when the background loop last evaluated the
+	// canary rollback trigger, keeping its recent-traffic query off most
+	// refresh ticks.
+	canaryRollbackChecked atomic.Int64
 }
 
 func New(ctx context.Context, cfg Config) (*App, error) {
@@ -287,7 +291,7 @@ func (a *App) initialize(ctx context.Context) error {
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&hadDefaultAlertMigration); e != nil {
 			return e
 		}
-		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=61)").Scan(&hadCertificateAlertMigration); e != nil {
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=62)").Scan(&hadCertificateAlertMigration); e != nil {
 			return e
 		}
 		var applied int
@@ -366,6 +370,9 @@ func (a *App) Background(ctx context.Context) {
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)
+			if a.canaryRollbackCheckDue(time.Now()) {
+				a.rollbackTriggeredCanaries(c)
+			}
 			if e = a.sweepOverlays(c); e == nil {
 				e = a.refresh(c)
 			}
