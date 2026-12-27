@@ -39,9 +39,20 @@ For a private CA, configure the scraper's `tls_config.ca_file`. Scrape each repl
 | `aegis_access_spool_pending_events` | — | Access events spooled to disk and not yet stored in PostgreSQL. |
 | `aegis_stored_logs_unexported` | `table` | Stored log rows still waiting for a successful stdout export (`access_logs` / `audit_events`); grows while the export sink is broken. |
 | `aegis_backlog_sample_failures` | — | Failed samples of the unexported-backlog gauges since startup; while failing, those gauges hold their last value. |
+| `aegis_storage_sample_failures` | — | Failed samples of the database storage gauges since startup; while failing, those gauges hold their last value. |
+| `aegis_database_size_bytes` | — | Size of the current PostgreSQL database from the shared log-maintenance sample; always reported while the sample is fresh. |
+| `aegis_database_volume_total_bytes` | — | Total bytes of the configured database volume filesystem (`DATABASE_VOLUME_PATH`); absent when the volume is unavailable. |
+| `aegis_database_volume_free_bytes` | — | Available bytes on the configured database volume filesystem; absent when the volume is unavailable. |
+| `aegis_database_volume_used_percent` | — | Percent of the configured database volume filesystem in use; absent when the volume is unavailable. |
+| `aegis_database_growth_bytes_per_hour` | — | Database growth per hour measured over the last hour of stored samples; absent until enough samples exist. |
+| `aegis_database_expected_full_hours` | — | Hours until the configured volume is full at the measured growth rate; absent when free space is unreadable or growth is not upward. |
 | `aegis_configuration_version` | — | This replica's active configuration version. |
 
 The official Go client also exposes process/Go-runtime metrics such as CPU consumption, resident memory and garbage collection. These cover the application process, not PostgreSQL or the host's other services.
+
+## Database storage samples
+
+The log-maintenance worker samples PostgreSQL and, when `DATABASE_VOLUME_PATH` names a readable folder on the same volume, that filesystem's total and available space (`statfs`, matching `df`). One shared sample per minute is stored in the bounded `storage_samples` table — the newest 1,440 rows are kept and older rows are pruned, so at most 24 hours of history exist. Replicas coordinate through an advisory lock, so all of them read the same sample and the storage alerts evaluate one shared reading. The storage gauges read this replica's snapshot of the newest sample, refreshed by the maintenance worker; a failed sample warns once per episode, leaves the gauges at their last value and increments `aegis_storage_sample_failures` so a stale reading stays distinguishable from a fresh one. Without a configured or readable folder the volume gauges are absent and only `aegis_database_size_bytes` is reported. The same reading appears under `storage` in `GET /api/status` (see the management API reference); when that request's storage read fails, the endpoint still returns the rest of the status payload with the last worker snapshot, or `state: unavailable` when no snapshot exists yet. Sampling never changes retention or deletes traffic data.
 
 ## Per-endpoint cost of protection
 

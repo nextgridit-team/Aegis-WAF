@@ -190,6 +190,9 @@ type App struct {
 	unexportedAudit               atomic.Int64
 	backlogSampleFailures         atomic.Int64
 	backlogSampleFailing          atomic.Bool
+	storageSnapshot               atomic.Pointer[storageStatus]
+	storageSampleFailures         atomic.Int64
+	storageSampleFailing          atomic.Bool
 	liveTotals                    liveTotalsShare
 	liveSummaryShare              liveSummaryShare
 	// simulationEngines is a test seam: production leaves it nil so a
