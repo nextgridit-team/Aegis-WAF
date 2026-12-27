@@ -64,6 +64,41 @@ const NOW = "2026-12-25T15:00:00Z";
 const COMMUNITY_URL =
   "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json";
 
+// One timed rule in its warning window and one permanent entry; site ids match the applications below.
+const emergencyRules = [
+  {
+    id: 1,
+    site_id: 1,
+    rule_id: 44,
+    rule_name: "Virtual patch for CVE-2023-42793",
+    rule_action: "block",
+    reason: "Virtual patch while the CVE is unpatched",
+    created_by: "agent-key:3",
+    created_at: "2026-12-25T14:20:00Z",
+    expires_at: "2026-12-25T15:20:00Z",
+    permanent: false,
+    status: "active",
+    remaining_seconds: 600,
+    warning: true,
+  },
+  {
+    id: 2,
+    site_id: 2,
+    rule_id: 46,
+    rule_name: "Block scanner source",
+    rule_action: "block",
+    reason: "Live attack campaign",
+    created_by: "operator",
+    created_at: "2026-12-20T09:00:00Z",
+    permanent: true,
+    made_permanent_at: "2026-12-21T09:00:00Z",
+    made_permanent_by: "operator",
+    status: "permanent",
+    remaining_seconds: 0,
+    warning: false,
+  },
+];
+
 // One active block and one cancelled early; site ids match the applications below.
 const temporaryBlocks = [
   {
@@ -1064,6 +1099,7 @@ const challengeImage = `<svg xmlns="http://www.w3.org/2000/svg" width="240" heig
       else if (p === "/api/policies") json = policies;
       else if (/^\/api\/policies\/\d+$/.test(p)) json = policies.find((x) => x.id === Number(p.split("/").pop())) || policies[0];
       else if (/^\/api\/policies\/\d+\/history$/.test(p)) json = policies.slice(0, 2).map((x, i) => ({ revision: x.revision - i, at: NOW, actor: "operator", spec: x.spec }));
+      else if (p === "/api/emergency-rules") json = emergencyRules;
       else if (p === "/api/temporary-blocks") json = temporaryBlocks;
       else if (p === "/api/policy-capacity") json = { memory_budget: 4294967296, estimated_bytes: 58000000, distinct: 1, engines: 1, evictions: 0, recompiles: 0, configurations: [], sites: [], community_rules: { limit: 2000, stored: 100, remaining: 1900, per_source_limit: 2000, sources: 1 }, limit: 8, remaining: 7 };
       else if (p === "/api/policy-capacity/check") json = { memory_budget: 4294967296, estimated_bytes: 58000000, candidate_bytes: 58000000, distinct: 1, distinct_after: 1, would_create_new: false, nearest_policy_id: 1, nearest_policy: "Baseline protection (Observe)", differing_fields: [], blocked: false };

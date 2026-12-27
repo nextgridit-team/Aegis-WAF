@@ -54,7 +54,7 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/rules" {
 		return "draft"
 	}
-	if strings.HasPrefix(path, "/api/temporary-blocks") {
+	if strings.HasPrefix(path, "/api/temporary-blocks") || strings.HasPrefix(path, "/api/emergency-rules") {
 		return "enforce"
 	}
 	if strings.HasPrefix(path, "/api/rules/") || strings.HasPrefix(path, "/api/policies") || strings.HasPrefix(path, "/api/rule-feeds") || path == "/api/signature-sets" {
@@ -95,6 +95,7 @@ func agentOperations() []agentOperation {
 		"GET /api/client-risk",
 		"GET /api/client-risk/{id}",
 		"GET /api/endpoint-costs",
+		"GET /api/emergency-rules",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
 		"GET /api/acme/jobs",
@@ -149,6 +150,10 @@ func agentOperations() []agentOperation {
 		"POST /api/certificates/{id}/renew",
 		"POST /api/client-risk/{id}/forgive",
 		"POST /api/dns/credentials",
+		"POST /api/emergency-rules",
+		"POST /api/emergency-rules/{id}/extend",
+		"POST /api/emergency-rules/{id}/make-permanent",
+		"POST /api/emergency-rules/{id}/cancel",
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",
 		"POST /api/policies",
