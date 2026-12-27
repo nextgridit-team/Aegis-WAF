@@ -787,10 +787,24 @@ INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
 ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
 INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
 
--- Version 60: rule retirement metadata and curated default selection (#67).
+-- Version 60: actor provenance on custom rules (#557). Reads name the actor
+-- that created and last changed a rule so a blocked request can be attributed
+-- without hand-filtering the audit trail. Existing rows are backfilled from
+-- the rule audit rows and rule revision history where retained.
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
+ALTER TABLE rules ADD COLUMN IF NOT EXISTS updated_by text NOT NULL DEFAULT '';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=60) THEN
+    UPDATE rules r SET created_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action='rule.created' AND a.resource=r.id::text ORDER BY a.id LIMIT 1),'') WHERE created_by='';
+    UPDATE rules r SET updated_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action LIKE 'rule.%' AND a.resource=r.id::text ORDER BY a.id DESC LIMIT 1),(SELECT v.actor FROM rule_revisions v WHERE v.rule_id=r.id ORDER BY v.id DESC LIMIT 1),created_by) WHERE updated_by='';
+    INSERT INTO schema_version VALUES (60);
+  END IF;
+END $$;
+
+-- Version 61: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
 -- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
 -- no existing row is rewritten.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (60) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (61) ON CONFLICT DO NOTHING;
