@@ -42,3 +42,6 @@ This directory is the **single source of truth** for the management API referenc
 | `25-temporary-blocks.md` | Temporary per-application blocks: create, list, cancel, expiry and management-listener isolation |
 | `26-change-feed.md` | Change feed: cursor-based "what changed since" over the audit trail and alerts |
 | `26-emergency-rules.md` | Emergency rules: attach a scoped native rule per application outside the policy budget, extend, make permanent, cancel, expiry warning and audit |
+| `27-ai-provider.md` | Legacy AI provider configuration and model discovery routes |
+| `28-declarative-rules.md` | Declarative rule lifecycle, traffic capture settings and replay |
+| `29-protection-settings.md` | Application protection settings |
