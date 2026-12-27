@@ -182,8 +182,8 @@ func proseArgument(state plugintypes.TransactionState, data types.MatchData, mod
 // rich-text fields (#192).
 type waiverModes struct {
 	prose bool
-	// unixCommands are the patterns of 932230, 932235 and 932250, for sentence
-	// confirmation (#334, #500); nil without prose confirmation.
+	// unixCommands are the patterns of 932230, 932235, 932250 and 932340, for
+	// sentence confirmation (#334, #500, #600); nil without prose confirmation.
 	unixCommands map[int]*regexp.Regexp
 	// mailHeaders is the pattern of 600020, for mail confirmation (#355); nil
 	// without prose confirmation or without the detection pack.
