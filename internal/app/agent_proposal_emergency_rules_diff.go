@@ -97,7 +97,7 @@ func (a *App) proposalEmergencyRuleCancelDiff(ctx context.Context, pattern, path
 	if e != nil {
 		return nil, nil, e
 	}
-	return before, proposalEmergencyRuleAfter(before, map[string]any{"status": "cancelled", "expires_at": "ended"}), nil
+	return before, proposalEmergencyRuleAfter(before, map[string]any{"status": "cancelled"}), nil
 }
 
 // proposalEmergencyRuleMakePermanentDiff shows the entry moving from a timed
@@ -129,7 +129,7 @@ func (a *App) proposalEmergencyRuleExtendDiff(ctx context.Context, pattern, path
 	if e != nil {
 		return nil, nil, e
 	}
-	changes := map[string]any{"status": "extended", "expires_at": "never"}
+	changes := map[string]any{}
 	if expires != nil {
 		changes["expires_at"] = expires.Add(time.Duration(seconds) * time.Second).UTC().Format(time.RFC3339)
 	}

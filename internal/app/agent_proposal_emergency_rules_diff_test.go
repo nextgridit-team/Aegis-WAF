@@ -65,6 +65,9 @@ func TestAgentProposalEmergencyRuleDiffs(t *testing.T) {
 	if want := beforeExpiry.Add(600 * time.Second).UTC().Format(time.RFC3339); expiry.After != want {
 		t.Fatalf("extend difference expiry = %q, want %q", expiry.After, want)
 	}
+	if proposalDiffFields(extended)["status"] {
+		t.Fatalf("extend difference lists unchanged status: %+v", extended)
+	}
 
 	madePermanent := proposalDiffOf(t, f.a, "POST /api/emergency-rules/{id}/make-permanent", entryPath+"/make-permanent", map[string]any{})
 	if change := proposalDiffChange(t, madePermanent, "expires_at"); change.Before == "never" || change.After != "never" {
@@ -78,7 +81,7 @@ func TestAgentProposalEmergencyRuleDiffs(t *testing.T) {
 	if change := proposalDiffChange(t, cancelled, "status"); change.Before != "active" || change.After != "cancelled" {
 		t.Fatalf("cancel difference status = %+v, want active to cancelled", change)
 	}
-	for _, field := range []string{"rule", "site_id", "action"} {
+	for _, field := range []string{"rule", "site_id", "action", "expires_at"} {
 		if proposalDiffFields(cancelled)[field] {
 			t.Fatalf("cancel difference lists unchanged field %q: %+v", field, cancelled)
 		}
