@@ -180,6 +180,85 @@ def heldout_sets():
     return sets
 
 
+BOT_SCENARIOS = ROOT / "tests/efficacy/bots"
+# The scenario client roles: a request sequence travels from the harness host
+# through the published port, or from a helper container on the compose
+# network (its own source address, distinct from the gateway).
+BOT_SCENARIO_CLIENTS = ("host", "helper")
+# The scenarios' hosts: the default web site and the API-profile site.
+BOT_SCENARIO_HOSTS = (SITE_HOST, API_SITE_HOST)
+BOT_SCENARIO_EXPECT_KEYS = {"statuses", "signals", "reasons", "forbid_signals"}
+
+
+def bot_scenarios():
+    """The multi-request bot scenarios (#366): one JSON file per scenario in
+    tests/efficacy/bots/. Each scenario is a sequence of requests with an
+    optional per-request delay, the policy applied for the sequence and the
+    access-row outcome the sequence must produce; a scenario whose fp_check
+    is legit-corpus is replayed against the legitimate corpus with its policy
+    on and must produce no bot signal and no new block."""
+    scenarios = []
+    seen = set()
+    for path in sorted(BOT_SCENARIOS.glob("*.json")):
+        data = json.loads(path.read_text())
+        sid = data["id"]
+        assert sid == path.stem and sid not in seen, f"{path}: id must equal the file stem and be unique"
+        seen.add(sid)
+        assert data.get("client", "host") in BOT_SCENARIO_CLIENTS, f"{path}: unknown client role"
+        assert data.get("host", SITE_HOST) in BOT_SCENARIO_HOSTS, f"{path}: unknown host"
+        requests = data["requests"]
+        assert isinstance(requests, list) and requests, f"{path}: requests must be a non-empty list"
+        for req in requests:
+            assert req["method"] in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"), f"{path}: bad method"
+            assert req["path"].startswith("/"), f"{path}: path must start with /"
+        expect = data.get("expect") or {}
+        assert set(expect) <= BOT_SCENARIO_EXPECT_KEYS, f"{path}: unknown expect keys {sorted(set(expect) - BOT_SCENARIO_EXPECT_KEYS)}"
+        assert expect.get("statuses") or expect.get("signals") or expect.get("reasons"), f"{path}: expect needs an outcome"
+        fp_check = data.get("fp_check")
+        assert fp_check in (None, "legit-corpus"), f"{path}: unknown fp_check {fp_check}"
+        scenarios.append({"id": sid, "path": str(path.relative_to(ROOT)),
+                          "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                          "description": data.get("description", ""),
+                          "host": data.get("host", SITE_HOST),
+                          "client": data.get("client", "host"),
+                          "policy": data.get("policy") or {},
+                          "fp_check": fp_check,
+                          "requests": requests, "expect": expect})
+    return scenarios
+
+
+def bot_signals_on_row(event):
+    """The bot signal names on one access event: the stage 2 bot_* signals
+    and the stage 1 verified-crawler markers."""
+    return [signal for signal in (event.get("signals") or [])
+            if signal.startswith("bot_") or signal.startswith("verified_crawler_")]
+
+
+def bot_expect_failures(expect, rows):
+    """Compare one scenario's recorded outcome (status, bot signals and bot
+    reasons per request, as {"id", "status", "signals", "reasons"}) with its
+    expectation and return the list of failures (empty when it passed)."""
+    failures = []
+    statuses = expect.get("statuses") or []
+    if statuses:
+        wanted = statuses if len(statuses) == len(rows) else [statuses[0]] * len(rows)
+        for row, want in zip(rows, wanted):
+            if row["status"] != want:
+                failures.append(f"{row['id']}: HTTP {row['status']}, expected {want}")
+    union = sorted({signal for row in rows for signal in row["signals"]})
+    for signal in expect.get("signals") or []:
+        if signal not in union:
+            failures.append(f"missing signal {signal}")
+    for signal in expect.get("forbid_signals") or []:
+        if signal in union:
+            failures.append(f"forbidden signal {signal}")
+    reasons = sorted({reason for row in rows for reason in row["reasons"]})
+    for reason in expect.get("reasons") or []:
+        if reason not in reasons:
+            failures.append(f"missing bot reason {reason}")
+    return failures
+
+
 corpus = json.loads(CORPUS.read_text())
 corpus_ids = [entry["id"] for entry in corpus["requests"]]
 # Results are correlated with the upstream log by id, so a repeated id would hide a lost request.
