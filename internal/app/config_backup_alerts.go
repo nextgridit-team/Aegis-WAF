@@ -20,6 +20,11 @@ func (s *importScope) importAlertRules() error {
 			return e
 		}
 	}
+	if len(s.bundle.AlertRules) > 0 {
+		if e := recordAlertRuleOfferDecision(s.ctx, s.tx, alertRuleOfferCreated, "config-import"); e != nil {
+			return e
+		}
+	}
 	return nil
 }
 

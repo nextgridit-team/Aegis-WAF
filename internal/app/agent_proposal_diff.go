@@ -67,6 +67,7 @@ func (a *App) proposalDiffBuilders() map[string]proposalDiffBuilder {
 		"POST /api/rules/{id}/rollback":          a.proposalRuleRollbackDiff,
 		"POST /api/policies":                     create,
 		"PUT /api/policies/{id}":                 a.proposalPolicyUpdateDiff,
+		"POST /api/policies/{id}/edits":          a.proposalPolicyEditDiff,
 		"POST /api/policies/{id}/rollback":       a.proposalPolicyRollbackDiff,
 		"DELETE /api/policies/{id}":              a.proposalPolicyDeleteDiff,
 		"POST /api/sites":                        create,
@@ -426,6 +427,70 @@ func (a *App) proposalPolicyUpdateDiff(ctx context.Context, _ string, path strin
 		after["applications"] = apps
 	}
 	return before, after, nil
+}
+
+// proposalPolicyEditDiff applies a named policy edit to the stored policy in
+// memory through the same edit code the handler runs, so the difference shows
+// the fields that change while every untouched field reads equal.
+func (a *App) proposalPolicyEditDiff(ctx context.Context, _ string, path string, input json.RawMessage) (map[string]any, map[string]any, error) {
+	id, e := proposalPathID(ctx, "POST /api/policies/{id}/edits", path)
+	if e != nil {
+		return nil, nil, e
+	}
+	state, e := a.proposalPolicyFetch(ctx, id)
+	if e != nil {
+		return nil, nil, e
+	}
+	afterSpec, e := a.proposalPolicyEditedSpec(ctx, id, input)
+	if e != nil {
+		return nil, nil, e
+	}
+	return map[string]any{"spec": state.Spec, "applications": state.Apps}, map[string]any{"spec": afterSpec, "applications": state.Apps}, nil
+}
+
+// proposalPolicyEditedSpec returns the stored policy spec after one named edit.
+func (a *App) proposalPolicyEditedSpec(ctx context.Context, id int64, input json.RawMessage) (map[string]any, error) {
+	var raw []byte
+	e := a.db.QueryRow(ctx, "SELECT spec FROM policies WHERE id=$1", id).Scan(&raw)
+	if errors.Is(e, pgx.ErrNoRows) {
+		return nil, apiError{404, "policy not found"}
+	}
+	if e != nil {
+		return nil, e
+	}
+	edit, e := proposalPolicyEditOf(input)
+	if e != nil {
+		return nil, e
+	}
+	var spec policySpecInput
+	if e := json.Unmarshal(raw, &spec); e != nil {
+		return nil, e
+	}
+	if e := applyPolicyEdit(&spec, edit); e != nil {
+		return nil, e
+	}
+	edited, e := json.Marshal(spec)
+	if e != nil {
+		return nil, e
+	}
+	return proposalJSONObject(edited)
+}
+
+// proposalPolicyEditOf decodes the named edit from a policy edit request body.
+func proposalPolicyEditOf(input json.RawMessage) (policyEdit, error) {
+	body, e := proposalJSONObject(input)
+	if e != nil {
+		return policyEdit{}, e
+	}
+	raw, e := json.Marshal(body["edit"])
+	if e != nil {
+		return policyEdit{}, e
+	}
+	var edit policyEdit
+	if e := json.Unmarshal(raw, &edit); e != nil {
+		return policyEdit{}, invalid("invalid policy edit")
+	}
+	return edit, nil
 }
 
 // proposalPolicyRefreshChanges renders the rule-snapshot refresh directives of
