@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,12 +84,14 @@ func TestStartupWorkersWaitForSchemaSetup(t *testing.T) {
 }
 
 // previousSchemaSQL returns the embedded schema without its latest version
-// block, the state an older release left behind one upgrade short.
+// block, the state an older release left behind one upgrade short. The cut
+// marker follows latestSchemaVersion, so a new schema block moves the fixture
+// with it instead of leaving it two versions behind.
 func previousSchemaSQL(t *testing.T) string {
 	t.Helper()
-	cut := strings.Index(schema, "\n-- Version 56:")
+	cut := strings.Index(schema, fmt.Sprintf("\n-- Version %d:", latestSchemaVersion))
 	if cut < 0 {
-		t.Fatal("schema.sql lost its version 56 block")
+		t.Fatalf("schema.sql lost its version %d block", latestSchemaVersion)
 	}
 	return schema[:cut]
 }
