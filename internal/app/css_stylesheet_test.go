@@ -147,6 +147,11 @@ func TestStylesheetImportOrigins(t *testing.T) {
 		"collapsed slashes":    "@import url('https:///example.net/pull.css');\nbody { color: #222; }",
 		"one slash":            "@import url('https:/example.net/pull.css');\nbody { color: #222; }",
 		"userinfo host":        "@import url('https://fonts.example.com@example.net/pull.css');\nbody { color: #222; }",
+		"at in path":           "@import url('https://***@example.net/x@fonts.example.com/y');\nbody { color: #222; }",
+		"at in path string":    "@import 'https://***@example.net/x@fonts.example.com/y';\nbody { color: #222; }",
+		"at in path relative":  "@import url('//user@example.net/x@fonts.example.com/y');\nbody { color: #222; }",
+		"at in path slashes":   "@import url('https:////example.net/@fonts.example.com/y');\nbody { color: #222; }",
+		"query before host":    "@import url('https://?@fonts.example.com/y');\nbody { color: #222; }",
 		"percent host":         "@import url('https://fonts%2eexample%2ecom/pull.css');\nbody { color: #222; }",
 		"ipv6 host":            "@import url('https://[2001:db8::1]/pull.css');\nbody { color: #222; }",
 		"trailing dot host":    "@import url('https://fonts.example.com./pull.css');\nbody { color: #222; }",
@@ -240,6 +245,7 @@ func TestStylesheetsPassWithEvidence(t *testing.T) {
 		"attack form":     proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://fonts.example.com/css');\n.x { width: expression(alert(1)); }")),
 		"other origin":    proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://example.net/pull.css');\nbody { color: #222; }")),
 		"plain remote":    proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url(//example.net/pull.css);")),
+		"at in path":      proseRequest("POST", "/admin/theme/custom-css", "css="+url.QueryEscape("@import url('https://***@example.net/x@fonts.example.com/y');\nbody { color: #222; }")),
 		"unrelated field": proseRequest("POST", "/admin/theme/custom-css", "style="+url.QueryEscape("@import url('https://fonts.example.com/css');\nbody { color: #222; }")),
 	} {
 		result, blocked, _ := a.declared(t, runtime, options, declarations, request)

@@ -471,15 +471,17 @@ func cssSchemeByte(c byte) bool {
 }
 
 // cssImportHost reports whether an import URL's authority names a host the
-// application declared. Anything the check cannot read exactly: userinfo, a
-// percent escape, an IPv6 literal, an empty host, an over-long one: fails
-// closed. A port is read and dropped: the host decides.
+// application declared. The authority ends at the first path, query or
+// fragment delimiter; userinfo is stripped at the last at-sign inside it.
+// Anything the check cannot read exactly: userinfo, a percent escape, an
+// IPv6 literal, an empty host, an over-long one: fails closed. A port is read
+// and dropped: the host decides.
 func cssImportHost(authority string, hosts map[string]bool) bool {
-	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
-		authority = authority[at+1:]
-	}
 	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
 		authority = authority[:end]
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		authority = authority[at+1:]
 	}
 	host, ok := cssHostOf(asciiLower(authority))
 	if !ok {
