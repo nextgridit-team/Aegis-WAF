@@ -10,7 +10,7 @@ import (
 
 // formatSpecifierRunRule is the detection pack rule for a directly-adjacent
 // run of printf-style format specifiers in a request value.
-const formatSpecifierRunRule = 600190
+const formatSpecifierRunRule = 600201
 
 // formatSpecifierRunAttacks are values that hold a directly-adjacent run of
 // two or more printf-style conversion specifiers, in the spellings the rule

@@ -323,6 +323,99 @@
       "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "msg=don%27t+%23tag",
       "note": "Contraction in front of a hashtag, no terminator."
+    },
+    {
+      "id": "atk-query-escape-run",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:it''s admin';-- }}&pass=x",
+      "note": "Query value: an escaped-quote run, quote, terminator, dashes."
+    },
+    {
+      "id": "atk-query-escape-run-backslash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:it\\' admin';-- }}&pass=x",
+      "note": "Query value: a backslash-escaped quote run, quote, terminator, dashes."
+    },
+    {
+      "id": "atk-query-escape-run-double-quote",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:a\"\"b admin\";-- }}&pass=x",
+      "note": "Query value: a doubled double-quote run, quote, terminator, dashes."
+    },
+    {
+      "id": "atk-form-escape-run-leading",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "user={{url:''admin';#}}&pass=x",
+      "note": "Form value: a leading escaped-quote pair, quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-json-escape-run",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"user": "it''s admin';#", "pass": "x"},
+      "note": "JSON value: an escaped-quote run, quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-multipart-escape-run",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [{"name": "user", "content": "rock''n roll';-- "}],
+      "note": "Multipart value: an escaped-quote run, quote, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-escape-run",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=it''s admin';-- "},
+      "note": "Cookie header as sent: an escaped-quote run in the value, quote, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-escape-run-double-quote",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=\"\" admin\";#"},
+      "note": "Cookie header as sent: a doubled double-quote run in the value, quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-cookie-encoded-escape-run",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=it%27%27s%20admin%27%3B--%20"},
+      "note": "Cookie value with an escaped-quote run and the shape percent-encoded once."
+    },
+    {
+      "id": "ben-query-doubled-quotes-prose",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:she said ''no''; #tag}}",
+      "note": "Prose with doubled quotes keeps white space before the sign."
+    },
+    {
+      "id": "ben-query-empty-quoted-note",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q={{url:quote=''; #note}}",
+      "note": "An empty quoted assignment carries no quote behind the terminator."
+    },
+    {
+      "id": "ben-cookie-doubled-quotes-prose",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "note=she said ''no''; #tag"},
+      "note": "Prose with doubled quotes inside a cookie value."
     }
   ]
 }

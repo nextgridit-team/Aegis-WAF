@@ -626,7 +626,7 @@ func (b *decisionBuilder) addManagedRules(result managedSignatureResult) {
 	names := managedRuleNames(b.selected.ManagedSet)
 	for _, id := range result.RuleIDs {
 		entry := explainRule{Layer: "managed_signatures", ID: int64(id), Name: names[id], Result: "matched"}
-		for _, part := range result.RuleParts[id] {
+		for _, part := range result.Targets[id] {
 			entry.Matched = append(entry.Matched, explainMatchFromPart(part))
 		}
 		b.addRule(entry)
