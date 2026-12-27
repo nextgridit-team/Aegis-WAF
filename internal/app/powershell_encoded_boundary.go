@@ -13,13 +13,16 @@ import "strings"
 // matches in the compiled engine only: it accepts a percent-encoded byte —
 // once or twice encoded — or the post-t:cmdLine residue of a backslash-hex
 // escape ("x0a") before the command name. The transform also drops the
-// backslash of a written-out escape, so the name of the shell can stand
-// directly behind the escape's letter; the patched name group accepts that
-// residue, and no other name inside a longer word. The stored set bytes,
-// digest, rule ids and confirmation behavior stay unchanged.
+// backslash of a written-out escape, so a command name can stand directly
+// behind the escape's letter; the patched boundary accepts that residue —
+// the letter of a written-out escape, or the remains of an escaped code
+// point written as "u000" and a digit — in front of every name of the rule,
+// not only the shell's own, while a name glued to an ordinary word or a
+// hyphen keeps the rule's plain boundary and does not match. The stored set
+// bytes, digest, rule ids and confirmation behavior stay unchanged.
 const (
 	powerShellRuleBoundary    = `(?i)(?:^|[^\-0-9a-z])(?:`
-	powerShellEncodedBoundary = `(?i)(?:^|[^\-0-9a-z]|%[0-9a-f]{2}|%[0-9a-f]{4}|x[0-9a-f]{2})(?:[a-z0-9]*[nrt]powershell(?:\.exe)?|`
+	powerShellEncodedBoundary = `(?i)(?:^|[^\-0-9a-z]|%[0-9a-f]{2}|%[0-9a-f]{4}|x[0-9a-f]{2})(?:[a-z0-9]*(?:[nrt]|u000[ad9]))?(?:`
 )
 
 // engineSignatureFiles returns the files compiled into the engine. For a CRS
