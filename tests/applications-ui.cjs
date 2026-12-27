@@ -608,7 +608,9 @@ const path = require("node:path");
     await page.getByRole("link", { name: "Open traffic dashboard" }).click();
     await page.locator("#dashboard-data .metric-grid").waitFor();
     assert.equal(
-      await page.getByLabel("Application", { exact: true }).inputValue(),
+      await page
+        .getByRole("combobox", { name: "Application", exact: true })
+        .inputValue(),
       "1",
     );
     await page.goBack();
@@ -954,7 +956,9 @@ const path = require("node:path");
       "Billing API",
     ]);
     assert.equal(limited.total, 11);
-    await page.getByLabel("Application", { exact: true }).selectOption("1");
+    await page
+      .getByRole("combobox", { name: "Application", exact: true })
+      .selectOption("1");
     await page.waitForFunction(
       () =>
         document.querySelectorAll(".dashboard-protection .protection-row")
