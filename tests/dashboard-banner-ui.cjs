@@ -92,6 +92,16 @@ const assert = require("node:assert/strict"),
     await page.reload();
     await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
     await page.locator("#dashboard-data").waitFor();
+    await page
+      .getByText("Add an application to see protection status.", { exact: true })
+      .waitFor();
+    await page
+      .getByText(
+        "No traffic in this time range. Connect an application to start seeing requests.",
+        { exact: true },
+      )
+      .waitFor();
+    assert.doesNotMatch(await page.locator("#view").innerText(), /proxy host/i);
     assert.equal(await page.getByRole("alert").count(), 0);
     assert.deepEqual(errors, []);
     console.log("dashboard banner: PASS");
