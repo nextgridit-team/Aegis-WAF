@@ -262,6 +262,16 @@ func (d *managedInspection) inspectDecodedValues(main types.Transaction) (bool, 
 		d.result.SAMLConfirmed = confirmSAML(candidates)
 		candidates = separateSAMLValues(candidates, d.options.ArgumentLimit)
 	}
+	// The joined element text of XML argument values (issue #738) is a
+	// derived value like a decoded layer: it rides the same inspection.
+	joined, xmlLimit := xmlTextCandidates(main)
+	if xmlLimit {
+		d.result.Inspection = "xml_limit"
+		if d.options.Mode == "block" {
+			return true, http.StatusForbidden
+		}
+	}
+	candidates = append(candidates, joined...)
 	return d.inspectCandidates(d.runtime.DecodeWAF, candidates)
 }
 
