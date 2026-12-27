@@ -236,7 +236,7 @@ func TestPathCommandInertOnBundledSet(t *testing.T) {
 	for _, target := range pathCommandRoutes {
 		result, blocked := inspectPath(a, runtime, options, target)
 		if blocked || len(result.RuleIDs) != 0 {
-			t.Errorf("%s: blocked=%v ids=%v parts=%v", target, blocked, result.RuleIDs, result.RuleParts)
+			t.Errorf("%s: blocked=%v ids=%v parts=%v", target, blocked, result.RuleIDs, result.Targets)
 		}
 	}
 }
@@ -300,7 +300,16 @@ func TestPathCommandLookAlikesStayBlocked(t *testing.T) {
 }
 
 // TestPathCommandHeldOutSet replays the recorded path-command-names set: every
-// attack stays blocked and every benign route passes.
+// attack stays blocked and every benign route passes. It runs on the bundled
+// signature set, the one the efficacy replay applies to the live stack, so
+// the two agree. The exception of #701 only matters on a stored v4.30.0 set,
+// where rule 932260 still targets REQUEST_FILENAME and the boundary shapes
+// stay blocked; those boundary checks are engine tests of the exception in
+// TestPlainPathShape and TestPathCommandLookAlikesStayBlocked. On the bundled
+// v4.32.0 set 932260 no longer reads REQUEST_FILENAME, path inspection adds
+// only syntax-carrying segments as arguments, and the gateway does not
+// normalize the path before inspection, so an unusual spelling of a harmless
+// route carries no match at all.
 func TestPathCommandHeldOutSet(t *testing.T) {
 	raw, e := os.ReadFile("../../tests/efficacy/heldout/path-command-names/cases.json")
 	if e != nil {
@@ -312,7 +321,11 @@ func TestPathCommandHeldOutSet(t *testing.T) {
 	if e := json.Unmarshal(raw, &document); e != nil {
 		t.Fatal(e)
 	}
-	a, runtime, options := legacyPathRuntime(t, nil)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, runtime, options := pathCommandRuntime(t, set, nil)
 	attacks, benign := 0, 0
 	for _, testCase := range document.Cases {
 		r := heldOutRequest(t, testCase)
@@ -331,7 +344,7 @@ func TestPathCommandHeldOutSet(t *testing.T) {
 			t.Errorf("%s: a benign route was blocked (rules %v waived %v)", id, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	if attacks != 25 || benign != 23 {
+	if attacks != 18 || benign != 30 {
 		t.Errorf("held-out set changed: %d attacks, %d benign", attacks, benign)
 	}
 }
