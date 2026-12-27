@@ -58,6 +58,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import efficacy_heldout_status
 import protection_variations
 
+def positive_int(value):
+    """Parse a positive integer option value."""
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a positive integer") from error
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--image", default="aegis-waf:efficacy", help="Aegis image tag (built from this checkout unless --no-build)")
 parser.add_argument("--no-build", action="store_true", help="skip building the image, require --image to exist")
@@ -66,7 +77,7 @@ parser.add_argument("--heldout-only", action="store_true",
                     help="skip GoTestWAF and the legit corpus; run only tests/efficacy/heldout/ and write heldout-report.json")
 parser.add_argument("--variations", action="store_true",
                     help="also replay generated value variations (recorded values in four forms, commands with prefixes, separators and options) and record inspection completeness and harmless control values")
-parser.add_argument("--max-variations", type=int, default=protection_variations.MAX_VARIATION_TOTAL,
+parser.add_argument("--max-variations", type=positive_int, default=protection_variations.MAX_VARIATION_TOTAL,
                     help="upper bound on generated value variations for --variations (default: %(default)s)")
 args = parser.parse_args()
 if args.heldout_only and args.variations:

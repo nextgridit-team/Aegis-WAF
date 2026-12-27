@@ -200,11 +200,22 @@ def _add_recorded_requests(requests: list[dict], values: list[dict], budget: int
     if budget <= 0 or not values:
         return 0
     selected = _spread(values, max(1, budget // len(FORMS)))
+    added = 0
+    values_used = 0
     for entry in selected:
+        entry_added = False
         for form in FORMS:
+            if added >= budget:
+                break
             _append_request(requests, _form_spec(entry["value"], entry["id"], form),
                             "recorded", "var")
-    return len(selected)
+            added += 1
+            entry_added = True
+        if entry_added:
+            values_used += 1
+        if added >= budget:
+            break
+    return values_used
 
 
 def _add_command_requests(requests: list[dict], values: list[dict], limit: int) -> tuple[int, int]:

@@ -11,6 +11,7 @@ Run with: python3 tests/protection_variations_test.py
 
 import base64
 import importlib.util
+import subprocess
 import sys
 import unittest
 import urllib.parse
@@ -126,6 +127,24 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(controls), len(variations.CONTROL_VALUES) * len(variations.CONTROL_FORMS))
         self.assertTrue(all(request["id"].startswith("control-") for request in controls))
 
+    def test_small_caps_below_form_count_hold(self):
+        values = [{"id": f"recorded-{index:04d}", "value": f"value {index}; dig probe.example.com"}
+                  for index in range(40)]
+        for cap in (1, 2, 3, 4, 5):
+            plan = variations.build_plan(values, max_variations=cap)
+            cases = [request for request in plan["requests"] if request["group"] != "control"]
+            self.assertLessEqual(len(cases), cap)
+            self.assertEqual(len(cases), cap)
+            self.assertGreaterEqual(plan["meta"]["recorded_values_used"], 1)
+
+    def test_small_cap_holds_for_recorded_values_without_commands(self):
+        values = [{"id": f"recorded-{index:04d}", "value": f"value {index}"}
+                  for index in range(10)]
+        for cap in (1, 2, 3):
+            plan = variations.build_plan(values, max_variations=cap)
+            cases = [request for request in plan["requests"] if request["group"] != "control"]
+            self.assertEqual(len(cases), cap)
+
     def test_plan_ids_are_unique_and_deterministic(self):
         values = variations.recorded_values(sample_sets())
         first = variations.build_plan(values, max_variations=40)
@@ -158,6 +177,17 @@ class PlanTest(unittest.TestCase):
         control_values = {request["value"] for request in plan["requests"]
                           if request["group"] == "control"}
         self.assertTrue(control_values <= set(variations.CONTROL_VALUES))
+
+
+class CliValidationTest(unittest.TestCase):
+    def test_efficacy_rejects_non_positive_max_variations_as_usage_error(self):
+        for bad in ("0", "-3", "text"):
+            proc = subprocess.run(
+                [sys.executable, str(TESTS / "efficacy.py"), "--max-variations", bad],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("must be a positive integer", proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr + proc.stdout)
 
 
 class RealHeldoutTest(unittest.TestCase):
