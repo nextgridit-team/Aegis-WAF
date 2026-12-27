@@ -1499,6 +1499,13 @@ input[type="checkbox"] {
 .rule-intro {
   margin: 0 0 24px;
 }
+.rule-effect {
+  margin-top: 4px;
+  color: var(--warn);
+}
+.notice.rule-effect-warning {
+  margin-top: 12px;
+}
 .rule-condition {
   padding: 15px;
   border: 1px solid var(--line);
@@ -2701,3 +2708,12 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
   .live-page.analyst .live-scroll tr.live-det > td { display:block; }
 }
 @media(prefers-reduced-motion:reduce) { .live-page *, .live-page *::before, .live-page *::after { animation:none !important; transition:none !important; } }
+
+
+.proposal-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.proposal-section {
+  margin: 20px 0 8px;
+}

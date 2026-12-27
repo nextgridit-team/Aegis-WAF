@@ -135,7 +135,7 @@ func neutralTimeStrict(pattern *regexp.Regexp, files signatureFS, value string) 
 		if !sentenceTimeBoundary(value, at[1]) {
 			continue
 		}
-		wordStart, ok := sentenceTimeTokenPosition(value, at[0], set)
+		wordStart, ok := sentenceTimeTokenPosition(value, at[0], set, sentenceTimeNotPhrase)
 		if !ok {
 			continue
 		}
