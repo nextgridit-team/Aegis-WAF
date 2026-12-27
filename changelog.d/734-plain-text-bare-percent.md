@@ -1,0 +1,8 @@
+---
+category: Changed
+title: A bare percent sign beside an equals sign in a text/plain body stays literal text
+---
+
+- **Prose with a literal percent sign passes by default.** A `text/plain` body that holds an ordinary percentage next to any `=` character, such as `72% rated the programme good or excellent (n=84).`, was refused with HTTP 400 and rule 200002 (`inspection: complete`, reason `request body failed to parse`): the plain-text field view decoded every text holding a `=` as form fields with URL percent decoding, and a `%` not followed by two hexadecimal digits made the body processor return a parse error. In a `text/plain` body no form parser downstream reads a percent sign as an escape, so the field view now decodes valid `%XX` escapes as before and keeps any other percent sign as literal text (#734). The whole text is still exposed as `text_document` and the field values are still inspected, so a SQL, shell or XSS payload in such a body still blocks. Field parsing stays bounded by the argument limit (too many fields is still refused as an unparseable body) and is linear in the body length.
+- **What still blocks.** `application/x-www-form-urlencoded` bodies with a raw semicolon or an invalid percent escape still receive rule 200002 and HTTP 400 under the decision of #511, and query strings keep the rule of #510.
+- **Upgrade note.** On by default for every policy with managed signatures, including existing ones. Setting `managed_signatures.text_media_types` to `off` restores the previous refusal of `text/plain` bodies (920420), together with CSV, TSV and the other browser media types.

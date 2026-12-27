@@ -156,6 +156,7 @@ var nonPackClasses = map[string]bool{
 	"template-placeholders": true, // #305 template confirmation: ${name} texts, not pack rules
 	"http-version-text":     true, // #314 protocol mentions: HTTP versions in text beside split responses and requests, not pack rules
 	"plain-text-documents":  true, // #665 INI, TOML and N-Triples documents sent as text/plain: body format handling, not pack rules
+	"plain-text-percent":    true, // #734 bare percent sign beside = in text/plain: body format handling, not pack rules
 }
 
 // testCaseString reads an optional string field from a recorded held-out
