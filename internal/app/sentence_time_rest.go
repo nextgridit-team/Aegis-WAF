@@ -75,7 +75,7 @@ func cachedSentenceNames(pattern *regexp.Regexp) (*sentenceTimeNameSet, bool) {
 func newSentenceTimeNameSet(pattern *regexp.Regexp, files signatureFS) *sentenceTimeNameSet {
 	set := &sentenceTimeNameSet{names: map[string]struct{}{}}
 	for name := range sentenceTimeShellNames(files) {
-		if !pattern.MatchString("time "+name+" x") && !pattern.MatchString("time "+name+")") {
+		if !sentencePatternProbe(pattern, "time "+name+" x") && !sentencePatternProbe(pattern, "time "+name+")") {
 			continue
 		}
 		folded := sentenceTimeFolded(name)

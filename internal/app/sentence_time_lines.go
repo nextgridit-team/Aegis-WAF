@@ -365,7 +365,7 @@ func sentenceTimeSafe(pattern *regexp.Regexp, names map[string]struct{}, rest st
 	if _, ok := names[strings.ToLower(word)]; ok {
 		return false
 	}
-	return pattern == nil || !pattern.MatchString("x; "+regexp.QuoteMeta(word)+" x")
+	return pattern == nil || !sentencePatternProbe(pattern, "x; "+regexp.QuoteMeta(word)+" x")
 }
 
 // sentenceTimeSpaced turns every Unicode space other than a line break into an
