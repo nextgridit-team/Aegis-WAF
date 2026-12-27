@@ -7515,6 +7515,906 @@
       "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "subject=This+weekend+at+the+club&text=This+weekend%3A+the+first+team+plays+at+home+on+Sunday+at+14%3A00%3B+the+youth+team+travels+to+Springfield+%28bus+leaves+11%3A15%29.",
       "note": "Club newsletter paragraph."
+    },
+    {
+      "id": "farm-001",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/farm/fields/4/notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "field=Field+4+%28north%29&crop=winter+wheat&sown=2026-10-12&seed_rate=180+kg%2Fha&nitrogen=60+kg+N%2Fha+on+2027-03-02&status=emerged%2C+even",
+      "note": "Winter wheat field note with seed and fertiliser rates."
+    },
+    {
+      "id": "farm-002",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/api/harvest/2026",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"field": "Field 4 (north)", "crop": "winter wheat", "area_ha": 12.4, "yield_t": 82.6, "moisture_pct": 13.2, "protein_pct": 11.8, "date": "2027-08-14"},
+      "note": "Harvest yield record of one field."
+    },
+    {
+      "id": "farm-003",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/api/livestock/movements",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-18", "herd": "dairy-1", "from": "Barn A", "to": "Pasture 2", "animals": [{"ear_tag": "DE-0123-4567-89", "sex": "f", "age_months": 46}, {"ear_tag": "DE-0123-4567-90", "sex": "f", "age_months": 38}]},
+      "note": "Cattle movement record between barn and pasture."
+    },
+    {
+      "id": "farm-004",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/farm/animals/0412/treatment",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "animal=Cow+0412&finding=mild+lameness%2C+left+hind&action=hoof+trimmed&withdraw=milk+3+days&date=2026-12-15",
+      "note": "Veterinary treatment note for one cow."
+    },
+    {
+      "id": "farm-005",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/api/machinery/service",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"machine": "Tractor T3", "hours": 486.5, "task": "engine oil and filter change", "oil": "15W-40", "filter_part": "EX-4412", "next_hours": 750, "date": "2026-12-10"},
+      "note": "Tractor service log entry."
+    },
+    {
+      "id": "farm-006",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/api/feed/rations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"group": "dairy-1", "count": 42, "silage_kg_per_day": 22, "concentrate_kg_per_day": 4, "mineral_g_per_day": 120, "water": "ad libitum"},
+      "note": "Daily feed ration for the dairy herd."
+    },
+    {
+      "id": "farm-007",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/farm/scouting/2026-12-16",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "field=Field+7&crop=oilseed+rape&pest=aphids&per_plant=0+to+2&plants_checked=25&action=no+treatment%2C+check+again+in+7+days",
+      "note": "Crop scouting note with pest counts."
+    },
+    {
+      "id": "farm-008",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/api/milk/collections",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"tank": "T1", "litres": 1840, "fat_pct": 4.12, "protein_pct": 3.41, "collected": "2026-12-18T06:20:00+01:00", "carrier": "Example Dairy Co-op"},
+      "note": "Milk tank collection record."
+    },
+    {
+      "id": "farm-009",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/farm/orchard/spray-record",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "block=Orchard+B&product=Example+sulphur+80+WG&rate=2.4+kg%2Fha&water=400+l%2Fha&wind=1.8+m%2Fs&operator=Kim+Moss&date=2026-12-12",
+      "note": "Orchard spray record with rate and weather."
+    },
+    {
+      "id": "farm-010",
+      "category": "Farming and livestock records",
+      "method": "POST",
+      "path": "/api/irrigation/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"field": "Field 4 (north)", "soil_moisture_pct": 24, "applied_mm": 18, "method": "hose reel", "note": "Applied over 5 hours; rain expected Thursday."},
+      "note": "Irrigation note for one field."
+    },
+    {
+      "id": "mfg-001",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/api/work-orders/4711",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"order": "WO-4711", "product": "Pump housing", "qty": 250, "due": "2027-01-15", "bom": [{"part": "ALU-6082", "qty": 0.42, "unit": "kg"}, {"part": "GSK-118", "qty": 1, "unit": "pcs"}, {"part": "BOLT-M8-30", "qty": 4, "unit": "pcs"}]},
+      "note": "Work order with bill of materials."
+    },
+    {
+      "id": "mfg-002",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/mes/torque-records",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "station=S4&fastener=M8+hex+bolt&torque=24+Nm&angle=90%C2%B0+%28%C2%B15%C2%B0%29&tool=TQ-07&operator=Ana+Ruiz",
+      "note": "Torque specification from the assembly station."
+    },
+    {
+      "id": "mfg-003",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/api/quality/checks",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"lot": "L-2026-114", "feature": "outer diameter", "nominal_mm": 12.0, "tolerance_mm": "±0.05", "measured_mm": 12.03, "result": "pass", "inspector": "Lee Park"},
+      "note": "Dimensional check with tolerance and measurement."
+    },
+    {
+      "id": "mfg-004",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/quality/non-conformances",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "batch=2026-114&defect=bore+oversize&affected=2+of+250+parts&measured=0.08+mm&disposition=rework&reported_by=Ana+Ruiz",
+      "note": "Non-conformance report for a batch."
+    },
+    {
+      "id": "mfg-005",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/api/machines/setup",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"machine": "CNC-2", "program": "PumpHousing-OP30", "spindle_rpm": 12000, "feed_mm_rev": 0.15, "coolant": "on", "fixture": "FX-221"},
+      "note": "CNC setup sheet for one operation."
+    },
+    {
+      "id": "mfg-006",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/mes/paint-line/settings",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "line=Paint+line+1&oven_temp=180+%C2%B0C&line_speed=2.5+m%2Fmin&film_thickness=60%E2%80%9380+%C2%B5m&colour=RAL+7035",
+      "note": "Powder-coat line settings."
+    },
+    {
+      "id": "mfg-007",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/mes/instructions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "order=WO-4711&step=3%29+Fit+the+gasket%2C+then+tighten+the+four+screws+in+a+cross+pattern.&checked_by=Sam+O%27Reed",
+      "note": "Assembly instruction excerpt with a numbered step."
+    },
+    {
+      "id": "mfg-008",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/api/packaging/specs",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"carton_mm": "400 x 300 x 250", "pieces_per_carton": 12, "weight_kg": 8.4, "labels": ["article label on the front", "batch label on the back"]},
+      "note": "Carton and label specification."
+    },
+    {
+      "id": "mfg-009",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/mes/quality/results.csv",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "lot,feature,measured_mm,tolerance_mm,result\nL-2026-114,diameter,12.03,0.05,pass\nL-2026-114,length,40.02,0.10,pass\nL-2026-114,thread depth,9.96,0.05,fail\n",
+      "note": "CSV export of inspection measurements."
+    },
+    {
+      "id": "mfg-010",
+      "category": "Manufacturing work orders and quality checks",
+      "method": "POST",
+      "path": "/mes/shift-handover",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "line=Line+2&shift=late&summary=Line+stopped+twice+for+sensor+cleaning.&stops=21%3A14%E2%80%9321%3A26+and+03%3A05%E2%80%9303%3A18&open=Check+conveyor+belt+tension+on+Monday.",
+      "note": "Shift handover note with downtime entries."
+    },
+    {
+      "id": "lab-001",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/samples",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sample_id": "S-2026-04117", "matrix": "drinking water", "received": "2026-12-15T09:10:00Z", "tests": ["pH", "conductivity", "nitrate"], "priority": "routine"},
+      "note": "Sample registration with matrix and requested tests."
+    },
+    {
+      "id": "lab-002",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/samples/S-2026-04117/protocol",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "method=spectrophotometric+assay&incubation=37+%C2%B0C+for+24+h&readout=absorbance+at+450+nm&operator=Mira+Lindqvist",
+      "note": "Assay protocol note."
+    },
+    {
+      "id": "lab-003",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/reagents",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"reagent": "PBS 1×", "ph": 7.4, "volume_ml": 500, "lot": "RB-2026-881", "prepared_by": "Wei Zhang", "expires": "2027-01-14"},
+      "note": "Reagent preparation record with lot numbers."
+    },
+    {
+      "id": "lab-004",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/instruments/log",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "instrument=Centrifuge+C2&speed=4000+rpm&duration=10+min&temp=4+%C2%B0C&autoclave=121+%C2%B0C+for+15+min+afterwards",
+      "note": "Instrument run log entry."
+    },
+    {
+      "id": "lab-005",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/chain-of-custody",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"sample_id": "S-2026-04117", "collected_by": "Kim Moss", "collected_at": "2026-12-15T07:45:00Z", "received_by": "Ana Ruiz", "storage": "2–8 °C", "seal": "intact"},
+      "note": "Chain of custody record."
+    },
+    {
+      "id": "lab-006",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/results/S-2026-04117",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "parameter=nitrate&value=0.42+mg%2FL&limit=%E2%89%A4+0.50+mg%2FL&verdict=within+limit&analyst=Mira+Lindqvist",
+      "note": "Result report with a limit comparison."
+    },
+    {
+      "id": "lab-007",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/gel-notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "marker=100%E2%80%931000+bp&band=~480+bp&lane=3&loading=5+%C2%B5l&comment=single+clean+band",
+      "note": "Gel electrophoresis note."
+    },
+    {
+      "id": "lab-008",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/chemicals/inventory",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"chemical": "ethanol 70%", "stock_ml": 1200, "location": "cabinet 2, shelf B", "checked": "2026-12-14", "hazard": "flammable"},
+      "note": "Chemical inventory entry."
+    },
+    {
+      "id": "lab-009",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/microscopy",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "sample=S-2026-04117&magnification=400%C3%97&field=10+fields&count=2+to+4+per+field&comment=no+visible+fibres+or+debris",
+      "note": "Microscopy observation note."
+    },
+    {
+      "id": "lab-010",
+      "category": "Laboratory sample tracking",
+      "method": "POST",
+      "path": "/lims/disposal",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "batch=B-2026-182&method=autoclave&cycle=121+%C2%B0C+for+30+min&by=Sam+O%27Reed&date=2026-12-16",
+      "note": "Disposal record for one sample set."
+    },
+    {
+      "id": "utl-001",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/api/meters/electricity/readings",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"meter": "E-10042", "read_at": "2026-12-01", "reading_kwh": 18452.6, "source": "smart meter"},
+      "note": "Monthly electricity meter reading."
+    },
+    {
+      "id": "utl-002",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/utility/gas/readings",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "meter=G-2271&date=2026-12-01&reading=1248.35+m%C2%B3&customer=Moss+%26+Reed+Ltd",
+      "note": "Customer-submitted gas meter reading."
+    },
+    {
+      "id": "utl-003",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/api/solar/inverters/7/status",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"inverter": "INV-7", "today_kwh": 14.2, "export_kwh": 6.8, "peak_w": 3120, "status": "normal", "date": "2026-12-19"},
+      "note": "Solar inverter daily summary."
+    },
+    {
+      "id": "utl-004",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/utility/outages",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "location=Pole+14%2C+Mill+Road&affected=about+120+customers&since=2026-12-19+06%3A42&cause=suspected+cable+fault&crew=Crew+B",
+      "note": "Outage report from a field technician."
+    },
+    {
+      "id": "utl-005",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/api/water/consumption",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"meter": "W-881", "period": "2026-11", "m3": 42.6, "leak_flag": false, "read_by": "automated"},
+      "note": "Water consumption record."
+    },
+    {
+      "id": "utl-006",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/api/tariffs/notes",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"plan": "Time-of-use", "peak_kwh": 0.31, "offpeak_kwh": 0.19, "currency": "EUR", "note": "Peak hours 07:00–22:00 on weekdays; weekend off-peak all day."},
+      "note": "Tariff note saved by the billing administrator."
+    },
+    {
+      "id": "utl-007",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/api/heat-pumps/service",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"unit": "HP-3", "flow_c": 38, "return_c": 31, "pressure_bar": 1.8, "checked": "2026-12-17", "note": "No leaks; filter cleaned."},
+      "note": "Heat-pump service readings."
+    },
+    {
+      "id": "utl-008",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/utility/streetlights/faults",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "lamp=Lamp+7%2C+Oak+Street&problem=on+during+the+day&reported_by=Kim+Moss&phone=%2B49+30+555+0142",
+      "note": "Streetlight fault report."
+    },
+    {
+      "id": "utl-009",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/api/meters/exchanges",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"old_serial": "E-10042", "new_serial": "E-20117", "seal": "SL-88421", "appointment": "2026-12-22T09:00:00+01:00", "technician": "Sam O'Reed"},
+      "note": "Meter exchange order."
+    },
+    {
+      "id": "utl-010",
+      "category": "Energy and utility meter readings",
+      "method": "POST",
+      "path": "/utility/billing/adjustments",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "account=AC-44821&credit=34.50+EUR&reason=3+days+without+supply&period=2026-11-18+to+2026-11-20&approved_by=Ana+Ruiz",
+      "note": "Billing adjustment after a supply outage."
+    },
+    {
+      "id": "vet-001",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/api/patients",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"patient": "Milo", "species": "dog", "breed": "beagle", "weight_kg": 14.2, "owner": "Mira Lindqvist", "born": "2021-04-09"},
+      "note": "Patient record for a dog."
+    },
+    {
+      "id": "vet-002",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/clinic/vaccinations",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=Milo&vaccine=rabies&batch=X204&given=2026-12-02&next_due=2027-12-02&vet=Wei+Zhang",
+      "note": "Vaccination entry with batch and next due date."
+    },
+    {
+      "id": "vet-003",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/clinic/prescriptions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=Milo&drug=amoxicillin&dose=15+mg%2Fkg+twice+daily+for+5+days&tablets=250+mg&dispensed=20+tablets",
+      "note": "Prescription note with a weight-based dose."
+    },
+    {
+      "id": "vet-004",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/clinic/surgery-notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=Luna&procedure=neutering&anaesthesia=13%3A40%E2%80%9314%3A25&recovery=normal%2C+discharged+16%3A30&vet=Ana+Ruiz",
+      "note": "Surgery note with anaesthesia times."
+    },
+    {
+      "id": "vet-005",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/clinic/dental",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=Luna&findings=mild+tartar+on+108+and+208&treatment=scale+and+polish&anaesthesia=isoflurane&next=recheck+in+12+months",
+      "note": "Dental scale and polish note."
+    },
+    {
+      "id": "vet-006",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/api/lab-results",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"patient": "Milo", "test": "ALT", "value": 68, "unit": "U/L", "reference": "10–100", "dated": "2026-12-18", "comment": "unremarkable"},
+      "note": "Laboratory result with reference range."
+    },
+    {
+      "id": "vet-007",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/api/appointments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"clinic": "Exampleton Vets", "date": "2026-12-22", "slots": [{"time": "09:00", "patient": "Milo", "reason": "vaccination"}, {"time": "09:30", "patient": "Luna", "reason": "dental check"}, {"time": "10:00", "patient": "Bella", "reason": "ear infection"}]},
+      "note": "Appointment schedule for one morning."
+    },
+    {
+      "id": "vet-008",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/clinic/boarding-notes",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=Bella&feeding=06%3A30+and+17%3A30&walks=07%3A00+and+16%3A00&mood=settled&note=Ate+all+meals%3B+no+medication+given.",
+      "note": "Boarding care report."
+    },
+    {
+      "id": "vet-009",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/api/microchips",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"patient": "Milo", "chip": "900123456789012", "implanted": "2021-07-14", "registry": "Example Pet Registry", "owner_contact": "mira.lindqvist@example.com"},
+      "note": "Microchip registration record."
+    },
+    {
+      "id": "vet-010",
+      "category": "Veterinary clinic records",
+      "method": "POST",
+      "path": "/clinic/invoices",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "patient=Milo&consultation=35.00&vaccination=28.00&total=63.00+EUR&paid=card&date=2026-12-02",
+      "note": "Clinic invoice summary."
+    },
+    {
+      "id": "pay-001",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/api/timesheets/2026-W50",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"employee": "Ana Ruiz", "week": "2026-W50", "days": [{"date": "2026-12-14", "hours": 7.5, "project": "PRJ-12"}, {"date": "2026-12-15", "hours": 7.5, "project": "PRJ-12"}, {"date": "2026-12-16", "hours": 8.0, "project": "PRJ-14"}, {"date": "2026-12-17", "hours": 7.5, "project": "PRJ-14"}, {"date": "2026-12-18", "hours": 7.5, "project": "PRJ-12"}]},
+      "note": "Weekly timesheet of one employee."
+    },
+    {
+      "id": "pay-002",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/hr/leave/requests",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "employee=Lee+Park&type=annual+leave&from_date=2026-12-27&to_date=2026-12-31&days=5&approved_by=Kim+Moss",
+      "note": "Annual leave request."
+    },
+    {
+      "id": "pay-003",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/api/payroll/adjustments",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"employee": "Sam O'Reed", "period": "2026-12", "night_hours": 38.5, "rate_pct": 125, "note": "Approved by shift supervisor."},
+      "note": "Payroll adjustment for night shifts."
+    },
+    {
+      "id": "pay-004",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/hr/overtime",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "employee=Ana+Ruiz&date=2026-12-19&hours=9.5&rate=125%25&reason=month-end+stock+count&approved_by=Kim+Moss",
+      "note": "Overtime note for one day."
+    },
+    {
+      "id": "pay-005",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/hr/expenses",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "employee=Sam+O%27Reed&distance=212+km&rate=0.30+EUR%2Fkm&total=63.60+EUR&purpose=site+visits+17%E2%80%9318+December",
+      "note": "Mileage expense claim."
+    },
+    {
+      "id": "pay-006",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/api/onboarding",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"employee": "Mira Lindqvist", "start": "2027-01-04", "department": "Operations", "items": ["employment contract signed", "laptop ordered", "badge requested", "pension form sent"]},
+      "note": "New starter checklist."
+    },
+    {
+      "id": "pay-007",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/hr/sick-leave",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "employee=Wei+Zhang&from_date=2026-12-08&to_date=2026-12-09&days=2&note=Doctor%27s+note+received.",
+      "note": "Sick leave entry."
+    },
+    {
+      "id": "pay-008",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/api/salary-bands",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"band": "G5", "min": 48200, "max": 61400, "currency": "EUR", "reviewed": "2026-01-01"},
+      "note": "Salary band reference data."
+    },
+    {
+      "id": "pay-009",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/hr/pension/contributions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "employee=Lee+Park&employee_pct=4.5&employer_pct=6.0&scheme=Example+Group+Pension&effective=2027-01-01",
+      "note": "Pension contribution setting."
+    },
+    {
+      "id": "pay-010",
+      "category": "Payroll and timesheets",
+      "method": "POST",
+      "path": "/hr/rota",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "week=2026-W51&early=06%3A00%E2%80%9314%3A00&late=14%3A00%E2%80%9322%3A00&note=Kim+off+Thursday%3B+Ana+covers+the+late+shift.",
+      "note": "Weekly rota note."
+    },
+    {
+      "id": "evt-001",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/events/2027/sessions",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Reading+logs+without+a+dashboard&track=Operations&abstract=A+practical+look+at+what+we+learned+from+three+years+of+error+budgets%3A+what+helped%2C+what+did+not%2C+and+how+we+decided+to+keep+going.&speaker=Wei+Zhang",
+      "note": "Conference session abstract submission."
+    },
+    {
+      "id": "evt-002",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/api/speakers/12",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"name": "Mira Lindqvist", "role": "Head of Platform, Example Labs", "bio": "Mira founded Example Labs' platform team in 2019 and now works on reliability tooling and developer experience."},
+      "note": "Speaker biography."
+    },
+    {
+      "id": "evt-003",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/api/conferences/2027/schedule",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"day": "2027-05-11", "sessions": [{"start": "09:00", "room": "Hall A", "title": "Opening keynote", "track": "Main"}, {"start": "10:30", "room": "Room B", "title": "Operational dojos", "track": "Operations"}, {"start": "13:30", "room": "Room C", "title": "Hands-on: log pipelines", "track": "Workshops"}]},
+      "note": "Programme schedule with rooms and tracks."
+    },
+    {
+      "id": "evt-004",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/events/2027/register",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "name=Sam+O%27Reed&email=sam.oreed%40example.com&ticket=two-day&dietary=vegetarian&invoice=Exampleton+Systems+Ltd",
+      "note": "Attendee registration form."
+    },
+    {
+      "id": "evt-005",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/events/2027/workshops/3",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "title=Build+a+small+log+parser&length=2+hours&description=Bring+a+laptop%3B+we+will+build+a+small+app+%282+hours%29+that+reads+lines+from+a+file+and+prints+a+summary+table.",
+      "note": "Workshop description for the programme."
+    },
+    {
+      "id": "evt-006",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/api/catering/orders",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "ExampleConf 2027", "day": "2027-05-11", "lunches": 60, "vegetarian": 12, "vegan": 4, "gluten_free": 3, "delivery": "08:00"},
+      "note": "Catering order for the conference day."
+    },
+    {
+      "id": "evt-007",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/events/2027/sponsors",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "company=Moss+%26+Reed+Ltd&package=silver&booth=3+m+%C3%97+2+m&contact=Kim+Moss&logo=https%3A%2F%2Fwww.example.com%2Flogo.svg",
+      "note": "Sponsor booth application."
+    },
+    {
+      "id": "evt-008",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/api/volunteers/briefing",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"event": "ExampleConf 2027", "doors": "08:00", "briefing": "08:30", "tasks": ["badge desk", "room stewards", "microphone handover"], "lead": "Ana Ruiz"},
+      "note": "Volunteer briefing note."
+    },
+    {
+      "id": "evt-009",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/events/2027/feedback-summary",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "72% rated the programme good or excellent (n=84). The workshops were praised; the lunch break was too short for the main hall.\n",
+      "note": "Feedback summary paragraph."
+    },
+    {
+      "id": "evt-010",
+      "category": "Events and conferences",
+      "method": "POST",
+      "path": "/events/2027/av-checklist",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "room=Room+B&display=projector+1920%C3%971080&audio=2+handheld+mics&inputs=HDMI+and+USB-C&notes=Test+the+clicker+before+the+first+session.",
+      "note": "Audio-visual checklist for Room B."
+    },
+    {
+      "id": "prt-001",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/api/print-jobs",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"job": "PJ-2291", "title": "Autumn catalogue", "copies": 500, "format": "A5", "colour": "4/4", "paper": "115 gsm uncoated", "finish": "saddle stitch"},
+      "note": "Print job specification."
+    },
+    {
+      "id": "prt-002",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/print/proofs/2291",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "job=PJ-2291&decision=approved+with+one+correction&note=Fix+the+typo+in+the+caption+on+page+12%2C+then+print.&approved_by=Kim+Moss",
+      "note": "Proof approval note."
+    },
+    {
+      "id": "prt-003",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/api/paper-stock",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"paper": "Munken Pure 100 gsm", "colour": "cream", "certification": "FSC Mix", "sheets_in_stock": 6400, "warehouse": "Bay 2"},
+      "note": "Paper stock note."
+    },
+    {
+      "id": "prt-004",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/print/jobs/2291/ink",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "job=PJ-2291&cyan=18%25&magenta=6%25&yellow=0%25&black=92%25&total=116%25&checked_by=preflight",
+      "note": "Ink coverage figures from the preflight report."
+    },
+    {
+      "id": "prt-005",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/print/imposition/2291",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "32-page signature; 4 sheets of 8 pages; creep 0.15 mm.\nSheet 1 carries pages 1-8 and 25-32.\n",
+      "note": "Imposition plan summary."
+    },
+    {
+      "id": "prt-006",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/api/deliveries",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"job": "PJ-2291", "pallets": 4, "weight_kg": 1260, "dock": 3, "slot": "2027-02-03T09:00:00+01:00", "carrier": "Example Freight"},
+      "note": "Delivery note for printed books."
+    },
+    {
+      "id": "prt-007",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/print/image-checks",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "item=front+cover&resolution=300+dpi&pixels=2480%C3%973508&spine_mm=8&status=ok",
+      "note": "Image resolution check for the cover."
+    },
+    {
+      "id": "prt-008",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/api/books/isbn",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"isbn": "978-1-964-12345-6", "title": "Lights of the Coast", "author": "D. Moss", "price": "14.90 EUR", "pages": 224, "published": "2027-03-01"},
+      "note": "Catalogue metadata for one title."
+    },
+    {
+      "id": "prt-009",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/print/binding-options",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "job=PJ-2291&binding=hardcover&cover=linen+wrap&title_finish=foil&headband=blue+and+white&spine_width=8+mm",
+      "note": "Binding specification."
+    },
+    {
+      "id": "prt-010",
+      "category": "Print and publishing production",
+      "method": "POST",
+      "path": "/print/reprints/2291",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "job=PJ-2291&quantity=300&plates=same+plates&change=correct+the+year+on+the+imprint+page&ship_by=2027-04-20",
+      "note": "Reprint instruction note."
+    },
+    {
+      "id": "wth-001",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/api/stations/3/observations",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"station": "ST-3", "at": "2026-12-19T06:00:00Z", "temp_c": -3.4, "wind_dir_deg": 240, "wind_ms": 5.2, "pressure_hpa": 1014, "rh_pct": 86},
+      "note": "Automatic weather station observation."
+    },
+    {
+      "id": "wth-002",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/weather/forecast-text",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "region=Exampleton+and+district&valid=2026-12-19&text=Light+rain+before+noon%2C+clearing+later+%28max+9+%C2%B0C%29.+Wind+west+to+southwest%2C+moderate.",
+      "note": "Short regional forecast text."
+    },
+    {
+      "id": "wth-003",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/api/tides/2026-12-19",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"port": "Example Harbour", "date": "2026-12-19", "high": [{"time": "04:12", "m": 3.8}, {"time": "16:34", "m": 3.6}], "low": [{"time": "10:20", "m": 0.7}, {"time": "22:48", "m": 0.9}]},
+      "note": "Tide table for one day."
+    },
+    {
+      "id": "wth-004",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/api/air-quality",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"station": "AQ-7", "at": "2026-12-19T08:00:00Z", "pm25_ug_m3": 12, "no2_ug_m3": 21, "index": 42, "band": "good"},
+      "note": "Air quality reading for one station."
+    },
+    {
+      "id": "wth-005",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/hydrology/river-levels",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "gauge=Springfield+Weir&level=1.84+m&change=%2B0.06+m%2Fh&warning_level=2.50+m&measured=2026-12-19+07%3A00",
+      "note": "River gauge reading with warning level."
+    },
+    {
+      "id": "wth-006",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/api/snow/reports",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"site": "Hilltop Pass", "at": "2026-12-18T06:00:00Z", "new_cm": 14, "total_cm": 46, "note": "Drifting on the north side; road cleared at 08:15."},
+      "note": "Snowfall report."
+    },
+    {
+      "id": "wth-007",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/weather/monthly-summary",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "December total: 84.6 mm (127% of the long-term mean).\nWettest day: 14 December with 18.2 mm.\n",
+      "note": "Monthly rainfall summary."
+    },
+    {
+      "id": "wth-008",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/weather/metar/EGXX",
+      "headers": {"Content-Type": "text/plain"},
+      "body": "EGXX 191650Z 24008KT 9999 FEW035 07/03 Q1014 NOSIG\n",
+      "note": "Aerodrome weather bulletin (synthetic station)."
+    },
+    {
+      "id": "wth-009",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/api/lightning",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"station": "LD-2", "period_minutes": 10, "strikes": 6, "nearest_km": 18, "bearing": "northwest"},
+      "note": "Lightning detector summary."
+    },
+    {
+      "id": "wth-010",
+      "category": "Weather and environmental monitoring",
+      "method": "POST",
+      "path": "/stations/3/calibration",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "station=ST-3&sensor=humidity&offset=%2B0.8+%25&scale=1.00&calibrated=2026-12-01&next=2027-06-01&by=Wei+Zhang",
+      "note": "Sensor calibration record."
+    },
+    {
+      "id": "kid-001",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/nursery/children/41/daily-report",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "child=Lena&date=2026-12-18&meals=breakfast%2C+lunch%2C+snack&nap=12%3A15%E2%80%9313%3A40&mood=happy+and+talkative&note=Played+in+the+garden%3B+talked+about+the+ducks+at+the+pond.",
+      "note": "Daily report for one child."
+    },
+    {
+      "id": "kid-002",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/api/children/41/allergies",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"child": "Lena", "allergies": ["peanuts"], "action": "EpiPen in red bag", "emergency_contact": "Mira Lindqvist", "reviewed": "2026-12-01"},
+      "note": "Allergy and medical note."
+    },
+    {
+      "id": "kid-003",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/nursery/activities",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "group=Blue+room&activity=planting+beans+in+cups&description=Children+filled+cups+with+soil+and+watered+them+%281+tsp+each%29.+We+will+check+the+roots+next+week.&staff=Ana+Ruiz",
+      "note": "Activity note from the preschool room."
+    },
+    {
+      "id": "kid-004",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/nursery/incidents",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "child=Noah&time=10%3A20&what=small+graze+on+the+left+knee+from+the+play+frame&action=cleaned+and+covered%3B+child+returned+to+play&parent_notified=Yes%2C+11%3A05",
+      "note": "Minor incident report."
+    },
+    {
+      "id": "kid-005",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/api/nursery/menus",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-18", "lunch": "lentil soup, bread, apple slices", "snack": "rice cakes and milk", "allergens": ["gluten", "milk"]},
+      "note": "Menu for the day."
+    },
+    {
+      "id": "kid-006",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/api/nursery/attendance",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"date": "2026-12-18", "children": [{"name": "Lena", "in": "07:45", "out": "15:30"}, {"name": "Noah", "in": "08:10", "out": "15:45"}, {"name": "Ida", "in": "08:20", "out": "16:00"}]},
+      "note": "Attendance entries for the morning."
+    },
+    {
+      "id": "kid-007",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/nursery/children/41/pickup",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "child=Lena&primary=Mira+Lindqvist&secondary=Kim+Moss&relation=aunt&photo_id=verified",
+      "note": "Authorised pickup persons."
+    },
+    {
+      "id": "kid-008",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/nursery/children/41/development",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "child=Lena&date=2026-12-18&note=Said+her+first+full+sentence+today%3A+%27I+want+more+juice%2C+please.%27&area=language+and+communication&staff=Ana+Ruiz",
+      "note": "Developmental note."
+    },
+    {
+      "id": "kid-009",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/nursery/children/41/consent",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "child=Lena&consent=internal+display+only&photos=not+for+website&signed_by=Mira+Lindqvist&signed_on=2026-09-02",
+      "note": "Photo consent record."
+    },
+    {
+      "id": "kid-010",
+      "category": "Childcare and early learning daily reports",
+      "method": "POST",
+      "path": "/nursery/messages",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "group=Blue+room&message=Please+bring+wellies+tomorrow%3B+we+will+walk+to+the+park+%28weather+permitting%29.&sent_by=Ana+Ruiz",
+      "note": "Message to parents about tomorrow."
     }
 
   ]

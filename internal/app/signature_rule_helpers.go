@@ -82,3 +82,25 @@ func ruleIDInBlock(lines []string) int {
 	}
 	return 0
 }
+
+// ruleBlockForID returns the text of the top-level rule block in one
+// configuration file that carries the given rule id, and whether the file
+// holds one. A block runs from its "SecRule " line to the next "SecRule " or
+// "SecAction " line, as signatureRuleTargets reads them.
+func ruleBlockForID(text string, id int) (string, bool) {
+	lines := strings.Split(text, "\n")
+	for start := 0; start < len(lines); start++ {
+		if !strings.HasPrefix(lines[start], "SecRule ") {
+			continue
+		}
+		end := start + 1
+		for end < len(lines) && !strings.HasPrefix(lines[end], "SecRule ") && !strings.HasPrefix(lines[end], "SecAction ") {
+			end++
+		}
+		if ruleIDInBlock(lines[start:end]) == id {
+			return strings.Join(lines[start:end], "\n"), true
+		}
+		start = end - 1
+	}
+	return "", false
+}

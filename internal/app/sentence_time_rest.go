@@ -119,8 +119,12 @@ func neutralTimeStrict(pattern *regexp.Regexp, files signatureFS, value string) 
 	if pattern == nil {
 		return value
 	}
-	found := sentenceTime.FindAllStringSubmatchIndex(value, -1)
+	found := sentenceTimeToken.FindAllStringIndex(value, -1)
 	if len(found) == 0 {
+		return value
+	}
+	set := sentenceWordNameSet(pattern, files)
+	if set == nil {
 		return value
 	}
 	reads := newSentenceTimeReadings(value)
@@ -128,14 +132,20 @@ func neutralTimeStrict(pattern *regexp.Regexp, files signatureFS, value string) 
 	var out strings.Builder
 	copied := 0
 	for _, at := range found {
-		wordStart := sentenceTimeWordStart(value, at)
+		if !sentenceTimeBoundary(value, at[1]) {
+			continue
+		}
+		wordStart, ok := sentenceTimeTokenPosition(value, at[0], set)
+		if !ok {
+			continue
+		}
 		reads.advanceTo(wordStart)
 		risk := reads.riskAt(wordStart)
 		reads.advanceTo(at[1])
 		if risk || !sentenceTimeStrictSafe(names, value[at[1]:]) {
 			continue
 		}
-		out.WriteString(value[copied:at[3]])
+		out.WriteString(value[copied:at[0]])
 		out.WriteString(sentenceWord)
 		copied = at[1]
 	}
