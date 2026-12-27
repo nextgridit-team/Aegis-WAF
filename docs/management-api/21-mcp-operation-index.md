@@ -44,6 +44,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/application-sessions` | read |
 | `GET /api/audit` | read |
 | `GET /api/certificates` | read |
+| `GET /api/changes` | read |
 | `GET /api/client-risk` | evidence |
 | `GET /api/client-risk/{id}` | evidence |
 | `GET /api/dashboard` | read |
@@ -84,6 +85,7 @@ Every route below is available through the management tools with the listed requ
 | `GET /api/sites/{id}/api-contract` | read |
 | `GET /api/sites/{id}/api-contract/endpoints` | read |
 | `GET /api/status` | read |
+| `GET /api/emergency-rules` | read |
 | `GET /api/temporary-blocks` | read |
 | `GET /api/traffic-events` | evidence |
 | `GET /api/traffic-settings` | read |
@@ -101,6 +103,10 @@ Every route below is available through the management tools with the listed requ
 | `POST /api/certificates/{id}/renew` | certificates |
 | `POST /api/client-risk/{id}/forgive` | enforce |
 | `POST /api/dns/credentials` | certificates |
+| `POST /api/emergency-rules` | enforce |
+| `POST /api/emergency-rules/{id}/cancel` | enforce |
+| `POST /api/emergency-rules/{id}/extend` | enforce |
+| `POST /api/emergency-rules/{id}/make-permanent` | enforce |
 | `POST /api/geolocation/local/detect` | configuration |
 | `POST /api/geolocation/sync` | configuration |
 | `POST /api/geolocation/update` | configuration |

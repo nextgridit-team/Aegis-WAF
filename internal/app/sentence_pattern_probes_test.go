@@ -37,7 +37,10 @@ func TestSentencePatternProbeIsBounded(t *testing.T) {
 	t.Parallel()
 	pattern := regexp.MustCompile(`sh`)
 	held, _ := sentencePatternProbes.LoadOrStore(pattern, &sentenceProbeAnswers{answers: map[string]bool{}})
-	answers := held.(*sentenceProbeAnswers)
+	answers, ok := held.(*sentenceProbeAnswers)
+	if !ok {
+		t.Fatal("the probe answers hold the wrong type")
+	}
 	answers.Lock()
 	answers.answers = map[string]bool{}
 	answers.Unlock()
@@ -63,14 +66,14 @@ func TestSentencePatternProbeAnswersSurviveConcurrentUse(t *testing.T) {
 	var group sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		group.Add(1)
-		go func(i int) {
+		go func() {
 			defer group.Done()
 			for j := 0; j < 200; j++ {
 				if got, direct := sentencePatternProbe(pattern, "x; sh x"), pattern.MatchString("x; sh x"); got != direct {
 					t.Errorf("probe answered %v, the pattern says %v", got, direct)
 				}
 			}
-		}(i)
+		}()
 	}
 	group.Wait()
 }

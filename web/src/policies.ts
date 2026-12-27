@@ -132,7 +132,7 @@ export function makePolicyUI(c: Context) {
       `<div class="info-panel rule-intro"><h3>You control activation</h3><p>New and edited rules are drafts. Observe records matches; Block returns HTTP 403. Active rules expire automatically. JSON proposals use the same validated format as this editor.</p></div>` +
       (rules.length
         ? table(
-            ["Rule", "Proxy host", "Mode", "Expires", ""],
+            ["Rule", "Application", "Mode", "Expires", ""],
             rules.map((r) => [
               `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
               `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
@@ -165,7 +165,7 @@ export function makePolicyUI(c: Context) {
       `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields a site may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>` +
       (c.sites().length
         ? table(
-            ["Proxy host", "Capture", "Limits", ""],
+            ["Application", "Capture", "Limits", ""],
             c.sites().map((site) => {
               const s =
                 settings.find((v) => v.site_id === site.id)?.settings ||
@@ -185,7 +185,7 @@ export function makePolicyUI(c: Context) {
             "Traffic capture settings",
           )
         : empty(
-            "Add a proxy host first",
+            "Add an application first",
             "Traffic capture is configured separately for each application.",
           )) +
       `<section class="section"><div class="section-heading"><h2>Recent evidence</h2><span class="muted">Latest 100 unexpired samples</span></div>${
@@ -202,7 +202,7 @@ export function makePolicyUI(c: Context) {
             )
           : empty(
               "No captured evidence",
-              "Enable capture for a site, then send requests through its proxy host. Samples expire and may be limited by sampling budgets.",
+              "Enable capture for an application, then send requests through it. Samples expire and may be limited by sampling budgets.",
             )
       }</section>`
     );
@@ -258,12 +258,12 @@ export function makePolicyUI(c: Context) {
   }
   function ruleForm(rule?: Rule) {
     if (!c.sites().length) {
-      c.notice("Add a proxy host before creating a rule.", true);
+      c.notice("Add an application before creating a rule.", true);
       return;
     }
     c.openEditor(
       rule ? "Edit rule draft" : "Create a rule",
-      `<p class="form-intro">All conditions must match. Saving creates a draft and disables any previous active version.</p><form id="rule-form">${field("name", "Rule name", rule?.spec.name || "", "text", 'required maxlength="120" placeholder="Environment file probes"')}<label class="field" for="rule-site">Proxy host</label><select id="rule-site" name="site_id">${siteOptions(rule?.site_id)}</select>${field("path_prefix", "Path prefix (optional)", rule?.spec.scope.path_prefix || "", "text", 'maxlength="1024" placeholder="/api/"')}<div id="conditions">${(rule?.spec.all || [{ field: "path", op: "equals", value: "" }]).map(conditionRow).join("")}</div>${btn("add-condition", "Add condition", "secondary compact")}<label class="field" for="rule-action">Proposed action</label><select id="rule-action" name="action"><option value="observe">Observe</option><option value="block" ${rule?.spec.action === "block" ? "selected" : ""}>Block</option></select>${field("ttl_seconds", "Active lifetime (seconds)", String(rule?.spec.ttl_seconds || 3600), "number", 'required min="60" max="86400"')}<small>Starts on activation. Between 60 seconds and 24 hours.</small>${actions("Save draft")}</form>`,
+      `<p class="form-intro">All conditions must match. Saving creates a draft and disables any previous active version.</p><form id="rule-form">${field("name", "Rule name", rule?.spec.name || "", "text", 'required maxlength="120" placeholder="Environment file probes"')}<label class="field" for="rule-site">Application</label><select id="rule-site" name="site_id">${siteOptions(rule?.site_id)}</select>${field("path_prefix", "Path prefix (optional)", rule?.spec.scope.path_prefix || "", "text", 'maxlength="1024" placeholder="/api/"')}<div id="conditions">${(rule?.spec.all || [{ field: "path", op: "equals", value: "" }]).map(conditionRow).join("")}</div>${btn("add-condition", "Add condition", "secondary compact")}<label class="field" for="rule-action">Proposed action</label><select id="rule-action" name="action"><option value="observe">Observe</option><option value="block" ${rule?.spec.action === "block" ? "selected" : ""}>Block</option></select>${field("ttl_seconds", "Active lifetime (seconds)", String(rule?.spec.ttl_seconds || 3600), "number", 'required min="60" max="86400"')}<small>Starts on activation. Between 60 seconds and 24 hours.</small>${actions("Save draft")}</form>`,
     );
     document
       .querySelectorAll<HTMLElement>(".rule-condition")
@@ -399,7 +399,7 @@ export function makePolicyUI(c: Context) {
               )}</div><div id="replay-output" aria-live="polite"></div>${actions("Evaluate locally")}</form>`
           : empty(
               "No evidence for this application",
-              "Enable traffic capture, send requests through its proxy host, and try again.",
+              "Enable traffic capture, send requests through it, and try again.",
             )
       }`,
     );
