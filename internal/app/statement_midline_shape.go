@@ -96,6 +96,12 @@ var statementParsers = map[string]func([]stmtToken) bool{
 	"rename":   renameComplete,
 	"use":      useComplete,
 	"waitfor":  waitforComplete,
+	"begin":    beginComplete,
+	"commit":   commitComplete,
+	"lock":     lockComplete,
+	"restore":  restoreComplete,
+	"revoke":   revokeComplete,
+	"set":      setComplete,
 }
 
 // completeStatement reports whether the text that starts with a statement verb
@@ -1138,4 +1144,860 @@ func (t stmtToken) isWord(word string) bool {
 
 func isPunct(t stmtToken, text string) bool {
 	return t.kind == stmtPunct && t.text == text
+}
+
+// Statements of the verbs that are also ordinary words (issue #662): SET,
+// REVOKE, RESTORE, BEGIN, COMMIT and LOCK. Each verb needs its own
+// completeness rule so that an ordinary sentence such as "set it to 5" or
+// "commit them after review" stays accepted while a complete statement
+// behind a semicolon keeps its weight. A bare BEGIN or COMMIT is ordinary
+// text and is a documented limit.
+
+var (
+	// setScopes are the optional scope words of a SET statement.
+	setScopes = wordSet(`session global local persist persist_only`)
+	// setToggleOptions are the SQL Server SET options that take ON or OFF.
+	setToggleOptions = wordSet(`ansi_defaults ansi_null_dflt_off ansi_null_dflt_on ansi_nulls ansi_padding ansi_warnings arithabort arithignore concat_null_yields_null cursor_close_on_commit fips_flagger fmtonly forceplan implicit_transactions nocount noexec numeric_roundabort offsets parseonly quoted_identifier remote_proc_transactions showplan_all showplan_text showplan_xml xact_abort`)
+	// setValueOptions are the SQL Server SET options that take one value.
+	setValueOptions = wordSet(`context_info datefirst dateformat deadlock_priority language lock_timeout query_governor_cost_limit rowcount textsize`)
+	// setToParameters are the PostgreSQL parameters whose SET accepts TO. A
+	// dotted name is accepted as a custom parameter; any other name with TO is
+	// ordinary English ("set it to 5").
+	setToParameters = wordSet(`application_name archive_mode autovacuum bytea_output check_function_bodies client_encoding client_min_messages constraint_exclusion cpu_tuple_cost cursor_tuple_fraction datestyle default_table_access_method default_tablespace default_transaction_deferrable default_transaction_isolation default_transaction_read_only effective_cache_size enable_seqscan escape_string_warning exit_on_error extra_float_digits from_collapse_limit geqo gin_fuzzy_search_limit gin_pending_list_limit idle_in_transaction_session_timeout idle_session_timeout intervalstyle jit join_collapse_limit lc_messages lc_monetary lc_numeric lc_time listen_addresses lock_timeout log_destination log_min_duration_statement log_statement logging_collector maintenance_work_mem max_connections max_locks_per_transaction max_parallel_workers_per_gather max_pred_locks_per_transaction md5_password_warnings password_encryption plan_cache_mode port quote_all_identifiers random_page_cost recovery_target_timeline row_security search_path seed server_encoding session_preload_libraries session_replication_role shared_buffers shared_preload_libraries standard_conforming_strings statement_timeout ssl superuser_reserved_connections synchronous_commit temp_tablespaces timezone timezone_abbreviations track_activities track_counts transaction_isolation transaction_read_only transaction_timeout unix_socket_directories update_process_title vacuum_cost_limit wal_compression wal_level wal_sync_method work_mem xmloption`)
+	// setValuePunct are the punctuation marks an assignment value can hold.
+	setValuePunct = map[string]bool{`+`: true, `-`: true, `*`: true, `/`: true, `%`: true, `.`: true}
+	// setTransactionWords begin the rest of a SET TRANSACTION statement.
+	setTransactionWords = wordSet(`deferrable isolation not read snapshot write`)
+	// beginKinds are the words that follow BEGIN in a transaction statement.
+	beginKinds = wordSet(`deferred distributed exclusive immediate tran transaction work`)
+	// restoreListOnly are the SQL Server RESTORE heads that take no name.
+	restoreListOnly = wordSet(`backupcount fileheaderonly filelistonly headeronly labelonly verifyonly`)
+	// restoreDeviceWords name a backup device behind RESTORE FROM.
+	restoreDeviceWords = wordSet(`disk tape url`)
+	// restoreOptionPunct are the punctuation marks a RESTORE WITH option holds.
+	restoreOptionPunct = map[string]bool{`=`: true, `,`: true, `.`: true, `(`: true, `)`: true, `-`: true, `+`: true, `/`: true, `:`: true}
+	// lockModeWords are the words a table alias in LOCK TABLES cannot be.
+	lockModeWords = wordSet(`local low_priority nowait read write`)
+)
+
+// setKeywordParsers are the SET statements that begin with a keyword rather
+// than an assignment.
+var setKeywordParsers = map[string]func([]stmtToken, int) bool{
+	"names":           setNamesComplete,
+	"character":       setCharacterComplete,
+	"transaction":     setTransactionComplete,
+	"role":            setListEndComplete,
+	"time":            setTimeZoneComplete,
+	"schema":          setOperandEnd,
+	"authorization":   setOperandEnd,
+	"constraints":     setConstraintsComplete,
+	"password":        setPasswordComplete,
+	"default":         setDefaultRoleComplete,
+	"characteristics": setCharacteristicsComplete,
+	"statistics":      setStatisticsComplete,
+	"identity_insert": setNamedToggleComplete,
+}
+
+// setComplete reports whether text that starts with SET is a complete SET
+// statement.
+func setComplete(tokens []stmtToken) bool {
+	i := 1
+	for i < len(tokens) && tokens[i].kind == stmtWord && setScopes[tokens[i].lower] {
+		if hasWordAt(tokens, i+1, "authorization") {
+			return setOperandEnd(tokens, i+2)
+		}
+		i++
+	}
+	if i >= len(tokens) || tokens[i].kind != stmtWord {
+		return false
+	}
+	if setKeywordComplete(tokens, i) {
+		return true
+	}
+	return setAssignmentComplete(tokens, i)
+}
+
+func setKeywordComplete(tokens []stmtToken, i int) bool {
+	word := tokens[i].lower
+	if parse := setKeywordParsers[word]; parse != nil {
+		return parse(tokens, i+1)
+	}
+	if setToggleOptions[word] {
+		return setToggleComplete(tokens, i+1)
+	}
+	if setValueOptions[word] {
+		return setValueOperandEnd(tokens, i+1)
+	}
+	return false
+}
+
+func setToggleComplete(tokens []stmtToken, i int) bool {
+	if !hasWordAt(tokens, i, "on") && !hasWordAt(tokens, i, "off") {
+		return false
+	}
+	return statementEnds(tokens, i+1, nil, false)
+}
+
+func setNamedToggleComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return false
+	}
+	return setToggleComplete(tokens, i+1)
+}
+
+func setOperandAt(tokens []stmtToken, i int) bool {
+	return i < len(tokens) && tokens[i].kind != stmtPunct
+}
+
+func setOperandEnd(tokens []stmtToken, i int) bool {
+	if !setOperandAt(tokens, i) {
+		return false
+	}
+	return statementEnds(tokens, i+1, nil, false)
+}
+
+func setValueOperandEnd(tokens []stmtToken, i int) bool {
+	if i < len(tokens) && (isPunct(tokens[i], "-") || isPunct(tokens[i], "+")) {
+		i++
+	}
+	return setOperandEnd(tokens, i)
+}
+
+func setNamesComplete(tokens []stmtToken, i int) bool {
+	if !setOperandAt(tokens, i) {
+		return false
+	}
+	i++
+	if hasWordAt(tokens, i, "collate") {
+		if !setOperandAt(tokens, i+1) {
+			return false
+		}
+		i += 2
+	}
+	return statementEnds(tokens, i, nil, false)
+}
+
+func setCharacterComplete(tokens []stmtToken, i int) bool {
+	return hasWordAt(tokens, i, "set") && setOperandEnd(tokens, i+1)
+}
+
+func setTransactionComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) || tokens[i].kind != stmtWord || !setTransactionWords[tokens[i].lower] {
+		return false
+	}
+	return setWordTailComplete(tokens, i)
+}
+
+func setTimeZoneComplete(tokens []stmtToken, i int) bool {
+	return hasWordAt(tokens, i, "zone") && setWordTailComplete(tokens, i+1)
+}
+
+func setDefaultRoleComplete(tokens []stmtToken, i int) bool {
+	return hasWordAt(tokens, i, "role") && setWordTailComplete(tokens, i+1)
+}
+
+func setCharacteristicsComplete(tokens []stmtToken, i int) bool {
+	return hasWordAt(tokens, i, "as") && hasWordAt(tokens, i+1, "transaction") && setWordTailComplete(tokens, i+2)
+}
+
+func setWordTailComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
+	}
+	for ; i < len(tokens); i++ {
+		t := tokens[i]
+		if t.kind == stmtPunct {
+			if t.text == ";" {
+				return true
+			}
+			if t.text != "," {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func setOperandListEnd(tokens []stmtToken, i int) (int, bool) {
+	if !setOperandAt(tokens, i) {
+		return 0, false
+	}
+	i++
+	for i < len(tokens) && isPunct(tokens[i], ",") {
+		if !setOperandAt(tokens, i+1) {
+			return 0, false
+		}
+		i += 2
+	}
+	return i, true
+}
+
+func setListEndComplete(tokens []stmtToken, i int) bool {
+	end, ok := setOperandListEnd(tokens, i)
+	if !ok {
+		return false
+	}
+	return statementEnds(tokens, end, nil, false)
+}
+
+func setStatisticsComplete(tokens []stmtToken, i int) bool {
+	if i+1 >= len(tokens) || tokens[i].kind != stmtWord || tokens[i+1].kind != stmtWord {
+		return false
+	}
+	switch tokens[i].lower {
+	case "io", "time", "xml", "profile":
+	default:
+		return false
+	}
+	return setToggleComplete(tokens, i+1)
+}
+
+func setConstraintsComplete(tokens []stmtToken, i int) bool {
+	end := len(tokens)
+	if end > i && isPunct(tokens[end-1], ";") {
+		end--
+	}
+	if end-i < 2 {
+		return false
+	}
+	last := tokens[end-1]
+	if last.kind != stmtWord || last.lower != "deferred" && last.lower != "immediate" {
+		return false
+	}
+	for _, t := range tokens[i : end-1] {
+		if t.kind == stmtWord || isPunct(t, ",") {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func setPasswordComplete(tokens []stmtToken, i int) bool {
+	if hasWordAt(tokens, i, "for") {
+		i++
+		for i < len(tokens) && !isPunct(tokens[i], "=") {
+			if tokens[i].kind == stmtPunct && tokens[i].text != "." {
+				return false
+			}
+			i++
+		}
+	}
+	if i >= len(tokens) || !isPunct(tokens[i], "=") {
+		return false
+	}
+	return setValueRunEnd(tokens, i+1)
+}
+
+func setAssignmentComplete(tokens []stmtToken, i int) bool {
+	for {
+		end, ok := setAssignmentAt(tokens, i)
+		if !ok {
+			return false
+		}
+		if end >= len(tokens) || isPunct(tokens[end], ";") {
+			return true
+		}
+		if !isPunct(tokens[end], ",") {
+			return false
+		}
+		if setAssignmentFollows(tokens, end+1) {
+			i = end + 1
+			continue
+		}
+		return setValueListComplete(tokens, end)
+	}
+}
+
+func setAssignmentAt(tokens []stmtToken, i int) (int, bool) {
+	nameEnd, name, ok := setAssignmentName(tokens, i)
+	if !ok {
+		return 0, false
+	}
+	valueStart, op, ok := setOperatorEnd(tokens, nameEnd)
+	if !ok {
+		return 0, false
+	}
+	if op == "to" && !setToNameAllowed(name) {
+		return 0, false
+	}
+	return setValueEnd(tokens, valueStart)
+}
+
+func setAssignmentFollows(tokens []stmtToken, i int) bool {
+	nameEnd, name, ok := setAssignmentName(tokens, i)
+	if !ok {
+		return false
+	}
+	_, op, ok := setOperatorEnd(tokens, nameEnd)
+	if !ok {
+		return false
+	}
+	return op != "to" || setToNameAllowed(name)
+}
+
+func setAssignmentName(tokens []stmtToken, i int) (int, string, bool) {
+	if i >= len(tokens) || tokens[i].kind != stmtWord || !isIdent(tokens[i]) && !isVariable(tokens[i]) {
+		return 0, "", false
+	}
+	name := tokens[i].lower
+	i++
+	for i+1 < len(tokens) && isPunct(tokens[i], ".") && isIdent(tokens[i+1]) {
+		name += "." + tokens[i+1].lower
+		i += 2
+	}
+	return i, name, true
+}
+
+func setOperatorEnd(tokens []stmtToken, i int) (int, string, bool) {
+	switch {
+	case i < len(tokens) && isPunct(tokens[i], "="):
+		return i + 1, "=", true
+	case i+1 < len(tokens) && isPunct(tokens[i], ":") && isPunct(tokens[i+1], "="):
+		return i + 2, ":=", true
+	case hasWordAt(tokens, i, "to"):
+		return i + 1, "to", true
+	}
+	return 0, "", false
+}
+
+func setToNameAllowed(name string) bool {
+	return strings.ContainsAny(name, "_.") || setToParameters[name]
+}
+
+func setValueEnd(tokens []stmtToken, i int) (int, bool) {
+	start, depth := i, 0
+	lastValue := false
+	for i < len(tokens) {
+		t := tokens[i]
+		if setValueTerminator(t) && depth == 0 {
+			break
+		}
+		if t.kind != stmtPunct {
+			if depth == 0 && lastValue {
+				return 0, false
+			}
+			lastValue = true
+			i++
+			continue
+		}
+		next, ok := setValuePunctStep(t.text, depth)
+		if !ok {
+			return 0, false
+		}
+		depth, lastValue = next, false
+		i++
+	}
+	if depth != 0 || i == start {
+		return 0, false
+	}
+	return i, true
+}
+
+func setValueTerminator(t stmtToken) bool {
+	return t.kind == stmtPunct && (t.text == ";" || t.text == ",")
+}
+
+func setValuePunctStep(punct string, depth int) (int, bool) {
+	switch punct {
+	case "(":
+		return depth + 1, true
+	case ")":
+		if depth == 0 {
+			return 0, false
+		}
+		return depth - 1, true
+	case ",":
+		return depth, true
+	}
+	return depth, setValuePunct[punct]
+}
+
+func setValueRunEnd(tokens []stmtToken, i int) bool {
+	end, ok := setValueEnd(tokens, i)
+	if !ok {
+		return false
+	}
+	return statementEnds(tokens, end, nil, false)
+}
+
+func setValueListComplete(tokens []stmtToken, i int) bool {
+	for i < len(tokens) && isPunct(tokens[i], ",") {
+		end, ok := setValueEnd(tokens, i+1)
+		if !ok {
+			return false
+		}
+		i = end
+	}
+	return statementEnds(tokens, i, nil, false)
+}
+
+// revokeComplete reports whether text that starts with REVOKE is a complete
+// REVOKE statement: an optional GRANT or ADMIN OPTION FOR prefix, privileges,
+// an optional ON object, and a FROM principal list with an optional suffix.
+func revokeComplete(tokens []stmtToken) bool {
+	i := 1
+	if revokeOptionPrefix(tokens) {
+		i = 4
+	}
+	end, ok := revokePrivilegesEnd(tokens, i)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, end, "on") {
+		from := topLevelWord(tokens, end+1, "from")
+		if from <= end+1 || from+1 >= len(tokens) {
+			return false
+		}
+		end = from
+	}
+	if !hasWordAt(tokens, end, "from") {
+		return false
+	}
+	return revokePrincipalsEnd(tokens, end+1)
+}
+
+func revokeOptionPrefix(tokens []stmtToken) bool {
+	if !hasWordAt(tokens, 1, "grant") && !hasWordAt(tokens, 1, "admin") {
+		return false
+	}
+	return hasWordAt(tokens, 2, "option") && hasWordAt(tokens, 3, "for")
+}
+
+func revokePrivilegesEnd(tokens []stmtToken, i int) (int, bool) {
+	start := i
+	for i < len(tokens) {
+		next, ok := revokePrivilegeItemEnd(tokens, i)
+		if !ok {
+			break
+		}
+		i = next
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			i++
+		}
+	}
+	if i == start || isPunct(tokens[i-1], ",") {
+		return 0, false
+	}
+	return i, true
+}
+
+func revokePrivilegeItemEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "grant") && hasWordAt(tokens, i+1, "option") {
+		return i + 2, true
+	}
+	if i >= len(tokens) || tokens[i].kind != stmtWord || !midlineGrantPrivileges[tokens[i].lower] {
+		return 0, false
+	}
+	i++
+	if i < len(tokens) && isPunct(tokens[i], "(") {
+		end, ok := skipParen(tokens, i)
+		if !ok {
+			return 0, false
+		}
+		return end, true
+	}
+	return i, true
+}
+
+func revokePrincipalsEnd(tokens []stmtToken, i int) bool {
+	end, ok := principalListEnd(tokens, i)
+	if !ok {
+		return false
+	}
+	return revokeSuffixEnd(tokens, end)
+}
+
+func principalListEnd(tokens []stmtToken, i int) (int, bool) {
+	end, ok := principalEnd(tokens, i)
+	if !ok {
+		return 0, false
+	}
+	for end < len(tokens) && isPunct(tokens[end], ",") {
+		end, ok = principalEnd(tokens, end+1)
+		if !ok {
+			return 0, false
+		}
+	}
+	return end, true
+}
+
+func principalEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) {
+		return 0, false
+	}
+	t := tokens[i]
+	if t.kind != stmtString && !isIdent(t) {
+		return 0, false
+	}
+	i++
+	if hasWordAt(tokens, i, "@") {
+		if i+1 >= len(tokens) || tokens[i+1].kind != stmtString && !isIdent(tokens[i+1]) {
+			return 0, false
+		}
+		i += 2
+	}
+	return i, true
+}
+
+func revokeSuffixEnd(tokens []stmtToken, i int) bool {
+	for i < len(tokens) {
+		switch {
+		case hasWordAt(tokens, i, "granted") && hasWordAt(tokens, i+1, "by"):
+			next, ok := principalEnd(tokens, i+2)
+			if !ok {
+				return false
+			}
+			i = next
+		case hasWordAt(tokens, i, "cascade") || hasWordAt(tokens, i, "restrict"):
+			return statementEnds(tokens, i+1, nil, false)
+		case isPunct(tokens[i], ";"):
+			return true
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// restoreComplete reports whether text that starts with RESTORE is a complete
+// SQL Server RESTORE statement with a source behind FROM.
+func restoreComplete(tokens []stmtToken) bool {
+	if len(tokens) < 3 {
+		return false
+	}
+	i, ok := restoreTargetEnd(tokens)
+	if !ok || !hasWordAt(tokens, i, "from") {
+		return false
+	}
+	end, ok := restoreSourceEnd(tokens, i+1)
+	if !ok {
+		return false
+	}
+	if end >= len(tokens) || isPunct(tokens[end], ";") {
+		return true
+	}
+	return hasWordAt(tokens, end, "with") && restoreOptionTailComplete(tokens, end+1)
+}
+
+func restoreTargetEnd(tokens []stmtToken) (int, bool) {
+	if hasWordAt(tokens, 1, "database") || hasWordAt(tokens, 1, "log") {
+		if !isIdent(tokens[2]) && tokens[2].kind != stmtString {
+			return 0, false
+		}
+		return 3, true
+	}
+	if tokens[1].kind == stmtWord && restoreListOnly[tokens[1].lower] {
+		return 2, true
+	}
+	return 0, false
+}
+
+func restoreSourceEnd(tokens []stmtToken, i int) (int, bool) {
+	for {
+		next, ok := restoreSourceItemEnd(tokens, i)
+		if !ok {
+			return 0, false
+		}
+		i = next
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			i++
+			continue
+		}
+		return i, true
+	}
+}
+
+func restoreSourceItemEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) {
+		return 0, false
+	}
+	if tokens[i].kind == stmtWord && restoreDeviceWords[tokens[i].lower] {
+		if i+2 >= len(tokens) || !isPunct(tokens[i+1], "=") || !restoreValueToken(tokens[i+2]) {
+			return 0, false
+		}
+		return i + 3, true
+	}
+	if !restoreValueToken(tokens[i]) {
+		return 0, false
+	}
+	return i + 1, true
+}
+
+func restoreValueToken(t stmtToken) bool {
+	return t.kind == stmtWord || t.kind == stmtNumber || t.kind == stmtString
+}
+
+func restoreOptionTailComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
+	}
+	for ; i < len(tokens); i++ {
+		t := tokens[i]
+		if t.kind != stmtPunct {
+			continue
+		}
+		if t.text == ";" {
+			return true
+		}
+		if !restoreOptionPunct[t.text] {
+			return false
+		}
+	}
+	return true
+}
+
+// beginComplete reports whether text that starts with BEGIN is a complete
+// transaction statement. A bare BEGIN is ordinary text and stays accepted.
+func beginComplete(tokens []stmtToken) bool {
+	end, ok := beginKindEnd(tokens)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, end, "with") {
+		return beginWithMarkEnd(tokens, end+1)
+	}
+	if end < len(tokens) && (isIdent(tokens[end]) || isVariable(tokens[end])) {
+		end++
+	}
+	if hasWordAt(tokens, end, "with") {
+		return beginWithMarkEnd(tokens, end+1)
+	}
+	return statementEnds(tokens, end, nil, false)
+}
+
+func beginWithMarkEnd(tokens []stmtToken, i int) bool {
+	if !hasWordAt(tokens, i, "mark") {
+		return false
+	}
+	i++
+	if i < len(tokens) && tokens[i].kind != stmtPunct {
+		i++
+	}
+	return statementEnds(tokens, i, nil, false)
+}
+
+func beginKindEnd(tokens []stmtToken) (int, bool) {
+	if len(tokens) < 2 || tokens[1].kind != stmtWord || !beginKinds[tokens[1].lower] {
+		return 0, false
+	}
+	i := 2
+	if hasWordAt(tokens, 1, "distributed") {
+		if !hasWordAt(tokens, i, "transaction") {
+			return 0, false
+		}
+		return i + 1, true
+	}
+	if hasWordAt(tokens, i, "transaction") || hasWordAt(tokens, i, "tran") {
+		return i + 1, true
+	}
+	return i, true
+}
+
+// commitComplete reports whether text that starts with COMMIT is a complete
+// transaction statement. A bare COMMIT is ordinary text and stays accepted.
+func commitComplete(tokens []stmtToken) bool {
+	if len(tokens) < 2 || tokens[1].kind != stmtWord {
+		return false
+	}
+	switch tokens[1].lower {
+	case "transaction", "tran":
+		return commitNamedTail(tokens, 2)
+	case "work":
+		return commitTailEnd(tokens, 2)
+	case "prepared":
+		return len(tokens) > 2 && tokens[2].kind == stmtString && statementEnds(tokens, 3, nil, false)
+	case "and":
+		next, ok := commitChainEnd(tokens, 1)
+		return ok && commitTailEnd(tokens, next)
+	}
+	return false
+}
+
+func commitNamedTail(tokens []stmtToken, i int) bool {
+	if i < len(tokens) && commitNameAt(tokens, i) {
+		i++
+	}
+	return commitTailEnd(tokens, i)
+}
+
+func commitNameAt(tokens []stmtToken, i int) bool {
+	if !isIdent(tokens[i]) && !isVariable(tokens[i]) {
+		return false
+	}
+	switch tokens[i].lower {
+	case "and", "no", "release", "chain":
+		return false
+	}
+	return true
+}
+
+func commitTailEnd(tokens []stmtToken, i int) bool {
+	if hasWordAt(tokens, i, "and") {
+		next, ok := commitChainEnd(tokens, i)
+		if !ok {
+			return false
+		}
+		i = next
+	}
+	if hasWordAt(tokens, i, "no") && hasWordAt(tokens, i+1, "release") {
+		return statementEnds(tokens, i+2, nil, false)
+	}
+	if hasWordAt(tokens, i, "release") {
+		return statementEnds(tokens, i+1, nil, false)
+	}
+	return statementEnds(tokens, i, nil, false)
+}
+
+func commitChainEnd(tokens []stmtToken, i int) (int, bool) {
+	if !hasWordAt(tokens, i, "and") {
+		return 0, false
+	}
+	i++
+	if hasWordAt(tokens, i, "no") {
+		i++
+	}
+	if !hasWordAt(tokens, i, "chain") {
+		return 0, false
+	}
+	return i + 1, true
+}
+
+// lockComplete reports whether text that starts with LOCK is a complete
+// LOCK TABLES or LOCK TABLE statement.
+func lockComplete(tokens []stmtToken) bool {
+	if len(tokens) < 3 || tokens[1].kind != stmtWord {
+		return false
+	}
+	if tokens[1].isWord("tables") {
+		return lockTablesComplete(tokens, 2)
+	}
+	if tokens[1].isWord("table") {
+		return lockTableComplete(tokens, 2)
+	}
+	return lockShortComplete(tokens, 1)
+}
+
+func lockTablesComplete(tokens []stmtToken, i int) bool {
+	for {
+		end, ok := lockTableEntryEnd(tokens, i)
+		if !ok {
+			return false
+		}
+		i = end
+		if hasWordAt(tokens, i, "nowait") {
+			return statementEnds(tokens, i+1, nil, false)
+		}
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			i++
+			continue
+		}
+		return statementEnds(tokens, i, nil, false)
+	}
+}
+
+func lockTableEntryEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return 0, false
+	}
+	i = lockAliasEnd(tokens, i+1)
+	return lockModeEnd(tokens, i)
+}
+
+func lockAliasEnd(tokens []stmtToken, i int) int {
+	if hasWordAt(tokens, i, "as") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
+		return i + 2
+	}
+	if i < len(tokens) && isIdent(tokens[i]) && !lockModeWords[tokens[i].lower] {
+		return i + 1
+	}
+	return i
+}
+
+func lockModeEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "low_priority") {
+		if !hasWordAt(tokens, i+1, "write") {
+			return 0, false
+		}
+		return i + 2, true
+	}
+	if hasWordAt(tokens, i, "read") {
+		if hasWordAt(tokens, i+1, "local") {
+			return i + 2, true
+		}
+		return i + 1, true
+	}
+	if hasWordAt(tokens, i, "write") {
+		return i + 1, true
+	}
+	return 0, false
+}
+
+func lockTableComplete(tokens []stmtToken, i int) bool {
+	end, ok := lockTableNamesEnd(tokens, i)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, end, "in") {
+		end, ok = lockTableModeEnd(tokens, end+1)
+		if !ok {
+			return false
+		}
+	}
+	if hasWordAt(tokens, end, "nowait") {
+		end++
+	}
+	return statementEnds(tokens, end, nil, false)
+}
+
+func lockTableNamesEnd(tokens []stmtToken, i int) (int, bool) {
+	start := i
+	for {
+		if hasWordAt(tokens, i, "only") {
+			i++
+		}
+		if i >= len(tokens) || !isIdent(tokens[i]) {
+			return 0, false
+		}
+		i++
+		if i < len(tokens) && isPunct(tokens[i], "*") {
+			i++
+		}
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			i++
+			continue
+		}
+		return i, i > start
+	}
+}
+
+func lockTableModeEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || tokens[i].kind != stmtWord {
+		return 0, false
+	}
+	for i < len(tokens) && tokens[i].kind == stmtWord {
+		if tokens[i].lower == "mode" {
+			return i + 1, true
+		}
+		i++
+	}
+	return 0, false
+}
+
+func lockShortComplete(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return false
+	}
+	i++
+	if !hasWordAt(tokens, i, "in") {
+		return false
+	}
+	i, ok := lockTableModeEnd(tokens, i+1)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, i, "nowait") {
+		i++
+	}
+	return statementEnds(tokens, i, nil, false)
 }

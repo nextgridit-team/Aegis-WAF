@@ -35,7 +35,7 @@ var semicolonStatementGap = `(?:[\s\x0b]|--[^\n]*|#[^\n]*|/\*[^*]*\*+(?:[^/*][^*
 var (
 	// semicolonStatementVerb finds a statement verb behind a semicolon. The
 	// statement reader judges the text behind every semicolon it names.
-	semicolonStatementVerb = regexp.MustCompile(`(?i);` + semicolonStatementGap + `(?:alter|backup|create|delete|drop|exec|execute|grant|insert|load|merge|rename|select|shutdown|truncate|union|update|use|waitfor)\b`)
+	semicolonStatementVerb = regexp.MustCompile(`(?i);` + semicolonStatementGap + `(?:alter|backup|begin|commit|create|delete|drop|exec|execute|grant|insert|load|lock|merge|rename|restore|revoke|select|set|shutdown|truncate|union|update|use|waitfor)\b`)
 	// semicolonStatementEncoded finds percent encoding, which the rule decodes
 	// before it matches and the check reads as it was sent.
 	semicolonStatementEncoded = regexp.MustCompile(`(?i)%(?:[0-9a-f]{2}|u)`)
