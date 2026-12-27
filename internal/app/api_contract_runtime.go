@@ -39,13 +39,17 @@ func loadAPIContracts(ctx context.Context, tx pgx.Tx, s *snapshot) error {
 
 // validateAPIContract runs the application's contract validator when it has
 // one and the request is still heading for the application. Violations are
-// only recorded: no decision or response changes in stage 2.
+// only recorded: no decision or response changes in stage 1/2. The matched
+// endpoint identity rides on the flow so the access logger can count observed
+// traffic for the inventory.
 func (f *requestFlow) validateAPIContract() {
 	validator := f.s.contracts[f.rt.site.ID]
 	if validator == nil || f.skipContractValidation() {
 		return
 	}
-	f.violations = validator.validateRequest(f.r)
+	observation := validator.observeRequest(f.r)
+	f.violations = observation.Violations
+	f.contractMethod, f.contractPath, f.contractDeclared = observation.Method, observation.Path, observation.Declared
 	if len(f.violations) == 0 {
 		return
 	}
