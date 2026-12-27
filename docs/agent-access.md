@@ -43,7 +43,7 @@ It is a starting point for your own workflow, not a built-in inference service.
 
 | Permission             | Available tools                                                                                                                                       | Effect                                                                                          |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes` | Workspace metadata, aggregates, configuration and what changed since a cursor; no request records or retained request samples |
+| Read (always included) | `get_dashboard`, `list_applications`, `list_policies`, `get_policy`, `list_rules`, `get_rule_schema`, `list_signature_sets`, `get_changes`, `get_agent_identity` | Workspace metadata, aggregates, configuration, what changed since a cursor and the calling key's own id/name/actor; no request records or retained request samples |
 | Evidence               | `get_attack_summary`, `list_access_logs`, `get_request_details`, `explain_request`, `list_evidence`, `replay_rule` | The live traffic summary and its bounded event tail, filtered/cursor-paginated request metadata and client addresses, retained request facts, offline custom-rule replay and read-only request decision explanations; missing/expired facts remain unavailable |
 | Draft                  | `propose_rule`                                                                                                                                        | Creates a disabled rule; does not update or activate existing rules                             |
 | Propose                | `propose_change`, `list_proposals`                                                                                                                    | Stages a simulated change for a person to approve or reject in the console; cannot apply changes |
@@ -66,12 +66,14 @@ API route additions require explicit catalog review before exposure.
 
 The list tools return summaries by default and their complete forms on request:
 
-- `list_policies` returns `{id, name, mode, revision, built_in, built_in_key, applications, counts:{rules,exclusions,groups}, client_risk_zero_weights_notice}` per policy without rule snapshots; `get_policy` reads one complete policy by id, and `list_policies` with `{"input":{"detail":"full"}}` returns the complete list.
+- `list_policies` returns `{id, name, mode, revision, built_in, built_in_key, applications, counts:{rules,exclusions,groups}, client_risk_zero_weights_notice, created_by, updated_by}` per policy without rule snapshots; `get_policy` reads one complete policy by id, and `list_policies` with `{"input":{"detail":"full"}}` returns the complete list.
   The workspace holds at most 52 policies (50 custom plus two built-in).
 - `list_applications` returns `{id, name, hostnames, technologies, enabled, policies, protection_status}`; `technology` selects applications carrying that label and `{"detail":"full"}` returns the complete configuration list.
-  `list_rules` returns `{id, site_id, name, action, status, enabled, expires_at, revision, effective, effective_scope, effective_source, effective_reason, effective_policies}`; `{"detail":"full"}` returns the complete rule records.
+  `list_rules` returns `{id, site_id, name, action, status, enabled, expires_at, revision, created_by, updated_by, effective, effective_scope, effective_source, effective_reason, effective_policies}`; `{"detail":"full"}` returns the complete rule records.
   When an application's assigned policy replaces standalone rule activation, `effective` is `false` and `effective_policies` names the policies; `activate_rule` returns the same verdict with a `message`.
   The workspace holds at most 1000 rules (100 per application).
+- `get_agent_identity` returns the calling key's own `{id, name, actor, scopes, boundary}` metadata without the `agent_admin` scope, so a key can filter `GET /api/audit` by its own `actor` (`agent-key:<id>`).
+  `created_by`/`updated_by` on rule and policy reads name the administrator or key actor (and `revision` names the revision that actor introduced).
 - `list_signature_sets` returns one summary row per loaded set; read a set's rules with `GET /api/signature-sets/{id}/rules`.
   `list_access_logs` returns at most 200 rows per page with cursor pagination, and `list_evidence` returns at most the 100 newest unexpired samples.
 

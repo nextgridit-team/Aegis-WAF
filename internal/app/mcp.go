@@ -537,6 +537,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 	a.addAgentProposals(server, principal, mux)
 	a.addAgentContract(server)
 	a.addAgentSkill(server)
+	addAgentIdentity(server, principal)
 	a.instrumentAgent(server)
 	return server
 }
