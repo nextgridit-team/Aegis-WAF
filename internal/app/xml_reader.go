@@ -81,11 +81,13 @@ type aegisXMLJoinedText struct {
 // readAegisXML parses one XML document into attribute values and element
 // content under the given bounds.
 //
-// It returns the values read before a parse error only for a document that is
-// not an XML document or for a truncated read; any other parse error, a
-// malformed declaration, a DOCTYPE internal subset, an undeclared entity
-// reference, an encoding other than UTF-8, a depth past maxDepth or an early
-// end of input not cut by the body limit returns an error with no values.
+// A policy error raised after the decode completes — a DOCTYPE internal
+// subset, a document that is not an XML document, or an entity reference the
+// body refuses — returns the values that decode produced beside the error.
+// A truncated read keeps the values collected before the cut. Only an error
+// that aborts the decode itself — a malformed declaration, an encoding other
+// than UTF-8, a depth past maxDepth or an early end of input not cut by the
+// body limit — returns an error with no values.
 func readAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error) {
 	var raw bytes.Buffer
 	read, err := decodeAegisXML(io.TeeReader(reader, &raw), limits)
