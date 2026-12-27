@@ -25,13 +25,6 @@ import (
 //go:embed schema.sql
 var schema string
 
-// latestSchemaVersion is the highest version marker in schema.sql; a test keeps
-// it equal to that file. A database that already holds every marker up to it
-// skips the schema statements, so a replica starting beside a running one takes
-// no table locks against that replica's workers; an empty or older database
-// runs them.
-const latestSchemaVersion = 57
-
 type Site struct {
 	AccessRequired    bool                `json:"access_required"`
 	UpstreamTLS       upstreamTLSSettings `json:"upstream_tls"`
@@ -267,6 +260,10 @@ func (a *App) Close() {
 	}
 }
 func (a *App) initialize(ctx context.Context) error {
+	schemaVersion, e := embeddedSchemaVersion()
+	if e != nil {
+		return e
+	}
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
 		return e
@@ -290,10 +287,10 @@ func (a *App) initialize(ctx context.Context) error {
 			return e
 		}
 		var applied int
-		if e = tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", latestSchemaVersion).Scan(&applied); e != nil {
+		if e = tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", schemaVersion).Scan(&applied); e != nil {
 			return e
 		}
-		schemaCurrent = applied == latestSchemaVersion
+		schemaCurrent = applied == schemaVersion
 	}
 	if !schemaCurrent {
 		if _, e = tx.Exec(ctx, schema); e != nil {

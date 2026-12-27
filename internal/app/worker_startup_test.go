@@ -85,15 +85,26 @@ func TestStartupWorkersWaitForSchemaSetup(t *testing.T) {
 
 // previousSchemaSQL returns the embedded schema without its latest version
 // block, the state an older release left behind one upgrade short. The cut
-// marker follows latestSchemaVersion, so a new schema block moves the fixture
-// with it instead of leaving it two versions behind.
+// marker follows the schema's own highest version, so a new schema block moves
+// the fixture with it instead of leaving it two versions behind.
 func previousSchemaSQL(t *testing.T) string {
 	t.Helper()
-	cut := strings.Index(schema, fmt.Sprintf("\n-- Version %d:", latestSchemaVersion))
+	version := embeddedVersion(t)
+	cut := strings.Index(schema, fmt.Sprintf("\n-- Version %d:", version))
 	if cut < 0 {
-		t.Fatalf("schema.sql lost its version %d block", latestSchemaVersion)
+		t.Fatalf("schema.sql lost its version %d block", version)
 	}
 	return schema[:cut]
+}
+
+// embeddedVersion returns the version read from the embedded schema.
+func embeddedVersion(t *testing.T) int {
+	t.Helper()
+	version, e := embeddedSchemaVersion()
+	if e != nil {
+		t.Fatal(e)
+	}
+	return version
 }
 
 func runStartupWhileMigrationLocked(t *testing.T, legacy string) {

@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,25 +12,59 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The embedded schema and the constant that decides whether a database is
-// current must agree, so a new schema block cannot be skipped on upgrade.
-func TestLatestSchemaVersionMatchesSchemaFile(t *testing.T) {
-	markers := regexp.MustCompile(`INSERT INTO schema_version\s*(?:\(version\))?\s*VALUES\s*\(?\s*(\d+)`).FindAllStringSubmatch(schema, -1)
-	if len(markers) == 0 {
-		t.Fatal("schema.sql has no version markers")
+// The schema version that decides whether a database is current is read from
+// the embedded schema's own markers, so a new schema block on the default
+// branch needs no second edit here.
+func TestSchemaVersionReadsHighestMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		schema string
+		want   int
+	}{
+		{
+			name: "out of order markers",
+			schema: "INSERT INTO schema_version VALUES (9) ON CONFLICT DO NOTHING;\n" +
+				"INSERT INTO schema_version VALUES (3) ON CONFLICT DO NOTHING;\n" +
+				"INSERT INTO schema_version (version) VALUES (17) ON CONFLICT DO NOTHING;\n" +
+				"INSERT INTO schema_version VALUES (11) ON CONFLICT DO NOTHING;\n",
+			want: 17,
+		},
+		{
+			name:   "single marker",
+			schema: "INSERT INTO schema_version VALUES (1) ON CONFLICT DO NOTHING;",
+			want:   1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, e := parseSchemaVersion(tc.schema)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if got != tc.want {
+				t.Fatalf("schema version = %d, want %d", got, tc.want)
+			}
+		})
 	}
-	latest := 0
-	for _, marker := range markers {
-		version, e := strconv.Atoi(marker[1])
-		if e != nil {
-			t.Fatalf("schema version marker %q: %v", marker[0], e)
-		}
-		if version > latest {
-			latest = version
-		}
+}
+
+// The embedded schema parses, and its highest version marker matches the last
+// `-- Version N:` block it declares, so the version the startup skip decision
+// uses is the schema's own.
+func TestEmbeddedSchemaVersionMatchesLastBlock(t *testing.T) {
+	version, e := embeddedSchemaVersion()
+	if e != nil {
+		t.Fatal(e)
 	}
-	if latest != latestSchemaVersion {
-		t.Fatalf("schema.sql ends at version %d, latestSchemaVersion is %d", latest, latestSchemaVersion)
+	heading := "\n-- Version " + strconv.Itoa(version) + ":"
+	if !strings.Contains(schema, heading) {
+		t.Fatalf("embedded schema declares version %d but has no %q block", version, heading)
+	}
+}
+
+// A schema without a version marker is refused instead of assuming a version.
+func TestSchemaVersionRefusesSchemaWithoutMarker(t *testing.T) {
+	if _, e := parseSchemaVersion("CREATE TABLE sites (id bigint PRIMARY KEY);"); e == nil {
+		t.Fatal("schema without a version marker was accepted")
 	}
 }
 
@@ -71,7 +105,8 @@ func TestCurrentSchemaSetupTakesNoTableLocks(t *testing.T) {
 		t.Fatalf("initialization on a current schema waited for or failed on a worker's read lock: %v", e)
 	}
 	var applied int
-	if e = a.db.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", latestSchemaVersion).Scan(&applied); e != nil || applied != latestSchemaVersion {
+	version := embeddedVersion(t)
+	if e = a.db.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", version).Scan(&applied); e != nil || applied != version {
 		t.Fatalf("schema versions present = %d, err=%v", applied, e)
 	}
 }
