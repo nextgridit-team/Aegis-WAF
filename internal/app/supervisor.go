@@ -6,6 +6,28 @@ import (
 	"time"
 )
 
+// waitInitialized blocks until schema initialization has finished or ctx is
+// done, and reports whether it finished. Workers call it before their first
+// database statement, so a starting replica never queries a table the schema
+// setup has not created yet.
+func (a *App) waitInitialized(ctx context.Context) bool {
+	if a.initialized.Load() {
+		return true
+	}
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+			if a.initialized.Load() {
+				return true
+			}
+		}
+	}
+}
+
 // RunWorker keeps a background worker panic from taking down public listeners.
 // Worker functions must defer rollback/lock release and tolerate restarting.
 func (a *App) RunWorker(ctx context.Context, name string, run func(context.Context)) {

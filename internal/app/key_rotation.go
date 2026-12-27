@@ -155,6 +155,9 @@ func (a *App) reseedOne(ctx context.Context, t sealedTable, row reseedTarget) (b
 // at any point because each row moves in its own transaction; a restart or a
 // database restore mid-rotation simply resumes with what is stored.
 func (a *App) runKeyRotation(ctx context.Context) {
+	if !a.waitInitialized(ctx) {
+		return
+	}
 	kids := make([]string, 0, len(a.cfg.PreviousKeys))
 	for kid := range a.cfg.PreviousKeys {
 		kids = append(kids, kid)

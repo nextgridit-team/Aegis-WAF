@@ -28,7 +28,15 @@ func (a *App) logEarlyRequest(r *http.Request, started time.Time, status int, so
 	}
 }
 
-func (a *App) logWorker(ctx context.Context) { a.runAccessLogger(ctx, a.storeAccessBatch) }
+// logWorker persists queued access events to the database. It waits for
+// schema initialization before draining the queue, so events logged during
+// startup stay queued and are written once the schema exists.
+func (a *App) logWorker(ctx context.Context) {
+	if !a.waitInitialized(ctx) {
+		return
+	}
+	a.runAccessLogger(ctx, a.storeAccessBatch)
+}
 
 // Stdout is the first sink. A separate bounded queue isolates it from slow or
 // unavailable PostgreSQL writes. Neither stage runs on the forwarding goroutine.

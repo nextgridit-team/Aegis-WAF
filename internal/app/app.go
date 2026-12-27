@@ -25,6 +25,13 @@ import (
 //go:embed schema.sql
 var schema string
 
+// latestSchemaVersion is the highest version marker in schema.sql; a test keeps
+// it equal to that file. A database that already holds every marker up to it
+// skips the schema statements, so a replica starting beside a running one takes
+// no table locks against that replica's workers; an empty or older database
+// runs them.
+const latestSchemaVersion = 56
+
 type Site struct {
 	AccessRequired    bool                `json:"access_required"`
 	UpstreamTLS       upstreamTLSSettings `json:"upstream_tls"`
@@ -272,7 +279,7 @@ func (a *App) initialize(ctx context.Context) error {
 	} else {
 		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
 	}
-	var hadSchema, hadDefaultAlertMigration bool
+	var hadSchema, hadDefaultAlertMigration, schemaCurrent bool
 	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&hadSchema); e != nil {
 		return e
 	}
@@ -280,9 +287,16 @@ func (a *App) initialize(ctx context.Context) error {
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&hadDefaultAlertMigration); e != nil {
 			return e
 		}
+		var applied int
+		if e = tx.QueryRow(ctx, "SELECT count(*) FROM schema_version WHERE version BETWEEN 1 AND $1", latestSchemaVersion).Scan(&applied); e != nil {
+			return e
+		}
+		schemaCurrent = applied == latestSchemaVersion
 	}
-	if _, e = tx.Exec(ctx, schema); e != nil {
-		return e
+	if !schemaCurrent {
+		if _, e = tx.Exec(ctx, schema); e != nil {
+			return e
+		}
 	}
 	if _, e = tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
 		return e
@@ -339,7 +353,7 @@ func (a *App) Background(ctx context.Context) {
 		c, cancel := context.WithTimeout(ctx, 10*time.Second)
 		var e error
 		if !a.initialized.Load() {
-			e = a.initialize(c)
+			e = retryDeadlocked(c, a.initialize)
 		}
 		if e == nil {
 			a.promoteDueCanaries(c)
