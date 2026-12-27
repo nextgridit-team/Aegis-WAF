@@ -501,6 +501,77 @@ func TestRuleSetWatchDroppedComparisonsRefuseTheSwitch(t *testing.T) {
 	}
 }
 
+func startWatchingRuleSet(t *testing.T, api testAPI, id int64) int64 {
+	t.Helper()
+	policy := readRuleSetWatchPolicy(t, api, id)
+	view := putRuleSetWatch(t, api, id, policy.Revision, map[string]any{
+		"enabled": true, "window_minutes": 60, "min_compared_requests": 1, "allowed_result": "clean",
+	})
+	if view.State != "watching" || view.Latest == nil {
+		t.Fatalf("watch did not start: %+v", view)
+	}
+	return view.Latest.WatchID
+}
+
+func assertRuleSetWatchKeptOneDrop(t *testing.T, api testAPI, app *App, id int64, oldSetID string) {
+	t.Helper()
+	ctx := context.Background()
+	var watchID int64
+	if e := app.db.QueryRow(ctx, "SELECT id FROM policy_rule_set_watches WHERE policy_id=$1 AND status='watching' ORDER BY id DESC LIMIT 1", id).Scan(&watchID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := app.db.Exec(ctx, "UPDATE policy_rule_set_watches SET compared=1 WHERE id=$1", watchID); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := app.db.Exec(ctx, "UPDATE policy_rule_set_watches SET window_end=now()-interval '1 second' WHERE id=$1", watchID); e != nil {
+		t.Fatal(e)
+	}
+	app.advanceRuleSetWatches(ctx)
+	kept := readRuleSetWatchPolicy(t, api, id)
+	if kept.Spec.ManagedSignatures.SetID != oldSetID {
+		t.Fatalf("policy switched while a dropped comparison was pending: %s", kept.Spec.ManagedSignatures.SetID)
+	}
+	if kept.RuleSetWatch == nil || kept.RuleSetWatch.State != "kept" || kept.RuleSetWatch.Latest == nil || kept.RuleSetWatch.Latest.Dropped != 1 || !strings.Contains(kept.RuleSetWatch.Latest.Reason, "1 comparison was dropped") {
+		t.Fatalf("pending drop not counted by the decision: %+v / %+v", kept.RuleSetWatch, kept.RuleSetWatch.Latest)
+	}
+}
+
+// TestRuleSetWatchDecisionCountsDropsFromAFailedBatch pins that a comparison
+// whose batch write failed is not invisible to the decision pass: its pending
+// drop count is written before the watch is decided, so the pass refuses the
+// switch instead of deciding on the counts the failed batch left behind.
+func TestRuleSetWatchDecisionCountsDropsFromAFailedBatch(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-failed-batch", "REQUEST-999-WATCH-FAILED.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Failed batch watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
+	watchID := startWatchingRuleSet(t, api, id)
+	ended, cancelEnded := context.WithCancel(ctx)
+	cancelEnded()
+	failed := []ruleSetWatchRecord{{watchID: watchID, policyID: id, method: "GET", path: "/failed-batch", currentRuleIDs: []int64{}, candidateRuleIDs: []int64{}, candidateBlocked: true, changed: true}}
+	if a.ruleSetWatchRecorder.write(ended, a, failed) {
+		t.Fatal("batch write with an ended context succeeded")
+	}
+	assertRuleSetWatchKeptOneDrop(t, api, a, id, oldSet.ID)
+}
+
+// TestRuleSetWatchDecisionCountsBufferDrops pins that a comparison the full
+// record buffer could not queue, counted as a pending drop, reaches the run
+// before the decision pass reads the counters.
+func TestRuleSetWatchDecisionCountsBufferDrops(t *testing.T) {
+	a, _, api, site, _ := captchaFixture(t)
+	oldSet := testPolicyRuleSet(t, a, "watch-buffer-drop", "REQUEST-999-WATCH-BUFFER.conf", "SecRuleRemoveById 949110\n")
+	id := testPolicyWithOldSet(t, api, site, oldSet, "Buffer drop watch policy")
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	a.startRuleSetWatchRecorder(ctx)
+	watchID := startWatchingRuleSet(t, api, id)
+	a.ruleSetWatchRecorder.countDrop(watchID)
+	assertRuleSetWatchKeptOneDrop(t, api, a, id, oldSet.ID)
+}
+
 // TestPolicyRuleSetWatchManualSwitchCancelsOpenWatch pins that switching a
 // policy by hand closes its open watch and audits the stop.
 func TestPolicyRuleSetWatchManualSwitchCancelsOpenWatch(t *testing.T) {

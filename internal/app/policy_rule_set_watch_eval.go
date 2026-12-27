@@ -150,6 +150,9 @@ const (
 	ruleSetWatchRecordBuffer = 256
 	ruleSetWatchBatchLimit   = 32
 	ruleSetWatchBatchWait    = 2 * time.Millisecond
+	// ruleSetWatchDropRounds bounds how often a flush writes drop counts that
+	// arrive while it is writing them; past it the flush answers false.
+	ruleSetWatchDropRounds = 3
 )
 
 // record queues one comparison for the batch writer. A full buffer counts the
@@ -207,11 +210,12 @@ func (c *ruleSetWatchRecorder) takeDrops() map[int64]int64 {
 }
 
 // flush waits until every comparison recorded before the call is persisted or
-// counted as dropped. The decision pass calls it before it reads the watch
-// counters, so a comparison still buffered when the window ends is counted,
-// not missed. It reports false when the recorder cannot confirm (not running,
-// context ended, or the write failed); the caller leaves the decision to a
-// later pass instead of deciding on incomplete counts.
+// counted as dropped, and until every pending drop count is written. The
+// decision pass calls it before it reads the watch counters, so a comparison
+// still buffered when the window ends, or one whose batch write failed, is
+// counted and not missed. It reports false when the recorder cannot confirm
+// (not running, context ended, or a write failed); the caller leaves the
+// decision to a later pass instead of deciding on incomplete counts.
 func (c *ruleSetWatchRecorder) flush(ctx context.Context) bool {
 	if c.ch == nil {
 		return true
@@ -240,15 +244,57 @@ func (c *ruleSetWatchRecorder) run(ctx context.Context, a *App) {
 			return
 		case first := <-c.ch:
 			batch, flushed := collectRuleSetWatchBatch(c.ch, first)
-			persisted := true
-			if len(batch) > 0 {
-				persisted = c.write(ctx, a, batch)
-			}
 			if flushed != nil {
-				flushed <- persisted
+				c.settleFlush(ctx, a, batch, flushed)
+				continue
+			}
+			if len(batch) > 0 {
+				c.write(ctx, a, batch)
 			}
 		}
 	}
+}
+
+// settleFlush persists the batch a flush sentinel ended and then answers the
+// sentinel. The answer is true only when the pending drop counts were written
+// too, so a comparison whose batch write failed cannot stay invisible to the
+// decision pass. It answers false when a write fails or drops keep arriving
+// past the bound, and the caller leaves the decision to a later pass.
+func (c *ruleSetWatchRecorder) settleFlush(ctx context.Context, a *App, batch []ruleSetWatchRecord, done chan bool) {
+	if len(batch) > 0 && !c.write(ctx, a, batch) {
+		done <- false
+		return
+	}
+	for range ruleSetWatchDropRounds {
+		drops := c.takeDrops()
+		if len(drops) == 0 {
+			if c.answerWithoutDrops(done) {
+				return
+			}
+			continue
+		}
+		if !c.writeBatch(ctx, a, nil, drops) {
+			c.restoreDrops(drops)
+			done <- false
+			return
+		}
+	}
+	done <- false
+}
+
+// answerWithoutDrops answers a flush sentinel true when no drop count is
+// pending, holding the drop lock across the check and the send: a drop counted
+// before the answer is seen by the check, and one counted after it belongs to
+// a comparison recorded after the flush. It reports false without answering
+// when a drop is pending.
+func (c *ruleSetWatchRecorder) answerWithoutDrops(done chan bool) bool {
+	c.dropsMu.Lock()
+	defer c.dropsMu.Unlock()
+	if len(c.drops) > 0 {
+		return false
+	}
+	done <- true
+	return true
 }
 
 // collectRuleSetWatchBatch gathers records until the batch cap, the short
@@ -303,27 +349,27 @@ func (c *ruleSetWatchRecorder) writeBatch(ctx context.Context, a *App, batch []r
 	defer cancel()
 	tx, e := a.db.Begin(ctx)
 	if e != nil {
-		ruleSetWatchWriteFailed(batch, "begin", e)
+		ruleSetWatchWriteFailed(batch, drops, "begin", e)
 		return false
 	}
 	defer rollbackConfigExport(ctx, tx)
 	totals, order := aggregateRuleSetWatchBatch(batch)
 	for _, id := range order {
 		if e := writeRuleSetWatchTotals(ctx, tx, id, totals[id]); e != nil {
-			ruleSetWatchWriteFailed(batch, "update", e)
+			ruleSetWatchWriteFailed(batch, drops, "update", e)
 			return false
 		}
 		if e := insertRuleSetWatchSamples(ctx, tx, id, batch); e != nil {
-			ruleSetWatchWriteFailed(batch, "insert", e)
+			ruleSetWatchWriteFailed(batch, drops, "insert", e)
 			return false
 		}
 	}
 	if e := writeRuleSetWatchDrops(ctx, tx, drops); e != nil {
-		ruleSetWatchWriteFailed(batch, "dropped", e)
+		ruleSetWatchWriteFailed(batch, drops, "dropped", e)
 		return false
 	}
 	if e = tx.Commit(ctx); e != nil {
-		ruleSetWatchWriteFailed(batch, "commit", e)
+		ruleSetWatchWriteFailed(batch, drops, "commit", e)
 		return false
 	}
 	return true
@@ -383,8 +429,19 @@ func insertRuleSetWatchSamples(ctx context.Context, tx pgx.Tx, id int64, batch [
 	return nil
 }
 
-func ruleSetWatchWriteFailed(batch []ruleSetWatchRecord, stage string, e error) {
-	slog.Warn("rule set watch batch write failed", "stage", stage, "policy_ids", watchBatchPolicyIDs(batch), "batch_size", len(batch), "error", e)
+func ruleSetWatchWriteFailed(batch []ruleSetWatchRecord, drops map[int64]int64, stage string, e error) {
+	slog.Warn("rule set watch batch write failed", "stage", stage, "policy_ids", watchBatchPolicyIDs(batch), "watch_ids", watchDropIDs(drops), "batch_size", len(batch), "error", e)
+}
+
+// watchDropIDs lists the watches whose pending drop counts a write carried,
+// sorted, so a failed drop-only write names them in the log.
+func watchDropIDs(drops map[int64]int64) []int64 {
+	ids := make([]int64, 0, len(drops))
+	for id := range drops {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func watchBatchPolicyIDs(batch []ruleSetWatchRecord) []int64 {
