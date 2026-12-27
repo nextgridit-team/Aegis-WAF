@@ -431,6 +431,9 @@ func (a *App) canaryEditSpec(ctx context.Context, tx pgx.Tx, input policySpecInp
 	if e != nil {
 		return nil, e
 	}
+	if e := requireFutureExclusions(prior.ManagedSignatures.ScopedExclusions, spec.ManagedSignatures.ScopedExclusions); e != nil {
+		return nil, e
+	}
 	return json.Marshal(spec)
 }
 

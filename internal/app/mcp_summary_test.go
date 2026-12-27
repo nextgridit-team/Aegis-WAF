@@ -330,9 +330,12 @@ func TestListSummariesAndCompleteReads(t *testing.T) {
 	if strings.Contains(rulesText, `"spec"`) || !strings.Contains(rulesText, `"name"`) || !strings.Contains(rulesText, `"status"`) {
 		t.Fatalf("list_rules summary shape: %.200s", rulesText)
 	}
+	if !strings.Contains(rulesText, `"effective":false`) || !strings.Contains(rulesText, `"effective_reason":"assigned_policy"`) || !strings.Contains(rulesText, `"effective_policies"`) || !strings.Contains(rulesText, "Baseline protection (Observe)") {
+		t.Fatalf("list_rules summary lost the rule effectiveness fields: %.400s", rulesText)
+	}
 	rulesFull := callText(f.ctx, t, f.session, "list_rules", map[string]any{"input": map[string]any{"detail": "full"}})
-	if !strings.Contains(rulesFull, `"spec"`) {
-		t.Fatal("list_rules detail full lost the rule specs")
+	if !strings.Contains(rulesFull, `"spec"`) || !strings.Contains(rulesFull, `"effective_scope"`) {
+		t.Fatal("list_rules detail full lost the rule specs or effectiveness fields")
 	}
 	if rulesSummary := string(f.api.call("GET", "/api/rules?summary=true", nil, 200)); strings.Contains(rulesSummary, `"spec"`) || !strings.Contains(rulesSummary, `"action"`) {
 		t.Fatalf("GET /api/rules?summary=true is not the summary list: %.200s", rulesSummary)
