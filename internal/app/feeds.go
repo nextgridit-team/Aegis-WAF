@@ -214,7 +214,8 @@ func (a *App) syncFeedReq(ctx context.Context, req feedSyncRequest) (summary fee
 		return summary, e
 	}
 	defer rollbackFeedSync(ctx, tx, req.id)
-	if e = a.stageFeedSyncUpdate(ctx, tx, req.id, target, fetched); e != nil {
+	changes, e := a.stageFeedSyncUpdate(ctx, tx, req.id, target, fetched)
+	if e != nil {
 		return summary, e
 	}
 	if target.site == 0 {
@@ -222,7 +223,8 @@ func (a *App) syncFeedReq(ctx context.Context, req feedSyncRequest) (summary fee
 			return summary, e
 		}
 	}
-	return summary, commitFeedSync(ctx, tx, req, fetched.nextETag)
+	summary.RulesAdded, summary.RulesUpdated = catalogueChangeIDs(changes.Added), catalogueChangeIDs(changes.Updated)
+	return summary, commitFeedSync(ctx, tx, req, fetched.nextETag, changes)
 }
 
 // lockFeedForSync takes the per-feed advisory lock and loads the feed row.
@@ -328,24 +330,24 @@ func (a *App) fetchFeedUpdate(ctx context.Context, target feedSyncTarget) (feedF
 // stageFeedSyncUpdate stages the fetched revision inside tx: catalogue
 // changes serialize with policy writes and simulation receipts, the source
 // row is locked before candidate mutations, and growth limits apply.
-func (a *App) stageFeedSyncUpdate(ctx context.Context, tx pgx.Tx, id int64, target feedSyncTarget, fetched feedFetchResult) error {
+func (a *App) stageFeedSyncUpdate(ctx context.Context, tx pgx.Tx, id int64, target feedSyncTarget, fetched feedFetchResult) (catalogueChanges, error) {
 	if target.site == 0 {
 		if _, e := tx.Exec(ctx, "SELECT version FROM config_version WHERE id FOR UPDATE"); e != nil {
-			return e
+			return catalogueChanges{}, e
 		}
 	}
 	// Lock the source before candidate mutations; a removed source cannot reappear.
 	var existing int64
 	if e := tx.QueryRow(ctx, "SELECT id FROM rule_feeds WHERE id=$1 FOR UPDATE", id).Scan(&existing); e != nil {
-		return e
+		return catalogueChanges{}, e
 	}
 	if fetched.unchanged {
-		return nil
+		return catalogueChanges{}, nil
 	}
 	if target.site == 0 {
 		return commitCatalogue(ctx, tx, catalogueCommit{ID: id, Manifest: fetched.manifest, Items: fetched.candidates, Detections: fetched.detections, Limits: a.growthLimits()})
 	}
-	return stageFeedItems(ctx, tx, id, fetched.doc, a.growthLimits())
+	return catalogueChanges{}, stageFeedItems(ctx, tx, id, fetched.doc, a.growthLimits())
 }
 
 // stageFeedItems replaces a site feed's staged entries with doc's rules.
@@ -369,12 +371,16 @@ func stageFeedItems(ctx context.Context, tx pgx.Tx, id int64, doc feedDocument, 
 	return checkSiteFeedGrowth(ctx, tx, id, limits, stagedBefore)
 }
 
-// commitFeedSync records the successful sync and commits the transaction.
-func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETag string) error {
+// commitFeedSync records the successful sync, names added or revised
+// catalogue rules in the audit trail and commits the transaction.
+func commitFeedSync(ctx context.Context, tx pgx.Tx, req feedSyncRequest, nextETag string, changes catalogueChanges) error {
 	if _, e := tx.Exec(ctx, "UPDATE rule_feeds SET last_attempt=now(),last_success=now(),next_sync=now()+interval '12 hours',error='',etag=$2 WHERE id=$1", req.id, nextETag); e != nil {
 		return e
 	}
 	if e := audit(ctx, tx, req.actor, "feed.synced", strconv.FormatInt(req.id, 10)); e != nil {
+		return e
+	}
+	if e := auditCatalogueChanges(ctx, tx, req.actor, req.id, changes); e != nil {
 		return e
 	}
 	return tx.Commit(ctx)
@@ -564,7 +570,7 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 }
 func feedAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/rule-feeds", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.list(w, r, `SELECT f.id,f.name,f.url,f.site_id,f.last_attempt,f.last_success,f.next_sync,f.error,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id AND c.available) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available) END AS candidates,(SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available AND i.spec IS DISTINCT FROM i.imported_spec) AS pending,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id) END AS rule_count,`+strconv.Itoa(a.feedSourceRuleLimit())+` AS rule_limit FROM rule_feeds f ORDER BY f.id`)
+		return a.list(w, r, `SELECT f.id,f.name,f.url,f.site_id,f.last_attempt,f.last_success,f.next_sync,f.error,(SELECT max(c.updated_at) FROM rule_catalog c WHERE c.feed_id=f.id) AS catalogue_published_at,f.manifest_revision AS catalogue_revision,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id AND c.available) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available) END AS candidates,(SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id AND i.available AND i.spec IS DISTINCT FROM i.imported_spec) AS pending,CASE WHEN f.site_id IS NULL THEN (SELECT count(*) FROM rule_catalog c WHERE c.feed_id=f.id) ELSE (SELECT count(*) FROM rule_feed_items i WHERE i.feed_id=f.id) END AS rule_count,`+strconv.Itoa(a.feedSourceRuleLimit())+` AS rule_limit FROM rule_feeds f ORDER BY f.id`)
 	}))
 	m.HandleFunc("POST /api/rule-feeds", a.wrap(true, a.createFeed))
 	m.HandleFunc("GET /api/rule-feeds/{id}/items", a.wrap(true, func(w http.ResponseWriter, r *http.Request, _ identity) error {
@@ -590,7 +596,7 @@ func feedAPI(a *App, m *http.ServeMux) {
 		if e != nil {
 			return e
 		}
-		respond(w, 200, map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected})
+		respond(w, 200, map[string]any{"synced": true, "policies_updated": summary.PoliciesUpdated, "rules_deselected": summary.RulesDeselected, "rules_added": summary.RulesAdded, "rules_updated": summary.RulesUpdated})
 		return nil
 	}))
 	m.HandleFunc("POST /api/rule-feeds/{id}/import", a.wrap(true, a.importFeed))
