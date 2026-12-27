@@ -39,7 +39,8 @@ const topics = require("../web/src/help-topics.json");
         viewport: { width: 1440, height: 1000 },
       }),
       errors = [];
-    let writes = 0;
+    let writes = 0,
+      showSite = false;
     page.on("pageerror", (e) => errors.push(e.message));
     await page.route("**/api/**", async (route) => {
       const req = route.request(),
@@ -48,6 +49,15 @@ const topics = require("../web/src/help-topics.json");
       if (req.method() !== "GET") writes++;
       if (p === "/api/setup") json = { setup_required: false };
       if (p === "/api/me") json = { username: "help-test", csrf: "fixture" };
+      if (p === "/api/sites" && showSite)
+        json = [
+          {
+            id: 1,
+            name: "Example app",
+            hostnames: ["example.test"],
+            enabled: true,
+          },
+        ];
       if (p === "/api/policy-capacity")
         json = {
           limit: 8,
@@ -296,6 +306,30 @@ const topics = require("../web/src/help-topics.json");
       "PRIVATE FIXTURE VALUE MUST STAY IN FORM",
     );
     await upload.getByRole("button", { name: "Cancel", exact: true }).click();
+    // The renamed Application captions keep the proxy-host help trigger.
+    showSite = true;
+    await page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Traffic", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Traffic", exact: true })
+      .waitFor();
+    const applicationHeader = page.getByRole("columnheader", {
+      name: "Application",
+      exact: true,
+    });
+    assert.equal(await applicationHeader.count(), 1);
+    assert.equal(
+      await applicationHeader.locator('[data-help-topic="proxy-host"]').count(),
+      1,
+    );
+    await applicationHeader.locator('[data-help-topic="proxy-host"]').click();
+    assert.equal(
+      await popup.getByRole("heading").innerText(),
+      "Application and upstream",
+    );
+    await popup.getByRole("button", { name: "Close", exact: true }).click();
     await page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Agent access", exact: true })

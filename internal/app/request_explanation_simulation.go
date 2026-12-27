@@ -102,7 +102,7 @@ func simulatePayload(ctx context.Context, app *App, snapshot *snapshot, payload 
 func customRuleResultIDs(explanation requestExplanation) []int64 {
 	ids := []int64{}
 	for _, rule := range explanation.Rules {
-		if rule.Layer == "custom_rule" && rule.Result == "matched" {
+		if (rule.Layer == "custom_rule" || rule.Layer == "emergency_rule") && rule.Result == "matched" {
 			ids = append(ids, rule.ID)
 		}
 	}

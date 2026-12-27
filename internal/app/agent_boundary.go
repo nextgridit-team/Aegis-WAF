@@ -64,17 +64,21 @@ func validateAgentCaps(c agentCaps) error {
 // always permitted subject to the key's application scope. Everything not
 // listed is refused before any handler runs.
 var agentTightenWriteRoutes = map[string]bool{
-	"POST /api/rules":                        true, // propose a rule (always a disabled draft)
-	"PUT /api/rules/{id}":                    true, // edit own rule (ownership checked in the handler)
-	"DELETE /api/rules/{id}":                 true, // remove own rule (ownership checked in the handler)
-	"POST /api/rules/replay":                 true, // offline evaluation
-	"POST /api/rules/{id}/activate":          true, // activate protection (TTL and caps checked in the handler)
-	"POST /api/rules/{id}/disable":           true, // retire own rule (ownership checked in the handler)
-	"POST /api/rules/{id}/rollback":          true, // roll back own rule (ownership checked in the handler)
-	"PUT /api/policies/{id}":                 true, // save policy (non-loosening delta checked in the handler)
-	"POST /api/policies/{id}/edits":          true, // named policy edit (non-loosening delta checked in the handler)
-	"POST /api/temporary-blocks":             true, // place a bounded block (caps checked in the handler)
-	"POST /api/temporary-blocks/{id}/cancel": true, // stop own block (ownership checked in the handler)
+	"POST /api/rules":                               true, // propose a rule (always a disabled draft)
+	"PUT /api/rules/{id}":                           true, // edit own rule (ownership checked in the handler)
+	"DELETE /api/rules/{id}":                        true, // remove own rule (ownership checked in the handler)
+	"POST /api/rules/replay":                        true, // offline evaluation
+	"POST /api/rules/{id}/activate":                 true, // activate protection (TTL and caps checked in the handler)
+	"POST /api/rules/{id}/disable":                  true, // retire own rule (ownership checked in the handler)
+	"POST /api/rules/{id}/rollback":                 true, // roll back own rule (ownership checked in the handler)
+	"PUT /api/policies/{id}":                        true, // save policy (non-loosening delta checked in the handler)
+	"POST /api/policies/{id}/edits":                 true, // named policy edit (non-loosening delta checked in the handler)
+	"POST /api/temporary-blocks":                    true, // place a bounded block (caps checked in the handler)
+	"POST /api/temporary-blocks/{id}/cancel":        true, // stop own block (ownership checked in the handler)
+	"POST /api/emergency-rules":                     true, // attach a bounded rule overlay (caps checked in the handler)
+	"POST /api/emergency-rules/{id}/extend":         true, // extend own overlay (caps checked in the handler)
+	"POST /api/emergency-rules/{id}/make-permanent": true, // tighten-only keys are refused in the handler
+	"POST /api/emergency-rules/{id}/cancel":         true, // stop own overlay (ownership checked in the handler)
 }
 
 // agentRefusedError marks a boundary refusal with the audit action to record.
@@ -509,7 +513,7 @@ func (a *App) agentToolBoundary(ctx context.Context, p agentPrincipal, tool stri
 		return a.agentSingleSite(ctx, p, tool, payload)
 	case "list_access_logs":
 		return a.agentNarrowAccessLogs(ctx, p, tool, payload)
-	case "get_attack_summary":
+	case "get_attack_summary", "get_changes":
 		return a.agentSummaryPayload(ctx, p, tool, payload)
 	case "get_request_details":
 		return a.agentCheckAccessLogSite(ctx, p, tool, id, payload)
@@ -578,9 +582,10 @@ func (a *App) agentSingleSite(ctx context.Context, p agentPrincipal, tool string
 	return payload, "site_id=" + strconv.FormatInt(p.ApplicationScope[0], 10), nil
 }
 
-// agentSummaryPayload checks one get_attack_summary input against the key's
-// application scope. A named site_id must be inside the scope; an absent one
-// is allowed because the summary handler narrows every part to the scope.
+// agentSummaryPayload checks one get_attack_summary or get_changes input
+// against the key's application scope. A named site_id must be inside the
+// scope; an absent one is allowed because the handler narrows every entry to
+// the scope.
 func (a *App) agentSummaryPayload(ctx context.Context, p agentPrincipal, tool string, payload json.RawMessage) (json.RawMessage, string, error) {
 	var body map[string]json.RawMessage
 	if e := json.Unmarshal(payload, &body); e != nil {
