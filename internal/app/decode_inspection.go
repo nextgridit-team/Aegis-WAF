@@ -358,7 +358,7 @@ func (d *managedInspection) runDecodeEnvelope(tx types.Transaction, candidates [
 		query = append(query, decodeQueryEscape(candidate.name)+"="+decodeQueryEscape(candidate.value))
 	}
 	tx.ProcessURI("/?"+strings.Join(query, "&"), http.MethodGet, "HTTP/1.1")
-	if _, e := applySignatureParameterExceptions(tx, d.options.ScopedExclusions, d.exceptionScope(), nil); e != nil {
+	if _, e := applySignatureParameterExceptions(tx, d.runtime.ParameterRuleHelpers, d.options.ScopedExclusions, d.exceptionScope(), nil); e != nil {
 		return false
 	}
 	tx.AddRequestHeader("Host", requestHost(d.request.Host))

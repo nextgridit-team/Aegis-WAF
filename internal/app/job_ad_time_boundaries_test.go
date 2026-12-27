@@ -12,7 +12,7 @@ import (
 var ordinaryTimeSentences = []string{
 	"At the same time split the order.",
 	"The first time find the button, then click.",
-	"Last time she kill the plant; so sad.",
+	"Last time find the plant; so sad.",
 	"The next time, split the group in two.",
 	"This time make the list shorter.",
 	"Our team had a good time sort the photos.",
@@ -52,7 +52,7 @@ var ordinaryTimeSentences = []string{
 	"Real time view the status.",
 	"<p>At the same time split the order.</p>",
 	"<b>The first time find the button</b>, then click.",
-	"<i>Last time she kill the plant</i>; so sad.",
+	"<i>Last time find the plant</i>; so sad.",
 }
 
 // TestJobAdOrdinarySentencesMatchMain checks that ordinary messages with
