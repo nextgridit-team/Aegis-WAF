@@ -115,6 +115,47 @@ var jobAdWordRenewed = []string{
 	"Sign soon; fish market training",
 }
 
+// jobAdWordClauseRefused are the job advertisements whose everyday word behind
+// the clause sign names a command that does more than read or print, so the
+// clause check no longer sets it aside (issue #767). They are refused as
+// known false alarms: every case stays recorded, and the sentence keeps its
+// requests only when its word is on the clause allowlist.
+var jobAdWordClauseRefused = map[string]bool{
+	"Apply early; batch training given":        true,
+	"Ask around; expect training given":        true,
+	"Ask in store; sleep training offered":     true,
+	"Ask the team; knife training provided":    true,
+	"Ask today; java training given":           true,
+	"Ask us; crash course included":            true,
+	"Book early; task training provided":       true,
+	"Call again; dialog coaching given":        true,
+	"Call back; fetch training given":          true,
+	"Call now; make lunch included":            true,
+	"Call our office; shred paperwork handled": true,
+	"Chat today; echo training given":          true,
+	"Come in; view houses listed":              true,
+	"Drop by; mail perks included":             true,
+	"Email today; nice team welcome":           true,
+	"Enquire now; service training given":      true,
+	"Join the crew; repeat training provided":  true,
+	"Phone today; post training given":         true,
+	"Reach us; command training given":         true,
+	"Register today; script support given":     true,
+	"Ring us; split shifts available":          true,
+	"Say when; done badges issued":             true,
+	"Sign soon; fish market training":          true,
+	"Speak soon; install training provided":    true,
+	"Speak today; route travel paid":           true,
+	"Speak up; compress training given":        true,
+	"Stay connected; yarn supplies included":   true,
+	"Stay local; screen training provided":     true,
+	"Tell us; genie training provided":         true,
+	"Work locally; patch duties listed":        true,
+	"Write soon; dash cam fitted":              true,
+	"Write today; export lessons included":     true,
+	"Write to us; wall badges supplied":        true,
+}
+
 // jobAdWordSentences returns the reported sentences and the similar ones.
 func jobAdWordSentences() []string {
 	sentences := append(append([]string{}, jobAdWordReported...), jobAdWordSimilar...)
@@ -157,7 +198,10 @@ func branchRefuses(patterns map[int]*regexp.Regexp, files signatureFS, value str
 
 // TestJobAdWordSentencesPassInEveryForm checks every reported sentence and
 // the similar ones pass in a form field, a query and a JSON body, with the
-// command rule hits listed as waived.
+// command rule hits listed as waived. The sentences of
+// jobAdWordClauseRefused are the known false alarms of issue #767: their word
+// behind the clause sign is not one of the reading and printing commands, so
+// they are refused, and the matched rule keeps its weight.
 func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 	t.Parallel()
 	a, runtime, options := packRuntime(t)
@@ -169,12 +213,28 @@ func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 	if len(jobAdWordRenewed) < 40 {
 		t.Fatalf("only %d renewed job advertisements recorded", len(jobAdWordRenewed))
 	}
+	refused := 0
 	exercised := jobAdWordExercised()
 	for _, text := range sentences {
+		known := jobAdWordClauseRefused[text]
+		if known {
+			refused++
+		}
 		for _, encoding := range []string{"form", "query", "json"} {
 			r := jobAdRequestIn(t, encoding, text)
 			result, blocked, status := a.inspectManaged(runtime, options, r, ip)
 			_ = r.Body.Close()
+			if known {
+				if !blocked || status != 403 {
+					t.Errorf("%s: known false alarm passed %q: status=%d ids=%v waived=%v", encoding, text, status, result.RuleIDs, result.ProseWaived)
+				}
+				for _, id := range []int{unixShortCommandRule, unixCommandRule, unixDirectCommandRule, unixNoArgumentRule} {
+					if slices.Contains(result.RuleIDs, id) && slices.Contains(result.ProseWaived, id) {
+						t.Errorf("%s: clause false alarm %q waived rule %d", encoding, text, id)
+					}
+				}
+				continue
+			}
 			if blocked || status == 403 {
 				t.Errorf("%s blocked %q: status=%d ids=%v waived=%v", encoding, text, status, result.RuleIDs, result.ProseWaived)
 				continue
@@ -194,6 +254,9 @@ func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 			}
 		}
 	}
+	if refused != len(jobAdWordClauseRefused) {
+		t.Fatalf("only %d of %d recorded clause false alarms among the sentences", refused, len(jobAdWordClauseRefused))
+	}
 }
 
 // jobAdWordForms are the ways an attack command is placed beside an ordinary
@@ -211,50 +274,87 @@ func jobAdWordForms() []func(word, name string) string {
 	}
 }
 
-// TestJobAdWordSentencesMatchMain checks every ordinary word, every shell and
-// command name of the rule set and every generated form, alone and beside a
-// valid job advertisement: the branch keeps refused everything the default
-// branch refused. The complete matrix runs in "swarm gate quick"; the race job
-// runs a fixed rotation sample that still holds every word, name, form and
-// placement at least once. Both modes assert that nothing is left out.
+// jobAdWordHalves returns the word list in two halves, one for each of the two
+// tests below, so the complete matrix can run in two parts.
+func jobAdWordHalves() (first, second []string) {
+	words := jobAdWordList()
+	return words[:len(words)/2], words[len(words)/2:]
+}
+
+// TestJobAdWordSentencesMatchMain checks the first half of the ordinary words
+// with every shell and command name of the rule set and every generated form,
+// alone and beside a valid job advertisement: the branch keeps refused
+// everything the default branch refused. The complete matrix runs in "swarm
+// gate quick"; the race job runs a fixed rotation sample that still holds every
+// word, name, form and placement at least once. Both modes assert that nothing
+// is left out.
 func TestJobAdWordSentencesMatchMain(t *testing.T) {
 	t.Parallel()
+	words, _ := jobAdWordHalves()
+	if raceDetectorEnabled {
+		requireJobAdWordSample(t, words)
+		return
+	}
+	requireJobAdWordMatrix(t, words)
+}
+
+// TestJobAdWordSentencesMatchMainSecondHalf checks the second half of the words
+// the same way.
+func TestJobAdWordSentencesMatchMainSecondHalf(t *testing.T) {
+	t.Parallel()
+	_, words := jobAdWordHalves()
+	if raceDetectorEnabled {
+		requireJobAdWordSample(t, words)
+		return
+	}
+	requireJobAdWordMatrix(t, words)
+}
+
+// requireJobAdWordSample checks the fixed rotation sample of the words.
+func requireJobAdWordSample(t *testing.T, words []string) {
+	t.Helper()
 	patterns := bundledUnixCommandPatterns(t)
 	files := bundledUnixFiles(t)
-	words := jobAdWordList()
 	names := jobAdSortedNames(bundledUnixShellNames(t))
 	forms := jobAdWordForms()
 	placements := jobAdPlacements()
-	if raceDetectorEnabled {
-		count := jobAdMatrixSize(len(words), len(names), len(forms), len(placements))
-		seenWords, seenNames := map[string]bool{}, map[string]bool{}
-		seenForms, seenPlacements := map[int]bool{}, map[int]bool{}
-		refused := 0
-		for i := 0; i < count; i++ {
-			word := words[i%len(words)]
-			name := names[i%len(names)]
-			form := i % len(forms)
-			placement := i % len(placements)
-			seenWords[word], seenNames[name] = true, true
-			seenForms[form], seenPlacements[placement] = true, true
-			value := placements[placement].value(forms[form](word, name))
-			if !mainRefuses(patterns, files, value) {
-				continue
-			}
-			refused++
-			if !branchRefuses(patterns, files, value) {
-				t.Fatalf("main refused but the branch confirmed %q", value)
-			}
+	count := jobAdMatrixSize(len(words), len(names), len(forms), len(placements))
+	seenWords, seenNames := map[string]bool{}, map[string]bool{}
+	seenForms, seenPlacements := map[int]bool{}, map[int]bool{}
+	refused := 0
+	for i := 0; i < count; i++ {
+		word := words[i%len(words)]
+		name := names[i%len(names)]
+		form := i % len(forms)
+		placement := i % len(placements)
+		seenWords[word], seenNames[name] = true, true
+		seenForms[form], seenPlacements[placement] = true, true
+		value := placements[placement].value(forms[form](word, name))
+		if !mainRefuses(patterns, files, value) {
+			continue
 		}
-		requireJobAdCovered(t, "word", words, seenWords)
-		requireJobAdCovered(t, "name", names, seenNames)
-		requireJobAdIndicesCovered(t, "form", len(forms), seenForms)
-		requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
-		if refused == 0 {
-			t.Fatal("no generated value was refused on main")
+		refused++
+		if !branchRefuses(patterns, files, value) {
+			t.Fatalf("main refused but the branch confirmed %q", value)
 		}
-		return
 	}
+	requireJobAdCovered(t, "word", words, seenWords)
+	requireJobAdCovered(t, "name", names, seenNames)
+	requireJobAdIndicesCovered(t, "form", len(forms), seenForms)
+	requireJobAdIndicesCovered(t, "placement", len(placements), seenPlacements)
+	if refused == 0 {
+		t.Fatal("no generated value was refused on main")
+	}
+}
+
+// requireJobAdWordMatrix checks the words in every combination.
+func requireJobAdWordMatrix(t *testing.T, words []string) {
+	t.Helper()
+	patterns := bundledUnixCommandPatterns(t)
+	files := bundledUnixFiles(t)
+	names := jobAdSortedNames(bundledUnixShellNames(t))
+	forms := jobAdWordForms()
+	placements := jobAdPlacements()
 	seenWords := make([]bool, len(words))
 	for wi, word := range words {
 		seenWords[wi] = true

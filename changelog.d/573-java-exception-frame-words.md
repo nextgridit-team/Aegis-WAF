@@ -1,0 +1,7 @@
+---
+category: Fixed
+title: Java crash reports with reflection frames or camel-case message words pass
+---
+- **Reflection frames and ordinary message words pass.** CRS rule 944130 also matched the listed package prefixes `java.lang.reflect` and `sun.reflect` in stack frames such as `at java.base/java.lang.reflect.Method.invoke(Method.java:580)`, and the listed bare lower camel-case entries such as `classLoader` or `declaredClass` as ordinary words of an exception message. Prose confirmation now accepts a listed package prefix on a segment boundary of a frame's class, and accepts a bare lower camel-case list entry as an ordinary message word when it is not followed by a call, a member access or a bracket; the same entries in a call, member chain, bracket or payload, and upper camel-case listed class names, still keep their weight.
+- **Cast explanations hold module versions and array loader names to the list.** The JVM's `ClassCastException` module and loader explanation now refuses a listed class name in a module version and inside an array-type loader class descriptor, as it already did for the module name and a plain loader class name. Numeric and pre-release module versions written by the JVM, including versions with build metadata, are accepted.
+- **Evidence.** The hit stays in the rule IDs and is listed in `prose_waived_rule_ids`; engine tests cover each shape with prose confirmation on and off.

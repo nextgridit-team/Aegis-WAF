@@ -122,6 +122,25 @@ export type ExceptionDraft = {
   requestID: number;
   setID: string;
 };
+export type RuleSetUpdate = {
+  set_id: string;
+  set_name: string;
+  current_version: string;
+  available_set_id: string;
+  available_version: string;
+  security_fixes: boolean;
+  curated: boolean;
+  needs_review: boolean;
+  review_reason?: string;
+  switch_available: boolean;
+};
+export type RuleSetRollback = {
+  switch_id: number;
+  from_set_id: string;
+  from_version: string;
+  to_set_id: string;
+  to_version: string;
+};
 export type Policy = {
   built_in?: boolean;
   built_in_key?: string;
@@ -130,6 +149,8 @@ export type Policy = {
   spec: Spec;
   applications: Assignment[];
   client_risk_zero_weights_notice?: boolean;
+  rule_set_update?: RuleSetUpdate;
+  rule_set_rollback?: RuleSetRollback;
 };
 export type Site = {
   id: number;
