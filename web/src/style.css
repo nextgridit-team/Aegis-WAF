@@ -845,7 +845,7 @@ td small {
   border-color: #efdcb3;
   color: #956419;
 }
-.info-panel + .client-risk-notice {
+.info-panel + :is(.client-risk-notice, .rule-set-update-notice, .rule-set-rollback-notice) {
   margin-top: 22px;
 }
 .simple-empty {

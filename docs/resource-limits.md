@@ -104,6 +104,7 @@ is in [body inspection controls](body-inspection.md).
 | Shared-backend rate state | 100,000 live buckets per namespace; lookup deadline 20–250 ms, default 100 ms; pool 32 connections | UI: System → Rate-limit state |
 | Bot challenge and clearance state | 10,000 live challenges, 100,000 clearances, 10,000 cached clearances per replica; 10 challenges per client-IP/application per minute, 20 media reads per challenge; 5-minute expiry, 5 attempts | policy `bot_challenge`; state caps fixed |
 | Verified-crawler lookups | 8,192 cache entries, 6 h TTL, 4 lookups/s, 3 s timeout | fixed |
+| Bot intelligence behavioural state | 256 applications; 4,096 sessions per application (15-minute idle expiry, 64 page paths per session); 256 endpoint classes and 2,048 transitions per application (24 h expiry); 8,192 bot reputation records per application (6 h idle expiry, 30-minute half-life) | policy `bot_intelligence` modes (off/signal per group) |
 
 ## State tables
 

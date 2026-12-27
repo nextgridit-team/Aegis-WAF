@@ -28,16 +28,22 @@ import (
 //     listed name is the class itself, ends a real exception class name, or
 //     is followed by more than an exception suffix;
 //   - as the class of a stack frame, such as java.io.ObjectInputStream in
-//     "at java.io.ObjectInputStream.readObject(...)";
+//     "at java.io.ObjectInputStream.readObject(...)", or as a listed package
+//     prefix of that class, such as java.lang.reflect in
+//     "at java.base/java.lang.reflect.Method.invoke(...)";
 //   - as a bare common value type inside the message, such as java.lang.String
 //     or java.lang.Integer in "java.lang.String cannot be cast to
-//     java.lang.Integer", not followed by a call, a member access or a bracket;
+//     java.lang.Integer", not followed by a call, a member access or a bracket,
+//     or as a bare lower camel-case word that matches a single entry of the
+//     list, such as declaredClass or classLoader, in the same positions;
 //   - inside the message of a NullPointerException, as such a common value
 //     type with one member and an empty argument list, in quotes and after
 //     "invoke", such as "Attempt to invoke virtual method 'int
 //     java.lang.String.length()'";
 //   - inside the fixed module and loader explanation the JVM writes at the end
-//     of a ClassCastException message, naming only the two cast classes.
+//     of a ClassCastException message, naming only the two cast classes, with
+//     a listed module name, module version or plain or array-type loader class
+//     name refused.
 //
 // An exception suffix explains nothing by itself: a listed class name with
 // Exception, Error or Throwable appended keeps its weight everywhere, except
@@ -128,8 +134,20 @@ var javaSafeMessageTypes = [...]string{
 }
 
 // javaClassIndex holds the names of the rule's list by their first bytes, so
-// that a text is searched once and not once for each name.
-type javaClassIndex map[string][]string
+// that a text is searched once and not once for each name. bare holds the
+// single-segment entries starting in lower case with an upper-case letter
+// later, which an exception message may use as an ordinary word; pkg holds the
+// all-lower-case entries that name a Java package.
+type javaClassIndex struct {
+	byKey map[string][]string
+	bare  map[string]bool
+	pkg   map[string]bool
+}
+
+// empty reports whether the index holds no names.
+func (names javaClassIndex) empty() bool {
+	return len(names.byKey) == 0
+}
 
 // listedJavaClasses returns the entries of 944130's list in lower case, read as
 // the engine reads them. An empty list confirms nothing, and so does one with
@@ -138,23 +156,44 @@ func listedJavaClasses(files signatureFS) javaClassIndex {
 	source := files[javaClassList]
 	javaClasses.Lock()
 	defer javaClasses.Unlock()
-	if javaClasses.names != nil && bytes.Equal(javaClasses.source, source) {
+	if javaClasses.names.byKey != nil && bytes.Equal(javaClasses.source, source) {
 		return javaClasses.names
 	}
-	names := javaClassIndex{}
+	names := javaClassIndex{byKey: map[string][]string{}, bare: map[string]bool{}, pkg: map[string]bool{}}
 	for line := range strings.Lines(string(source)) {
-		line = asciiLower(strings.TrimSpace(line))
+		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' {
 			continue
 		}
-		if len(line) < javaClassKey {
+		lower := asciiLower(line)
+		if len(lower) < javaClassKey {
 			names = javaClassIndex{}
 			break
 		}
-		names[line[:javaClassKey]] = append(names[line[:javaClassKey]], line)
+		names.byKey[lower[:javaClassKey]] = append(names.byKey[lower[:javaClassKey]], lower)
+		if javaBareCamelEntry(line) {
+			names.bare[lower] = true
+		}
+		if lower == line {
+			names.pkg[lower] = true
+		}
 	}
 	javaClasses.source, javaClasses.names = source, names
 	return names
+}
+
+// javaBareCamelEntry reports whether a listed name is a bare lower camel-case
+// word such as classLoader or declaredClass.
+func javaBareCamelEntry(name string) bool {
+	if name == "" || name[0] < 'a' || name[0] > 'z' || strings.ContainsRune(name, '.') {
+		return false
+	}
+	for i := 1; i < len(name); i++ {
+		if name[i] >= 'A' && name[i] <= 'Z' {
+			return true
+		}
+	}
+	return false
 }
 
 // javaClasses keeps the list parsed last. Policies nearly always share one
@@ -197,7 +236,7 @@ func (w *waiverContext) waiveJavaException(state plugintypes.TransactionState, i
 // is a Java exception report, and every listed class name in it is explained
 // by the report.
 func onlyJavaExceptions(names javaClassIndex, values []string) bool {
-	if len(names) == 0 || len(values) == 0 {
+	if names.empty() || len(values) == 0 {
 		return false
 	}
 	total := 0
@@ -288,8 +327,26 @@ func javaFormName(text string) bool {
 // contains reports whether a lower-case text holds one of the listed names.
 func (names javaClassIndex) contains(lower string) bool {
 	for i := 0; i+javaClassKey <= len(lower); i++ {
-		for _, name := range names[lower[i:i+javaClassKey]] {
+		for _, name := range names.byKey[lower[i:i+javaClassKey]] {
 			if strings.HasPrefix(lower[i:], name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// holdsWholeName reports whether a lower-case text holds a listed name that
+// is not part of a longer identifier.
+func (names javaClassIndex) holdsWholeName(lower string) bool {
+	for i := 0; i+javaClassKey <= len(lower); i++ {
+		for _, name := range names.byKey[lower[i:i+javaClassKey]] {
+			if !strings.HasPrefix(lower[i:], name) {
+				continue
+			}
+			end := i + len(name)
+			if (i == 0 || !isJavaIdentifierByte(lower[i-1])) &&
+				(end == len(lower) || !isJavaIdentifierByte(lower[end])) {
 				return true
 			}
 		}
@@ -415,7 +472,16 @@ func javaTraceLineAllowed(names javaClassIndex, line string) bool {
 			return false
 		}
 		return javaListedAllowed(names, lower, func(from, to int) bool {
-			return from >= start && to == end && (from == start || lower[from-1] == '.')
+			if from < start || to > end {
+				return false
+			}
+			if from > start && lower[from-1] != '.' {
+				return false
+			}
+			if to == end {
+				return true
+			}
+			return lower[to] == '.' && names.pkg[lower[from:to]]
 		})
 	}
 	if javaMore.MatchString(line) {
@@ -489,7 +555,7 @@ func javaSimpleName(text string) bool {
 // line is accepted by the predicate for its span.
 func javaListedAllowed(names javaClassIndex, lower string, allow func(start, end int) bool) bool {
 	for i := 0; i+javaClassKey <= len(lower); i++ {
-		for _, name := range names[lower[i:i+javaClassKey]] {
+		for _, name := range names.byKey[lower[i:i+javaClassKey]] {
 			if strings.HasPrefix(lower[i:], name) && !allow(i, i+len(name)) {
 				return false
 			}
@@ -500,13 +566,17 @@ func javaListedAllowed(names javaClassIndex, lower string, allow func(start, end
 
 // javaMessageTokenAllowed reports whether a listed class name in an exception
 // message is explained there: it is one of the common value types, bare, and
-// not followed by a call, a member access or a bracket; or, inside the message
-// of a NullPointerException, it is such a type with one member and an empty
-// argument list, in quotes and after "invoke". A listed name in the rest of
-// the token keeps its weight.
+// not followed by a call, a member access or a bracket; a bare entry of the
+// list spelled in both cases is an ordinary word in the same positions; or,
+// inside the message of a NullPointerException, a common value type carries
+// one member and an empty argument list, in quotes and after "invoke". A
+// listed name in the rest of the token keeps its weight.
 func javaMessageTokenAllowed(names javaClassIndex, class javaMessageClass, low string, start, end int) bool {
 	tokenStart, tokenEnd := javaTokenSpan(low, start, end)
 	token := low[tokenStart:tokenEnd]
+	if names.bare[token] {
+		return javaBareTypeFollow(low, tokenEnd)
+	}
 	safe, chain, ok := javaSafeTokenSplit(token)
 	if !ok {
 		return false

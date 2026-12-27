@@ -330,7 +330,10 @@ holds. The evidence shape (also the `explain` API response):
     "challenge_failures": {"count": 0, "points": 0},
     "rate_denials": {"count": 2, "points": 2},
     "trap_paths": {"count": 0, "points": 0},
-    "canary_trips": {"count": 1, "points": 100}
+    "canary_trips": {"count": 1, "points": 100},
+    "session_behaviour": {"count": 0, "points": 0},
+    "endpoint_sequences": {"count": 0, "points": 0},
+    "bot_reputation": {"count": 0, "points": 0}
   },
   "first_seen": "2026-12-21T10:04:00Z",
   "last_seen": "2026-12-21T10:19:00Z",
@@ -388,10 +391,16 @@ exemption: the client starts from zero and can re-accumulate.
 
 **Tune weights and tiers per application:** the policy spec gains a
 `client_risk` object — `mode` (`off`/`observe`/`enforce`), `weights` (the seven
-signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
+single-request signals), `half_life_s`, `thresholds` (`log`, `challenge`, `block`,
 `long_block`), `block_minutes`, `escalation_factor` — edited through the
 existing `PUT /api/policies/{id}` (validated, revisioned, audited like every
-policy field; no new value mutation route). Example write fragment:
+policy field; no new value mutation route). Three further contribution
+classes come from the bot intelligence stage 2 signals (#366, see
+[bot protection](bot-protection.md#session-behaviour-endpoint-sequences-and-bot-reputation)):
+`session_behaviour` (2 points per signal), `endpoint_sequences` (4) and
+`bot_reputation` (8). Their weights are fixed and are not part of
+`client_risk.weights`; the operator control per signal is the policy's
+`bot_intelligence` mode. Example write fragment:
 
 ```json
 {"spec":{"client_risk":{"mode":"observe","weights":{"managed_rule_hit":2,
