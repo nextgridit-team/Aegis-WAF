@@ -96,6 +96,9 @@ func proposalCanaryAfter(before, changes map[string]any) map[string]any {
 // proposalCanaryStartDiff shows the canary a submit starts: its window, its
 // promotion rule, the pending revision and the policy spec that revision
 // holds beside the active one. The active revision and spec do not change.
+// A submit for a policy that already has an open canary is refused by the
+// handler, so its difference keeps the open canary's true present state and
+// names the refusal instead of showing a start from nothing.
 func (a *App) proposalCanaryStartDiff(ctx context.Context, pattern, path string, input json.RawMessage) (map[string]any, map[string]any, error) {
 	id, e := proposalPathID(ctx, pattern, path)
 	if e != nil {
@@ -104,6 +107,13 @@ func (a *App) proposalCanaryStartDiff(ctx context.Context, pattern, path string,
 	state, e := a.proposalCanaryState(ctx, id)
 	if e != nil {
 		return nil, nil, e
+	}
+	before := proposalCanaryBefore(state)
+	if state.Status == "canary" {
+		after := proposalCanaryAfter(before, map[string]any{
+			"pending_revision": "(a canary is already running for this policy)",
+		})
+		return before, after, nil
 	}
 	body, e := proposalJSONObject(input)
 	if e != nil {
@@ -121,7 +131,6 @@ func (a *App) proposalCanaryStartDiff(ctx context.Context, pattern, path string,
 	if e != nil {
 		return nil, nil, e
 	}
-	before := proposalCanaryBefore(state)
 	before["pending_revision"] = "none"
 	before["canary_window"] = "none"
 	before["promotion"] = "none"

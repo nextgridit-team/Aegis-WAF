@@ -198,3 +198,29 @@ func TestAgentProposalCanaryDecisionWithoutOpenCanary(t *testing.T) {
 		}
 	}
 }
+
+// TestAgentProposalCanaryStartWhileOpenRefused checks a start difference for a
+// policy that already has an open canary keeps that canary's true present
+// pending revision and names the refusal, instead of showing a start from
+// nothing for a request the submit handler refuses.
+func TestAgentProposalCanaryStartWhileOpenRefused(t *testing.T) {
+	t.Parallel()
+	f := newProposalFixture(t)
+	set, e := bundledSignatureSet()
+	if e != nil {
+		t.Fatal(e)
+	}
+	policyID := mustID(t, f.owner.call("POST", "/api/policies", proposalPolicyShape(set.ID, f.siteA, 0), 200))
+	view := proposalPolicyView(t, f.owner, policyID)
+	startPath := fmt.Sprintf("/api/policies/%d/canary", policyID)
+	spec := proposalCanarySpecInput(t, view)
+	body := map[string]any{
+		"spec": spec, "applications": view.Applications, "revision": view.Revision,
+		"canary_window_minutes": 30, "auto_promote": true,
+	}
+	f.owner.call("POST", startPath, body, 201)
+	changes := proposalDiffOf(t, f.a, "POST /api/policies/{id}/canary", startPath, body)
+	proposalDiffOnly(t, changes, []string{"pending_revision"})
+	proposalDiffWant(t, changes, "pending_revision", "2", "(a canary is already running for this policy)")
+	proposalDiffAbsent(t, changes, []string{"policy", "status", "revision", "canary_window", "promotion", "spec.managed_signatures.inbound_threshold"})
+}
