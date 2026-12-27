@@ -80,6 +80,8 @@ func (a *App) proposalDiffBuilders() map[string]proposalDiffBuilder {
 		"PUT /api/address-groups/{id}":           a.proposalAddressDiff,
 		"DELETE /api/address-groups/{id}":        a.proposalAddressDiff,
 		"POST /api/rule-feeds/{id}/import":       a.proposalFeedImportDiff,
+		"POST /api/temporary-blocks":             create,
+		"POST /api/temporary-blocks/{id}/cancel": a.proposalTemporaryBlockCancelDiff,
 	}
 }
 
@@ -665,4 +667,31 @@ func (a *App) proposalFeedImportDiff(ctx context.Context, _ string, path string,
 		return nil, nil, e
 	}
 	return map[string]any{"rule feed": strconv.Itoa(pending) + " pending rule(s)"}, map[string]any{"rule feed": "imported"}, nil
+}
+
+// proposalTemporaryBlockCancelDiff shows the block being stopped: its site,
+// source and path conditions, and the status moving from active to cancelled.
+func (a *App) proposalTemporaryBlockCancelDiff(ctx context.Context, pattern, path string, _ json.RawMessage) (map[string]any, map[string]any, error) {
+	id, e := proposalPathID(ctx, pattern, path)
+	if e != nil {
+		return nil, nil, e
+	}
+	before := map[string]any{}
+	var site int64
+	var cidrs []string
+	var prefix string
+	var cancelledAt *time.Time
+	var expires time.Time
+	e = a.db.QueryRow(ctx, "SELECT site_id,source_cidrs,path_prefix,cancelled_at,expires_at FROM temporary_blocks WHERE id=$1", id).Scan(&site, &cidrs, &prefix, &cancelledAt, &expires)
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return nil, nil, e
+	}
+	if e == nil {
+		status := "active"
+		if cancelledAt != nil || !time.Now().Before(expires) {
+			status = "ended"
+		}
+		before = map[string]any{"site_id": site, "source_cidrs": cidrs, "path_prefix": prefix, "status": status}
+	}
+	return before, map[string]any{"status": "cancelled"}, nil
 }
