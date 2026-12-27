@@ -459,7 +459,7 @@ func conditionMatches(condition compiledCondition, get func(string, string) Fact
 }
 
 func (b *decisionBuilder) applyMethodPolicy() {
-	if b.selected == nil || b.selected.Protection == nil || b.protectionBlocked || b.customBlocked {
+	if b.selected == nil || b.selected.Protection == nil || b.protectionBlocked || b.emergencyBlocked || b.customBlocked {
 		return
 	}
 	if !methodDisallowed(b.selected, b.ev.method) {
@@ -520,7 +520,7 @@ func (b *decisionBuilder) applyManaged(ctx context.Context) error {
 }
 
 func (b *decisionBuilder) skipManagedExplanation() bool {
-	return b.selected == nil || b.selected.ManagedKey == "" || b.networkBypass || b.protectionBlocked || b.customBlocked || b.trapHit
+	return b.selected == nil || b.selected.ManagedKey == "" || b.networkBypass || b.protectionBlocked || b.emergencyBlocked || b.customBlocked || b.trapHit
 }
 
 func (b *decisionBuilder) managedRuntime(options managedSignatureOptions) (*managedSignatureRuntime, string) {
@@ -695,7 +695,7 @@ func clientRiskActive(policy *protectionPolicy) bool {
 }
 
 func (b *decisionBuilder) clientRiskSkipped() bool {
-	return b.protectionBlocked || b.customBlocked || b.methodBlocked || b.managedBlocked || b.challenge != nil || len(b.blocks) > 0
+	return b.protectionBlocked || b.emergencyBlocked || b.customBlocked || b.methodBlocked || b.managedBlocked || b.challenge != nil || len(b.blocks) > 0
 }
 
 func clientRiskThresholdSlice(settings *clientRiskSettings) []int {

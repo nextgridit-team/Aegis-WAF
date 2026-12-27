@@ -1,5 +1,6 @@
 import { mountPolicyForm } from "./policy-sections/form";
 import { makeTemporaryBlocks } from "./temporary-blocks";
+import { makeEmergencyRules } from "./emergency-rules";
 import basics from "./policy-sections/basics";
 import managedSignatures from "./policy-sections/managed-signatures";
 import sensitivity from "./policy-sections/sensitivity";
@@ -133,6 +134,7 @@ export function makePoliciesPage(c: C) {
   const { api, esc } = c;
   let policies: Policy[] = [];
   const tempBlocks = makeTemporaryBlocks(c);
+  const emergencyRules = makeEmergencyRules(c);
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
@@ -207,8 +209,9 @@ export function makePoliciesPage(c: C) {
             "Protection policies",
           )
         : '<section class="empty-state"><h2>No policies yet</h2><p>Create an External policy and assign it as the default for your applications.</p></section>') +
-      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add a proxy host before assigning a policy.</p>"}</section>` +
-      (await tempBlocks.renderSection())
+      `<section class="section"><h2>Application policy routing</h2><p class="muted">CIDR selection uses verified client identity. Unresolved proxy identity uses only the default policy. Headers, proxy trust and component exemptions remain application-specific.</p>${assignments.length ? c.table(["Application", "First-match policy order"], assignments, "Application policy assignments") : "<p>Add an application before assigning a policy.</p>"}</section>` +
+      (await tempBlocks.renderSection()) +
+      (await emergencyRules.renderSection())
     );
   }
   async function editor(
@@ -455,6 +458,7 @@ export function makePoliciesPage(c: C) {
     id: number,
     button: HTMLElement,
   ) {
+    if (await emergencyRules.handle(action, id)) return true;
     if (await tempBlocks.handle(action, id)) return true;
     const p = policies.find((p) => p.id === id);
     switch (action) {
