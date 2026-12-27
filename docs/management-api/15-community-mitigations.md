@@ -49,6 +49,7 @@ Reads require authenticated management access or MCP `read`.
 Review/save creates another artifact and requires an explicit policy update to adopt it.
 
 Sensitivity is frontend-only and adds no writable policy field.
-Presets (paranoia/inbound/outbound) are Relaxed 1/10/10, Standard 1/5/4, Elevated 2/5/4, Aggressive 3/3/3 and Maximum 4/2/2. Custom values remain supported.
+Presets (paranoia/inbound/outbound) are Relaxed 1/10/10, Standard 1/5/4, Elevated 2/5/4, Aggressive 3/3/3 and Maximum 4/2/2.
+Custom values remain supported.
 Policy mutation simulation requirements and Observe caps are unchanged.
 

@@ -211,7 +211,8 @@ The hit stays in the evidence and is listed in `prose_waived_rule_ids`.
 
 `managed_signatures.prose_confirmation` also covers well-known-text geometry literals, such as `POLYGON((9.98 53.55, 10.02 53.55, ...))`, which rule 942151 reads as an SQL function call (#485).
 Its weight on a request argument of at most 16 KiB is left out when every value is one geometry literal: one of `POINT`, `LINESTRING`, `POLYGON`, `MULTIPOINT`, `MULTILINESTRING`, `MULTIPOLYGON` or `GEOMETRYCOLLECTION`, an optional dimension marker `Z`, `M` or `ZM`, `EMPTY`, or coordinate numbers, commas and parentheses in the shape its type requires.
-A point holds 2 to 4 decimal numbers with an optional sign, separated by blanks, and only a geometry collection may hold nested literals, up to depth 8. A geometry name anywhere else, any word or operator inside the parentheses, a subquery, a quote, a comment, an escape, a semicolon, extra text and a second geometry always count.
+A point holds 2 to 4 decimal numbers with an optional sign, separated by blanks, and only a geometry collection may hold nested literals, up to depth 8.
+A geometry name anywhere else, any word or operator inside the parentheses, a subquery, a quote, a comment, an escape, a semicolon, extra text and a second geometry always count.
 The hit stays in the evidence and is listed in `prose_waived_rule_ids`.
 
 `managed_signatures.prose_confirmation` also covers ordinary function calls in automation expressions, such as `trim(message)`, `lower(email)` or `concat(name, ' <', email, '>')`, which libinjection (942100) and rule 942151 read as SQL (#484).
