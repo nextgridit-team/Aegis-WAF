@@ -412,7 +412,10 @@ func scopeFeedBodySite(r *http.Request) ([]int64, bool) {
 
 // scopePolicyBodySites resolves the applications a policy body names,
 // decoding the handler's own request type. ok=false means the body cannot
-// be read as a policy request; an empty assignment set names none.
+// be read as a policy request; an empty assignment set names none. An inline
+// rule change (rule_updates) names the application its new specification
+// carries: the handler refuses any other application, so the declared one is
+// the only application the save can touch.
 func scopePolicyBodySites(r *http.Request) ([]int64, bool) {
 	var input policyInput
 	if !scopeDecodeBody(r, &input) {
@@ -424,6 +427,12 @@ func scopePolicyBodySites(r *http.Request) ([]int64, bool) {
 			return nil, false
 		}
 		sites = append(sites, assignment.SiteID)
+	}
+	for _, update := range input.RuleUpdates {
+		if update.Spec.Scope.SiteID < 1 {
+			return nil, false
+		}
+		sites = append(sites, update.Spec.Scope.SiteID)
 	}
 	return sites, true
 }
