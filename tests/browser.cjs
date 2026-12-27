@@ -345,6 +345,9 @@ const { execFileSync } = require("node:child_process");
       .click();
     await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
     await dialog()
+      .getByLabel("Initial protection policy", { exact: true })
+      .selectOption("0");
+    await dialog()
       .getByRole("button", { name: "Save application", exact: true })
       .click();
     await message("Application saved.").waitFor();
@@ -710,6 +713,80 @@ const { execFileSync } = require("node:child_process");
       .waitFor();
     assert.equal(await dialog().locator("img").count(), 0);
     await page.keyboard.press("Escape");
+    // An application with an assigned policy reports the standalone rule as not in use.
+    await nav("Applications").click();
+    await page
+      .getByRole("heading", { name: "Applications", exact: true })
+      .waitFor();
+    await page
+      .getByRole("button", { name: "Add application", exact: true })
+      .click();
+    await dialog().getByLabel("Name", { exact: true }).fill("Policy-bound app");
+    await dialog()
+      .getByLabel("Domains", { exact: true })
+      .fill("policy.example.test");
+    await dialog().getByLabel("Upstream URL", { exact: true }).fill(upstream);
+    await dialog()
+      .getByLabel("Initial protection policy", { exact: true })
+      .selectOption({ label: "Baseline protection (Observe) · observe" });
+    await dialog()
+      .getByRole("button", { name: "Save application", exact: true })
+      .click();
+    await message("Application saved.").waitFor();
+    await nav("Rules").click();
+    await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
+    await page
+      .getByRole("button", { name: "Create rule", exact: true })
+      .click();
+    await dialog()
+      .getByLabel("Rule name", { exact: true })
+      .fill("Policy-bound probe");
+    await dialog()
+      .getByLabel("Application", { exact: true })
+      .selectOption({ label: "Policy-bound app · policy.example.test" });
+    await dialog().getByLabel("Value", { exact: true }).fill("/.env");
+    await dialog()
+      .getByRole("button", { name: "Save draft", exact: true })
+      .click();
+    await dialog().waitFor({ state: "detached" });
+    const policyRuleRow = () =>
+      page
+        .getByRole("region", { name: "Rules", exact: true })
+        .locator("tbody tr")
+        .filter({ hasText: "Policy-bound probe" });
+    await policyRuleRow()
+      .getByText(
+        "Not in use: Policy-bound app uses the policy Baseline protection (Observe).",
+        { exact: true },
+      )
+      .waitFor();
+    await policyRuleRow()
+      .getByRole("button", { name: "Details", exact: true })
+      .click();
+    const policyDialogText = await dialog().textContent();
+    assert.ok(
+      policyDialogText.includes(
+        "Not in use: Policy-bound app uses the policy Baseline protection (Observe).",
+      ),
+    );
+    assert.ok(
+      policyDialogText.includes(
+        "Add the rule to the policy or attach it as an emergency rule under Policies → Emergency rules.",
+      ),
+    );
+    await dialog()
+      .getByRole("button", { name: "Enforce blocking", exact: true })
+      .click();
+    await dialog().waitFor({ state: "detached" });
+    await message(
+      "Not in use: the application uses the policy Baseline protection (Observe), which replaces standalone rule activation",
+    ).waitFor();
+    await screenshot("rules-policy-bound");
+    const boundResponse = await page.request.get(
+      process.env.BROWSER_PROXY_URL + "/.env",
+      { headers: { Host: "policy.example.test", "User-Agent": "browser" } },
+    );
+    assert.equal(boundResponse.status(), 200);
     await nav("Activity").click();
     await page
       .getByRole("region", { name: "Application requests", exact: true })
@@ -1604,6 +1681,16 @@ const { execFileSync } = require("node:child_process");
     assert.ok(
       dialogs.some((text) => /^Activate HTTP 403 blocking for /.test(text)),
       "expected the rule activation confirmation",
+    );
+    assert.ok(
+      dialogs.some(
+        (text) =>
+          /^Activate HTTP 403 blocking for /.test(text) &&
+          text.includes(
+            "Not in use: Policy-bound app uses the policy Baseline protection (Observe).",
+          ),
+      ),
+      "expected the policy-bound activation confirmation to report that the rule is not in use",
     );
     assert.ok(
       dialogs.some((text) =>
