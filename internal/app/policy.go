@@ -709,6 +709,9 @@ func (a *App) normalizeSavePolicy(ctx context.Context, tx pgx.Tx, input *policyI
 	if e != nil {
 		return policySpec{}, e
 	}
+	if e := requireFutureExclusions(prior.spec.ManagedSignatures.ScopedExclusions, spec.ManagedSignatures.ScopedExclusions); e != nil {
+		return policySpec{}, e
+	}
 	if !i.TightenOnly || !prior.hasPrior {
 		return spec, nil
 	}

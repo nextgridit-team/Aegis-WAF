@@ -123,6 +123,8 @@ type accessEvent struct {
 	pathClass                                            string
 	results                                              []RuleResult
 	violations                                           []contractViolation
+	contractMethod, contractPath                         string
+	contractDeclared                                     bool
 	evidence                                             *evidenceEvent
 	country                                              string
 	blocked                                              bool
