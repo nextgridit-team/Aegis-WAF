@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type logTestBuffer struct {
@@ -376,7 +378,11 @@ func TestFlushStoredLogsWritesRowsLockedByAnEndingTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { holder.Rollback(ctx) })
+	t.Cleanup(func() {
+		if e := holder.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error("rollback holder:", e)
+		}
+	})
 	if _, err = holder.Exec(ctx, "SELECT id FROM audit_events WHERE id=$1 FOR UPDATE", auditID); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +434,11 @@ func TestFlushStoredLogsReportsDeadlineForRowsStillLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { holder.Rollback(ctx) })
+	t.Cleanup(func() {
+		if e := holder.Rollback(ctx); e != nil && !errors.Is(e, pgx.ErrTxClosed) {
+			t.Error("rollback holder:", e)
+		}
+	})
 	if _, err = holder.Exec(ctx, "SELECT id FROM audit_events WHERE id=$1 FOR UPDATE", auditID); err != nil {
 		t.Fatal(err)
 	}
