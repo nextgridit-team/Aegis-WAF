@@ -65,9 +65,70 @@ var jobAdWordSimilar = []string{
 	"Busy kitchen, screen orders, time to cook, touch plates",
 }
 
+// jobAdWordRenewed are further job advertisements whose everyday command word
+// still stands where the bundled command rules read it after CRS v4.32 narrowed
+// their patterns: behind a semicolon whose clause reads as a sentence, with a
+// plain-word rest. They keep the sentence check exercised where the recorded
+// sentences above no longer match a bundled rule.
+var jobAdWordRenewed = []string{
+	"Call now; make lunch included",
+	"Ring us; split shifts available",
+	"See advert; find support given",
+	"Come along; look training provided",
+	"Sign up; sort rotas available",
+	"Book now; head office support",
+	"Drop by; mail perks included",
+	"Say hello; file training given",
+	"Stay local; screen training provided",
+	"Work locally; patch duties listed",
+	"Start soon; paste labels supplied",
+	"Contact us; fold aprons provided",
+	"Email today; nice team welcome",
+	"Phone today; post training given",
+	"Enquire now; service training given",
+	"Register today; script support given",
+	"Message us; join coaching provided",
+	"Join the crew; repeat training provided",
+	"Speak today; route travel paid",
+	"Call our office; shred paperwork handled",
+	"Ask in store; sleep training offered",
+	"Tell us; genie training provided",
+	"Write to us; wall badges supplied",
+	"Book early; task training provided",
+	"Come in; view houses listed",
+	"Stay connected; yarn supplies included",
+	"Ask the team; knife training provided",
+	"Apply early; batch training given",
+	"Phone us; column support given",
+	"Reach us; command training given",
+	"Speak up; compress training given",
+	"Ask us; crash course included",
+	"Write soon; dash cam fitted",
+	"Call again; dialog coaching given",
+	"Speak soon; install training provided",
+	"Say when; done badges issued",
+	"Chat today; echo training given",
+	"Ask today; java training given",
+	"Ask around; expect training given",
+	"Write today; export lessons included",
+	"Call back; fetch training given",
+	"Sign soon; fish market training",
+}
+
 // jobAdWordSentences returns the reported sentences and the similar ones.
 func jobAdWordSentences() []string {
-	return append(append([]string{}, jobAdWordReported...), jobAdWordSimilar...)
+	sentences := append(append([]string{}, jobAdWordReported...), jobAdWordSimilar...)
+	return append(sentences, jobAdWordRenewed...)
+}
+
+// jobAdWordExercised returns the sentences that must match a bundled command
+// rule in every form, because the rules still read their everyday word.
+func jobAdWordExercised() map[string]bool {
+	exercised := make(map[string]bool, len(jobAdWordRenewed))
+	for _, text := range jobAdWordRenewed {
+		exercised[text] = true
+	}
+	return exercised
 }
 
 // jobAdWordList returns every ordinary word the sentence check may set aside
@@ -105,6 +166,10 @@ func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 	if len(sentences) < 46 {
 		t.Fatalf("only %d job advertisements recorded", len(sentences))
 	}
+	if len(jobAdWordRenewed) < 40 {
+		t.Fatalf("only %d renewed job advertisements recorded", len(jobAdWordRenewed))
+	}
+	exercised := jobAdWordExercised()
 	for _, text := range sentences {
 		for _, encoding := range []string{"form", "query", "json"} {
 			r := jobAdRequestIn(t, encoding, text)
@@ -124,7 +189,7 @@ func TestJobAdWordSentencesPassInEveryForm(t *testing.T) {
 					t.Errorf("%s: rule %d matched %q and was not waived: waived=%v", encoding, id, text, result.ProseWaived)
 				}
 			}
-			if hits == 0 {
+			if hits == 0 && exercised[text] {
 				t.Errorf("%s: no command rule matched %q, so the sentence proves nothing", encoding, text)
 			}
 		}
