@@ -9,7 +9,7 @@ func TestSensitiveNameMixedDigitOneNotConfirmed(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{
 		"credent1a1s", "user_credent1a1s", "mycredent1a1s", "sq11te_master",
-		"sq11temaster", "sq11tetempmaster",
+		"sq11temaster", "sq11tetempmaster", "credent_1a_1s",
 	} {
 		if !expressionSensitiveName(name) {
 			t.Errorf("not sensitive: %q", name)
@@ -18,6 +18,7 @@ func TestSensitiveNameMixedDigitOneNotConfirmed(t *testing.T) {
 	for _, value := range []string{
 		"trim(credent1a1s)", "trim(user_credent1a1s)", "trim(sq11te_master)",
 		"length(credent1a1s) > 20", "trim(lower(credent1a1s))",
+		"trim(credent_1a_1s)",
 	} {
 		if onlyFunctionCallExpressions([]string{value}) || isFunctionCallExpression(value) {
 			t.Errorf("confirmed %q", value)
@@ -31,7 +32,7 @@ func TestSensitiveNameMixedDigitOneKeepsException(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{
 		"trim(adm1n)", "trim(t0kenizer)", "trim(s1mp1e)", "trim(d1g1tal)",
-		"trim(f1e1d)", "trim(t1metable)",
+		"trim(f1e1d)", "trim(t1metable)", "trim(f1e_1d)",
 	} {
 		if !onlyFunctionCallExpressions([]string{value}) {
 			t.Errorf("not confirmed: %q", value)
