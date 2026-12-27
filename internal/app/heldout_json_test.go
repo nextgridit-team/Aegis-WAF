@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // heldOutJSONObject is a JSON object that keeps the key order the recorded
@@ -71,6 +72,9 @@ func decodeHeldOutCases(raw []byte) ([]map[string]any, error) {
 // objects keep their recorded key order, so marshalHeldOutJSON can render
 // the value with the same bytes json.dumps produces.
 func decodeHeldOutJSON(raw []byte) (any, error) {
+	if e := checkHeldOutJSONRawBytes(raw); e != nil {
+		return nil, e
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	value, e := decodeHeldOutJSONValue(decoder)
@@ -81,6 +85,99 @@ func decodeHeldOutJSON(raw []byte) (any, error) {
 		return nil, fmt.Errorf("body_json: trailing data after the value")
 	}
 	return value, nil
+}
+
+// errHeldOutUnpairedEscape reports a surrogate escape that does not form
+// a pair.
+var errHeldOutUnpairedEscape = errors.New("body_json: a surrogate escape is not paired with its low half")
+
+// checkHeldOutJSONRawBytes rejects raw JSON whose decoded form would not
+// reproduce the recorded bytes: an escape that is only half of a pair,
+// and bytes that are not UTF-8. Escapes are followed one by one inside
+// strings, so an escaped backslash cannot hide or fake one.
+func checkHeldOutJSONRawBytes(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("body_json: bytes are not valid UTF-8")
+	}
+	inString := false
+	expectLow := false
+	for i := 0; i < len(raw); {
+		c := raw[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			i++
+			continue
+		}
+		if c != '\\' {
+			if expectLow {
+				return errHeldOutUnpairedEscape
+			}
+			if c == '"' {
+				inString = false
+			}
+			i++
+			continue
+		}
+		// Inside a string, at the backslash of an escape.
+		code, hasDigits := -1, false
+		if i+5 < len(raw) {
+			code, hasDigits = heldOutHex4(raw[i+2:])
+		}
+		if hasDigits && code >= 0xdc00 && code <= 0xdfff && expectLow {
+			expectLow = false
+			i += 6
+			continue
+		}
+		if expectLow {
+			return errHeldOutUnpairedEscape
+		}
+		if !hasDigits {
+			i += 2 // any other escape; a malformed one is the decoder's error
+			continue
+		}
+		if code >= 0xd800 && code <= 0xdbff {
+			expectLow = true
+		} else if code >= 0xdc00 && code <= 0xdfff {
+			return errHeldOutUnpairedEscape
+		}
+		i += 6
+	}
+	if expectLow {
+		return errHeldOutUnpairedEscape
+	}
+	return nil
+}
+
+// heldOutHex4 reads the four hex digits of a \uXXXX escape at the start
+// of raw, reporting false when four digits are not there.
+func heldOutHex4(raw []byte) (int, bool) {
+	if len(raw) < 4 {
+		return 0, false
+	}
+	value := 0
+	for _, c := range raw[:4] {
+		digit := heldOutHexDigit(c)
+		if digit < 0 {
+			return 0, false
+		}
+		value = value<<4 | digit
+	}
+	return value, true
+}
+
+// heldOutHexDigit maps one hex digit, reporting -1 for anything else.
+func heldOutHexDigit(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
 }
 
 // decodeHeldOutJSONValue decodes one JSON value from decoder's token
@@ -415,7 +512,10 @@ func mustDecodeHeldOutJSON(t *testing.T, raw string) any {
 }
 
 // TestDecodeHeldOutJSON pins the decoder's failure paths: trailing data
-// after the value and a number Python could not produce from the file.
+// after the value, a number Python could not produce from the file, a
+// recorded value whose decoded form the rendering could not reproduce,
+// and bytes that are not UTF-8. An escaped backslash must not be read as
+// the start of an escape, and a paired surrogate escape must survive.
 func TestDecodeHeldOutJSON(t *testing.T) {
 	if _, e := decodeHeldOutJSON([]byte(`{"a": 1} x`)); e == nil {
 		t.Error("trailing data after the value must be an error")
@@ -425,5 +525,28 @@ func TestDecodeHeldOutJSON(t *testing.T) {
 	}
 	if _, e := marshalHeldOutJSON(mustDecodeHeldOutJSON(t, `{"big": 1e999}`)); e == nil {
 		t.Error("a number out of float range must be an error")
+	}
+	for name, raw := range map[string]string{
+		"high surrogate alone":       `{"a": "\ud800"}`,
+		"low surrogate alone":        `{"a": "\udc00"}`,
+		"high surrogate then text":   `{"a": "\ud800x"}`,
+		"high then low with a break": `{"a": "\ud800\n\udc00"}`,
+		"two high surrogates":        `{"a": "\ud800\ud800"}`,
+		"uppercase digits":           `{"a": "\uD800"}`,
+		"surrogate in a key":         `{"\ud800": 1}`,
+		"high surrogate at the end":  `{"a": "\ud800`,
+	} {
+		if _, e := decodeHeldOutJSON([]byte(raw)); e == nil {
+			t.Errorf("%s: a surrogate escape without its pair must be an error", name)
+		}
+	}
+	if _, e := decodeHeldOutJSON([]byte("{\"a\": \"\xc3\"}")); e == nil {
+		t.Error("bytes that are not UTF-8 must be an error")
+	}
+	// A recorded escape an escaped backslash produces is ordinary text and
+	// must keep its rendering.
+	value := mustDecodeHeldOutJSON(t, `{"a": "\\ud800"}`)
+	if got, e := marshalHeldOutJSON(value); e != nil || got != `{"a": "\\ud800"}` {
+		t.Errorf("escaped backslash: marshalHeldOutJSON = %q, %v; want the recorded text back", got, e)
 	}
 }
