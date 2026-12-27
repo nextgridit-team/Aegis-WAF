@@ -317,6 +317,23 @@ func TestSemicolonStatementVerbPrivilegeWords(t *testing.T) {
 	}
 }
 
+// TestSemicolonStatementVerbPrivilegesRuleReadsEveryWord: the bundled
+// detection pack rule 600151 reads GRANT behind a number with every privilege
+// word the shared check reads, so the rule and the check keep the same list.
+func TestSemicolonStatementVerbPrivilegesRuleReadsEveryWord(t *testing.T) {
+	t.Parallel()
+	rule := bundledStatementRulePatterns(t)[statementLevelOneRule]
+	for _, word := range slices.Sorted(maps.Keys(midlineGrantPrivileges)) {
+		value := "x 1 grant " + word + " on db.t to u"
+		if !rule.MatchString(value) {
+			t.Errorf("rule 600151 does not match %q", value)
+		}
+		if !sharedStatementVerbAt(value, "grant") {
+			t.Errorf("the shared statement match does not read %q", value)
+		}
+	}
+}
+
 // TestSemicolonStatementVerbsXML: a statement whose value holds a plus keeps
 // the rule's weight in a parsed XML document too, where the matched value has
 // already passed through the rule's decoding.
