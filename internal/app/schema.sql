@@ -760,16 +760,36 @@ CREATE INDEX IF NOT EXISTS agent_proposals_key_open ON agent_proposals(key_id,st
 CREATE INDEX IF NOT EXISTS agent_proposals_status ON agent_proposals(status,expires_at);
 INSERT INTO schema_version VALUES (57) ON CONFLICT DO NOTHING;
 
--- Version 58: actor provenance on custom rules (#557). Reads name the actor
+-- Version 58: observed API endpoint traffic (API contract stage 1, #593).
+-- First seen, last seen and request count per observed endpoint, keyed by
+-- application, method and path so the statistics live apart from api_endpoints
+-- (which every import replaces wholesale) and survive a contract re-import.
+-- declared is reclassified against the current inventory on each import and
+-- on each observation; undeclared rows are capped per application and pruned
+-- to the most recently seen ones.
+CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  method text NOT NULL,
+  path text NOT NULL,
+  declared boolean NOT NULL,
+  first_seen timestamptz NOT NULL,
+  last_seen timestamptz NOT NULL,
+  request_count bigint NOT NULL,
+  PRIMARY KEY(site_id, method, path)
+);
+CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
+INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
+
+-- Version 59: actor provenance on custom rules (#557). Reads name the actor
 -- that created and last changed a rule so a blocked request can be attributed
 -- without hand-filtering the audit trail. Existing rows are backfilled from
 -- the rule audit rows and rule revision history where retained.
 ALTER TABLE rules ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
 ALTER TABLE rules ADD COLUMN IF NOT EXISTS updated_by text NOT NULL DEFAULT '';
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=58) THEN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=59) THEN
     UPDATE rules r SET created_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action='rule.created' AND a.resource=r.id::text ORDER BY a.id LIMIT 1),'') WHERE created_by='';
     UPDATE rules r SET updated_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action LIKE 'rule.%' AND a.resource=r.id::text ORDER BY a.id DESC LIMIT 1),(SELECT v.actor FROM rule_revisions v WHERE v.rule_id=r.id ORDER BY v.id DESC LIMIT 1),created_by) WHERE updated_by='';
-    INSERT INTO schema_version VALUES (58);
+    INSERT INTO schema_version VALUES (59);
   END IF;
 END $$;

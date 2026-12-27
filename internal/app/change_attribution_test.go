@@ -213,7 +213,7 @@ func TestChangeAttributionSchemaUpgrade(t *testing.T) {
 	}
 	defer a.Close()
 	ctx := context.Background()
-	legacy := strings.Split(schema, "-- Version 58:")[0]
+	legacy := strings.Split(schema, "-- Version 59:")[0]
 	if _, e = a.db.Exec(ctx, legacy); e != nil {
 		t.Fatal(e)
 	}

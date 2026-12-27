@@ -534,12 +534,24 @@ func sentenceTimeTokenStart(value string, start int) int {
 	return tokenStart
 }
 
+// sentenceTimePhraseMode says whether "time" ends a recognised time phrase,
+// whose word in front may stand after a semicolon (#804).
+type sentenceTimePhraseMode int
+
+const (
+	// sentenceTimeNotPhrase is any "time" outside a recognised phrase.
+	sentenceTimeNotPhrase sentenceTimePhraseMode = iota
+	// sentenceTimeInPhrase is "time" at the end of a recognised phrase.
+	sentenceTimeInPhrase
+)
+
 // sentenceTimeTokenPosition reports whether the "time" at start stands in an
 // ordinary sentence position: inside a word ending in "time" at the start of
 // a line, behind sentence punctuation, or behind an ordinary word that is not
-// a shell command name. It returns the start of the word to check for
-// command syntax before it.
-func sentenceTimeTokenPosition(value string, start int, set *sentenceTimeNameSet) (int, bool) {
+// a shell command name. phrase lets the word in front stand after a semicolon
+// only for a recognised time phrase. It returns the start of the word to
+// check for command syntax before it.
+func sentenceTimeTokenPosition(value string, start int, set *sentenceTimeNameSet, phrase sentenceTimePhraseMode) (int, bool) {
 	tokenStart := sentenceTimeTokenStart(value, start)
 	if tokenStart == 0 {
 		return 0, tokenStart < start
@@ -552,7 +564,7 @@ func sentenceTimeTokenPosition(value string, start int, set *sentenceTimeNameSet
 	case sentenceTimeCharPunct:
 		return tokenStart, true
 	case sentenceTimeCharWord:
-		return sentenceTimePreviousWordContext(value, i, set)
+		return sentenceTimePreviousWordContext(value, i, set, phrase)
 	case sentenceTimeCharNone:
 		return 0, false
 	}
@@ -603,34 +615,39 @@ func sentenceTimeCharRole(c byte, tokenStart, start int) sentenceTimeCharKind {
 }
 
 // sentenceTimePreviousWordContext checks the word before "time" and the
-// command syntax in front of it.
-func sentenceTimePreviousWordContext(value string, end int, set *sentenceTimeNameSet) (int, bool) {
+// command syntax in front of it. phrase lets the word in front follow a
+// semicolon only for a recognised time phrase.
+func sentenceTimePreviousWordContext(value string, end int, set *sentenceTimeNameSet, phrase sentenceTimePhraseMode) (int, bool) {
 	wordStart := sentencePreviousWordStart(value, end)
 	word := value[wordStart : end+1]
 	if set == nil || sentenceTimeNameSetHas(set, word) && !sentenceTimeOrdinary[sentenceTimeFolded(word)] {
 		return 0, false
 	}
-	if !sentenceTimePrefixOK(value, wordStart) {
+	if !sentenceTimePrefixOK(value, wordStart, phrase) {
 		return 0, false
 	}
 	return wordStart, true
 }
 
 // sentenceTimePrefixOK reports whether no command syntax stands directly
-// before the word at wordStart.
-func sentenceTimePrefixOK(value string, wordStart int) bool {
+// before the word at wordStart. A semicolon is allowed there for a recognised
+// time phrase, whose rest neutralTime checks as plain words (#804).
+func sentenceTimePrefixOK(value string, wordStart int, phrase sentenceTimePhraseMode) bool {
 	if wordStart <= 0 {
 		return true
 	}
-	before := value[wordStart-1]
-	if before != ' ' && before != '	' {
-		return !sentenceTimePrefixSyntax(before)
+	i, c := sentenceCharBefore(value, wordStart)
+	return i < 0 || sentenceTimePrefixAllowed(c, phrase)
+}
+
+// sentenceTimePrefixAllowed reports whether c may stand directly in front of
+// the word before "time": sentence punctuation, or a semicolon when the word
+// stands in a recognised time phrase.
+func sentenceTimePrefixAllowed(c byte, phrase sentenceTimePhraseMode) bool {
+	if sentenceTimePrefixSyntax(c) {
+		return c == ';' && phrase == sentenceTimeInPhrase
 	}
-	j := wordStart - 1
-	for j >= 0 && (value[j] == ' ' || value[j] == '	') {
-		j--
-	}
-	return j < 0 || !sentenceTimePrefixSyntax(value[j])
+	return true
 }
 
 // sentenceTimePrefixSyntax reports whether c is command syntax rather than
