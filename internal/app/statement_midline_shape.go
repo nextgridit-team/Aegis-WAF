@@ -58,7 +58,14 @@ var (
 	// systemDatabases are the databases USE is read for at the start of a value.
 	systemDatabases = wordSet(`master msdb model tempdb mysql information_schema performance_schema sys`)
 	// midlineGrantPrivileges lists the privilege words GRANT can start with.
-	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint client connect control create databases definition delete drop event exec execute file flush_privileges function impersonate index insert lock maintain optimize_local_table ownership privilege privileges process proxy receive references reload replication role routine schema select send server set show showplan shutdown slave state super system tables tablespace take temp temporary trace trigger truncate unmask update usage user view`)
+	// They are the words of the privilege and permission names the supported
+	// databases document — MySQL 8.4 and MariaDB, PostgreSQL 17 and SQL
+	// Server — read word by word, so every word of a multi-word name such as
+	// CREATE TEMPORARY TABLES or SUBSCRIBE QUERY NOTIFICATIONS is listed;
+	// rule 600151's grant alternation carries the same words.
+	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint client connect control create databases definition delete drop event exec execute file flush_privileges function impersonate index insert lock maintain optimize_local_table ownership privilege privileges process proxy receive references reload replication role routine schema select send server set show showplan shutdown slave state super system tables tablespace take temp temporary trace trigger truncate unmask update usage user view
+	access aggregate allow_nonexistent_definer application assembly binding bulk change classification configuration connection data database dataspace default external format group_replication_stream kill library list log ndb_stored_user notifications only performance property query queue read resources rule script search securables sensitivity settings source sql subscribe synonym table tracking unsafe
+	admin administer binlog_admin operations system_variables_admin`)
 	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
 	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
 	// createTableTypes are the column types a CREATE TABLE column definition
@@ -1312,7 +1319,8 @@ func grantComplete(tokens []stmtToken) bool {
 		return grantOnComplete(tokens, i)
 	}
 	if hasWordAt(tokens, i, "to") {
-		return i+2 <= len(tokens) && statementEnds(tokens, i+2, grantClauses, false)
+		end, ok := grantGranteeListEnd(tokens, i+1)
+		return ok && statementEnds(tokens, end, grantClauses, false)
 	}
 	return false
 }
@@ -1336,10 +1344,76 @@ func grantOnComplete(tokens []stmtToken, on int) bool {
 	if to <= on+1 || to+1 >= len(tokens) {
 		return false
 	}
-	return statementEnds(tokens, to+2, grantClauses, false)
+	end, ok := grantGranteeListEnd(tokens, to+1)
+	if !ok {
+		return false
+	}
+	return statementEnds(tokens, end, grantClauses, false)
 }
 
-var grantClauses = wordSet(`with`)
+// grantGranteeListEnd returns the end of the grantees behind TO: one or more
+// comma-separated names or quoted names, each optionally host-qualified as
+// 'user'@'host' or user@host.
+func grantGranteeListEnd(tokens []stmtToken, i int) (int, bool) {
+	end, ok := grantGranteeEnd(tokens, i)
+	if !ok {
+		return 0, false
+	}
+	for end < len(tokens) && isPunct(tokens[end], ",") {
+		if end, ok = grantGranteeEnd(tokens, end+1); !ok {
+			return 0, false
+		}
+	}
+	return end, true
+}
+
+// grantGranteeEnd returns the end of one grantee: a name or quoted name,
+// optionally followed by @ and a second name or quoted name.
+func grantGranteeEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || tokens[i].kind != stmtString && !isIdent(tokens[i]) {
+		return 0, false
+	}
+	name := tokens[i]
+	i++
+	if name.kind == stmtWord && strings.HasSuffix(name.text, "@") {
+		// an unquoted user part carries its host separator; its host follows
+		if !isGranteeHost(tokens, i) {
+			return 0, false
+		}
+		return i + 1, true
+	}
+	return grantGranteeHostEnd(tokens, i)
+}
+
+// isGranteeHost reports whether tokens[i] can be the host of a grantee: a
+// name, a quoted name or the any-host sign %.
+func isGranteeHost(tokens []stmtToken, i int) bool {
+	if i >= len(tokens) {
+		return false
+	}
+	t := tokens[i]
+	return t.kind == stmtString || isIdent(t) || isPunct(t, "%")
+}
+
+// grantGranteeHostEnd returns the end of one grantee behind its name: the
+// name's end, or the end of a host behind @, written as 'user'@'host' or
+// user@host.
+func grantGranteeHostEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || tokens[i].kind != stmtWord || !strings.HasPrefix(tokens[i].text, "@") {
+		return i, true
+	}
+	if tokens[i].text != "@" {
+		return i + 1, true
+	}
+	if !isGranteeHost(tokens, i+1) {
+		return 0, false
+	}
+	return i + 2, true
+}
+
+// grantClauses are the words that can follow the grantees: WITH GRANT OPTION,
+// the AS grantor clause of SQL Server and the IDENTIFIED clause of MariaDB.
+var grantClauses = wordSet(`as identified with`)
 
 func execComplete(tokens []stmtToken) bool {
 	i := 1

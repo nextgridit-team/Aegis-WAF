@@ -44,6 +44,38 @@ var grantPrivilegeStatements = []string{
 	"grant unmask to y",
 	"grant select, file, super on db.* to u",
 	"grant all privileges, truncate on db.* to u",
+	"grant view change tracking on table::t to u",
+	"grant subscribe on queue::q to u",
+	"grant subscribe query notifications to u",
+	"grant alter any sensitivity classification to u",
+	"grant execute any external script to u",
+	"grant alter resources to u",
+	"grant alter settings to u",
+	"grant connect sql to login1",
+	"grant select all user securables to u",
+	"grant create table to melanie",
+	"grant read only to u",
+	"grant alter any dataspace to u",
+	"grant create rule to u",
+	"grant create default to u",
+	"grant alter any application role to u",
+	"grant create synonym to u",
+	"grant alter any search property list to u",
+	"grant alter any external data source on database::db to u",
+	"grant alter any external file format on database::db to u",
+	"grant take ownership on object::x to y",
+	"grant administer bulk operations on server to u",
+	"grant backup database on database::db to u",
+	"grant backup log on database::db to u",
+	"grant view any database to u",
+	"grant view database state to u",
+	"grant read only admin on *.* to u",
+	"grant external access assembly to u",
+	"grant unsafe assembly to u",
+	"grant kill database connection to u",
+	"grant binlog_admin on *.* to u",
+	"grant system_variables_admin on *.* to u",
+	"grant alter any assembly to u",
 }
 
 // grantPrivilegeSentences are ordinary sentences that carry the same words
@@ -58,6 +90,13 @@ var grantPrivilegeSentences = []string{
 	"The clerk counted; grant proxy votes to absent shareholders",
 	"The editor agreed; grant truncate rights to co-authors",
 	"We agree; grant them a wish",
+	"The board met; grant research funds on request to the graduate students",
+	"The committee voted; grant travel awards on merit to applicants",
+	"The council settled it; grant easements on paper to the owners",
+	"The lease ended; grant possession on Monday to the buyer",
+	"The admin agreed; grant script approval to directors",
+	"The board met; grant performance bonuses to staff",
+	"They agreed; grant research funding to the group",
 }
 
 // TestGrantPrivilegeStatementsComplete: a GRANT statement that names a
@@ -139,6 +178,10 @@ var grantPrivilegeNumberText = []string{
 	"Please 2 grant the auditors file access",
 	"Room 3 grant visitors show tickets",
 	"Team 4 grant super status to the winner",
+	"Please 2 grant the team access",
+	"Step 2 grant research funds to the graduate students",
+	"Item 4 grant library rights to the members",
+	"1. Grant scholarships to the applicants",
 }
 
 // TestGrantPrivilegeNumberTextStaysProse: ordinary prose with a verb behind
@@ -239,6 +282,51 @@ func TestGrantPrivilegeRuleParity(t *testing.T) {
 	for _, word := range []string{"filings", "supreme", "shows", "temporarys", "settled", "systemic", "tablesalt", "traces"} {
 		if pattern.MatchString("1 grant " + word + " u") {
 			t.Errorf("rule 600151 reads %q", word)
+		}
+	}
+}
+
+// grantPrivilegeKnownRefusals are ordinary sentences of one documented limit
+// of the word list: every word between the verb and TO is a privilege word
+// and the grantee is one ordinary word, so the completeness rule reads them
+// as statements and their requests are refused. A grantee of several ordinary
+// words, a word the lists do not carry, a number in the privilege position or
+// a sentence that continues behind the grantee all keep their request. The
+// count of this set is reported in the change note of the word-list
+// completion.
+var grantPrivilegeKnownRefusals = []string{
+	"The committee agreed; grant data access to analysts",
+	"They decided; grant library access to students",
+	"The studio said; grant script access to writers",
+	"IT approved; grant source access to developers",
+	"HR agreed; grant system access to interns",
+	"Security approved; grant external access to contractors",
+	"The board met; grant application access to volunteers",
+	"Please 3 grant data access to analysts",
+	"Step 2 grant library access to students",
+}
+
+// TestGrantPrivilegeKnownRefusals: the sentences above are refused with the
+// weight of the statement rules counted, as the documented limit records.
+func TestGrantPrivilegeKnownRefusals(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range grantPrivilegeKnownRefusals {
+		for _, kind := range []string{"form", "json", "query"} {
+			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+			if !blocked {
+				t.Errorf("%s %q: passed: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+				continue
+			}
+			counted := false
+			for _, id := range []int{statementLevelOneRule, semicolonStatementRule} {
+				if slices.Contains(result.RuleIDs, id) && !slices.Contains(result.ProseWaived, id) {
+					counted = true
+				}
+			}
+			if !counted {
+				t.Errorf("%s %q: no statement rule counted: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
 		}
 	}
 }
