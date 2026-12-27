@@ -18,8 +18,8 @@ A sync that would grow a source past `RULE_FEED_SOURCE_LIMIT` or the workspace p
   The default form returns each revision's full spec.
 
 Policies store frozen specs with optional `feed` provenance.
-Complete policy reads — `GET /api/policies` (default form), `GET /api/policies/{id}`, MCP `list_policies` with `{"detail":"full"}` and MCP `get_policy` — return each policy's `built_in` flag and its `applications` assignments (`site_id`, `source_cidrs`, `priority`) alongside `id`, `revision`, `spec` and the `client_risk_zero_weights_notice` flag, so an agent can read assignments without per-policy callbacks.
-The MCP `list_policies` default and `GET /api/policies?summary=true` return the compact `{id, name, mode, revision, built_in_key, built_in, applications, counts, client_risk_zero_weights_notice}` rows without `spec` (see [Policy reads and summaries](17-policy-api.md)).
+Complete policy reads — `GET /api/policies` (default form), `GET /api/policies/{id}`, MCP `list_policies` with `{"detail":"full"}` and MCP `get_policy` — return each policy's `built_in` flag and its `applications` assignments (`site_id`, `source_cidrs`, `priority`) alongside `id`, `revision`, `spec`, `created_by`, `updated_by` and the `client_risk_zero_weights_notice` flag, so an agent can read assignments without per-policy callbacks.
+The MCP `list_policies` default and `GET /api/policies?summary=true` return the compact `{id, name, mode, revision, created_by, updated_by, built_in_key, built_in, applications, counts, client_risk_zero_weights_notice}` rows without `spec` (see [Policy reads and summaries](17-policy-api.md)).
 Ordinary saves preserve those snapshots.
 Policy writes accept `refresh_rule_ids:[id]` to refresh only selected rules, or `refresh_rules:true` for all selected snapshots; a save may also carry a native rule's replacement definition inline as `rule_updates:[{rule_id, spec}]` alongside that refresh, so editing the rule and publishing it into the policy is one candidate and one simulation receipt.
 Send the complete policy input and its current `revision`.
@@ -30,7 +30,8 @@ Changed catalogue definitions invalidate existing MCP simulations.
 Simulate the exact policy write, including refresh fields, before executing it.
 Catalogue reads use the existing MCP read permission.
 See [format, limits and compatibility](../rule-feeds.md).
-- `GET /api/rules` returns complete custom rule records by default (`id`, `site_id`, `spec`, `enabled`, `expires_at`, `revision`, `created_at`, `updated_at`, `status`); `summary=true` omits the spec and returns `id`, `site_id`, `name`, `action`, `status`, `enabled`, `expires_at` and `revision`.
+- `GET /api/rules` returns complete custom rule records by default (`id`, `site_id`, `spec`, `enabled`, `expires_at`, `revision`, `created_at`, `updated_at`, `created_by`, `updated_by`, `status`); `summary=true` omits the spec and returns `id`, `site_id`, `name`, `action`, `status`, `enabled`, `expires_at`, `revision`, `created_by` and `updated_by`.
+  `created_by` is the actor that created the rule and `updated_by` is the actor of the stored `revision` (an administrator name or `agent-key:<id>`).
   Both forms also carry the rule's effectiveness verdict: `effective` (whether the rule is applied to its application's traffic), `effective_scope` (`all`, `some` or `none`), `effective_source` (`standalone_rule`, `assigned_policy`, `emergency_rule` or `mixed`), `effective_reason` (`assigned_policy`, `policy_mode_off`, `scoped_policy`, `not_activated` or empty) and `effective_policies` (each assigned policy's `id`, `name`, `mode`, `source_cidrs` and whether its groups select the rule).
   Assigned policies replace standalone rule activation for the clients they cover: when the policy does not select the rule and covers every client, the verdict is `effective: false` with `effective_reason: "assigned_policy"`.
   Scoped assignments are listed in `source_cidrs` and make the rule effective for `some` clients when other clients still use the standalone activation.
