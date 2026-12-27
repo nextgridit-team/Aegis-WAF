@@ -94,7 +94,8 @@ var errHeldOutUnpairedEscape = errors.New("body_json: a surrogate escape is not 
 // checkHeldOutJSONRawBytes rejects raw JSON whose decoded form would not
 // reproduce the recorded bytes: an escape that is only half of a pair,
 // and bytes that are not UTF-8. Escapes are followed one by one inside
-// strings, so an escaped backslash cannot hide or fake one.
+// strings, and only a \u escape is read as one, so an escaped backslash
+// cannot hide or fake one.
 func checkHeldOutJSONRawBytes(raw []byte) error {
 	if !utf8.Valid(raw) {
 		return errors.New("body_json: bytes are not valid UTF-8")
@@ -120,9 +121,10 @@ func checkHeldOutJSONRawBytes(raw []byte) error {
 			i++
 			continue
 		}
-		// Inside a string, at the backslash of an escape.
+		// Inside a string, at the backslash of an escape. Only a \u escape
+		// carries surrogate digits; every other escape is two bytes.
 		code, hasDigits := -1, false
-		if i+5 < len(raw) {
+		if i+5 < len(raw) && raw[i+1] == 'u' {
 			code, hasDigits = heldOutHex4(raw[i+2:])
 		}
 		if hasDigits && code >= 0xdc00 && code <= 0xdfff && expectLow {
@@ -535,6 +537,7 @@ func TestDecodeHeldOutJSON(t *testing.T) {
 		"uppercase digits":           `{"a": "\uD800"}`,
 		"surrogate in a key":         `{"\ud800": 1}`,
 		"high surrogate at the end":  `{"a": "\ud800`,
+		"lone low after plain text":  `{"a": "\nd800\udc00"}`,
 	} {
 		if _, e := decodeHeldOutJSON([]byte(raw)); e == nil {
 			t.Errorf("%s: a surrogate escape without its pair must be an error", name)
@@ -548,5 +551,13 @@ func TestDecodeHeldOutJSON(t *testing.T) {
 	value := mustDecodeHeldOutJSON(t, `{"a": "\\ud800"}`)
 	if got, e := marshalHeldOutJSON(value); e != nil || got != `{"a": "\\ud800"}` {
 		t.Errorf("escaped backslash: marshalHeldOutJSON = %q, %v; want the recorded text back", got, e)
+	}
+	// A two-byte escape is not a \u escape: the characters after it stay
+	// ordinary text, whatever digits they spell.
+	for _, raw := range []string{`{"a": "\\dc00"}`, `{"a": "\nd800"}`} {
+		roundTripped := mustDecodeHeldOutJSON(t, raw)
+		if got, e := marshalHeldOutJSON(roundTripped); e != nil || got != raw {
+			t.Errorf("two-byte escape %q: marshalHeldOutJSON = %q, %v; want the recorded text back", raw, got, e)
+		}
 	}
 }
