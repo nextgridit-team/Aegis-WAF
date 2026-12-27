@@ -1,0 +1,9 @@
+---
+category: Security
+title: Text values in GraphQL requests are always inspected
+---
+
+- **Always inspected.** The string literals of every GraphQL document Aegis reads from a request argument — query string, form field, JSON body or batch element — are run through the attack detectors on their own, whether or not the argument confirmed and whatever the rest of the request matched. A batch over the documented document cap confirms none of its documents but has the literals of the values that parsed inspected the same way, and an argument name with several values has the literals of each value that parsed inspected.
+- **Evidence.** `graphql_fields` now names every argument whose literals were inspected; `graphql_waived_rule_ids` and the `graphql_confirmed` signal still report the confirmed documents whose grammar weight was not counted toward the threshold.
+- **Measurement.** The `graphql` held-out set gained 9 attack cases and 8 benign look-alikes recorded before this change and screened on the default branch: 5 of the attacks were missed there and all look-alikes were allowed; with this change every recorded attack is blocked and every look-alike is allowed. A batch of 16 documents with 256 literals each, whose field names trip no signature, measures 2.7 s per request through the literal envelope at `BenchmarkGraphQLUnwaivedLiteralBatch` — the same envelope cost a confirmed batch already paid at `BenchmarkGraphQLLiteralBatch` (1.8 s at the same head) — against 0.9 s before the change; the documents are parsed once per request either way (`BenchmarkParseGraphQL` unchanged at about 4 µs per 64 KiB document).
+- **Upgrade note.** No configuration change is needed. Default policies enable GraphQL confirmation; text values that the detectors refuse were already refused inside confirmed documents.
