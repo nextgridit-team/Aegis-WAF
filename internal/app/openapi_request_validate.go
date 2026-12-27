@@ -56,8 +56,8 @@ type contractEndpointObservation struct {
 // endpoint identity (for the observed-traffic inventory) and the recorded
 // violations.
 func (v *apiContractValidator) observeRequest(r *http.Request) contractEndpointObservation {
-	method := strings.ToUpper(r.Method)
-	match := v.match(method, r.URL.Path)
+	method := contractObservedMethod(r.Method)
+	match := v.match(strings.ToUpper(r.Method), r.URL.Path)
 	if match.limited {
 		path := contractObservedPath(r.URL.Path)
 		cv := newContractValidation(method + " " + path)
@@ -152,6 +152,14 @@ func contractTerminal(step contractWalkStep, method string, fallback *string) ([
 		return nil, contractMatchResult{op: op, captured: step.captured, template: step.node.path}, true
 	}
 	return nil, contractMatchResult{}, false
+}
+
+// contractObservedMethod bounds and cleans the observed method used to
+// identify an undeclared endpoint. A request method is an arbitrary token from
+// the wire; the identity is statistics only, so it is capped like the observed
+// path.
+func contractObservedMethod(method string) string {
+	return contractCleanText(strings.ToUpper(method), contractValidateMethodBytes)
 }
 
 // contractObservedPath bounds and cleans the observed path used to identify

@@ -53,6 +53,41 @@ func TestContractObserveRequestEndpointIdentity(t *testing.T) {
 	if got.Declared || len(got.Path) > contractValidatePathBytes || !strings.HasPrefix(got.Path, "/scan/") {
 		t.Fatalf("long undeclared path not bounded: declared=%v len=%d path=%q", got.Declared, len(got.Path), got.Path)
 	}
+	// The bounded observed method is cleaned and length-capped the same way.
+	longMethod := strings.Repeat("0123456789abcdef", 256)
+	r = httptest.NewRequestWithContext(t.Context(), longMethod, "http://api.example.test/pets/42", nil)
+	got = validator.observeRequest(r)
+	if got.Declared || len(got.Method) != contractValidateMethodBytes || len(got.Method) > 0 && got.Method != strings.ToUpper(longMethod)[:contractValidateMethodBytes] || got.Path != "/pets/{petId}" {
+		t.Fatalf("long undeclared method not bounded: declared=%v len=%d method=%q path=%q", got.Declared, len(got.Method), got.Method, got.Path)
+	}
+}
+
+func TestAPIContractObservedInventoryOversizedMethod(t *testing.T) {
+	t.Parallel()
+	a, owner, site, received := contractValidationFixture(t)
+	contractImport(t, owner, site, contractSpecDocument(t))
+	if e := a.refresh(t.Context()); e != nil {
+		t.Fatal(e)
+	}
+	method := strings.Repeat("0123456789abcdef", 256)
+	bounded := strings.ToUpper(method)[:contractValidateMethodBytes]
+	for _, target := range []string{"/users", "/internal/keys"} {
+		event := inventoryProbe(t, a, contractProbeRequest{method: method, target: target})
+		<-received
+		if len(event.contractMethod) > contractValidateMethodBytes {
+			t.Fatalf("observed method not bounded: len=%d", len(event.contractMethod))
+		}
+		if e := a.storeAccessBatch(t.Context(), []accessEvent{event}); e != nil {
+			t.Fatalf("store access batch for oversized method %s: %v", target, e)
+		}
+	}
+	endpoints := readContractInventory(t, owner, site)
+	for _, path := range []string{"/users", "/internal/keys"} {
+		entry := findInventoryEndpoint(t, endpoints, bounded, path)
+		if entry.Declared || entry.RequestCount != 1 {
+			t.Fatalf("bounded observed endpoint %s %s wrong: %+v", bounded, path, entry)
+		}
+	}
 }
 
 func inventoryProbe(t *testing.T, a *App, probe contractProbeRequest) accessEvent {

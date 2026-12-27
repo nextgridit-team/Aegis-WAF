@@ -48,12 +48,13 @@ declared or undeclared:
 - a declared operation is identified by its method and path template
   (`GET /users/{userId}`);
 - a request whose path matches a declared template but whose method does not is
-  identified by the matched template and the observed method
-  (`DELETE /users/{userId}`);
+  identified by the matched template and the observed method, bounded and
+  cleaned like the observed path (`DELETE /users/{userId}`);
 - any other path is identified by the method and the bounded, cleaned observed
   path (`GET /internal/keys`).
 
-The identity matches the `endpoint` recorded on a violation. Requests the
+The identity matches the `endpoint` recorded on a violation; the method and the
+observed path are each bounded and cleaned of control bytes and NUL. Requests the
 validator skips (answered at the gateway, bot or trap endpoints, temporary or
 network blocks, or already blocked for another reason) are not counted, so the
 inventory describes the traffic the contract actually inspected.
