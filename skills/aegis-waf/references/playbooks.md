@@ -2,6 +2,28 @@
 
 Replace example IDs and ranges with discovered resources. Fetch one operation's contract entry (`get_management_contract` with its `operation` pattern) before supplying a body. These are workflow templates, not standing authorization to alter production.
 
+## Management tool examples
+
+Tool names may have a client-added server prefix; use the advertised names.
+
+Example: read current policies with `management_read` (summary; omit `?summary=true` for the complete list):
+
+```json
+{"method":"GET","path":"/api/policies?summary=true"}
+```
+
+Example: create a reusable subnet object with Configuration permission through `management_operation`:
+
+```json
+{"method":"POST","path":"/api/address-objects","input":{"name":"Office network","description":"Approved office clients","value":"192.168.10.0/24"}}
+```
+
+## Network and policy semantics
+
+Each address object stores one IP, CIDR or subnet. Groups collect objects and have no action by themselves. Proxy trust belongs to the proxy host and authorizes sanitized identity headers; it is not a visitor allowlist. Component exemptions bypass only that component.
+
+Policy order is verified identity → policy selection → CIDR block → CIDR allow → Geo → remaining WAF checks. Block wins overlaps. CIDR allow behavior is explicitly Geo-only or all-WAF bypass per policy; do not broaden it implicitly. Geo uses local cached databases; region/state telemetry is approximate and old records remain unknown. Flood and bot-frequency budgets use the selected System rate-state backend: Local memory is per replica; optional Redis/Dragonfly coordinates shared counters. Do not switch backends implicitly; enforcing shared-state failures return 503. Backend settings live in PostgreSQL and credentials are write-only.
+
 ## Investigate a flagged or allowed request
 
 1. Call `get_attack_summary` for status, grouped attacks, sources and what got through, within 8 KB by default; name a part in `parts` for a larger part.
@@ -62,6 +84,10 @@ Read feed candidate changes before import; a synced candidate is not an active p
 
 For CIDR controls create one IP/subnet per object, group objects and reference them in the intended host/policy control. Keep explicit block precedence and the selected Geo-only/full-WAF allow behavior; unknown location stays the operator's choice. Do not convert a flood exemption into a full bypass.
 
+## Temporary blocks
+
+To block one source or path without editing the policy, use `block_temporary` (or `POST /api/temporary-blocks`) with `{site_id, source_cidrs, path_prefix, ttl_seconds, reason}` after a simulation receipt; `cancel_temporary_block` stops it early. The assigned policy stays unchanged.
+
 ## Roll back an authorized change
 
 Read current policy/rule history and revision. Select the recorded target, simulate that rollback and call the operation with its receipt and concurrency fields. Verify assignments as well as definitions; rollback never recreates deleted objects or reinstates bindings. Reconcile a missing reference explicitly rather than applying a partial policy. Verify logs/behavior and report the new revision.
@@ -81,7 +107,7 @@ Operate within that authorization without asking repeatedly. Stop dependent muta
 
 ## Mandatory simulation receipts
 
-Before live protection changes, call `simulate_rule_impact` with the exact method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`; never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule` or `save_policy`. Receipts last two minutes, are bound to this key/configuration and are single-use. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an extra human approval requirement.
+Before live protection changes, call `simulate_rule_impact` with the exact method/path/input and representative `test_payloads` with expected outcomes. Review `unknown`, `sample_truncated`, `newly_blocked` and `newly_unblocked`; never call previously allowed requests legitimate without independent evidence. Pass its `simulation_id` to `management_operation`, `activate_rule`, `disable_rule`, `block_temporary`, `cancel_temporary_block` or `save_policy`. Receipts last two minutes, are bound to this key/configuration and are single-use. A failed assertion or no evaluable cases produces no receipt. Re-simulate after any candidate/configuration change. This is an enforced technical check, not an extra human approval requirement.
 
 ## Investigate a received alert
 

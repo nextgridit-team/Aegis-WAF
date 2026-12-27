@@ -1,0 +1,328 @@
+{
+  "schema_version": 1,
+  "description": "Held-out set for issue #712 (SQL comment signs behind a statement terminator that closes a quoted value). Self-authored, synthetic, example.com only. Attack cases (expect=block) end a quoted value with a quote, the statement terminator and a SQL comment sign: dashes, a hash sign or a block comment opener behind the terminator, with close-parens or white space between the quote and the terminator, sent as query, form, JSON and multipart values and as cookies, both as the raw cookie header text a client that does not encode cookie values sends and percent-encoded, as a client that encodes them sends them. Benign cases (expect=allow) are the close ordinary-text look-alikes: prose that keeps white space between the terminator and the sign, quoted cookie values in front of a pair separator, names with apostrophes, multi-pair cart cookies, quoted values containing a semicolon and quoted speech without a terminator behind the quote. Recorded with the fix; never tune against these cases, add new ones instead. A sign behind a quote that follows white space or one of the characters that open a quoted value in markup and structured text (=, :, comma, [, {, parenthesis, >), a backtick that closes a quoted identifier, a bracket close between the quote and the terminator, and a hash sign or dashes behind white space after the terminator read like ordinary text or belong to spellings the class does not read and stay uncovered: the documented limit of this class.",
+  "cases": [
+    {
+      "id": "atk-query-dashes",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin';-- }}&pass=x",
+      "note": "Query value: quote, terminator, dashes and a space."
+    },
+    {
+      "id": "atk-query-dashes-word",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin';--x}}",
+      "note": "Query value: quote, terminator, dashes and a word."
+    },
+    {
+      "id": "atk-query-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin';#}}",
+      "note": "Query value: quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-query-double-quote",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin\";-- }}",
+      "note": "Query value: double quote, terminator, dashes."
+    },
+    {
+      "id": "atk-query-double-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin\";#}}",
+      "note": "Query value: double quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-query-block-comment",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin';/*}}",
+      "note": "Query value: quote, terminator, block comment opener."
+    },
+    {
+      "id": "atk-query-block-comment-spaced",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin'; /*}}",
+      "note": "Query value: quote, terminator, space, block comment opener."
+    },
+    {
+      "id": "atk-query-close-paren",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin');-- }}",
+      "note": "Query value: quote, close paren, terminator, dashes."
+    },
+    {
+      "id": "atk-query-close-paren-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin');#}}",
+      "note": "Query value: quote, close paren, terminator, hash sign."
+    },
+    {
+      "id": "atk-query-double-close-paren",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin'));-- }}",
+      "note": "Query value: quote, two close parens, terminator, dashes."
+    },
+    {
+      "id": "atk-query-space-before-terminator",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?user={{url:admin' ;-- }}",
+      "note": "Query value: quote, space, terminator, dashes."
+    },
+    {
+      "id": "atk-form-dashes",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "user={{url:admin';-- }}&pass=x",
+      "note": "Form value: quote, terminator, dashes."
+    },
+    {
+      "id": "atk-form-close-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "user={{url:admin');-- }}&pass=x",
+      "note": "Form value: quote, close paren, terminator, dashes."
+    },
+    {
+      "id": "atk-form-hash",
+      "expect": "block",
+      "method": "POST",
+      "path": "/login",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "user={{url:admin\";#}}&pass=x",
+      "note": "Form value: double quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-json-dashes",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"user": "admin';-- ", "pass": "x"},
+      "note": "JSON value: quote, terminator, dashes."
+    },
+    {
+      "id": "atk-json-close-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/api/login",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"user": "admin');#", "pass": "x"},
+      "note": "JSON value: quote, close paren, terminator, hash sign."
+    },
+    {
+      "id": "atk-multipart-dashes",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {"name": "user", "content": "admin';-- "}
+      ],
+      "note": "Multipart part: quote, terminator, dashes."
+    },
+    {
+      "id": "atk-multipart-encoded",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {"name": "user", "content": "admin%27%3B--%20"}
+      ],
+      "note": "Multipart part carrying the value percent-encoded, as a client that encodes it sends it."
+    },
+    {
+      "id": "atk-multipart-close-paren",
+      "expect": "block",
+      "method": "POST",
+      "path": "/upload",
+      "multipart": [
+        {"name": "user", "content": "admin'));-- "}
+      ],
+      "note": "Multipart part: quote, two close parens, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-raw-dashes",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin';-- "},
+      "note": "Raw cookie header text: quote, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-raw-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin';#"},
+      "note": "Raw cookie header text: quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-cookie-raw-double-quote",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin\";-- "},
+      "note": "Raw cookie header text: double quote, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-raw-double-hash",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin\";#"},
+      "note": "Raw cookie header text: double quote, terminator, hash sign."
+    },
+    {
+      "id": "atk-cookie-raw-block-comment",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin'; /*"},
+      "note": "Raw cookie header text: quote, terminator, space, block comment opener."
+    },
+    {
+      "id": "atk-cookie-raw-close-paren",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin');-- "},
+      "note": "Raw cookie header text: quote, close paren, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-encoded-dashes",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin%27%3B--%20"},
+      "note": "Percent-encoded cookie value: quote, terminator, dashes."
+    },
+    {
+      "id": "atk-cookie-encoded-close-paren",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin%27%29%3B%23"},
+      "note": "Percent-encoded cookie value: quote, close paren, terminator, hash sign."
+    },
+    {
+      "id": "atk-cookie-second-pair",
+      "expect": "block",
+      "method": "GET",
+      "path": "/login?pass=x",
+      "headers": {"Cookie": "user=admin';-- ; session=abc"},
+      "note": "Raw cookie header text with a following pair: quote, terminator, dashes."
+    },
+    {
+      "id": "ben-prose-hash",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "msg={{url:he said 'no'; #tag}}",
+      "note": "Prose keeps white space between the terminator and the hash sign."
+    },
+    {
+      "id": "ben-prose-dashes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "msg={{url:he said 'no'; -- and left}}",
+      "note": "Prose keeps white space between the terminator and the dashes."
+    },
+    {
+      "id": "ben-cookie-quoted-value",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/theme",
+      "headers": {"Cookie": "theme=\"dark\"; next=1"},
+      "note": "Quoted cookie value in front of a pair separator."
+    },
+    {
+      "id": "ben-cookie-single-quoted-value",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/theme",
+      "headers": {"Cookie": "theme='dark'"},
+      "note": "Single-quoted cookie value; the quote follows the opener character."
+    },
+    {
+      "id": "ben-cookie-apostrophe-name",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/account",
+      "headers": {"Cookie": "name=O'Neil"},
+      "note": "Cookie value with an apostrophe and no terminator behind it."
+    },
+    {
+      "id": "ben-cookie-apostrophe-pairs",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/account",
+      "headers": {"Cookie": "a=O'Neil; b=2"},
+      "note": "Two cookie pairs, the first with an apostrophe."
+    },
+    {
+      "id": "ben-cookie-cart",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/cart",
+      "headers": {"Cookie": "cart=9f8b7c6d5e4f; currency=EUR; locale=en-IE"},
+      "note": "Ordinary multi-pair cart cookie."
+    },
+    {
+      "id": "ben-cookie-quoted-semicolon",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "msg=\"a;b\""},
+      "note": "Quoted cookie value containing a semicolon."
+    },
+    {
+      "id": "ben-cookie-open-quote",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "user=admin'"},
+      "note": "Cookie value that ends in a quote with nothing behind it."
+    },
+    {
+      "id": "ben-cookie-spaced-sign",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/notes",
+      "headers": {"Cookie": "user=admin' #spaced"},
+      "note": "Cookie value whose sign sits behind white space after the quote, with no terminator."
+    },
+    {
+      "id": "ben-query-prose",
+      "expect": "allow",
+      "method": "GET",
+      "path": "/search?q=the+%2790s+were+great",
+      "note": "Quoted decade without a terminator behind the quote."
+    },
+    {
+      "id": "ben-form-prose",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/support",
+      "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+      "body": "msg=don%27t+%23tag",
+      "note": "Contraction in front of a hashtag, no terminator."
+    }
+  ]
+}
