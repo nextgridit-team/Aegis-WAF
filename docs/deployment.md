@@ -4,7 +4,7 @@ Start with the [README quick start](../README.md#deploy-with-docker-compose). Th
 
 ## Requirements and image
 
-The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The publishing workflow currently builds Linux/amd64 images. Go and Node are needed only for development or source builds.
+The standard deployment runs the public `ghcr.io/nextgridit-team/aegis-waf:latest` image (`compose.yaml` uses it unless `AEGIS_IMAGE` is set) and PostgreSQL 18 using Docker Compose v2+. Bootstrap secret generation requires Python 3; cloning the repository requires Git. The published image is a single multi-platform tag for `linux/amd64` and `linux/arm64`; 64-bit ARM (Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker) is experimental until #708 has measured it on a Raspberry Pi. Go and Node are needed only for development or source builds.
 
 Memory and CPU depend on policy count, inspection depth, feed size and traffic. A reference installation fronting a handful of applications used about 659 MiB for the application container and 119 MiB for PostgreSQL (`docker stats`, 2026-11-13, Linux/amd64). Treat that as one data point, not a minimum or a capacity guarantee; watch `docker stats` on your own host and size the PostgreSQL volume for your retention window.
 
@@ -214,6 +214,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `SSL_CERT_FILE`, `SSL_CERT_DIR`               | Optional operational CA trust settings                                                                              |
 | `SNAPSHOT_CACHE_FILE`                         | Unset; opt-in absolute path to encrypted recovery snapshot                                                          |
 | `SNAPSHOT_CACHE_MAX_AGE`                      | `24h`; positive and no more than `168h`                                                                             |
+| `DATABASE_VOLUME_PATH`                        | Unset; absolute path to a folder on the database volume for storage-pressure free-space sampling; the volume reads `unavailable` when unset or unreadable |
 | `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; when set, the forwarding dial skips the refused-destination guard entirely (see [Upstreams](upstreams.md)) |
 | `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set                                                   |
 

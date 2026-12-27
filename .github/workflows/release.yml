@@ -70,7 +70,10 @@ jobs:
   build:
     needs: resolve
     uses: ./.github/workflows/image.yml
+    # actions: read lets the image workflow's merge-queue lookup read runs; a
+    # called workflow can only request permissions the caller grants.
     permissions:
+      actions: read
       contents: read
       packages: write
     with:
@@ -131,6 +134,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Confirm the published digest covers both image platforms and the source revision
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          python3 scripts/check-image-index.py \
+            --image "$IMAGE@$DIGEST" \
+            --revision "$SOURCE_SHA" \
+            --platform linux/amd64 \
+            --platform linux/arm64
       - name: Check the community release package
         run: python3 scripts/build-rule-feed.py --check
       - name: Sign the packaged community rules keyless
@@ -173,6 +186,8 @@ jobs:
             --prerelease "$PRERELEASE" \
             --source-sha "$SOURCE_SHA" \
             --digest "$DIGEST" \
+            --platform linux/amd64 \
+            --platform linux/arm64 \
             --artifact release-assets/release.json \
             --artifact release-assets/release.json.bundle \
             --artifact release-assets/community-rules.zip \
