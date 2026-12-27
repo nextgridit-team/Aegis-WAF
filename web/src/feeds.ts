@@ -105,14 +105,14 @@ export function makeFeedsUI(c: Context) {
   function add(communityFeed = false) {
     c.openEditor(
       "Add rule source",
-      `<form id="feed-form"><label class="field">Name<input name="name" maxlength="120" required value="${communityFeed ? "Aegis community mitigations" : ""}" placeholder="My rule source"></label><label class="field">Feed URL<input name="url" type="url" required maxlength="2048" value="${communityFeed ? community : ""}" placeholder="https://example.com/aegis-rules.json"></label><label class="field" for="feed-site">Application</label><select id="feed-site" name="site_id"><option value="0" selected>Workspace catalogue · all policies (release v3 / legacy v2)</option>${c
+      `<form id="feed-form"><label class="field">Name<input name="name" maxlength="120" required value="${communityFeed ? "Aegis community mitigations" : ""}" placeholder="My rule source"></label><label class="field">Feed URL<input name="url" type="url" required maxlength="2048" value="${communityFeed ? community : ""}" placeholder="https://example.com/aegis-rules.json"></label><label class="field" for="feed-site">Application</label><select id="feed-site" name="site_id"><option value="0" selected>Workspace catalogue · all policies (release v3-v5 / legacy v2)</option>${c
         .sites()
         .map(
           (s) => `<option value="${s.id}" >${esc(s.name)} · legacy v1</option>`,
         )
         .join(
           "",
-        )}</select><p class="muted">Public HTTPS only. Workspace catalogues use a small version 3 release descriptor and one verified package of individual rule files. Legacy version 2 manifests remain supported. Application-bound sources retain legacy version 1 JSON imports. ModSecurity and vendor formats need conversion. Sync is coordinated across replicas and checks every 12 hours. The first check runs within 30 seconds, or use Sync now. Only the official community release is signature-verified; any other URL is marked as an untrusted source.</p><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Add source">Add source</button></div></form>`,
+        )}</select><p class="muted">Public HTTPS only. Workspace catalogues use a small release descriptor (schema 3, 4 or 5) and one verified package of individual rule files. Legacy version 2 manifests remain supported. Application-bound sources retain legacy version 1 JSON imports. ModSecurity and vendor formats need conversion. Sync is coordinated across replicas and checks every 12 hours. The first check runs within 30 seconds, or use Sync now. Only the official community release is signature-verified; any other URL is marked as an untrusted source.</p><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Add source">Add source</button></div></form>`,
     );
     c.formHandler("feed-form", async (f) => {
       await api("/rule-feeds", "POST", {
