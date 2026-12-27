@@ -780,16 +780,23 @@ CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
 CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
 INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
 
--- Version 59: actor provenance on custom rules (#557). Reads name the actor
+-- Version 59: optional bounded technology labels per application (#551). An
+-- application names the stack it runs so an agent can find which protected
+-- application a CVE exposes; an application without labels stores an empty
+-- list. Technology-scoped catalogue guards enforce against these labels.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+
+-- Version 60: actor provenance on custom rules (#557). Reads name the actor
 -- that created and last changed a rule so a blocked request can be attributed
 -- without hand-filtering the audit trail. Existing rows are backfilled from
 -- the rule audit rows and rule revision history where retained.
 ALTER TABLE rules ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
 ALTER TABLE rules ADD COLUMN IF NOT EXISTS updated_by text NOT NULL DEFAULT '';
 DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=59) THEN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=60) THEN
     UPDATE rules r SET created_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action='rule.created' AND a.resource=r.id::text ORDER BY a.id LIMIT 1),'') WHERE created_by='';
     UPDATE rules r SET updated_by=coalesce((SELECT a.actor FROM audit_events a WHERE a.action LIKE 'rule.%' AND a.resource=r.id::text ORDER BY a.id DESC LIMIT 1),(SELECT v.actor FROM rule_revisions v WHERE v.rule_id=r.id ORDER BY v.id DESC LIMIT 1),created_by) WHERE updated_by='';
-    INSERT INTO schema_version VALUES (59);
+    INSERT INTO schema_version VALUES (60);
   END IF;
 END $$;
