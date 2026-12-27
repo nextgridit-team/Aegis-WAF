@@ -347,7 +347,7 @@ Option **C**, adopted and shipped in three independently reviewable steps:
   substitution writes one `policy.feed_rule_retired` audit event whose resource
   is `<policy id> <old entry id> -> <new entry id>`. Pinned policies are never
   mutated; their picker shows the retired marker and successor.
-- **Upgrade.** `rule_feeds.selection` adds the schema-56 column. Existing
+- **Upgrade.** `rule_feeds.selection` adds the schema-61 column. Existing
   following policies without a selection move once to `recommended`; the shipped
   Baseline protection policy therefore narrows from all 100 rules to the 42
   recommended rules, with an upgrade note in `docs/updating.md`. Existing
