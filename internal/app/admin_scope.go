@@ -79,6 +79,9 @@ var adminObjectSiteRoutes = map[string]string{
 	"DELETE /api/rule-feeds/{id}":                               "SELECT site_id FROM rule_feeds WHERE id=$1",
 	"GET /api/access-logs/{id}":                                 "SELECT site_id FROM access_logs WHERE id=$1",
 	"POST /api/temporary-blocks/{id}/cancel":                    "SELECT site_id FROM temporary_blocks WHERE id=$1",
+	"POST /api/emergency-rules/{id}/extend":                     "SELECT site_id FROM emergency_rules WHERE id=$1",
+	"POST /api/emergency-rules/{id}/make-permanent":             "SELECT site_id FROM emergency_rules WHERE id=$1",
+	"POST /api/emergency-rules/{id}/cancel":                     "SELECT site_id FROM emergency_rules WHERE id=$1",
 	"DELETE /api/application-sessions/{id}":                     "SELECT site_id FROM application_sessions WHERE id=$1",
 }
 
@@ -91,6 +94,7 @@ var adminObjectSiteRoutes = map[string]string{
 var adminBodySiteRoutes = map[string]bool{
 	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
 	"POST /api/temporary-blocks": true,
+	"POST /api/emergency-rules":  true,
 }
 
 // adminQuerySiteRoutes filter a per-application collection by site_id; with
@@ -99,7 +103,7 @@ var adminBodySiteRoutes = map[string]bool{
 var adminQuerySiteRoutes = map[string]bool{
 	"GET /api/access-logs": true, "GET /api/access-logs/export": true,
 	"GET /api/traffic-events": true, "GET /api/dashboard": true, "GET /api/live-traffic": true,
-	"GET /api/temporary-blocks": true,
+	"GET /api/temporary-blocks": true, "GET /api/emergency-rules": true,
 }
 
 // adminScopedReadRoutes are reads that apply the caller's application scope
@@ -324,6 +328,12 @@ func scopeBodySiteTargets(r *http.Request, pattern string) ([]int64, bool) {
 		return sites, true
 	case "POST /api/temporary-blocks":
 		var input temporaryBlockInput
+		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+			return nil, false
+		}
+		return []int64{input.SiteID}, true
+	case "POST /api/emergency-rules":
+		var input emergencyRuleInput
 		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
 			return nil, false
 		}

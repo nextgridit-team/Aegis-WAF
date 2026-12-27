@@ -16,6 +16,7 @@ func (f *requestFlow) resolvePolicyContext(r *http.Request) {
 	f.clientIP, f.reliableIdentity = f.policy.resolveClientIP(r)
 	f.selected = selectPolicy(s.policyBindings[rt.site.ID], f.clientIP, f.reliableIdentity)
 	f.activeRules = s.rules[rt.site.ID]
+	f.emergencyRules = s.emergencyRules[rt.site.ID]
 	if f.selected != nil {
 		f.policy = f.selected.Protection
 		f.activeRules = f.selected.Rules
@@ -249,7 +250,11 @@ func (f *requestFlow) evaluateRequestRules() {
 	f.blocked = false
 	f.deception = ""
 	if !f.botEndpoint && !f.network.Blocked && !f.network.BypassWAF && !f.temporaryBlocked {
-		f.results, f.blocked = evaluateRules(f.activeRules, facts, f.app.ruleEvaluationTime(f.start))
+		now := f.app.ruleEvaluationTime(f.start)
+		f.results, f.blocked = evaluateRules(f.activeRules, facts, now)
+		emergency, emergencyBlocked := evaluateEmergencyRules(f.emergencyRules, facts.get, now)
+		f.results = append(f.results, emergency...)
+		f.blocked = f.blocked || emergencyBlocked
 		f.deception = deceptionActionFor(f.results)
 	}
 	f.evidence = f.app.deferEvidence(f.capturePolicy(), facts, f.results, f.start, f.rt.site.ID)

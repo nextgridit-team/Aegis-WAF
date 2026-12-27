@@ -113,6 +113,15 @@ func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error
 			if e := a.agentOwnRule(ctx, tx, i, id); e != nil {
 				return e
 			}
+			if prior.Spec.Scope.SiteID != spec.Scope.SiteID {
+				var attached bool
+				if e := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM emergency_rules WHERE rule_id=$1 AND cancelled_at IS NULL AND (permanent OR expires_at>now()))", id).Scan(&attached); e != nil {
+					return e
+				}
+				if attached {
+					return apiError{409, "rule is attached to an active emergency rule; cancel the emergency rule before moving the rule to another application"}
+				}
+			}
 			if i.TightenOnly {
 				// #224: a tighten-only key may only edit its own rules, and
 				// the edit may not weaken a block or exceed the block

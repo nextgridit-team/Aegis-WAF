@@ -75,7 +75,8 @@ const kinds: Record<string, string> = {
   canary_trip: "Harvested canary credential",
   storage_pressure: "Database storage pressure",
   storage_growth: "Database growth forecast",
-};
+  emergency_rule_expiring: "Emergency rule expiring",
+  };
 export function makeAlertsPage(c: Context) {
   let serial = 0,
     tab = "inbox";
