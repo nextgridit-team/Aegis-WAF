@@ -31,13 +31,23 @@ import (
 //     use. A plus or minus sign is accepted only in front of a percentage.
 //   - A remark holds no operator, no dotted name such as "a.b" and no clause
 //     word, and a percent sign in a remark is accepted only behind the number it
-//     belongs to at the very end, where SQL expects another operand.
+//     belongs to at the very end, where SQL expects another operand. The words
+//     of a remark may be written in any script of ordinary text, read as
+//     below.
 //   - Every percent sign belongs to a number, and a word of two or more
 //     letters stands in front of the first bracketed percentage, so the value
 //     is text and not an expression of its own.
+//   - Every word of the value is written in letters the check can read: a
+//     word of Latin letters, a word written entirely in one other script of
+//     ordinary text, or a word whose folded image — the image an application
+//     which folds characters reads — is one of those. A word that mixes
+//     scripts, or whose letters belong to no script of ordinary text and
+//     fold to none, keeps the rule's weight. A word of one script that
+//     spells one of the SQL words in letters that look like Latin ones
+//     keeps it as well.
 //   - No word can begin a statement, change data, call a function with an
 //     effect or form an operator or clause in SQL, neither in the value as it
-//     stands nor in the folded image of it that an application which folds
+//     stands, nor in the folded image of it that an application which folds
 //     characters reads.
 //
 // Such a value has no quote to end a string, no comparison, no comment, no
@@ -66,10 +76,11 @@ var (
 	// brackets, a percent sign and the punctuation of ordinary text. Signs that
 	// SQL uses as operators on their own (&, /, :, ?, !) are left out.
 	percentageChars = regexp.MustCompile(`^[\p{L}\p{N} \t.,()%+€£°–—\-]+$`)
-	// percentageRemark are the characters of a remark: ASCII letters and digits,
-	// spaces, a period and a percent sign. Other letters are left out because a
-	// database may accept or convert them.
-	percentageRemark = regexp.MustCompile(`^[A-Za-z0-9 \t.%]+$`)
+	// percentageRemark are the characters of a remark: letters and digits of
+	// any ordinary script, spaces, a period and a percent sign. Signs that
+	// SQL can use are left out, and every word must be one the check can
+	// read (word_scripts.go).
+	percentageRemark = regexp.MustCompile(`^[\p{L}\p{N} 	.%]+$`)
 	// percentageLead is a number, an optional space and a percent sign at the
 	// end of a text; percentageTail is the number before a percent sign.
 	percentageLead = regexp.MustCompile(`[0-9]{1,9}(?:[.,][0-9]{1,9})?[ \t]?%[ \t]*$`)
@@ -78,7 +89,7 @@ var (
 	percentageSigned = regexp.MustCompile(`^[0-9]{1,9}(?:[.,][0-9]{1,9})?[ \t]?%`)
 	// percentageName is one identifier or number, possibly qualified by dots,
 	// which SQL reads as a single expression.
-	percentageName = regexp.MustCompile(`^[ \t]*[A-Za-z0-9]+(?:[ \t]*\.[ \t]*[A-Za-z0-9]+)*[ \t]*$`)
+	percentageName = regexp.MustCompile(`^[ 	]*[\p{L}\p{N}]+(?:[ 	]*\.[ 	]*[\p{L}\p{N}]+)*[ 	]*$`)
 	// percentageEscape finds an escape such as %22 or %u0022.
 	percentageEscape = regexp.MustCompile(`(?i)%[0-9a-f]{2}|%u`)
 	// percentageWords splits a text into words and numbers; percentageWord is
@@ -201,8 +212,11 @@ func onlyPercentages(values []string) bool {
 
 // isPercentageText reports whether a value is ordinary text with a percentage
 // in front of a bracket and no SQL operator or clause beside or inside it,
-// also in the folded image of the value that an application which folds
-// characters reads.
+// with every word written in a script the check can read (word_scripts.go),
+// and no SQL word in the value as it stands, in the folded image of it that
+// an application which folds characters reads, or in the image of a whole
+// word of one script that an application which folds confusable characters
+// reads.
 func isPercentageText(value string) bool {
 	if len(value) > percentageMaxBytes || !utf8.ValidString(value) || strings.ContainsAny(value, "\x00\x0b\x0c\r\n") {
 		return false
@@ -213,7 +227,7 @@ func isPercentageText(value string) bool {
 	if !percentageNumbers(value) || !percentageSigns(value) || !percentageBracketsOK(value) {
 		return false
 	}
-	return !percentageSQLWord(value) && !percentageFoldedSQLWord(value)
+	return readableWords(value, percentageReserved) && !percentageSQLWord(value) && !percentageFoldedSQLWord(value)
 }
 
 // percentageFoldedSQLWord reports whether folding the value, as applications
@@ -302,9 +316,9 @@ func percentageRemarkAt(value string, at int) (size, start int, ok bool) {
 	return end + 1, lead[0], true
 }
 
-// percentageRemarkOK reports whether a remark is bounded, holds only plain
-// words, numbers, sentence punctuation and no SQL word, and cannot be read as
-// a single SQL expression.
+// percentageRemarkOK reports whether a remark is bounded, holds only words
+// of scripts the check can read, numbers, sentence punctuation and no SQL
+// word, and cannot be read as a single SQL expression.
 func percentageRemarkOK(remark string) bool {
 	if len(remark) == 0 || len(remark) > percentageRemarkBytes || !percentageRemark.MatchString(remark) {
 		return false
@@ -338,7 +352,10 @@ func percentageRemarkPercentOK(remark string) bool {
 // percentageRemarkWords counts the words of a remark that have a letter. A
 // remark needs two of them: one word could be a column name, since "5%(id)" is
 // a remainder expression in SQL, while two words directly behind each other
-// are a syntax error. "Revenue +12% (id)" would be a column and a remainder;
+// are a syntax error. A language that separates its words with spaces is
+// read the same way in every script; a language that does not still needs
+// the two words separated by a space, because one run of its letters can be
+// a single name. "Revenue +12% (id)" would be a column and a remainder;
 // "Revenue +12% (vs. Q1 2025)" is a unit and a remark.
 func percentageRemarkWords(remark string) int {
 	words := 0
