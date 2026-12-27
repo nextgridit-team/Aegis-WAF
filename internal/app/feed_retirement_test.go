@@ -96,11 +96,15 @@ func TestCatalogueRetirementValidation(t *testing.T) {
 		t.Fatalf("valid retirement pair rejected: %v", e)
 	}
 	t.Run("missing successor", func(t *testing.T) {
-		var retired map[string]any
+		var retired, successor map[string]any
 		decodeRetirementJSON(t, oldRaw, &retired)
+		decodeRetirementJSON(t, newRaw, &successor)
 		retired["deprecated_by"] = "no-such-rule"
-		raw := retirementJSON(t, retired)
-		if e := parseRetirementArchive(t, map[string][]byte{oldID: raw, newID: newRaw}, []string{newID}); e == nil || !strings.Contains(e.Error(), "no-such-rule") {
+		// Without the inverse link the missing-successor lookup is the only
+		// defect, whatever order the parser visits the rule files in.
+		delete(successor, "supersedes")
+		rules := map[string][]byte{oldID: retirementJSON(t, retired), newID: retirementJSON(t, successor)}
+		if e := parseRetirementArchive(t, rules, []string{newID}); e == nil || !strings.Contains(e.Error(), "no-such-rule") {
 			t.Fatalf("missing successor accepted: %v", e)
 		}
 	})

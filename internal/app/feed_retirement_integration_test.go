@@ -172,7 +172,8 @@ func TestCommunityRetirementAndSelectionSync(t *testing.T) {
 		}
 	}
 	var retiredAudit int
-	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='policy.feed_rule_retired' AND (resource LIKE $1||' %' OR resource LIKE $2||' %') AND resource LIKE '%'||$3||' -> '||$4||'%'", recommendedID, allID, oldID, newID).Scan(&retiredAudit); e != nil || retiredAudit != 2 {
+	retiredPattern := fmt.Sprintf("%%%s -> %s%%", oldID, newID)
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE action='policy.feed_rule_retired' AND (resource LIKE $1 OR resource LIKE $2) AND resource LIKE $3", fmt.Sprintf("%d %%", recommendedID), fmt.Sprintf("%d %%", allID), retiredPattern).Scan(&retiredAudit); e != nil || retiredAudit != 2 {
 		t.Fatalf("retirement audit missing: %d %v", retiredAudit, e)
 	}
 	pinnedSpec, pinnedRev := readFollowingPolicy(t, a, pinnedID)

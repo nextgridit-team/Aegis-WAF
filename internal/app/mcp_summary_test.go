@@ -28,17 +28,18 @@ type summaryPolicyView struct {
 }
 
 type summaryFixture struct {
-	app         *App
-	api         testAPI
-	session     *mcp.ClientSession
-	key         string
-	ctx         context.Context
-	siteID      int64
-	observeID   int64
-	blockID     int64
-	customIDs   []int64
-	ruleID      int64
-	ruleCatalog []int64
+	app              *App
+	api              testAPI
+	session          *mcp.ClientSession
+	key              string
+	ctx              context.Context
+	siteID           int64
+	observeID        int64
+	blockID          int64
+	customIDs        []int64
+	ruleID           int64
+	ruleCatalog      []int64
+	recommendedCount int
 }
 
 func readSummaryPolicies(t *testing.T, api testAPI, path string) []summaryPolicyView {
@@ -74,6 +75,13 @@ func buildSixPolicySummaryFixture(t *testing.T) summaryFixture {
 	if len(fixture.ruleCatalog) < 2 {
 		t.Fatal("bundled catalogue unavailable", len(fixture.ruleCatalog))
 	}
+	var groupRuleID int64
+	if e := a.db.QueryRow(ctx, "SELECT c.id FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available AND coalesce(c.metadata->>'deprecated_by','')='' AND jsonb_exists(f.selection->'recommended',c.entry_id) ORDER BY c.id LIMIT 1").Scan(&groupRuleID); e != nil {
+		t.Fatal(e)
+	}
+	if e := a.db.QueryRow(ctx, "SELECT count(*) FROM rule_catalog c JOIN rule_feeds f ON f.id=c.feed_id WHERE c.available AND coalesce(c.metadata->>'deprecated_by','')='' AND jsonb_exists(f.selection->'recommended',c.entry_id)").Scan(&fixture.recommendedCount); e != nil {
+		t.Fatal(e)
+	}
 	policies := readSummaryPolicies(t, api, "/api/policies")
 	for _, policy := range policies {
 		if policy.BuiltInKey == nil {
@@ -91,7 +99,7 @@ func buildSixPolicySummaryFixture(t *testing.T) summaryFixture {
 	}
 	fixture.siteID = mustID(t, api.call("POST", "/api/sites", map[string]any{"name": "Summary app", "hostnames": []string{"summary.test"}, "upstream": "http://127.0.0.1:9", "enabled": true, "redirect_https": false, "initial_policy_id": fixture.observeID}, 200))
 	fixture.customIDs = createCopiedPolicies(t, api, policies, fixture.blockID)
-	addGroupAndExclusions(t, api, policies, fixture.blockID, fixture.ruleCatalog[0])
+	addGroupAndExclusions(t, api, policies, fixture.blockID, groupRuleID)
 	rule := probeRule("path", "", "equals", "/.env")
 	rule.Scope.SiteID = fixture.siteID
 	fixture.ruleID = mustID(t, api.call("POST", "/api/rules", rule, 200))
@@ -253,8 +261,8 @@ func TestListSummariesAndCompleteReads(t *testing.T) {
 		if row.Name != "Baseline protection" || row.Mode != "block" || row.Revision < 2 {
 			t.Fatalf("baseline summary fields: %+v", row)
 		}
-		if row.Counts.Rules != len(f.ruleCatalog)+1 || row.Counts.Exclusions != 2 || row.Counts.Groups != 1 {
-			t.Fatalf("baseline summary counts: %+v (catalogue %d)", row.Counts, len(f.ruleCatalog))
+		if row.Counts.Rules != f.recommendedCount+1 || row.Counts.Exclusions != 2 || row.Counts.Groups != 1 {
+			t.Fatalf("baseline summary counts: %+v (recommended %d)", row.Counts, f.recommendedCount)
 		}
 	}
 	if !foundBlock {
