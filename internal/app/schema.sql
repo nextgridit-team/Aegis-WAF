@@ -779,3 +779,10 @@ CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
 );
 CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
 INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
+
+-- Version 59: optional bounded technology labels per application (#551). An
+-- application names the stack it runs so an agent can find which protected
+-- application a CVE exposes; an application without labels stores an empty
+-- list. Technology-scoped catalogue guards enforce against these labels.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;

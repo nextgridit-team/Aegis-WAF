@@ -261,7 +261,7 @@ func (a *App) dashboardExtras(ctx context.Context, scope []int64) ([]byte, []pro
 	if e := a.db.QueryRow(ctx, "SELECT coalesce(jsonb_agg(x),'[]') FROM ("+geoStatusSQL+") x").Scan(&geoSources); e != nil {
 		return nil, nil, protectionTotals{}, e
 	}
-	applications, totals, e := a.scopeProtectionStatuses(ctx, scope)
+	applications, totals, e := a.scopeProtectionStatuses(ctx, scope, "")
 	if e != nil {
 		return nil, nil, protectionTotals{}, e
 	}
