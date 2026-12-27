@@ -678,11 +678,38 @@ CREATE TABLE IF NOT EXISTS alert_rule_offers(
 );
 INSERT INTO schema_version VALUES (54) ON CONFLICT DO NOTHING;
 
--- Version 55: rule retirement metadata and curated default selection (#67).
+-- Version 55: per-application emergency rules (#553). A scoped native rule
+-- attached to one application for a bounded time on the same overlay layer as
+-- temporary blocks, outside the assigned policy's rule budget. Extending,
+-- making permanent, cancelling and expiring each retain their own audit row;
+-- warning_at schedules the pre-expiry warning and warned_at makes it once.
+CREATE TABLE IF NOT EXISTS emergency_rules(
+  id bigserial PRIMARY KEY,
+  site_id bigint NOT NULL REFERENCES sites ON DELETE CASCADE,
+  rule_id bigint NOT NULL REFERENCES rules ON DELETE CASCADE,
+  reason text NOT NULL,
+  created_by text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  permanent boolean NOT NULL DEFAULT false,
+  warning_at timestamptz,
+  warned_at timestamptz,
+  cancelled_at timestamptz,
+  cancelled_by text NOT NULL DEFAULT '',
+  expired_audited_at timestamptz,
+  extended_at timestamptz,
+  extended_by text NOT NULL DEFAULT '',
+  made_permanent_at timestamptz,
+  made_permanent_by text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS emergency_rules_site_active ON emergency_rules(site_id) WHERE cancelled_at IS NULL AND expired_audited_at IS NULL;
+CREATE INDEX IF NOT EXISTS emergency_rules_warning ON emergency_rules(warning_at) WHERE cancelled_at IS NULL AND NOT permanent AND warned_at IS NULL;
+INSERT INTO schema_version VALUES (55) ON CONFLICT DO NOTHING;
+
+-- Version 56: rule retirement metadata and curated default selection (#67).
 -- A schema-5 release descriptor names the reviewed default selection; this
 -- column stores that descriptor object for the official feed. Per-rule
 -- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
 -- no existing row is rewritten.
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
-INSERT INTO schema_version VALUES (55) ON CONFLICT DO NOTHING;
-
+INSERT INTO schema_version VALUES (56) ON CONFLICT DO NOTHING;
