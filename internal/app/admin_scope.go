@@ -107,6 +107,7 @@ var adminQuerySiteRoutes = map[string]bool{
 // an absent one reads the caller's own applications only.
 var adminScopedReadRoutes = map[string]bool{
 	"GET /api/live-traffic/summary": true,
+	"GET /api/changes":              true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.
