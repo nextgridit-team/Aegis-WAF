@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -48,7 +49,12 @@ func TestCodeSpanCommandValuesScore(t *testing.T) {
 			return query("run=%60id%60")
 		},
 		"surrounding spaces": func() *http.Request { return beaconRequest(beaconType, "run= `id` ", nil) },
-		"argument name":      func() *http.Request { return beaconRequest(beaconType, "`id`=1", nil) },
+		"doubled backticks":  func() *http.Request { return beaconRequest(beaconType, "run=``id``", nil) },
+		"space inside span":  func() *http.Request { return beaconRequest(beaconType, "run=` id`", nil) },
+		"long arguments": func() *http.Request {
+			return beaconRequest(beaconType, "run=`python -c "+strings.Repeat("x", 300)+"`", nil)
+		},
+		"argument name": func() *http.Request { return beaconRequest(beaconType, "`id`=1", nil) },
 	} {
 		result, blocked := inspect(request())
 		if !blocked || !slices.Contains(result.RuleIDs, 600190) {

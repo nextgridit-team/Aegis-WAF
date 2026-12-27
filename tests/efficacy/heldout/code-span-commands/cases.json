@@ -74,6 +74,39 @@
       "note": "Whole-value substitution with surrounding spaces."
     },
     {
+      "id": "atk-plain-doubled",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=``id``",
+      "note": "Whole-value substitution with doubled backticks, added while proving the rule."
+    },
+    {
+      "id": "atk-plain-inner-space",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=` id`",
+      "note": "Whole-value substitution with whitespace inside the span, added while proving the rule."
+    },
+    {
+      "id": "atk-plain-long-args",
+      "expect": "block",
+      "method": "POST",
+      "path": "/collect",
+      "headers": {
+        "Content-Type": "text/plain;charset=UTF-8"
+      },
+      "body": "run=`python -c xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`",
+      "note": "Whole-value substitution with long arguments, added while proving the rule."
+    },
+    {
       "id": "atk-json-sort-args",
       "expect": "block",
       "method": "POST",
