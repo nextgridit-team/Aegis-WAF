@@ -2,6 +2,7 @@
    an isolated deployment and a real ACME test authority for the complete flow. */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
+const alertRuleLabels = require("./alert-rule-labels.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -1521,7 +1522,7 @@ const { execFileSync } = require("node:child_process");
     await page.getByRole("button",{name:"Add alert rule",exact:true}).click();
     await dialog().getByLabel("Name",{exact:true}).fill("Investigate fixture blocks");
     await dialog().getByLabel("Application",{exact:true}).selectOption({label:"Baseline-protected app"});
-    await dialog().getByLabel("Threshold (count; days for certificate expiration, hours for feed staleness)",{exact:true}).fill("1");
+    await dialog().getByLabel(alertRuleLabels.threshold).fill("1");
     await dialog().getByLabel("Fixture agent receiver",{exact:true}).check();
     await dialog().getByRole("button",{name:"Save alert rule",exact:true}).click();
     await dialog().waitFor({state:"detached"});
