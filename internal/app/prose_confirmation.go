@@ -457,8 +457,10 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // removed: prose weight and 942550 weight on quoted placeholders (issue #308)
 // when prose confirmation is set, grammar weight on
 // the arguments that parse as GraphQL documents when GraphQL confirmation
-// is set (issue #166; parsed only once the threshold was reached, and
-// returned for the literal pass), HTML-tag weight on inert markup when markup
+// is set (issue #166; read for every request the policy enables the
+// confirmation on, and returned for the literal pass, which inspects the
+// literals of every document whether or not weight was waived), HTML-tag
+// weight on inert markup when markup
 // confirmation is set (issue #231), 920120 weight on ordinary upload file
 // names (issue #252; returned for the detectors), the attack rules' weight on
 // image data URLs (issue #296), SQL weight on OData query options (issue #297;
@@ -470,6 +472,14 @@ func (w *waiverContext) scan(tx types.Transaction, state plugintypes.Transaction
 // whose weight was not counted. Anything it cannot read fails closed
 // (block).
 func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (evaluated, block bool, outcome waiverOutcome) {
+	// The GraphQL documents are read before the decision's early returns:
+	// their literals are inspected on their own (#863), whether or not the
+	// threshold was reached and weight waived, so the parse happens exactly
+	// once per request, here.
+	var confirmed map[string]*graphqlDocument
+	if modes.graphql {
+		outcome.documents, confirmed = graphqlArguments(tx)
+	}
 	for _, match := range tx.MatchedRules() {
 		if match.Rule().ID() == proseBlockingRule {
 			evaluated = true
@@ -512,7 +522,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		templates:      templateArguments{},
 	}
 	if modes.graphql {
-		ctx.documents = graphqlArguments(tx)
+		ctx.documents = confirmed
 	}
 	ctx.scan(tx, state)
 	sort.Ints(ctx.prose.ids)
@@ -537,7 +547,7 @@ func proseDecision(tx types.Transaction, threshold int, modes waiverModes) (eval
 		odataWaived:        ctx.odataRules.ids,
 		domainWaived:       ctx.domain.ids,
 		odataStrings:       ctx.odata.literals,
-		documents:          ctx.documents,
+		documents:          outcome.documents,
 	}
 }
 
