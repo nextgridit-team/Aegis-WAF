@@ -12,7 +12,7 @@ Example: read current policies with `management_read` (summary; omit `?summary=t
 {"method":"GET","path":"/api/policies?summary=true"}
 ```
 
-Example: create a reusable subnet object with Configuration permission through `management_operation`:
+Example: create a reusable subnet object with `POST /api/address-objects` (Configuration) through `management_operation`:
 
 ```json
 {"method":"POST","path":"/api/address-objects","input":{"name":"Office network","description":"Approved office clients","value":"192.168.10.0/24"}}

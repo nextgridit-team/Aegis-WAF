@@ -23,6 +23,9 @@ import (
 // outside it, the shape an XML parser does not read as a document.
 var errAegisXMLNotDocument = errors.New("xml: body is not an XML document")
 
+// errAegisXMLDepth reports a document nested past the depth bound.
+var errAegisXMLDepth = errors.New("max recursion reached while reading xml object")
+
 // errAegisXMLDeclaration rejects a malformed XML declaration.
 var errAegisXMLDeclaration = errors.New("xml: malformed XML declaration")
 
@@ -41,13 +44,38 @@ type aegisXMLLimits struct {
 }
 
 // aegisXMLRead is what one read extracted: the attribute values and element
-// content in the order found, and whether values past the limit were dropped.
-// Attribute and content values are what rules inspect one by one, so a body
-// cut at the value limit keeps the prefix.
+// content in the order found, the joined element text (below), and whether
+// values past the limit were dropped. Attribute and content values are what
+// rules inspect one by one, so a body cut at the value limit keeps the prefix.
 type aegisXMLRead struct {
 	attrs     []string
 	content   []string
+	joined    []string
 	truncated bool
+}
+
+// Joined element text. An application that reads a document through a DOM
+// concatenates, for each element, every descendant text run (comments and
+// processing instructions are not text nodes; CDATA sections are). The reader
+// keeps that joined text for every element whose runs meet without white
+// space — the same tight rule an element's own text follows — because that is
+// the shape a word cut by any markup reassembles into under such a reader. The
+// joins of nested elements are bounded below the root element's join, which
+// is always kept (within the value limit): every nested join is a part of it.
+const (
+	xmlJoinTrackDepth = 256     // open elements that track their joined text
+	xmlJoinMaxValues  = 64      // nested-element joins kept per document
+	xmlJoinMaxBytes   = 1 << 18 // nested-element join bytes kept per document
+)
+
+// aegisXMLJoinedText tracks the joined text of one open element: where its
+// runs start in the shared buffer of all text runs, and whether two of them
+// have met without white space.
+type aegisXMLJoinedText struct {
+	start  int
+	tight  bool
+	hasRun bool
+	endsSp bool
 }
 
 // readAegisXML parses one XML document into attribute values and element
@@ -112,7 +140,7 @@ func decodeAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, erro
 	if err := d.run(reader); err != nil {
 		return aegisXMLRead{}, err
 	}
-	out := aegisXMLRead{attrs: d.attrs, content: d.content, truncated: d.truncated}
+	out := aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, truncated: d.truncated}
 	if d.truncated {
 		return out, d.subsetErr
 	}
@@ -141,6 +169,10 @@ type aegisXMLDecoder struct {
 	limits      aegisXMLLimits
 	attrs       []string
 	content     []string
+	joined      []string
+	joinStack   []*aegisXMLJoinedText
+	joinText    bytes.Buffer
+	joinBytes   int
 	open        []*aegisXMLOwnText
 	text        strings.Builder
 	tokens      int
@@ -237,9 +269,10 @@ func (d *aegisXMLDecoder) startElement(tok xml.StartElement) error {
 	d.flushText()
 	d.sawRoot = true
 	d.open = append(d.open, &aegisXMLOwnText{})
+	d.joinStack = append(d.joinStack, &aegisXMLJoinedText{start: d.joinText.Len()})
 	d.depth++
 	if d.limits.maxDepth > 0 && d.depth > d.limits.maxDepth {
-		return errors.New("max recursion reached while reading xml object")
+		return errAegisXMLDepth
 	}
 	for _, attr := range tok.Attr {
 		// Namespace declarations are bindings, not attribute values: the
@@ -265,6 +298,7 @@ func (d *aegisXMLDecoder) endElement() {
 		d.closeOwnText(d.open[n-1])
 		d.open = d.open[:n-1]
 	}
+	d.closeJoinedText()
 	d.depth--
 }
 
@@ -281,6 +315,7 @@ func (d *aegisXMLDecoder) closeOwnText(o *aegisXMLOwnText) {
 
 func (d *aegisXMLDecoder) charData(tok xml.CharData) {
 	d.text.Write(tok)
+	d.trackJoinedText(tok)
 	d.tokens++
 	trimmed := strings.TrimSpace(string(tok))
 	if trimmed != "" {
@@ -309,6 +344,59 @@ func (d *aegisXMLDecoder) trackOwnText(o *aegisXMLOwnText, tok xml.CharData, tri
 	if trimmed != "" {
 		o.pieces++
 	}
+}
+
+// trackJoinedText adds one text run to every open element that tracks its
+// joined text, the way a DOM reader concatenates it into all of them, and
+// records whether the run meets the previous one without white space. Elements
+// past the tracking bound stay inert: their runs still reach the root
+// element's join, which carries every run of the document.
+func (d *aegisXMLDecoder) trackJoinedText(tok xml.CharData) {
+	if len(tok) == 0 {
+		return
+	}
+	first, _ := utf8.DecodeRune(tok)
+	last, _ := utf8.DecodeLastRune(tok)
+	for i, entry := range d.joinStack {
+		if i >= xmlJoinTrackDepth {
+			break
+		}
+		if entry.hasRun && !entry.endsSp && !unicode.IsSpace(first) {
+			entry.tight = true
+		}
+		entry.endsSp, entry.hasRun = unicode.IsSpace(last), true
+	}
+	d.joinText.Write(tok)
+}
+
+// closeJoinedText keeps the joined text of the element that just closed. A
+// top-level element's join is always kept within the value limit, because
+// every nested element's join is part of it; nested joins are bounded below
+// it and dropped past their bound, which the root join covers.
+func (d *aegisXMLDecoder) closeJoinedText() {
+	n := len(d.joinStack)
+	if n == 0 {
+		return
+	}
+	entry := d.joinStack[n-1]
+	d.joinStack = d.joinStack[:n-1]
+	if !entry.tight {
+		return
+	}
+	joined := strings.TrimSpace(string(d.joinText.Bytes()[entry.start:]))
+	if joined == "" || slices.Contains(d.joined, joined) {
+		return
+	}
+	if n > 1 && (len(d.joined) >= xmlJoinMaxValues || d.joinBytes+len(joined) > xmlJoinMaxBytes) {
+		return
+	}
+	if !d.room() {
+		return
+	}
+	if n > 1 {
+		d.joinBytes += len(joined)
+	}
+	d.joined = append(d.joined, joined)
 }
 
 // flushText stores the text node read so far when it is also worth inspecting

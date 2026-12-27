@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io"
+	"slices"
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
@@ -33,7 +34,13 @@ func (aegisXMLBodyProcessor) ProcessRequest(reader io.Reader, v plugintypes.Tran
 	// A body that is not an XML document keeps what was read, as invalid JSON does.
 	col := v.RequestXML()
 	col.Set("//@*", read.attrs)
-	col.Set("/*", read.content)
+	content := read.content
+	for _, joined := range read.joined {
+		if !slices.Contains(content, joined) {
+			content = append(content, joined)
+		}
+	}
+	col.Set("/*", content)
 	if read.truncated {
 		if e := markAegisXMLValuesLimit(v); e != nil {
 			return e
