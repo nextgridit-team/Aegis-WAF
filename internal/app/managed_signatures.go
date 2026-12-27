@@ -764,6 +764,9 @@ func mountedPackContributionsDigest(feeds map[string]map[string]bool) string {
 
 func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	next.managedSets = map[string]signatureSet{}
+	if overrides, ok := ctx.Value(snapshotOverridesKey{}).(snapshotOverrides); ok && overrides.ManagedSet != nil {
+		next.managedSets[overrides.ManagedSet.ID] = *overrides.ManagedSet
+	}
 	var pack *detectionPack
 	for site, bindings := range next.policyBindings {
 		for n := range bindings {

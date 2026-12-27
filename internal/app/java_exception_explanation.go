@@ -12,7 +12,8 @@ func (c javaMessageClass) classCast() bool {
 // JVM writes at the end of a ClassCastException message, and reports whether
 // the message may continue through the other checks. A bracketed remainder
 // that does not have one of the fixed JVM forms refuses the report. A module
-// or loader name that as a whole is on the rule's list also refuses it.
+// name, module version or plain or array-type loader class name that holds a
+// listed name also refuses it.
 func javaStripCastExplanation(names javaClassIndex, class javaMessageClass, message string) (string, bool) {
 	if !class.classCast() {
 		return message, true
@@ -218,7 +219,8 @@ func (s *javaExplanationScan) modulePart() bool {
 }
 
 // moduleName parses a module name with its optional version. A module name
-// that as a whole is one of the listed names is refused.
+// that as a whole is one of the listed names is refused, and so is a version
+// part that holds a listed name.
 func (s *javaExplanationScan) moduleName() bool {
 	moduleStart := s.pos
 	if !s.dottedName() {
@@ -231,14 +233,19 @@ func (s *javaExplanationScan) moduleName() bool {
 		return true
 	}
 	s.pos++
-	start := s.pos
+	versionStart := s.pos
 	for isJavaVersionByte(s.peek()) {
 		s.pos++
 	}
-	return s.pos > start && !isDigitByte(s.text[start])
+	if s.pos == versionStart {
+		return false
+	}
+	return !s.names.holdsWholeName(asciiLower(s.text[versionStart:s.pos]))
 }
 
 // loader parses a built-in loader name or a class loader class with a hash.
+// A plain or array-type loader class name that is one of the listed names is
+// refused.
 func (s *javaExplanationScan) loader() bool {
 	for _, fixed := range [...]string{"'app'", "'bootstrap'", "'platform'"} {
 		if s.take(fixed) {
@@ -249,16 +256,39 @@ func (s *javaExplanationScan) loader() bool {
 	if _, ok := s.typeName(); !ok {
 		return false
 	}
-	if s.names.exact(asciiLower(s.text[start:s.pos])) {
+	if s.loaderNameListed(asciiLower(s.text[start:s.pos])) {
 		return false
 	}
-	for s.peek() == ' ' || s.peek() == '	' {
+	for s.peek() == ' ' || s.peek() == '\t' {
 		s.pos++
 	}
 	if !s.take("@") {
 		return false
 	}
 	return s.hash()
+}
+
+// loaderNameListed reports whether a loader class name, plain or as an array
+// descriptor, is one of the listed class names.
+func (s *javaExplanationScan) loaderNameListed(name string) bool {
+	if s.names.exact(name) {
+		return true
+	}
+	element, ok := javaArrayElementName(name)
+	return ok && s.names.exact(element)
+}
+
+// javaArrayElementName returns the element class name of a lower-case array
+// descriptor such as [Ljava.lang.String;.
+func javaArrayElementName(name string) (string, bool) {
+	if len(name) < 4 || name[0] != '[' || name[len(name)-1] != ';' {
+		return "", false
+	}
+	open := strings.LastIndexByte(name, '[')
+	if open+1 >= len(name)-1 || name[open+1] != 'l' {
+		return "", false
+	}
+	return name[open+2 : len(name)-1], true
 }
 
 // hash parses a hexadecimal identity hash.
@@ -274,7 +304,7 @@ func (s *javaExplanationScan) hash() bool {
 // isJavaVersionByte reports whether a byte can stand in a module version.
 func isJavaVersionByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || isDigitByte(c) ||
-		c == '.' || c == '_' || c == '-'
+		c == '.' || c == '_' || c == '-' || c == '+'
 }
 
 // isHexByte reports whether a byte is a hexadecimal digit.
@@ -331,7 +361,7 @@ func (names javaClassIndex) exact(lower string) bool {
 	if len(lower) < javaClassKey {
 		return false
 	}
-	for _, name := range names[lower[:javaClassKey]] {
+	for _, name := range names.byKey[lower[:javaClassKey]] {
 		if lower == name {
 			return true
 		}

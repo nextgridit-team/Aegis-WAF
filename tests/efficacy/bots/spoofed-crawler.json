@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "spoofed-crawler",
+  "description": "A client on the compose network claims the Googlebot user agent from an address outside the vendor's published ranges whose reverse DNS does not confirm. The spoofed-crawler risk contribution refuses both requests for an API-profile application, and the second observation crosses the bot reputation threshold.",
+  "host": "api.example.com",
+  "client": "helper",
+  "policy": {
+    "mode": "block",
+    "bot_enabled": true,
+    "bot_challenge": {"enabled": true, "verified_crawler_mode": "allow"},
+    "bot_intelligence": {"session_behaviour": "off", "endpoint_sequences": "off", "reputation": "signal"},
+    "client_risk": {"mode": "observe"}
+  },
+  "fp_check": "legit-corpus",
+  "requests": [
+    {"method": "GET", "path": "/", "user_agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "delay_ms": 200},
+    {"method": "GET", "path": "/", "user_agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "delay_ms": 200}
+  ],
+  "expect": {
+    "statuses": [403],
+    "reasons": ["spoofed_crawler"],
+    "signals": ["bot_reputation_elevated"]
+  }
+}

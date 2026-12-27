@@ -20,6 +20,9 @@ import (
 // line is plain words with no command name, command syntax, option, path,
 // redirection or substitution, and when no reading (sentence_time_lines.go)
 // finds a redirection, an assignment or an empty quoted word before it.
+// Behind a semicolon or ampersand only a word of sentenceClauseAllow is set
+// aside (issue #767): a command that with plain-word arguments just reads or
+// prints. Every other command word keeps its weight there.
 
 const (
 	// sentenceClauseMinWords is the fewest plain words a clause before a
@@ -31,6 +34,11 @@ const (
 	// sentenceClauseStops are words that turn a word behind a semicolon or
 	// ampersand into a command with an object or a file, never a sentence.
 	sentenceClauseStops = `a|an|all|any|and|are|by|each|every|for|her|him|in|is|it|its|me|more|most|much|my|no|not|of|off|on|one|or|our|out|over|some|sure|that|the|them|these|this|those|to|under|up|us|was|well|were|will|with|you|your`
+	// sentenceClauseAllow are the only words set aside behind a semicolon or
+	// ampersand (issue #767): commands that with plain-word arguments just
+	// read or print, and can neither run code nor change, delete or create
+	// anything. Every other command word keeps its weight there.
+	sentenceClauseAllow = `Arch|Column|File|Find|Fold|Head|Join|Look|Locate|Paste|Sort|Strings|Tail|Who`
 )
 
 var (
@@ -45,6 +53,9 @@ var (
 	sentenceClauseWord = regexp.MustCompile(`\p{L}[\p{L}\p{N}'’-]*`)
 	// sentenceClauseStopSet is sentenceClauseStops as a lookup table.
 	sentenceClauseStopSet = sentenceClauseStopMap()
+	// sentenceClauseAllowSet is sentenceClauseAllow as a lookup table, in
+	// the folded form the words are read.
+	sentenceClauseAllowSet = sentenceClauseAllowMap()
 	// sentenceTimeOrdinary is the list of ordinary words that can stand before
 	// "time" in a sentence, even where one of them is also a command name.
 	sentenceTimeOrdinary = sentenceTimeOrdinaryMap()
@@ -66,6 +77,15 @@ func sentenceClauseStopMap() map[string]bool {
 		stops[word] = true
 	}
 	return stops
+}
+
+// sentenceClauseAllowMap builds the lookup table of sentenceClauseAllow.
+func sentenceClauseAllowMap() map[string]bool {
+	allowed := map[string]bool{}
+	for _, word := range strings.Split(sentenceClauseAllow, "|") {
+		allowed[sentenceTimeFolded(word)] = true
+	}
+	return allowed
 }
 
 // sentenceTimeOrdinaryMap builds the lookup table of sentenceTimeWords.
@@ -200,7 +220,8 @@ func sentenceWordChosen(value string, candidate sentenceWordCandidate, spans []s
 		return false
 	}
 	if candidate.place == sentenceWordClause {
-		return sentenceClauseContext(value, candidate.sign) && words >= sentenceClauseMinRest && !sentenceClauseStopSet[firstWord]
+		return sentenceClauseAllowSet[sentenceTimeFolded(value[candidate.start:candidate.end])] &&
+			sentenceClauseContext(value, candidate.sign) && words >= sentenceClauseMinRest && !sentenceClauseStopSet[firstWord]
 	}
 	return true
 }

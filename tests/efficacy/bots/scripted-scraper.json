@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "scripted-scraper",
+  "description": "A scripted scraper claiming a browser user agent fetches ten pages at a fixed 120 ms interval and never fetches a static asset: the session behaviour signals score the missing asset requests and the machine-paced cadence.",
+  "host": "example.com",
+  "client": "helper",
+  "policy": {
+    "mode": "observe",
+    "bot_enabled": false,
+    "bot_intelligence": {"session_behaviour": "signal", "endpoint_sequences": "signal", "reputation": "signal"},
+    "client_risk": {"mode": "observe"}
+  },
+  "fp_check": "legit-corpus",
+  "requests": [
+    {"method": "GET", "path": "/", "delay_ms": 120},
+    {"method": "GET", "path": "/pricing", "delay_ms": 120},
+    {"method": "GET", "path": "/features", "delay_ms": 120},
+    {"method": "GET", "path": "/docs", "delay_ms": 120},
+    {"method": "GET", "path": "/blog", "delay_ms": 120},
+    {"method": "GET", "path": "/about", "delay_ms": 120},
+    {"method": "GET", "path": "/contact", "delay_ms": 120},
+    {"method": "GET", "path": "/support", "delay_ms": 120},
+    {"method": "GET", "path": "/legal", "delay_ms": 120},
+    {"method": "GET", "path": "/status", "delay_ms": 120}
+  ],
+  "expect": {
+    "statuses": [200],
+    "signals": ["bot_asset_ratio", "bot_uniform_cadence"]
+  }
+}
