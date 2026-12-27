@@ -59,11 +59,13 @@ jobs:
           go vet ./...
       - name: PostgreSQL integration and race checks
         run: go test -race -count=1 -timeout=25m ./...
-  matrices:
-    name: Complete matrix tests without race
+  matrix-part-1:
+    name: Matrix tests part 1 without race
     needs: scope
     if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
+    # The Go timeout of 8 minutes is shorter than this job limit, so a slow
+    # part stops inside go test and names the test.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,5 +75,65 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Complete generated matrix tests without race
-        run: python3 tests/matrix_tests.py run
+      - name: Run matrix test part 1 without race
+        run: python3 tests/matrix_tests.py run --part 1
+  matrix-part-2:
+    name: Matrix tests part 2 without race
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    # The Go timeout of 8 minutes is shorter than this job limit, so a slow
+    # part stops inside go test and names the test.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run matrix test part 2 without race
+        run: python3 tests/matrix_tests.py run --part 2
+  matrix-part-3:
+    name: Matrix tests part 3 without race
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    # The Go timeout of 8 minutes is shorter than this job limit, so a slow
+    # part stops inside go test and names the test.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run matrix test part 3 without race
+        run: python3 tests/matrix_tests.py run --part 3
+  matrices:
+    name: Complete matrix tests without race
+    needs: [scope, matrix-part-1, matrix-part-2, matrix-part-3]
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm every matrix test part passed
+        env:
+          PART_1_RESULT: ${{ needs.matrix-part-1.result }}
+          PART_2_RESULT: ${{ needs.matrix-part-2.result }}
+          PART_3_RESULT: ${{ needs.matrix-part-3.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for entry in "part 1:${PART_1_RESULT:-missing}" "part 2:${PART_2_RESULT:-missing}" "part 3:${PART_3_RESULT:-missing}"; do
+            label="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::matrix test ${label} finished with '${result}', not success"
+              failed=1
+            fi
+          done
+          exit "$failed"
