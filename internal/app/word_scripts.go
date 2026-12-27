@@ -51,8 +51,23 @@ func wordFamily(r rune) string {
 // mixes scripts, or whose letters belong to no script of ordinary text and
 // fold to none, is not read. A word of one script that reads as one of the
 // reserved words through letters that look like Latin ones is not read
-// either. Numbers are read as they stand.
+// either. Numbers are read as they stand. A text written in ASCII is read
+// without a word pass: every word of it is Latin, and a word of it that
+// the pass could refuse is a reserved word spelled in ASCII, which the
+// reserved-word check of the same text and the same words — run beside
+// this pass by its caller — refuses as well, so the pass adds no verdict
+// of its own to such a text.
 func readableWords(text string, reserved map[string]bool) bool {
+	ascii := true
+	for i := 0; i < len(text); i++ {
+		if text[i] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return true
+	}
 	families := map[rune]string{}
 	for _, token := range percentageWords.FindAllString(text, -1) {
 		if !readableWord(token, reserved, families) {

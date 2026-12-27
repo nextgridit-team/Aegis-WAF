@@ -31,6 +31,12 @@ func TestWordScripts(t *testing.T) {
 			t.Errorf("%s: not read: %q", name, word)
 		}
 	}
+	// A text written in ASCII is read without a word pass: the words it
+	// spells are the caller's to check, and the reserved-word check of the
+	// same text refuses them.
+	if !readableWords("revenue growth in q1", percentageReserved) {
+		t.Error("ascii text: not read")
+	}
 	for name, word := range map[string]string{
 		"mixed cyrillic and latin": "ѕеlect",
 		"mixed latin and cyrillic": "uѕer",
