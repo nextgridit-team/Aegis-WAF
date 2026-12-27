@@ -238,12 +238,15 @@ func xmlMultipartReader(r *http.Request, body []byte) (*multipart.Reader, bool) 
 	return multipart.NewReader(bytes.NewReader(body), params["boundary"]), true
 }
 
-// xmlFilePartText walks one file part's content under the part's field.
+// xmlFilePartText walks one file part's content under the part's field. A
+// read that ends with an error still returned the part's bytes inside the
+// inspected prefix — a body cut by the limit ends the read inside the part's
+// content or its terminating boundary — and that prefix is what a tolerant
+// multipart reader hands the application, so it is walked like the prefix
+// of any other partial body value.
 func xmlFilePartText(w *xmlTextWalk, part *multipart.Part) {
 	data, err := io.ReadAll(part)
-	if err != nil {
-		// The part ends inside bytes the body limit cut away; the rest of
-		// the body passes uninspected, like any other partial body.
+	if err != nil && len(data) == 0 {
 		return
 	}
 	name := "FILES:" + part.FormName()

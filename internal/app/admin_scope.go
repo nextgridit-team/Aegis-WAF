@@ -67,6 +67,10 @@ var adminObjectSiteRoutes = map[string]string{
 	"POST /api/rules/{id}/disable":                              "SELECT site_id FROM rules WHERE id=$1",
 	"POST /api/rules/{id}/rollback":                             "SELECT site_id FROM rules WHERE id=$1",
 	"PUT /api/policies/{id}":                                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"GET /api/policies/{id}/canary":                             "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/canary":                            "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/canary/promote":                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
+	"POST /api/policies/{id}/canary/cancel":                     "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/edits":                             "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"GET /api/policies/{id}/rule-set-update":                    "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
 	"POST /api/policies/{id}/rule-set/switch":                   "SELECT site_id FROM policy_assignments WHERE policy_id=$1",
@@ -412,7 +416,10 @@ func scopeFeedBodySite(r *http.Request) ([]int64, bool) {
 
 // scopePolicyBodySites resolves the applications a policy body names,
 // decoding the handler's own request type. ok=false means the body cannot
-// be read as a policy request; an empty assignment set names none.
+// be read as a policy request; an empty assignment set names none. An inline
+// rule change (rule_updates) names the application its new specification
+// carries: the handler refuses any other application, so the declared one is
+// the only application the save can touch.
 func scopePolicyBodySites(r *http.Request) ([]int64, bool) {
 	var input policyInput
 	if !scopeDecodeBody(r, &input) {
@@ -424,6 +431,12 @@ func scopePolicyBodySites(r *http.Request) ([]int64, bool) {
 			return nil, false
 		}
 		sites = append(sites, assignment.SiteID)
+	}
+	for _, update := range input.RuleUpdates {
+		if update.Spec.Scope.SiteID < 1 {
+			return nil, false
+		}
+		sites = append(sites, update.Spec.Scope.SiteID)
 	}
 	return sites, true
 }

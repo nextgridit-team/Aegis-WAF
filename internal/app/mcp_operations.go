@@ -41,6 +41,12 @@ func agentScopeFor(pattern string) string {
 	if pattern == "POST /api/client-risk/{id}/forgive" {
 		return "enforce"
 	}
+	// The canary state lists the paths where a pending revision would decide
+	// differently, which is traffic data, and the policy area file documents
+	// all four canary routes at enforce (#506).
+	if pattern == "GET /api/policies/{id}/canary" {
+		return "enforce"
+	}
 	if path == "/api/agent-access" || path == "/api/agent-keys" || strings.HasPrefix(path, "/api/agent-keys/") {
 		return "agent_admin"
 	}
@@ -125,6 +131,7 @@ func agentOperations() []agentOperation {
 		"GET /api/policy-capacity",
 		"GET /api/policies",
 		"GET /api/policies/{id}",
+		"GET /api/policies/{id}/canary",
 		"GET /api/policies/{id}/canary-credentials",
 		"GET /api/policies/{id}/history",
 		"GET /api/policies/{id}/rule-set-update",
@@ -164,6 +171,7 @@ func agentOperations() []agentOperation {
 		"POST /api/geolocation/update",
 		"POST /api/policies",
 		"POST /api/policies/{id}/canary-credentials", "POST /api/policies/{id}/edits", "POST /api/policies/{id}/rollback", "POST /api/policies/{id}/rule-set/switch", "POST /api/policies/{id}/rule-set/rollback",
+		"POST /api/policies/{id}/canary", "POST /api/policies/{id}/canary/promote", "POST /api/policies/{id}/canary/cancel",
 		"POST /api/rule-feeds",
 		"POST /api/rule-feeds/{id}/import",
 		"POST /api/rule-feeds/{id}/sync",
@@ -302,7 +310,9 @@ func (a *App) addManagementOperation(server *mcp.Server, allowed map[string]stri
 var agentManagementContract = concatManagementContract()
 
 // concatManagementContract concatenates the embedded area files in numeric
-// name order. ReadDir returns the entries sorted by name, which for the
+// name order, with each file's soft-wrapped prose lines joined again
+// (unwrapContractFile) so the served contract keeps the paragraphs the files
+// document (#847). ReadDir returns the entries sorted by name, which for the
 // two-digit area numbering is the numeric order; the defensive name filter
 // keeps the served contract correct if the embed pattern is ever broadened.
 func concatManagementContract() string {
@@ -323,12 +333,69 @@ func concatManagementContract() string {
 		if len(data) == 0 {
 			panic("management contract: empty area file: " + name)
 		}
-		b.Write(data)
+		b.WriteString(unwrapContractFile(string(data)))
 	}
 	if b.Len() == 0 {
 		panic("management contract: no area files")
 	}
 	return b.String()
+}
+
+// unwrapContractFile joins the soft-wrapped prose lines of one area file back
+// into one line per paragraph or list item (#847). The area files hold one
+// sentence per line so that changes to different sentences no longer collide
+// in git; a line that opens no block of its own (blank line, heading, table
+// row, list item or code fence) therefore continues the previous paragraph or
+// list item and joins it with one space. A list item keeps its marker and
+// joins its continuation lines the same way; table rows and code blocks stay
+// on their own lines unchanged.
+func unwrapContractFile(data string) string {
+	lines := strings.Split(data, "\n")
+	out := make([]string, 0, len(lines))
+	inFence := false
+	joinable := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		switch {
+		case isFenceLine(trimmed):
+			inFence = !inFence
+			out = append(out, line)
+			joinable = false
+		case inFence:
+			out = append(out, line)
+		case trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "|"):
+			out = append(out, line)
+			joinable = false
+		case isContractListStart(trimmed):
+			out = append(out, line)
+			joinable = true
+		case joinable:
+			out[len(out)-1] = strings.TrimRight(out[len(out)-1], " 	") + " " + trimmed
+		default:
+			out = append(out, line)
+			joinable = true
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// isFenceLine reports whether a trimmed line opens or closes a fenced code
+// block.
+func isFenceLine(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")
+}
+
+// contractNumberedList matches the start of a numbered list item (`1. ` or
+// `1) `).
+var contractNumberedList = regexp.MustCompile(`^\d+[.)] `)
+
+// isContractListStart reports whether a trimmed line opens a list item: a
+// bullet marker or a number followed by a period or parenthesis and a space.
+func isContractListStart(trimmed string) bool {
+	if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") || strings.HasPrefix(trimmed, "+ ") {
+		return true
+	}
+	return contractNumberedList.MatchString(trimmed)
 }
 
 // areaFileName reports whether name is an area file: two digits, a dash, then

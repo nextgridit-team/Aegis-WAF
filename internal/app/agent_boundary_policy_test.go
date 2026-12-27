@@ -95,6 +95,7 @@ type policySaveInput struct {
 	Revision       int64              `json:"revision"`
 	RefreshRules   bool               `json:"refresh_rules,omitempty"`
 	RefreshRuleIDs []int64            `json:"refresh_rule_ids,omitempty"`
+	RuleUpdates    []policyRuleUpdate `json:"rule_updates,omitempty"`
 }
 
 // echoSave builds an unchanged-save input for a policy from its current view.

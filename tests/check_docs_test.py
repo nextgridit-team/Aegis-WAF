@@ -90,6 +90,39 @@ class CheckDocsTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn("a-heading-1", check_docs.anchors_for(self.root / "docs" / "guide.md"))
 
+    def test_long_prose_line_is_accepted_outside_the_limited_files(self) -> None:
+        (self.root / "docs" / "notes.md").write_text(
+            "# Notes\n\n" + "word " * 200 + "\n", encoding="utf-8"
+        )
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+
+    def test_long_prose_line_in_an_area_file_is_reported(self) -> None:
+        area = self.root / "docs" / "management-api" / "00-overview.md"
+        area.parent.mkdir(parents=True)
+        area.write_text("# Management API\n\n" + "word " * 200 + "\n", encoding="utf-8")
+        code, output = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("00-overview.md:3: line has 1000 characters (limit 600)", output)
+
+    def test_long_prose_line_in_agent_access_is_reported(self) -> None:
+        (self.root / "docs" / "agent-access.md").write_text(
+            "# Agents\n\n" + "word " * 200 + "\n", encoding="utf-8"
+        )
+        code, output = self.run_check()
+        self.assertEqual(code, 1)
+        self.assertIn("agent-access.md:3: line has 1000 characters (limit 600)", output)
+
+    def test_table_rows_and_code_blocks_may_exceed_the_limit(self) -> None:
+        area = self.root / "docs" / "management-api" / "00-overview.md"
+        area.parent.mkdir(parents=True)
+        area.write_text(
+            "# Management API\n\n| a | " + "b" * 700 + " |\n\n```\n" + "c" * 700 + "\n```\n",
+            encoding="utf-8",
+        )
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+
 
 if __name__ == "__main__":
     unittest.main()
