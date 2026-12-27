@@ -46,3 +46,15 @@ func TestParameterExceptionCoversHelperRules(t *testing.T) {
 		})
 	}
 }
+
+func TestWithHelperRulesLeavesTheSharedExceptions(t *testing.T) {
+	helpers := map[int][]int{942133: {942130}}
+	values := []signatureException{{RuleIDs: []int{942133, 942100}, Parameters: []string{"q"}}, {RuleIDs: []int{942133}}}
+	got := withHelperRules(values, helpers)
+	if !slices.Equal(got[0].RuleIDs, []int{942133, 942100, 942130}) || !slices.Equal(got[1].RuleIDs, []int{942133}) {
+		t.Errorf("expanded = %v, %v", got[0].RuleIDs, got[1].RuleIDs)
+	}
+	if !slices.Equal(values[0].RuleIDs, []int{942133, 942100}) || !slices.Equal(values[1].RuleIDs, []int{942133}) {
+		t.Errorf("shared exceptions changed: %v", values)
+	}
+}

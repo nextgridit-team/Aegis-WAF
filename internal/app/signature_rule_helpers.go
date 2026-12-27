@@ -2,6 +2,7 @@ package app
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -81,4 +82,27 @@ func ruleIDInBlock(lines []string) int {
 		}
 	}
 	return 0
+}
+
+// withHelperRules returns the exceptions with the helper rules of every
+// excepted scoring rule added to those that name parameters. An exception
+// without parameters removes the scoring rule itself, so its helper can keep
+// collecting. The given exceptions are shared between requests and are never
+// changed.
+func withHelperRules(values []signatureException, helpers map[int][]int) []signatureException {
+	if len(helpers) == 0 || len(values) == 0 {
+		return values
+	}
+	expanded := slices.Clone(values)
+	for i, value := range expanded {
+		if len(value.Parameters) == 0 {
+			continue
+		}
+		ids := slices.Clone(value.RuleIDs)
+		for _, id := range value.RuleIDs {
+			ids = append(ids, helpers[id]...)
+		}
+		expanded[i].RuleIDs = ids
+	}
+	return expanded
 }

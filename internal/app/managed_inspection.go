@@ -295,7 +295,7 @@ func (d *managedInspection) tune(tx types.Transaction, profile string) (bool, in
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}
-	if e := applySignatureExceptions(tx, d.runtime.ParameterRuleHelpers, d.options.ScopedExclusions, d.request, d.ip, d.reliable); e != nil {
+	if e := applySignatureExceptions(tx, withHelperRules(d.options.ScopedExclusions, d.runtime.ParameterRuleHelpers), d.request, d.ip, d.reliable); e != nil {
 		d.result.Inspection = "error"
 		return true, http.StatusServiceUnavailable
 	}

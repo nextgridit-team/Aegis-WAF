@@ -123,7 +123,7 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 // exceptionDirectives previously compiled the scoped exceptions into
 // per-config reactive removal rules; with shared engines (issue #236) the
 // removals are applied per transaction by applySignatureExceptions instead.
-func applySignatureExceptions(tx types.Transaction, helpers map[int][]int, values []signatureException, r *http.Request, ip netip.Addr, reliable bool) error {
+func applySignatureExceptions(tx types.Transaction, values []signatureException, r *http.Request, ip netip.Addr, reliable bool) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -172,9 +172,6 @@ func applySignatureExceptions(tx types.Transaction, helpers map[int][]int, value
 			}
 			for _, parameter := range v.Parameters {
 				state.RemoveRuleTargetByID(id, variables.Args, parameter, nil)
-				for _, helper := range helpers[id] {
-					state.RemoveRuleTargetByID(helper, variables.Args, parameter, nil)
-				}
 			}
 		}
 	}
