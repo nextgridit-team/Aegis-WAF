@@ -1,7 +1,7 @@
 {
   "schema_version": 4,
   "name": "Aegis community mitigation rules",
-  "revision": 49,
+  "revision": 48,
   "package": {
     "path": "community-rules.zip",
     "sha256": "aca452b9783a6948ca1035c8ff08bc966db8fef44c63c5193b035854909ee827",
