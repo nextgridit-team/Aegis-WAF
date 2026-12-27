@@ -33,6 +33,7 @@ type policySpec struct {
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
+	BotIntelligence       *botIntelligenceSettings `json:"bot_intelligence,omitempty"`
 	Deception             *deceptionSettings       `json:"deception,omitempty"`
 	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
@@ -67,6 +68,7 @@ type policySpecInput struct {
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
+	BotIntelligence       *botIntelligenceSettings `json:"bot_intelligence,omitempty"`
 	Deception             *deceptionSettingsInput  `json:"deception,omitempty"`
 	DeceptionActions      *deceptionActionSettings `json:"deception_actions,omitempty"`
 	BotChallenge          botChallengeSettings     `json:"bot_challenge"`
@@ -164,6 +166,7 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 	// Field learning (#326, stage 1): the policy spec carries the option, so
 	// it overrides the site-protection base like every other overlaid field.
 	p.FieldLearning = s.FieldLearning
+	p.BotIntelligence = s.BotIntelligence
 	compiled, e := compileProtection(p)
 	if e == nil {
 		compiled.connectionLimits, e = normalizeConnectionLimits(s.ConnectionLimits)
@@ -333,6 +336,10 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
+	intelligence, e := normalizeBotIntelligence(in.BotIntelligence)
+	if e != nil {
+		return policySpec{}, e
+	}
 	rates, e := normalizeEndpointRates(in.EndpointRates)
 	if e != nil {
 		return policySpec{}, e
@@ -341,7 +348,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if in.DeceptionActions != nil {
 		actions := *in.DeceptionActions
 		s.DeceptionActions = &actions
@@ -804,11 +811,15 @@ func recordPolicySave(ctx context.Context, tx pgx.Tx, record policySaveRecord) e
 	return audit(ctx, tx, actor, "policy.saved", strconv.FormatInt(id, 10))
 }
 func (a *App) loadPolicyBindings(ctx context.Context, tx pgx.Tx, next *snapshot) error {
+	overrides := snapshotOverrides{}
+	if value, ok := ctx.Value(snapshotOverridesKey{}).(snapshotOverrides); ok {
+		overrides = value
+	}
 	catalog, e := loadAddressCatalog(ctx, tx)
 	if e != nil {
 		return e
 	}
-	scopes, e := loadPolicyScopes(ctx, tx, 0, nil)
+	scopes, e := loadPolicyScopes(ctx, tx, overrides.PolicyID, overrides.PolicySpec)
 	if e != nil {
 		return e
 	}
@@ -944,6 +955,7 @@ func policyAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("POST /api/policies", a.wrap(true, a.savePolicy))
 	m.HandleFunc("PUT /api/policies/{id}", a.wrap(true, a.savePolicy))
 	m.HandleFunc("POST /api/policies/{id}/edits", a.wrap(true, a.editPolicy))
+	policyRuleSetAPI(a, m)
 	m.HandleFunc("POST /api/policies/{id}/canary", a.wrap(true, a.submitCanary))
 	m.HandleFunc("GET /api/policies/{id}/canary", a.wrap(true, a.canaryStateEndpoint))
 	m.HandleFunc("POST /api/policies/{id}/canary/promote", a.wrap(true, a.promoteCanaryEndpoint))

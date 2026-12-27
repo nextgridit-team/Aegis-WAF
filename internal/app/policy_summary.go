@@ -28,15 +28,17 @@ type policyCounts struct {
 }
 
 type policySummaryView struct {
-	ID                          int64           `json:"id"`
-	Name                        string          `json:"name"`
-	Mode                        string          `json:"mode"`
-	Revision                    int64           `json:"revision"`
-	BuiltInKey                  *string         `json:"built_in_key"`
-	BuiltIn                     bool            `json:"built_in"`
-	Applications                json.RawMessage `json:"applications"`
-	Counts                      policyCounts    `json:"counts"`
-	ClientRiskZeroWeightsNotice bool            `json:"client_risk_zero_weights_notice"`
+	ID                          int64                  `json:"id"`
+	Name                        string                 `json:"name"`
+	Mode                        string                 `json:"mode"`
+	Revision                    int64                  `json:"revision"`
+	BuiltInKey                  *string                `json:"built_in_key"`
+	BuiltIn                     bool                   `json:"built_in"`
+	Applications                json.RawMessage        `json:"applications"`
+	Counts                      policyCounts           `json:"counts"`
+	ClientRiskZeroWeightsNotice bool                   `json:"client_risk_zero_weights_notice"`
+	RuleSetUpdate               *policyRuleSetUpdate   `json:"rule_set_update,omitempty"`
+	RuleSetRollback             *policyRuleSetRollback `json:"rule_set_rollback,omitempty"`
 }
 
 // policyListProjection is the shared policy list projection for complete
@@ -64,7 +66,7 @@ func (a *App) listPoliciesForScope(w http.ResponseWriter, r *http.Request, scope
 	if r.URL.Query().Get("summary") == "true" {
 		return a.listPolicySummaries(w, r, where, args)
 	}
-	return a.listArgs(w, r, "SELECT "+policyListColumns()+","+policyListProjection+" FROM policies p"+where+" ORDER BY p.id", args...)
+	return a.listPoliciesFull(w, r, where, args)
 }
 
 // listRuleCountExpr counts stored community mitigation rules plus group rules.
@@ -87,10 +89,14 @@ func policySummaryQuery(where string) string {
 		"coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb) AS applications," +
 		listRuleCountExpr() + " AS rules," + listExclusionCountExpr() + " AS exclusions," +
 		"CASE WHEN jsonb_typeof(p.spec->'groups')='array' THEN jsonb_array_length(p.spec->'groups') ELSE 0 END AS groups," +
-		policyZeroWeightsNoticeExpr() + " AS client_risk_zero_weights_notice FROM policies p" + where + " ORDER BY p.id"
+		policyZeroWeightsNoticeExpr() + " AS client_risk_zero_weights_notice," + policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + where + " ORDER BY p.id"
 }
 
 func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where string, args []any) error {
+	bundled, e := bundledSignatureSet()
+	if e != nil {
+		return e
+	}
 	rows, e := a.db.Query(r.Context(), policySummaryQuery(where), args...)
 	if e != nil {
 		return e
@@ -99,11 +105,15 @@ func (a *App) listPolicySummaries(w http.ResponseWriter, r *http.Request, where 
 	out := []policySummaryView{}
 	for rows.Next() {
 		var view policySummaryView
-		var applications []byte
-		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice); e != nil {
+		var applications, curationRaw, rollbackRaw []byte
+		var setID, setName, setVersion string
+		if e = rows.Scan(&view.ID, &view.Name, &view.Mode, &view.Revision, &view.BuiltInKey, &view.BuiltIn, &applications, &view.Counts.Rules, &view.Counts.Exclusions, &view.Counts.Groups, &view.ClientRiskZeroWeightsNotice, &setID, &setName, &setVersion, &curationRaw, &rollbackRaw); e != nil {
 			return e
 		}
 		view.Applications = json.RawMessage(applications)
+		ref := decodeRuleSetRef(setID, setName, setVersion, curationRaw)
+		view.RuleSetUpdate = policyRuleSetNotice(ref, bundled)
+		view.RuleSetRollback = decodeRuleSetRollback(rollbackRaw)
 		out = append(out, view)
 	}
 	if e = rows.Err(); e != nil {
@@ -125,7 +135,11 @@ func (a *App) getPolicy(w http.ResponseWriter, r *http.Request, i identity) erro
 }
 
 func (a *App) getPolicyForScope(w http.ResponseWriter, r *http.Request, id int64, scope []int64) error {
-	query := "SELECT to_jsonb(x) FROM (SELECT " + policyListColumns() + "," + policyListProjection + " FROM policies p WHERE p.id=$1"
+	bundled, e := bundledSignatureSet()
+	if e != nil {
+		return e
+	}
+	query := "SELECT to_jsonb(x) FROM (SELECT " + policyListColumns() + "," + policyListProjection + "," + policyRuleSetSelect() + " FROM policies p" + policyRuleSetJoin() + " WHERE p.id=$1"
 	args := []any{id}
 	if scope != nil {
 		args = append(args, scope)
@@ -133,13 +147,17 @@ func (a *App) getPolicyForScope(w http.ResponseWriter, r *http.Request, id int64
 	}
 	query += ") x"
 	var data []byte
-	e := a.db.QueryRow(r.Context(), query, args...).Scan(&data)
+	e = a.db.QueryRow(r.Context(), query, args...).Scan(&data)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return apiError{404, "policy not found"}
 	}
 	if e != nil {
 		return e
 	}
-	respond(w, 200, json.RawMessage(data))
+	out, e := a.augmentPolicyRuleSetObject(data, bundled)
+	if e != nil {
+		return e
+	}
+	respond(w, 200, json.RawMessage(out))
 	return nil
 }

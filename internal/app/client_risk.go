@@ -31,12 +31,27 @@ const (
 	riskSignalRateDenials
 	riskSignalTrapPaths
 	riskSignalCanaryTrips
+	// The stage 2 bot intelligence contributions (#366): session behaviour,
+	// endpoint sequences and the own-observation bot reputation. Their
+	// weights are fixed (botIntelSessionWeight, botIntelSequenceWeight,
+	// botIntelReputationWeight): the per-signal operator control is the
+	// policy's bot_intelligence mode, not a client_risk weight.
+	riskSignalSessionBehaviour
+	riskSignalEndpointSequences
+	riskSignalBotReputation
 	riskSignalCount
 )
 
 // riskContributionNames are the evidence object's keys (docs twin documents
-// the same seven).
-var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips"}
+// the same classes).
+var riskContributionNames = [riskSignalCount]string{"managed_rule_hits", "scanner_paths", "upstream_4xx", "challenge_failures", "rate_denials", "trap_paths", "canary_trips", "session_behaviour", "endpoint_sequences", "bot_reputation"}
+
+// Fixed contribution weights of the bot intelligence classes (#366).
+const (
+	botIntelSessionWeight    = 2
+	botIntelSequenceWeight   = 4
+	botIntelReputationWeight = 8
+)
 
 const (
 	riskRecordCap    = 100000
@@ -74,7 +89,7 @@ type clientRiskWeights struct {
 }
 
 func (w clientRiskWeights) array() [riskSignalCount]int {
-	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip}
+	return [riskSignalCount]int{w.ManagedRuleHit, w.ScannerPath, w.Upstream4xx, w.ChallengeFailure, w.RateDenial, w.TrapPath, w.CanaryTrip, botIntelSessionWeight, botIntelSequenceWeight, botIntelReputationWeight}
 }
 
 // clientRiskThresholds are the tier boundaries the record carries; stage 2
