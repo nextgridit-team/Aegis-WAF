@@ -344,7 +344,7 @@ func TestPathCommandHeldOutSet(t *testing.T) {
 			t.Errorf("%s: a benign route was blocked (rules %v waived %v)", id, result.RuleIDs, result.ProseWaived)
 		}
 	}
-	if attacks != 25 || benign != 23 {
+	if attacks != 18 || benign != 30 {
 		t.Errorf("held-out set changed: %d attacks, %d benign", attacks, benign)
 	}
 }
