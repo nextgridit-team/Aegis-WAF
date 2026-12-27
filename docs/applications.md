@@ -57,6 +57,10 @@ Certificate problems and upstream problems remain separate badges; they never ch
 
 Eligible administrators can fix the common gaps from the state shown. **Start watching** assigns the baseline Observe policy to uninspected scopes (or fills only the selected uninspected scopes). **Start blocking** asks for confirmation and switches a watching policy to blocking when this application is its only user, or moves this application to a matching blocking policy when the observe policy is shared; if no matching blocking policy exists, the confirmation explains that the shared policy must be changed or a matching policy created. Users without permission to change policies see the state but no fix action. Every fix uses the normal policy API with permission, revision and audit checks; the page then shows the state returned by the server. See [policy stacking and shared policies](policies.md).
 
+## Label the application stack
+
+The management API accepts optional `technologies` labels on an application (`POST /api/sites`, `PUT /api/sites/{id}`), for example `["php", "nodejs"]`: 1–64 bytes each, at most 16, no duplicates. Read them from `GET /api/sites` or `list_applications`, and select applications by label with `GET /api/sites?technology=php` or `list_applications` with `technology` — no policy spec is needed. A label set on the application decides the technology-scoped catalogue guards for its traffic, so one shared policy can protect a PHP and a Node.js application without each stack's guard matching the other. An application without labels keeps the assigned policy's `technologies` selection as its fallback. Updating an application with a PUT that omits `technologies` keeps its labels; an explicit `[]` clears them.
+
 ## Investigate and tune
 
 **Recent traffic** shows this application's last 15 minutes and latest 20 recorded requests. Counts come from the existing dashboard API and retain its dropped-log warning. Upstream HTTP errors remain distinct from WAF blocks. A traffic-loading failure leaves saved settings visible and offers Retry.

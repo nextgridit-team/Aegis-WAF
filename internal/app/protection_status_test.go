@@ -490,7 +490,7 @@ func protectionPolicySnapshot(t *testing.T, a *App, site int64) string {
 	return b.String()
 }
 
-func protectionFixCall(t *testing.T, api testAPI, site int64, action string, want int) {
+func protectionFixCall(t *testing.T, api testAPI, site int64, action string, want int) []byte {
 	t.Helper()
 	var policies []struct {
 		ID       int64 `json:"id"`
@@ -504,7 +504,7 @@ func protectionFixCall(t *testing.T, api testAPI, site int64, action string, wan
 		revisions = append(revisions, map[string]int64{"id": p.ID, "revision": p.Revision})
 	}
 	body := map[string]any{"action": action, "revisions": revisions}
-	api.call("POST", fmt.Sprintf("/api/sites/%d/protection/fix", site), body, want)
+	return api.call("POST", fmt.Sprintf("/api/sites/%d/protection/fix", site), body, want)
 }
 
 func TestProtectionFixActions(t *testing.T) {

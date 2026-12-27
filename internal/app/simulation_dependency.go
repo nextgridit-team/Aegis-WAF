@@ -59,6 +59,7 @@ type simulationSiteRow struct {
 	ID                int64           `json:"id"`
 	Name              string          `json:"name"`
 	Hostnames         []string        `json:"hostnames"`
+	Technologies      []string        `json:"technologies"`
 	Upstream          string          `json:"upstream"`
 	CertificateID     *int64          `json:"certificate_id"`
 	RedirectHTTPS     bool            `json:"redirect_https"`
@@ -510,14 +511,14 @@ func loadSimulationAddressCatalog(ctx context.Context, tx pgx.Tx, state *simulat
 }
 
 func loadSimulationSiteRows(ctx context.Context, tx pgx.Tx, state *simulationConfigState) error {
-	rows, e := tx.Query(ctx, "SELECT id,name,hostnames,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,block_title,block_contact,block_reference,upstream_tls,recovery_pending FROM sites ORDER BY id")
+	rows, e := tx.Query(ctx, "SELECT id,name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,block_title,block_contact,block_reference,upstream_tls,recovery_pending FROM sites ORDER BY id")
 	if e != nil {
 		return e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var row simulationSiteRow
-		if e = rows.Scan(&row.ID, &row.Name, &row.Hostnames, &row.Upstream, &row.CertificateID, &row.RedirectHTTPS, &row.PreserveHost, &row.Enabled, &row.TrafficProfile, &row.StreamWindowBytes, &row.BlockTitle, &row.BlockContact, &row.BlockReference, &row.UpstreamTLS, &row.RecoveryPending); e != nil {
+		if e = rows.Scan(&row.ID, &row.Name, &row.Hostnames, &row.Technologies, &row.Upstream, &row.CertificateID, &row.RedirectHTTPS, &row.PreserveHost, &row.Enabled, &row.TrafficProfile, &row.StreamWindowBytes, &row.BlockTitle, &row.BlockContact, &row.BlockReference, &row.UpstreamTLS, &row.RecoveryPending); e != nil {
 			return e
 		}
 		state.Sites[row.ID] = row
