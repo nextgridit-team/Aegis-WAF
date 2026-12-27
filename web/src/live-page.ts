@@ -197,8 +197,25 @@ export function makeLivePage(c: C) {
       state.rows = 50;
       setLogRows(50);
     };
+    // The waiting count is the requests that arrived after the pause, so the
+    // events already carried by the last feed are marked seen before counting
+    // starts; otherwise a reset just before a pause counts them all as waiting.
+    const seedSeenFromFeed = () => {
+      for (const event of state.feed?.events || []) state.seen.add(event.id);
+    };
     const resetAndPoll = () => {
       resetLog();
+      if (state.paused) {
+        // The paused poll keeps running and reads the new range and filters on
+        // its next tick, so there is nothing to restart. Reseeding seen keeps
+        // the waiting count to requests that arrive from now on instead of
+        // counting the whole feed again. Cancelling the paused timer here is
+        // what froze the count when a search debounce or a range change landed
+        // during a pause: poll() returns at once while paused, so nothing was
+        // left to reschedule pollPaused.
+        seedSeenFromFeed();
+        return;
+      }
       generation++;
       clearTimeout(timer);
       void poll();
@@ -246,10 +263,17 @@ export function makeLivePage(c: C) {
       pauseButton.setAttribute("aria-pressed", String(next));
       map.setPaused(next);
       if (!next) {
+        // Resume: stop the paused poll before starting the live one. Its timer
+        // is the shared handle the live poll's reschedule would overwrite, so
+        // without cancelling it here the paused poll survives the resume and,
+        // on the next pause, fires into a second pollPaused loop.
+        generation++;
+        clearTimeout(timer);
         void poll();
       } else {
         generation++;
         clearTimeout(timer);
+        seedSeenFromFeed();
         void pollPaused();
       }
       if (state.minute)
@@ -349,6 +373,7 @@ export function makeLivePage(c: C) {
         { filters: state.filters, q: state.q, range: state.range },
         false,
       );
+      let retryMs = 1000;
       try {
         const [windowBody, minuteBody, feed] = await Promise.all([
           c.api<LiveSummary>("/live-traffic/summary?" + rangeQuery.toString()),
@@ -364,7 +389,12 @@ export function makeLivePage(c: C) {
         state.connected = true;
         root.querySelector<HTMLElement>("#live-conn")!.hidden = true;
         if (pressed) {
-          timer = setTimeout(poll, 250);
+          // Hold the page still under the pointer and retry quickly; the
+          // finally below owns the one reschedule timer, so this only picks
+          // the delay. Setting a timer here as well would orphan it: the
+          // finally overwrites the handle and clearTimeout could never cancel
+          // the 250 ms one.
+          retryMs = 250;
           return;
         }
         const feedEvents = [...(feed.events || [])].sort(
@@ -395,7 +425,7 @@ export function makeLivePage(c: C) {
         if (wasConnected) await c.handleError(error);
       } finally {
         if (active && root.isConnected && !state.paused && stamp === generation)
-          timer = setTimeout(poll, 1000);
+          timer = setTimeout(poll, retryMs);
       }
     };
 

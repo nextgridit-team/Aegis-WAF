@@ -969,6 +969,43 @@ function feedFrom(params) {
     await page.getByRole("button", { name: "Resume", exact: true }).click();
     await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
 
+    // A range change while paused must keep the waiting count correct (issue
+    // #744). The paused poll has to survive the reset and keep counting only
+    // the requests that arrive from now on. Before the fix the reset cancelled
+    // the paused poll and froze the count, or a stale timer kept a second loop
+    // alive that recounted the whole ~120-event feed as waiting. Assert both:
+    // the count stays far below the stale feed size and it keeps climbing.
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByRole("button", { name: "Resume", exact: true }).waitFor();
+    addEvents = true;
+    await page.locator("#live-figs").filter({ hasText: /Paused, [1-9]/ }).waitFor({ timeout: 8000 });
+    const readWaiting = async () => {
+      const text = (await page.locator("#live-figs").textContent()) || "";
+      const m = text.match(/Paused, ([\d,]+) waiting/);
+      return m ? Number(m[1].replace(/,/g, "")) : -1;
+    };
+    const waitingBefore = await readWaiting();
+    await page.getByRole("button", { name: "5 min", exact: true }).click();
+    await page.waitForTimeout(3000);
+    const waitingAfter = await readWaiting();
+    assert.ok(
+      waitingAfter < 50,
+      "the waiting count after a range change excludes the stale feed (saw " +
+        waitingAfter +
+        ")",
+    );
+    assert.ok(
+      waitingAfter > waitingBefore,
+      "the paused poll keeps counting after a range change (" +
+        waitingBefore +
+        " -> " +
+        waitingAfter +
+        ")",
+    );
+    addEvents = false;
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await page.getByRole("button", { name: "Pause", exact: true }).waitFor();
+
     // Wall view fills the screen and Escape leaves it
     await page.getByRole("button", { name: "Wall view", exact: true }).click();
     await page.locator(".live-page.wall").waitFor();
