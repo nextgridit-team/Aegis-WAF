@@ -664,3 +664,17 @@ CREATE TABLE IF NOT EXISTS temporary_blocks(
 );
 CREATE INDEX IF NOT EXISTS temporary_blocks_site_active ON temporary_blocks(site_id, expires_at) WHERE cancelled_at IS NULL AND expired_audited_at IS NULL;
 INSERT INTO schema_version VALUES (53) ON CONFLICT DO NOTHING;
+
+-- Version 54: cautious default alert rule for new installations (#558). A new
+-- installation seeds one enabled blocked-volume rule at initialization; an
+-- existing installation is not changed, and instead records a one-click offer
+-- that the dashboard can create or dismiss for good in the PII-free table
+-- below. Alert administration stays independent of WAF policy configuration.
+CREATE TABLE IF NOT EXISTS alert_rule_offers(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  decision text NOT NULL CHECK(decision IN ('offered','created','dismissed')),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  decided_by text NOT NULL DEFAULT ''
+);
+INSERT INTO schema_version VALUES (54) ON CONFLICT DO NOTHING;
+
