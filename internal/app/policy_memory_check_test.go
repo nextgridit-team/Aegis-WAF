@@ -107,6 +107,61 @@ func TestCloseManagedRuntimeClosesEveryWAF(t *testing.T) {
 	closeManagedRuntime(nil)
 }
 
+// TestAttachFamilyEnginesClosesPartialFamilyOnError pins the error-path
+// cleanup of compileManagedSignatures: when a sibling engine fails, the
+// engines compiled so far must be closed instead of keeping their
+// memoized-pattern ownership.
+func TestAttachFamilyEnginesClosesPartialFamilyOnError(t *testing.T) {
+	t.Run("literal stage fails", func(t *testing.T) {
+		mainWAF := &closeRecorder{}
+		runtime := &managedSignatureRuntime{WAF: mainWAF}
+		e := attachFamilyEngines(runtime, managedCompileStages{
+			literal: func() (coraza.WAF, coraza.WAF, error) {
+				return nil, nil, invalid("decode inspection configuration could not compile")
+			},
+			stream: func() (coraza.WAF, error) { return nil, nil },
+		})
+		if e == nil {
+			t.Fatal("attachFamilyEngines accepted a failing literal stage")
+		}
+		if mainWAF.closed.Load() != 1 {
+			t.Fatalf("main WAF close count = %d, want 1", mainWAF.closed.Load())
+		}
+	})
+	t.Run("stream stage fails", func(t *testing.T) {
+		mainWAF, decodeWAF, literalWAF := &closeRecorder{}, &closeRecorder{}, &closeRecorder{}
+		runtime := &managedSignatureRuntime{WAF: mainWAF}
+		e := attachFamilyEngines(runtime, managedCompileStages{
+			literal: func() (coraza.WAF, coraza.WAF, error) { return decodeWAF, literalWAF, nil },
+			stream: func() (coraza.WAF, error) {
+				return nil, invalid("streaming signature configuration could not compile")
+			},
+		})
+		if e == nil {
+			t.Fatal("attachFamilyEngines accepted a failing stream stage")
+		}
+		for name, waf := range map[string]*closeRecorder{"main": mainWAF, "decode": decodeWAF, "literal": literalWAF} {
+			if waf.closed.Load() != 1 {
+				t.Fatalf("%s WAF close count = %d, want 1", name, waf.closed.Load())
+			}
+		}
+	})
+	t.Run("success compiles without closing", func(t *testing.T) {
+		mainWAF, streamWAF := &closeRecorder{}, &closeRecorder{}
+		runtime := &managedSignatureRuntime{WAF: mainWAF}
+		e := attachFamilyEngines(runtime, managedCompileStages{
+			literal: func() (coraza.WAF, coraza.WAF, error) { return nil, nil, nil },
+			stream:  func() (coraza.WAF, error) { return streamWAF, nil },
+		})
+		if e != nil {
+			t.Fatal(e)
+		}
+		if runtime.StreamWAF != streamWAF || mainWAF.closed.Load() != 0 || streamWAF.closed.Load() != 0 {
+			t.Fatal("successful attach closed an engine or dropped the stream engine")
+		}
+	})
+}
+
 func TestEngineCacheClosesEvictedRuntime(t *testing.T) {
 	cache := newEngineCache(minManagedEngineMemory)
 	cache.budget = 100
