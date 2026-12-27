@@ -1499,6 +1499,13 @@ input[type="checkbox"] {
 .rule-intro {
   margin: 0 0 24px;
 }
+.rule-effect {
+  margin-top: 4px;
+  color: var(--warn);
+}
+.notice.rule-effect-warning {
+  margin-top: 12px;
+}
 .rule-condition {
   padding: 15px;
   border: 1px solid var(--line);

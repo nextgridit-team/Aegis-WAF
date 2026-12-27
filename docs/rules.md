@@ -12,7 +12,7 @@ Aegis evaluates administrator-authored JSON signatures in Go. The native engine 
 
 Rollback restores the immediately preceding saved state, including its original expiry. It cannot extend an expired activation. Successive rollbacks toggle between the two most recent states. Saving, activation, disabling, deletion, rollback, and capture configuration are authenticated, CSRF-protected, transactionally audited operations. Audit entries contain action/resource IDs, not condition values or samples. History persists in PostgreSQL; the UI shows the latest 20 entries.
 
-MCP live-protection mutations require `simulate_rule_impact` and a fresh `simulation_id` in addition to the key scope. The dashboard workflow uses administrator sessions/CSRF instead. For policy-bound applications, add a draft to the intended frozen policy group; standalone activation does not replace that policy. [Policy workflow](policies.md) · [Simulation contract](agent-access.md#required-simulation-before-live-protection-changes).
+MCP live-protection mutations require `simulate_rule_impact` and a fresh `simulation_id` in addition to the key scope. The dashboard workflow uses administrator sessions/CSRF instead. For policy-bound applications, add a draft to the intended frozen policy group; standalone activation does not replace that policy. The Rules list, the details and the confirmation before activation say when a rule is not in use for this reason. [Policy workflow](policies.md) · [Simulation contract](agent-access.md#required-simulation-before-live-protection-changes).
 
 ## Version 1 format
 

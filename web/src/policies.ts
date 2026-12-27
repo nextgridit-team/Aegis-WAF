@@ -1,4 +1,10 @@
 import { ruleTabs } from "./rule-tabs";
+import {
+  ruleEffectNeedsWarning,
+  ruleEffectRemedyFor,
+  ruleEffectSentence,
+  type RuleEffect,
+} from "./rule-effectiveness";
 export type RuleSpec = {
   schema_version: number;
   name: string;
@@ -16,7 +22,7 @@ type Rule = {
   expires_at: string | null;
   revision: number;
   status: string;
-};
+} & Partial<RuleEffect>;
 type Settings = {
   redact_patterns?: string[];
   enabled: boolean;
@@ -52,7 +58,7 @@ type Context = {
   closeEditor: () => void;
   formHandler: (id: string, submit: (f: FormData) => Promise<void>) => void;
   refresh: () => Promise<void>;
-  notice: (message: string, error?: boolean) => void;
+  notice: (message: string, error?: boolean | "warning") => void;
 };
 const esc = (v: unknown) =>
   String(v ?? "").replace(
@@ -119,6 +125,21 @@ export function makePolicyUI(c: Context) {
           `<option value="${s.id}" ${s.id === selected ? "selected" : ""}>${esc(s.name)} · ${esc(s.hostnames.join(", "))}</option>`,
       )
       .join("");
+  const ruleEffectOf = (rule: Partial<RuleEffect>): RuleEffect | undefined =>
+    rule.effective_scope === undefined
+      ? undefined
+      : {
+          effective: !!rule.effective,
+          effective_scope: rule.effective_scope,
+          effective_source: rule.effective_source,
+          effective_reason: rule.effective_reason,
+          effective_policies: rule.effective_policies || [],
+        };
+  const ruleEffectLine = (rule: Rule) => {
+    const effect = ruleEffectOf(rule);
+    if (!effect || !ruleEffectNeedsWarning(effect)) return "";
+    return `<div class="rule-effect">${esc(ruleEffectSentence(effect, siteName(rule.site_id)))}</div>`;
+  };
   async function renderRules() {
     rules = await c.api<Rule[]>("/rules");
     return (
@@ -136,7 +157,7 @@ export function makePolicyUI(c: Context) {
             rules.map((r) => [
               `<strong>${esc(r.spec.name)}</strong><small>${r.spec.all.length} conditions · revision ${r.revision}</small>`,
               `${esc(siteName(r.site_id))}<small class="domain">${esc(r.spec.scope.path_prefix || "All paths (conditions still apply)")}</small>`,
-              badge(r.status),
+              badge(r.status) + ruleEffectLine(r),
               r.expires_at
                 ? esc(new Date(r.expires_at).toLocaleString())
                 : "Not activated",
@@ -345,9 +366,19 @@ export function makePolicyUI(c: Context) {
         spec: RuleSpec;
       }[]
     >(`/rules/${rule.id}/history`);
+    const effect = ruleEffectOf(rule);
+    const warning = effect ? ruleEffectNeedsWarning(effect) : false;
+    const effectMarkup = !effect
+      ? ""
+      : warning
+        ? `<div class="notice warning rule-effect-warning">${esc(ruleEffectSentence(effect, siteName(rule.site_id)))} ${esc(ruleEffectRemedyFor(effect))}</div>`
+        : `<p class="form-intro">${esc(ruleEffectSentence(effect, siteName(rule.site_id)))}</p>`;
+    const activationCopy = warning
+      ? `Both states expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.`
+      : `Observe logs matches and continues proxying. Block returns 403. Both expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.`;
     c.openEditor(
       rule.spec.name,
-      `<div class="detail-status">${badge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div><pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}</div><div class="info-panel"><h3>Activate deliberately</h3><p>Observe logs matches and continues proxying. Block returns 403. Both expire after ${rule.spec.ttl_seconds} seconds. Rollback restores the previous state without extending its original expiry.</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? esc(h.spec.action) : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
+      `<div class="detail-status">${badge(rule.status)}<span class="muted">Revision ${rule.revision}</span></div>${effectMarkup}<pre class="json-view">${esc(JSON.stringify(rule.spec, null, 2))}</pre><div class="row-actions policy-actions">${btn("edit-rule", "Edit draft", "secondary", rule.id)}${btn("export-rule", "Export JSON", "secondary", rule.id)}${btn("test-rule", "Test against evidence", "secondary", rule.id)}</div><div class="info-panel"><h3>Activate deliberately</h3><p>${activationCopy}</p></div><div class="row-actions policy-actions">${btn("observe-rule", "Start observing", "primary", rule.id)}${btn("block-rule", "Enforce blocking", "danger", rule.id)}${rule.enabled ? btn("disable-rule", "Disable", "secondary", rule.id) : ""}${history.length ? btn("rollback-rule", "Rollback previous", "secondary", rule.id) : ""}</div>${history.length ? `<details class="advanced"><summary>Recent history</summary>${history.map((h) => `<p>${esc(new Date(h.at).toLocaleString())} · ${esc(h.actor)}<small>Previous state: ${h.enabled ? esc(h.spec.action) : "disabled/draft"}</small></p>`).join("")}</details>` : ""}<div class="form-actions">${btn("delete-rule", "Delete rule", "danger", rule.id)}</div>`,
     );
   }
   function captureForm(id: number) {
@@ -494,26 +525,39 @@ export function makePolicyUI(c: Context) {
         break;
       }
       case "observe-rule":
-      case "block-rule":
-        if (
-          action === "block-rule" &&
-          !confirm(
-            `Activate HTTP 403 blocking for “${rule!.spec.name}” for ${rule!.spec.ttl_seconds} seconds?`,
+      case "block-rule": {
+        const effect = ruleEffectOf(rule!);
+        if (action === "block-rule") {
+          const warning =
+            effect && ruleEffectNeedsWarning(effect)
+              ? ` ${ruleEffectSentence(effect, siteName(rule!.site_id))} ${ruleEffectRemedyFor(effect)}`
+              : "";
+          if (
+            !confirm(
+              `Activate HTTP 403 blocking for “${rule!.spec.name}” for ${rule!.spec.ttl_seconds} seconds?${warning}`,
+            )
           )
-        )
-          return true;
-        await c.api(`/rules/${id}/activate`, "POST", {
-          action: action === "block-rule" ? "block" : "observe",
-          ttl_seconds: rule!.spec.ttl_seconds,
-        });
+            return true;
+        }
+        const result = await c.api<RuleEffect & { message?: string }>(
+          `/rules/${id}/activate`,
+          "POST",
+          {
+            action: action === "block-rule" ? "block" : "observe",
+            ttl_seconds: rule!.spec.ttl_seconds,
+          },
+        );
         c.closeEditor();
         await c.refresh();
         c.notice(
-          action === "block-rule"
-            ? "Blocking activated with a bounded expiry."
-            : "Observation activated. Matching traffic will continue to the upstream.",
+          result.message ||
+            (action === "block-rule"
+              ? "Blocking activated with a bounded expiry."
+              : "Observation activated. Matching traffic will continue to the upstream."),
+          ruleEffectNeedsWarning(result) && "warning",
         );
         break;
+      }
       case "disable-rule":
       case "rollback-rule":
         await c.api(

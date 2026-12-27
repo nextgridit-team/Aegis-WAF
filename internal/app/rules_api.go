@@ -66,7 +66,7 @@ func checkRuleSite(ctx context.Context, tx pgx.Tx, site, id int64) error {
 	return nil
 }
 func (a *App) listRules(w http.ResponseWriter, r *http.Request, _ identity) error {
-	return a.list(w, r, `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules ORDER BY id`)
+	return a.serveRuleList(w, r, nil)
 }
 func (a *App) saveRule(w http.ResponseWriter, r *http.Request, i identity) error {
 	var spec RuleSpec
@@ -157,6 +157,7 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 	if e != nil {
 		return e
 	}
+	verdict := ruleEffectiveness{Scope: ruleScopeNone, Source: ruleSourceStandalone, Policies: []ruleEffectPolicy{}}
 	e = a.change(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
 		record, e := readRule(ctx, tx, id, true)
@@ -187,12 +188,31 @@ func (a *App) activateRule(w http.ResponseWriter, r *http.Request, i identity) e
 		if _, e = tx.Exec(ctx, "UPDATE rules SET spec=$2,enabled=true,expires_at=now()+$3::integer*interval '1 second',revision=revision+1,updated_at=now() WHERE id=$1", id, data, body.TTLSeconds); e != nil {
 			return e
 		}
+		effects, e := loadRuleEffectiveness(ctx, tx, []int64{record.Spec.Scope.SiteID})
+		if e != nil {
+			return e
+		}
+		verdict = effects[record.Spec.Scope.SiteID].verdict(id, body.Action)
 		return audit(ctx, tx, i.Username, "rule.activated."+body.Action, strconv.FormatInt(id, 10))
 	})
 	if e != nil {
 		return e
 	}
-	respond(w, 200, map[string]bool{"activated": true})
+	result := map[string]any{
+		"activated":          true,
+		"action":             body.Action,
+		"in_effect":          verdict.Effective,
+		"policy_bound":       len(verdict.Policies) > 0,
+		"effective":          verdict.Effective,
+		"effective_scope":    verdict.Scope,
+		"effective_source":   verdict.Source,
+		"effective_reason":   verdict.Reason,
+		"effective_policies": verdict.Policies,
+	}
+	if message := ruleEffectMessage(verdict); message != "" {
+		result["message"] = message
+	}
+	respond(w, 200, result)
 	return nil
 }
 func (a *App) disableRule(w http.ResponseWriter, r *http.Request, i identity) error {

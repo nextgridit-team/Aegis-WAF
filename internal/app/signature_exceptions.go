@@ -103,10 +103,12 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 				return nil, invalid("parameter names must contain 1–64 letters, digits, dots, underscores or hyphens")
 			}
 		}
+		// Only the upper bound is checked here: it holds for every value
+		// that was valid when it was saved, whatever time does afterwards,
+		// so loading a stored configuration never depends on the current
+		// time. The future floor is a save-time rule and lives in
+		// requireFutureExclusions.
 		if v.ExpiresAt != nil {
-			if v.ExpiresAt.Before(time.Now()) {
-				return nil, invalid("scoped exception expiry must be in the future")
-			}
 			if v.ExpiresAt.After(time.Now().Add(maxExclusionLifetime)) {
 				return nil, invalid("scoped exception expiry must be at most 30 days out")
 			}
@@ -118,6 +120,44 @@ func normalizeSignatureExceptions(values []signatureException) ([]signatureExcep
 		v.ClientCIDRs = cidrs
 	}
 	return values, nil
+}
+
+// requireFutureExclusions guards what a policy save carries: a scoped
+// exclusion whose end time has already passed may only be carried unchanged
+// from the stored policy — the engine stops honoring it at that point —
+// while a newly added or re-dated entry must still end in the future.
+// Loading stored state never runs this check, so time passing cannot make
+// a stored value unloadable.
+func requireFutureExclusions(stored, next []signatureException) error {
+	now := time.Now()
+	for _, v := range next {
+		if v.ExpiresAt == nil || now.Before(*v.ExpiresAt) {
+			continue
+		}
+		if !carriedExclusion(stored, v) {
+			return invalid("scoped exception expiry must be in the future")
+		}
+	}
+	return nil
+}
+
+// carriedExclusion reports whether the stored list holds an exclusion with
+// the same scope and the same end time.
+func carriedExclusion(stored []signatureException, v signatureException) bool {
+	for _, prior := range stored {
+		if exclusionKey(prior) == exclusionKey(v) && sameExpiryEnd(prior.ExpiresAt, v.ExpiresAt) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameExpiryEnd compares two optional end times as instants.
+func sameExpiryEnd(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // exceptionDirectives previously compiled the scoped exceptions into

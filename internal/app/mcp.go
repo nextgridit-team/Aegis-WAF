@@ -377,7 +377,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		return a.serveSiteList(w, r, principal.ApplicationScope)
 	}
 	scopedRules := func(w http.ResponseWriter, r *http.Request, _ identity) error {
-		return a.listArgs(w, r, `SELECT id,site_id,spec,enabled,expires_at,revision,created_at,updated_at,CASE WHEN NOT enabled THEN CASE WHEN expires_at IS NULL THEN 'draft' ELSE 'disabled' END WHEN expires_at<=now() THEN 'expired' ELSE spec->>'action' END AS status FROM rules WHERE site_id=ANY($1) ORDER BY id`, principal.ApplicationScope)
+		return a.serveRuleList(w, r, principal.ApplicationScope)
 	}
 	applications, policies, rules := a.listSites, listPolicies, a.listRules
 	if principal.ApplicationScope != nil {
@@ -392,7 +392,7 @@ func (a *App) agentServer(principal agentPrincipal, mux *http.ServeMux) *mcp.Ser
 		{"get_attack_summary", "Read the live traffic summary for the last 1, 5, 15, 30 or 60 minutes (default 5): status, incidents, totals, applications, sources, timeline, top lists, grouped blocks and coverage. Input keys: minutes, site_id, country, source (lan or internet), client_ip, kind, rule_id, result (allowed, blocked or observed), q, exclude_local, parts (incidents, applications, sources, top, groups). Read this first, then open single requests with list_access_logs or get_request_details. Requires evidence permission because it includes client addresses.", "evidence", "GET", a.liveSummary, false, true},
 		{"list_applications", "Read protected applications and their configuration.", "read", "GET", applications, false, false},
 		{"list_policies", "Read policy definitions and revisions with each policy's built_in flag and applications assignments, mirroring GET /api/policies.", "read", "GET", policies, false, false},
-		{"list_rules", "Read custom rule definitions and activation status.", "read", "GET", rules, false, false},
+		{"list_rules", "Read custom rule definitions, activation status and whether each rule takes effect; a policy assigned to the application replaces standalone rules.", "read", "GET", rules, false, false},
 		{"get_rule_schema", "Read the declarative rule format, fact fields and bounds.", "read", "GET", func(w http.ResponseWriter, r *http.Request, _ identity) error {
 			respond(w, 200, json.RawMessage(ruleSchema))
 			return nil

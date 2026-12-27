@@ -612,6 +612,9 @@ func (a *App) savePolicy(w http.ResponseWriter, r *http.Request, i identity) err
 		if e != nil {
 			return e
 		}
+		if e := requireFutureExclusions(priorSpec.ManagedSignatures.ScopedExclusions, spec.ManagedSignatures.ScopedExclusions); e != nil {
+			return e
+		}
 		if i.TightenOnly && hasPrior {
 			// #224: a tighten-only key's policy save must not loosen
 			// protection — the delta classifier runs inside this
