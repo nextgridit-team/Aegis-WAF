@@ -10,7 +10,7 @@ import (
 
 // oastServiceCallbackRule is the detection pack rule for a callback host
 // label under the further public interaction services.
-const oastServiceCallbackRule = 600180
+const oastServiceCallbackRule = 600181
 
 // oastServiceCallbackAttacks are callback-host values under the three further
 // public interaction services, in the spellings the rule reads: a plain label
