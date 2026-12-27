@@ -16,6 +16,8 @@ A declaration is application state, not policy state: one application's declared
 - `field_name` — the argument name: 1–64 letters, digits, dots, underscores or hyphens.
 - `content_type` — one of the fixed content types below.
   An unknown content type is refused with 400; a declaration stored or built with an unknown content type or location waives nothing (fail closed).
+- `import_hosts` — only with `theme-css`: the hostnames (letters, digits, dots and hyphens, at most 16, lower-cased) whose stylesheets the field's remote `@import` may load; see below.
+  Any other content type refuses the key.
 
 The content types and the rule families each one waives are fixed in code, documented here and tested; operators cannot edit the mapping.
 Every other rule still counts on a declared field, and all rules count on undeclared fields and paths.
@@ -27,6 +29,7 @@ Every other rule still counts on a declared field, and all rules count on undecl
 | `shell` | CRS 930 and 932 (file access and command injection) | For posts, tickets and snippets that show shell commands. |
 | `sql` | CRS 942 (SQL injection) | For query consoles, snippets and pasted queries. |
 | `code` | CRS 930 and 932 (file access and command injection) | General source code. XSS (941) is never waived by this content type; use `rich-text` for inline HTML. |
+| `theme-css` | none of its own | A theme custom CSS field. The stylesheet confirmation of prose confirmation reads this declaration: its weight for rule 941170 is left out only when the value is a plain stylesheet whose `@import` targets are relative (same-origin) or name a host in `import_hosts`. Nothing else about the value is waived, and the same grammar as before applies. |
 
 The set is stored canonically sorted and de-duplicated.
 `PUT` requires the current `revision` and returns 409 on a mismatch; every save is audited as `application_declarations.saved` and follows the application-scope rules for administrators and agent keys.
@@ -37,7 +40,7 @@ Several values under one name in a declared location are waived as before, and a
 The waived hits stay in `rule_ids` and appear in `field_declaration_waivers` as `{path_prefix, location, field_name, content_type, waived_rule_ids}`, naming both the declaration and the rules it waived; the request also carries the `field_declaration_waived` signal.
 A `rich-text` declaration additionally keeps the legacy `rich_text_waived_rule_ids` list and `rich_text_waived` signal, so existing clients see the same result as before.
 
-The assigned policy decides whether declarations are honoured: `managed_signatures.declarations` (`on`, default, or `off`) turns them off for that policy, and `managed_signatures.declaration_content_types` (an allowlist drawn from the five content types, empty for all honoured) intersects per content type.
+The assigned policy decides whether declarations are honoured: `managed_signatures.declarations` (`on`, default, or `off`) turns them off for that policy, and `managed_signatures.declaration_content_types` (an allowlist drawn from the six content types, empty for all honoured) intersects per content type.
 In stacked policies `off` in any of them applies and the allowlists intersect.
 A policy save that still carries the old `managed_signatures.rich_text_fields` key is refused with a pointer to this route; schema version 41 migrates existing entries (a plain argument name becomes both a `form` and a `query` declaration, a `json.`-prefixed name becomes one `json` declaration) and strips them from the policy.
 
@@ -46,7 +49,8 @@ A policy save that still carries the old `managed_signatures.rich_text_fields` k
   "declarations": [
     { "path_prefix": "/kb/articles", "location": "form", "field_name": "body", "content_type": "rich-text" },
     { "path_prefix": "/api/snippets", "location": "json", "field_name": "content", "content_type": "shell" },
-    { "path_prefix": "/api/queries", "location": "form", "field_name": "sql", "content_type": "sql" }
+    { "path_prefix": "/api/queries", "location": "form", "field_name": "sql", "content_type": "sql" },
+    { "path_prefix": "/admin/theme", "location": "form", "field_name": "css", "content_type": "theme-css", "import_hosts": ["fonts.example.com"] }
   ],
   "revision": 3
 }
