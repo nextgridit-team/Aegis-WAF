@@ -8,7 +8,7 @@ upstream acts on it), `normalised` (Aegis forwards and inspected equals
 forwarded) or `differential` (a reference parser acts on something different
 from what Aegis inspected; every such case names the follow-up issue).
 """
-from request_smuggling_lib import h2_request_headers
+from request_smuggling_lib import case_path, h2_request_headers
 
 MULTIPART_TYPE = "multipart/form-data"
 
@@ -43,7 +43,7 @@ def http_case(case_id, group, name, exchanges, expected, severity=None, finding=
 def h2_case(case_id, name, method, path, expected, headers=(), body=b"", severity=None, finding=None):
     def build(host, case_id_value):
         return {
-            "headers": h2_request_headers(host, case_id_value, method=method, path=path, headers=headers),
+            "headers": h2_request_headers(host, case_id_value, method=method, path=case_path(case_id_value, path), headers=headers),
             "body": body,
             "method": method,
         }
@@ -52,6 +52,7 @@ def h2_case(case_id, name, method, path, expected, headers=(), body=b"", severit
         "group": "http2_downgrade",
         "name": name,
         "h2": build,
+        "method": method,
         "expected": expected,
         "severity": severity,
         "finding": finding,
