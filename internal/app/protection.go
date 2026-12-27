@@ -38,11 +38,15 @@ type ProtectionSettings struct {
 	ClientRisk *clientRiskSettings `json:"client_risk,omitempty"`
 	// FieldLearning is the stage-1 declaration learning mode (#326):
 	// observe records field shapes for allowed requests; absence means off.
-	FieldLearning    *fieldLearningSettings `json:"field_learning,omitempty"`
-	TrustedProxies   []string               `json:"trusted_proxies"`
-	ClientIPHeader   string                 `json:"client_ip_header"`
-	FloodExemptCIDRs []string               `json:"flood_exempt_cidrs"`
-	BotExemptCIDRs   []string               `json:"bot_exempt_cidrs"`
+	FieldLearning *fieldLearningSettings `json:"field_learning,omitempty"`
+	// BotIntelligence is the stage 2 bot intelligence option (#366): per
+	// signal group operator controls for session behaviour, endpoint
+	// sequences and the own-observation bot reputation; absence means off.
+	BotIntelligence  *botIntelligenceSettings `json:"bot_intelligence,omitempty"`
+	TrustedProxies   []string                 `json:"trusted_proxies"`
+	ClientIPHeader   string                   `json:"client_ip_header"`
+	FloodExemptCIDRs []string                 `json:"flood_exempt_cidrs"`
+	BotExemptCIDRs   []string                 `json:"bot_exempt_cidrs"`
 }
 type protectionPolicy struct {
 	connectionLimits *connectionLimitSettings
@@ -87,6 +91,9 @@ func compileProtection(s ProtectionSettings) (*protectionPolicy, error) {
 		return nil, err
 	}
 	if s.FieldLearning, err = normalizeFieldLearning(s.FieldLearning); err != nil {
+		return nil, err
+	}
+	if s.BotIntelligence, err = normalizeBotIntelligence(s.BotIntelligence); err != nil {
 		return nil, err
 	}
 	p := &protectionPolicy{ProtectionSettings: s}

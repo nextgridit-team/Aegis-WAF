@@ -63,6 +63,19 @@ def if_line(block: str) -> str:
     return ""
 
 
+def needs_jobs(block: str) -> list[str]:
+    """Return the job ids named on one job block's `needs:` line."""
+    for line in block.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("needs:"):
+            continue
+        value = stripped[len("needs:"):].strip()
+        if value.startswith("[") and value.endswith("]"):
+            return [name.strip() for name in value[1:-1].split(",") if name.strip()]
+        return [value]
+    return []
+
+
 EVENT_OPERAND = "github.event_name"
 ANSWER_OPERAND = "needs.scope.outputs.documentation-only"
 CONDITION_CLAUSE = re.compile(
@@ -432,6 +445,7 @@ class WorkflowWiringTests(unittest.TestCase):
             "security-checks.yml": ("attack-regressions", ""),
             "browser-suites.yml": ("browser-suites", ""),
             "community-rules.yml": ("validate", "Community rule validation"),
+            "pr-integration.yml": ("matrices", "Complete matrix tests without race"),
             "image.yml": ("pr-image", ""),
         }
         for name, (job, display) in checks.items():
@@ -448,7 +462,13 @@ class WorkflowWiringTests(unittest.TestCase):
             "security-checks.yml": ("attack-regressions", "release-integrity"),
             "code-quality.yml": ("lint", "govulncheck"),
             "community-rules.yml": ("validate",),
-            "pr-integration.yml": ("integration",),
+            "pr-integration.yml": (
+                "integration",
+                "matrix-part-1",
+                "matrix-part-2",
+                "matrix-part-3",
+                "matrices",
+            ),
             "image.yml": ("pr-image",),
         }
         for name, job_ids in jobs.items():
@@ -456,7 +476,7 @@ class WorkflowWiringTests(unittest.TestCase):
             for job in job_ids:
                 with self.subTest(workflow=name, job=job):
                     block = blocks[job]
-                    self.assertIn("needs: scope", block)
+                    self.assertIn("scope", needs_jobs(block))
                     condition = if_line(block)
                     self.assertIn(SKIP_ANSWER, condition)
                     self.assertIn("always()", condition)

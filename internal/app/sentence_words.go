@@ -392,7 +392,7 @@ func sentenceRestApostrophe(rest string, i int) bool {
 // sentencePatternNamesField reports whether the rule pattern reads word as a
 // command name on its own.
 func sentencePatternNamesField(pattern *regexp.Regexp, word string) bool {
-	return pattern != nil && pattern.MatchString("x; "+word+" x")
+	return sentencePatternProbe(pattern, "x; "+word+" x")
 }
 
 // sentenceRestLetter reports whether c is an ASCII letter.
