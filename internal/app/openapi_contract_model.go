@@ -23,6 +23,7 @@ const (
 	contractValidateMatchSteps     = 256
 	contractValidateFieldBytes     = 128
 	contractValidateDetailBytes    = 128
+	contractValidateMethodBytes    = 32
 	contractValidatePathBytes      = 512
 	contractValidateListItems      = 256
 	contractValidateSchemaNodes    = 8192
