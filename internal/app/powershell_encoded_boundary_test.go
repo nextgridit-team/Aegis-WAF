@@ -44,9 +44,13 @@ func TestEnginePowerShellEncodedBoundary(t *testing.T) {
 	a, runtime, options := packRuntime(t)
 	for _, body := range []string{
 		"title=Note&text=127.0.0.1%250apowershell%20whoami",
+		"title=Note&text=127.0.0.1%25250apowershell%20whoami",
 		"title=Note&text=hello%2520powershell%20whoami",
 		"title=Note&text=127.0.0.1\\x0apowershell%20whoami",
 		"title=Note&text=127.0.0.1%5cx0apowershell%20whoami",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5Cnpowershell%20-enc%20SQBFAFgA%22%7D",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5Crpowershell%20-enc%20SQBFAFgA%22%7D",
+		"title=Note&text=%7B%22id%22%3A%207%2C%20%22text%22%3A%20%22report%5Ctpowershell%20-enc%20SQBFAFgA%22%7D",
 	} {
 		requirePowerShellBlocked(t, a, runtime, options, postRequest("application/x-www-form-urlencoded", body))
 	}

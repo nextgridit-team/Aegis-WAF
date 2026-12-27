@@ -10,19 +10,30 @@ import "strings"
 // escape ("\x0a") loses its backslash to 932120's t:cmdLine transform
 // before the regex runs, leaving "x0a", which ends in a word character too.
 // The v4.30.0 file list matched the name anywhere, so Aegis restores the lost
-// matches in the compiled engine only: it accepts a percent-encoded byte or
-// the post-t:cmdLine residue of a backslash-hex escape ("x0a") before the
-// command name. The stored set bytes, digest, rule ids and confirmation
-// behavior stay unchanged.
+// matches in the compiled engine only: it accepts a percent-encoded byte —
+// once or twice encoded — or the post-t:cmdLine residue of a backslash-hex
+// escape ("x0a") before the command name. The transform also drops the
+// backslash of a written-out escape, so the name of the shell can stand
+// directly behind the escape's letter; the patched name group accepts that
+// residue, and no other name inside a longer word. The stored set bytes,
+// digest, rule ids and confirmation behavior stay unchanged.
 const (
 	powerShellRuleBoundary    = `(?i)(?:^|[^\-0-9a-z])(?:`
-	powerShellEncodedBoundary = `(?i)(?:^|[^\-0-9a-z]|%[0-9a-f]{2}|x[0-9a-f]{2})(?:`
+	powerShellEncodedBoundary = `(?i)(?:^|[^\-0-9a-z]|%[0-9a-f]{2}|%[0-9a-f]{4}|x[0-9a-f]{2})(?:[a-z0-9]*[nrt]powershell(?:\.exe)?|`
 )
 
 // engineSignatureFiles returns the files compiled into the engine. For a CRS
 // v4.32.0-style inline 932120 rule it patches only that rule's boundary in a
-// copy, leaving the set's immutable files untouched.
+// copy, and restores the word continuation of the Unix command rules
+// (command_word_continuation.go), leaving the set's immutable files
+// untouched.
 func engineSignatureFiles(files signatureFS) signatureFS {
+	return commandWordContinuations(powerShellBoundaryFiles(files))
+}
+
+// powerShellBoundaryFiles patches the 932120 rule's boundary in a copy, as
+// engineSignatureFiles describes.
+func powerShellBoundaryFiles(files signatureFS) signatureFS {
 	var patched signatureFS
 	for name, data := range files {
 		if !strings.HasSuffix(name, ".conf") || !strings.Contains(string(data), "id:932120,") {
