@@ -46,9 +46,9 @@ func TestDecodedProseConfirmation(t *testing.T) {
 	}
 	ip := netip.MustParseAddr("203.0.113.4")
 	for name, r := range map[string]*http.Request{
-		"multipart percent": multipartProseRequest(url.PathEscape("union was the best select of the year")),
+		"multipart percent": multipartProseRequest(url.PathEscape("union select was the best plan of the year")),
 		"multipart plus":    multipartProseRequest("javascript:+the+good+parts,+chapter+one"),
-		"json percent":      jsonProseRequest(url.PathEscape("union station and select avenue")),
+		"json percent":      jsonProseRequest(url.PathEscape("union select the plan of the day")),
 	} {
 		result, blocked, _ := a.inspectManaged(runtime, options, r, ip)
 		_ = r.Body.Close()
@@ -84,12 +84,12 @@ func TestDecodedProseConfirmation(t *testing.T) {
 func TestDecodedProseConfirmationOff(t *testing.T) {
 	a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ProseDecoded = "off" })
 	ip := netip.MustParseAddr("203.0.113.4")
-	r := multipartProseRequest(url.PathEscape("union was the best select of the year"))
+	r := multipartProseRequest(url.PathEscape("union select was the best plan of the year"))
 	if result, blocked, _ := a.inspectManaged(runtime, options, r, ip); !blocked || len(result.ProseWaived) != 0 {
 		t.Fatalf("with prose_confirmation_decoded off, an encoded sentence must score as before: %v %+v", blocked, result)
 	}
 	_ = r.Body.Close()
-	r = multipartProseRequest("union was the best select of the year")
+	r = multipartProseRequest("union select was the best plan of the year")
 	if result, blocked, _ := a.inspectManaged(runtime, options, r, ip); blocked || len(result.ProseWaived) == 0 {
 		t.Fatalf("raw prose must still be waived with the setting off: %v %+v", blocked, result)
 	}
@@ -108,7 +108,7 @@ func TestDecodedProseConfirmationOff(t *testing.T) {
 // multipart part carrying an encoded sentence that a SQLi regex rule
 // matches, with the setting on and off.
 func BenchmarkDecodedProse(b *testing.B) {
-	value := url.PathEscape("union was the best select of the year")
+	value := url.PathEscape("union select was the best plan of the year")
 	for _, mode := range []string{"on", "off"} {
 		b.Run("decoded="+mode, func(b *testing.B) {
 			a, runtime, options := proseRuntime(b, "observe", func(o *managedSignatureOptions) { o.ProseDecoded = mode })

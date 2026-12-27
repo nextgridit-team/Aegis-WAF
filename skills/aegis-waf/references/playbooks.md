@@ -2,6 +2,28 @@
 
 Replace example IDs and ranges with discovered resources. Fetch one operation's contract entry (`get_management_contract` with its `operation` pattern) before supplying a body. These are workflow templates, not standing authorization to alter production.
 
+## Management tool examples
+
+Tool names may have a client-added server prefix; use the advertised names.
+
+Example: read current policies with `management_read` (summary; omit `?summary=true` for the complete list):
+
+```json
+{"method":"GET","path":"/api/policies?summary=true"}
+```
+
+Example: create a reusable subnet object with Configuration permission through `management_operation`:
+
+```json
+{"method":"POST","path":"/api/address-objects","input":{"name":"Office network","description":"Approved office clients","value":"192.168.10.0/24"}}
+```
+
+## Network and policy semantics
+
+Each address object stores one IP, CIDR or subnet. Groups collect objects and have no action by themselves. Proxy trust belongs to the proxy host and authorizes sanitized identity headers; it is not a visitor allowlist. Component exemptions bypass only that component.
+
+Policy order is verified identity → policy selection → CIDR block → CIDR allow → Geo → remaining WAF checks. Block wins overlaps. CIDR allow behavior is explicitly Geo-only or all-WAF bypass per policy; do not broaden it implicitly. Geo uses local cached databases; region/state telemetry is approximate and old records remain unknown. Flood and bot-frequency budgets use the selected System rate-state backend: Local memory is per replica; optional Redis/Dragonfly coordinates shared counters. Do not switch backends implicitly; enforcing shared-state failures return 503. Backend settings live in PostgreSQL and credentials are write-only.
+
 ## Investigate a flagged or allowed request
 
 1. Call `get_attack_summary` for status, grouped attacks, sources and what got through, within 8 KB by default; name a part in `parts` for a larger part.
@@ -102,7 +124,7 @@ Read `/api/rule-feeds` and `/api/rule-catalog`; sync the workspace source if nee
 
 ## Connect an application's OIDC or LDAP provider
 
-1. Discover identity-provider presets, providers and application-access settings through `management_operation`. Use operation contract entries for write payloads and revisions. Configuration creates/tests a provider or browses LDAP groups; Enforce edits providers, access assignments and sessions.
+1. Discover identity-provider presets, providers and application-access settings through `management_read`. Use operation contract entries for write payloads and revisions. Configuration creates/tests a provider or browses LDAP groups; Enforce edits providers, access assignments and sessions.
 2. Obtain the operator-approved issuer/client or TLS directory/service-bind credentials through the approved secret mechanism. Create the provider, run `/test` and inspect the result; never infer interactive login from a connection test. Reuse saved secrets on ordinary edits; supply them again only when changing their destination or trust settings.
 3. Choose the application's HTTPS origin and register its `/__aegis/auth/callback` with the OIDC provider. Configure the required group/role claim. For LDAP, browse groups and select complete DNs. Google does not supply Workspace groups in an ID token; never replace a group requirement with all authenticated users.
 4. Simulate the exact `/api/application-access/{id}` PUT with anonymous, wrong-group and allowed-group cases. Test payload `identity:{subject,groups:[...]}` is synthetic and never grants a live session. Acceptance also depends on the application's WAF policy. Historical traffic lacks identity claims and remains unknown.

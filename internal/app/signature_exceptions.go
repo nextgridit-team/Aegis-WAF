@@ -196,13 +196,16 @@ type parameterRemovals struct {
 // apply removes each parameter of one in-scope exclusion as a target of the
 // exclusion's rules. A parameter an earlier pass declined, or whose literal
 // name the argument collections file a folded alias under, is left out.
-func (r *parameterRemovals) apply(v signatureException) {
+func (r *parameterRemovals) apply(v signatureException, helpers map[int][]int) {
 	for _, parameter := range v.Parameters {
 		if r.declined[parameter] || foldedAliasFiled(r.arguments.ArgsGet(), parameter) || foldedAliasFiled(r.arguments.ArgsPost(), parameter) {
 			continue
 		}
 		for _, id := range v.RuleIDs {
 			r.state.RemoveRuleTargetByID(id, variables.Args, parameter, nil)
+			for _, helper := range helpers[id] {
+				r.state.RemoveRuleTargetByID(helper, variables.Args, parameter, nil)
+			}
 		}
 		if !r.listed[parameter] {
 			r.listed[parameter] = true
@@ -225,7 +228,7 @@ func (r *parameterRemovals) apply(v signatureException) {
 // applying to this transaction instead of widening. declined holds the
 // parameters an earlier pass of this request already declined; it returns the
 // parameter names this call removed.
-func applySignatureParameterExceptions(tx types.Transaction, values []signatureException, req exceptionRequest, declined map[string]bool) ([]string, error) {
+func applySignatureParameterExceptions(tx types.Transaction, helpers map[int][]int, values []signatureException, req exceptionRequest, declined map[string]bool) ([]string, error) {
 	if len(values) == 0 {
 		return nil, nil
 	}
@@ -240,7 +243,7 @@ func applySignatureParameterExceptions(tx types.Transaction, values []signatureE
 		if len(v.Parameters) == 0 || !exceptionInScope(v, path, req, now) {
 			continue
 		}
-		removals.apply(v)
+		removals.apply(v, helpers)
 	}
 	return removals.applied, nil
 }
