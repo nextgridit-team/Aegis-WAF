@@ -256,7 +256,7 @@ const assert = require("node:assert/strict"),
       `watch notice inner column ${card.innerWidth} of ${card.cardWidth}px card`,
     );
     assert.ok(
-      card.actionGap >= 11,
+      card.actionGap >= 12,
       `watch notice action gap ${card.actionGap}px, want at least 12px`,
     );
     assert.equal(new Set(card.fieldLefts).size, 3, "three watch fields side by side");
