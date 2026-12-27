@@ -16,9 +16,10 @@ import "strings"
 // sqlitemaster. A word that ends in a credential word or system name with no
 // ordinary-word homograph, behind at least two other letters, is found too, so
 // userpwd and userpw are found while timetable, monkey and bypass keep the
-// exception. An ambiguous ending (key, pass, pin, salt, session, table) is
-// found behind an owner prefix, so userpass, dbpass and sessionkey are found
-// while bypass, monkey, basalt, timetable and possession keep the exception.
+// exception. An ambiguous ending (key, keys, pass, pin, salt, salts, session,
+// sessions, table, tables) is found behind an owner prefix, so userpass,
+// dbpass and sessionkey are found while bypass, monkey, basalt, timetable and
+// possession keep the exception.
 // Digits inside a name are also read as the letters they commonly stand for
 // in leetspeak, so pa55word is found and t0kenizer is not. A hash-algorithm
 // name counts only when a digit run follows it, directly, behind underscores
