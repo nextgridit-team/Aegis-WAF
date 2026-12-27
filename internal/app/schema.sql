@@ -780,7 +780,14 @@ CREATE TABLE IF NOT EXISTS api_endpoint_traffic(
 CREATE INDEX IF NOT EXISTS api_endpoint_traffic_site_last_seen ON api_endpoint_traffic(site_id, last_seen DESC);
 INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
 
--- Version 59: automatic rollback trigger for policy canaries (#356, stage 2 of
+-- Version 59: optional bounded technology labels per application (#551). An
+-- application names the stack it runs so an agent can find which protected
+-- application a CVE exposes; an application without labels stores an empty
+-- list. Technology-scoped catalogue guards enforce against these labels.
+ALTER TABLE sites ADD COLUMN IF NOT EXISTS technologies text[] NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+
+-- Version 60: automatic rollback trigger for policy canaries (#356, stage 2 of
 -- #225). A canary records the baseline routes (application, path class,
 -- requests and 403/5xx counts) of the hour before it started, the configured
 -- multiple and the assigned applications; promotion opens a post-promotion
@@ -788,7 +795,8 @@ INSERT INTO schema_version VALUES (58) ON CONFLICT DO NOTHING;
 -- rolled_back, restores the prior revision and writes the rollback detail.
 -- Samples carry a dimension so the policy-rules comparison joins the
 -- managed-signature one, and audit rows may carry a structured detail (the
--- rollback's trigger, rates, routes and revision IDs).
+-- rollback's trigger, rates, routes and revision IDs). Numbered 60 because
+-- the application technology labels (#551) already claimed 59 on main.
 ALTER TABLE policy_canaries DROP CONSTRAINT IF EXISTS policy_canaries_status_check;
 ALTER TABLE policy_canaries ADD CONSTRAINT policy_canaries_status_check CHECK(status IN ('canary','promoted','cancelled','rolled_back'));
 ALTER TABLE policy_canaries ADD COLUMN IF NOT EXISTS rollback_multiple double precision NOT NULL DEFAULT 3;
@@ -807,4 +815,4 @@ ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS detail jsonb;
 -- applications; its baseline is captured by the background check on first use.
 UPDATE policy_canaries c SET sites=(SELECT coalesce(array_agg(a.site_id ORDER BY a.site_id),'{}') FROM policy_assignments a WHERE a.policy_id=c.policy_id)
 WHERE c.status='canary' AND cardinality(c.sites)=0;
-INSERT INTO schema_version VALUES (59) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (60) ON CONFLICT DO NOTHING;

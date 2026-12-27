@@ -572,7 +572,7 @@ func (a *App) listArgs(w http.ResponseWriter, r *http.Request, sql string, args 
 // siteListColumns is the sites projection for application list reads. It
 // names every column a client may see; recovery_enable is internal restore
 // intent and stays out of the management API (#410).
-const siteListColumns = "s.id,s.name,s.hostnames,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,s.recovery_pending,s.recovery_dependencies"
+const siteListColumns = "s.id,s.name,s.hostnames,s.technologies,s.upstream,s.certificate_id,s.redirect_https,s.preserve_host,s.enabled,s.traffic_profile,s.stream_window_bytes,s.upstream_tls,s.block_title,s.block_contact,s.block_reference,s.recovery_pending,s.recovery_dependencies"
 
 func (a *App) listSites(w http.ResponseWriter, r *http.Request, i identity) error {
 	return a.serveSiteList(w, r, i.ApplicationScope)
@@ -681,6 +681,15 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 	if e := normalizeSiteTraffic(&s); e != nil {
 		return e
 	}
+	if s.Technologies != nil {
+		normalized, e := normalizeTechnologyLabels(s.Technologies)
+		if e != nil {
+			return e
+		}
+		s.Technologies = normalized
+	} else if r.Method != "PUT" {
+		s.Technologies = []string{}
+	}
 	if input.InitialPolicyID != nil && (*input.InitialPolicyID < 0 || (r.Method != "POST" && *input.InitialPolicyID != 0)) {
 		return invalid("initial policy is only supported when creating an application")
 	}
@@ -731,6 +740,17 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 				return e
 			}
 			if s.UpstreamTLS, e = decodeUpstreamTLS(raw); e != nil {
+				return e
+			}
+		}
+		if s.ID != 0 && s.Technologies == nil {
+			// An update that omits technologies keeps the stored labels;
+			// an explicit empty list clears them.
+			e := tx.QueryRow(r.Context(), "SELECT technologies FROM sites WHERE id=$1", s.ID).Scan(&s.Technologies)
+			if errors.Is(e, pgx.ErrNoRows) {
+				return apiError{404, "site not found"}
+			}
+			if e != nil {
 				return e
 			}
 		}
@@ -793,11 +813,11 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			}
 		}
 		if s.ID == 0 {
-			if e := tx.QueryRow(r.Context(), "INSERT INTO sites(name,hostnames,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id", s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID); e != nil {
+			if e := tx.QueryRow(r.Context(), "INSERT INTO sites(name,hostnames,technologies,upstream,certificate_id,redirect_https,preserve_host,enabled,traffic_profile,stream_window_bytes,upstream_tls,block_title,block_contact,block_reference) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id", s.Name, s.Hostnames, s.Technologies, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), s.BlockTitle, s.BlockContact, s.BlockReference).Scan(&s.ID); e != nil {
 				return e
 			}
 		} else {
-			tag, e := tx.Exec(r.Context(), "UPDATE sites SET name=$2,hostnames=$3,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference)
+			tag, e := tx.Exec(r.Context(), "UPDATE sites SET name=$2,hostnames=$3,technologies=$16,upstream=$4,certificate_id=$5,redirect_https=$6,preserve_host=$7,enabled=$8,traffic_profile=$9,stream_window_bytes=$10,upstream_tls=CASE WHEN $12 THEN $11::jsonb ELSE upstream_tls END,block_title=$13,block_contact=$14,block_reference=$15 WHERE id=$1", s.ID, s.Name, s.Hostnames, s.Upstream, s.CertificateID, s.RedirectHTTPS, s.PreserveHost, s.Enabled, s.TrafficProfile, s.StreamWindowBytes, marshalUpstreamTLS(s.UpstreamTLS), input.UpstreamTLS != nil, s.BlockTitle, s.BlockContact, s.BlockReference, s.Technologies)
 			if e != nil {
 				return e
 			}

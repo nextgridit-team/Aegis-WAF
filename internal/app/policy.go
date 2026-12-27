@@ -940,7 +940,7 @@ func compileScopeBinding(site int64, scope *policyScope, catalog addressCatalog,
 				}
 				seen[rule.RuleID] = true
 				rule.Spec.Scope.SiteID = site
-				rule.Spec.Action = effectivePolicyRuleAction(member.Spec, rule)
+				rule.Spec.Action = effectivePolicyRuleActionForSite(member.Spec, rule, scope.Technologies)
 				// A deception action that lost its settings — the rule
 				// was edited after the policy was saved — degrades to a
 				// plain block rather than failing the snapshot: the
