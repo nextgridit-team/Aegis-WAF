@@ -11,10 +11,13 @@ diff is documentation only also skips it unless the published image was built be
 change. The job runs formatting/vet, PostgreSQL race tests, the complete
 matrix and large-input tests without the race detector, the dashboard build and
 dependency audit, then verifies the exact image with the container smoke suite,
-including direct HTTPS management, before publishing. The race tests keep the
-complete case sets in the `Complete matrix tests without race` pull-request and
-merge-queue check, which runs the matrix tests in parallel parts under that one
-final check, and in the local full gate's `tests/go-integration.py` run.
+including direct HTTPS management, before publishing. The race tests run through
+`tests/race_tests.py`: the `PostgreSQL integration and race checks` pull-request
+and merge-queue check runs them in parallel parts under one final check, this
+job runs the four parts in order with the same 12-minute part timeout, and the
+local full gate's `tests/go-integration.py` run keeps the same suite. The `Complete matrix
+tests without race` check runs the matrix tests in parallel parts under its own
+final check.
 
 On a push to `main` without a release tag the build does not repeat those two
 test suites when the merge queue already passed them for the exact same commit:

@@ -894,8 +894,16 @@ CREATE TABLE IF NOT EXISTS management_auto_certificate(
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+-- Version 65: rule retirement metadata and curated default selection (#67).
+-- A schema-5 release descriptor names the reviewed default selection; this
+-- column stores that descriptor object for the official feed. Per-rule
+-- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
+-- no existing row is rewritten. Numbered 65 because the management TLS
+-- certificate migration (#912) claimed 64 on the default branch.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
 
--- Version 65: suggestions that say when an attack is better stopped outside
+-- Version 66: suggestions that say when an attack is better stopped outside
 -- Aegis (#920). One row per (type, application, cause): the background
 -- evaluator refreshes a row while its cause is present, closes it when the
 -- cause disappears and never reopens a cause an operator dismissed. first_seen
@@ -927,4 +935,5 @@ CREATE TABLE IF NOT EXISTS suggestions(
 CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id, cause);
 CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
-INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+
