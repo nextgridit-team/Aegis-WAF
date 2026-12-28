@@ -166,6 +166,7 @@ type storedAccessRecord struct {
 	Managed        managedSignatureResult `json:"managed_signatures"`
 	Network        networkAccessResult    `json:"network_access"`
 	Bot            botResult              `json:"bot"`
+	Websocket      *websocketLog          `json:"websocket,omitempty"`
 	Violations     []contractViolation    `json:"api_contract_violations"`
 	ResponseSource string                 `json:"response_source"`
 	Listener       string                 `json:"listener"`
@@ -210,7 +211,7 @@ func (a *App) exportAccessBatch(ctx context.Context, logger *slog.Logger) (int, 
 		if requestID == "" {
 			requestID = "access:" + strconv.FormatInt(e.ID, 10)
 		}
-		event := accessEvent{requestID: requestID, replica: e.Replica, sequence: e.Sequence, host: e.Host, siteName: e.SiteName, at: e.At, site: e.SiteID, method: e.Method, status: e.Status, duration: e.Duration, peer: e.Peer, results: e.Results, country: e.Country, regionCode: e.RegionCode, regionName: e.RegionName, blocked: e.Blocked, signals: e.Signals, policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName, managed: e.Managed, network: e.Network, bot: e.Bot, violations: e.Violations, responseSource: e.ResponseSource, listener: e.Listener, fingerprint: e.Fingerprint}
+		event := accessEvent{requestID: requestID, replica: e.Replica, sequence: e.Sequence, host: e.Host, siteName: e.SiteName, at: e.At, site: e.SiteID, method: e.Method, status: e.Status, duration: e.Duration, peer: e.Peer, results: e.Results, country: e.Country, regionCode: e.RegionCode, regionName: e.RegionName, blocked: e.Blocked, signals: e.Signals, policyID: e.PolicyID, policyRevision: e.PolicyRevision, policyName: e.PolicyName, managed: e.Managed, network: e.Network, bot: e.Bot, websocket: e.Websocket, violations: e.Violations, responseSource: e.ResponseSource, listener: e.Listener, fingerprint: e.Fingerprint}
 		// Historical exports are metadata only. Never infer past sample consent.
 		if err = emitSecurityEvent(logger, event); err != nil {
 			return 0, err
