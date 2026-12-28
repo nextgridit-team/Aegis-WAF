@@ -895,10 +895,20 @@ CREATE TABLE IF NOT EXISTS management_auto_certificate(
 );
 INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
 
--- Version 65: Cloudflare edge connection (#907, stage 1). One row holds the
+-- Version 65: rule retirement metadata and curated default selection (#67).
+-- A schema-5 release descriptor names the reviewed default selection; this
+-- column stores that descriptor object for the official feed. Per-rule
+-- retirement (deprecated_by/supersedes) travels in rule_catalog.metadata, so
+-- no existing row is rewritten. Numbered 65 because the management TLS
+-- certificate migration (#912) claimed 64 on the default branch.
+ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+
+-- Version 66: Cloudflare edge connection (#907, stage 1). One row holds the
 -- sealed API token and the verified Cloudflare account; the selection table
 -- lists the applications that take part and their last-known proxied state.
--- Deleting the connection cascades to the selection.
+-- Deleting the connection cascades to the selection. Numbered 66 because the
+-- rule retirement selection migration (#67) claimed 65 on the default branch.
 CREATE TABLE IF NOT EXISTS cloudflare_connections(
   id boolean PRIMARY KEY DEFAULT true CHECK(id),
   token_cipher bytea NOT NULL,
@@ -920,4 +930,4 @@ CREATE TABLE IF NOT EXISTS cloudflare_applications(
   proxied boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;

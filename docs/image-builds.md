@@ -11,10 +11,13 @@ diff is documentation only also skips it unless the published image was built be
 change. The job runs formatting/vet, PostgreSQL race tests, the complete
 matrix and large-input tests without the race detector, the dashboard build and
 dependency audit, then verifies the exact image with the container smoke suite,
-including direct HTTPS management, before publishing. The race tests keep the
-complete case sets in the `Complete matrix tests without race` pull-request and
-merge-queue check, which runs the matrix tests in parallel parts under that one
-final check, and in the local full gate's `tests/go-integration.py` run.
+including direct HTTPS management, before publishing. The race tests run through
+`tests/race_tests.py`: the `PostgreSQL integration and race checks` pull-request
+and merge-queue check runs them in parallel parts under one final check, this
+job runs the four parts in order with the same 12-minute part timeout, and the
+local full gate's `tests/go-integration.py` run keeps the same suite. The `Complete matrix
+tests without race` check runs the matrix tests in parallel parts under its own
+final check.
 
 On a push to `main` without a release tag the build does not repeat those two
 test suites when the merge queue already passed them for the exact same commit:
@@ -32,7 +35,8 @@ also refreshes the base image. Each run also publishes a unique
 `sha-<commit>-<run-id>-<attempt>` tag. The commit alone is insufficient as an
 immutable build identifier because base images can change. The workflow
 refreshes base images and uses official actions pinned to immutable commits.
-There is no `edge` tag.
+There is no `edge` tag. The `stable` tag is published by final releases only:
+see [Version tags and signed releases](#version-tags-and-signed-releases).
 
 Every tag is one OCI image index covering `linux/amd64` and `linux/arm64`. The
 ARM image builds in its own job, in parallel with the amd64 build and its
@@ -52,14 +56,15 @@ experimental until #708 has measured it on a Raspberry Pi.
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
-| A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. Version tags start with `v1.0.0`. |
+| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. The tag for most people. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. Choose it to follow development. |
+| A version tag, such as `v1.0.0` | Changes only when you choose another version. Choose a version to stay put. Version tags start with `v1.0.0`. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
-`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. For a version, set `AEGIS_IMAGE` in `.env` in the deployment directory:
+`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. To choose another tag, set `AEGIS_IMAGE` in `.env` in the deployment directory:
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
 ```
 
 Check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published.
@@ -75,6 +80,11 @@ run never moves `latest`: only builds of main (merge, nightly and manual) publis
 it, so `latest` follows main, is rebuilt every night and is not a version. The
 release notes state the database schema version, the sealed recovery-cache
 format and the required upgrade order, and link [updates](updating.md).
+
+Every final release also points the `stable` tag at the same multi-platform
+image, in the same publish step and without a rebuild. `stable` therefore always
+names the newest final release: a release candidate never moves it, and neither
+does a patch for an older version when a newer final release already exists.
 
 A named release is one commit. A tag push is the only way to start the release
 workflow: it resolves the tag once, refuses anything that is not a
@@ -126,7 +136,8 @@ and the check that the remote tag has not moved — and differs in these ways:
   `-rc` version and the fragments stay for the final release. The release notes
   say so.
 - No release run moves `latest`, candidate or final: it publishes only its
-  version tag and the immutable build tag.
+  version tag and the immutable build tag. A candidate never moves `stable`;
+  only the newest final release does.
 
 The practice run therefore does not cover the changelog assembly and the
 `release/` branch. A final release keeps its behaviour unchanged.
@@ -177,7 +188,7 @@ In Dockge use the update/pull-and-recreate action to install a new image.
 Publishing an image does not restart a running deployment. Nothing updates
 itself: no updater, Docker-socket mount or extra worker container is installed.
 
-Set `AEGIS_IMAGE` in `.env` to a version tag (for example
+Set `AEGIS_IMAGE` in `.env` to `stable`, a version tag (for example
 `ghcr.io/nextgridit-team/aegis-waf:v1.0.0`), a unique build tag or a digest to
 choose an image or roll back. Keep the current PostgreSQL data and secret files.
 The optional compose.build.yaml overlay is for development source builds; it is
