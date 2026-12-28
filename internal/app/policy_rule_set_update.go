@@ -161,7 +161,7 @@ func policyRuleSetJoin() string {
 }
 
 func policyRuleSetSelect() string {
-	return "coalesce(p.spec->'managed_signatures'->>'set_id','') AS rule_set_id,coalesce(s.name,'') AS rule_set_name,coalesce(s.version,'') AS rule_set_version,coalesce(s.curation,'null'::jsonb) AS rule_set_curation," + policyRuleSetRollbackExpr() + " AS rule_set_rollback"
+	return "coalesce(p.spec->'managed_signatures'->>'set_id','') AS rule_set_id,coalesce(s.name,'') AS rule_set_name,coalesce(s.version,'') AS rule_set_version,coalesce(s.curation,'null'::jsonb) AS rule_set_curation," + policyRuleSetRollbackExpr() + " AS rule_set_rollback," + policyRuleSetWatchSettingsExpr() + " AS rule_set_watch_settings," + policyRuleSetWatchLatestExpr() + " AS rule_set_watch_latest"
 }
 
 func policyRuleSetRollbackExpr() string {
@@ -204,7 +204,14 @@ func augmentPolicyRuleSetFields(item map[string]json.RawMessage, bundled signatu
 	ref := decodeRuleSetRef(text("rule_set_id"), text("rule_set_name"), text("rule_set_version"), item["rule_set_curation"])
 	notice := policyRuleSetNotice(ref, bundled)
 	rollback := decodeRuleSetRollback(item["rule_set_rollback"])
-	for _, key := range []string{"rule_set_id", "rule_set_name", "rule_set_version", "rule_set_curation", "rule_set_rollback"} {
+	watch, e := buildRuleSetWatchView(item["rule_set_watch_settings"], item["rule_set_watch_latest"], item["spec"], bundled)
+	if e != nil {
+		return e
+	}
+	if watch == nil && notice != nil && notice.SwitchAvailable {
+		watch = defaultPolicyRuleSetWatchView()
+	}
+	for _, key := range []string{"rule_set_id", "rule_set_name", "rule_set_version", "rule_set_curation", "rule_set_rollback", "rule_set_watch_settings", "rule_set_watch_latest"} {
 		delete(item, key)
 	}
 	if notice != nil {
@@ -220,6 +227,13 @@ func augmentPolicyRuleSetFields(item map[string]json.RawMessage, bundled signatu
 			return e
 		}
 		item["rule_set_rollback"] = raw
+	}
+	if watch != nil {
+		raw, e := json.Marshal(watch)
+		if e != nil {
+			return e
+		}
+		item["rule_set_watch"] = raw
 	}
 	return nil
 }
@@ -639,8 +653,13 @@ func (a *App) policyRuleSetSwitchHandler(w http.ResponseWriter, r *http.Request,
 		if err != nil {
 			return err
 		}
-		result, err = a.applyRuleSetSwitch(ctx, tx, req, state)
-		return err
+		if result, err = a.applyRuleSetSwitch(ctx, tx, req, state); err != nil {
+			return err
+		}
+		if err = a.cancelRuleSetWatchOnManualSwitch(ctx, tx, req); err != nil {
+			return err
+		}
+		return nil
 	})
 	if e != nil {
 		return e
@@ -699,6 +718,9 @@ func (a *App) rollbackRuleSetTx(ctx context.Context, tx pgx.Tx, req ruleSetChang
 	if e = audit(ctx, tx, req.Actor.Username, "policy.rule_set_rolled_back", fmt.Sprintf("%d set=%s revision=%d", req.ID, restored.SetID, rec.FromRevision)); e != nil {
 		return result, restored, e
 	}
+	if e = policyRuleSetWatchAfterRollback(ctx, tx, req.ID, req.Actor.Username); e != nil {
+		return result, restored, e
+	}
 	return result, restored, nil
 }
 
@@ -734,6 +756,22 @@ func policyRuleSetAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/policies/{id}/rule-set-update", a.wrap(true, a.policyRuleSetPreviewHandler))
 	m.HandleFunc("POST /api/policies/{id}/rule-set/switch", a.wrap(true, a.policyRuleSetSwitchHandler))
 	m.HandleFunc("POST /api/policies/{id}/rule-set/rollback", a.wrap(true, a.policyRuleSetRollbackHandler))
+	m.HandleFunc("GET /api/policies/{id}/rule-set-watch", a.wrap(true, a.ruleSetWatchStateHandler))
+	m.HandleFunc("PUT /api/policies/{id}/rule-set-watch", a.wrap(true, a.policyRuleSetWatchHandler))
+}
+
+// cancelRuleSetWatchOnManualSwitch stops an open watch when a person or agent
+// switches the policy by hand: the watch result no longer describes the
+// policy's state.
+func (a *App) cancelRuleSetWatchOnManualSwitch(ctx context.Context, tx pgx.Tx, req ruleSetChangeRequest) error {
+	tag, e := tx.Exec(ctx, "UPDATE policy_rule_set_watches SET status='cancelled',decided_at=now(),decided_by=$2,decision_reason='Policy switched manually' WHERE policy_id=$1 AND status='watching'", req.ID, req.Actor.Username)
+	if e != nil {
+		return e
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	return audit(ctx, tx, req.Actor.Username, "policy.rule_set_watch_stopped", strconv.FormatInt(req.ID, 10))
 }
 
 // policyRuleSetTrafficBounds reads the optional preview bounds from query.

@@ -47,13 +47,28 @@ func TestPolicyCanaryRoutesInAgentCatalog(t *testing.T) {
 	if !strings.Contains(agentManagementContract, "All four routes require the MCP `enforce` scope") {
 		t.Error("the served contract no longer documents the canary routes' enforce scope")
 	}
-	if strings.Contains(agentManagementContract, "absent from the MCP operation catalog") {
+	if strings.Contains(canaryContractSection(t), "absent from the MCP operation catalog") {
 		t.Error("the served contract still says the canary routes are absent from the catalog")
 	}
 	entry := contractOperationEntry(canaryRoutePatterns[1])
 	if !strings.Contains(entry, "would_change") || !strings.Contains(entry, "would_block_more") {
 		t.Errorf("canary state entry lacks its payload documentation: %.200s", entry)
 	}
+}
+
+// canaryContractSection returns the served contract's policy canary section.
+// The disclaimer check belongs to that section alone: other area files may
+// truthfully say a route stays outside the MCP catalog.
+func canaryContractSection(t *testing.T) string {
+	t.Helper()
+	_, docs := contractSections()
+	for _, doc := range docs {
+		if strings.HasPrefix(doc, "## Policy canaries\n") {
+			return doc
+		}
+	}
+	t.Fatal("the served contract has no Policy canaries section")
+	return ""
 }
 
 // canaryTestReceipt is the subset of a simulation summary the test needs to

@@ -35,7 +35,8 @@ const { execFileSync } = require("node:child_process");
     if (
       d.type() === "confirm" &&
       (/^Activate HTTP 403 blocking for /.test(text) ||
-        /^This policy starts managed-signature configuration \d+/.test(text))
+        /^This policy starts managed-signature configuration \d+/.test(text) ||
+        /^Remove this source\? /.test(text))
     ) {
       dialogs.push(text);
       d.accept();
@@ -54,6 +55,13 @@ const { execFileSync } = require("node:child_process");
   const policyEditor = () => page.locator("#policy-form");
   const requestDetails = () => page.locator("#view");
   const mainNav = () => page.getByRole("navigation", { name: "Main navigation" });
+  const openPhoneMenu = async () => {
+    const toggle = page.getByRole("button", { name: "Open menu", exact: true });
+    if (!(await toggle.count()) || !(await toggle.isVisible())) return false;
+    if ((await toggle.getAttribute("aria-expanded")) === "false")
+      await toggle.click();
+    return true;
+  };
   const groupTabs = () => page.locator("nav.group-tabs");
   const navTab = (group, label) => ({
     click: async () => {
@@ -61,16 +69,16 @@ const { execFileSync } = require("node:child_process");
       await groupTabs().getByRole("link", { name: label, exact: true }).click();
     },
   });
-  const nav = (label) => {
-    if (label === "Rule feeds" || label === "Signature sets")
-      return { click: async () => { await nav("Rules").click(); await page.getByRole("navigation", {name: "Rule workspace"}).getByRole("link", {name: label, exact:true}).click(); } };
+  const desktopNav = async (label) => {
     const primaryGroups = {
       Dashboard: "Overview",
       Traffic: "Investigate",
       "Address objects": "Access",
     };
     if (primaryGroups[label])
-      return mainNav().getByRole("link", { name: primaryGroups[label], exact: true });
+      return mainNav()
+        .getByRole("link", { name: primaryGroups[label], exact: true })
+        .click();
     const tabGroups = {
       Activity: "Investigate",
       Rules: "Policies",
@@ -78,9 +86,33 @@ const { execFileSync } = require("node:child_process");
       "Certificate authorities": "Certificates",
       Proposals: "Access",
     };
-    if (tabGroups[label]) return navTab(tabGroups[label], label);
-    return mainNav().getByRole("link", { name: label, exact: true });
+    if (tabGroups[label]) return navTab(tabGroups[label], label).click();
+    return mainNav().getByRole("link", { name: label, exact: true }).click();
   };
+  const nav = (label) => ({
+    click: async () => {
+      const phone = await openPhoneMenu();
+      if (label === "Rule feeds" || label === "Signature sets") {
+        if (phone)
+          await mainNav()
+            .getByRole("link", { name: "Rules", exact: true })
+            .click();
+        else await desktopNav("Rules");
+        await page
+          .getByRole("navigation", { name: "Rule workspace" })
+          .getByRole("link", { name: label, exact: true })
+          .click();
+        return;
+      }
+      if (phone) {
+        await mainNav()
+          .getByRole("link", { name: label, exact: true })
+          .click();
+        return;
+      }
+      await desktopNav(label);
+    },
+  });
   const certificate = (host, name) => {
     const chain = path.join(tmp, name + ".pem"),
       key = path.join(tmp, name + ".key");
@@ -151,6 +183,23 @@ const { execFileSync } = require("node:child_process");
       }
     }
     throw last;
+  };
+  const waitForFeedSync = async (row, resultText) => {
+    const success = row.getByText(resultText, { exact: true });
+    const rowError = row.locator(".error-text");
+    const actionError = page.locator('#message [role="alert"]');
+    for (let attempt = 0; attempt < 450; attempt++) {
+      if ((await success.count()) && (await success.first().isVisible())) return;
+      for (const failure of [rowError, actionError]) {
+        if ((await failure.count()) && (await failure.first().isVisible())) {
+          throw new Error(
+            `Rule feed sync failed: ${(await failure.first().innerText()).trim()}`,
+          );
+        }
+      }
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`Timed out waiting for rule feed result "${resultText}"`);
   };
   try {
     await page.goto(base);
@@ -605,7 +654,7 @@ const { execFileSync } = require("node:child_process");
     await ruleRow()
       .getByRole("button", { name: "Observe", exact: true })
       .click();
-    await ruleRow().getByText("observe", { exact: true }).waitFor();
+    await ruleRow().getByText("Observe", { exact: true }).waitFor();
     await page.waitForTimeout(2500);
     for (const port of ports)
       assert.equal(
@@ -935,7 +984,8 @@ const { execFileSync } = require("node:child_process");
     assert.equal(
       (
         await httpsRequest(ports[0], "manual.example.test", null, "/", {
-          "X-Forwarded-For": "8.8.8.8",
+          // A US address carried by the checked-in GeoIP test database.
+          "X-Forwarded-For": "216.160.83.56",
           "User-Agent": "ordinary-browser",
         })
       ).status,
@@ -1120,25 +1170,53 @@ const { execFileSync } = require("node:child_process");
       .getByText(/HTTP flood exempt/)
       .first()
       .waitFor();
-    // Legacy custom-source compatibility: real download and draft import.
+    // Legacy custom-source compatibility: real local download and draft import.
     await nav("Rule feeds").click();
-    await page
-      .getByRole("button", { name: "Add source", exact: true })
+    const addFeedSource = async (name, url) => {
+      await page
+        .getByRole("button", { name: "Add source", exact: true })
+        .click();
+      await dialog().getByLabel("Name", { exact: true }).fill(name);
+      await dialog().getByLabel("Feed URL", { exact: true }).fill(url);
+      await dialog()
+        .getByLabel("Application", { exact: true })
+        .selectOption({ label: "Manual TLS · legacy v1" });
+      await dialog()
+        .getByRole("button", { name: "Add source", exact: true })
+        .click();
+      await dialog().waitFor({ state: "detached" });
+    };
+    await addFeedSource(
+      "Unavailable starter rules",
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/missing.json",
+    );
+    const unavailableRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Unavailable starter rules" });
+    const failedSyncStarted = Date.now();
+    await unavailableRow
+      .getByRole("button", { name: "Sync now", exact: true })
       .click();
-    await dialog().getByLabel("Name", {exact:true}).fill("Aegis starter rules");
-    await dialog().getByLabel("Feed URL", {exact:true}).fill("https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json");
-    await dialog()
-      .getByLabel("Application", { exact: true })
-      .selectOption({ label: "Manual TLS · legacy v1" });
-    await dialog()
-      .getByRole("button", { name: "Add source", exact: true })
-      .click();
-    await dialog().waitFor({ state: "detached" });
-    await page.locator("tbody tr").filter({hasText:"Aegis starter rules"}).getByRole("button", { name: "Sync now", exact: true }).click();
-    await page
-      .getByText("3 pending import", { exact: true })
-      .waitFor({ timeout: 45000 });
-    await page.locator("tbody tr").filter({hasText:"Aegis starter rules"}).getByRole("button", { name: "Review", exact: true }).click();
+    await assert.rejects(
+      waitForFeedSync(unavailableRow, "never"),
+      (error) => /feed server returned HTTP 404/.test(error.message),
+    );
+    assert.ok(
+      Date.now() - failedSyncStarted < 15000,
+      "a failed feed sync must end at once and name the page error",
+    );
+    await unavailableRow.getByRole("button", { name: "Remove", exact: true }).click();
+    await unavailableRow.waitFor({ state: "detached" });
+    await addFeedSource(
+      "Aegis starter rules",
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json",
+    );
+    const starterRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Aegis starter rules" });
+    await starterRow.getByRole("button", { name: "Sync now", exact: true }).click();
+    await waitForFeedSync(starterRow, "3 pending import");
+    await starterRow.getByRole("button", { name: "Review", exact: true }).click();
     await dialog()
       .getByText("Exposed configuration probes", { exact: true })
       .waitFor();
@@ -1279,6 +1357,7 @@ const { execFileSync } = require("node:child_process");
     assert.ok(await policyEditor().locator("[data-community-rule]:checked").count()>=2);
     await policyEditor().getByLabel("All available mitigations",{exact:true}).uncheck();
     await policyEditor().getByRole("checkbox",{name:/Node.js Brotli request guard/}).check();
+    await policyEditor().getByLabel("Application technologies",{exact:true}).fill("nodejs");
     assert.equal(await policyEditor().getByLabel("All available mitigations",{exact:true}).isChecked(),false);
     await policyEditor().getByLabel("Find community mitigations",{exact:true}).fill("CVE-2026-111497");
     assert.equal(await policyEditor().locator("[data-community-item]:visible").count(),1);
@@ -1411,7 +1490,14 @@ const { execFileSync } = require("node:child_process");
     await page.locator("#live-pins .live-pin").first().waitFor({timeout:10000});
     await page.locator("#live-tbody tr").first().waitFor({timeout:10000});
     assert.equal(await page.locator(".live-hub").count(),1,"the map marks Aegis");
-    assert.equal(await nav("Live traffic map").count(),0,"live page should not add a sidebar item");
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Live traffic map", exact: true })
+        .count(),
+      0,
+      "live page should not add a sidebar item",
+    );
     await page.locator(".live-app").first().click();
     await page.locator("#live-chips").filter({hasText:/App:/}).waitFor();
     assert.ok(liveRequests.some(url=>url.includes("/api/live-traffic/summary")&&url.includes("site_id=")),"filtering an application reaches the shared summary");

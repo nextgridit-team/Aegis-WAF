@@ -34,6 +34,7 @@ import type {
   Rule,
   RuleSetRollback,
   RuleSetUpdate,
+  RuleSetWatch,
   Site,
   Spec,
 } from "./policy-sections/types";
@@ -51,6 +52,7 @@ export type {
   PolicySummary,
   RuleSetRollback,
   RuleSetUpdate,
+  RuleSetWatch,
 } from "./policy-sections/types";
 
 // An access row inspected with the detection pack records the derived set
@@ -66,8 +68,19 @@ type RuleSetExclusionDrop = {
 type RuleSetPreview = {
   policy_id: number;
   revision: number;
-  current: { set_id: string; name: string; version: string; source_version?: string; curated: boolean };
-  available: { set_id: string; name: string; version: string; curated: boolean };
+  current: {
+    set_id: string;
+    name: string;
+    version: string;
+    source_version?: string;
+    curated: boolean;
+  };
+  available: {
+    set_id: string;
+    name: string;
+    version: string;
+    curated: boolean;
+  };
   notice: boolean;
   security_fixes: boolean;
   switch_available: boolean;
@@ -173,6 +186,112 @@ export function policySummary(
     ? `<div class="info-panel"><strong>Managed by policies</strong><p>${policies.map((p) => `${esc(p.name)} · ${modeBadge(p.mode)} · ${p.source_cidrs.length ? esc(p.source_cidrs.join(", ")) : "Default / all other clients"}`).join("<br>")}</p><a href="#policies">Manage policies and application assignments</a></div>`
     : "";
 }
+type RuleSetWatchDraft = {
+  enabled: boolean;
+  window: string;
+  min: string;
+  result: string;
+};
+// The Policies page re-renders on each background poll. The watch setting is
+// a form, so edits that are still being made are kept across that render and
+// dropped once they match the stored setting again.
+const ruleSetWatchDrafts = new Map<number, RuleSetWatchDraft>();
+
+function captureRuleSetWatchDrafts(): void {
+  for (const box of document.querySelectorAll<HTMLElement>(
+    "[data-rule-set-watch]",
+  )) {
+    const id = Number(box.dataset.ruleSetWatch);
+    const enabled = box.querySelector<HTMLInputElement>(
+      'input[name="rule-set-watch-enabled"]',
+    );
+    const windowInput = box.querySelector<HTMLInputElement>(
+      'input[name="rule-set-watch-window"]',
+    );
+    const minInput = box.querySelector<HTMLInputElement>(
+      'input[name="rule-set-watch-min"]',
+    );
+    const resultInput = box.querySelector<HTMLSelectElement>(
+      'select[name="rule-set-watch-result"]',
+    );
+    if (
+      !Number.isFinite(id) ||
+      !enabled ||
+      !windowInput ||
+      !minInput ||
+      !resultInput
+    )
+      continue;
+    ruleSetWatchDrafts.set(id, {
+      enabled: enabled.checked,
+      window: windowInput.value,
+      min: minInput.value,
+      result: resultInput.value,
+    });
+  }
+}
+
+function settleRuleSetWatchDrafts(policies: Policy[]): void {
+  for (const [id, draft] of ruleSetWatchDrafts) {
+    const saved = policies.find((p) => p.id === id)?.rule_set_watch;
+    if (
+      !saved ||
+      (draft.enabled === saved.enabled &&
+        draft.window === String(saved.window_minutes) &&
+        draft.min === String(saved.min_compared_requests) &&
+        draft.result === saved.allowed_result)
+    )
+      ruleSetWatchDrafts.delete(id);
+  }
+}
+
+function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
+  const w: RuleSetWatch | undefined = p.rule_set_watch;
+  if (!w) return "";
+  const draft = ruleSetWatchDrafts.get(p.id);
+  const enabled = draft ? draft.enabled : w.enabled;
+  const windowValue = draft ? draft.window : String(w.window_minutes);
+  const minValue = draft ? draft.min : String(w.min_compared_requests);
+  const resultValue = draft ? draft.result : w.allowed_result;
+  const latest = w.latest;
+  const state = w.state;
+  const cost = w.cost;
+  const from = latest?.from_version || p.rule_set_update?.current_version || "";
+  const to = latest?.to_version || p.rule_set_update?.available_version || "";
+  let title = `${p.spec.name} · watch a newer rule set before switching`;
+  let summary =
+    "The newer set only watches beside the current one; the current set keeps protecting until the switch.";
+  if (state === "watching" && latest) {
+    title = `${p.spec.name} · watching ${to} beside ${from}`;
+    const inactive =
+      w.comparison === "inactive"
+        ? w.comparison_reason === "pending_revision_inspects_nothing"
+          ? " The comparison is inactive: the newer set inspects no managed signatures."
+          : " The comparison is inactive: the current policy inspects no managed signatures."
+        : "";
+    const dropped =
+      latest.dropped > 0
+        ? ` ${latest.dropped} comparisons were dropped before they could be counted.`
+        : "";
+    summary = `Compared ${latest.compared} requests: ${latest.newly_blocked} would be newly blocked and ${latest.newly_allowed} blocked today would get through.${latest.decision_reason ? ` ${latest.decision_reason}` : ""}${dropped}${inactive}`;
+  } else if (state === "kept" && latest) {
+    title = `${p.spec.name} · did not switch to ${to}`;
+    summary = `${latest.decision_reason || "The watch result did not allow the switch."} Automatic switching is paused for this rule set; turn it on again to watch once more.`;
+  } else if (state === "switched" && latest) {
+    title = `${p.spec.name} · switched to ${to} automatically`;
+    summary = `${latest.decision_reason || "No newly blocked or newly allowed request was found."} Returning to the previous set turns automatic switching off.`;
+  } else if (state === "waiting") {
+    title = `${p.spec.name} · waiting for a newer rule set`;
+    summary =
+      "A newer rule set starts watching on live traffic as soon as one is bundled.";
+  } else if (state === "stopped" && w.disabled_reason === "rolled_back") {
+    title = `${p.spec.name} · automatic rule set switches are off`;
+    summary =
+      "Going back to the previous rule set stopped automatic switches until you turn them on again.";
+  }
+  const costText = `Watching a second set adds about ${cost.per_request_ms} ms of inspection per watched request and about ${cost.engine_memory_mib} MiB of engine memory per watched policy, per replica.`;
+  return `<div class="notice rule-set-watch-notice" role="status" data-rule-set-watch="${p.id}"><div><strong>${esc(title)}</strong><p>${esc(summary)}</p><label class="check"><input type="checkbox" name="rule-set-watch-enabled" ${enabled ? "checked" : ""}><span>Watch a newer rule set before switching</span></label><div class="form-grid"><label class="field">Watch for (minutes)<input type="number" name="rule-set-watch-window" min="1" max="1440" step="1" required value="${esc(windowValue)}"></label><label class="field">Switch only after compared requests<input type="number" name="rule-set-watch-min" min="1" max="1000000" step="1" required value="${esc(minValue)}"></label><label class="field">Result that allows the switch<select name="rule-set-watch-result"><option value="clean" ${resultValue === "clean" ? "selected" : ""}>No request changes outcome</option><option value="exact" ${resultValue === "exact" ? "selected" : ""}>No rule matches change either</option></select></label></div><small>${esc(costText)}</small><div class="row-actions"><button type="button" class="secondary compact" data-action="save-rule-set-watch" data-id="${p.id}">Save watch setting</button></div></div></div>`;
+}
 export function makePoliciesPage(c: C) {
   const { api, esc } = c;
   let policies: Policy[] = [];
@@ -181,7 +300,9 @@ export function makePoliciesPage(c: C) {
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
+    captureRuleSetWatchDrafts();
     policies = await api<Policy[]>("/policies");
+    settleRuleSetWatchDrafts(policies);
     const assignments = c.sites().map((site) => {
       const bindings = policies
         .flatMap((p) =>
@@ -222,6 +343,16 @@ export function makePoliciesPage(c: C) {
         return `<div class="notice warning rule-set-update-notice" role="status" data-rule-set-update-notice="${p.id}"><div><strong>${esc(p.spec.name)} · uses older rule set ${esc(u.current_version)}</strong><p>Bundled set is ${esc(u.available_version)}. ${security}${curved}</p><div class="row-actions">${u.switch_available ? `<button type="button" class="secondary compact" data-action="review-rule-set-switch" data-id="${p.id}">Review switch</button>` : ""}</div></div></div>`;
       })
       .join("");
+    const watchNotices = policies
+      .filter(
+        (p) =>
+          p.rule_set_watch &&
+          (p.rule_set_update?.switch_available ||
+            p.rule_set_watch.state !== "off" ||
+            p.rule_set_watch.enabled),
+      )
+      .map((p) => ruleSetWatchNotice(p, esc))
+      .join("");
     const rollbackNotices = policies
       .filter((p) => p.rule_set_rollback)
       .map((p) => {
@@ -239,6 +370,7 @@ export function makePoliciesPage(c: C) {
       clientRiskNotices +
       ruleSetNotices +
       rollbackNotices +
+      watchNotices +
       (policies.length
         ? c.table(
             ["Policy", "Mode", "Groups / rules", "Applications", ""],
@@ -463,7 +595,9 @@ export function makePoliciesPage(c: C) {
     const p = policies.find((item) => item.id === id);
     if (!p || !p.rule_set_update) return;
     const u: RuleSetUpdate = p.rule_set_update;
-    const preview = await api<RuleSetPreview>(`/policies/${id}/rule-set-update`);
+    const preview = await api<RuleSetPreview>(
+      `/policies/${id}/rule-set-update`,
+    );
     const drops = preview.incompatible_exclusions.length
       ? `<div class="notice warning" role="status"><div><strong>Exclusions that no longer fit ${esc(preview.available.version)}</strong><p>${preview.incompatible_exclusions
           .map(
@@ -528,6 +662,39 @@ export function makePoliciesPage(c: C) {
       case "review-rule-set-switch":
         await reviewRuleSetSwitch(id);
         return true;
+      case "save-rule-set-watch": {
+        if (!p) return true;
+        const box = button.closest(
+          "[data-rule-set-watch]",
+        ) as HTMLElement | null;
+        if (!box) return true;
+        const checked = box.querySelector<HTMLInputElement>(
+          'input[name="rule-set-watch-enabled"]',
+        );
+        const windowInput = box.querySelector<HTMLInputElement>(
+          'input[name="rule-set-watch-window"]',
+        );
+        const minInput = box.querySelector<HTMLInputElement>(
+          'input[name="rule-set-watch-min"]',
+        );
+        const resultInput = box.querySelector<HTMLSelectElement>(
+          'select[name="rule-set-watch-result"]',
+        );
+        if (!checked || !windowInput || !minInput || !resultInput) return true;
+        const enabled = checked.checked;
+        await api(`/policies/${id}/rule-set-watch`, "PUT", {
+          revision: p.revision,
+          enabled,
+          window_minutes: Number(windowInput.value),
+          min_compared_requests: Number(minInput.value),
+          allowed_result: resultInput.value,
+        });
+        await c.refresh();
+        c.notice(
+          enabled ? "Rule set watch setting saved." : "Rule set watch stopped.",
+        );
+        return true;
+      }
       case "rollback-rule-set": {
         const rollback = p?.rule_set_rollback;
         if (!p || !rollback) return true;
