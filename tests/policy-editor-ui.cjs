@@ -411,6 +411,14 @@ const path = require("node:path");
       "#policies/1/edit",
       "reloading keeps the policy editor address",
     );
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+    assert.equal(
+      await page.evaluate(
+        () => getComputedStyle(document.activeElement).outlineStyle,
+      ),
+      "solid",
+      "the routed heading takes the token focus ring, not the user-agent default",
+    );
     assert.equal(await form().locator(".policy-editor-nav button").count(), 6);
     assert.match(
       await form().locator(".policy-live-summary").innerText(),
@@ -880,6 +888,23 @@ const path = require("node:path");
         true,
         `page overflow at ${width}`,
       );
+      assert.equal(
+        await form()
+          .locator("[data-rate-match]")
+          .first()
+          .evaluate((e) => getComputedStyle(e).textOverflow),
+        "ellipsis",
+        `endpoint selects ellipsize clipped values at ${width}`,
+      );
+      if (width <= 850) {
+        assert.equal(
+          await form()
+            .locator(".policy-editor-nav")
+            .evaluate((e) => getComputedStyle(e, "::after").position),
+          "sticky",
+          `stepper shows its scroll affordance at ${width}`,
+        );
+      }
       await page.screenshot({
         path: path.join(artifacts, `width-${width}.png`),
       });
