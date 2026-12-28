@@ -111,6 +111,7 @@ Use the dashboard for interactive management, or a cookie jar for automation:
 
 For mutations, send `Content-Type: application/json`, `X-Requested-With: aegis-waf`, and the current `X-CSRF-Token` (except setup/login, which have no session yet).
 Errors return JSON with an `error` field.
+A sentence Aegis wrote for the operator also carries `operator_message: true`; responses from a proxy or an unexpected internal failure do not, so the dashboard replaces their text with fixed copy.
 Database failures return 503 without claiming success; invalid input returns 400; conflicts return 409.
 Malformed or mis-shaped JSON bodies are rejected with 400 naming the problem — the unknown field name, the field path and types for a wrong type, or the malformed JSON byte offset — without echoing request values.
 On the routes that validate query parameters strictly, a query string the API cannot fully represent is likewise rejected with 400 naming the offending pair, so every parameter reaches the validation instead of a subset of them.

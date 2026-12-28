@@ -116,7 +116,7 @@ const path = require("node:path");
           sources[0].last_success = new Date(
             Date.now() - 2 * 60 * 60 * 1000,
           ).toISOString();
-          json = { error: sources[0].error };
+          json = { error: sources[0].error, operator_message: true };
         } else {
           sources[0] = {
             ...sources[0],
