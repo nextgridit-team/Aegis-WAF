@@ -10,6 +10,44 @@ All settings persist through the authenticated Go API and PostgreSQL. Issuance s
 
 Rules and Traffic extend the same sidebar, tables and dialog patterns. Rule editing starts with an application and simple field/operator/value conditions; JSON import/export supports structured proposals. Mode and expiry remain visible beside each rule. Test against evidence evaluates locally; deliberate activation, disabling and rollback are available from rule details. Traffic sampling is configured per application, is disabled by default, and names its field allowlists and retention limits explicitly. Activity shows rule outcomes even when content capture is disabled.
 
+## Status meanings
+
+One shared status component (`web/src/status.ts`, styled as `.status` in `web/src/style.css`) draws every protection state, policy mode and request outcome on every page. Its table below is the single set of meanings; no page defines its own colour or wording for these statuses. Each status carries its own icon and text as well as its colour, so colour is never the only signal. Status text meets 4.5:1 contrast in light and dark themes.
+
+Protection states (computed by the gateway for each application; see [Applications](applications.md#understand-protection)):
+
+| Outcome       | Meaning                                                               | Colour                         | Icon              | Text               |
+| ------------- | --------------------------------------------------------------------- | ------------------------------ | ----------------- | ------------------ |
+| `protected`   | Every client scope is inspected and blocks attacks.                   | success (green)                | shield with check | Protected          |
+| `watching`    | Every client scope is inspected, but nothing blocks.                  | warning (amber)                | eye               | Watching           |
+| `partial`     | At least one client scope is inspected and scopes differ.             | warning (amber), dashed border | shield with alert | Partly protected   |
+| `unprotected` | The application is enabled but no client scope has active inspection. | danger (red)                   | shield with cross | Not protected      |
+| `off`         | The application is disabled.                                          | neutral                        | power             | Off                |
+| `unavailable` | The protection state could not be computed.                           | neutral                        | alert triangle    | Status unavailable |
+
+Policy modes (configuration on a policy or component; neutral square chips so a mode never looks like a request outcome):
+
+| Outcome        | Meaning                                                         | Colour  | Icon  | Text    |
+| -------------- | --------------------------------------------------------------- | ------- | ----- | ------- |
+| `mode-off`     | Protection settings are kept, but the policy pauses protection. | neutral | power | Off     |
+| `mode-observe` | Matches are recorded and traffic is allowed.                    | neutral | eye   | Observe |
+| `mode-block`   | Configured rule actions are enforced.                           | neutral | lock  | Block   |
+
+Request outcomes (what happened to one request; see [Request investigation](request-investigation.md)):
+
+| Outcome                 | Meaning                                                                      | Colour          | Icon                 | Text                  |
+| ----------------------- | ---------------------------------------------------------------------------- | --------------- | -------------------- | --------------------- |
+| `allowed`               | Aegis let the request through to the application.                            | success (green) | check                | Allowed               |
+| `flagged`               | A signal or an observing rule matched; the request was let through.          | warning (amber) | flag                 | Flagged · allowed     |
+| `watched`               | Aegis let the request in although a policy in Observe would have blocked it. | warning (amber) | eye                  | Watched only          |
+| `verification-required` | The client must pass bot verification before the request continues.          | info (blue)     | shield with question | Verification required |
+| `verification-passed`   | The client passed bot verification.                                          | info (blue)     | person with check    | Verification passed   |
+| `blocked`               | Aegis stopped the request.                                                   | danger (red)    | circle with slash    | Blocked               |
+| `upstream-error`        | Aegis let the request through; the application returned a server error.      | danger (red)    | server               | Upstream error        |
+| `gateway-error`         | Aegis could not complete the request.                                        | danger (red)    | alert triangle       | Gateway error         |
+
+The request detail heading uses the outcome of the same record, so a refused request opens with a red refused panel and a request that reached a failing upstream opens with Upstream error. Request lists mark upstream 5xx responses separately from WAF blocks. On the Live page the map uses the same success and danger colours for Allowed and Blocked traffic.
+
 Certificate requests now use one form: domains, email, and Cloudflare API token. Let's Encrypt production and DNS-01 are the defaults. Saved account/contact and credential metadata are reused without exposing tokens. Advanced options contain staging/custom authorities, HTTP-01, and certificate naming. CA registration and credential persistence happen on submit, with inline progress and recovery of confirmed setup after errors. Terms remain explicit. The advanced authority/provider pages remain management tools rather than onboarding prerequisites.
 
 Recent controls follow the same form patterns: per-host Website/API/SSE profiles, a collapsed **CIDR access and Geo blocking** section in policy editing, selective CAPTCHA settings and a separate System page for local/shared rate state and Prometheus discovery. System and Agent access inline forms are not replaced by general background polling while being edited. Native management remains separate from protected application listeners.

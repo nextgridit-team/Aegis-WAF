@@ -58,7 +58,7 @@ func (a *App) regionReader() *maxminddb.Reader {
 func (a *App) liveTrafficEvents(ctx context.Context, filter liveTrafficFilter) ([]byte, string, error) {
 	where, args := filter.where("l", []any{})
 	var raw []byte
-	e := a.db.QueryRow(ctx, `SELECT coalesce(jsonb_agg(x ORDER BY x.id),'[]') FROM (SELECT l.id,l.at,l.site_id,CASE WHEN l.site_id=0 THEN '`+liveUnmatchedSiteName+`' ELSE s.name END site_name,l.method,l.status,l.blocked,l.peer,l.country,l.region_code,l.region_name,l.path_class,(`+liveKindReasonSQL("l")+`) AS kind_reason,(`+liveRuleSetSQL("l")+`) AS rule_set,(`+liveResultSQL("l")+`) AS result,l.response_source,l.observed_country,l.location_source,l.location_reference_ip FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id WHERE l.at>=now()-interval '1 minute' AND `+where+` ORDER BY l.id DESC LIMIT 200) x`, args...).Scan(&raw)
+	e := a.db.QueryRow(ctx, `SELECT coalesce(jsonb_agg(x ORDER BY x.id),'[]') FROM (SELECT l.id,l.at,l.site_id,CASE WHEN l.site_id=0 THEN '`+liveUnmatchedSiteName+`' ELSE s.name END site_name,l.method,l.status,l.blocked,l.peer,l.country,l.region_code,l.region_name,l.path_class,(`+liveKindReasonSQL("l")+`) AS kind_reason,(`+liveRuleSetSQL("l")+`) AS rule_set,(`+liveResultSQL("l")+`) AS result,l.response_source,coalesce(l.bot->>'decision','') AS bot_decision,l.observed_country,l.location_source,l.location_reference_ip FROM access_logs l LEFT JOIN sites s ON s.id=l.site_id WHERE l.at>=now()-interval '1 minute' AND `+where+` ORDER BY l.id DESC LIMIT 200) x`, args...).Scan(&raw)
 	if e != nil {
 		return nil, "", e
 	}

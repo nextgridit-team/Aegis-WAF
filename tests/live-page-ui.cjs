@@ -868,7 +868,7 @@ function feedFrom(params) {
     for (const code of ["us", "nl", "de", "fr"])
       assert.ok(mapTone[code]?.has && mapTone[code]?.shade, `${code} is shaded`);
     assert.match(await page.locator("#live-map-summary").textContent(), /5 countries/);
-    assert.match(mapTone.us.host, /accent/, "mostly allowed country is green");
+    assert.match(mapTone.us.host, /success/, "mostly allowed country is green");
     assert.match(mapTone.nl.host, /danger/, "mostly blocked country is red");
     assert.notEqual(mapTone.nl.fill, mapTone.plain, "shaded country differs from unshaded land");
     // Where-from rows rank by the number each row shows; the named network row stays last.
@@ -1409,7 +1409,7 @@ function feedFrom(params) {
           const node = document.querySelector('.live-c[data-c="NL"]');
           return node ? node.style.getPropertyValue("--h") : "";
         });
-        assert.match(quietShade, /accent/, "a mostly allowed country is shaded green in the quiet scenario");
+        assert.match(quietShade, /success/, "a mostly allowed country is shaded green in the quiet scenario");
       }
       if (name === "disabled-app") {
         const archived = page.locator("#live-app-6");

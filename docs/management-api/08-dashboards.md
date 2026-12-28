@@ -70,7 +70,7 @@ This makes the route and the agent access documentation agree.
   Original peer IPs remain unchanged.
 
 `GET /live-traffic?site_id=1` returns up to 200 recorded requests from the last minute with current application names, client-object names, country/region, block decision and response source.
-Each event carries `id`, `at`, `site_id`, `site_name`, `method`, `status`, `blocked`, `peer`, `country`, `region_code`, `region_name`, `path_class`, `kind`, `kind_name`, `rule_ids`, `result`, `observed`, `client_objects`, `response_source`, `location_source`, `location_reference_ip` and `source_network` (plus `map_point` when cached City data has it).
+Each event carries `id`, `at`, `site_id`, `site_name`, `method`, `status`, `blocked`, `peer`, `country`, `region_code`, `region_name`, `path_class`, `kind`, `kind_name`, `rule_ids`, `result`, `observed`, `client_objects`, `response_source`, `bot_decision` (the recorded bot verification decision, empty when none), `location_source`, `location_reference_ip` and `source_network` (plus `map_point` when cached City data has it).
 `result` is `blocked`, `observed` or `allowed`; `observed` is true for a request let in although a policy in Observe would have blocked it.
 `kind` and `kind_name` name the block or observed kind (empty for an allowed request), and `rule_ids` lists the matched rule ids.
 Site filter is optional.

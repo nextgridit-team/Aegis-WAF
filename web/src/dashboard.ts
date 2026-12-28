@@ -29,6 +29,7 @@ import {
 import { policySummary, type PolicySummary } from "./policy-page";
 import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { world } from "./world";
+import { outcomeBadge } from "./status";
 import {
   countProtectionTotals,
   protectionFixButtons,
@@ -110,6 +111,9 @@ export type Report = {
     country: string;
     blocked: boolean;
     signals: string[];
+    response_source?: string;
+    bot?: { decision?: string } | null;
+    rule_results?: { action?: string; result?: string }[];
     managed_signatures?: ManagedSignatureResult;
     policy_name?: string;
     policy_revision?: number;
@@ -491,11 +495,7 @@ export function makeDashboardUI(d: Deps) {
                  : "") +
                managedSignatureSummary(event.managed_signatures, esc),
              String(event.status),
-             (event.blocked
-               ? '<span class="badge danger">Blocked</span>'
-               : event.signals.length
-                 ? '<span class="badge warning">Flagged · allowed</span>'
-                 : '<span class="badge success">Allowed</span>') +
+             outcomeBadge(event) +
                (event.protection_exemptions?.length
                  ? `<small>${event.protection_exemptions.map((v) => esc(v === "http_flood" ? "HTTP flood exempt" : v === "anti_bot" ? "Anti-bot exempt" : v)).join(" · ")}</small>`
                  : ""),

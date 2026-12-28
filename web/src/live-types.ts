@@ -199,6 +199,7 @@ export type LiveEvent = {
   observed: boolean;
   client_objects?: string[];
   response_source: string;
+  bot_decision?: string;
   location_source?: string;
   location_reference_ip?: string;
   source_network?: string;

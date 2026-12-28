@@ -7,6 +7,7 @@ import type {
   LiveAddressCount,
 } from "./live-types";
 import { esc } from "./ui";
+import { statusBadge, type OutcomeEvent, type StatusKey } from "./status";
 
 export const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
 export const many = (n: number, one: string, other = one + "s") =>
@@ -33,11 +34,6 @@ export const STATUS_WORDS: Record<string, string> = {
   blocked_from_lan: "Blocked from LAN",
   normal: "Working normally",
   disabled: "Disabled",
-};
-export const RESULT_WORDS: Record<string, string> = {
-  allowed: "Allowed",
-  blocked: "Blocked",
-  observed: "Watched only",
 };
 export const STATE_WORDS: Record<string, string> = {
   quiet: "Quiet",
@@ -124,21 +120,21 @@ export function eventSentence(
   return `${who} used ${app}.`;
 }
 
-export function resultIcon(result: string): string {
-  const icon =
-    result === "blocked"
-      ? "M4 4l8 8M12 4l-8 8"
-      : result === "observed"
-        ? "M8 3v6M8 12v.5"
-        : "M3 8.5 6.5 12 13 4.5";
-  return `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icon}"/></svg>`;
-}
-
-export function resultMarkup(result: string): string {
-  const tone =
-    result === "blocked" ? "danger" : result === "observed" ? "warn" : "accent";
-  const label = RESULT_WORDS[result] || result;
-  return `<span class="live-res" style="--c:var(--${tone})">${resultIcon(result)}${esc(label)}</span>`;
+export function resultMarkup(
+  result: string,
+  event?: OutcomeEvent & { bot_decision?: string },
+): string {
+  let key: StatusKey = "allowed";
+  if (result === "blocked")
+    key = event?.bot_decision === "challenge" ? "verification-required" : "blocked";
+  else if (result === "observed") key = "watched";
+  else if (event?.bot_decision === "passed") key = "verification-passed";
+  else if (typeof event?.status === "number" && event.status >= 500)
+    key =
+      event.response_source === "gateway_error"
+        ? "gateway-error"
+        : "upstream-error";
+  return statusBadge(key, "live-res");
 }
 
 export function statusWord(status: string): string {
