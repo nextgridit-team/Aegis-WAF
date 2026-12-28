@@ -17,20 +17,42 @@ import (
 // payloads below are ordinary documentation-phrase stand-ins for the shapes
 // that matter.
 
-// utf16Document returns the document as UTF-16 bytes, little or big endian,
-// with or without a byte-order mark.
-func utf16Document(document string, big, bom bool) string {
+// utf16Encoding names one way a document is written in UTF-16: the byte
+// order and whether a byte-order mark is written.
+type utf16Encoding struct {
+	label string
+	big   bool
+	mark  bool
+}
+
+// utf16Encodings lists the spellings the walk must read: both byte orders
+// behind a mark, and the no-mark spelling whose NUL high bytes name the
+// order by themselves.
+var utf16Encodings = []utf16Encoding{
+	{label: "little endian with mark", big: false, mark: true},
+	{label: "big endian with mark", big: true, mark: true},
+	{label: "little endian without mark", big: false, mark: false},
+}
+
+// utf16EncodingsMarked lists the spellings behind a byte-order mark.
+var utf16EncodingsMarked = []utf16Encoding{
+	{label: "little endian with mark", big: false, mark: true},
+	{label: "big endian with mark", big: true, mark: true},
+}
+
+// utf16Document returns the document as UTF-16 bytes under one encoding.
+func utf16Document(document string, encoding utf16Encoding) string {
 	units := utf16.Encode([]rune(document))
 	out := make([]byte, 0, 2+2*len(units))
-	if bom {
-		if big {
+	if encoding.mark {
+		if encoding.big {
 			out = append(out, 0xFE, 0xFF)
 		} else {
 			out = append(out, 0xFF, 0xFE)
 		}
 	}
 	for _, u := range units {
-		if big {
+		if encoding.big {
 			out = append(out, byte(u>>8), byte(u))
 		} else {
 			out = append(out, byte(u), byte(u>>8))
@@ -47,16 +69,9 @@ func utf16Document(document string, big, bom bool) string {
 func TestXMLJoinedTextDecodedDocumentEncodings(t *testing.T) {
 	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, document := range xmlJoinedTextDocuments {
-		for _, variant := range []struct {
-			label string
-			value string
-		}{
-			{"little endian with mark", utf16Document(document, false, true)},
-			{"big endian with mark", utf16Document(document, true, true)},
-			{"little endian without mark", utf16Document(document, false, false)},
-		} {
-			t.Run(name+"/"+variant.label, func(t *testing.T) {
-				encoded := base64.StdEncoding.EncodeToString([]byte(variant.value))
+		for _, encoding := range utf16Encodings {
+			t.Run(name+"/"+encoding.label, func(t *testing.T) {
+				encoded := base64.StdEncoding.EncodeToString([]byte(utf16Document(document, encoding)))
 				body, e := json.Marshal(map[string]string{"xml": encoded})
 				if e != nil {
 					t.Fatal(e)
@@ -97,15 +112,9 @@ func TestXMLJoinedTextDecodedDocumentEncodings(t *testing.T) {
 func TestXMLJoinedTextDecodedDocumentEncodingsContiguous(t *testing.T) {
 	a, runtime, options := proseRuntime(t, "block", nil)
 	document := `<rss version="2.0"><channel><description>document.cookie</description></channel></rss>`
-	for _, variant := range []struct {
-		label string
-		value string
-	}{
-		{"little endian with mark", utf16Document(document, false, true)},
-		{"big endian with mark", utf16Document(document, true, true)},
-	} {
-		t.Run(variant.label, func(t *testing.T) {
-			encoded := base64.StdEncoding.EncodeToString([]byte(variant.value))
+	for _, encoding := range utf16EncodingsMarked {
+		t.Run(encoding.label, func(t *testing.T) {
+			encoded := base64.StdEncoding.EncodeToString([]byte(utf16Document(document, encoding)))
 			body, e := json.Marshal(map[string]string{"xml": encoded})
 			if e != nil {
 				t.Fatal(e)
@@ -131,15 +140,9 @@ func TestXMLJoinedTextDecodedDocumentEncodingsContiguous(t *testing.T) {
 func TestXMLJoinedTextDocumentEncodingsFilePart(t *testing.T) {
 	a, runtime, options := proseRuntime(t, "block", nil)
 	for name, document := range xmlJoinedTextDocuments {
-		for _, variant := range []struct {
-			label string
-			value string
-		}{
-			{"little endian with mark", utf16Document(document, false, true)},
-			{"big endian with mark", utf16Document(document, true, true)},
-		} {
-			t.Run(name+"/"+variant.label, func(t *testing.T) {
-				r := xmlFilePartRequest(`form-data; name="doc"; filename="d.xml"`, "application/xml", variant.value)
+		for _, encoding := range utf16EncodingsMarked {
+			t.Run(name+"/"+encoding.label, func(t *testing.T) {
+				r := xmlFilePartRequest(`form-data; name="doc"; filename="d.xml"`, "application/xml", utf16Document(document, encoding))
 				result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4"))
 				if !blocked || !slices.Contains(result.RuleIDs, 941180) {
 					t.Errorf("joined text not inspected: blocked=%v ids=%v", blocked, result.RuleIDs)
@@ -158,21 +161,21 @@ func TestXMLJoinedTextDocumentEncodingsFilePart(t *testing.T) {
 func TestXMLJoinedTextDocumentEncodingsLegitimate(t *testing.T) {
 	a, runtime, options := proseRuntime(t, "block", nil)
 	feed := `<feed><title>Apples</title><summary>Orchard notes for the fruit trade</summary></feed>`
-	t.Run("wrapped feed", func(t *testing.T) {
-		encoded := base64.StdEncoding.EncodeToString([]byte(utf16Document(feed, false, true)))
-		body, e := json.Marshal(map[string]string{"xml": encoded})
-		if e != nil {
-			t.Fatal(e)
-		}
-		r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
-		if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
-			t.Errorf("benign wrapped value blocked: ids=%v decoded=%+v", result.RuleIDs, result.Decoded)
-		}
-	})
-	t.Run("file part feed", func(t *testing.T) {
-		r := xmlFilePartRequest(`form-data; name="doc"; filename="d.xml"`, "application/xml", utf16Document(feed, false, true))
-		if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
-			t.Errorf("benign file part blocked: ids=%v decoded=%+v", result.RuleIDs, result.Decoded)
-		}
-	})
+	for _, encoding := range utf16EncodingsMarked {
+		t.Run(encoding.label, func(t *testing.T) {
+			encoded := base64.StdEncoding.EncodeToString([]byte(utf16Document(feed, encoding)))
+			body, e := json.Marshal(map[string]string{"xml": encoded})
+			if e != nil {
+				t.Fatal(e)
+			}
+			r := advisoryRequest(http.MethodPost, "/api/feed", "application/json", string(body))
+			if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
+				t.Errorf("benign wrapped value blocked: ids=%v decoded=%+v", result.RuleIDs, result.Decoded)
+			}
+			r = xmlFilePartRequest(`form-data; name="doc"; filename="d.xml"`, "application/xml", utf16Document(feed, encoding))
+			if result, blocked, _ := a.inspectManaged(runtime, options, r, netip.MustParseAddr("203.0.113.4")); blocked {
+				t.Errorf("benign file part blocked: ids=%v decoded=%+v", result.RuleIDs, result.Decoded)
+			}
+		})
+	}
 }
