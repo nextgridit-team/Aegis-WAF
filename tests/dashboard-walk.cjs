@@ -295,8 +295,8 @@ const consoleErrors = [];
       await page.waitForTimeout(600);
       label = "job2-details";
       await shot("03-request-details");
-      try { await page.locator("#editor").first().screenshot({ path: path.join(SHOTS, "03b-request-dialog.png") }); } catch {}
-      fs.writeFileSync(path.join(OUT, "job2-details.txt"), await page.evaluate(() => document.querySelector("#editor")?.innerText.slice(0, 5000) || ""));
+      try { await page.locator("#view").first().screenshot({ path: path.join(SHOTS, "03b-request-dialog.png") }); } catch {}
+      fs.writeFileSync(path.join(OUT, "job2-details.txt"), await page.evaluate(() => document.querySelector("#view")?.innerText.slice(0, 5000) || ""));
       // Job 3 entry: Draft exception from the match row
       try {
         await page.locator('[data-request-rule]').first().click({ timeout: 3000 });

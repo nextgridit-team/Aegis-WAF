@@ -36,6 +36,7 @@ const assert = require("node:assert/strict"),
     page.on("pageerror", (e) => errors.push(e.message));
     const accessPages = [];
     const seenQueries = [];
+    const detailRequests = [];
     // Holds a cursor response when the race section asks for it; released
     // once the overlapping filter change has fully re-rendered.
     let holdCursorResponse = false;
@@ -113,6 +114,30 @@ const assert = require("node:assert/strict"),
               next_cursor: "",
             }
           : firstPage;
+      }
+      const detail = /^\/api\/access-logs\/(\d+)$/.exec(p);
+      if (detail) {
+        const id = Number(detail[1]);
+        detailRequests.push(id);
+        const event = row(id, {
+          country: "US",
+          signals: id === 12 ? ["risk_state_unavailable"] : ["risk_elevated"],
+          policy_id: 7,
+          policy_name: "External",
+          policy_revision: 2,
+          managed_signatures: { set_id: "crs-fixture", version: "4.30.0", mode: "block", rule_ids: [], matched_count: 0 },
+        });
+        json = {
+          event,
+          application: { name: "Portal", current_hostnames: ["portal.example.com"] },
+          policy_snapshot: null,
+          custom_rules: [],
+          managed_rules: [],
+          managed_metadata: "available",
+          evidence_state: "not_captured",
+          evidence_expires_at: null,
+          evidence: null,
+        };
       }
       await route.fulfill({ json });
     });
@@ -273,8 +298,84 @@ const assert = require("node:assert/strict"),
     // Clear resets the view.
     await page.locator('[data-activity-action="clear"]').first().click();
     await page.waitForFunction(() => location.hash === "#activity");
+    // Request details are a routed page: deep-linkable, reload-stable and
+    // back navigation returns to the filtered list with focus restored.
+    await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");
+    await page.locator("#access-filters button[type=submit]").click();
+    await page.waitForFunction(() => location.hash.includes("client_ip=198.51.100.0"));
+    const detailTrigger = page.locator(
+      'button[data-action="request-details"][data-id="11"]',
+    );
+    await detailTrigger.waitFor();
+    await detailTrigger.click();
+    await page.waitForFunction(() => location.hash === "#requests/11");
+    await page
+      .locator("#view")
+      .getByRole("heading", { name: "Request #11", exact: true })
+      .waitFor();
+    await page
+      .locator("#view")
+      .getByRole("heading", { name: "Blocked", exact: true })
+      .waitFor();
+    assert.equal(
+      await page.locator("dialog[open]").count(),
+      0,
+      "request details render in the document flow, not a modal",
+    );
+    await page.waitForFunction(() => {
+      const active = document.activeElement;
+      return active?.tagName === "H1" && active.textContent === "Request #11";
+    });
+    assert.ok(
+      detailRequests.includes(11),
+      "routed request details load the recorded request: " + JSON.stringify(detailRequests),
+    );
+    await page.reload();
+    await page
+      .locator("#view")
+      .getByRole("heading", { name: "Request #11", exact: true })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#requests/11",
+      "reloading keeps the request address",
+    );
+    await page.goBack();
+    await page.waitForFunction(() => location.hash.startsWith("#activity?"));
+    await page
+      .getByRole("heading", { name: "Application requests", exact: true })
+      .first()
+      .waitFor();
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.dataset.action === "request-details" &&
+        document.activeElement?.dataset.id === "11",
+      null,
+      { timeout: 5000 },
+    );
+    assert.match(
+      decodeURIComponent(page.url()),
+      /client_ip=198\.51\.100\.0\/24/,
+      "back returns to the originating filtered list",
+    );
+    // The in-page Back control follows the same history path and restores focus.
+    await detailTrigger.click();
+    await page.waitForFunction(() => location.hash === "#requests/11");
+    await page.locator("#view [data-request-back]").click();
+    await page.waitForFunction(() => location.hash.startsWith("#activity?"));
+    await page
+      .getByRole("heading", { name: "Application requests", exact: true })
+      .first()
+      .waitFor();
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.dataset.action === "request-details" &&
+        document.activeElement?.dataset.id === "11",
+      null,
+      { timeout: 5000 },
+    );
     assert.deepEqual(errors, []);
-    console.log("investigation activity filters: PASS");
+    console.log("investigation activity filters and routed request details: PASS");
   } finally {
     await browser?.close();
     server.close();

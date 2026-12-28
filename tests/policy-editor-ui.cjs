@@ -349,6 +349,33 @@ const path = require("node:path");
       }
     }
     await open();
+    // Policy editing is a routed page, deep-linkable and reload-stable, with
+    // focus moved into the view instead of a modal.
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/1/edit",
+      "policy editor has its own address",
+    );
+    assert.equal(
+      await page.locator("dialog[open]").count(),
+      0,
+      "policy editor renders in the document flow, not a modal",
+    );
+    await page
+      .locator("#view")
+      .getByRole("heading", { name: "Edit policy", exact: true })
+      .waitFor();
+    await page.waitForFunction(() => {
+      const active = document.activeElement;
+      return active?.tagName === "H1" && active.textContent === "Edit policy";
+    });
+    await page.reload();
+    await form().waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/1/edit",
+      "reloading keeps the policy editor address",
+    );
     assert.equal(await form().locator(".policy-editor-nav button").count(), 6);
     assert.match(
       await form().locator(".policy-live-summary").innerText(),
@@ -806,10 +833,10 @@ const path = require("node:path");
       await section("Bot & flood protection");
       assert.equal(
         await page
-          .locator("dialog")
+          .locator("#view")
           .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
         true,
-        `dialog overflow at ${width}`,
+        `editor overflow at ${width}`,
       );
       assert.equal(
         await page.evaluate(
@@ -830,10 +857,10 @@ const path = require("node:path");
     await section("Policy basics");
     assert.equal(
       await page
-        .locator("dialog")
+        .locator("#view")
         .evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
       true,
-      "zoomed dialog overflow",
+      "zoomed editor overflow",
     );
     await page.screenshot({ path: path.join(artifacts, "dark-zoom-200.png") });
     await page.evaluate(() => {
@@ -841,13 +868,35 @@ const path = require("node:path");
       document.documentElement.style.zoom = "1";
     });
     await form().getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForFunction(() => location.hash === "#policies");
+    await page
+      .getByRole("heading", { name: "Policies", exact: true })
+      .waitFor();
+    await page.waitForFunction(
+      () => document.activeElement?.dataset.action === "edit-policy",
+      null,
+      { timeout: 5000 },
+    );
     await page
       .getByRole("button", { name: "Create policy", exact: true })
       .click();
+    await form().waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/new",
+      "creating a policy has its own address",
+    );
     await page
-      .getByRole("dialog")
+      .locator("#view")
       .getByRole("heading", { name: "Create policy", exact: true })
       .waitFor();
+    await page.reload();
+    await form().waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/new",
+      "reloading keeps the create policy address",
+    );
     assert.equal(await form().locator("[name=mode]").inputValue(), "observe");
     await expand("Client risk scoring");
     assert.equal(
@@ -956,6 +1005,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Save policy", exact: true })
       .click();
     await form().waitFor({ state: "detached" });
+    await page.waitForFunction(() => location.hash === "#policies");
     assert.equal(saved.spec.managed_signatures.stream_window_bytes, 16384);
     assert.deepEqual(saved.spec.managed_signatures.allowed_content_types, [
       "application/x-ndjson",
