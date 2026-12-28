@@ -51,10 +51,34 @@ const { execFileSync } = require("node:child_process");
     });
   const message = (text) => page.getByRole("status").filter({ hasText: text });
   const dialog = () => page.getByRole("dialog");
-  const nav = (label) => (label === "Rule feeds" || label === "Signature sets") ? { click: async () => { await nav("Rules").click(); await page.getByRole("navigation", {name: "Rule workspace"}).getByRole("link", {name: label, exact:true}).click(); } } :
-    page
-      .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("link", { name: label, exact: true });
+  const mainNav = () => page.getByRole("navigation", { name: "Main navigation" });
+  const groupTabs = () => page.locator("nav.group-tabs");
+  const navTab = (group, label) => ({
+    click: async () => {
+      await mainNav().getByRole("link", { name: group, exact: true }).click();
+      await groupTabs().getByRole("link", { name: label, exact: true }).click();
+    },
+  });
+  const nav = (label) => {
+    if (label === "Rule feeds" || label === "Signature sets")
+      return { click: async () => { await nav("Rules").click(); await page.getByRole("navigation", {name: "Rule workspace"}).getByRole("link", {name: label, exact:true}).click(); } };
+    const primaryGroups = {
+      Dashboard: "Overview",
+      Traffic: "Investigate",
+      "Address objects": "Access",
+    };
+    if (primaryGroups[label])
+      return mainNav().getByRole("link", { name: primaryGroups[label], exact: true });
+    const tabGroups = {
+      Activity: "Investigate",
+      Rules: "Policies",
+      "Agent access": "Access",
+      "Certificate authorities": "Certificates",
+      Proposals: "Access",
+    };
+    if (tabGroups[label]) return navTab(tabGroups[label], label);
+    return mainNav().getByRole("link", { name: label, exact: true });
+  };
   const certificate = (host, name) => {
     const chain = path.join(tmp, name + ".pem"),
       key = path.join(tmp, name + ".key");

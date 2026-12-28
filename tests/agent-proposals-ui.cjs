@@ -193,9 +193,18 @@ const baseProposals = () => [
     assert.equal(
       await page
         .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Access", exact: true })
+        .getAttribute("aria-current"),
+      "true",
+      "sidebar marks the Access group as current on Proposals",
+    );
+    assert.equal(
+      await page
+        .locator("nav.group-tabs")
         .getByRole("link", { name: "Proposals", exact: true })
         .getAttribute("aria-current"),
       "page",
+      "the Access tab strip marks Proposals as the current page",
     );
 
     // Agent text renders as text only.

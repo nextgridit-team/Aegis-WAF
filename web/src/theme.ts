@@ -1,3 +1,4 @@
+import { icon } from "./ui";
 const preference = matchMedia("(prefers-color-scheme: dark)");
 let saved: string | null = null;
 try {
@@ -5,12 +6,19 @@ try {
 } catch {
   /* Storage may be disabled. */
 }
+function themeIcon(theme: string) {
+  return icon(theme === "dark" ? "sun" : "moon");
+}
+function themeTitle(theme: string) {
+  return theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+}
 function applyTheme(theme: string) {
   document.documentElement.dataset.theme = theme;
   document
     .querySelectorAll<HTMLButtonElement>('[data-action="toggle-theme"]')
     .forEach((button) => {
-      button.textContent = theme === "dark" ? "Light mode" : "Dark mode";
+      button.innerHTML = themeIcon(theme);
+      button.title = themeTitle(theme);
       button.setAttribute("aria-pressed", String(theme === "dark"));
     });
 }
@@ -36,5 +44,6 @@ export function toggleTheme() {
 }
 export function themeControl() {
   const dark = document.documentElement.dataset.theme === "dark";
-  return `<button type="button" data-action="toggle-theme" class="secondary compact theme-toggle" aria-label="Switch color theme" aria-pressed="${dark}">${dark ? "Light mode" : "Dark mode"}</button>`;
+  const theme = dark ? "dark" : "light";
+  return `<button type="button" data-action="toggle-theme" class="icon-button theme-toggle" aria-label="Switch color theme" title="${themeTitle(theme)}" aria-pressed="${dark}">${themeIcon(theme)}</button>`;
 }
