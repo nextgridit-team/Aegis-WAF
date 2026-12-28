@@ -378,8 +378,12 @@ const consoleErrors = [];
     await goto("dashboard", "mobile");
     await shot("18-dashboard-mobile");
     await page.setViewportSize({ width: 1440, height: 1000 });
+    // The fixture changes outside the app: reload after the hash move so the
+    // page starts with an empty shared read store and reads the empty list.
     fixtures["/api/sites"] = [];
     await goto("applications", "empty");
+    await page.reload();
+    await page.waitForTimeout(800);
     await shot("19-applications-empty");
 
     fs.writeFileSync(path.join(OUT, "focus-order.json"), JSON.stringify(focusSeq, null, 1));
