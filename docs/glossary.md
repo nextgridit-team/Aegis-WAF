@@ -70,6 +70,8 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Live traffic page](#live-page)
 - [Agent change proposals](#change-proposals)
 - [Cloudflare edge connection](#cloudflare-edge)
+- [Client TLS fingerprinting](#client-fingerprinting)
+- [Visitor block page](#block-page)
 
 <a id="policy"></a>
 
@@ -77,7 +79,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 
 A policy is a saved collection of protection settings that you can reuse across applications. Assign it to an application to choose how that application handles traffic.
 
-An assigned policy controls bot/flood settings and its selected rules. Applications can have a default scope and additional scopes for specific client networks; assignments sharing a scope stack and compose at compile time (up to four, most protective settings win, exclusions union). The application still controls routing, headers and trusted proxies.
+An assigned policy controls bot/flood settings and its selected rules. Applications can have a default scope and additional scopes for specific client networks; assignments sharing a scope stack and compose at compile time (up to four, most protective settings win, exclusions union). New applications start with the built-in Baseline protection (Observe), which records matches without blocking; choose another policy or no policy before saving. Assigning a policy replaces local bot/flood and standalone-rule activation, and later assignments are managed in Policies. The application still controls routing, headers and trusted proxies.
 
 [Configuration guide](policies.md)
 
@@ -187,7 +189,7 @@ Web profiles buffer supported text responses up to the configured limit. SSE/str
 
 Flood protection limits how quickly a client or application can receive requests. It helps control repeated requests that could overwhelm your service.
 
-Choose a sustained requests-per-second budget and a burst allowance. Budgets belong to an application and its selected policy. Local counters are separate on each replica; shared counters coordinate budgets across replicas. This does not provide network-layer DDoS protection.
+Choose a sustained requests-per-second budget and a burst allowance. Budgets belong to an application and its selected policy. Local counters are separate on each replica (System rate-state Local); shared counters coordinate budgets across replicas with Redis or Dragonfly. This does not provide network-layer DDoS protection.
 
 [Configuration guide](shared-rate-state.md)
 
@@ -227,7 +229,7 @@ Each override sets a path pattern (prefix or exact), a requests-per-second value
 
 Bot checks look for signs that traffic is automated. Aegis can ask suspicious clients to complete a self-hosted CAPTCHA instead of challenging every visitor.
 
-The suspicion score combines several imperfect signals and is spoofable. In Observe, the decision is recorded; in Block, enabled selective verification challenges clients reaching its threshold. CAPTCHA success grants limited bot clearance, not a bypass of flood, location or signature protection.
+The suspicion score combines several imperfect signals and is spoofable. In Observe, the decision is recorded; in Block, enabled selective verification challenges clients reaching its threshold. CAPTCHA success grants limited bot clearance, not a bypass of flood, location or signature protection. Ordinary requests pass without a challenge; suspicion combines scanner/headless signals, header inconsistencies, sensitive-path probes and bounded request-frequency signals. Image and audio CAPTCHA run entirely on Aegis and require HTTPS. Successful verification grants bounded application/client clearance; flood, CIDR/Geo and signatures still apply. API clients receive a verification-required JSON response, and unsafe requests are never automatically replayed. Request-frequency signals use the System rate-state backend: per replica in Local mode, shared with Redis/Dragonfly.
 
 [Configuration guide](bot-protection.md)
 
@@ -317,7 +319,7 @@ Untrusted connections use their socket IP; they cannot select an internal policy
 
 These headers tell your application about the original visitor and connection, such as the visitor IP and whether they used HTTPS. Aegis rebuilds them from the identity it has verified.
 
-Forwarded client headers include X-Forwarded-For, X-Real-IP, host, protocol and port. Client-supplied identity headers from untrusted peers are discarded. Custom request and response headers are a separate feature; avoid putting secrets into values unnecessarily.
+Forwarded client headers include X-Forwarded-For, X-Real-IP, host, protocol and port. Client-supplied identity headers from untrusted peers are discarded. Custom request and response headers are a separate feature; avoid putting secrets into values unnecessarily. Forwarding, Host and transport headers have dedicated controls; static credential or cookie headers are not supported. Set replaces a header and Remove strips it.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -377,7 +379,7 @@ The hostname selects the configured application; routing and upstream connection
 
 Choose the kind of service behind the proxy: a website, an API used by software, or a streaming/SSE endpoint that sends results gradually. This helps Aegis handle inspection and delivery appropriately.
 
-SSE means Server-Sent Events, often used for live updates and model output. Streaming profiles send chunks promptly and inspect supported response windows after delivery; previously sent data cannot be taken back. Binary gRPC and WebSocket frames are not response-body inspected.
+Policies control signatures and body limits for every type. Website supports selective CAPTCHA and browser-header scoring. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and WebSocket messages are not body-inspected. Streaming inspection windows and connection limits are configured in the assigned policy. SSE means Server-Sent Events, often used for live updates and model output.
 
 [Configuration guide](body-inspection.md)
 
@@ -447,7 +449,7 @@ The private key must match the certificate, and the certificate must be valid fo
 
 HSTS tells browsers to use HTTPS for this hostname for a set time. Enable it only after HTTPS works reliably for that hostname.
 
-It does not trust upstream self-signed certificates or configure upstream TLS. Include subdomains only when all of them support HTTPS. Turning the switch off does not remove a policy already cached by browsers; a max age of zero clears this host’s policy when received over trusted HTTPS.
+It does not trust upstream self-signed certificates or configure upstream TLS. Include subdomains only when all of them support HTTPS. Turning the switch off does not remove a policy already cached by browsers; a max age of zero clears this host’s policy when received over trusted HTTPS. No preload directive is added.
 
 [Configuration guide](headers-and-cidrs.md)
 
@@ -557,7 +559,7 @@ Obtain it from the person who deployed Aegis or the deployment secret file. It i
 
 This lets Aegis accept a selected private CA or backend certificate for this application. It keeps hostname and expiration checks enabled.
 
-Prefer the private CA certificate so backend renewals keep working. Trusting a server certificate pins that exact certificate and requires updating it when it rotates. A server-name override selects the expected TLS identity when connecting to an IP; it does not change the HTTP Host header. Test upstream uses the current unsaved values, sends a GET without credentials, does not follow redirects, and never disables certificate verification. When Test upstream finds an unknown issuer, review the displayed subject, issuer, expiry and SHA-256 fingerprint before checking Trust a private upstream certificate. The checkbox copies that public certificate into the unsaved trust setting; it never turns off verification. Name-mismatched or expired certificates are not offered for this shortcut.
+Prefer the private CA certificate so backend renewals keep working. Trusting a server certificate pins that exact certificate and requires updating it when it rotates. A server-name override selects the expected TLS identity when connecting to an IP; it does not change the HTTP Host header. Test upstream uses the current unsaved values, sends a GET without credentials, does not follow redirects, and never disables certificate verification. When Test upstream finds an unknown issuer, review the displayed subject, issuer, expiry and SHA-256 fingerprint before checking Trust a private upstream certificate. The checkbox copies that public certificate into the unsaved trust setting; it never turns off verification. Name-mismatched or expired certificates are not offered for this shortcut. Public certificate chains only; never paste a private key. Test upstream checks unsaved values; Save application applies them.
 
 [Configuration guide](upstreams.md)
 
@@ -730,3 +732,23 @@ Connect a Cloudflare API token so Aegis can later enforce its own blocks at Clou
 Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Aegis creates nothing at Cloudflare in this step: it reads zones, DNS records and permissions only, and Disconnect removes only the stored token and selection. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.
 
 [Configuration guide](cloudflare-edge.md)
+
+<a id="client-fingerprinting"></a>
+
+## Client TLS fingerprinting
+
+Computes a JA4 TLS fingerprint on direct HTTPS connections for shared flood budgets; off by default.
+
+Aegis stores only a site-scoped keyed hash on access rows and keys one shared flood budget by it, so the same client stack shares a bucket across IPs. Fingerprints are more identifying than IP addresses: behind a proxy or CDN the fingerprint is the proxy's, NAT clients sharing one browser share the budget (any busy homogeneous population collectively shares one budget at your per-client rate — size it for the shared bucket), and browser updates change it. Off by default; no reputation scoring yet.
+
+[Configuration guide](applications.md)
+
+<a id="block-page"></a>
+
+## Visitor block page
+
+Visitors denied by a security policy see a small page carrying a request ID they can quote for support.
+
+Add optional plain-text contact details in the page title, contact line and reference line. The page is served on the application's own listener for website traffic; API and streaming clients receive their profile's denial response instead.
+
+[Configuration guide](applications.md)

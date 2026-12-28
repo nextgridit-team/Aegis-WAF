@@ -1,9 +1,5 @@
-import {
-  upstreamCheckMarkup,
-  bindUpstreamCheck,
-  readUpstreamTLS,
-} from "./upstream-check";
 import { makeApplicationAccess } from "./application-access";
+import { makeApplicationForm } from "./application-form";
 import { makeActivityPage } from "./activity";
 import { makeApplications } from "./applications";
 import {
@@ -14,7 +10,6 @@ import {
   type ProtectionTotals,
 } from "./protection-status";
 import { installContextHelp } from "./context-help";
-import { botChallengeMarkup, readBotChallenge } from "./bot-challenge";
 import { makeLivePage } from "./live-page";
 import {
   makeAddressObjects,
@@ -41,9 +36,6 @@ import {
   button,
   badge,
   field,
-  check,
-  actions,
-  names,
   authority,
   heading,
   table,
@@ -62,30 +54,15 @@ import {
   UserError,
 } from "./failure";
 import { makeCertificateForms } from "./certificate-forms";
-import {
-  makePoliciesPage,
-  policySummary,
-  type PolicySummary,
-} from "./policy-page";
+import { makePoliciesPage } from "./policy-page";
 import { makeAlertsPage } from "./alerts";
 import { makeSystemPage } from "./system";
 import { makeCloudflarePage } from "./cloudflare";
 import { makeAccountPage } from "./account";
 import { makeAgentAccess } from "./agent-access";
 import { makeProposalsPage } from "./proposals";
-import {
-  headerMarkup,
-  bindHeaderEditor,
-  readHeaders,
-  type HeaderSettings,
-} from "./headers";
-import { protectionOptions, readProtectionOptions } from "./protection-options";
 import { makeFeedsUI } from "./feeds";
-import {
-  makeDashboardUI,
-  defaultProtection,
-  type Protection,
-} from "./dashboard";
+import { makeDashboardUI } from "./dashboard";
 import { themeControl, toggleTheme } from "./theme";
 import {
   closeSidebarMenu,
@@ -787,104 +764,16 @@ async function closeEditor() {
   }
   if (route.page === "requests") await leaveRouted("activity");
 }
-function siteProtectionMarkup(p: Protection, policies: PolicySummary[] = []) {
-  const mode = (name: string, label: string, value: string) =>
-    `<label class="field" for="site-${name}">${label}</label><select id="site-${name}" name="${name}">${["off", "observe", "block"].map((m) => `<option value="${m}" ${m === value ? "selected" : ""}>${m === "off" ? "Off" : m === "observe" ? "Observe · log and allow" : "Block · reject matching requests"}</option>`).join("")}</select>`;
-  return `<div class="form-divider"></div><h3>Application protection</h3>${policySummary(policies, esc)}<div ${policies.length ? "hidden" : ""}><p class="muted">Choose protection for this application. Observe helps you check impact before blocking.</p>${mode("flood_mode", "HTTP flood protection", p.mode)}<div id="site-flood-rates" ${p.mode === "off" ? "hidden" : ""}>${field("client_rate", "Requests / second per client", String(p.requests_per_second), "number", 'required min="1" max="100000"')}${field("client_burst", "Client burst allowance", String(p.burst), "number", 'required min="1" max="1000000"')}${field("application_rate", "Requests / second per application", String(p.site_requests_per_second), "number", 'required min="1" max="1000000"')}${field("application_burst", "Application burst allowance", String(p.site_burst), "number", 'required min="1" max="2000000"')}<small>Rate budgets follow System rate-state settings: Local is per replica; Redis/Dragonfly is shared. Burst must be at least the configured requests per second.</small></div>${mode("bot_mode", "Anti-bot protection", p.bot_mode)}<small>Observe first and tune for your application; legitimate tools can look automated.</small>${botChallengeMarkup(p.bot_challenge)}</div><details class="advanced"><summary>Client identity, trusted proxies and exemptions</summary><div ${policies.length ? "hidden" : ""}>${check("empty_user_agent", "Flag requests without a User-Agent header", p.block_empty_user_agent)}</div>${protectionOptions(p, addressInventory)}</details>`;
-}
-async function siteForm(site?: Site, certificate?: Certificate) {
-  const initialPolicies = site
-    ? []
-    : await api<
-        {
-          id: number;
-          built_in?: boolean;
-          built_in_key?: string;
-          spec: { name: string; mode: string };
-        }[]
-      >("/policies");
-  const defaultInitialPolicy =
-    initialPolicies.find(
-      (p) => p.built_in_key === "baseline-protection-observe",
-    ) || initialPolicies.find((p) => p.built_in && p.spec.mode === "observe");
-  const c = site
-    ? state.certs.find((c) => c.id === site.certificate_id)
-    : certificate;
-  openEditor(
-    site ? "Edit application" : "Connect an application",
-    `<p class="form-intro">Choose the domain visitors will use and the address where your application runs.</p><form id="site-form">${site?.recovery_pending ? '<div class="notice">Recovery pending: restore the missing items or waive them in the application recovery checklist before enabling routing.</div>' : ""}${field("name", "Name", site?.name || c?.name || "", "text", 'required maxlength="120" placeholder="My application"')}${field("hostnames", "Domains", site?.hostnames.join(", ") || c?.domains.filter((h) => !h.includes("*")).join(", ") || "", "text", 'required placeholder="app.example.com"')}<small>Separate multiple domains with commas.</small>${field("upstream", "Upstream URL", site?.upstream || "", "url", 'required placeholder="http://192.168.1.20:3000"')}${upstreamCheckMarkup(site?.upstream_tls)}<label class="field" for="site-traffic-profile">Endpoint type</label><select id="site-traffic-profile" name="traffic_profile"><option value="web" ${!site?.traffic_profile || site.traffic_profile === "web" ? "selected" : ""}>Website · browser protection and optional CAPTCHA</option><option value="api" ${site?.traffic_profile === "api" ? "selected" : ""}>API · JSON denials, no browser CAPTCHA</option><option value="streaming" ${site?.traffic_profile === "streaming" ? "selected" : ""}>SSE / streaming API · immediate chunk forwarding</option></select><small>Policies control signatures and body limits for every type. Website supports selective CAPTCHA. API and SSE return JSON denials without browser challenges or browser-header scoring. API responses use optional bounded inspection; SSE forwards chunks immediately and inspections can stop future output, not recall sent bytes. Binary gRPC and WebSocket messages are not body-inspected.</small><p class="muted">Streaming inspection windows and connection limits are configured in the assigned policy.${site && site.stream_window_bytes !== 8192 ? ` Legacy host window: ${(site.stream_window_bytes || 8192) / 1024} KiB, used only when the policy has no override.` : ""}</p><div class="form-divider"></div><label class="field" for="site-certificate">TLS certificate</label><select id="site-certificate" name="certificate_id"><option value="">HTTP only · no certificate</option>${state.certs
-      .filter((v) => v.validity === "valid" || v.id === site?.certificate_id)
-      .map(
-        (v) =>
-          `<option value="${v.id}" ${v.id === c?.id ? "selected" : ""}>${esc(v.name)} · ${esc(v.domains.join(", "))}${v.validity !== "valid" ? " (expired)" : ""}</option>`,
-      )
-      .join(
-        "",
-      )}</select>${check("redirect_https", "Redirect HTTP to HTTPS", site?.redirect_https ?? Boolean(c), c ? "" : "disabled")}${!site ? `<label class="field">Initial protection policy<select name="initial_policy_id" aria-label="Initial protection policy"><option value="0" ${defaultInitialPolicy ? "" : "selected"}>Local application settings · no policy assignment</option>${initialPolicies.map((p) => `<option value="${p.id}" ${p.id === defaultInitialPolicy?.id ? "selected" : ""}>${esc(p.spec.name)} · ${esc(p.spec.mode)}</option>`).join("")}</select></label><small>New applications start with Baseline protection (Observe), which records matches without blocking. Choose another policy or no policy before saving. Policy assignment replaces local bot/flood and standalone-rule activation. Manage later assignments in Policies.</small>` : ""}${siteProtectionMarkup(site?.protection || defaultProtection, site?.policies || [])}${headerMarkup(site?.headers)}<details class="advanced"><summary>Advanced settings</summary>${check("preserve_host", "Preserve the original Host header", site?.preserve_host ?? true)}${check("enabled", "Enable routing", site?.enabled ?? true)}<div class="form-divider"></div><label class="field" for="site-block-title">Visitor block page</label><small>Website visitors denied by a security policy see a small page carrying a request ID they can quote for support. Add optional contact details in plain text.</small>${field("block_title", "Page title", site?.block_title || "", "text", 'maxlength="80" placeholder="Access denied — example service"')}${field("block_contact", "Contact line", site?.block_contact || "", "text", 'maxlength="200" placeholder="security@example.com"')}${field("block_reference", "Reference line", site?.block_reference || "", "text", 'maxlength="80" placeholder="Reference to quote when contacting support"')}</details>${actions("Save application")}</form>`,
-  );
-  const select = document.getElementById(
-    "site-certificate",
-  ) as HTMLSelectElement;
-  select.addEventListener("change", () => {
-    const redirect = document.querySelector<HTMLInputElement>(
-      "[name=redirect_https]",
-    )!;
-    redirect.disabled = !select.value;
-    redirect.checked = Boolean(select.value);
-  });
-  document
-    .getElementById("site-flood_mode")!
-    .addEventListener("change", (e) => {
-      document.getElementById("site-flood-rates")!.hidden =
-        (e.target as HTMLSelectElement).value === "off";
-    });
-  bindHeaderEditor(document.getElementById("site-form") as HTMLFormElement);
-  bindUpstreamCheck(
-    document.getElementById("site-form") as HTMLFormElement,
-    api,
-  );
-  formHandler("site-form", async (f) => {
-    await api("/sites" + (site ? "/" + site.id : ""), site ? "PUT" : "POST", {
-      ...(!site
-        ? { initial_policy_id: Number(f.get("initial_policy_id")) || 0 }
-        : {}),
-      name: f.get("name"),
-      hostnames: names(f.get("hostnames")),
-      upstream: f.get("upstream"),
-      upstream_tls: readUpstreamTLS(f),
-      traffic_profile: f.get("traffic_profile"),
-      stream_window_bytes: site?.stream_window_bytes || 8192,
-      block_title: String(f.get("block_title") || ""),
-      block_contact: String(f.get("block_contact") || ""),
-      block_reference: String(f.get("block_reference") || ""),
-      certificate_id: f.get("certificate_id")
-        ? Number(f.get("certificate_id"))
-        : null,
-      redirect_https: f.has("redirect_https"),
-      preserve_host: f.has("preserve_host"),
-      enabled: f.has("enabled"),
-      headers: readHeaders(
-        document.getElementById("site-form") as HTMLFormElement,
-      ),
-      protection: {
-        mode: String(f.get("flood_mode")),
-        bot_mode: String(f.get("bot_mode")),
-        bot_challenge: readBotChallenge(f),
-        requests_per_second: Number(f.get("client_rate")),
-        burst: Number(f.get("client_burst")),
-        site_requests_per_second: Number(f.get("application_rate")),
-        site_burst: Number(f.get("application_burst")),
-        block_empty_user_agent: f.has("empty_user_agent"),
-        ...readProtectionOptions(f),
-      },
-    });
-    closeEditor();
-    await refresh();
-    notice(
-      "Application saved. Changes reach replicas during their next configuration refresh.",
-    );
-  });
-}
+const siteForm = makeApplicationForm({
+  api,
+  state: () => state,
+  inventory: () => addressInventory,
+  openEditor,
+  closeEditor,
+  formHandler,
+  notice: (m) => notice(m),
+  refresh,
+});
 type FixPolicy = {
   id: number;
   revision: number;

@@ -340,6 +340,215 @@ const http = require("node:http");
       await context.close();
       console.log("PASS: " + scenario);
     }
+    // Application onboarding: keyboard-only create and policy assignment in one flow.
+    {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      const writes = [];
+      const policies = [
+        {
+          id: 3,
+          revision: 1,
+          built_in: true,
+          built_in_key: "baseline-protection-observe",
+          spec: { name: "Baseline protection (Observe)", mode: "observe" },
+          applications: [],
+        },
+      ];
+      const local = {
+        mode: "off",
+        bot_mode: "off",
+        requests_per_second: 20,
+        burst: 60,
+        site_requests_per_second: 1000,
+        site_burst: 2000,
+        trusted_proxies: [],
+        flood_exempt_cidrs: [],
+        bot_exempt_cidrs: [],
+      };
+      let sites = [];
+      await page.route("**/api/**", async (route) => {
+        const req = route.request(),
+          url = new URL(req.url()),
+          p = url.pathname;
+        let json = [],
+          status = 200;
+        if (p === "/api/setup") json = { setup_required: false };
+        if (p === "/api/me") json = { username: "onboarding-test", csrf: "fixture", role: "owner" };
+        if (p === "/api/status") json = { database_available: true, configuration_version: 1 };
+        if (p === "/api/policies") json = policies;
+        if (p === "/api/sites" && req.method() === "POST") {
+          const body = req.postDataJSON();
+          writes.push({ p, body });
+          const policy = policies.find((item) => item.id === body.initial_policy_id);
+          const site = {
+            id: 7,
+            name: body.name,
+            hostnames: body.hostnames,
+            upstream: body.upstream,
+            enabled: body.enabled,
+            certificate_id: body.certificate_id,
+            preserve_host: body.preserve_host,
+            redirect_https: body.redirect_https,
+            protection: local,
+            traffic_profile: body.traffic_profile,
+            protection_status: policy
+              ? {
+                  state: "watching",
+                  reason: "Request inspection records matches and allows traffic for every client.",
+                  scopes: [
+                    {
+                      addresses: [],
+                      level: "watching",
+                      reason: "Request inspection is in Observe mode.",
+                      policies: [
+                        {
+                          id: policy.id,
+                          name: policy.spec.name,
+                          revision: policy.revision,
+                          mode: policy.spec.mode,
+                          priority: 10000,
+                        },
+                      ],
+                    },
+                  ],
+                }
+              : { state: "unprotected", reason: "No policy is assigned.", scopes: [] },
+          };
+          sites.push(site);
+          if (policy) policy.applications.push({ site_id: 7, source_cidrs: [], priority: 10000 });
+          json = { id: 7 };
+        }
+        if (p === "/api/sites" && req.method() === "GET") {
+          const rows = sites.map((s) => ({
+            ...s,
+            policies: policies.flatMap((policy) =>
+              policy.applications
+                .filter((a) => a.site_id === s.id)
+                .map((a) => ({
+                  id: policy.id,
+                  name: policy.spec.name,
+                  mode: policy.spec.mode,
+                  revision: policy.revision,
+                  source_cidrs: a.source_cidrs,
+                  priority: a.priority,
+                })),
+            ),
+          }));
+          json = url.searchParams.get("include_totals")
+            ? {
+                applications: rows,
+                protection_totals: {
+                  protected: 0,
+                  watching: rows.length,
+                  partial: 0,
+                  unprotected: 0,
+                  off: 0,
+                },
+              }
+            : rows;
+        }
+        if (p === "/api/dashboard")
+          json = {
+            minutes: 15,
+            site_id: Number(url.searchParams.get("site_id")) || 0,
+            at: new Date().toISOString(),
+            dropped_logs: 0,
+            reporting_replicas: 1,
+            connections: 0,
+            inflight: 0,
+            systems: [],
+            geo_updated_at: null,
+            totals: {
+              requests: 0,
+              blocked: 0,
+              flagged: 0,
+              exempt: 0,
+              errors: 0,
+              rps: 0,
+              clients: 0,
+              mean_duration_ms: 0,
+            },
+            series: [],
+            countries: [],
+            statuses: [],
+            response_statuses: [],
+            signals: [],
+            recent: [],
+          };
+        if (p === "/api/application-declarations/7")
+          json = { site_id: 7, revision: 0, declarations: [] };
+        if (p === "/api/protection-settings")
+          json = sites.map((site) => ({ site_id: site.id, settings: local }));
+        await route.fulfill({ status, json });
+      });
+      await page.goto(base + "/#applications");
+      await page.getByRole("heading", { name: "Applications", exact: true }).waitFor();
+      await page
+        .getByRole("heading", { name: "Connect it. Choose protection. Verify traffic.", exact: true })
+        .waitFor();
+      const focused = (selector) =>
+        page.evaluate((sel) => Boolean(document.activeElement?.matches(sel)), selector);
+      const tabTo = async (selector, attempts = 180) => {
+        for (let i = 0; i < attempts; i++) {
+          await page.keyboard.press("Tab");
+          if (await focused(selector)) return true;
+        }
+        return false;
+      };
+      assert.ok(await tabTo('button[data-action="new-site"]'), "keyboard reaches Add application");
+      await page.keyboard.press("Enter");
+      await page.locator("#site-form").waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("name")), "name");
+      await page.keyboard.type("Keyboard app");
+      const tabToName = async (name, attempts = 80) => {
+        for (let i = 0; i < attempts; i++) {
+          await page.keyboard.press("Tab");
+          if (
+            await page.evaluate(
+              (value) => document.activeElement?.getAttribute("name") === value,
+              name,
+            )
+          )
+            return true;
+        }
+        return false;
+      };
+      assert.ok(await tabToName("hostnames"), "keyboard reaches Domains");
+      await page.keyboard.type("keyboard.example.test");
+      assert.ok(await tabToName("upstream"), "keyboard reaches Upstream URL");
+      await page.keyboard.type("http://192.0.2.10:8080");
+      assert.ok(await tabTo('button[data-site-step-next]'), "keyboard reaches Continue");
+      await page.keyboard.press("Enter");
+      await page.locator('[data-site-step="protection"]').waitFor();
+      assert.equal(
+        await page.evaluate(() => document.activeElement?.getAttribute("name")),
+        "initial_policy_id",
+      );
+      assert.equal(await page.getByLabel("Initial protection policy").inputValue(), "3");
+      assert.match(
+        await page.locator("[data-initial-policy-summary]").innerText(),
+        /New applications start with Baseline protection \(Observe\): matches are recorded without blocking\./,
+      );
+      assert.ok(await tabTo('button[type="submit"]'), "keyboard reaches Save application");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => !document.querySelector("#editor")?.open);
+      await page.locator("#application-list tr").filter({ hasText: "Keyboard app" }).waitFor();
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].body.name, "Keyboard app");
+      assert.deepEqual(writes[0].body.hostnames, ["keyboard.example.test"]);
+      assert.equal(writes[0].body.initial_policy_id, 3);
+      await page.goto(base + "/#applications/7");
+      await page.getByRole("heading", { name: "Recent traffic", exact: true }).waitFor();
+      const assigned = await page.locator("#application-protection").innerText();
+      assert.match(assigned, /Baseline protection \(Observe\)/);
+      assert.doesNotMatch(assigned, /Local application settings/);
+      assert.deepEqual(errors, []);
+      await context.close();
+      console.log("PASS: keyboard-only application onboarding assigns the Observe baseline in one flow");
+    }
   } finally {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));

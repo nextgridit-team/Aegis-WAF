@@ -1217,6 +1217,32 @@ input[type="checkbox"] {
   padding-top: var(--space-5);
   border-top: 1px solid var(--line);
 }
+#editor:has(#site-form) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#editor:has(#site-form) .dialog-body {
+  overflow: auto;
+  min-height: 0;
+  padding-bottom: 0;
+}
+.site-form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: var(--space-5) calc(-1 * var(--space-6)) 0;
+  padding: var(--space-4) var(--space-6);
+  background: var(--surface-raised);
+}
+.field-help {
+  margin-top: var(--space-2);
+}
+.field-help a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--space-5);
+}
 .split-actions {
   justify-content: space-between;
 }
@@ -1725,6 +1751,15 @@ input[type="checkbox"] {
   }
   .dialog-body {
     padding: var(--space-4) var(--space-5) var(--space-5);
+  }
+  #editor:has(#site-form) .dialog-body {
+    padding-bottom: 0;
+  }
+  .site-form-actions {
+    margin-left: calc(-1 * var(--space-5));
+    margin-right: calc(-1 * var(--space-5));
+    padding-left: var(--space-5);
+    padding-right: var(--space-5);
   }
   dialog > #form-message {
     padding-left: var(--space-5);

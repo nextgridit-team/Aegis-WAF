@@ -2,7 +2,7 @@
 
 Open **Applications** to see routing, TLS and default protection together. This replaces the former Proxy hosts inventory; existing `#proxy-hosts` and `#sites` bookmarks still open Applications. The underlying proxy-host API and configuration are unchanged.
 
-Search by application name, domain or upstream. Use **Needs attention** to find enabled applications without active inspection, missing or expired certificates, certificates expiring within 14 days and upstream problems; applications without protection are named first. **Routing paused** filters disabled applications. Protection state comes from the server as described below; certificate and upstream issues are separate badges. These are configuration checks, not a public reachability or security assessment.
+Search by application name, domain or upstream. Use **Needs attention** to find enabled applications without active inspection, missing or expired certificates, certificates expiring within 14 days and upstream problems; applications without protection are named first. **Routing paused** filters disabled applications. Protection state comes from the server as described below; certificate and upstream issues are separate badges. A missing TLS assignment (HTTP only) or a certificate reference that cannot be loaded uses a neutral attention badge; an expired certificate keeps the danger badge. These are configuration checks, not a public reachability or security assessment.
 
 ![Applications overview with routing, TLS, protection and attention items, using synthetic fixture data](screenshots/applications-overview.png)
 
@@ -10,7 +10,7 @@ Search by application name, domain or upstream. Use **Needs attention** to find 
 
 ## Connect and verify
 
-The empty inventory links to certificate issuance and PEM upload. **Add application** opens the existing configuration form, including **Test upstream** and the initial protection policy selector. New applications default to the built-in Observe baseline regardless of which administrator creates them; choose another policy in the selector to change that, or no policy when creating through the API with `initial_policy_id: 0`. Certificate issuance also retains **Connect site**, which fills in the issued certificate and domains.
+The empty inventory links to certificate issuance and PEM upload. **Add application** opens a two-step form: **Connection** covers the name, domains, upstream (with **Test upstream**), endpoint type, TLS certificate and HTTPS settings; **Protection** covers the initial policy, local settings and advanced settings. The primary action remains visible at the bottom of both steps, and Continue validates the current step before moving on. New applications default to the built-in Observe baseline regardless of which administrator creates them and the policy selector states the selected mode's effect in one sentence; choose another policy to change that, or no policy when creating through the API with `initial_policy_id: 0`. Inline helper text stays to one sentence at rest, with a Details link into the built-in help mirror for the longer semantics. Certificate issuance also retains **Connect site**, which fills in the issued certificate and domains.
 
 After saving, open the application by name or choose **Open**. Review its public domains, upstream, certificate, client-IP source and component exemptions. Configure client DNS and listener ports, send a request, then choose **Refresh** to inspect recorded traffic. An empty request window does not establish whether the application is reachable.
 
