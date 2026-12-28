@@ -4,6 +4,8 @@
 
 New to the terminology? Open the dashboard’s **Help & glossary**, or read the [plain-language glossary](glossary.md). Click **?** beside a setting for a short explanation and its detailed guide.
 
+For everything Aegis does in technical terms, read [Features and technical overview](features.md).
+
 Start in **[Applications](applications.md)** to review routing, certificates, effective protection and recent requests for one application, or to connect your first application.
 
 ## Install and operate
@@ -12,6 +14,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Protect your first application                                               | [Guided setup](getting-started.md)                                                        |
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
+| Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
 | Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
 | Pull images and plan upgrades or rollback                                    | [Update and recover](updating.md) · [Image publishing](image-builds.md)                   |
 | Understand replicas, cached configuration and database failure               | [Architecture](architecture.md) · [Optional sealed recovery cache](snapshot-cache.md)     |

@@ -40,6 +40,7 @@ export type Certificate = {
   pending_dns_cleanup?: boolean;
   renew_before_days?: number | null;
   renewal_due_at?: string | null;
+  renewal_source?: "ca" | "default" | "manual" | null;
   id: number;
   name: string;
   origin: string;
