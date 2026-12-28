@@ -57,6 +57,7 @@ import {
 } from "./policy-page";
 import { makeAlertsPage } from "./alerts";
 import { makeSystemPage } from "./system";
+import { makeCloudflarePage } from "./cloudflare";
 import { makeAccountPage } from "./account";
 import { makeAgentAccess } from "./agent-access";
 import { makeProposalsPage } from "./proposals";
@@ -527,6 +528,7 @@ async function render() {
   if (page === "live-map") await livePageUI.mount(view);
   if (page === "application-access") await applicationAccessPage.render(view);
   if (page === "ai") await aiPage.render(view);
+  if (page === "cloudflare") await cloudflarePage.render(view);
   if (page === "proposals") await proposalsPage.render(view);
   if (page === "system") await systemPage.render(view);
   if (page === "account") await accountPage.render(view);
@@ -639,6 +641,7 @@ async function poll() {
     page === "traffic" ||
     page === "live-map" ||
     page === "ai" ||
+    page === "cloudflare" ||
     page === "system" ||
     page === "alerts" ||
     page === "requests" ||
@@ -899,6 +902,7 @@ root.addEventListener("click", async (e) => {
     id = Number(b.dataset.id);
   try {
     if (await addressUI.handle(action, id)) return;
+    if (await cloudflarePage.handle(action, id)) return;
     if (await policyPage.handle(action, id, b)) return;
     if (await signatureSetsUI.handle(action, b.dataset.id || "")) return;
     if (await feedsUI.handle(action, id)) return;
@@ -1136,6 +1140,16 @@ const applicationAccessPage = makeApplicationAccess({
   closeEditor,
 });
 const systemPage = makeSystemPage({ api, formHandler, notice, handleError });
+const cloudflarePage = makeCloudflarePage({
+  api,
+  formHandler,
+  notice,
+  handleError,
+  openEditor,
+  closeEditor,
+  refresh,
+  canManage: () => role !== "read_only",
+});
 const accountPage = makeAccountPage({
   api,
   formHandler,
