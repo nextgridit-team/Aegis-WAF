@@ -22,13 +22,13 @@ const (
 
 // ServerListenerConfig selects the production listener layers for one
 // listener. ProxyProtocol applies only to the public roles; the management
-// listener never takes a PROXY protocol header. ManagementTLS enables TLS on
-// the management role only.
+// listener never takes a PROXY protocol header. ManagementTLS selects whether
+// and how the management role terminates TLS.
 type ServerListenerConfig struct {
 	Role           ListenerRole
 	Addr           string
 	ProxyProtocol  bool
-	ManagementTLS  bool
+	ManagementTLS  ManagementTLSMode
 	MaxHeaderBytes int
 }
 
@@ -63,7 +63,11 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 		ConnContext:       a.ConnectionContext,
 	}
 	if cfg.Role == RoleManagement {
-		srv.Handler = withFramingRequestDone(WithTLSState(a.Management()))
+		management := a.Management()
+		if cfg.ManagementTLS == ManagementTLSAuto {
+			management = redirectManagementPlaintext(management)
+		}
+		srv.Handler = withFramingRequestDone(WithTLSState(management))
 	} else {
 		srv.ConnState = a.ConnectionState
 	}
@@ -76,7 +80,7 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 	case cfg.Role == RolePublicHTTPS:
 		base = NewFingerprintListener(base)
 		tlsConfig = a.TLSConfig()
-	case cfg.Role == RoleManagement && cfg.ManagementTLS:
+	case cfg.Role == RoleManagement && cfg.ManagementTLS != ManagementTLSOff:
 		tlsConfig = a.ManagementTLSConfig()
 	}
 	if tlsConfig == nil {
@@ -85,6 +89,9 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 	tlsConfig.NextProtos = []string{"h2", "http/1.1"}
 	srv.TLSConfig = tlsConfig
 	srv.Protocols = negotiatedProtocols()
+	if cfg.Role == RoleManagement && cfg.ManagementTLS == ManagementTLSAuto {
+		return NewAutoTLSRequestFramingListener(base, tlsConfig, options...), srv
+	}
 	return NewTLSRequestFramingListener(base, tlsConfig, options...), srv
 }
 

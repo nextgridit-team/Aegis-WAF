@@ -181,6 +181,7 @@ type App struct {
 	dnsWait                       func(context.Context, string, string) error
 	dnsTransport                  http.RoundTripper
 	cfg                           Config
+	autoTLS                       managementAutoTLS
 	db                            *pgxpool.Pool
 	active                        atomic.Pointer[snapshot]
 	dbOK                          atomic.Bool
@@ -373,6 +374,9 @@ func (a *App) Background(ctx context.Context) {
 			if a.canaryRollbackCheckDue(time.Now()) {
 				a.rollbackTriggeredCanaries(c)
 			}
+			if _, certErr := a.ensureManagementAutoCertificate(c); certErr != nil {
+				slog.Warn("automatic management TLS certificate unavailable; retaining the last certificate", "error", certErr)
+			}
 			if e = a.sweepOverlays(c); e == nil {
 				e = a.refresh(c)
 			}
@@ -380,7 +384,7 @@ func (a *App) Background(ctx context.Context) {
 		a.dbOK.Store(e == nil)
 		cancel()
 		if e != nil {
-			slog.Warn("database refresh unavailable; retaining last snapshot")
+			slog.Warn("database refresh unavailable; retaining last snapshot", "reason", databaseFailureReason(a.cfg, e))
 		}
 		select {
 		case <-ctx.Done():

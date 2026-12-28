@@ -93,9 +93,11 @@ If a CDN or caching proxy sits in front of the management console, the first upd
 
 The bootstrap script creates four files in `secrets/`: `database_url`, `postgres_password`, `encryption_key` and `bootstrap_secret`. It refuses to overwrite a nonempty directory. Keep existing material when restarting or updating an installation.
 
+When `/config` is mounted and writable (common in app-store and container templates), Aegis can start without the script: on first start it creates a missing `encryption_key` and `bootstrap_secret` in `/config`, readable only by its own user (mode 0600). Values set in the environment always win over these files, and existing files are never overwritten. Read the setup code from `/config/bootstrap_secret`; it is not written to the container log and is useless once the first administrator exists. A database that already holds encrypted data is never given a new key: if the key is missing or cannot decrypt the stored data, Aegis stops with a clear message. The container still runs as any non-root user ID with a read-only root filesystem; only `/config` and `/tmp` need to be writable.
+
 The host secret directory has mode 0700; individual mounted files have mode 0444 so a platform-assigned non-root UID can read its container mounts. Keep the host directory private and mount only the secrets each service needs. No persistent application volume is required by the default deployment; PostgreSQL uses the named `postgres` volume.
 
-Open `http://localhost:9090` on the Docker host, read `secrets/bootstrap_secret` locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
+Open `http://localhost:9090` on the Docker host, read `secrets/bootstrap_secret` (or `/config/bootstrap_secret`) locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
 
 ## Listener mappings
 
@@ -123,14 +125,19 @@ PostgreSQL is not published on a host port by the supplied Compose file. The app
 
 The default loopback binding is for a browser on the Docker host. A browser on another computer cannot reach it through that computer's `localhost` address. Remote management requires HTTPS: Aegis sets Secure session cookies for every non-loopback management hostname/IP. A plain HTTP LAN URL may display the sign-in page but cannot retain the session.
 
-The cookie behavior is not the whole risk. Serving the management listener plaintext on a non-loopback bind puts the administrator password in the setup and login requests, the session cookie value in every subsequent request, and MCP agent bearer keys in every agent call onto the wire in cleartext, where anything on that network path can read them — browsers dropping the Secure cookie stops the session, not the leaks. When `MANAGEMENT_TLS` is disabled and `MANAGEMENT_ADDR` binds beyond loopback (including the container default `:9090`, which listens on every container interface), Aegis logs a startup warning and shows a banner on the dashboard. The warning clears only when the listener itself stops serving plaintext to other machines: bind `MANAGEMENT_ADDR` to a loopback address, or enable native management TLS as below. Publishing the port on a loopback host address (the Compose default `127.0.0.1:9090:9090` mapping) does not change the container-side bind, so it does not clear the banner, and a TLS-terminating proxy protects the traffic while leaving the banner in place — Aegis cannot verify encryption that happens outside the listener.
+The cookie behavior is not the whole risk. Serving the management listener plaintext on a non-loopback bind puts the administrator password in the setup and login requests, the session cookie value in every subsequent request, and MCP agent bearer keys in every agent call onto the wire in cleartext, where anything on that network path can read them — browsers dropping the Secure cookie stops the session, not the leaks. When `MANAGEMENT_TLS` is disabled and `MANAGEMENT_ADDR` binds beyond loopback (including the container default `:9090`, which listens on every container interface), Aegis logs a startup warning and shows a banner on the dashboard. The warning clears only when the listener itself stops serving plaintext to other machines: bind `MANAGEMENT_ADDR` to a loopback address, or enable native management TLS (`auto` or `true`) as below. Publishing the port on a loopback host address (the Compose default `127.0.0.1:9090:9090` mapping) does not change the container-side bind, so it does not clear the banner, and a TLS-terminating proxy protects the traffic while leaving the banner in place — Aegis cannot verify encryption that happens outside the listener.
 
-There are two supported paths:
+There are three supported paths:
 
 1. **An existing HTTPS reverse proxy.** Give management its own DNS hostname and trusted certificate. Route it directly to the separate management listener on port 9090, preserving the browser's Host header, including its port when applicable. Keep the backend private and reachable only by that proxy. The browser must use the HTTPS hostname. Do not publish management paths through Aegis's protected application listeners. This path can provide HTTPS for first-run setup.
-2. **Native management HTTPS.** First complete setup through the local browser or the existing HTTPS management proxy. In Certificates, upload or request a valid certificate covering the management DNS name. A public CA certificate can be obtained using Cloudflare DNS-01 without an existing public application route. Then enable native management TLS as described below.
+2. **Native management HTTPS from the first start (`MANAGEMENT_TLS=auto`).** With no stored certificate, Aegis serves the management listener over HTTPS immediately using a self-signed certificate generated on first start. Its private key is stored encrypted in PostgreSQL like other certificate keys, so the certificate survives restarts, is shared by replicas and is renewed before it expires. It answers access by hostname and by IP address, where the browser sends no server name. Browsers show a certificate warning until the certificate is trusted; compare the SHA-256 fingerprint in the browser's certificate details with the listener's:
+   ```sh
+   openssl s_client -connect <management-host>:9090 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+   ```
+   Accept the warning once per browser to reach setup and sign in. Plain HTTP on that port answers with a redirect to HTTPS on the same host and port; it never serves the sign-in page or accepts a password. To replace the self-signed certificate, upload or request a certificate covering the management hostname under Certificates; a matching stored certificate takes over on the next connection without a restart, and the self-signed one remains only as the fallback for addresses and names it does not cover. Setting `MANAGEMENT_TLS=true` afterwards requires stored certificate coverage on every connection.
+3. **Native management HTTPS with a stored certificate (`MANAGEMENT_TLS=true`).** First complete setup through the local browser or the existing HTTPS management proxy. In Certificates, upload or request a valid certificate covering the management DNS name. A public CA certificate can be obtained using Cloudflare DNS-01 without an existing public application route. Then enable native management TLS as described below.
 
-Native TLS selects a valid certificate from PostgreSQL by management SNI, independently of application hostname assignments. It does not mint an automatic bootstrap/self-signed certificate. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
+Native TLS selects a valid certificate from PostgreSQL by management SNI, independently of application hostname assignments. `MANAGEMENT_TLS=true` does not mint an automatic certificate and needs a matching stored certificate before it serves HTTPS; `MANAGEMENT_TLS=auto` adds the self-signed fallback described above. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
 
 Create a deployment-local overlay named `compose.management-tls.yaml`:
 
@@ -141,7 +148,7 @@ services:
       MANAGEMENT_TLS: "true"
 ```
 
-Set a LAN binding in the deployment's `.env`, replacing the example with the Docker host's actual address:
+Replace `true` with `auto` in the overlay to serve HTTPS with the self-signed fallback from the first start. Set a LAN binding in the deployment's `.env`, replacing the example with the Docker host's actual address:
 
 ```dotenv
 MANAGEMENT_PUBLISH=192.168.1.10:9090
@@ -197,15 +204,16 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 
 | Application environment                       | Required / default                                                                                                  |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL` or `DATABASE_URL_FILE`         | Required PostgreSQL URL; use `sslmode=verify-full` for verified remote TLS                                          |
-| `ENCRYPTION_KEY` or `ENCRYPTION_KEY_FILE`     | Required base64 encoding of exactly 32 random bytes                                                                 |
+| `DATABASE_URL` or `DATABASE_URL_FILE`         | Required unless the separate settings below are used; PostgreSQL URL, use `sslmode=verify-full` for verified remote TLS |
+| `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` or `DATABASE_PASSWORD_FILE` | Alternative to `DATABASE_URL`; port defaults to `5432`, the password is used literally so any character works, and mixing this form with `DATABASE_URL` or `DATABASE_URL_FILE` is refused |
+| `ENCRYPTION_KEY` or `ENCRYPTION_KEY_FILE`     | Required unless generated in `/config`; base64 encoding of exactly 32 random bytes                                    |
 | `ENCRYPTION_KEY_ID`                           | `primary`; must match the stored key identifier and other replicas                                                  |
 | `ENCRYPTION_KEY_PREVIOUS`                     | Unset; read-only previous-key ring for rotation, `id:base64` pairs, at most 4 (see below)                            |
-| `BOOTSTRAP_SECRET` or `BOOTSTRAP_SECRET_FILE` | Required; at least 32 characters, used for first-run setup                                                          |
+| `BOOTSTRAP_SECRET` or `BOOTSTRAP_SECRET_FILE` | Required unless generated in `/config`; at least 32 characters, used for first-run setup                             |
 | `HTTP_ADDR`                                   | `:8080`                                                                                                             |
 | `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
 | `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
-| `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate                                             |
+| `MANAGEMENT_TLS`                              | `false`; `false` serves plaintext, `true` requires a stored matching certificate, `auto` adds a self-signed certificate generated on first start |
 | `PROXY_PROTOCOL`                              | `false`; when set, the public HTTP and HTTPS listeners require a PROXY protocol v1/v2 header on every connection (see [headers and CIDRs](headers-and-cidrs.md)) |
 | `MANAGED_ENGINE_MEMORY`                       | `4294967296`; memory budget for compiled managed-signature engines, 67108864–68719476736 bytes (see below)          |
 | `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
@@ -218,11 +226,11 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `FORWARD_ALLOW_LINK_LOCAL`                    | `false`; when set, the forwarding dial skips the refused-destination guard entirely (see [Upstreams](upstreams.md)) |
 | `FORWARD_USE_ENV_PROXY`                       | `false`; route forwarded traffic through `HTTP(S)_PROXY` when set                                                   |
 
-Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Changing the key or key identifier requires the rotation procedure below; changing either alone strands the rows it sealed.
+Set these in the container environment through your deployment configuration. Defining both a secret variable and its `_FILE` variant is an error, and an empty setting counts as not set so app-store forms can pass empty fields. When `/config` exists and is writable, a missing `encryption_key` or `bootstrap_secret` is created there on first start; environment values always win. Only bootstrap/operational configuration belongs here; application settings belong in PostgreSQL. Changing the key or key identifier requires the rotation procedure below; changing either alone strands the rows it sealed.
 
 ### PostgreSQL TLS
 
-`sslmode` in the database URL sets the transport level. `disable` sends no TLS; the supplied Compose deployment uses it for the private app-to-PostgreSQL container network. `require` encrypts the connection without verifying the server certificate, unless a root certificate is configured (`sslrootcert` or `~/.postgresql/root.crt`), in which case it verifies the certificate chain like `verify-ca`. `verify-ca` verifies the certificate chain against `sslrootcert` without checking the host name; with no root certificate configured it verifies the chain against the system roots and also checks the host name, like `verify-full`. `verify-full` verifies both the certificate chain and the host name. Use `sslmode=verify-full` with `sslrootcert` for verified remote PostgreSQL; `sslrootcert=system` verifies against the system roots and checks the host name.
+`sslmode` in the database URL sets the transport level. `disable` sends no TLS; the supplied Compose deployment uses it for the private app-to-PostgreSQL container network. `require` encrypts the connection without verifying the server certificate, unless a root certificate is configured (`sslrootcert` or `~/.postgresql/root.crt`), in which case it verifies the certificate chain like `verify-ca`. `verify-ca` verifies the certificate chain against `sslrootcert` without checking the host name; with no root certificate configured it verifies the chain against the system roots and also checks the host name, like `verify-full`. `verify-full` verifies both the certificate chain and the host name. Use `sslmode=verify-full` with `sslrootcert` for verified remote PostgreSQL; `sslrootcert=system` verifies against the system roots and checks the host name. The separate `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER` and `DATABASE_PASSWORD` form connects with `sslmode=disable`; use `DATABASE_URL` when TLS is required.
 
 ### Encryption key rotation
 
@@ -266,7 +274,7 @@ ACME workers poll every five seconds, coordinate using per-certificate session a
 
 ## Health and database outages
 
-`/livez` and `/readyz` exist only on the management listener. `/livez` reports that the process is alive. `/readyz` answers 200 once an active configuration is loaded and, when any enabled application's policy binding or open canary resolves a managed-signature engine, every distinct engine key has been loaded once since startup; a start from the sealed recovery cache follows the same rule, and a configuration change that becomes active while the load is still running is included before `/readyz` answers 200. A failed engine build is logged and counts as attempted, so one broken policy does not hold readiness back. Once a replica has reported ready, later configuration changes do not make `/readyz` fail again. Replicas with no enabled applications, or none using managed signatures, are ready as before. The image's built-in healthcheck supports its HTTP and native HTTPS modes. Authenticated `/api/status` reports refresh health, loaded version, log drops, worker panic counts and optional cache state.
+`/livez` and `/readyz` exist only on the management listener. `/livez` reports that the process is alive. `/readyz` answers 200 once an active configuration is loaded and, when any enabled application's policy binding or open canary resolves a managed-signature engine, every distinct engine key has been loaded once since startup; a start from the sealed recovery cache follows the same rule, and a configuration change that becomes active while the load is still running is included before `/readyz` answers 200. A failed engine build is logged and counts as attempted, so one broken policy does not hold readiness back. Once a replica has reported ready, later configuration changes do not make `/readyz` fail again. Replicas with no enabled applications, or none using managed signatures, are ready as before. The image's built-in healthcheck supports its HTTP, `MANAGEMENT_TLS=true` and `MANAGEMENT_TLS=auto` modes. Authenticated `/api/status` reports refresh health, loaded version, log drops, worker panic counts and optional cache state.
 
 | Condition                                           | Behavior                                                                                                                                                                |
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -282,7 +290,7 @@ SIGINT/SIGTERM stop accepting requests, allow up to 15 seconds for HTTP draining
 
 ## Backups and recovery
 
-Back up PostgreSQL plus the deployment's external encryption key, secret files and Compose/overlay settings. Protect the recovery copy of the encryption key separately from the database backup. Database dumps also contain unencrypted configuration, metadata and any retained evidence; protect them accordingly.
+Back up PostgreSQL plus the deployment's external encryption key, secret files and Compose/overlay settings. If `/config` is mounted, include that folder in the same backup: `encryption_key` there decrypts sealed values stored in the database (certificate private keys, saved credentials, TOTP secrets), so a database restore without the matching key loses them, and a restarted deployment refuses to create a new key over existing encrypted data. Restoring the key without the database loses the configuration it protects, so keep the two backups together and protect the recovery copy of the encryption key separately from the database backup. Database dumps also contain unencrypted configuration, metadata and any retained evidence; protect them accordingly.
 
 An example logical database backup, from the deployment directory:
 
@@ -290,6 +298,8 @@ An example logical database backup, from the deployment directory:
 umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
+
+If you mounted `/config`, copy it beside the dump in the same protected backup, for example `tar -C /path/to/data -czf aegis-waf-config.tgz config`. Restore both together.
 
 Use your normal PostgreSQL backup/restore process and test restoration into an isolated deployment with the original encryption key and matching key identifier. A backup taken mid-key-rotation also needs the previous key in `ENCRYPTION_KEY_PREVIOUS` until its rows re-seal (see [Encryption key rotation](#encryption-key-rotation)). Restore database state and deployment secrets together. A database dump alone cannot recover private keys; an optional snapshot cache is not a substitute for database backups. Do not rerun bootstrap generation to replace lost keys.
 
@@ -324,7 +334,7 @@ For updates, pull/recreate only the app while retaining the database and secrets
 
 | Symptom                                                            | Check                                                                                                                                        |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sign-in page loads but login does not persist on a LAN IP          | Use the HTTPS management hostname. Plain remote HTTP cannot retain Secure cookies.                                                           |
+| Sign-in page loads but login does not persist on a LAN IP          | Use HTTPS. `MANAGEMENT_TLS=auto` works by IP address or name after accepting the self-signed warning; otherwise use the HTTPS management hostname. Plain remote HTTP cannot retain Secure cookies. |
 | Bootstrap code rejected                                            | Use the file from this deployment and check whether an administrator already exists. The code does not reset an account.                     |
 | Port already allocated                                             | Change the deployment's publish variables or remove the conflicting listener. Preserve public port 80 reachability if using HTTP-01.         |
 | Public HTTP returns 421 or TLS handshake fails for an unknown name | Configure the exact application hostname and a valid covering certificate. Unknown hosts are intentionally rejected.                                     |
