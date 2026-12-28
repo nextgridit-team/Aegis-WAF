@@ -211,7 +211,7 @@ export function makeAlertsPage(c: Context) {
         "Alerts",
         "Send actionable notifications to your tools, your team or your own AI agent.",
       ) +
-      `<div class="form-actions" role="group" aria-label="Alert views">${[
+      `<div class="tab-bar" role="group" aria-label="Alert views">${[
         [
           "inbox",
           `Inbox · ${alerts.filter((a) => !a.acknowledged_at).length} need review`,
