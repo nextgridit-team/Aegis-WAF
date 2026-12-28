@@ -584,6 +584,12 @@ func (d *managedInspection) inspectBody(tx types.Transaction) (prefix, inspected
 	if exceeded, known := multipartPartLimitExceeded(d.request, inspected, d.options.ArgumentLimit); known && exceeded {
 		return d.rejectMultipartLimit(prefix)
 	}
+	// JSON object keys (json_key_inspection.go) join the arguments before the
+	// body is written, so the phase-2 rules read them with the body's own
+	// values; over a bound fails closed.
+	if reject, code := d.feedJSONKeyArguments(tx, inspected); reject {
+		return prefix, nil, true, code
+	}
 	interruption, _, e := tx.WriteRequestBody(inspected)
 	if e != nil {
 		d.result.Inspection = "invalid_request"
