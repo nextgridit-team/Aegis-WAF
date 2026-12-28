@@ -136,6 +136,9 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if limit, applied := app.ApplyContainerMemoryLimit(); applied {
+		slog.Info("runtime memory limit set from the container limit", "memory_limit_bytes", limit)
+	}
 	a, e := app.New(ctx, cfg)
 	if e != nil {
 		return e

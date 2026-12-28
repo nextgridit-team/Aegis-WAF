@@ -1976,7 +1976,7 @@ input[type="checkbox"] {
 
 dialog:has([data-signature-search]) { width:min(1040px,calc(100% - 32px)); }
 
-dialog:has(.request-detail) { width:min(1080px,calc(100% - 32px)); }
+#view.request-view { max-width:1080px; }
 .request-summary {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--space-4);margin:0;}
 .request-summary dt {font-size:var(--text-xs);color:var(--text-muted);}.request-summary dd {margin:var(--space-1) 0 0;overflow-wrap:anywhere;}
 .request-detail h3 {margin-top:var(--space-4);}
@@ -2002,6 +2002,8 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 
 
 .request-detail { min-width: 0; overflow-wrap: anywhere; }
+.request-view .request-context a { display: inline-flex; align-items: center; min-height: var(--space-5); }
+.request-view details > summary { min-height: var(--space-5); }
 
 
 
@@ -2037,14 +2039,16 @@ input[type="checkbox"][role="switch"]:focus-visible{outline:var(--focus-ring);ou
 }
 
 /* Guided policy workspace: native fields remain the serialization source. */
-dialog:has(#policy-form) { width:min(1180px,calc(100% - 32px)); }
-dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;background:var(--surface); }
+#view.policy-editor-view { max-width:1180px; }
+#view.policy-editor-view .policy-editor-nav { top: var(--space-4); }
+#policy-form summary,
+#policy-form .check { min-height: var(--space-5); }
 #policy-form [hidden] { display:none!important; }
 .policy-editor-workspace { display:grid;grid-template-columns:180px minmax(0,1fr);gap:var(--space-6);align-items:start; }
 .policy-editor-content { min-width:0; }
 .policy-editor-nav { position:sticky;top:92px;display:grid;gap:var(--space-2); }
 .policy-editor-nav button { display:flex;align-items:center;justify-content:flex-start;gap:var(--space-3);width:100%;text-align:left;padding:var(--space-3) var(--space-3);border:0;border-left:3px solid transparent;border-radius:0;background:transparent;color:var(--text-muted);font-size:var(--text-xs); }
-.policy-editor-nav button span { font-size:var(--text-xs);font-variant-numeric:tabular-nums;opacity:.7; }
+.policy-editor-nav button span { font-size:var(--text-xs);font-variant-numeric:tabular-nums; }
 .policy-editor-nav button[aria-current="true"] { color:var(--accent);border-left-color:var(--accent);background:var(--accent-tint);font-weight:650; }
 .policy-editor-nav button:focus-visible,.policy-mode-options button:focus-visible { outline:var(--focus-ring);outline-offset:var(--space-1); }
 .policy-live-summary { display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2) var(--space-5);padding:var(--space-4) 0 var(--space-5);margin-bottom:var(--space-4);border-bottom:1px solid var(--line);font-size:var(--text-xs);color:var(--text-muted); }
@@ -2052,7 +2056,7 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .policy-editor-section { padding-bottom:var(--space-6);margin-bottom:var(--space-6);border-bottom:1px solid var(--line);scroll-margin-top:100px;min-width:0; }
 .policy-editor-section:focus { outline:none; }
 .policy-section-heading { display:flex;gap:var(--space-3);align-items:baseline;margin-bottom:var(--space-5); }
-.policy-section-heading > span { font-size:var(--text-xs);letter-spacing:1px;color:var(--text-muted); }
+.policy-section-heading > span { flex-shrink:0;white-space:nowrap;font-size:var(--text-xs);letter-spacing:1px;color:var(--text-muted); }
 .policy-section-heading h3 { font-size:var(--text-lg);margin:0 0 var(--space-2); }
 .policy-section-heading p { margin:0;font-size:var(--text-xs);line-height:var(--leading-relaxed);color:var(--text-muted); }
 .policy-native-choice { display:none; }
@@ -2081,6 +2085,7 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
 .policy-save-bar > small { margin-right:auto;color:var(--text-muted);font-size:var(--text-xs); }
 #policy-form .form-grid { display:grid;gap:var(--space-3) var(--space-5);grid-template-columns:repeat(2,minmax(0,1fr)); }
 @media(max-width:850px) {
+ #view.policy-editor-view .policy-editor-nav { top: var(--space-2); }
  .policy-editor-workspace { grid-template-columns:minmax(0,1fr);gap:var(--space-4); }
  .policy-editor-nav { display:flex;overflow-x:auto;top:74px;z-index:11;background:var(--surface);padding:var(--space-2) 0;border-bottom:1px solid var(--line); }
  .policy-editor-nav button { flex:0 0 auto;width:auto;padding:var(--space-3) var(--space-3);border-left:0;border-bottom:2px solid transparent; }
@@ -2088,6 +2093,22 @@ dialog:has(#policy-form) > .dialog-heading { position:sticky;top:0;z-index:12;ba
  .policy-editor-section { scroll-margin-top:148px; }
 }
 @media(max-width:540px) {
+ #policy-form .form-grid { grid-template-columns:minmax(0,1fr); }
+ .policy-mode-options,.policy-mode-options:has(> button:nth-child(2):last-child) { grid-template-columns:minmax(0,1fr); }
+ .policy-mode-options button { display:grid;grid-template-columns:minmax(65px,.6fr) minmax(0,1.4fr);align-items:baseline;padding:var(--space-3); }
+ .policy-live-summary { align-items:flex-start;flex-direction:column;gap:var(--space-2); }
+ .policy-save-bar { flex-wrap:wrap; }
+ .policy-save-bar > small { flex-basis:100%; }
+}
+#view.policy-editor-view { container-type: inline-size; }
+@container (max-width: 850px) {
+ .policy-editor-workspace { grid-template-columns:minmax(0,1fr);gap:var(--space-4); }
+ .policy-editor-nav { display:flex;overflow-x:auto;top:var(--space-2);z-index:11;background:var(--surface);padding:var(--space-2) 0;border-bottom:1px solid var(--line); }
+ .policy-editor-nav button { flex:0 0 auto;width:auto;padding:var(--space-3) var(--space-3);border-left:0;border-bottom:2px solid transparent; }
+ .policy-editor-nav button[aria-current="true"] { border-left:0;border-bottom-color:var(--accent); }
+ .policy-editor-section { scroll-margin-top:148px; }
+}
+@container (max-width: 540px) {
  #policy-form .form-grid { grid-template-columns:minmax(0,1fr); }
  .policy-mode-options,.policy-mode-options:has(> button:nth-child(2):last-child) { grid-template-columns:minmax(0,1fr); }
  .policy-mode-options button { display:grid;grid-template-columns:minmax(65px,.6fr) minmax(0,1.4fr);align-items:baseline;padding:var(--space-3); }

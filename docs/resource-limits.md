@@ -17,6 +17,10 @@ where noted. Checked by the connection- and parser-level attacks in
 
 | Limit | Default | How to change |
 | --- | --- | --- |
+| Open public connections (both public listeners together) | `min(container memory / 4 / 128 KiB, 75% of the open-file limit)`: the memory-derived budget is clamped 64–1,000,000, then the 75% open-file cap is applied and can lower the total further, even below 64; 4096 when neither limit is readable (a 2 GiB container with an unlimited file count gives 4096). A 1,000-connection heap measurement of idle loopback connections is 79.0 KiB each plaintext and 94.0 KiB each TLS, so the budget holds about 1,000 idle connections in 125 MiB. The management listener is never counted and keeps its own reserve | `MAX_OPEN_CONNECTIONS` env var |
+| Open public connections per client address | one eighth of the total limit, clamped 64–1024 and never above the total; addresses in any application's trusted-proxy list are exempt because one proxy address carries many visitors | `MAX_CONNECTIONS_PER_ADDRESS` env var |
+| Container memory pressure guard | new public connections are refused at 90% of the container memory limit (cgroup v2 `memory.max`, v1 fallback) and admitted again below 85%; the Go runtime memory limit is lowered to 85% of the same limit unless `GOMEMLIMIT` is set | fixed (`internal/app/memory_guard.go`) |
+| Connection admission refusals | counted by cause (`total`, `per_address`, `memory`) in metrics, `GET /api/status` and the `connection_limit_reached` alert trigger; no log line is written per refused connection | fixed |
 | Request-header read timeout (also the TLS handshake timeout) | 10 s | fixed (`internal/app/listener_chain.go`) |
 | Whole-request read timeout (slow bodies) | 60 s | fixed |
 | Idle keep-alive timeout | 90 s | fixed |
@@ -99,6 +103,7 @@ is in [body inspection controls](body-inspection.md).
 | Per-client request rate / burst | policy default 20/s, burst 60 (site defaults 1,000/s, burst 2,000); range 1–100,000/s, burst up to 1,000,000 | policy or application protection settings (UI: Bot & flood protection) |
 | Application-wide request rate / burst | 1,000/s, burst 2,000; range 1–1,000,000/s, burst up to 2,000,000 | same |
 | Concurrent upstream requests (connection limits) | disabled by default; when enabled 100 per application / 10 per client (1–10,000, per client no more than the application cap) | policy `connection_limits` |
+| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000) | policy `websocket` (UI: WebSocket protection) |
 | Maximum upstream request duration / idle time | 900 s (1–86,400) / 60 s (1–3,600) | policy `connection_limits` |
 | Trusted proxies, flood exemptions, bot exemptions | 32 / 128 / 128 CIDR entries | application protection settings |
 | Forwarded `X-Forwarded-For` parts parsed | 32 | fixed |
@@ -158,6 +163,13 @@ the request failed closed or reached the upstream. The short mode is suitable
 for CI; the default long mode waits long enough to observe the 60 s read and
 90 s idle timeouts and the 100,000-entry state caps.
 
+`tests/flood-test.py` extends that harness with floods against two applications
+while normal visitors use both, recording visitor success and wait times,
+memory, CPU, open connections, database growth, lost log entries, recovery
+time and dashboard/API/MCP availability; see
+[Flood test and capacity](flood-results.md) for the measured results and goals
+in plain words.
+
 ```sh
 # Short run (about three minutes); needs Docker, Node and Python 3.
 python3 tests/resource-exhaustion.py --short --out /tmp/exhaustion-short
@@ -177,3 +189,9 @@ while known findings stay tracked. Limits that cannot be configured from the
 operator surface are listed above as fixed; changing one is a code change
 reviewed against the
 [engineering standard](engineering-standards.md#3-input-is-validated-at-trust-boundaries-and-request-sized-work-is-bounded).
+
+The connection admission default is measured separately without Docker:
+`AEGIS_CONNECTION_MEMORY_CHECK=1 go test ./internal/app -run '^TestConnectionAdmissionIdleMemory$' -count=1 -v`
+opens 1,000 idle loopback connections and reports the live-heap delta per
+connection (about 79 KiB plaintext and 94 KiB TLS on amd64). The 128 KiB
+sizing budget leaves headroom for runtime and TLS state per connection.
