@@ -1490,26 +1490,34 @@ func grantWithEnd(tokens []stmtToken, i int) (int, bool) {
 	i++ // behind with
 	read := 0
 	for i < len(tokens) {
-		if hasWordAt(tokens, i, "grant") && hasWordAt(tokens, i+1, "option") ||
-			hasWordAt(tokens, i, "admin") && hasWordAt(tokens, i+1, "option") {
-			i += 2
-			read++
-			continue
+		next, ok := grantWithOptionEnd(tokens, i)
+		if !ok {
+			break
 		}
-		if tokens[i].kind == stmtWord && grantResourceOptions[tokens[i].lower] {
-			if i+1 >= len(tokens) || tokens[i+1].kind != stmtNumber {
-				return 0, false
-			}
-			i += 2
-			read++
-			continue
-		}
-		break
+		i = next
+		read++
 	}
 	if read == 0 {
 		return 0, false
 	}
 	return i, true
+}
+
+// grantWithOptionEnd returns the end of one option behind WITH: the grant
+// option, the role-admin option of MariaDB role grants, or one resource
+// option with its number.
+func grantWithOptionEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "grant") && hasWordAt(tokens, i+1, "option") ||
+		hasWordAt(tokens, i, "admin") && hasWordAt(tokens, i+1, "option") {
+		return i + 2, true
+	}
+	if i < len(tokens) && tokens[i].kind == stmtWord && grantResourceOptions[tokens[i].lower] {
+		if i+1 >= len(tokens) || tokens[i+1].kind != stmtNumber {
+			return 0, false
+		}
+		return i + 2, true
+	}
+	return 0, false
 }
 
 // grantGrantorEnd returns the end of the grantor clause behind AS: one name
@@ -1587,19 +1595,31 @@ func grantNameListEnd(tokens []stmtToken, i int) (int, bool) {
 // documents, each naming a plugin with its optional argument.
 func grantIdentifiedEnd(tokens []stmtToken, i int) (int, bool) {
 	if hasWordAt(tokens, i+1, "by") {
-		i += 2
-		if hasWordAt(tokens, i, "password") {
-			i++
-		}
-		if i >= len(tokens) || tokens[i].kind != stmtString {
-			return 0, false
-		}
-		return i + 1, true
+		return grantIdentifiedByEnd(tokens, i)
 	}
 	if !hasWordAt(tokens, i+1, "via") && !hasWordAt(tokens, i+1, "with") {
 		return 0, false
 	}
+	return grantAuthRulesEnd(tokens, i+2)
+}
+
+// grantIdentifiedByEnd returns the end of IDENTIFIED BY: the optional
+// password-hash word MariaDB documents and one string.
+func grantIdentifiedByEnd(tokens []stmtToken, i int) (int, bool) {
 	i += 2
+	if hasWordAt(tokens, i, "password") {
+		i++
+	}
+	if i >= len(tokens) || tokens[i].kind != stmtString {
+		return 0, false
+	}
+	return i + 1, true
+}
+
+// grantAuthRulesEnd returns the end of the authentication rules behind
+// IDENTIFIED VIA or WITH: one or more rules joined by OR, each naming a
+// plugin with its optional argument.
+func grantAuthRulesEnd(tokens []stmtToken, i int) (int, bool) {
 	for {
 		if i >= len(tokens) || !isIdent(tokens[i]) {
 			return 0, false
