@@ -500,7 +500,8 @@ func TestSuggestionWorkerLogsEvaluationError(t *testing.T) {
 	a := &App{db: pool}
 	a.initialized.Store(true)
 	var lines logTestBuffer
-	defer swapDefaultLogger(&lines)()
+	restore := swapDefaultLogger(&lines)
+	defer restore()
 	a.SuggestionWorker(ctx)
 	out := lines.String()
 	if !strings.Contains(out, "suggestion evaluation unavailable; forwarding unaffected") || !strings.Contains(out, `"error":`) {
