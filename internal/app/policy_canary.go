@@ -560,6 +560,13 @@ func inheritCommunityDefaults(input *policySpecInput, prior *policySpec) {
 	if input.Community != nil && input.Community.UpdateMode == "" && prior.Community != nil {
 		input.Community.UpdateMode = prior.Community.UpdateMode
 	}
+	if input.Community != nil && input.Community.Selection == "" && prior.Community != nil {
+		if prior.Community.Selection != "" {
+			input.Community.Selection = prior.Community.Selection
+		} else if prior.Community.UpdateMode == "follow" {
+			input.Community.Selection = "all"
+		}
+	}
 }
 
 // canaryPriorSpec locks the policy row, checks the expected revision and that
@@ -575,7 +582,7 @@ func canaryPriorSpec(ctx context.Context, tx pgx.Tx, id, expected int64) (int64,
 	if revision != expected {
 		return 0, nil, apiError{409, "policy changed; reload before canarying"}
 	}
-	if e := tx.QueryRow(ctx, "SELECT 1 FROM policy_canaries WHERE policy_id=$1 AND status='canary'", id).Scan(new(bool)); e == nil {
+	if e := tx.QueryRow(ctx, "SELECT 1 FROM policy_canaries WHERE policy_id=$1 AND status='canary'", id).Scan(new(int)); e == nil {
 		return 0, nil, apiError{409, "a canary is already running for this policy"}
 	} else if !errors.Is(e, pgx.ErrNoRows) {
 		return 0, nil, e

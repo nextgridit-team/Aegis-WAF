@@ -1,9 +1,9 @@
 # Development and verification
 
-Run commands from the repository root. Requirements: Go 1.26+, Node 22+, and PostgreSQL 18 for integration tests. Focused certificate-form tests run with `npm --prefix tests run test:onboarding` and `npm --prefix tests run test:renewal` after installing browser dependencies and building the dashboard; they intercept API calls and never contact a public CA or DNS provider. The renewal fixture covers saved/default windows, validation, error preservation, active jobs, uploaded certificates, and responsive layouts. Set `BROWSER_EXECUTABLE` to use an installed Chromium-compatible browser.
+Run commands from the repository root. Requirements: Go 1.26+, Node 22+ to build the dashboard and run the browser tests, and PostgreSQL 18 for integration tests. Focused certificate-form tests run with `npm --prefix tests run test:onboarding` and `npm --prefix tests run test:renewal` after installing browser dependencies and running `make dashboard`; they intercept API calls and never contact a public CA or DNS provider. The renewal fixture covers saved/default windows, validation, error preservation, active jobs, uploaded certificates, and responsive layouts. Set `BROWSER_EXECUTABLE` to use an installed Chromium-compatible browser.
 
 ```sh
-cd web && npm ci && npm run build && cd ..
+make dashboard
 go test -race ./...
 go vet ./...
 go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
@@ -14,11 +14,35 @@ TEST_DATABASE_URL='postgres://user:password@localhost:5432/testdb?sslmode=disabl
   go test -race -count=1 ./...
 ```
 
-`python3 tests/go-integration.py` runs race-enabled tests and vet in Docker against a disposable, unexposed PostgreSQL instance and removes its resources. It also runs the complete matrix and large-input tests without the race detector (`python3 tests/matrix_tests.py run`). `python3 tests/matrix_tests.py run --part N` runs one of the three parts that the PR integration workflow runs side by side, and `python3 tests/matrix_tests.py --check` verifies that the parts cover the complete list exactly once. Tests use isolated databases copied from a prepared template database and exercise a real PostgreSQL database. The local ACME fixture exercises the real `golang.org/x/crypto/acme` client, registration, orders, CSR submission, shared HTTP-01 responses, two-replica issuance coordination, failed renewal preservation, backoff/manual retry, and crashed-worker recovery. It does not establish compatibility with every public CA. Other tests cover bootstrap exclusivity, cross-replica sessions/revocation, CSRF, encrypted storage/no key readback, transactional audit failures, live TLS replacement, snapshot propagation, proxy forwarding-header trust, streaming, unknown/expired SNI, and database failure behavior.
+`python3 tests/go-integration.py` runs race-enabled tests and vet in Docker against a disposable, unexposed PostgreSQL instance and removes its resources. It also runs the complete matrix and large-input tests without the race detector (`python3 tests/matrix_tests.py run`). `python3 tests/matrix_tests.py run --part N` runs one of the three parts that the PR integration workflow runs side by side, and `python3 tests/matrix_tests.py --check` verifies that the parts cover the complete list exactly once. `python3 tests/race_tests.py run --part N` runs one of the four race-enabled PostgreSQL parts that the PR integration workflow runs side by side, each with its own PostgreSQL and Redis; `python3 tests/race_tests.py run` runs the four parts one after another, as the image build does, and `python3 tests/race_tests.py --check` verifies that every test in all packages is in exactly one part. Tests use isolated databases copied from a prepared template database and exercise a real PostgreSQL database. The local ACME fixture exercises the real `golang.org/x/crypto/acme` client, registration, orders, CSR submission, shared HTTP-01 responses, two-replica issuance coordination, failed renewal preservation, backoff/manual retry, and crashed-worker recovery. It does not establish compatibility with every public CA. Other tests cover bootstrap exclusivity, cross-replica sessions/revocation, CSRF, encrypted storage/no key readback, transactional audit failures, live TLS replacement, snapshot propagation, proxy forwarding-header trust, streaming, unknown/expired SNI, and database failure behavior.
 
-Production assets are checked in for convenient Go-only development; rebuild them after dashboard edits. The Docker build always regenerates them from TypeScript. `make build`, `make test`, and `make integration` wrap the commands above. `make lint` runs the strict golangci-lint profile and `govulncheck` ratcheted to the lines you changed; the rules are written in the [engineering standard](engineering-standards.md). See [verification evidence](verification.md) for checks performed in the implementation environment and remaining deployment checks.
+The dashboard bundle is generated at build time and is not stored in the repository; see [Dashboard assets](#dashboard-assets) for the list of generated and committed files. `make build`, `make test`, `make integration` and `make doc-screenshots` build the dashboard first. `make lint` runs the strict golangci-lint profile and `govulncheck` ratcheted to the lines you changed; the rules are written in the [engineering standard](engineering-standards.md). See [verification evidence](verification.md) for checks performed in the implementation environment and remaining deployment checks.
 
-Run `BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:applications` for the isolated Applications fixture. It serves built assets and intercepts APIs with synthetic data; it does not contact a deployment. It checks effective component modes, CIDR scopes, routing/TLS states, search/filtering, scoped traffic, request-to-exception drafting and saves, missing data, stale navigation replies, escaping, responsive layouts and themes. Screenshots default to `/tmp/aegis-applications-ui`.
+## Dashboard assets
+
+Build the dashboard with one command:
+
+```sh
+make dashboard
+```
+
+The generated files below are written by `npm run build` from the locked `web/package-lock.json` packages and are ignored by git; the Docker build generates them the same way:
+
+- `internal/app/assets/app.js` — minified bundle compiled from `web/src/main.ts`
+- `internal/app/assets/style.css` — copy of `web/src/style.css`
+- `internal/app/assets/help.css` — copy of `web/src/help.css`
+- `internal/app/assets/help.html` — generated from `web/src/help-topics.json` by `web/scripts/build-help.mjs`
+- `internal/app/assets/index.html` — copy of `web/index.html`
+
+Files that stay in the repository:
+
+- `internal/app/assets/placeholder.html` and `internal/app/assets/placeholder.css` — the small placeholder page the management console serves until the dashboard is built, styled from the shared design tokens; the Docker build removes both files and the image checks refuse a release image that contains or serves the placeholder
+- `web/index.html`, `web/src/` (including `style.css`, `help.css` and `help-topics.json`), `web/scripts/build-help.mjs`, `web/package.json` and `web/package-lock.json`
+- `docs/glossary.md` — generated from `web/src/help-topics.json` by `node web/scripts/build-help.mjs --docs` and checked with `--check`; it stays committed as documentation
+
+In a fresh copy without Node, `go build`, `go vet` and `go test` work and the console serves the placeholder page and its stylesheet. Every workflow that needs the real dashboard files builds them first from the locked packages.
+
+Run `BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:applications` for the isolated Applications fixture after `make dashboard`. It serves the built assets and intercepts APIs with synthetic data; it does not contact a deployment. It checks effective component modes, CIDR scopes, routing/TLS states, search/filtering, scoped traffic, request-to-exception drafting and saves, missing data, stale navigation replies, escaping, responsive layouts and themes. Screenshots default to `/tmp/aegis-applications-ui`.
 
 Verify the built image and its runtime constraints with Docker, Compose, Python 3, and OpenSSL:
 
@@ -67,7 +91,7 @@ The browser/Pebble flow also checks System settings, authenticated metrics, Web/
 
 ## Live page fixture
 
-Run `BROWSER_EXECUTABLE=/path/to/chromium node tests/live-page-ui.cjs` (or `npm --prefix tests run test:local-flow`, the script name the workflow calls) after building the dashboard and installing the test dependencies. It serves the built bundle against synthetic management API summary and event-tail responses and does not contact a real Aegis deployment. It checks status, figures, map, applications, trend, ranked lists and the request log at 1440, 1024, 820 and 390 px in light and dark themes; Simple and Analyst; incident, chip, map-pin, application and log filters; the search field and Escape; the time range; pause with its waiting count; Wall view; an open log row surviving updates; escaped names, paths and addresses; formula-safe CSV copy; reduced motion; and edge scenarios with 0, 1, 12 and 60 applications, 0, 1 and 100 countries, only LAN, only unknown locations, no location database and an unknown gateway location. Screenshots default to `/tmp/aegis-live-page-ux`; set `BROWSER_ARTIFACT_DIR` to override. The full browser/Pebble fixture separately verifies the live feed, map and log integration against a running replica.
+Run `BROWSER_EXECUTABLE=/path/to/chromium node tests/live-page-ui.cjs` (or `npm --prefix tests run test:local-flow`, the script name the workflow calls) after `make dashboard` and installing the test dependencies. It serves the built bundle against synthetic management API summary and event-tail responses and does not contact a real Aegis deployment. It checks status, figures, map, applications, trend, ranked lists and the request log at 1440, 1024, 820 and 390 px in light and dark themes; Simple and Analyst; incident, chip, map-pin, application and log filters; the search field and Escape; the time range; pause with its waiting count; Wall view; an open log row surviving updates; escaped names, paths and addresses; formula-safe CSV copy; reduced motion; and edge scenarios with 0, 1, 12 and 60 applications, 0, 1 and 100 countries, only LAN, only unknown locations, no location database and an unknown gateway location. Screenshots default to `/tmp/aegis-live-page-ux`; set `BROWSER_ARTIFACT_DIR` to override. The full browser/Pebble fixture separately verifies the live feed, map and log integration against a running replica.
 
 ## Community catalogue validation
 
@@ -94,7 +118,7 @@ The build embeds `/help.html` and `/help.css` on the management listener. Callou
 After editing the catalogue:
 
 ```sh
-npm --prefix web run build
+make dashboard
 node web/scripts/build-help.mjs --docs
 node web/scripts/build-help.mjs --check
 BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:help

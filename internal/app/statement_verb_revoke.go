@@ -76,13 +76,17 @@ func revokePrincipalsEnd(tokens []stmtToken, i int) bool {
 	return revokeSuffixEnd(tokens, end)
 }
 
+// principalListEnd returns the end of the principals behind FROM: one or
+// more comma-separated names or quoted names in the spellings the grantee
+// reader accepts, each optionally host-qualified as 'user'@'host', user@host
+// or with the any-host sign.
 func principalListEnd(tokens []stmtToken, i int) (int, bool) {
-	end, ok := principalEnd(tokens, i)
+	end, ok := grantGranteeEnd(tokens, i)
 	if !ok {
 		return 0, false
 	}
 	for end < len(tokens) && isPunct(tokens[end], ",") {
-		end, ok = principalEnd(tokens, end+1)
+		end, ok = grantGranteeEnd(tokens, end+1)
 		if !ok {
 			return 0, false
 		}
@@ -90,29 +94,11 @@ func principalListEnd(tokens []stmtToken, i int) (int, bool) {
 	return end, true
 }
 
-func principalEnd(tokens []stmtToken, i int) (int, bool) {
-	if i >= len(tokens) {
-		return 0, false
-	}
-	t := tokens[i]
-	if t.kind != stmtString && !isIdent(t) {
-		return 0, false
-	}
-	i++
-	if hasWordAt(tokens, i, "@") {
-		if i+1 >= len(tokens) || tokens[i+1].kind != stmtString && !isIdent(tokens[i+1]) {
-			return 0, false
-		}
-		i += 2
-	}
-	return i, true
-}
-
 func revokeSuffixEnd(tokens []stmtToken, i int) bool {
 	for i < len(tokens) {
 		switch {
 		case hasWordAt(tokens, i, "granted") && hasWordAt(tokens, i+1, "by"):
-			next, ok := principalEnd(tokens, i+2)
+			next, ok := grantGranteeEnd(tokens, i+2)
 			if !ok {
 				return false
 			}

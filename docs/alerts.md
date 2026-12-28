@@ -68,7 +68,7 @@ Stale rule feeds means a rule feed failed its latest sync or has not completed o
 
 Flood-limiter capacity means the per-replica flood map was full, so first-time clients were admitted unmetered with the `flood_capacity_exceeded` signal — existing clients keep their budgets, but enforcement is degraded while the map is pinned; investigate an IP-spray (see [shared rate state](shared-rate-state.md)).
 
-Plaintext management listener means this replica serves the management interface over plaintext on a non-loopback bind — admin sessions, API keys and MCP tokens cross the network unencrypted. The condition clears only with a loopback bind or `MANAGEMENT_TLS` enabled; a TLS-terminating proxy in front does not clear it.
+Plaintext management listener means this replica serves the management interface over plaintext on a non-loopback bind — admin sessions, API keys and MCP tokens cross the network unencrypted. The condition clears only with a loopback bind or `MANAGEMENT_TLS` enabled (`true` or `auto`); a TLS-terminating proxy in front does not clear it.
 
 Access-log loss means the access pipeline dropped recorded events — the replica queue was full, the database was unavailable, or crash recovery dropped records. It is an operational health signal rather than an attack indicator, and the alert details carry per-replica counts and causes.
 
