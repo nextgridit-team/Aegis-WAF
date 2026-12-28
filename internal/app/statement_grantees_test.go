@@ -53,6 +53,17 @@ var granteeStatements = []string{
 	"grant role to u with set false",
 	"grant role to u with admin true",
 	"grant role to u with inherit option",
+	"grant role to u with admin option, inherit false",
+	"grant role to u with admin option, inherit false, set true",
+	"grant role to u with set true, admin option",
+	"grant role to group u",
+	"grant role to group u, v",
+	"grant role to u, group v",
+	"grant role to group 'u'",
+	"grant all on x to u granted by group root",
+	"grant role to u granted by group root",
+	"grant role to group u with admin option, inherit false",
+	"grant role to group u granted by group root",
 }
 
 // granteeSentences are ordinary sentences with the same words that keep their
@@ -80,6 +91,8 @@ var granteeSentences = []string{
 	"grant data access to analysts granted by the committee",
 	"grant data access to analysts, require a review first",
 	"grant script access to writers with sincere thanks",
+	"grant data access to analysts with admin option, more thanks to come",
+	"grant library access to the group, with thanks",
 }
 
 // TestGranteeStatementsComplete: a GRANT statement with a comma-separated
@@ -195,9 +208,49 @@ func TestGranteeClauseOperands(t *testing.T) {
 		"grant all on x to u as",
 		"grant all on x to u as root with role",
 		"grant all on x to u as [domain\\user",
+		"grant role to u with admin option,",
+		"grant role to u with admin option, and more",
+		"grant role to u with admin option, inherit",
+		"grant role to u with admin option, inherit false,",
+		"grant role to group u with admin option, inherit",
 	} {
 		if completeStatement(value) {
 			t.Errorf("%q: read as a complete statement", value)
+		}
+	}
+}
+
+// granteeGroupResidues are ordinary sentences whose grantee stands behind
+// the GROUP keyword of a role specification as one ordinary word: that word
+// reads as the grantee's name, the same documented limit the word list
+// records for a grantee of one ordinary word, so their requests are refused.
+var granteeGroupResidues = []string{
+	"We agree; grant data access to group analysts",
+	"The board met; grant library access to group members",
+	"They decided; grant role to group leaders",
+}
+
+// TestGranteeGroupResidues: the sentences above are refused with the weight
+// of the statement rules counted, as the documented limit records.
+func TestGranteeGroupResidues(t *testing.T) {
+	t.Parallel()
+	a, runtime, options := packRuntime(t)
+	for _, value := range granteeGroupResidues {
+		for _, kind := range []string{"form", "json", "query"} {
+			result, blocked := inspectNumberValue(a, runtime, options, kind, value)
+			if !blocked {
+				t.Errorf("%s %q: passed: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+				continue
+			}
+			counted := false
+			for _, id := range []int{semicolonStatementRule, statementLevelOneRule} {
+				if slices.Contains(result.RuleIDs, id) && !slices.Contains(result.ProseWaived, id) {
+					counted = true
+				}
+			}
+			if !counted {
+				t.Errorf("%s %q: no statement rule counted: ids=%v waived=%v", kind, value, result.RuleIDs, result.ProseWaived)
+			}
 		}
 	}
 }
