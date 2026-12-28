@@ -38,8 +38,21 @@ func normalizeConnectionLimits(input *connectionLimitSettings) (*connectionLimit
 	if v.IdleTimeoutSeconds == 0 {
 		v.IdleTimeoutSeconds = 60
 	}
-	if v.MaxConcurrent < 1 || v.MaxConcurrent > 10000 || v.MaxPerClient < 1 || v.MaxPerClient > v.MaxConcurrent || v.MaxDurationSeconds < 1 || v.MaxDurationSeconds > 86400 || v.IdleTimeoutSeconds < 1 || v.IdleTimeoutSeconds > 3600 {
-		return nil, invalid("connection limits require 1–10000 concurrent requests, a client cap no larger than total, duration 1–86400s and idle timeout 1–3600s")
+	problems := []refusalProblem{}
+	if v.MaxConcurrent < 1 || v.MaxConcurrent > 10000 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.max_concurrent", Received: v.MaxConcurrent, Limit: rangeLimit(1, 10000), Hint: "use 1–10000 concurrent requests"})
+	}
+	if v.MaxPerClient < 1 || v.MaxPerClient > v.MaxConcurrent {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.max_per_client", Received: v.MaxPerClient, Limit: rangeLimit(1, v.MaxConcurrent), Hint: "use a client cap no larger than max_concurrent"})
+	}
+	if v.MaxDurationSeconds < 1 || v.MaxDurationSeconds > 86400 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.max_duration_seconds", Received: v.MaxDurationSeconds, Limit: rangeLimit(1, 86400), Hint: "use 1–86400 seconds"})
+	}
+	if v.IdleTimeoutSeconds < 1 || v.IdleTimeoutSeconds > 3600 {
+		problems = append(problems, refusalProblem{Code: codeOutOfRange, Field: "spec.connection_limits.idle_timeout_seconds", Received: v.IdleTimeoutSeconds, Limit: rangeLimit(1, 3600), Hint: "use 1–3600 seconds"})
+	}
+	if len(problems) > 0 {
+		return nil, refused("connection limits require 1–10000 concurrent requests, a client cap no larger than total, duration 1–86400s and idle timeout 1–3600s", problems...)
 	}
 	return &v, nil
 }

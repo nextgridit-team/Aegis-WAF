@@ -81,27 +81,27 @@ func normalizeTemporaryBlockInput(in temporaryBlockInput) (temporaryBlockInput, 
 	}
 	in.SourceCIDRs = cidrs
 	if len(in.SourceCIDRs) == 0 && in.PathPrefix == "" {
-		return in, errors.New("provide at least one source CIDR or a path prefix")
+		return in, refused("provide at least one source CIDR or a path prefix", refusalProblem{Code: codeMissingField, Field: "source_cidrs", Hint: "supply at least one source_cidrs entry or a path_prefix"})
 	}
 	return in, nil
 }
 
 func validateTemporaryBlockSite(site int64, ttl int) error {
 	if site < 1 {
-		return errors.New("site_id is required")
+		return refused("site_id is required", refusalProblem{Code: codeMissingField, Field: "site_id", Received: site, Hint: "set site_id to the application the block applies to"})
 	}
 	if ttl < minTemporaryBlockSeconds || ttl > maxTemporaryBlockSeconds {
-		return fmt.Errorf("ttl_seconds must be between %d and %d", minTemporaryBlockSeconds, maxTemporaryBlockSeconds)
+		return refused(fmt.Sprintf("ttl_seconds must be between %d and %d", minTemporaryBlockSeconds, maxTemporaryBlockSeconds), refusalProblem{Code: codeOutOfRange, Field: "ttl_seconds", Received: ttl, Limit: rangeLimit(minTemporaryBlockSeconds, maxTemporaryBlockSeconds), Hint: fmt.Sprintf("use ttl_seconds between %d and %d", minTemporaryBlockSeconds, maxTemporaryBlockSeconds)})
 	}
 	return nil
 }
 
 func validateTemporaryBlockText(reason, pathPrefix string) error {
 	if reason == "" || len(reason) > maxTemporaryBlockReason || containsNUL(reason) || !utf8.ValidString(reason) {
-		return fmt.Errorf("provide a reason of 1–%d readable bytes", maxTemporaryBlockReason)
+		return refused(fmt.Sprintf("provide a reason of 1–%d readable bytes", maxTemporaryBlockReason), refusalProblem{Code: codeInvalidValue, Field: "reason", Limit: maxLimit(maxTemporaryBlockReason, "bytes"), Hint: fmt.Sprintf("give a readable reason of 1–%d bytes", maxTemporaryBlockReason)})
 	}
 	if len(pathPrefix) > maxTemporaryBlockPathPrefix || (pathPrefix != "" && !strings.HasPrefix(pathPrefix, "/")) || containsNUL(pathPrefix) || !utf8.ValidString(pathPrefix) {
-		return fmt.Errorf("path_prefix must start with / and fit %d bytes", maxTemporaryBlockPathPrefix)
+		return refused(fmt.Sprintf("path_prefix must start with / and fit %d bytes", maxTemporaryBlockPathPrefix), refusalProblem{Code: codeInvalidValue, Field: "path_prefix", Received: pathPrefix, Limit: maxLimit(maxTemporaryBlockPathPrefix, "bytes"), Hint: fmt.Sprintf("start path_prefix with / and fit %d readable bytes", maxTemporaryBlockPathPrefix)})
 	}
 	return nil
 }
@@ -114,17 +114,17 @@ func normalizeTemporaryCIDRs(raw []string) ([]string, error) {
 		return []string{}, nil
 	}
 	if len(raw) > maxTemporaryBlockCIDRs {
-		return nil, fmt.Errorf("at most %d source CIDRs are allowed", maxTemporaryBlockCIDRs)
+		return nil, refused(fmt.Sprintf("at most %d source CIDRs are allowed", maxTemporaryBlockCIDRs), refusalProblem{Code: codeTooMany, Field: "source_cidrs", Received: len(raw), Limit: maxLimit(maxTemporaryBlockCIDRs, "CIDRs"), Hint: fmt.Sprintf("list at most %d source CIDRs", maxTemporaryBlockCIDRs)})
 	}
 	out := make([]string, 0, len(raw))
 	seen := map[string]bool{}
-	for _, value := range raw {
+	for n, value := range raw {
 		if len(value) > 128 {
-			return nil, errors.New("invalid source CIDR")
+			return nil, refused("invalid source CIDR", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("source_cidrs[%d]", n), Limit: maxLimit(128, "bytes"), Hint: "use IPv4 or IPv6 addresses or CIDRs without zones"})
 		}
 		prefix, e := parseTemporaryPrefix(value)
 		if e != nil {
-			return nil, errors.New("invalid source CIDR")
+			return nil, refused("invalid source CIDR", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("source_cidrs[%d]", n), Received: value, Hint: "use IPv4 or IPv6 addresses or CIDRs without zones"})
 		}
 		text := prefix.String()
 		if !seen[text] {
@@ -306,7 +306,7 @@ func temporaryBlockRequireSite(ctx context.Context, tx pgx.Tx, site int64) error
 		return e
 	}
 	if !exists {
-		return apiError{404, "site not found"}
+		return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "site_id", Received: site, Hint: "set site_id to an existing application id from GET /api/sites"})
 	}
 	return nil
 }
@@ -321,7 +321,7 @@ func (a *App) temporaryBlockAgentPolicy(ctx context.Context, tx pgx.Tx, i identi
 	if i.AgentCaps.MaxExclusionSeconds > 0 && in.TTLSeconds > i.AgentCaps.MaxExclusionSeconds {
 		message := fmt.Sprintf("this key may place blocks of at most %d seconds", i.AgentCaps.MaxExclusionSeconds)
 		a.auditTightenRefusal(ctx, i.Username, message)
-		return invalid(message)
+		return refused(message, refusalProblem{Code: codeCapExceeded, Field: "ttl_seconds", Received: in.TTLSeconds, Limit: maxLimit(i.AgentCaps.MaxExclusionSeconds, "seconds"), Hint: fmt.Sprintf("use ttl_seconds at most %d", i.AgentCaps.MaxExclusionSeconds)})
 	}
 	if i.AgentCaps.MaxActiveBlocks <= 0 {
 		return nil
@@ -341,7 +341,7 @@ func (a *App) temporaryBlockAgentPolicy(ctx context.Context, tx pgx.Tx, i identi
 	if ownBlocks+ownRules+ownEmergency >= i.AgentCaps.MaxActiveBlocks {
 		message := fmt.Sprintf("this key may keep at most %d active blocking rules", i.AgentCaps.MaxActiveBlocks)
 		a.auditTightenRefusal(ctx, i.Username, message)
-		return invalid(message)
+		return refused(message, refusalProblem{Code: codeCapExceeded, Limit: maxLimit(i.AgentCaps.MaxActiveBlocks, "active blocking rules"), Hint: "cancel one of this key's active blocking entries before adding another"})
 	}
 	return nil
 }
@@ -354,7 +354,7 @@ func (a *App) createTemporaryBlock(w http.ResponseWriter, r *http.Request, i ide
 	}
 	normalized, e := normalizeTemporaryBlockInput(in)
 	if e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	var id int64
 	var expires time.Time
@@ -371,7 +371,7 @@ func (a *App) createTemporaryBlock(w http.ResponseWriter, r *http.Request, i ide
 			return e
 		}
 		if active >= maxActiveTemporaryBlocks {
-			return apiError{409, fmt.Sprintf("temporary block limit reached for this application (%d active)", maxActiveTemporaryBlocks)}
+			return refusedAt(409, fmt.Sprintf("temporary block limit reached for this application (%d active)", maxActiveTemporaryBlocks), refusalProblem{Code: codeTooMany, Field: "site_id", Received: normalized.SiteID, Limit: maxLimit(maxActiveTemporaryBlocks, "active blocks"), Hint: "cancel an active temporary block or wait for one to expire"})
 		}
 		if e := tx.QueryRow(ctx, "INSERT INTO temporary_blocks(site_id,source_cidrs,path_prefix,reason,created_by,expires_at) VALUES($1,$2,$3,$4,$5,now()+$6::integer*interval '1 second') RETURNING id,expires_at", normalized.SiteID, normalized.SourceCIDRs, normalized.PathPrefix, normalized.Reason, i.Username, normalized.TTLSeconds).Scan(&id, &expires); e != nil {
 			return e
@@ -455,17 +455,17 @@ func (a *App) cancelTemporaryBlockTx(ctx context.Context, tx pgx.Tx, i identity,
 	var expires time.Time
 	e := tx.QueryRow(ctx, "SELECT site_id,created_by,cancelled_at,expires_at FROM temporary_blocks WHERE id=$1 FOR UPDATE", id).Scan(&site, &createdBy, &cancelledAt, &expires)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return site, apiError{404, "temporary block not found"}
+		return site, refusedAt(404, "temporary block not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list temporary blocks to find a current block id"})
 	}
 	if e != nil {
 		return site, e
 	}
 	if i.TightenOnly && createdBy != i.Username {
 		a.auditTightenRefusal(ctx, i.Username, "tighten-only keys may only cancel their own temporary blocks")
-		return site, invalid("tighten-only keys may only cancel their own temporary blocks")
+		return site, refused("tighten-only keys may only cancel their own temporary blocks", refusalProblem{Code: codeTightenOnly, Field: "id", Received: id, Hint: "cancel a temporary block this key created"})
 	}
 	if cancelledAt != nil || !time.Now().Before(expires) {
-		return site, apiError{409, "temporary block is not active"}
+		return site, refusedAt(409, "temporary block is not active", refusalProblem{Code: codeConflict, Field: "id", Received: id, Hint: "only an active temporary block can be cancelled"})
 	}
 	if _, e = tx.Exec(ctx, "UPDATE temporary_blocks SET cancelled_at=now(),cancelled_by=$2 WHERE id=$1", id, i.Username); e != nil {
 		return site, e

@@ -92,7 +92,7 @@ func normalizeDomainConfirmation(value string) (string, error) {
 		return "on", nil
 	}
 	if !slices.Contains([]string{"on", "off"}, value) {
-		return value, invalid("domain confirmation must be on or off")
+		return value, refused("domain confirmation must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures.domain_confirmation", Received: value, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return value, nil
 }

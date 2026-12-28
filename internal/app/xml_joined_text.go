@@ -40,10 +40,10 @@ const xmlTextMaxDepth = 1024
 // xmlTextCandidate reports whether a value can be an XML document: after a
 // byte-order mark and UTF-16 transcoding, markup begins with "<" after
 // leading white space. The parse itself decides; this only keeps the common
-// non-markup value out of it.
-func xmlTextCandidate(value string) bool {
-	data := utf8Text([]byte(value))
-	trimmed := strings.TrimLeft(string(data), " \t\r\n")
+// non-markup value out of it. data is the value already transcoded by
+// utf8Text, the same bytes the parse reads.
+func xmlTextCandidate(data []byte) bool {
+	trimmed := strings.TrimLeft(string(data), " 	\r\n")
 	return strings.HasPrefix(trimmed, "<")
 }
 
@@ -81,12 +81,15 @@ func (w *xmlTextWalk) derived(candidate decodeCandidate) {
 // joined parses one request value as an XML document and appends the joined
 // element text it yields as decode-engine candidates under name and field,
 // reached through chain, recording whether a bound was hit before the value
-// could be read completely.
+// could be read completely. The value is transcoded from a byte-order mark
+// or UTF-16 first — the same text a DOM reader parses — and the parse reads
+// the transcoded bytes.
 func (w *xmlTextWalk) joined(name, field, value string, chain []string) {
-	if !xmlTextCandidate(value) {
+	data := utf8Text([]byte(value))
+	if !xmlTextCandidate(data) {
 		return
 	}
-	read, err := readAegisXML(strings.NewReader(value), aegisXMLLimits{maxDepth: xmlTextMaxDepth})
+	read, err := readAegisXML(bytes.NewReader(data), aegisXMLLimits{maxDepth: xmlTextMaxDepth})
 	if err != nil {
 		if errors.Is(err, errAegisXMLDepth) {
 			w.limit = true
