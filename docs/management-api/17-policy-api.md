@@ -1,7 +1,7 @@
 ## Policy reads and summaries
 
-- `GET /api/policies` returns the complete policy definitions by default: each entry carries `id`, `revision`, `spec`, `created_by`, `updated_by`, `client_risk_zero_weights_notice`, `built_in_key`, `built_in`, `applications` (`site_id`, `source_cidrs`, `priority`), and `rule_set_update`/`rule_set_rollback` when present.
-  Pass `summary=true` for the compact list: each entry carries `id`, `name`, `mode`, `revision`, `created_by`, `updated_by`, `built_in_key`, `built_in`, `applications`, `client_risk_zero_weights_notice`, the same optional `rule_set_update`/`rule_set_rollback`, and `counts` (`rules`, `exclusions`, `groups`) with no `spec`.
+- `GET /api/policies` returns the complete policy definitions by default: each entry carries `id`, `revision`, `spec`, `created_by`, `updated_by`, `client_risk_zero_weights_notice`, `built_in_key`, `built_in`, `applications` (`site_id`, `source_cidrs`, `priority`), and `rule_set_update`/`rule_set_rollback`/`rule_set_watch` when present.
+  Pass `summary=true` for the compact list: each entry carries `id`, `name`, `mode`, `revision`, `created_by`, `updated_by`, `built_in_key`, `built_in`, `applications`, `client_risk_zero_weights_notice`, the same optional `rule_set_update`/`rule_set_rollback`/`rule_set_watch`, and `counts` (`rules`, `exclusions`, `groups`) with no `spec`.
   `created_by` is the actor of the earliest recorded revision and `updated_by` is the actor of the stored `revision` (an administrator name or `agent-key:<id>`).
   `rules` counts stored community mitigation rules plus group rule entries, `exclusions` counts `excluded_rule_ids` plus `scoped_exclusions`, and `groups` counts native policy groups.
   MCP `list_policies` returns this summary list by default and `{"detail":"full"}` returns the complete list; policy count is bounded by hardware, not by a product cap, and summary rows omit the rule snapshots that make complete definitions large.
@@ -28,6 +28,28 @@ Both versions are named and `security_fixes` says whether moving to the bundled 
   It returns `{id, revision, rolled_back:true, set_id, version}`.
   No open switch or a policy changed since the switch returns 409.
   Both write routes use the normal policy permission: MCP `enforce` scope and the exact-candidate simulation receipt for agents.
+
+### Opt-in rule set watching
+
+A policy can opt in to watching a newer bundled rule set on live traffic before switching to it.
+The setting is off by default and lives beside the policy as `rule_set_watch`: `{enabled, window_minutes, min_compared_requests, allowed_result, disabled_reason?, cost, state, comparison?, comparison_reason?, latest?}`.
+`cost` states the measured overhead next to the setting (`{per_request_ms, engine_memory_mib}`); `state` is `off`, `waiting`, `watching`, `kept`, `switched` or `stopped`; `latest` carries the newest run `{watch_id, status, from_set_id, from_version, to_set_id, to_version, window_minutes, min_compared_requests, allowed_result, started_at, window_end, decided_at?, decided_by?, compared, newly_blocked, newly_allowed, would_change, dropped, decision_reason?}`.
+`dropped` counts comparisons the recorder could not persist (a full buffer or a failed write); the decision waits for the recorder before it reads the counters, and an incomplete count never allows a switch.
+The setting object appears when an update is available or a setting/run exists.
+
+- `GET /api/policies/{id}/rule-set-watch` returns the setting with its defaults when absent (`window_minutes` 60, `min_compared_requests` 20, `allowed_result` `clean`, `state` `off`).
+  While a run is open, `comparison` is `active` or `inactive` with `comparison_reason` (`active_revision_inspects_nothing` or `pending_revision_inspects_nothing`); a zero summary under an inactive comparison is not a clean result.
+- `PUT /api/policies/{id}/rule-set-watch` with body `{revision, enabled, window_minutes?, min_compared_requests?, allowed_result?}` saves the setting for the policy's current revision (stale revision 409).
+  `window_minutes` is 1–1440, `min_compared_requests` 1–1000000, and `allowed_result` is `clean` (no request changes its block/allow outcome) or `exact` (no matched rule set changes either).
+  Enabling a policy whose current set is older than the bundled set starts watching immediately: the newer set only observes beside the current one and the current set keeps protecting responses.
+  Enabling when no newer set is bundled stores the opt-in and waits; a newer bundled set starts watching automatically.
+  The same route with `enabled:false` stops an open watch.
+  Curated sets return 409 with their review reason.
+  Both routes are administrator-session only and are absent from the MCP operation catalog.
+- At the watch window end the run is decided once, after the recorded comparisons are persisted: fewer than `min_compared_requests` compared requests keeps watching and says so (`policy.rule_set_watch_continued`);
+  any request the newer set would newly block, any request blocked today that would get through, or any comparison the recorder could not count refuses the switch and reports the counts (`policy.rule_set_watch_kept`, and automatic watching for that target set pauses until the setting is turned on again); otherwise the policy switches to the bundled set through the normal policy save path, audits `policy.rule_set_switched` and `policy.rule_set_watch_switched`, and keeps the one-step return row.
+  Watch start is audited as `policy.rule_set_watch_started`; stopping as `policy.rule_set_watch_stopped`.
+  Returning to the previous set turns an enabled setting off with `disabled_reason: "rolled_back"` and audits `policy.rule_set_watch_disabled`, so no further automatic switch happens until the setting is turned on again; a setting that was already off is left unchanged.
 
 ## Policy API methods, stream windows and connection limits
 

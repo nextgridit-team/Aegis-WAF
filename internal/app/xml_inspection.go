@@ -65,11 +65,20 @@ func mayUseXInclude(data []byte) bool {
 	return bytes.Contains(data, []byte(xincludeNamespace)) || bytes.Contains(data, []byte("&#"))
 }
 
-// utf8Text strips a UTF-8 byte-order mark and transcodes UTF-16 (with a BOM,
-// or markup with NUL high bytes), so a UTF-16 document is inspected as text.
+// utf8Text strips a UTF-8 byte-order mark and transcodes UTF-16 (with a
+// BOM, or markup with NUL high bytes) and UTF-32 behind its mark, so such a
+// document is inspected as text.
 func utf8Text(data []byte) []byte {
 	if bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}) {
 		return data[3:]
+	}
+	// A UTF-32 little-endian mark begins with the two bytes of a UTF-16
+	// little-endian mark, so the UTF-32 marks are tested first.
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE, 0x00, 0x00}) {
+		return utf32Text(data[4:], littleUnit)
+	}
+	if bytes.HasPrefix(data, []byte{0x00, 0x00, 0xFE, 0xFF}) {
+		return utf32Text(data[4:], bigUnit)
 	}
 	little, big := false, false
 	switch {
@@ -77,9 +86,9 @@ func utf8Text(data []byte) []byte {
 		little, data = true, data[2:]
 	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
 		big, data = true, data[2:]
-	case len(data) >= 2 && data[0] == '<' && data[1] == 0:
+	case utf16MarkupWithoutMark(data, littleUnit):
 		little = true
-	case len(data) >= 2 && data[0] == 0 && data[1] == '<':
+	case utf16MarkupWithoutMark(data, bigUnit):
 		big = true
 	}
 	if !little && !big {
@@ -100,12 +109,85 @@ func utf8Text(data []byte) []byte {
 	return out
 }
 
-// bomText strips a UTF-8 byte-order mark and transcodes UTF-16 that carries
-// one, leaving every other byte sequence as it is: a mark is what names the
-// encoding, and a value without one keeps the bytes a reader must guess at.
+// unitOrder names the byte order of a multi-byte character encoding: which
+// byte of one unit is read first.
+type unitOrder int
+
+const (
+	// littleUnit reads each unit's low byte first.
+	littleUnit unitOrder = iota
+	// bigUnit reads each unit's high byte first.
+	bigUnit
+)
+
+// utf32Text transcodes UTF-32 bytes to UTF-8; order names the byte order.
+// Bytes past the last whole unit are left unread.
+func utf32Text(data []byte, order unitOrder) []byte {
+	out := make([]byte, 0, len(data))
+	for i := 0; i+4 <= len(data); i += 4 {
+		var u uint32
+		if order == bigUnit {
+			u = uint32(data[i])<<24 | uint32(data[i+1])<<16 | uint32(data[i+2])<<8 | uint32(data[i+3])
+		} else {
+			u = uint32(data[i]) | uint32(data[i+1])<<8 | uint32(data[i+2])<<16 | uint32(data[i+3])<<24
+		}
+		if u > utf8.MaxRune {
+			u = utf8.RuneError
+		}
+		out = utf8.AppendRune(out, rune(u))
+	}
+	return out
+}
+
+// utf16MarkupWithoutMark reports whether data spells UTF-16 markup with no
+// byte-order mark: after a run of leading white space written as a
+// white-space byte beside its NUL counterpart — the XML prolog allows white
+// space before the root element — the markup starts with '<' beside its NUL
+// counterpart. order names the byte order to test.
+func utf16MarkupWithoutMark(data []byte, order unitOrder) bool {
+	i := 0
+	for ; i+1 < len(data); i += 2 {
+		var text, nul byte
+		if order == littleUnit {
+			text, nul = data[i], data[i+1]
+		} else {
+			text, nul = data[i+1], data[i]
+		}
+		if nul != 0 || !xmlPrologSpace(text) {
+			break
+		}
+	}
+	if i+1 >= len(data) {
+		return false
+	}
+	if order == littleUnit {
+		return data[i] == '<' && data[i+1] == 0
+	}
+	return data[i] == 0 && data[i+1] == '<'
+}
+
+// xmlPrologSpace reports one byte of the white space the XML prolog allows
+// before the root element.
+func xmlPrologSpace(b byte) bool {
+	switch b {
+	case ' ', '	', '\r', '\n':
+		return true
+	}
+	return false
+}
+
+// bomText strips a UTF-8 byte-order mark and transcodes UTF-16 and UTF-32
+// that carry one, leaving every other byte sequence as it is: a mark is
+// what names the encoding, and a value without one keeps the bytes a
+// reader must guess at.
 func bomText(data []byte) []byte {
 	if bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}) {
 		return data[3:]
+	}
+	// A UTF-32 little-endian mark begins with the two bytes of a UTF-16
+	// one, so both UTF-32 orders are routed before the UTF-16 marks.
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE, 0x00, 0x00}) || bytes.HasPrefix(data, []byte{0x00, 0x00, 0xFE, 0xFF}) {
+		return utf8Text(data)
 	}
 	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
 		return utf8Text(data)

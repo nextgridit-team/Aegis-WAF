@@ -689,7 +689,7 @@
       "headers": {
         "Content-Type": "application/x-www-form-urlencoded"
       },
-      "body": "f=\"{not json `id`}\"",
+      "body": "f={not json `id`}",
       "note": "Form value with braces that a strict JSON parser refuses."
     },
     {
