@@ -24,7 +24,8 @@ import (
 // or exceeds a bound, scores exactly as before, and a request that would
 // confirm more than graphqlMaxDocuments documents confirms none of them (the
 // whole batch then scores exactly as before), so the cap's boundary never
-// depends on argument order.
+// depends on argument order; the string literals of every value that parsed
+// are inspected whatever the cap decided.
 const (
 	graphqlMaxBytes     = 64 << 10 // per document
 	graphqlMaxTokens    = 20000
@@ -59,21 +60,29 @@ type graphqlDocument struct {
 	literals []string
 }
 
-// graphqlArguments returns the request arguments that are valid GraphQL
-// executable documents, keyed by argument name. Every raw value of the name
-// must parse; anything else is left to ordinary scoring. A request that would
-// confirm more than graphqlMaxDocuments documents confirms none of them, so
-// the cap's boundary is a count and never the argument iteration order (#176).
-func graphqlArguments(tx types.Transaction) map[string]*graphqlDocument {
+// graphqlArguments returns the request's GraphQL documents in two views.
+// documents maps every argument name the confirmation reads to the decoded
+// string literals of each raw value that parses as a valid executable
+// document: the literal pass inspects these whatever the threshold decided.
+// confirmed maps the names whose every value parsed — the documents whose
+// grammar weight the threshold may waive. A request that would confirm more
+// than graphqlMaxDocuments documents confirms none of them, so the cap's
+// boundary is a count and never the argument iteration order (#176); the
+// literals of every value that parsed are returned for inspection either
+// way. A name whose values cannot be read literally — a spelling the engine
+// folds to the same PHP argument name — confirms nothing (#530): FindString
+// also reads those spellings, and what it returns is inspected but never
+// waived.
+func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*graphqlDocument) {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	keyed, ok := state.Variables().Args().(collection.Keyed)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	out := map[string]*graphqlDocument{}
+	documents, confirmed = map[string]*graphqlDocument{}, map[string]*graphqlDocument{}
 	checked := map[string]bool{}
 	for _, match := range state.Variables().Args().FindAll() {
 		key := match.Key()
@@ -81,24 +90,39 @@ func graphqlArguments(tx types.Transaction) map[string]*graphqlDocument {
 			continue
 		}
 		checked[key] = true
-		document := &graphqlDocument{key: key}
-		valid := true
-		for _, value := range literalArgumentValues(keyed, key) {
-			literals, ok := parseGraphQL(value)
-			if !ok {
-				valid = false
-				break
-			}
-			document.literals = append(document.literals, literals...)
+		document, valid, parsed := graphqlArgumentDocuments(keyed, key)
+		if parsed {
+			documents[key] = document
 		}
 		if valid {
-			out[key] = document
+			confirmed[key] = document
 		}
 	}
-	if len(out) > graphqlMaxDocuments {
-		return nil
+	if len(confirmed) > graphqlMaxDocuments {
+		confirmed = nil
 	}
-	return out
+	return documents, confirmed
+}
+
+// graphqlArgumentDocuments reads one argument name's values: the document
+// holding the literals of each value that parsed, whether every value parsed
+// under a name the collection holds literally (a confirmed document), and
+// whether any value parsed at all.
+func graphqlArgumentDocuments(keyed collection.Keyed, key string) (document *graphqlDocument, valid, parsed bool) {
+	document = &graphqlDocument{key: key}
+	literal := keyed.Get(key)
+	matches := keyed.FindString(key)
+	valid = len(literal) > 0 && len(literal) == len(matches)
+	for _, matchValue := range matches {
+		literals, ok := parseGraphQL(matchValue.Value())
+		if !ok {
+			valid = false
+			continue
+		}
+		parsed = true
+		document.literals = append(document.literals, literals...)
+	}
+	return document, valid, parsed
 }
 
 // graphqlArgument reports whether a matched variable is a confirmed document.
