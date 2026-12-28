@@ -320,8 +320,19 @@ small {
   margin-left: var(--space-1);
   letter-spacing: -0.5px;
 }
-.sidebar .brand {
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   margin: 0 var(--space-4) var(--space-7);
+}
+.sidebar .brand {
+  margin: 0;
+  min-width: 0;
+}
+.drawer-close {
+  display: none;
 }
 .nav-group {
   display: flex;
@@ -1389,9 +1400,15 @@ input[type="checkbox"] {
     padding: 0;
     background: var(--overlay);
   }
-  .sidebar .brand {
+  .sidebar-head {
     margin: 0 0 var(--space-3);
+  }
+  .sidebar .brand {
+    margin: 0;
     font-size: var(--text-lg);
+  }
+  .drawer-close {
+    display: inline-flex;
   }
   .brand > svg {
     width: 30px;

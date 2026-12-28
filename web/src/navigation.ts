@@ -142,7 +142,11 @@ export function sidebarMarkup(page: string, certCount: number): string {
             `<a class="nav-page-link" href="#${entry.id}" ${pageCurrent(page, entry.id)}>${esc(entry.label)}</a>`,
         )
         .join("");
-      return `<div class="nav-group"><span class="nav-group-label">${esc(group.label)}</span><a class="nav-group-link" href="#${group.pages[0].id}" ${groupCurrent(page, group)}>${icon(group.icon)}<span>${esc(group.label)}</span>${count}</a><div class="nav-group-pages">${pages}</div></div>`;
+      const label =
+        group.pages.length === 1 && group.pages[0].label === group.label
+          ? ""
+          : `<span class="nav-group-label">${esc(group.label)}</span>`;
+      return `<div class="nav-group">${label}<a class="nav-group-link" href="#${group.pages[0].id}" ${groupCurrent(page, group)}>${icon(group.icon)}<span>${esc(group.label)}</span>${count}</a><div class="nav-group-pages">${pages}</div></div>`;
     })
     .join("");
   return `<nav aria-label="Main navigation">${groups}</nav>`;
@@ -181,8 +185,6 @@ export function setSidebarMenu(open: boolean) {
   if (!sidebar || !button) return;
   sidebar.classList.toggle("open", open);
   button.setAttribute("aria-expanded", String(open));
-  button.setAttribute("aria-label", open ? "Close menu" : "Open menu");
-  button.title = open ? "Close menu" : "Open menu";
 }
 
 export function toggleSidebarMenu() {

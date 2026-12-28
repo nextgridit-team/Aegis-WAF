@@ -494,6 +494,11 @@ const groupCurrentValue = (group, id) =>
     );
 
     // At phone width one menu button opens a drawer showing every entry.
+    assert.equal(
+      await page.getByRole("button", { name: "Close menu", exact: true }).count(),
+      0,
+      "the drawer close button stays hidden on the wide layout",
+    );
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(base + "/#dashboard");
     await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
@@ -509,13 +514,43 @@ const groupCurrentValue = (group, id) =>
       false,
       "sidebar drawer stays closed until the menu button is used",
     );
+    // The drawer has its own labelled close control, reachable by pointer,
+    // and does not repeat the label of a single-page group.
     await menuButton.click();
     await page.locator("aside.sidebar").waitFor({ state: "visible" });
     assert.equal(
-      await page.getByRole("button", { name: "Close menu", exact: true }).getAttribute("aria-expanded"),
+      await menuButton.getAttribute("aria-expanded"),
       "true",
       "menu button reports the open drawer",
     );
+    const closeButton = page.getByRole("button", { name: "Close menu", exact: true });
+    assert.equal(await closeButton.count(), 1, "the open drawer has one close button");
+    assert.equal(await closeButton.isVisible(), true, "the open drawer shows its close button");
+    const closeButtonHit = await closeButton.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit === button || button.contains(hit);
+    });
+    assert.equal(closeButtonHit, true, "the drawer close button is reachable by pointer");
+    const drawerLabels = await mainNav.locator(".nav-group-label").evaluateAll((nodes) =>
+      nodes.filter((n) => n.checkVisibility()).map((n) => (n.textContent || "").trim()),
+    );
+    assert.deepEqual(
+      drawerLabels,
+      groups
+        .filter((group) => !(group.pages.length === 1 && group.pages[0][1] === group.label))
+        .map((group) => group.label),
+      "the phone menu shows a group label only where it adds meaning",
+    );
+    await closeButton.click();
+    await page.locator("aside.sidebar").waitFor({ state: "hidden" });
+    assert.equal(
+      await menuButton.getAttribute("aria-expanded"),
+      "false",
+      "the drawer close button closes the phone menu",
+    );
+    await menuButton.click();
+    await page.locator("aside.sidebar").waitFor({ state: "visible" });
     const entries = groups.flatMap((group) =>
       group.pages.map(([id, label]) => ({ group: group.label, id, label })),
     );
