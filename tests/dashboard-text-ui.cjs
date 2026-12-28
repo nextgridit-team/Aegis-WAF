@@ -218,6 +218,74 @@ const accessRows = [
 const auditRows = [
   { id: 90, at: now, actor: "operator", action: "policy.saved", resource: "policy:7 revision 12" },
 ];
+const suggestionRows = [
+  {
+    id: 1,
+    site_id: 1,
+    site_name: "Portal",
+    type: "block_at_firewall",
+    severity: "warning",
+    state: "open",
+    title: "Block these addresses at your firewall",
+    summary: "Aegis refuses requests from 2 addresses for Portal: 60 blocked requests since 2026-12-22 14:50 UTC.",
+    action:
+      "Add 203.0.113.7, 203.0.113.9 to the blocklist on your firewall or router until 2026-12-22 18:50 UTC. Aegis keeps refusing them meanwhile.",
+    details: {
+      addresses: ["203.0.113.7", "203.0.113.9"],
+      ports: [80, 443],
+      suggested_end_time: "2026-12-22T18:50:00Z",
+      activity: "#activity?blocked=true&site_id=1",
+    },
+    evidence: {
+      top_block_kind: "sql_injection",
+      window_minutes: 15,
+      blocked_requests: 60,
+      addresses: 2,
+      traffic_data_is_untrusted: true,
+      request_examples: [
+        { untrusted: true, host: "portal.example.com", method: "POST", path_class: "/search", at: now },
+      ],
+    },
+    first_seen: "2026-12-22T14:50:00Z",
+    last_seen: now,
+    opened_at: now,
+    updated_at: now,
+  },
+  {
+    id: 2,
+    site_id: 1,
+    site_name: "Portal",
+    type: "tighten_limit",
+    severity: "warning",
+    state: "dismissed",
+    title: "Tighten a limit in Aegis",
+    summary:
+      'Aegis refused 300 requests from 25 addresses for Portal since 2026-12-22 14:50 UTC while policy "External traffic baseline" has HTTP flood protection off.',
+    action: 'Simulate the prepared change to policy "External traffic baseline" first, then save it.',
+    details: {
+      kind: "http_flood",
+      policy_id: 7,
+      policy_name: "External traffic baseline",
+      policy_revision: 12,
+      simulate_tool: "simulate_rule_impact",
+      change: {
+        method: "PUT",
+        path: "/api/policies/7",
+        input: { revision: 12, spec: { name: "External traffic baseline", mode: "block" }, applications: [] },
+      },
+      observed: { window_minutes: 15, blocked_requests: 300, addresses: 25 },
+      activity: "#activity?blocked=true&site_id=1",
+    },
+    evidence: { window_minutes: 15, blocked_requests: 300, addresses: 25, traffic_data_is_untrusted: true },
+    first_seen: "2026-12-22T14:50:00Z",
+    last_seen: now,
+    opened_at: now,
+    state_at: now,
+    state_by: "operator",
+    state_reason: "Expected traffic from our own test runner",
+    updated_at: now,
+  },
+];
 
 /* Live view fixture: the summary and event tail shapes documented in
    docs/management-api/08-dashboards.md, so the walk audits rendered live
@@ -462,6 +530,7 @@ const fixtures = {
   "/api/saved-searches": [],
   "/api/audit": { rows: auditRows, next_cursor: "" },
   "/api/access-logs": { rows: accessRows, next_cursor: "" },
+  "/api/suggestions": suggestionRows,
   "/api/notification-channels": [],
   "/api/alert-rules": [],
   "/api/alert-setup": {
@@ -566,6 +635,7 @@ const pageShows = {
   "#certificates": { heading: "Certificates", content: "Portal certificate" },
   "#authorities": { heading: "Certificate authorities", content: "ops@example.com" },
   "#alerts": { heading: "Alerts", content: "Alert inbox" },
+  "#suggestions": { heading: "Suggestions", content: "Block these addresses at your firewall" },
   "#system": { heading: "System", content: "Logs & retention" },
   "#account": { heading: "Account", content: "Two-factor authentication" },
   "#rule-feeds": { heading: "Rules", content: "No rule sources yet" },
