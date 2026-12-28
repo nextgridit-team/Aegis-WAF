@@ -1,6 +1,7 @@
 /* Dashboard text and form-control fixture: production bundle, stubbed API.
-   Walks every page in the main navigation at 1440 and 390 px in light and
-   dark, and fails when any rendered text is below 12 px, when an input,
+   Walks every page in the main navigation and the rule workspace tabs and
+   live map views at 1440 and 390 px in light and dark, and fails when any
+   rendered text is below 12 px, when an input,
    select or text area is not normal weight at 14 px or more, when a
    placeholder is not lighter than the value beside it or misses 4.5:1, or
    when monospace is used outside addresses, IDs, paths and code. The audit
@@ -491,6 +492,76 @@ function auditSubtree(rootSelector) {
     let auditedFooter = 0;
     let auditedAuthorityDomains = 0;
     const renderedSizes = new Set();
+    const extraViews = [
+      { href: "#rule-feeds", label: "Rules" },
+      { href: "#signature-sets", label: "Rules" },
+      { href: "#live-map", label: "Aegis live" },
+    ];
+
+    /* Navigate to one hash route, wait for its heading to render, then audit
+       the whole document against the text and control rules. */
+    const auditView = async (href, label, where) => {
+      await page.evaluate((target) => {
+        location.hash = target;
+      }, href);
+      await page.getByRole("heading", { name: label, exact: true }).waitFor();
+      await page.waitForFunction(() => !document.querySelector("#view .loading"));
+      await page.waitForTimeout(30);
+      const result = await page.evaluate(auditSubtree);
+      auditedPages++;
+      auditedText += result.textCount;
+      auditedControls += result.controlCount;
+      auditedPlaceholders += result.placeholderCount;
+      auditedMonospace += result.monospaceCount;
+      for (const size of result.sizes) renderedSizes.add(size);
+      assert.deepEqual(result.violations, [], `text and control rules on ${where}`);
+      const footer = await page.evaluate(() => {
+        const node = document.querySelector(".workspace-footer");
+        if (!node) return null;
+        return {
+          texts: [...node.querySelectorAll("*")]
+            .filter((el) => [...el.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()))
+            .map((el) => parseFloat(getComputedStyle(el).fontSize)),
+        };
+      });
+      assert.ok(footer && footer.texts.length >= 2, `workspace footer renders at ${where}`);
+      assert.ok(footer.texts.every((size) => size >= 12), `workspace footer text is at least 12px at ${where}`);
+      auditedFooter++;
+      if (href === "#authorities") {
+        const domain = await page.evaluate(() => {
+          const node = document.querySelector(".authority-card .domain");
+          return node ? parseFloat(getComputedStyle(node).fontSize) : null;
+        });
+        assert.ok(domain !== null, `authority card domain renders at ${where}`);
+        assert.ok(domain >= 12, `authority card domain is ${domain}px at ${where}`);
+        auditedAuthorityDomains++;
+      }
+      if (href === "#policies") {
+        await page.locator('[data-action="edit-policy"]').first().click();
+        await page.locator("#editor[open] #policy-form").waitFor();
+        await page.waitForTimeout(30);
+        const dialog = await page.evaluate(auditSubtree, "#editor");
+        auditedText += dialog.textCount;
+        auditedControls += dialog.controlCount;
+        auditedPlaceholders += dialog.placeholderCount;
+        auditedMonospace += dialog.monospaceCount;
+        for (const size of dialog.sizes) renderedSizes.add(size);
+        assert.deepEqual(dialog.violations, [], `policy editor controls on ${where}`);
+        const description = await page.evaluate(() => {
+          const area = document.querySelector('#editor textarea[name="description"]');
+          if (!area) return null;
+          const style = getComputedStyle(area);
+          return { family: style.fontFamily, size: parseFloat(style.fontSize), weight: Number(style.fontWeight) };
+        });
+        assert.ok(description, `policy description textarea renders at ${where}`);
+        assert.doesNotMatch(description.family, /monospace|ui-monospace|menlo|consolas|courier/i, `description is not monospace at ${where}`);
+        assert.ok(description.size >= 14, `description size is ${description.size}px at ${where}`);
+        assert.equal(description.weight, 400, `description weight is ${description.weight} at ${where}`);
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => !document.querySelector("#editor")?.hasAttribute("open"));
+      }
+    };
+
     for (const theme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: theme });
       await page.goto(base + "/#dashboard");
@@ -515,70 +586,14 @@ function auditSubtree(rootSelector) {
       ]) {
         await page.setViewportSize(viewport);
         for (const { href, label } of links) {
-          await page.evaluate((target) => {
-            location.hash = target;
-          }, href);
-          await page.getByRole("heading", { name: label, exact: true }).waitFor();
-          await page.waitForFunction(() => !document.querySelector("#view .loading"));
-          await page.waitForTimeout(30);
-          const where = `${theme} ${viewport.width}px ${href}`;
-          const result = await page.evaluate(auditSubtree);
-          auditedPages++;
-          auditedText += result.textCount;
-          auditedControls += result.controlCount;
-          auditedPlaceholders += result.placeholderCount;
-          auditedMonospace += result.monospaceCount;
-          for (const size of result.sizes) renderedSizes.add(size);
-          assert.deepEqual(result.violations, [], `text and control rules on ${where}`);
-          const footer = await page.evaluate(() => {
-            const node = document.querySelector(".workspace-footer");
-            if (!node) return null;
-            return {
-              texts: [...node.querySelectorAll("*")]
-                .filter((el) => [...el.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()))
-                .map((el) => parseFloat(getComputedStyle(el).fontSize)),
-            };
-          });
-          assert.ok(footer && footer.texts.length >= 2, `workspace footer renders at ${where}`);
-          assert.ok(footer.texts.every((size) => size >= 12), `workspace footer text is at least 12px at ${where}`);
-          auditedFooter++;
-          if (href === "#authorities") {
-            const domain = await page.evaluate(() => {
-              const node = document.querySelector(".authority-card .domain");
-              return node ? parseFloat(getComputedStyle(node).fontSize) : null;
-            });
-            assert.ok(domain !== null, `authority card domain renders at ${where}`);
-            assert.ok(domain >= 12, `authority card domain is ${domain}px at ${where}`);
-            auditedAuthorityDomains++;
-          }
-          if (href === "#policies") {
-            await page.locator('[data-action="edit-policy"]').first().click();
-            await page.locator("#editor[open] #policy-form").waitFor();
-            await page.waitForTimeout(30);
-            const dialog = await page.evaluate(auditSubtree, "#editor");
-            auditedText += dialog.textCount;
-            auditedControls += dialog.controlCount;
-            auditedPlaceholders += dialog.placeholderCount;
-            auditedMonospace += dialog.monospaceCount;
-            for (const size of dialog.sizes) renderedSizes.add(size);
-            assert.deepEqual(dialog.violations, [], `policy editor controls on ${where}`);
-            const description = await page.evaluate(() => {
-              const area = document.querySelector('#editor textarea[name="description"]');
-              if (!area) return null;
-              const style = getComputedStyle(area);
-              return { family: style.fontFamily, size: parseFloat(style.fontSize), weight: Number(style.fontWeight) };
-            });
-            assert.ok(description, `policy description textarea renders at ${where}`);
-            assert.doesNotMatch(description.family, /monospace|ui-monospace|menlo|consolas|courier/i, `description is not monospace at ${where}`);
-            assert.ok(description.size >= 14, `description size is ${description.size}px at ${where}`);
-            assert.equal(description.weight, 400, `description weight is ${description.weight} at ${where}`);
-            await page.keyboard.press("Escape");
-            await page.waitForFunction(() => !document.querySelector("#editor")?.hasAttribute("open"));
-          }
+          await auditView(href, label, `${theme} ${viewport.width}px ${href}`);
+        }
+        for (const { href, label } of extraViews) {
+          await auditView(href, label, `${theme} ${viewport.width}px ${href}`);
         }
       }
     }
-    assert.ok(auditedPages >= 60, `every page was walked in both themes and viewports (${auditedPages})`);
+    assert.ok(auditedPages >= 72, `every page was walked in both themes and viewports (${auditedPages})`);
     assert.ok(auditedControls > 0, "form controls were audited");
     assert.ok(auditedPlaceholders > 0, "placeholders were audited");
     assert.ok(auditedMonospace > 0, "monospace text was present and allowed only in its places");
