@@ -9,6 +9,7 @@ every negative path without touching a real Docker daemon, cluster or network.
 import base64
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import pty
@@ -148,6 +149,14 @@ if [ -n "${STUB_FAIL_STATUS:-}" ]; then
   esac
 fi
 case "$url" in
+  *api.github.com/*/releases*)
+    if [ -n "${STUB_RELEASES_FILE:-}" ] && [ -f "$STUB_RELEASES_FILE" ]; then
+      cat "$STUB_RELEASES_FILE" > "$out"
+    else
+      printf '[]' > "$out"
+    fi
+    exit 0
+    ;;
   *docs/deployment.md*)
     if [ "${STUB_DOCS:-auto}" = "old" ]; then
       text="MANAGEMENT_TLS true for stored certificates."
@@ -225,6 +234,15 @@ if [ -n "${STUB_FAIL_STATUS:-}" ]; then
   esac
 fi
 case "$url" in
+  *api.github.com/*/releases*)
+    if [ -n "${STUB_RELEASES_FILE:-}" ] && [ -f "$STUB_RELEASES_FILE" ]; then
+      cat "$STUB_RELEASES_FILE" > "$out"
+    else
+      printf '[]' > "$out"
+    fi
+    if [ -n "$wcode" ]; then printf '%s' 200; fi
+    exit 0
+    ;;
   *docs/deployment.md*)
     if [ "${STUB_DOCS:-auto}" = "old" ]; then
       text="MANAGEMENT_TLS true for stored certificates."
@@ -554,7 +572,22 @@ class InstallScriptTests(unittest.TestCase):
         self.env_log = self.root / "env.log"
         self.fixture = self.root / "fixture-compose.yaml"
         self.fixture.write_bytes((ROOT / "compose.yaml").read_bytes())
+        self.default_releases = self.root / "releases-default.json"
+        self.default_releases.write_text(
+            json.dumps(
+                [
+                    {"tag_name": "v1.0.0-rc8", "draft": False, "prerelease": True},
+                    {"tag_name": "v0.1.0-rc1", "draft": False, "prerelease": False},
+                ]
+            ),
+            encoding="utf-8",
+        )
         self.script_text = SCRIPT.read_text(encoding="utf-8")
+
+    def releases_fixture(self, *releases):
+        path = Path(tempfile.mkdtemp(dir=self.root, prefix="releases-")) / "releases.json"
+        path.write_text(json.dumps(list(releases)), encoding="utf-8")
+        return path
 
     def write_stub(self, bin_dir, name, body):
         path = bin_dir / name
@@ -604,6 +637,7 @@ class InstallScriptTests(unittest.TestCase):
             "STUB_ENV_LOG": str(self.env_log),
             "STUB_COMPOSE_SOURCE": str(self.fixture),
             "STUB_DEPLOY_SOURCE": str(ROOT),
+            "STUB_RELEASES_FILE": str(self.default_releases),
         }
         if extra:
             env.update(extra)
@@ -882,6 +916,217 @@ class InstallScriptTests(unittest.TestCase):
             log = self.log.read_text(encoding="utf-8")
             self.assertIn("/v1.0.0-rc9/docs/deployment.md", log)
             self.assertIn("/v1.0.0-rc9/compose.yaml", log)
+
+    def test_stable_uses_newest_finished_release(self):
+        releases = self.releases_fixture(
+            {
+                "tag_name": "v1.9.0",
+                "draft": False,
+                "prerelease": False,
+                "body": '{"tag_name": "v9.9.9", "draft": false, "prerelease": false}',
+            },
+            {"tag_name": "v1.10.0", "draft": False, "prerelease": False},
+            {"tag_name": "v2.0.0", "draft": True, "prerelease": False},
+            {"tag_name": "v3.0.0", "draft": False, "prerelease": True},
+            {"tag_name": "v1.2.0", "draft": False, "prerelease": False},
+        )
+        env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "auto"}
+        with self.subTest(case="dry run names the release"):
+            target = self.root / "stable-dry"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                "--management-port", "19101",
+                "--dry-run",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Version:   stable (v1.10.0)", result.stdout)
+            self.assertIn(f"Image:     {IMAGE}:stable", result.stdout)
+            self.assertIn("Files:     compose.yaml, compose.management-tls.yaml", result.stdout)
+            self.assertFalse(target.exists())
+        with self.subTest(case="install takes that release's files"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "stable-install"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                "--management-port", "19102",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:stable")
+            self.assertEqual(installed["COMPOSE_FILE"], "compose.yaml:compose.management-tls.yaml")
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.10.0/compose.yaml", log)
+            self.assertIn("/v1.10.0/docs/deployment.md", log)
+            self.assertNotIn("/stable/", log)
+            self.assertNotIn("/main/", log)
+
+    def test_stable_without_finished_release_changes_nothing(self):
+        target = self.root / "stable-none"
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "stable",
+            extra_env={"STUB_SLEEP_ZERO": "1"},
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("There is no finished release yet", result.stderr)
+        self.assertIn("latest", result.stderr)
+        self.assertFalse(target.exists())
+        self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        self.assert_no_calls("compose up")
+
+    def test_stable_release_without_auto_https_keeps_local_only_message(self):
+        releases = self.releases_fixture({"tag_name": "v1.0.0", "draft": False, "prerelease": False})
+        env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "old"}
+        with self.subTest(case="refused"):
+            target = self.root / "stable-old"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("v1.0.0", result.stderr)
+            self.assertIn("does not support automatic HTTPS", result.stderr)
+            self.assertIn("--local-only", result.stderr)
+            self.assertFalse(target.exists())
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.0.0/docs/deployment.md", log)
+            self.assertNotIn("/v1.0.0/compose.yaml", log)
+        with self.subTest(case="local only"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "stable-old-local"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                "--local-only",
+                "--management-port", "19103",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:stable")
+            self.assertNotIn("COMPOSE_FILE", installed)
+            self.assertIn("Dashboard:  http://localhost:19103/", result.stdout)
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.0.0/compose.yaml", log)
+            self.assertIn("/v1.0.0/docs/deployment.md", log)
+
+    def test_second_run_with_stable_changes_nothing(self):
+        releases = self.releases_fixture({"tag_name": "v1.1.0", "draft": False, "prerelease": False})
+        env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "auto"}
+        target = self.root / "stable-rerun"
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "stable",
+            "--management-port", "19104",
+            extra_env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before = self.snapshot(target)
+        releases_requests = self.count_downloads("curl", "/releases")
+        compose_requests = self.count_downloads("curl", "compose.yaml")
+        newer = self.releases_fixture({"tag_name": "v1.2.0", "draft": False, "prerelease": False})
+        if self.log.exists():
+            self.log.unlink()
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "stable",
+            extra_env={"STUB_RELEASES_FILE": str(newer), "STUB_DOCS": "auto"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Aegis is already installed", result.stdout)
+        self.assertIn("Nothing was changed.", result.stdout)
+        self.assertEqual(self.snapshot(target), before)
+        self.assertEqual(self.count_downloads("curl", "/releases"), 0)
+        self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        self.assertEqual(releases_requests, 1)
+        self.assertEqual(compose_requests, 1)
+        self.assertFalse(self.log.exists() and "v1.2.0" in self.log.read_text(encoding="utf-8"))
+
+    def test_default_version_follows_newest_finished_release(self):
+        with self.subTest(case="finished release without auto keeps latest"):
+            releases = self.releases_fixture({"tag_name": "v1.0.0", "draft": False, "prerelease": False})
+            target = self.root / "default-old"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19105",
+                "--dry-run",
+                extra_env={"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "old"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Version:   latest", result.stdout)
+            self.assertIn(f"Image:     {IMAGE}:latest", result.stdout)
+            self.assertNotIn("Version:   stable", result.stdout)
+        with self.subTest(case="finished release with auto takes stable"):
+            releases = self.releases_fixture({"tag_name": "v1.1.0", "draft": False, "prerelease": False})
+            env = {"STUB_RELEASES_FILE": str(releases), "STUB_DOCS": "auto"}
+            target = self.root / "default-new"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19106",
+                "--dry-run",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Version:   stable (v1.1.0)", result.stdout)
+            self.assertIn(f"Image:     {IMAGE}:stable", result.stdout)
+            if self.log.exists():
+                self.log.unlink()
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19107",
+                extra_env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:stable")
+            self.assertEqual(installed["COMPOSE_FILE"], "compose.yaml:compose.management-tls.yaml")
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/v1.1.0/compose.yaml", log)
+            self.assertIn("/v1.1.0/docs/deployment.md", log)
+            self.assertNotIn("/main/", log)
+
+    def test_stable_lookup_failure_is_clear_and_default_stays_latest(self):
+        failure = {
+            "STUB_FAIL_STATUS": "503",
+            "STUB_FAIL_TIMES": "99",
+            "STUB_FAIL_MATCH": "releases",
+            "STUB_SLEEP_ZERO": "1",
+        }
+        with self.subTest(case="explicit stable refuses"):
+            target = self.root / "stable-api-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                "--version", "stable",
+                extra_env=failure,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("Could not find the newest finished release", result.stderr)
+            self.assertIn("HTTP 503", result.stderr)
+            self.assertFalse(target.exists())
+            self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        with self.subTest(case="default warns and installs latest"):
+            if self.log.exists():
+                self.log.unlink()
+            target = self.root / "default-api-fail"
+            result = self.run_script(
+                "--dir", str(target),
+                "--management-port", "19108",
+                extra_env=failure,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Could not check for a finished release", result.stderr)
+            self.assertIn("installing latest", result.stderr)
+            installed = self.read_env(target)
+            self.assertEqual(installed["AEGIS_IMAGE"], f"{IMAGE}:latest")
+            log = self.log.read_text(encoding="utf-8")
+            self.assertIn("/main/compose.yaml", log)
 
     def test_busy_port_without_terminal_offers_alternatives_and_stops(self):
         for port in ("80", "443", "9090"):
@@ -1292,6 +1537,43 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("compose up", log)
         self.assertEqual([p for p in target.rglob(".aegis-staging.*")], [])
 
+    def test_second_run_after_failed_start_starts_aegis(self):
+        target = self.root / "install-recover"
+        args = ("--dir", str(target), "--http-port", "18081", "--https-port", "18444", "--management-port", "19097")
+        first = self.run_script(*args, extra_env={"STUB_UP": "fail"})
+        self.assertEqual(first.returncode, 1, first.stderr)
+        self.assertIn("Aegis did not start or did not become healthy.", first.stderr)
+        before = self.snapshot(target)
+        self.log.write_text("", encoding="utf-8")
+        second = self.run_script(*args, extra_env={"STUB_HEALTH": "missing"})
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("Aegis is installed in", second.stdout)
+        self.assertIn("but is not running", second.stdout)
+        self.assertIn("Starting it with the existing settings and keys.", second.stdout)
+        self.assertIn("Aegis is running in", second.stdout)
+        self.assertIn("Dashboard: https://192.168.50.10:19097/", second.stdout)
+        self.assertIn("To update Aegis:", second.stdout)
+        self.assertEqual(before, self.snapshot(target))
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("compose up -d --wait", log)
+        self.assertEqual(self.count_downloads("curl", "compose.yaml"), 0)
+        self.assertEqual(self.count_downloads("curl", "/releases"), 0)
+        with self.subTest(case="start still fails"):
+            self.log.write_text("", encoding="utf-8")
+            failed = self.run_script(*args, extra_env={"STUB_HEALTH": "missing", "STUB_UP": "fail"})
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertIn("Aegis is installed in", failed.stdout)
+            self.assertIn("but is not running", failed.stdout)
+            self.assertIn("Aegis did not start or did not become healthy.", failed.stderr)
+            self.assertEqual(before, self.snapshot(target))
+        with self.subTest(case="dry run changes nothing"):
+            self.log.write_text("", encoding="utf-8")
+            dry = self.run_script(*args, "--dry-run", extra_env={"STUB_HEALTH": "missing"})
+            self.assertEqual(dry.returncode, 0, dry.stderr)
+            self.assertIn("Dry run: would start it with docker compose up -d --wait", dry.stdout)
+            self.assertEqual(before, self.snapshot(target))
+            self.assert_no_calls("compose up")
+
     def test_existing_volume_without_keys_stops(self):
         with self.subTest(case="folder missing"):
             target = self.root / "orphan-volume"
@@ -1452,7 +1734,9 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("Dashboard: https://192.168.50.10:9090/", result.stdout)
         self.assertIn("private network address 192.168.50.10", result.stdout)
         self.assertFalse(target.exists())
-        self.assert_no_calls("curl ")
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("compose.yaml", log)
+        self.assertNotIn("docs/deployment.md", log)
         self.assert_no_calls("compose up")
 
     def test_failed_start_shows_log_and_retry(self):
@@ -1803,7 +2087,7 @@ class InstallScriptTests(unittest.TestCase):
             self.assertNotIn("kubectl apply", log)
             self.assertNotIn("kubectl create namespace", log)
             self.assertNotIn(" create secret generic", log)
-            self.assertNotIn("curl ", log)
+            self.assertNotIn("deploy/", log)
         with self.subTest(case="answer yes installs"):
             target = self.root / "cluster-yes"
             returncode, output = self.run_with_pty(
@@ -2203,8 +2487,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("[y/N]", result.stdout + result.stderr)
         self.assertFalse(target.exists())
         log = self.log.read_text(encoding="utf-8")
-        self.assertNotIn("curl ", log)
-        self.assertNotIn("wget ", log)
+        self.assertNotIn("deploy/", log)
         self.assertNotIn("kubectl apply", log)
         self.assertNotIn("kubectl create namespace", log)
 

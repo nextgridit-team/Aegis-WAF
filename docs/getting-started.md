@@ -19,7 +19,7 @@ The dashboard is published on this computer's private network address over HTTPS
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--dir <folder>` | `~/aegis-waf` | Installation folder |
-| `--version <tag>` | `latest` | Image tag to install; for Docker it must support `MANAGEMENT_TLS=auto` unless `--local-only` is given |
+| `--version <tag>` | `latest` | Image tag to install: `latest`, `stable` or a version tag such as `v1.0.0`; for Docker it must support `MANAGEMENT_TLS=auto` unless `--local-only` is given |
 | `--target <platform>` | Docker when available | `docker`, `kubernetes`, `okd` or `openshift` |
 | `--yes` | off | Do not ask before installing into a cluster |
 | `--http-port <port>` | `80` | Host port for web traffic, Docker only |
@@ -28,7 +28,7 @@ The dashboard is published on this computer's private network address over HTTPS
 | `--local-only` | off | Keep the Docker dashboard on this computer (localhost only) |
 | `--dry-run` | off | Show what would happen and change nothing |
 
-The script installs the `latest` image until a finished release includes `MANAGEMENT_TLS=auto`; after that its default becomes the `stable` tag. It never overwrites existing keys or data: a second run changes nothing and prints the update command. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A version tag that does not support `MANAGEMENT_TLS=auto`, such as an older release candidate, is refused unless `--local-only` is given.
+The script installs the `latest` image until a finished release includes `MANAGEMENT_TLS=auto`; after that its default becomes the `stable` tag. `--version stable` finds the newest finished release, shows it in the plan and downloads the files of exactly that release while keeping the `stable` image tag; when no finished release exists yet it stops before changing anything. It never overwrites existing keys or data: a second run on a running installation changes nothing and prints the update command; when Aegis is installed but not running, such as after a failed first start, it starts Aegis again with the existing settings and keys, and stops with an error when it still cannot start. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A version tag that does not support `MANAGEMENT_TLS=auto`, such as `v1.0.0`, is refused unless `--local-only` is given: with `v1.0.0`, Docker installs work with `--local-only` (the dashboard stays on `http://localhost`), together with `--dir`, `--http-port`, `--https-port`, `--management-port` and `--dry-run`; cluster installs work with `--target` and `--yes`, and refuse the Docker-only port options and `--local-only`.
 
 ### Install into a cluster
 

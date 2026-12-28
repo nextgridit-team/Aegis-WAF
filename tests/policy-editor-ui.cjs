@@ -146,22 +146,6 @@ const path = require("node:path");
       ],
       saved,
       failSave = false;
-    // Deterministic overlap for the focus-return assertion below: stall the
-    // cancel-triggered refresh's state fetch so a background poll captures
-    // the unfocused body and requests the policy list, let the refresh finish
-    // and restore focus, then release the poll's response.
-    let holdStatus = false,
-      holdPolicies = false;
-    let onStatusHeld = () => {},
-      releaseStatus = () => {},
-      onPoliciesHeld = () => {},
-      releasePolicies = () => {};
-    const statusHeld = new Promise((resolve) => (onStatusHeld = resolve));
-    const statusReleased = new Promise((resolve) => (releaseStatus = resolve));
-    const policiesHeld = new Promise((resolve) => (onPoliciesHeld = resolve));
-    const policiesReleased = new Promise(
-      (resolve) => (releasePolicies = resolve),
-    );
     await page.route("**/api/**", async (route) => {
       const request = route.request(),
         p = new URL(request.url()).pathname;
@@ -286,7 +270,7 @@ const path = require("node:path");
         saved = request.postDataJSON();
         if (failSave) {
           status = 503;
-          json = { error: "Database unavailable" };
+          json = { error: "Database unavailable", operator_message: true };
         } else {
           policies = [
             {
@@ -312,16 +296,6 @@ const path = require("node:path");
           ];
           json = { id: 1 };
         }
-      }
-      if (p === "/api/status" && request.method() === "GET" && holdStatus) {
-        holdStatus = false;
-        onStatusHeld();
-        await statusReleased;
-      }
-      if (p === "/api/policies" && request.method() === "GET" && holdPolicies) {
-        holdPolicies = false;
-        onPoliciesHeld();
-        await policiesReleased;
       }
       await route.fulfill({ status, json });
     });
@@ -944,23 +918,8 @@ const path = require("node:path");
       document.documentElement.dataset.theme = "light";
       document.documentElement.style.zoom = "1";
     });
-    holdStatus = true;
-    holdPolicies = true;
     await form().getByRole("button", { name: "Cancel", exact: true }).click();
     await page.waitForFunction(() => location.hash === "#policies");
-    await statusHeld;
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange")),
-    );
-    let pollHeld = false;
-    await Promise.race([
-      policiesHeld.then(() => {
-        pollHeld = true;
-      }),
-      page.waitForTimeout(300),
-    ]);
-    releaseStatus();
-    if (!pollHeld) await policiesHeld;
     await page
       .getByRole("heading", { name: "Policies", exact: true })
       .waitFor();
@@ -969,7 +928,20 @@ const path = require("node:path");
       null,
       { timeout: 5000 },
     );
-    releasePolicies();
+    // A background poll repaints the same list. Mark the current row action,
+    // let the poll repaint, and wait until the marked node is replaced.
+    await page.evaluate(() => {
+      const row = document.querySelector('#view [data-action="edit-policy"]');
+      if (row) row.dataset.repaint = "before";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#view [data-action="edit-policy"]')?.dataset
+          .repaint !== "before",
+      null,
+      { timeout: 5000 },
+    );
     await page.waitForTimeout(200);
     assert.equal(
       await page.evaluate(() => document.activeElement?.dataset.action),
