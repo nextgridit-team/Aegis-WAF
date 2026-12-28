@@ -52,6 +52,13 @@ const { execFileSync } = require("node:child_process");
   const message = (text) => page.getByRole("status").filter({ hasText: text });
   const dialog = () => page.getByRole("dialog");
   const mainNav = () => page.getByRole("navigation", { name: "Main navigation" });
+  const openPhoneMenu = async () => {
+    const toggle = page.getByRole("button", { name: "Open menu", exact: true });
+    if (!(await toggle.count()) || !(await toggle.isVisible())) return false;
+    if ((await toggle.getAttribute("aria-expanded")) === "false")
+      await toggle.click();
+    return true;
+  };
   const groupTabs = () => page.locator("nav.group-tabs");
   const navTab = (group, label) => ({
     click: async () => {
@@ -59,16 +66,16 @@ const { execFileSync } = require("node:child_process");
       await groupTabs().getByRole("link", { name: label, exact: true }).click();
     },
   });
-  const nav = (label) => {
-    if (label === "Rule feeds" || label === "Signature sets")
-      return { click: async () => { await nav("Rules").click(); await page.getByRole("navigation", {name: "Rule workspace"}).getByRole("link", {name: label, exact:true}).click(); } };
+  const desktopNav = async (label) => {
     const primaryGroups = {
       Dashboard: "Overview",
       Traffic: "Investigate",
       "Address objects": "Access",
     };
     if (primaryGroups[label])
-      return mainNav().getByRole("link", { name: primaryGroups[label], exact: true });
+      return mainNav()
+        .getByRole("link", { name: primaryGroups[label], exact: true })
+        .click();
     const tabGroups = {
       Activity: "Investigate",
       Rules: "Policies",
@@ -76,9 +83,33 @@ const { execFileSync } = require("node:child_process");
       "Certificate authorities": "Certificates",
       Proposals: "Access",
     };
-    if (tabGroups[label]) return navTab(tabGroups[label], label);
-    return mainNav().getByRole("link", { name: label, exact: true });
+    if (tabGroups[label]) return navTab(tabGroups[label], label).click();
+    return mainNav().getByRole("link", { name: label, exact: true }).click();
   };
+  const nav = (label) => ({
+    click: async () => {
+      const phone = await openPhoneMenu();
+      if (label === "Rule feeds" || label === "Signature sets") {
+        if (phone)
+          await mainNav()
+            .getByRole("link", { name: "Rules", exact: true })
+            .click();
+        else await desktopNav("Rules");
+        await page
+          .getByRole("navigation", { name: "Rule workspace" })
+          .getByRole("link", { name: label, exact: true })
+          .click();
+        return;
+      }
+      if (phone) {
+        await mainNav()
+          .getByRole("link", { name: label, exact: true })
+          .click();
+        return;
+      }
+      await desktopNav(label);
+    },
+  });
   const certificate = (host, name) => {
     const chain = path.join(tmp, name + ".pem"),
       key = path.join(tmp, name + ".key");
@@ -600,7 +631,7 @@ const { execFileSync } = require("node:child_process");
     await ruleRow()
       .getByRole("button", { name: "Observe", exact: true })
       .click();
-    await ruleRow().getByText("observe", { exact: true }).waitFor();
+    await ruleRow().getByText("Observe", { exact: true }).waitFor();
     await page.waitForTimeout(2500);
     for (const port of ports)
       assert.equal(
@@ -1273,6 +1304,7 @@ const { execFileSync } = require("node:child_process");
     assert.ok(await dialog().locator("[data-community-rule]:checked").count()>=2);
     await dialog().getByLabel("All available mitigations",{exact:true}).uncheck();
     await dialog().getByRole("checkbox",{name:/Node.js Brotli request guard/}).check();
+    await dialog().getByLabel("Application technologies",{exact:true}).fill("nodejs");
     assert.equal(await dialog().getByLabel("All available mitigations",{exact:true}).isChecked(),false);
     await dialog().getByLabel("Find community mitigations",{exact:true}).fill("CVE-2026-111497");
     assert.equal(await dialog().locator("[data-community-item]:visible").count(),1);
@@ -1397,7 +1429,14 @@ const { execFileSync } = require("node:child_process");
     await page.locator("#live-pins .live-pin").first().waitFor({timeout:10000});
     await page.locator("#live-tbody tr").first().waitFor({timeout:10000});
     assert.equal(await page.locator(".live-hub").count(),1,"the map marks Aegis");
-    assert.equal(await nav("Live traffic map").count(),0,"live page should not add a sidebar item");
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Live traffic map", exact: true })
+        .count(),
+      0,
+      "live page should not add a sidebar item",
+    );
     await page.locator(".live-app").first().click();
     await page.locator("#live-chips").filter({hasText:/App:/}).waitFor();
     assert.ok(liveRequests.some(url=>url.includes("/api/live-traffic/summary")&&url.includes("site_id=")),"filtering an application reaches the shared summary");
