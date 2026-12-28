@@ -2,6 +2,66 @@
 
 Technical term unfamiliar? Click the **?** beside it for a short explanation and a link to the built-in guide. **Help & glossary** in the dashboard header opens all topics; the [same glossary](glossary.md) is available here. The built-in explanations work without Internet access.
 
+## Install with the script
+
+For Docker on Linux or macOS, the one-line installer is the standard way:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
+```
+
+It checks the system, Docker, Docker Compose v2, the free disk space and ports 80, 443 and 9090 before it downloads anything. It downloads `compose.yaml` for one build into `~/aegis-waf`, creates the four key files in `secrets/` with the same names, values and permissions as `scripts/bootstrap-secrets.py`, starts Aegis and waits until it is healthy. It does not install Docker and never calls `sudo`. [Read the script first](../install.sh).
+
+The script finds out what this computer is. It runs on 64-bit Linux (Intel/AMD or ARM), a Raspberry Pi with a 64-bit system, and macOS (Intel or Apple chips) with Docker Desktop, OrbStack or Colima. A 32-bit Raspberry Pi stops with a message that a 64-bit system is needed, and a Raspberry Pi with less than 2 GB of memory gets a warning. On Windows, run the same line inside [WSL](https://learn.microsoft.com/windows/wsl/install); it counts as Linux there, and a plain Windows Command Prompt or PowerShell cannot run it.
+
+The dashboard is published on this computer's private network address over HTTPS, using `MANAGEMENT_TLS=auto` (a self-signed certificate until you add your own), so you can open it from another computer on the same network. Your browser shows a certificate warning once; accept it to reach setup. A computer with only a public address keeps the dashboard on localhost and shows an SSH tunnel instead, because a host firewall does not protect ports Docker publishes. It is never published on a public address.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--dir <folder>` | `~/aegis-waf` | Installation folder |
+| `--version <tag>` | `latest` | Image tag to install; it must support `MANAGEMENT_TLS=auto` unless `--local-only` is given |
+| `--http-port <port>` | `80` | Host port for web traffic |
+| `--https-port <port>` | `443` | Host port for secure web traffic |
+| `--management-port <port>` | `9090` | Host port for the dashboard |
+| `--local-only` | off | Keep the dashboard on this computer (localhost only) |
+| `--dry-run` | off | Show what would happen and change nothing |
+
+The script installs the `latest` image until a finished release includes `MANAGEMENT_TLS=auto`; after that its default becomes the `stable` tag. It never overwrites existing keys or data: a second run changes nothing and prints the update command. An existing database volume without the matching keys in `secrets/` stops the script with an explanation. A version tag that does not support `MANAGEMENT_TLS=auto`, such as an older release candidate, is refused unless `--local-only` is given.
+
+### Update the script installation
+
+Back up PostgreSQL and the external encryption key first ([backup steps](deployment.md#backups-and-recovery)). Then run in the installation folder:
+
+```sh
+cd ~/aegis-waf
+docker compose pull app
+docker compose up -d --no-deps --wait app
+```
+
+`COMPOSE_FILE` in `.env` keeps the management HTTPS overlay in use. To choose a release tag instead of `latest`, change `AEGIS_IMAGE` in `.env` first and read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases) for schema changes before going back to an older version. The [update and recover](updating.md) guide covers the same steps for other deployments.
+
+### Remove Aegis but keep its data
+
+Stop and remove the containers, keeping the PostgreSQL volume and the keys so you can start again later:
+
+```sh
+cd ~/aegis-waf
+docker compose down
+```
+
+### Remove Aegis and its data
+
+Delete the database volume and the installation folder, including the keys:
+
+```sh
+cd ~/aegis-waf
+docker compose down -v
+cd ..
+rm -rf ~/aegis-waf
+```
+
+`docker compose down -v` deletes the PostgreSQL volume. Only run it when you mean to lose the configuration, certificates and traffic history; keep a copy of `secrets/` first if you might restore a backup.
+
 ## Start Aegis and create an administrator
 
 Follow [Getting started](../README.md#getting-started) for Docker, Kubernetes or OKD, or the [deployment guide](deployment.md). The same published image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`), including Raspberry Pi 4 and 5 with a 64-bit system and Macs with Apple silicon through Docker; 64-bit ARM is experimental until #708 has measured it on a Raspberry Pi. The default management address is `http://localhost:9090` on the Docker host. Read `secrets/bootstrap_secret` locally, then create your administrator in the browser using a unique 14–72-byte password. There are no default credentials; the setup code does not reset an existing account.

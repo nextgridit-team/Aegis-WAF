@@ -12,7 +12,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 
 | Goal                                                                         | Guide                                                                                     |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Protect your first application                                               | [Guided setup](getting-started.md)                                                        |
+| Install with one line and protect your first application                    | [Guided setup](getting-started.md)                                                        |
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
 | Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
 | Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
