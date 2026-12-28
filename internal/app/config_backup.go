@@ -160,6 +160,7 @@ type exportAlertRule struct {
 	CriticalThreshold int      `json:"critical_threshold,omitempty"`
 	WindowMinutes     int      `json:"window_minutes"`
 	CooldownMinutes   int      `json:"cooldown_minutes"`
+	FollowsRenewal    bool     `json:"follows_renewal,omitempty"`
 	Channels          []string `json:"channels"`
 }
 

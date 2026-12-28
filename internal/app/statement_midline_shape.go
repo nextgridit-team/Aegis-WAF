@@ -57,15 +57,37 @@ var (
 	selectClauses = wordSet(`where order group having limit offset union intersect except join inner outer left right full cross on using into for with fetch returning window natural straight_join as set`)
 	// systemDatabases are the databases USE is read for at the start of a value.
 	systemDatabases = wordSet(`master msdb model tempdb mysql information_schema performance_schema sys`)
-	// midlineGrantPrivileges lists the privilege words GRANT can start with.
-	// They are the words of the privilege and permission names the supported
-	// databases document — MySQL 8.4 and MariaDB, PostgreSQL 17 and SQL
-	// Server — read word by word, so every word of a multi-word name such as
-	// CREATE TEMPORARY TABLES or SUBSCRIBE QUERY NOTIFICATIONS is listed;
-	// rule 600151's grant alternation carries the same words.
-	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint client connect control create databases definition delete drop event exec execute file flush_privileges function impersonate index insert lock maintain optimize_local_table ownership privilege privileges process proxy receive references reload replication role routine schema select send server set show showplan shutdown slave state super system tables tablespace take temp temporary trace trigger truncate unmask update usage user view
-	access aggregate allow_nonexistent_definer application assembly binding bulk change classification configuration connection data database dataspace default external format group_replication_stream kill library list log ndb_stored_user notifications only performance property query queue read resources rule script search securables sensitivity settings source sql subscribe synonym table tracking unsafe
-	admin administer binlog_admin operations system_variables_admin`)
+	// midlineGrantPrivileges lists the privilege words a GRANT or REVOKE
+	// statement accepts in its privilege list in the grammars of MySQL 8.4
+	// and MariaDB, PostgreSQL 17 and SQL Server. A multi-word privilege is
+	// read word by word, so every word of one is listed; the MySQL dynamic
+	// privileges close the list. Rule 600151's grant alternation carries the
+	// same words.
+	midlineGrantPrivileges = wordSet(`
+	access admin administer aggregate all allow_nonexistent_definer alter any application
+	application_password_admin assembly asymmetric audit audit_abort_exempt audit_admin
+	authenticate authentication_policy_admin availability backup backup_admin binding binlog
+	binlog_admin binlog_encryption_admin bulk catalog certificate change checkpoint classification
+	client clone_admin collection column configuration connect connection connection_admin
+	contract control create create_spatial_reference_system credential data database databases
+	dataspace ddl default definition delete drop encryption encryption_key_admin endpoint event
+	exec execute external federated file firewall_admin firewall_exempt firewall_user
+	flush_optimizer_costs flush_privileges flush_status flush_tables flush_user_resources format
+	fulltext function governor group group_replication_admin group_replication_stream history
+	impersonate index innodb_redo_log_archive innodb_redo_log_enable insert key kill library
+	linked list lock log login maintain mask masking_dictionaries_admin master message monitor
+	ndb_stored_user notification notifications only operations optimize_local_table option
+	ownership passwordless_user_admin performance persist_ro_variables_admin policy privilege
+	privileges procedure process property proxy query queue read read_only receive references
+	reload remote replay replica replication replication_applier replication_slave_admin resource
+	resource_group_admin resource_group_user resources role role_admin route routine rule schema
+	scoped script search securables security select send sensitive_variables_observer sensitivity
+	sequence server service service_connection_admin session session_variables_admin set
+	set_any_definer set_optimizer_costs set_user_id settings show show_routine showplan shutdown
+	skip_query_rewrite slave source specification sql state stoplist subscribe super symmetric
+	synonym system system_user system_variables_admin table table_encryption_admin tables
+	tablespace take temp temporary tp_connection_admin trace tracking transaction_gtid_tag trigger
+	truncate type unmask unsafe update usage user version_token_admin view xa_recover_admin xml`)
 	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
 	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
 	// createTableTypes are the column types a CREATE TABLE column definition
@@ -103,6 +125,12 @@ var statementParsers = map[string]func([]stmtToken) bool{
 	"rename":   renameComplete,
 	"use":      useComplete,
 	"waitfor":  waitforComplete,
+	"begin":    beginComplete,
+	"commit":   commitComplete,
+	"lock":     lockComplete,
+	"restore":  restoreComplete,
+	"revoke":   revokeComplete,
+	"set":      setComplete,
 }
 
 // completeStatement reports whether the text that starts with a statement verb

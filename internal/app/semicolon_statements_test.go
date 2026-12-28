@@ -322,7 +322,8 @@ func xmlSemicolonRequest(text string) *http.Request {
 }
 
 var statementVerbsBehindSemicolon = []string{
-	"alter", "backup", "create", "delete", "drop", "exec", "execute", "grant",
-	"insert", "load", "merge", "rename", "select", "shutdown", "truncate",
-	"union", "update", "use", "waitfor",
+	"alter", "backup", "begin", "commit", "create", "delete", "drop", "exec",
+	"execute", "grant", "insert", "load", "lock", "merge", "rename", "restore",
+	"revoke", "select", "set", "shutdown", "truncate", "union", "update", "use",
+	"waitfor",
 }

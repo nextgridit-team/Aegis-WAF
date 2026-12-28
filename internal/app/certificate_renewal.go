@@ -16,6 +16,18 @@ const certificateRenewalWindowSQL = `CASE
  WHEN c.renew_before_days * interval '1 day' >= c.not_after-c.not_before THEN (c.not_after-c.not_before)/3
  ELSE c.renew_before_days * interval '1 day' END`
 
+// certificateRenewalSafetyDueSQL is the time the default or manual window
+// makes a certificate eligible. ARI can bring renewal earlier, never later.
+const certificateRenewalSafetyDueSQL = `(c.not_after-(` + certificateRenewalWindowSQL + `))`
+
+// certificateRenewalDueSQL is the planned renewal time: the CA's ARI choice
+// when it is earlier than the safety time, the safety time otherwise.
+const certificateRenewalDueSQL = `LEAST(` + certificateRenewalSafetyDueSQL + `,coalesce(c.ari_suggested_at,'infinity'::timestamptz))`
+
+// certificateRenewalSourceSQL names where the planned renewal time came from:
+// the CA (ARI), a manual window or the automatic default.
+const certificateRenewalSourceSQL = `CASE WHEN c.ari_suggested_at IS NOT NULL AND c.ari_suggested_at<` + certificateRenewalSafetyDueSQL + ` THEN 'ca' WHEN c.renew_before_days IS NOT NULL THEN 'manual' ELSE 'default' END`
+
 func (a *App) updateCertificateRenewal(w http.ResponseWriter, r *http.Request, actor identity) error {
 	id, err := resourceID(r)
 	if err != nil {

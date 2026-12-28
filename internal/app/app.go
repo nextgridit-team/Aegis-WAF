@@ -283,12 +283,15 @@ func (a *App) initialize(ctx context.Context) error {
 	} else {
 		slog.Debug("schema initialization acquired the migration lock", "wait", wait.Round(time.Millisecond))
 	}
-	var hadSchema, hadDefaultAlertMigration, schemaCurrent bool
+	var hadSchema, hadDefaultAlertMigration, hadCertificateAlertMigration, schemaCurrent bool
 	if e = tx.QueryRow(ctx, "SELECT to_regclass('schema_version') IS NOT NULL").Scan(&hadSchema); e != nil {
 		return e
 	}
 	if hadSchema {
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=54)").Scan(&hadDefaultAlertMigration); e != nil {
+			return e
+		}
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_version WHERE version=62)").Scan(&hadCertificateAlertMigration); e != nil {
 			return e
 		}
 		var applied int
@@ -324,8 +327,14 @@ func (a *App) initialize(ctx context.Context) error {
 		if e = seedDefaultAlertRule(ctx, tx); e != nil {
 			return e
 		}
-	} else if !hadDefaultAlertMigration {
+	}
+	if hadSchema && !hadDefaultAlertMigration {
 		if e = offerDefaultAlertRuleOnUpgrade(ctx, tx); e != nil {
+			return e
+		}
+	}
+	if hadSchema && !hadCertificateAlertMigration {
+		if e = offerCertificateAlertRulesOnUpgrade(ctx, tx); e != nil {
 			return e
 		}
 	}
