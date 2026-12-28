@@ -104,6 +104,8 @@ is in [body inspection controls](body-inspection.md).
 | Bot challenge and clearance state | 10,000 live challenges, 100,000 clearances, 10,000 cached clearances per replica; 10 challenges per client-IP/application per minute, 20 media reads per challenge; 5-minute expiry, 5 attempts | policy `bot_challenge`; state caps fixed |
 | Verified-crawler lookups | 8,192 cache entries, 6 h TTL, 4 lookups/s, 3 s timeout | fixed |
 
+The request limits count in one order, narrowest budget first: the client's own budgets (its address and a per-client endpoint override, charged together), then the fingerprint budget, then a site-wide endpoint override, then the application-wide budget. A request is counted against the application-wide limits only after the client's own limits allow it, and a budget the request never reached reports nothing. Observe counts exactly like Block. Both the local and the shared Redis/Dragonfly backend apply the same order in one atomic step.
+
 ## State tables
 
 These per-replica tables fold or drop beyond their caps instead of growing
