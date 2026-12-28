@@ -12,7 +12,7 @@ Start in **[Applications](applications.md)** to review routing, certificates, ef
 
 | Goal                                                                         | Guide                                                                                     |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Protect your first application                                               | [Guided setup](getting-started.md)                                                        |
+| Install with one line and protect your first application                    | [Guided setup](getting-started.md)                                                        |
 | Deploy with Compose or Dockge, configure HTTPS management, scale and back up | [Deployment and operations](deployment.md)                                                |
 | Deploy on Kubernetes, OKD or OpenShift | [Kubernetes and OKD](kubernetes.md) |
 | Deploy production traffic on a version tag or pinned, signature-verified image digest | [Deployment and operations](deployment.md#production-deployment-with-a-pinned-digest) |
@@ -84,7 +84,7 @@ These documents record past reviews, measurements, design decisions and proposal
 - [AI-operator toolkit design](ai-operator-toolkit.md): measured MCP token costs per scenario, the ranked #199 candidates, grouped-block/posture/change-feed read tools and staged safety extensions for investigating agents.
 - [Agent defence drills](agent-defence-drills.md): five rerunnable MCP-only scenarios (new CVE with and without a community rule, live attack, false-positive storm, unattended), their measured results and the ranked gaps filed from them.
 - [Protocol coverage investigation](protocol-coverage.md): what body-inspecting WebSocket frames, binary gRPC and HTTP/3 would cost, priced against the current engine.
-- [Rule retirement metadata and selection policy](rule-feed-retirement.md): a design proposal for retiring catalogue rules; not implemented.
+- [Rule retirement metadata and selection policy](rule-feed-retirement.md): retirement metadata (`deprecated_by`/`supersedes`), the curated Recommended selection and the All available choice.
 - [AI endpoint and external MCP protection profiles](ai-gateway-proposal.md) (proposed), including Ollama and the **LiteLLM gateway**.
 - [AI use cases](ai-use-cases.md) and [implementation review](ai-use-cases-review.md): earlier investigation ideas.
 - [Legacy AI-provider settings](ai-provider.md): historical configuration surface; it does not run an inference workflow.

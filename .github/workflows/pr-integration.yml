@@ -1,10 +1,10 @@
 name: PR integration
 # The PostgreSQL integration and race suite on every pull request and on every
-# merge-queue group, the same command and services the main build runs before
-# it publishes (image.yml, build-image). The merge-queue run tests exactly the
-# commit that will land on main, so the suite gates every merge once, on the
-# merged result; lanes run quick, focused checks locally instead of the full
-# suite.
+# merge-queue group, run in four side-by-side parts under one required check;
+# the main build runs the same parts in order before it publishes (image.yml,
+# build-image). The merge-queue run tests exactly the commit that will land on
+# main, so the suite gates every merge once, on the merged result; lanes run
+# quick, focused checks locally instead of the full suite.
 on:
   pull_request:
   merge_group:
@@ -16,15 +16,14 @@ concurrency:
 jobs:
   scope:
     uses: ./.github/workflows/change-scope.yml
-  integration:
-    name: PostgreSQL integration and race checks
+  integration-part-1:
+    name: PostgreSQL integration and race checks part 1
     needs: scope
     if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
-    # The suite takes 15 to 35 minutes, depending on the runner. The Go timeout
-    # is 45 minutes so a stuck run dumps goroutines before this 55-minute job
-    # kill. #932 splits the suite into parts and lowers both again.
-    timeout-minutes: 55
+    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # so a slow part stops inside go test and names the test.
+    timeout-minutes: 20
     env:
       TEST_REDIS_ADDRESS: 127.0.0.1:6379
       TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
@@ -53,13 +52,159 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Run integration test part 1
+        run: python3 tests/race_tests.py run --part 1
+  integration-part-2:
+    name: PostgreSQL integration and race checks part 2
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # so a slow part stops inside go test and names the test.
+    timeout-minutes: 20
+    env:
+      TEST_REDIS_ADDRESS: 127.0.0.1:6379
+      TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: aegis_ci
+          POSTGRES_DB: aegis_ci
+          POSTGRES_PASSWORD: ci-test-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aegis_ci -d aegis_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run integration test part 2
+        run: python3 tests/race_tests.py run --part 2
+  integration-part-3:
+    name: PostgreSQL integration and race checks part 3
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # so a slow part stops inside go test and names the test.
+    timeout-minutes: 20
+    env:
+      TEST_REDIS_ADDRESS: 127.0.0.1:6379
+      TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: aegis_ci
+          POSTGRES_DB: aegis_ci
+          POSTGRES_PASSWORD: ci-test-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aegis_ci -d aegis_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run integration test part 3
+        run: python3 tests/race_tests.py run --part 3
+  integration-part-4:
+    name: PostgreSQL integration and race checks part 4
+    needs: scope
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    # The Go timeout of 12 minutes is shorter than this 20-minute job limit,
+    # so a slow part stops inside go test and names the test.
+    timeout-minutes: 20
+    env:
+      TEST_REDIS_ADDRESS: 127.0.0.1:6379
+      TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: aegis_ci
+          POSTGRES_DB: aegis_ci
+          POSTGRES_PASSWORD: ci-test-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aegis_ci -d aegis_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run integration test part 4
+        run: python3 tests/race_tests.py run --part 4
+  integration:
+    name: PostgreSQL integration and race checks
+    needs: [scope, integration-part-1, integration-part-2, integration-part-3, integration-part-4]
+    if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Formatting and static checks
         run: |
           test -z "$(gofmt -l cmd internal skills rules/community)"
           go test -count=1 -run TestAgentManagementContractMatchesAreaFiles ./internal/app/
           go vet ./...
-      - name: PostgreSQL integration and race checks
-        run: go test -race -count=1 -timeout=45m ./...
+      - name: Confirm every integration test part passed
+        env:
+          PART_1_RESULT: ${{ needs.integration-part-1.result }}
+          PART_2_RESULT: ${{ needs.integration-part-2.result }}
+          PART_3_RESULT: ${{ needs.integration-part-3.result }}
+          PART_4_RESULT: ${{ needs.integration-part-4.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for entry in "part 1:${PART_1_RESULT:-missing}" "part 2:${PART_2_RESULT:-missing}" "part 3:${PART_3_RESULT:-missing}" "part 4:${PART_4_RESULT:-missing}"; do
+            label="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::integration test ${label} finished with '${result}', not success"
+              failed=1
+            fi
+          done
+          exit "$failed"
   matrix-part-1:
     name: Matrix tests part 1 without race
     needs: scope
