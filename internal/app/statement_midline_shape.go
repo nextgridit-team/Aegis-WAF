@@ -63,8 +63,38 @@ var (
 	selectClauses = wordSet(`where order group having limit offset union intersect except join inner outer left right full cross on using into for with fetch returning window natural straight_join as set`)
 	// systemDatabases are the databases USE is read for at the start of a value.
 	systemDatabases = wordSet(`master msdb model tempdb mysql information_schema performance_schema sys`)
-	// midlineGrantPrivileges lists the privilege words GRANT can start with.
-	midlineGrantPrivileges = wordSet(`all alter any authenticate backup checkpoint client connect control create databases definition delete drop event exec execute file flush_privileges function impersonate index insert lock maintain optimize_local_table ownership privilege privileges process proxy receive references reload replication role routine schema select send server set show showplan shutdown slave state super system tables tablespace take temp temporary trace trigger truncate unmask update usage user view`)
+	// midlineGrantPrivileges lists the privilege words a GRANT or REVOKE
+	// statement accepts in its privilege list in the grammars of MySQL 8.4
+	// and MariaDB, PostgreSQL 17 and SQL Server. A multi-word privilege is
+	// read word by word, so every word of one is listed; the MySQL dynamic
+	// privileges close the list.
+	midlineGrantPrivileges = wordSet(`
+all alter any authenticate backup checkpoint connect control create delete
+drop event exec execute function impersonate index insert lock privilege
+privileges process proxy receive references reload replication role routine
+schema select send server showplan shutdown table take trigger update usage user
+view
+admin administer assembly asymmetric audit availability binlog bulk catalog
+certificate client collection column connection contract credential database
+databases ddl definition endpoint encryption federated file fulltext governor
+group history key linked log login maintain mask master message monitor
+notification operations option ownership policy procedure read_only remote
+replay replica resource route scoped security sequence service session set
+show slave specification state stoplist super symmetric system tables
+tablespace temp temporary trace truncate type unmask xml
+application_password_admin audit_abort_exempt audit_admin
+authentication_policy_admin backup_admin binlog_admin binlog_encryption_admin
+clone_admin connection_admin create_spatial_reference_system
+encryption_key_admin firewall_admin firewall_exempt firewall_user
+flush_optimizer_costs flush_privileges flush_status flush_tables
+flush_user_resources group_replication_admin innodb_redo_log_archive
+innodb_redo_log_enable masking_dictionaries_admin optimize_local_table
+passwordless_user_admin persist_ro_variables_admin replication_applier
+replication_slave_admin resource_group_admin resource_group_user role_admin
+sensitive_variables_observer service_connection_admin session_variables_admin
+set_any_definer set_optimizer_costs set_user_id show_routine
+skip_query_rewrite system_user system_variables_admin table_encryption_admin
+tp_connection_admin transaction_gtid_tag version_token_admin xa_recover_admin`)
 	// levelOneVerbs are the statement verbs rule 600151 covers behind a number.
 	levelOneVerbs = wordSet(`grant exec execute merge backup use shutdown`)
 	// createTableTypes are the column types a CREATE TABLE column definition
@@ -102,6 +132,12 @@ var statementParsers = map[string]func([]stmtToken) bool{
 	"rename":   renameComplete,
 	"use":      useComplete,
 	"waitfor":  waitforComplete,
+	"begin":    beginComplete,
+	"commit":   commitComplete,
+	"lock":     lockComplete,
+	"restore":  restoreComplete,
+	"revoke":   revokeComplete,
+	"set":      setComplete,
 }
 
 // completeStatement reports whether the text that starts with a statement verb
