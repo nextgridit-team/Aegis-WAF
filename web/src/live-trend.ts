@@ -69,7 +69,7 @@ export function renderChart(root: HTMLElement, summary: LiveSummary): void {
     const x = index * width + 1;
     const w = Math.max(1, width - 2);
     if (a) markup += `<rect x="${x}" y="${y - a * k}" width="${w}" height="${a * k}" fill="var(--accent)"/>`;
-    if (o) markup += `<rect x="${x}" y="${y - (a + o) * k}" width="${w}" height="${o * k}" fill="var(--warn)"/>`;
+    if (o) markup += `<rect x="${x}" y="${y - (a + o) * k}" width="${w}" height="${o * k}" fill="var(--warning)"/>`;
     if (b) markup += `<rect x="${x}" y="${y + 0.8}" width="${w}" height="${b * k}" fill="var(--danger)"/>`;
   }
   markup += `<path d="M0 ${y}H600" stroke="var(--line)" vector-effect="non-scaling-stroke"/>`;
