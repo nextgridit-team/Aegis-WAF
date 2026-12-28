@@ -262,10 +262,10 @@ func sortedHeaderNames(header http.Header) []string {
 
 // feedBodyJSONDocuments walks the body-side carriers of the channel: the
 // values of an urlencoded form, the string members of a JSON body, the
-// content of multipart parts, the fields of a plain-text body, and a body
-// no parser reads as one value. It runs beside the JSON-key channel, before
-// the body is written. The json_key arguments that channel added are walked
-// too: an object key can itself carry a document.
+// content of multipart field parts, the fields of a plain-text body, and a
+// body no parser reads as one value. It runs beside the JSON-key channel,
+// before the body is written. The json_key arguments that channel added are
+// walked too: an object key can itself carry a document.
 func (d *managedInspection) feedBodyJSONDocuments(tx types.Transaction, inspected []byte) (bool, int) {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
@@ -323,15 +323,26 @@ func walkFormJSONDocuments(feeder *jsonDocumentFeeder, inspected []byte) {
 }
 
 // walkMultipartJSONDocuments walks the content of every part of a multipart
-// body: a part the engine reads as a form field and a part it reads as a
-// file both reach the application as text. A read that ends with an error
-// still returned the part's bytes inside the inspected prefix, so that
-// prefix is walked like the prefix of any other partial body value.
+// body the engine itself reads as a form field: a field part's content is an
+// argument value, so its document is unwrapped like any other. A part that
+// carries a file is left alone — its bytes are a file the application
+// stores, not a value its parsers hand it, and the engine files them the
+// same way. A read that ends with an error still returned the part's bytes
+// inside the inspected prefix, so that prefix is walked like the prefix of
+// any other partial body value.
 func walkMultipartJSONDocuments(feeder *jsonDocumentFeeder, reader *multipart.Reader) {
 	for {
 		part, err := reader.NextPart()
 		if err != nil {
 			return
+		}
+		if multipartFilePart(part) {
+			// Discard this part's bytes so the next call reaches its
+			// boundary.
+			if err = part.Close(); err != nil {
+				return
+			}
+			continue
 		}
 		content, err := io.ReadAll(part)
 		if len(content) > 0 {

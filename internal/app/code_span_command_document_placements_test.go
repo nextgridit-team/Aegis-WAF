@@ -14,7 +14,7 @@ import (
 // substitution in the placements the argument pass does not feed as values:
 // the field name of a multipart file part, and the members of a JSON
 // document carried inside a request's text values — a form value, a query
-// value, a JSON string value, a multipart part's content, a header or
+// value, a JSON string value, a multipart field part's content, a header or
 // cookie value, a path segment (issue #965). Documentation text with code
 // spans inside keeps passing in the same placements.
 
@@ -54,9 +54,6 @@ func TestCodeSpanCommandDocumentPlacementsScore(t *testing.T) {
 		},
 		"nested document as multipart part content": func() *http.Request {
 			return multipartField("b9", `form-data; name="f"`, document)
-		},
-		"nested document as multipart file part content": func() *http.Request {
-			return multipartField("b9", `form-data; name="f"; filename="a.txt"`, document)
 		},
 		"nested document as plain text form field": func() *http.Request {
 			return beaconRequest(beaconType, "f="+document, nil)
@@ -124,6 +121,9 @@ func TestCodeSpanCommandDocumentPlacementSentencesPass(t *testing.T) {
 		},
 		"quoted text with a colon is not a document": func() *http.Request {
 			return beaconRequest(beaconType, `The "x" option: enabled`, nil)
+		},
+		"json document as file part content keeps passing": func() *http.Request {
+			return multipartField("b9", `form-data; name="file"; filename="package.json"`, `{"name":"demo","scripts":{"build":"vite build && cp -r public dist"}}`)
 		},
 	} {
 		result, blocked, _ := a.inspectManaged(runtime, options, request(), ip)

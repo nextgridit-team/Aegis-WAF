@@ -701,6 +701,14 @@
         "X-Trace": "{\"traceId\": \"abc-123\", \"spanId\": \"def\"}"
       },
       "note": "Header value that is a JSON document of ordinary identifier keys."
+    },
+    {
+      "id": "ben-nested-json-file-part-content",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/projects/12/uploads",
+      "multipart": [{"name": "file", "filename": "package.json", "content_type": "application/json", "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"build\": \"vite build && cp -r public dist\"}}"}],
+      "note": "JSON document uploaded as a file part's content, with a build script value."
     }
   ]
 }
