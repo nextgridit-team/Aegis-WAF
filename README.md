@@ -59,7 +59,23 @@ _The live page, with made-up traffic. It starts with one sentence that tells you
 
 ## Getting started
 
-You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/), [Git](https://git-scm.com/downloads) and [Python 3](https://www.python.org/downloads/). Run the commands in a terminal.
+You need a computer or server with [Docker](https://docs.docker.com/get-started/get-docker/). Run this in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
+```
+
+It checks your computer and its ports, downloads one version into `~/aegis-waf`, creates the keys, starts Aegis and shows the dashboard address and setup code. [Read the script first](install.sh) · [Options, updating and removing](docs/getting-started.md#install-with-the-script)
+
+The dashboard opens from another computer on the same network, over HTTPS. It is never published on a public address; a computer with only a public address keeps it on localhost and shows how to reach it with a secure tunnel.
+
+> [!WARNING]
+> Never put the dashboard on the public internet. [Set up HTTPS for it](docs/deployment.md#remote-https-management) before opening it from a computer outside your own network.
+
+<details>
+<summary><b>Install manually instead (uses Git and Python)</b></summary>
+
+You also need [Git](https://git-scm.com/downloads) and [Python 3](https://www.python.org/downloads/). Run the commands in a terminal.
 
 **1. Download Aegis and create its passwords.**
 
@@ -77,18 +93,13 @@ This makes a folder called `secrets`. Keep a copy somewhere safe: you need it to
 docker compose up -d --wait
 ```
 
-<details>
-<summary>It says a port is already in use</summary>
-
-Another program is using port 80 or 443. You can try Aegis on other ports:
+If it says a port is already in use, another program is using port 80 or 443. You can try Aegis on other ports:
 
 ```sh
 HTTP_PUBLISH=127.0.0.1:18080 HTTPS_PUBLISH=127.0.0.1:18443 docker compose up -d --wait
 ```
 
 To protect real apps, Aegis needs ports 80 and 443. [Change ports](docs/deployment.md#listener-mappings).
-
-</details>
 
 **3. Open the dashboard.** Show your setup code:
 
@@ -101,10 +112,12 @@ Open **http://localhost:9090** on the same computer, enter the code and create y
 > [!WARNING]
 > Never put the dashboard on the public internet. To open it from another computer, [set up HTTPS for it](docs/deployment.md#remote-https-management) first.
 
+</details>
+
 <details>
 <summary><b>Use Kubernetes, OKD or OpenShift instead</b></summary>
 
-Do step 1 above, then follow the part for your cluster. These files are new and experimental.
+First run step 1 of the manual instructions above, then follow the part for your cluster. These files are new and experimental.
 
 **Kubernetes**
 
@@ -136,7 +149,7 @@ Then make the dashboard available on your computer, and leave this running:
 oc port-forward deployment/aegis-waf 9090:9090
 ```
 
-Then continue with step 3. [Public address, updates and storage](docs/kubernetes.md).
+Then continue with step 3 of the manual instructions. [Public address, updates and storage](docs/kubernetes.md).
 
 </details>
 

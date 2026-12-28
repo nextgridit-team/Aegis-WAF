@@ -1,0 +1,1108 @@
+#!/bin/sh
+# Install Aegis WAF on a computer with Docker.
+#
+# Read this file before running it:
+#   curl -fsSL https://raw.githubusercontent.com/nextgridit-team/Aegis-WAF/main/install.sh | sh
+#
+# Everything is in functions and the last line starts the install, so a
+# download that stops halfway defines nothing and runs nothing.
+
+set -eu
+
+set_defaults() {
+    AEGIS_REPO="nextgridit-team/Aegis-WAF"
+    AEGIS_IMAGE_NAME="ghcr.io/nextgridit-team/aegis-waf"
+    AEGIS_MIN_FREE_MB=5120
+    AEGIS_MIN_RECOMMENDED_MB=2048
+    # The default is the image built from the default branch until a finished
+    # release supports automatic management HTTPS (MANAGEMENT_TLS=auto); after
+    # that it becomes the stable release tag.
+    AEGIS_DEFAULT_VERSION="latest"
+    AEGIS_ACTION="install"
+    AEGIS_PLATFORM=""
+    AEGIS_DIR_ARG=""
+    AEGIS_VERSION=""
+    AEGIS_FILE_REF=""
+    AEGIS_HTTP_PORT=80
+    AEGIS_HTTPS_PORT=443
+    AEGIS_MANAGEMENT_PORT=9090
+    AEGIS_LOCAL_ONLY=0
+    AEGIS_DRY_RUN=0
+    AEGIS_TTY=0
+    AEGIS_OS=""
+    AEGIS_ARCH=""
+    AEGIS_RASPBERRY_PI=0
+    AEGIS_MEMORY_MB=0
+    AEGIS_INSTALL_DIR=""
+    AEGIS_ANCHOR=""
+    AEGIS_STAGE=""
+    AEGIS_CREATED_DIR=0
+    AEGIS_EXISTING=0
+    AEGIS_PROJECT=""
+    AEGIS_VOLUME=""
+    AEGIS_AUTO_HTTPS=0
+    AEGIS_LAN_ADDRESS=""
+    AEGIS_PUBLIC_ADDRESS=""
+    AEGIS_PUBLISH_ADDRESS=""
+    AEGIS_DASHBOARD_HOST=""
+    AEGIS_DASHBOARD_SCHEME=""
+    AEGIS_HEALTH_HOST=""
+}
+
+usage() {
+    printf '%s\n' \
+        "Install Aegis WAF with Docker, create its keys and start it." \
+        "" \
+        "Usage: sh install.sh [options]" \
+        "" \
+        "  --dir <folder>            Install folder (default: ~/aegis-waf)" \
+        "  --version <tag>           Image tag to install (default: latest)" \
+        "  --http-port <port>        Host port for web traffic (default: 80)" \
+        "  --https-port <port>       Host port for secure web traffic (default: 443)" \
+        "  --management-port <port>  Host port for the dashboard (default: 9090)" \
+        "  --local-only              Keep the dashboard on this computer (default: on the local network)" \
+        "  --dry-run                 Show what would happen and change nothing" \
+        "  -h, --help                Show this help" \
+        "" \
+        "It downloads compose.yaml for one build into the folder, creates the keys in" \
+        "secrets/ and starts Aegis. It does not install Docker and never uses sudo." \
+        "The dashboard is served over HTTPS on a private network address, or on localhost" \
+        "when there is no private address; it is never published on a public address."
+}
+
+usage_error() {
+    printf 'Aegis install: %s\nRun with --help for the options.\n' "$1" >&2
+    exit 2
+}
+
+die() {
+    printf 'Aegis install: %s\n' "$1" >&2
+    exit 1
+}
+
+warn() {
+    printf 'Aegis install: %s\n' "$1" >&2
+}
+
+validate_port() {
+    case "$2" in
+        '' | 0* | *[!0-9]*)
+            usage_error "$1 needs a port number between 1 and 65535."
+            ;;
+    esac
+    if [ "$2" -gt 65535 ]; then
+        usage_error "$1 needs a port number between 1 and 65535."
+    fi
+}
+
+parse_args() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --dir)
+                [ "$#" -ge 2 ] || usage_error "--dir needs a folder."
+                AEGIS_DIR_ARG=$2
+                shift 2
+                ;;
+            --dir=*)
+                AEGIS_DIR_ARG=${1#*=}
+                shift
+                ;;
+            --version)
+                [ "$#" -ge 2 ] || usage_error "--version needs an image tag."
+                AEGIS_VERSION=$2
+                shift 2
+                ;;
+            --version=*)
+                AEGIS_VERSION=${1#*=}
+                shift
+                ;;
+            --http-port)
+                [ "$#" -ge 2 ] || usage_error "--http-port needs a port number."
+                validate_port "--http-port" "$2"
+                AEGIS_HTTP_PORT=$2
+                shift 2
+                ;;
+            --http-port=*)
+                validate_port "--http-port" "${1#*=}"
+                AEGIS_HTTP_PORT=${1#*=}
+                shift
+                ;;
+            --https-port)
+                [ "$#" -ge 2 ] || usage_error "--https-port needs a port number."
+                validate_port "--https-port" "$2"
+                AEGIS_HTTPS_PORT=$2
+                shift 2
+                ;;
+            --https-port=*)
+                validate_port "--https-port" "${1#*=}"
+                AEGIS_HTTPS_PORT=${1#*=}
+                shift
+                ;;
+            --management-port)
+                [ "$#" -ge 2 ] || usage_error "--management-port needs a port number."
+                validate_port "--management-port" "$2"
+                AEGIS_MANAGEMENT_PORT=$2
+                shift 2
+                ;;
+            --management-port=*)
+                validate_port "--management-port" "${1#*=}"
+                AEGIS_MANAGEMENT_PORT=${1#*=}
+                shift
+                ;;
+            --local-only)
+                AEGIS_LOCAL_ONLY=1
+                shift
+                ;;
+            --dry-run)
+                AEGIS_DRY_RUN=1
+                shift
+                ;;
+            -h | --help)
+                AEGIS_ACTION="help"
+                shift
+                ;;
+            *)
+                usage_error "Unknown option: $1."
+                ;;
+        esac
+    done
+    if [ -n "$AEGIS_VERSION" ]; then
+        validate_version
+    fi
+    validate_port_choices
+}
+
+validate_port_choices() {
+    if [ "$AEGIS_HTTP_PORT" = "$AEGIS_HTTPS_PORT" ]; then
+        usage_error "Port $AEGIS_HTTP_PORT is chosen for both --http-port and --https-port. Choose a different port for each."
+    fi
+    if [ "$AEGIS_HTTP_PORT" = "$AEGIS_MANAGEMENT_PORT" ]; then
+        usage_error "Port $AEGIS_HTTP_PORT is chosen for both --http-port and --management-port. Choose a different port for each."
+    fi
+    if [ "$AEGIS_HTTPS_PORT" = "$AEGIS_MANAGEMENT_PORT" ]; then
+        usage_error "Port $AEGIS_HTTPS_PORT is chosen for both --https-port and --management-port. Choose a different port for each."
+    fi
+}
+
+cleanup() {
+    if [ -n "${AEGIS_STAGE:-}" ] && [ -d "$AEGIS_STAGE" ]; then
+        rm -rf "${AEGIS_STAGE:?}"
+    fi
+    if [ "${AEGIS_CREATED_DIR:-0}" = 1 ] && [ -n "${AEGIS_INSTALL_DIR:-}" ] && [ -d "$AEGIS_INSTALL_DIR" ]; then
+        rmdir "$AEGIS_INSTALL_DIR" 2>/dev/null || true
+    fi
+}
+
+detect_tty() {
+    if ( : < /dev/tty ) 2>/dev/null; then
+        AEGIS_TTY=1
+    else
+        AEGIS_TTY=0
+    fi
+}
+
+is_raspberry_pi() {
+    machine_model=""
+    if [ -r /proc/device-tree/model ]; then
+        machine_model=$(cat /proc/device-tree/model 2>/dev/null | tr -d '\000' || true)
+    elif [ -r /proc/cpuinfo ]; then
+        machine_model=$(cat /proc/cpuinfo 2>/dev/null || true)
+    fi
+    case "$machine_model" in
+        *[Rr]aspberry* | *BCM2*) return 0 ;;
+    esac
+    return 1
+}
+
+machine_memory_mb() {
+    if [ -r /proc/meminfo ]; then
+        memory_kb=$(cat /proc/meminfo 2>/dev/null | awk '/^MemTotal:/ { print $2 }')
+        case "$memory_kb" in
+            '' | *[!0-9]*) printf '0\n' ;;
+            *) printf '%s\n' "$((memory_kb / 1024))" ;;
+        esac
+        return 0
+    fi
+    printf '0\n'
+}
+
+detect_platform() {
+    AEGIS_OS=$(uname -s 2>/dev/null || true)
+    AEGIS_ARCH=$(uname -m 2>/dev/null || true)
+    AEGIS_RASPBERRY_PI=0
+    AEGIS_MEMORY_MB=0
+    if [ "$AEGIS_OS" = "Linux" ]; then
+        if is_raspberry_pi; then
+            AEGIS_RASPBERRY_PI=1
+        fi
+        AEGIS_MEMORY_MB=$(machine_memory_mb) || AEGIS_MEMORY_MB=0
+    fi
+}
+
+select_platform() {
+    case "$AEGIS_OS" in
+        Linux | Darwin)
+            # Docker is the standard on every platform where it is available.
+            # Clusters (issue #929) add their platform only with an option.
+            AEGIS_PLATFORM="docker"
+            ;;
+        *)
+            die "Aegis runs on Linux and macOS, and this computer reports ${AEGIS_OS:-an unknown system}. On Windows, run this command inside WSL, or use a Linux or macOS computer."
+            ;;
+    esac
+}
+
+check_platform() {
+    case "$AEGIS_PLATFORM" in
+        docker)
+            check_docker_platform
+            ;;
+        *)
+            die "No checks are implemented for the ${AEGIS_PLATFORM:-unknown} platform."
+            ;;
+    esac
+}
+
+check_docker_platform() {
+    check_system
+    check_memory
+    check_docker
+    check_compose
+}
+
+check_system() {
+    case "$AEGIS_ARCH" in
+        x86_64 | amd64 | arm64 | aarch64) ;;
+        armv7l | armv6l | armv8l)
+            if [ "$AEGIS_RASPBERRY_PI" = 1 ]; then
+                die "This Raspberry Pi runs a 32-bit system, and Aegis needs a 64-bit system. Install 64-bit Raspberry Pi OS and run this command again."
+            fi
+            die "Aegis needs a 64-bit Intel/AMD or ARM processor, and this computer runs a 32-bit ARM system (${AEGIS_ARCH}). Use a 64-bit system."
+            ;;
+        *)
+            die "Aegis needs a 64-bit Intel/AMD or ARM processor, and this computer reports ${AEGIS_ARCH:-an unknown processor}. Use a 64-bit computer."
+            ;;
+    esac
+}
+
+check_memory() {
+    if [ "$AEGIS_RASPBERRY_PI" = 1 ] && [ "$AEGIS_MEMORY_MB" -gt 0 ] && [ "$AEGIS_MEMORY_MB" -lt "$AEGIS_MIN_RECOMMENDED_MB" ]; then
+        warn "This Raspberry Pi has ${AEGIS_MEMORY_MB} MB of memory, and Aegis with PostgreSQL needs about 1 GB; 2 GB or more is recommended."
+    fi
+}
+
+check_tools() {
+    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        die "Neither curl nor wget is installed, so Aegis cannot be downloaded. Install curl and run this command again."
+    fi
+    for tool in base64 od dd tr; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            die "The $tool tool is missing, and Aegis needs it to create its keys. Install $tool and run this command again."
+        fi
+    done
+}
+
+check_docker() {
+    if ! command -v docker >/dev/null 2>&1; then
+        die "Docker is not installed. Install Docker from https://docs.docker.com/get-started/get-docker/ and run this command again."
+    fi
+    docker_output=""
+    if ! docker_output=$(docker info 2>&1); then
+        case "$docker_output" in
+            *ermission\ denied* | *"permission"*)
+                die "Your user cannot use Docker. Add your user to the docker group, sign in again, then run this command again."
+                ;;
+            *)
+                if [ "$AEGIS_OS" = "Darwin" ]; then
+                    die "Docker is installed but not running. Start Docker Desktop, OrbStack or Colima, then run this command again."
+                fi
+                die "Docker is not running. Start Docker, then run this command again."
+                ;;
+        esac
+    fi
+}
+
+check_compose() {
+    if ! docker compose version >/dev/null 2>&1; then
+        die "Docker Compose v2 is not available. Install or update Docker Compose v2 (it comes with Docker Desktop and the docker-compose-plugin package), then run this command again."
+    fi
+}
+
+resolve_install_dir() {
+    dir=$AEGIS_DIR_ARG
+    if [ -z "$dir" ]; then
+        if [ -z "${HOME:-}" ]; then
+            die "HOME is not set, so the default install folder is unknown. Pass --dir with a folder."
+        fi
+        dir="${HOME}/aegis-waf"
+    fi
+    tilde="~"
+    case "$dir" in
+        "$tilde"/*)
+            if [ -z "${HOME:-}" ]; then
+                die "HOME is not set, so ~ cannot be expanded. Pass --dir with an absolute folder."
+            fi
+            dir="${HOME}/${dir#"$tilde"/}"
+            ;;
+    esac
+    case "$dir" in
+        /*) ;;
+        *) dir="$(pwd)/${dir}" ;;
+    esac
+    while [ "$dir" != "/" ] && [ "${dir%/}" != "$dir" ]; do
+        dir=${dir%/}
+    done
+    if [ -z "$dir" ] || [ "$dir" = "/" ]; then
+        die "Choose an installation folder other than / with --dir."
+    fi
+    if [ -e "$dir" ] && [ ! -d "$dir" ]; then
+        die "$dir is a file, not a folder. Choose another installation folder with --dir."
+    fi
+    ancestor=$dir
+    while [ ! -d "$ancestor" ]; do
+        ancestor=$(dirname "$ancestor")
+    done
+    if [ ! -w "$ancestor" ]; then
+        die "$ancestor is not writable, so Aegis cannot create $dir. Choose another folder with --dir or fix its permissions."
+    fi
+    AEGIS_INSTALL_DIR=$dir
+    AEGIS_ANCHOR=$ancestor
+}
+
+check_disk() {
+    free_kb=$(df -Pk "$AEGIS_ANCHOR" 2>/dev/null | awk 'NR == 2 { print $4 }') || free_kb=""
+    case "$free_kb" in
+        '' | *[!0-9]*)
+            die "Could not read the free disk space for $AEGIS_ANCHOR. Check that df works, then run this command again."
+            ;;
+    esac
+    free_mb=$((free_kb / 1024))
+    if [ "$free_mb" -lt "$AEGIS_MIN_FREE_MB" ]; then
+        die "Only ${free_mb} MB is free on the disk for $AEGIS_ANCHOR, and Aegis needs at least 5 GB. Free some space or choose another folder with --dir."
+    fi
+}
+
+compose_project_name() {
+    base=$(basename "$AEGIS_INSTALL_DIR")
+    project=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]//g; s/^[^a-z0-9]*//')
+    if [ -z "$project" ]; then
+        project="aegis-waf"
+    fi
+    printf '%s\n' "$project"
+}
+
+volume_exists() {
+    docker volume inspect "$1" >/dev/null 2>&1
+}
+
+secrets_complete() {
+    for name in postgres_password database_url encryption_key bootstrap_secret; do
+        if [ ! -s "$AEGIS_INSTALL_DIR/secrets/$name" ]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+inspect_existing() {
+    AEGIS_PROJECT=$(compose_project_name)
+    AEGIS_VOLUME="${AEGIS_PROJECT}_postgres"
+    if [ -e "$AEGIS_INSTALL_DIR/compose.yaml" ] || [ -f "$AEGIS_INSTALL_DIR/.env" ] || [ -d "$AEGIS_INSTALL_DIR/secrets" ] || [ -f "$AEGIS_INSTALL_DIR/compose.management-tls.yaml" ]; then
+        AEGIS_EXISTING=1
+    fi
+    if [ "$AEGIS_EXISTING" = 1 ]; then
+        if ! secrets_complete && volume_exists "$AEGIS_VOLUME"; then
+            die "A database volume named $AEGIS_VOLUME already exists in Docker, but the keys for it are missing from $AEGIS_INSTALL_DIR/secrets. Restore the secrets folder from a backup, or remove the volume with 'docker volume rm $AEGIS_VOLUME' if you mean to start with an empty database."
+        fi
+        return 0
+    fi
+    if [ -d "$AEGIS_INSTALL_DIR" ] && [ -n "$(ls -A "$AEGIS_INSTALL_DIR" 2>/dev/null)" ]; then
+        die "The folder $AEGIS_INSTALL_DIR already contains files and does not look like an Aegis installation. Choose an empty folder with --dir."
+    fi
+    if volume_exists "$AEGIS_VOLUME"; then
+        die "A database volume named $AEGIS_VOLUME already exists in Docker, but the keys for it are missing from $AEGIS_INSTALL_DIR/secrets. Restore the secrets folder from a backup, or remove the volume with 'docker volume rm $AEGIS_VOLUME' if you mean to start with an empty database."
+    fi
+}
+
+read_env_value() {
+    sed -n "s/^$1=//p" "$AEGIS_INSTALL_DIR/.env" 2>/dev/null | tail -n 1
+}
+
+show_existing() {
+    if [ ! -f "$AEGIS_INSTALL_DIR/compose.yaml" ] || [ ! -f "$AEGIS_INSTALL_DIR/.env" ]; then
+        die "The Aegis installation in $AEGIS_INSTALL_DIR is incomplete: compose.yaml or .env is missing. Restore the folder from a backup, or remove $AEGIS_INSTALL_DIR and run this command again."
+    fi
+    if ! secrets_complete; then
+        die "The Aegis installation in $AEGIS_INSTALL_DIR is incomplete: $AEGIS_INSTALL_DIR/secrets is missing one or more key files. Restore the secrets folder from a backup, or remove $AEGIS_INSTALL_DIR and run this command again."
+    fi
+    scheme="http"
+    compose_file=$(read_env_value COMPOSE_FILE)
+    case "$compose_file" in
+        *compose.management-tls.yaml*) scheme="https" ;;
+    esac
+    publish=$(read_env_value MANAGEMENT_PUBLISH)
+    host=${publish%:*}
+    port=${publish##*:}
+    case "$host" in
+        '' | 0.0.0.0) host="localhost" ;;
+    esac
+    case "$port" in
+        '' | *[!0-9]*) port=9090 ;;
+    esac
+    printf 'Aegis is already installed in %s. Nothing was changed.\n\n' "$AEGIS_INSTALL_DIR"
+    printf 'Dashboard: %s://%s:%s/\n\n' "$scheme" "$host" "$port"
+    printf 'To update Aegis:\n  cd %s\n  docker compose pull app\n  docker compose up -d --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
+    printf 'To change version, edit AEGIS_IMAGE in %s/.env first (see docs/getting-started.md).\n' "$AEGIS_INSTALL_DIR"
+    printf 'To see the setup code again: cat %s/secrets/bootstrap_secret\n' "$AEGIS_INSTALL_DIR"
+}
+
+classify_ipv4() {
+    printf '%s\n' "$1" | awk -F. '
+        NF != 4 { print "ignore"; exit }
+        {
+            for (i = 1; i <= 4; i++) {
+                if ($i !~ /^[0-9]+$/ || $i < 0 || $i > 255) { print "ignore"; exit }
+            }
+            a = $1 + 0
+            b = $2 + 0
+            if (a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168)) { print "private"; exit }
+            if (a == 127 || (a == 169 && b == 254) || (a == 100 && b >= 64 && b <= 127) || a == 0 || a >= 224) { print "ignore"; exit }
+            print "public"
+        }'
+}
+
+interface_ipv4_addresses() {
+    if command -v ip >/dev/null 2>&1 && ip -4 addr show >/dev/null 2>&1; then
+        ip -4 addr show 2>/dev/null | awk '
+            $1 ~ /^[0-9]+:$/ {
+                iface = $2
+                sub(/:$/, "", iface)
+                sub(/@.*/, "", iface)
+                next
+            }
+            $1 == "inet" {
+                if (iface ~ /^(lo|docker|br-|veth|virbr|cni|flannel|podman)/) next
+                split($2, addr, "/")
+                print addr[1]
+            }'
+        return 0
+    fi
+    if command -v ifconfig >/dev/null 2>&1; then
+        ifconfig 2>/dev/null | awk '
+            $1 ~ /:$/ { iface = $1; sub(/:$/, "", iface); next }
+            $2 == "Link" { iface = $1; next }
+            $1 == "inet" {
+                if (iface ~ /^(lo|docker|br-|veth|virbr|cni|flannel|podman)/) next
+                value = $2
+                sub(/^addr:/, "", value)
+                print value
+            }'
+        return 0
+    fi
+    if command -v hostname >/dev/null 2>&1 && hostname -I >/dev/null 2>&1; then
+        hostname -I 2>/dev/null | tr ' ' '\n'
+        return 0
+    fi
+    return 1
+}
+
+detect_addresses() {
+    AEGIS_LAN_ADDRESS=""
+    AEGIS_PUBLIC_ADDRESS=""
+    addresses=$(interface_ipv4_addresses) || addresses=""
+    # shellcheck disable=SC2086 # addresses is a newline-separated list of IPv4 addresses
+    for addr in $addresses; do
+        kind=$(classify_ipv4 "$addr") || kind="ignore"
+        case "$kind" in
+            private)
+                if [ -z "$AEGIS_LAN_ADDRESS" ]; then
+                    AEGIS_LAN_ADDRESS=$addr
+                fi
+                ;;
+            public)
+                if [ -z "$AEGIS_PUBLIC_ADDRESS" ]; then
+                    AEGIS_PUBLIC_ADDRESS=$addr
+                fi
+                ;;
+        esac
+    done
+}
+
+listening_addresses() {
+    if command -v ss >/dev/null 2>&1 && ss -ltnH >/dev/null 2>&1; then
+        ss -ltnH 2>/dev/null | awk '{ print $4 }'
+        return 0
+    fi
+    if command -v netstat >/dev/null 2>&1; then
+        if [ "$AEGIS_OS" = "Darwin" ]; then
+            netstat -an -p tcp 2>/dev/null | awk 'tolower($6) == "listen" { print $4 }'
+        else
+            netstat -ltn 2>/dev/null | awk 'tolower($6) == "listen" { print $4 }'
+        fi
+        return 0
+    fi
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP -sTCP:LISTEN -Fn 2>/dev/null | sed -n 's/^n//p'
+        return 0
+    fi
+    return 1
+}
+
+port_in_use() {
+    if ! addresses=$(listening_addresses); then
+        die "Cannot check whether the ports are free because ss, netstat and lsof are all missing. Install one of them and run this command again."
+    fi
+    printf '%s\n' "$addresses" | awk -v target="$1" '
+        {
+            count = split($0, parts, "[:.]")
+            if (parts[count] == target) { found = 1 }
+        }
+        END { exit !found }
+    '
+}
+
+port_owner() {
+    owner=""
+    if command -v lsof >/dev/null 2>&1; then
+        owner=$(lsof -nP -iTCP:"$1" -sTCP:LISTEN -F c 2>/dev/null | sed -n 's/^c//p' | head -n 1)
+        if [ -n "$owner" ]; then
+            printf '%s\n' "$owner"
+            return 0
+        fi
+    fi
+    if command -v ss >/dev/null 2>&1; then
+        owner=$(ss -ltnpH 2>/dev/null | awk -v target="$1" '
+            {
+                count = split($4, parts, ":")
+                if (parts[count] == target && match($0, /users:\(\("[^"]+"/)) {
+                    name = substr($0, RSTART, RLENGTH)
+                    sub(/^users:\(\("/, "", name)
+                    print name
+                    exit
+                }
+            }
+        ')
+        if [ -n "$owner" ]; then
+            printf '%s\n' "$owner"
+        fi
+    fi
+    return 0
+}
+
+next_free_port() {
+    candidate=$1
+    skip_a=${2:-}
+    skip_b=${3:-}
+    tries=0
+    while [ "$tries" -lt 100 ]; do
+        if [ "$candidate" != "$skip_a" ] && [ "$candidate" != "$skip_b" ] && ! port_in_use "$candidate"; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+        candidate=$((candidate + 1))
+        tries=$((tries + 1))
+    done
+    return 1
+}
+
+report_busy_ports() {
+    for port in "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT" "$AEGIS_MANAGEMENT_PORT"; do
+        if port_in_use "$port"; then
+            owner=$(port_owner "$port")
+            if [ -n "$owner" ]; then
+                printf 'Port %s is already in use by %s.\n' "$port" "$owner"
+            else
+                printf 'Port %s is already in use.\n' "$port"
+            fi
+        fi
+    done
+}
+
+check_ports() {
+    busy_port=0
+    if port_in_use "$AEGIS_HTTP_PORT"; then
+        busy_port=1
+    fi
+    if port_in_use "$AEGIS_HTTPS_PORT"; then
+        busy_port=1
+    fi
+    if port_in_use "$AEGIS_MANAGEMENT_PORT"; then
+        busy_port=1
+    fi
+    if [ "$busy_port" = 0 ]; then
+        return 0
+    fi
+    report_busy_ports
+    printf 'Aegis needs ports 80 and 443 to protect real web applications; other ports work for trying it out.\n'
+    alt_http=$AEGIS_HTTP_PORT
+    if port_in_use "$AEGIS_HTTP_PORT"; then
+        alt_http=$(next_free_port 18080 "$AEGIS_HTTPS_PORT" "$AEGIS_MANAGEMENT_PORT") || alt_http=""
+    fi
+    alt_https=$AEGIS_HTTPS_PORT
+    if port_in_use "$AEGIS_HTTPS_PORT"; then
+        alt_https=$(next_free_port 18443 "$AEGIS_HTTP_PORT" "$AEGIS_MANAGEMENT_PORT") || alt_https=""
+    fi
+    alt_mgmt=$AEGIS_MANAGEMENT_PORT
+    if port_in_use "$AEGIS_MANAGEMENT_PORT"; then
+        alt_mgmt=$(next_free_port 19090 "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT") || alt_mgmt=""
+    fi
+    if [ -z "$alt_http" ] || [ -z "$alt_https" ] || [ -z "$alt_mgmt" ]; then
+        die "Could not find free replacement ports near 18080, 18443 and 19090. Free the busy ports or choose other ports with --http-port, --https-port and --management-port."
+    fi
+    if [ "$AEGIS_DRY_RUN" = 1 ]; then
+        printf 'Dry run: would offer HTTP port %s, HTTPS port %s and dashboard port %s.\n' "$alt_http" "$alt_https" "$alt_mgmt"
+        exit 1
+    fi
+    if [ "$AEGIS_TTY" != 1 ]; then
+        die "Ports are in use and there is no terminal to ask for other ports. Free the busy ports, or choose free ports with --http-port ${alt_http:-18080} --https-port ${alt_https:-18443} --management-port ${alt_mgmt:-19090}."
+    fi
+    printf 'Use HTTP port %s, HTTPS port %s and dashboard port %s instead? [y/N] ' "$alt_http" "$alt_https" "$alt_mgmt"
+    answer=""
+    if ! IFS= read -r answer < /dev/tty; then
+        answer=""
+    fi
+    case "$answer" in
+        y | Y | yes | YES)
+            AEGIS_HTTP_PORT=$alt_http
+            AEGIS_HTTPS_PORT=$alt_https
+            AEGIS_MANAGEMENT_PORT=$alt_mgmt
+            ;;
+        *)
+            die "Nothing was installed. Free the busy ports or choose others with --http-port, --https-port and --management-port."
+            ;;
+    esac
+}
+
+validate_version() {
+    case "$AEGIS_VERSION" in
+        latest) ;;
+        v[0-9]*) ;;
+        *) usage_error "The version \"$AEGIS_VERSION\" is not an image tag this script can use. Omit --version to install latest, or pass a release tag such as v1.0.0." ;;
+    esac
+    case "$AEGIS_VERSION" in
+        *[!A-Za-z0-9._-]*) usage_error "The version \"$AEGIS_VERSION\" contains characters an image tag cannot have. Pass latest or a tag such as v1.0.0." ;;
+    esac
+}
+
+fetch_text() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --proto '=https' --connect-timeout 10 --max-time 30 "$1"
+    else
+        # BusyBox wget has no -t/--tries option.
+        wget -q -O - -T 30 "$1"
+    fi
+}
+
+fetch_file() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --proto '=https' --connect-timeout 10 --max-time 300 -o "$2" "$1"
+    else
+        # BusyBox wget has no -t/--tries option.
+        wget -q -O "$2" -T 30 "$1"
+    fi
+}
+
+resolve_version() {
+    if [ -z "$AEGIS_VERSION" ]; then
+        AEGIS_VERSION=$AEGIS_DEFAULT_VERSION
+    fi
+    validate_version
+    if [ "$AEGIS_VERSION" = "latest" ]; then
+        AEGIS_FILE_REF="main"
+    else
+        AEGIS_FILE_REF=$AEGIS_VERSION
+    fi
+}
+
+version_supports_auto_https() {
+    if [ "$AEGIS_VERSION" = "latest" ]; then
+        return 0
+    fi
+    probe_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/docs/deployment.md"
+    if ! probe_text=$(fetch_text "$probe_url" 2>/dev/null); then
+        return 1
+    fi
+    case "$probe_text" in
+        *'MANAGEMENT_TLS=auto'*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+decide_publishing() {
+    if version_supports_auto_https; then
+        AEGIS_AUTO_HTTPS=1
+    else
+        AEGIS_AUTO_HTTPS=0
+    fi
+    if [ "$AEGIS_LOCAL_ONLY" != 1 ] && [ "$AEGIS_AUTO_HTTPS" != 1 ]; then
+        die "Version $AEGIS_VERSION does not support automatic HTTPS for the dashboard, or could not be read from GitHub. Omit --version to install latest, pass a newer release tag, or add --local-only to keep the dashboard on this computer."
+    fi
+    if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+        AEGIS_PUBLISH_ADDRESS="127.0.0.1"
+        AEGIS_DASHBOARD_HOST="localhost"
+    elif [ -n "$AEGIS_LAN_ADDRESS" ]; then
+        AEGIS_PUBLISH_ADDRESS=$AEGIS_LAN_ADDRESS
+        AEGIS_DASHBOARD_HOST=$AEGIS_LAN_ADDRESS
+    else
+        AEGIS_PUBLISH_ADDRESS="127.0.0.1"
+        AEGIS_DASHBOARD_HOST="localhost"
+    fi
+    if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
+        AEGIS_DASHBOARD_SCHEME="https"
+    else
+        AEGIS_DASHBOARD_SCHEME="http"
+    fi
+    AEGIS_HEALTH_HOST=$AEGIS_PUBLISH_ADDRESS
+}
+
+print_plan() {
+    printf 'Dry run: nothing was downloaded, created or started.\n\n'
+    printf '  Folder:    %s\n' "$AEGIS_INSTALL_DIR"
+    printf '  Version:   %s\n' "$AEGIS_VERSION"
+    if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
+        printf '  Files:     compose.yaml, compose.management-tls.yaml\n'
+    else
+        printf '  Files:     compose.yaml\n'
+    fi
+    printf '  Image:     %s:%s\n' "$AEGIS_IMAGE_NAME" "$AEGIS_VERSION"
+    printf '  Ports:     HTTP %s, HTTPS %s, dashboard %s on %s (%s)\n' "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT" "$AEGIS_MANAGEMENT_PORT" "$AEGIS_PUBLISH_ADDRESS" "$AEGIS_DASHBOARD_SCHEME"
+    printf '  Keys:      secrets/database_url, secrets/postgres_password, secrets/encryption_key, secrets/bootstrap_secret\n'
+    printf '\nIt would then run: docker compose up -d --wait\n'
+    printf 'Dashboard: %s://%s:%s/\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
+    print_reach_notice
+}
+
+print_reach_notice() {
+    if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+        printf 'The dashboard is limited to this computer by --local-only.\n'
+        return 0
+    fi
+    if [ -z "$AEGIS_LAN_ADDRESS" ]; then
+        if [ -n "$AEGIS_PUBLIC_ADDRESS" ]; then
+            printf 'This computer has the public address %s and no private network address, so the dashboard is published on localhost only.\n' "$AEGIS_PUBLIC_ADDRESS"
+        else
+            printf 'No private network address was found on this computer, so the dashboard is published on localhost only.\n'
+        fi
+        printf 'Reach it from your own computer with a secure tunnel:\n  ssh -L %s:127.0.0.1:%s user@this-server\n' "$AEGIS_MANAGEMENT_PORT" "$AEGIS_MANAGEMENT_PORT"
+        return 0
+    fi
+    printf 'The dashboard is published on this computer'\''s private network address %s, not on a public address.\n' "$AEGIS_LAN_ADDRESS"
+    if [ -n "$AEGIS_PUBLIC_ADDRESS" ]; then
+        printf 'This computer also has the public address %s; the dashboard is not published there.\n' "$AEGIS_PUBLIC_ADDRESS"
+    fi
+}
+
+generate_hex_32() {
+    dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -A n -t x1 | tr -d ' \t\n'
+}
+
+generate_base64_32() {
+    dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n'
+}
+
+generate_urlsafe_48() {
+    dd if=/dev/urandom bs=48 count=1 2>/dev/null | base64 | tr -d '\n=' | tr '+/' '-_'
+}
+
+check_secret_values() {
+    case "$postgres_password" in
+        '' | *[!0-9a-f]*) die "Could not create the database password from /dev/urandom. Check that /dev/urandom is readable, then run this command again." ;;
+    esac
+    if [ "${#postgres_password}" -ne 64 ]; then
+        die "Could not create the database password from /dev/urandom. Check that /dev/urandom is readable, then run this command again."
+    fi
+    case "$encryption_key" in
+        '' | *[!A-Za-z0-9+/=]*) die "Could not create the encryption key from /dev/urandom. Check that /dev/urandom is readable, then run this command again." ;;
+    esac
+    if [ "${#encryption_key}" -ne 44 ]; then
+        die "Could not create the encryption key from /dev/urandom. Check that /dev/urandom is readable, then run this command again."
+    fi
+    case "$bootstrap_secret" in
+        '' | *[!A-Za-z0-9_-]*) die "Could not create the setup code from /dev/urandom. Check that /dev/urandom is readable, then run this command again." ;;
+    esac
+    if [ "${#bootstrap_secret}" -ne 64 ]; then
+        die "Could not create the setup code from /dev/urandom. Check that /dev/urandom is readable, then run this command again."
+    fi
+}
+
+write_secret_file() {
+    if ! printf '%s\n' "$2" > "$1"; then
+        die "Could not write the key file $1. Check the free disk space and permissions, then run this command again."
+    fi
+    if ! chmod 444 "$1"; then
+        die "Could not set the permissions on $1. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
+    fi
+}
+
+create_secrets() {
+    secret_dir="$AEGIS_STAGE/secrets"
+    if ! mkdir "$secret_dir"; then
+        die "Could not create $secret_dir. Check the free disk space and permissions, then run this command again."
+    fi
+    if ! chmod 700 "$secret_dir"; then
+        die "Could not set the permissions on $secret_dir. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
+    fi
+    umask 077
+    postgres_password=$(generate_hex_32)
+    encryption_key=$(generate_base64_32)
+    bootstrap_secret=$(generate_urlsafe_48)
+    check_secret_values
+    database_url="postgres://aegis_waf:${postgres_password}@db:5432/aegis_waf?sslmode=disable"
+    write_secret_file "$secret_dir/postgres_password" "$postgres_password"
+    write_secret_file "$secret_dir/database_url" "$database_url"
+    write_secret_file "$secret_dir/encryption_key" "$encryption_key"
+    write_secret_file "$secret_dir/bootstrap_secret" "$bootstrap_secret"
+    postgres_password=""
+    database_url=""
+    encryption_key=""
+    bootstrap_secret=""
+}
+
+write_overlay() {
+    if ! printf '%s\n' \
+        "# Written by install.sh: serve the management dashboard over HTTPS from the first start." \
+        'services:' \
+        '  app:' \
+        '    environment:' \
+        '      MANAGEMENT_TLS: "auto"' > "$AEGIS_STAGE/compose.management-tls.yaml"; then
+        die "Could not write $AEGIS_STAGE/compose.management-tls.yaml. Check the free disk space and permissions, then run this command again."
+    fi
+    if ! chmod 644 "$AEGIS_STAGE/compose.management-tls.yaml"; then
+        die "Could not set the permissions on $AEGIS_STAGE/compose.management-tls.yaml. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
+    fi
+}
+
+write_env() {
+    if ! printf '%s\n' \
+        "# Written by install.sh for Aegis ${AEGIS_VERSION}." \
+        "AEGIS_IMAGE=${AEGIS_IMAGE_NAME}:${AEGIS_VERSION}" \
+        "HTTP_PUBLISH=0.0.0.0:${AEGIS_HTTP_PORT}" \
+        "HTTPS_PUBLISH=0.0.0.0:${AEGIS_HTTPS_PORT}" \
+        "MANAGEMENT_PUBLISH=${AEGIS_PUBLISH_ADDRESS}:${AEGIS_MANAGEMENT_PORT}" > "$AEGIS_STAGE/.env"; then
+        die "Could not write $AEGIS_STAGE/.env. Check the free disk space and permissions, then run this command again."
+    fi
+    if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
+        if ! printf 'COMPOSE_FILE=compose.yaml:compose.management-tls.yaml\n' >> "$AEGIS_STAGE/.env"; then
+            die "Could not write $AEGIS_STAGE/.env. Check the free disk space and permissions, then run this command again."
+        fi
+    fi
+    if ! chmod 644 "$AEGIS_STAGE/.env"; then
+        die "Could not set the permissions on $AEGIS_STAGE/.env. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
+    fi
+}
+
+download_compose() {
+    compose_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/compose.yaml"
+    if ! fetch_file "$compose_url" "$AEGIS_STAGE/compose.yaml"; then
+        die "Downloading ${compose_url} failed. Check your network connection and run this command again."
+    fi
+    if [ ! -s "$AEGIS_STAGE/compose.yaml" ] \
+        || ! grep -q '^services:' "$AEGIS_STAGE/compose.yaml" \
+        || ! grep -q "$AEGIS_IMAGE_NAME" "$AEGIS_STAGE/compose.yaml" \
+        || ! grep -q 'image: postgres:' "$AEGIS_STAGE/compose.yaml" \
+        || ! grep -q '^volumes:' "$AEGIS_STAGE/compose.yaml"; then
+        die "The downloaded compose.yaml is incomplete or is not an Aegis release file. Check your network connection and run this command again."
+    fi
+    if ! chmod 644 "$AEGIS_STAGE/compose.yaml"; then
+        die "Could not set the permissions on $AEGIS_STAGE/compose.yaml. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
+    fi
+}
+
+move_into_place() {
+    if ! mv "$AEGIS_STAGE/secrets" "$AEGIS_INSTALL_DIR/secrets"; then
+        die "Could not move the keys into $AEGIS_INSTALL_DIR. Check the folder's permissions and free space, then run this command again."
+    fi
+    if ! mv "$AEGIS_STAGE/compose.yaml" "$AEGIS_INSTALL_DIR/compose.yaml"; then
+        die "Could not move compose.yaml into $AEGIS_INSTALL_DIR. Check the folder's permissions and free space, then run this command again."
+    fi
+    if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
+        if ! mv "$AEGIS_STAGE/compose.management-tls.yaml" "$AEGIS_INSTALL_DIR/compose.management-tls.yaml"; then
+            die "Could not move compose.management-tls.yaml into $AEGIS_INSTALL_DIR. Check the folder's permissions and free space, then run this command again."
+        fi
+    fi
+    if ! mv "$AEGIS_STAGE/.env" "$AEGIS_INSTALL_DIR/.env"; then
+        die "Could not move .env into $AEGIS_INSTALL_DIR. Check the folder's permissions and free space, then run this command again."
+    fi
+}
+
+http_ok() {
+    if command -v curl >/dev/null 2>&1; then
+        if [ "$AEGIS_DASHBOARD_SCHEME" = "https" ]; then
+            curl -kfsS --connect-timeout 3 --max-time 5 -o /dev/null "$1" >/dev/null 2>&1
+        else
+            curl -fsS --connect-timeout 3 --max-time 5 -o /dev/null "$1" >/dev/null 2>&1
+        fi
+        return $?
+    fi
+    # Plain HTTP only: BusyBox wget cannot skip certificate verification, so
+    # the HTTPS readiness check uses the container health state instead.
+    wget -q -O /dev/null -T 5 "$1" >/dev/null 2>&1
+}
+
+container_healthy() {
+    container_id=$( (cd "$AEGIS_INSTALL_DIR" && docker compose ps -q app 2>/dev/null) | head -n 1 ) || container_id=""
+    if [ -z "$container_id" ]; then
+        return 1
+    fi
+    health=$(docker inspect --format '{{.State.Health.Status}}' "$container_id" 2>/dev/null) || return 1
+    if [ "$health" != "healthy" ]; then
+        return 1
+    fi
+    return 0
+}
+
+readiness_ok() {
+    if [ "$AEGIS_DASHBOARD_SCHEME" = "https" ] && ! command -v curl >/dev/null 2>&1; then
+        container_healthy
+        return
+    fi
+    http_ok "${AEGIS_DASHBOARD_SCHEME}://${AEGIS_HEALTH_HOST}:${AEGIS_MANAGEMENT_PORT}/readyz"
+}
+
+wait_ready() {
+    tries=0
+    while [ "$tries" -lt 30 ]; do
+        if readiness_ok; then
+            return 0
+        fi
+        tries=$((tries + 1))
+        sleep 2
+    done
+    return 1
+}
+
+show_start_failure() {
+    printf 'Aegis did not start or did not become healthy.\n\n' >&2
+    if [ -s "$1" ]; then
+        printf 'Docker Compose said:\n' >&2
+        tail -n 15 "$1" >&2 || true
+    fi
+    app_log=$( (cd "$AEGIS_INSTALL_DIR" && docker compose logs --tail 25 app 2>&1) ) || app_log=""
+    if [ -n "$app_log" ]; then
+        printf '\nThe last lines of the Aegis log:\n%s\n' "$app_log" >&2
+    fi
+    printf '\nTry again in %s with:\n  docker compose up -d --wait\n' "$AEGIS_INSTALL_DIR" >&2
+    printf 'To read more of the log: cd %s && docker compose logs app\n' "$AEGIS_INSTALL_DIR" >&2
+}
+
+start_and_wait() {
+    up_log="$AEGIS_STAGE/up.log"
+    if ! ( cd "$AEGIS_INSTALL_DIR" && docker compose up -d --wait --wait-timeout 300 ) >"$up_log" 2>&1; then
+        show_start_failure "$up_log"
+        exit 1
+    fi
+    if ! wait_ready; then
+        show_start_failure "$up_log"
+        exit 1
+    fi
+}
+
+prepare_stage() {
+    if [ ! -d "$AEGIS_INSTALL_DIR" ]; then
+        AEGIS_CREATED_DIR=1
+    fi
+    if ! mkdir -p "$AEGIS_INSTALL_DIR"; then
+        die "Could not create $AEGIS_INSTALL_DIR. Choose another folder with --dir or fix its permissions."
+    fi
+    AEGIS_STAGE="${AEGIS_INSTALL_DIR}/.aegis-staging.$$"
+    if ! mkdir "$AEGIS_STAGE" 2>/dev/null; then
+        die "Could not write in $AEGIS_INSTALL_DIR. Check its permissions or choose another folder with --dir."
+    fi
+}
+
+install_platform() {
+    case "$AEGIS_PLATFORM" in
+        docker)
+            install_docker_platform
+            ;;
+        *)
+            die "No installation is implemented for the ${AEGIS_PLATFORM:-unknown} platform."
+            ;;
+    esac
+}
+
+install_docker_platform() {
+    prepare_stage
+    download_compose
+    if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
+        write_overlay
+    fi
+    create_secrets
+    write_env
+    move_into_place
+    start_and_wait
+}
+
+is_headless() {
+    if [ "$AEGIS_OS" != "Linux" ]; then
+        return 1
+    fi
+    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        return 1
+    fi
+    return 0
+}
+
+print_finish() {
+    setup_code=$(cat "$AEGIS_INSTALL_DIR/secrets/bootstrap_secret")
+    printf '\nAegis is running.\n\n'
+    printf 'Dashboard:  %s://%s:%s/\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
+    printf 'Setup code: %s\n\n' "$setup_code"
+    printf 'Open the dashboard, enter the setup code and create your administrator account.\n'
+    if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
+        printf 'Your browser shows a certificate warning the first time because Aegis uses its own certificate until you add a trusted one; accept the warning once, or upload a trusted certificate under Certificates.\n'
+    fi
+    print_reach_notice
+    if is_headless; then
+        if [ "$AEGIS_DASHBOARD_HOST" = "localhost" ]; then
+            if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+                printf '\nThis computer has no web browser. Reach the dashboard with a secure tunnel from your own computer:\n'
+                printf '  ssh -L %s:127.0.0.1:%s user@this-server\n' "$AEGIS_MANAGEMENT_PORT" "$AEGIS_MANAGEMENT_PORT"
+                printf 'Then open %s://localhost:%s/ on your own computer.\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_MANAGEMENT_PORT"
+            fi
+        else
+            printf '\nThis computer has no web browser; open the dashboard address above from a computer on the same network.\n'
+        fi
+    fi
+    printf 'Keep a copy of %s/secrets somewhere safe: it is needed to restore a backup.\n' "$AEGIS_INSTALL_DIR"
+    if [ "$AEGIS_HTTP_PORT" != "80" ] || [ "$AEGIS_HTTPS_PORT" != "443" ]; then
+        printf '\nAegis listens for web traffic on HTTP port %s and HTTPS port %s; real applications need ports 80 and 443.\n' "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT"
+    fi
+    setup_code=""
+}
+
+main() {
+    set_defaults
+    trap cleanup 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    parse_args "$@"
+    if [ "$AEGIS_ACTION" = "help" ]; then
+        usage
+        return 0
+    fi
+    detect_tty
+    detect_platform
+    select_platform
+    check_platform
+    check_tools
+    resolve_install_dir
+    check_disk
+    inspect_existing
+    if [ "$AEGIS_EXISTING" = 1 ]; then
+        show_existing
+        return 0
+    fi
+    detect_addresses
+    check_ports
+    resolve_version
+    decide_publishing
+    if [ "$AEGIS_DRY_RUN" = 1 ]; then
+        print_plan
+        return 0
+    fi
+    install_platform
+    print_finish
+}
+
+main "$@"
