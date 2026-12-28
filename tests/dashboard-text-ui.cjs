@@ -4,9 +4,10 @@
    rendered text is below 12 px, when an input,
    select or text area is not normal weight at 14 px or more, when a
    placeholder is not lighter than the value beside it or misses 4.5:1, or
-   when monospace is used outside addresses, IDs, paths and code. The audit
-   covers the whole document, including the shared footer and authority
-   cards, not only the page container.
+   when monospace is used outside addresses, IDs, paths and code, or when a
+   text area whose label or name marks CIDR or JSON content is not monospace.
+   The audit covers the whole document, including the shared footer and
+   authority cards, not only the page container.
    Run: BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/dashboard-text-ui.cjs */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -574,8 +575,20 @@ function auditSubtree(rootSelector) {
     return true;
   };
   const monospaceSelector = ".domain, .mono, .json-view, .json-editor, code";
+  const monoContent = /(\bcidrs?\b|\bjson\b|\bip\s+(?:address\s+)?(?:ranges?|lists?)\b)/i;
+  const labelText = (element) => {
+    const labels = element.labels ? [...element.labels] : [];
+    return labels
+      .map((label) => {
+        const copy = label.cloneNode(true);
+        for (const control of copy.querySelectorAll("textarea, input, select, option, button")) control.remove();
+        return copy.textContent || "";
+      })
+      .join(" ");
+  };
   let textCount = 0;
   let monospaceCount = 0;
+  let monoRequiredCount = 0;
   const sizes = new Set();
   for (const element of root.querySelectorAll("*")) {
     if (["SCRIPT", "STYLE", "NOSCRIPT", "OPTION"].includes(element.tagName)) continue;
@@ -599,6 +612,25 @@ function auditSubtree(rootSelector) {
       if (!element.closest(monospaceSelector)) {
         violations.push({ kind: "monospace", element: describe(element), family, text: text.slice(0, 40) });
       }
+    }
+  }
+  for (const element of root.querySelectorAll("textarea")) {
+    const descriptor = [
+      element.getAttribute("aria-label") || "",
+      element.getAttribute("name") || "",
+      element.getAttribute("placeholder") || "",
+      labelText(element),
+    ].join(" ");
+    if (!monoContent.test(descriptor)) continue;
+    monoRequiredCount++;
+    const family = getComputedStyle(element).fontFamily || "";
+    if (!/monospace|ui-monospace|menlo|consolas|courier/i.test(family)) {
+      violations.push({
+        kind: "monospace-required",
+        element: describe(element),
+        family,
+        label: descriptor.replace(/\s+/g, " ").trim().slice(0, 60),
+      });
     }
   }
   const excludedTypes = new Set(["checkbox", "radio", "hidden", "submit", "button", "reset", "file", "range", "color", "image"]);
@@ -649,7 +681,7 @@ function auditSubtree(rootSelector) {
       }
     }
   }
-  return { violations, textCount, controlCount, placeholderCount, monospaceCount, sizes: [...sizes] };
+  return { violations, textCount, controlCount, placeholderCount, monospaceCount, monoRequiredCount, sizes: [...sizes] };
 }
 
 (async () => {
@@ -687,6 +719,7 @@ function auditSubtree(rootSelector) {
     let auditedControls = 0;
     let auditedPlaceholders = 0;
     let auditedMonospace = 0;
+    let auditedMonoRequired = 0;
     let auditedFooter = 0;
     let auditedAuthorityDomains = 0;
     const renderedSizes = new Set();
@@ -732,6 +765,7 @@ function auditSubtree(rootSelector) {
       auditedControls += result.controlCount;
       auditedPlaceholders += result.placeholderCount;
       auditedMonospace += result.monospaceCount;
+      auditedMonoRequired += result.monoRequiredCount;
       for (const size of result.sizes) renderedSizes.add(size);
       assert.deepEqual(result.violations, [], `text and control rules on ${where}`);
       const footer = await page.evaluate(() => {
@@ -764,6 +798,7 @@ function auditSubtree(rootSelector) {
         auditedControls += dialog.controlCount;
         auditedPlaceholders += dialog.placeholderCount;
         auditedMonospace += dialog.monospaceCount;
+        auditedMonoRequired += dialog.monoRequiredCount;
         for (const size of dialog.sizes) renderedSizes.add(size);
         assert.deepEqual(dialog.violations, [], `policy editor controls on ${where}`);
         const description = await page.evaluate(() => {
@@ -816,13 +851,14 @@ function auditSubtree(rootSelector) {
     assert.ok(auditedControls > 0, "form controls were audited");
     assert.ok(auditedPlaceholders > 0, "placeholders were audited");
     assert.ok(auditedMonospace > 0, "monospace text was present and allowed only in its places");
+    assert.ok(auditedMonoRequired >= 20, `CIDR and JSON text areas were audited and render monospace (${auditedMonoRequired})`);
     assert.equal(auditedFooter, auditedPages, "the shared footer was audited on every page");
     assert.ok(auditedAuthorityDomains >= 4, "authority cards were audited in both themes and viewports");
     const offScale = [...renderedSizes].filter((size) => ![12, 13, 15, 18, 22, 28].includes(size));
     assert.deepEqual(offScale, [], `every rendered text size is on the type scale: ${[...renderedSizes].sort((a, b) => a - b).join(", ")}`);
     assert.deepEqual(errors, [], "no page errors");
     console.log(
-      `PASS: walked ${auditedPages} page views, checking ${auditedText} text elements, ${auditedControls} controls and ${auditedPlaceholders} placeholders; every rendered size is on the type scale with none under 12px, controls at normal weight 14px or more, placeholders lighter at 4.5:1, monospace only in its places, footer and authority domains included.`,
+      `PASS: walked ${auditedPages} page views, checking ${auditedText} text elements, ${auditedControls} controls, ${auditedPlaceholders} placeholders and ${auditedMonoRequired} CIDR or JSON text areas; every rendered size is on the type scale with none under 12px, controls at normal weight 14px or more, placeholders lighter at 4.5:1, monospace only in its places with CIDR and JSON text areas monospace, footer and authority domains included.`,
     );
   } finally {
     await browser.close();
