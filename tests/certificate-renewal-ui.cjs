@@ -150,6 +150,11 @@ const path = require("node:path");
     await save.click();
     await page.waitForFunction(() => !document.querySelector("#editor").open);
     assert.deepEqual(writes.at(-1).body, { renew_before_days: 14 });
+    await page.waitForFunction(() =>
+      /Manual window/.test(
+        document.querySelector("#certificate-list")?.innerText || "",
+      ),
+    );
     assert.match(
       await page.locator("#certificate-list").innerText(),
       /Manual window/,
@@ -176,6 +181,11 @@ const path = require("node:path");
     await save.click();
     await page.waitForFunction(() => !document.querySelector("#editor").open);
     assert.deepEqual(writes.at(-1).body, { renew_before_days: null });
+    await page.waitForFunction(() =>
+      /Default window/.test(
+        document.querySelector("#certificate-list")?.innerText || "",
+      ),
+    );
     await open();
     assert.equal(await input.inputValue(), "");
     await dialog
