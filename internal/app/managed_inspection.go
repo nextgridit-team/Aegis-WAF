@@ -759,8 +759,9 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 // inspectLiterals inspects what the confirmations removed from the
 // threshold on its own: the names of confirmed uploads (issue #252), the
 // literals of OData query options (issue #297) and the string literals of
-// waived GraphQL documents. The weight was not counted, so the data those
-// values carry must still be examined.
+// every GraphQL document the confirmation read (issue #863: inspected
+// whatever the threshold decided, with or without a waiver). The weight was
+// not counted, so the data those values carry must still be examined.
 func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if len(outcome.uploadNames) > 0 {
 		d.result.UploadNameWaived = []int{uploadNameRule}
@@ -774,7 +775,7 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.xmlDocumentValues); reject {
 		return true, code
 	}
-	if len(outcome.graphqlWaived) == 0 {
+	if len(outcome.documents) == 0 {
 		return false, 0
 	}
 	var literals []decodeCandidate
