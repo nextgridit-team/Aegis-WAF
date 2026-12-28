@@ -400,11 +400,12 @@ function measureDashboard() {
   return problems;
 }
 
-// Dialog geometry: request details blocks and dialog button spacing.
-function measureDialog() {
+// Routed request-details geometry: detail blocks and their button spacing.
+function measureRequestDetails() {
   const problems = [];
-  const root = document.querySelector("#editor .dialog-body");
-  if (!root) return [{ what: "dialog did not open" }];
+  const root = document.getElementById("view");
+  if (!root || !root.querySelector(".request-detail"))
+    return [{ what: "request page did not open" }];
   const visible = (el) => {
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
@@ -516,22 +517,19 @@ function measureDialog() {
               failures.push(`${route} ${viewport.width}px ${theme}: ${p.what}`);
           }
         }
-        // Request details dialog keeps its blocks apart.
-        await page.evaluate(() => {
-          const dialog = document.getElementById("editor");
-          if (dialog && dialog.open) dialog.close();
-        });
+        // Routed request details keep their blocks apart.
         await page.goto(base + "/#dashboard");
         await page.waitForTimeout(800);
         try {
           const detailsButton = page.locator('[data-action="request-details"]').first();
           await detailsButton.waitFor({ state: "visible", timeout: 10000 });
           await detailsButton.click({ timeout: 10000 });
-          await page.locator(".request-detail").waitFor({ timeout: 10000 });
+          await page.locator("#view .request-detail").waitFor({ timeout: 10000 });
           await page.waitForTimeout(300);
-          for (const p of await page.evaluate(measureDialog))
+          for (const p of await page.evaluate(measureRequestDetails))
             failures.push(`request-details ${viewport.width}px ${theme}: ${p.what}`);
-          await page.keyboard.press("Escape");
+          await page.locator("#view [data-request-back]").click({ timeout: 10000 });
+          await page.waitForFunction(() => location.hash === "#dashboard", null, { timeout: 10000 });
         } catch (e) {
           failures.push(`request-details ${viewport.width}px ${theme}: could not open (${e.message.split("\n")[0]})`);
         }
