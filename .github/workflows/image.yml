@@ -316,9 +316,10 @@ jobs:
     needs: [main-security-regressions, main-community-rules, main-browser-suites, merge-queue-passed]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # The suite is measured under 15 minutes; the 25-minute Go timeout leaves
-    # time for the goroutine dump, dashboard, image checks and registry upload.
-    timeout-minutes: 45
+    # The race suite runs as four parts of at most 12 minutes each, followed
+    # by the dashboard build, image checks and registry upload, inside this
+    # 60-minute limit.
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -459,6 +460,12 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Check and build dashboard
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+        run: |
+          npm --prefix web ci
+          npm --prefix web audit --audit-level=high
+          npm --prefix web run build
       - name: Formatting and static checks
         if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: |
@@ -467,16 +474,10 @@ jobs:
           go vet ./...
       - name: PostgreSQL integration and race checks
         if: ${{ steps.rebuild.outputs.build == 'true' && needs.merge-queue-passed.outputs.integration != 'passed' }}
-        run: go test -race -count=1 -timeout=25m ./...
+        run: python3 tests/race_tests.py run
       - name: Complete matrix tests without race
         if: ${{ steps.rebuild.outputs.build == 'true' && needs.merge-queue-passed.outputs.matrices != 'passed' }}
         run: python3 tests/matrix_tests.py run
-      - name: Check and build dashboard
-        if: ${{ steps.rebuild.outputs.build == 'true' }}
-        run: |
-          npm --prefix web ci
-          npm --prefix web audit --audit-level=high
-          npm --prefix web run build
       - name: Build and stage the amd64 image by digest
         id: amd64
         if: ${{ steps.rebuild.outputs.build == 'true' }}
@@ -648,6 +649,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Decide whether this release moves the stable tag
+        id: stable
+        if: inputs.release_tag != ''
+        env:
+          TAG: ${{ inputs.release_tag }}
+          PRERELEASE: ${{ inputs.release_prerelease }}
+        run: |
+          python3 scripts/release-manifest.py stable \
+            --tag "$TAG" \
+            --prerelease "$PRERELEASE" \
+            --repo . \
+            --remote origin \
+            --write-output "$GITHUB_OUTPUT"
       - name: Publish the immutable build tag and this build's moving tag
         id: publish
         env:
@@ -656,8 +670,12 @@ jobs:
           AMD64_DIGEST: ${{ needs.build-image.outputs.digest }}
           ARM64_DIGEST: ${{ needs.arm-build.outputs.digest }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_PRERELEASE: ${{ inputs.release_prerelease }}
+          STABLE: ${{ steps.stable.outputs.stable }}
         run: |
           set -euo pipefail
+          STABLE="${STABLE:-}"
+          RELEASE_PRERELEASE="${RELEASE_PRERELEASE:-}"
           for name in AMD64_DIGEST ARM64_DIGEST; do
             value="${!name}"
             case "$value" in
@@ -675,6 +693,35 @@ jobs:
               exit 1
               ;;
           esac
+          # A release run, candidate or final, publishes its version tag and
+          # the immutable build tag. Only a main build moves latest. A final
+          # release that the decision step named as the newest final release
+          # also points stable at the same index; candidates and older patches
+          # never do. Refuse to publish when the decision is missing or
+          # contradicts the release kind.
+          if [ -n "$RELEASE_TAG" ]; then
+            case "$RELEASE_PRERELEASE" in
+              true|false) ;;
+              *)
+                echo "::error::release tag '$RELEASE_TAG' has no valid release kind (got '$RELEASE_PRERELEASE')"
+                exit 1
+                ;;
+            esac
+            case "$STABLE" in
+              true|false) ;;
+              *)
+                echo "::error::no stable tag decision for release '$RELEASE_TAG' (got '$STABLE')"
+                exit 1
+                ;;
+            esac
+            if [ "$STABLE" = "true" ] && [ "$RELEASE_PRERELEASE" != "false" ]; then
+              echo "::error::release '$RELEASE_TAG' is not a final release and may not move the stable tag"
+              exit 1
+            fi
+          elif [ -n "$STABLE" ]; then
+            echo "::error::a main build may not move the stable tag (got '$STABLE')"
+            exit 1
+          fi
           # Verify each staged image is the expected platform at the expected
           # source revision before any tag is created, so a wrong or mislabeled
           # image is never published under the build, version or latest tag.
@@ -695,6 +742,9 @@ jobs:
           tags=(-t "$IMAGE:$BUILD_TAG")
           if [ -n "$RELEASE_TAG" ]; then
             tags+=(-t "$IMAGE:$RELEASE_TAG")
+            if [ "$STABLE" = "true" ]; then
+              tags+=(-t "$IMAGE:stable")
+            fi
           else
             tags+=(-t "$IMAGE:latest")
           fi

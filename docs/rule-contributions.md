@@ -56,8 +56,12 @@ ship inside the same signed release package as the JSON rules, so the submission
 path is identical: fork, add a file, run the checks above, open a PR. Commit the
 detection file and its held-out cases only; like rule PRs, detection PRs do not
 touch the release artifacts. The builder collects `detections/*.conf`
-automatically and bumps the release descriptor to schema 4 when the community
-feed rebuild regenerates the package.
+automatically; the community feed rebuild regenerates a schema-5 descriptor
+carrying the curated `rules/community/selection.json` default selection. A new
+rule is not Recommended until the curator adds its ID there; the publisher gate
+rejects a Recommended list over 100 IDs or naming a retired or missing rule.
+Retiring a rule uses rule `schema_version: 2` with `deprecated_by` and the
+successor's inverse `supersedes`, and keeps the active set at or below 100.
 
 Authoring constraints (the loader enforces the ID band, phase 2, a `msg` action, no disruptive actions, kebab-case `.conf` names and the 64 KiB file size at parse time; the remaining conventions are required by review and the community checks):
 
