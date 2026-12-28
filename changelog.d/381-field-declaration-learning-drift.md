@@ -1,0 +1,5 @@
+---
+category: Added
+title: Field-declaration learning, stage 4: drift reporting
+---
+- **Report field-declaration drift.** With `field_learning` observing an application, `GET /api/field-learning/drift?site_id=` compares the shapes the observer holds inside the evidence window with the application's stored field declarations and lists what drifted: a declared field whose dominant observed shape no longer matches its content type (`type_mismatch`, with the stored declaration and its evidence), and an observed field meeting the sample and client floors that no declaration covers (`undeclared_field`, with the declaration its shape drafts and its evidence). Matching follows the declaration's path prefix, location and field name, the longest matching prefix decides, and a field whose proposed draft already carries a review decision is not listed again. Drift is reported only: reading it writes no declaration, relaxes no inspection and changes nothing, and nothing is listed while the application does not observe. The route is an administrator-session read and is in the MCP operation catalog under the `read` scope.
