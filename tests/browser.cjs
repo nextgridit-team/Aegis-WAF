@@ -35,7 +35,8 @@ const { execFileSync } = require("node:child_process");
     if (
       d.type() === "confirm" &&
       (/^Activate HTTP 403 blocking for /.test(text) ||
-        /^This policy starts managed-signature configuration \d+/.test(text))
+        /^This policy starts managed-signature configuration \d+/.test(text) ||
+        /^Remove this source\? /.test(text))
     ) {
       dialogs.push(text);
       d.accept();
@@ -180,6 +181,23 @@ const { execFileSync } = require("node:child_process");
       }
     }
     throw last;
+  };
+  const waitForFeedSync = async (row, resultText) => {
+    const success = row.getByText(resultText, { exact: true });
+    const rowError = row.locator(".error-text");
+    const actionError = page.locator('#message [role="alert"]');
+    for (let attempt = 0; attempt < 450; attempt++) {
+      if ((await success.count()) && (await success.first().isVisible())) return;
+      for (const failure of [rowError, actionError]) {
+        if ((await failure.count()) && (await failure.first().isVisible())) {
+          throw new Error(
+            `Rule feed sync failed: ${(await failure.first().innerText()).trim()}`,
+          );
+        }
+      }
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`Timed out waiting for rule feed result "${resultText}"`);
   };
   try {
     await page.goto(base);
@@ -961,7 +979,8 @@ const { execFileSync } = require("node:child_process");
     assert.equal(
       (
         await httpsRequest(ports[0], "manual.example.test", null, "/", {
-          "X-Forwarded-For": "8.8.8.8",
+          // A US address carried by the checked-in GeoIP test database.
+          "X-Forwarded-For": "216.160.83.56",
           "User-Agent": "ordinary-browser",
         })
       ).status,
@@ -1146,25 +1165,53 @@ const { execFileSync } = require("node:child_process");
       .getByText(/HTTP flood exempt/)
       .first()
       .waitFor();
-    // Legacy custom-source compatibility: real download and draft import.
+    // Legacy custom-source compatibility: real local download and draft import.
     await nav("Rule feeds").click();
-    await page
-      .getByRole("button", { name: "Add source", exact: true })
+    const addFeedSource = async (name, url) => {
+      await page
+        .getByRole("button", { name: "Add source", exact: true })
+        .click();
+      await dialog().getByLabel("Name", { exact: true }).fill(name);
+      await dialog().getByLabel("Feed URL", { exact: true }).fill(url);
+      await dialog()
+        .getByLabel("Application", { exact: true })
+        .selectOption({ label: "Manual TLS · legacy v1" });
+      await dialog()
+        .getByRole("button", { name: "Add source", exact: true })
+        .click();
+      await dialog().waitFor({ state: "detached" });
+    };
+    await addFeedSource(
+      "Unavailable starter rules",
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/missing.json",
+    );
+    const unavailableRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Unavailable starter rules" });
+    const failedSyncStarted = Date.now();
+    await unavailableRow
+      .getByRole("button", { name: "Sync now", exact: true })
       .click();
-    await dialog().getByLabel("Name", {exact:true}).fill("Aegis starter rules");
-    await dialog().getByLabel("Feed URL", {exact:true}).fill("https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json");
-    await dialog()
-      .getByLabel("Application", { exact: true })
-      .selectOption({ label: "Manual TLS · legacy v1" });
-    await dialog()
-      .getByRole("button", { name: "Add source", exact: true })
-      .click();
-    await dialog().waitFor({ state: "detached" });
-    await page.locator("tbody tr").filter({hasText:"Aegis starter rules"}).getByRole("button", { name: "Sync now", exact: true }).click();
-    await page
-      .getByText("3 pending import", { exact: true })
-      .waitFor({ timeout: 45000 });
-    await page.locator("tbody tr").filter({hasText:"Aegis starter rules"}).getByRole("button", { name: "Review", exact: true }).click();
+    await assert.rejects(
+      waitForFeedSync(unavailableRow, "never"),
+      (error) => /feed server returned HTTP 404/.test(error.message),
+    );
+    assert.ok(
+      Date.now() - failedSyncStarted < 15000,
+      "a failed feed sync must end at once and name the page error",
+    );
+    await unavailableRow.getByRole("button", { name: "Remove", exact: true }).click();
+    await unavailableRow.waitFor({ state: "detached" });
+    await addFeedSource(
+      "Aegis starter rules",
+      "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json",
+    );
+    const starterRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "Aegis starter rules" });
+    await starterRow.getByRole("button", { name: "Sync now", exact: true }).click();
+    await waitForFeedSync(starterRow, "3 pending import");
+    await starterRow.getByRole("button", { name: "Review", exact: true }).click();
     await dialog()
       .getByText("Exposed configuration probes", { exact: true })
       .waitFor();
