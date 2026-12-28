@@ -3,11 +3,11 @@ build: dashboard
 	mkdir -p bin
 	go build -trimpath -o bin/aegis-waf ./cmd/aegis-waf
 dashboard:
-	cd web && npm ci && npm run build
-test:
+	cd web && npm ci --no-audit --no-fund && npm run build
+test: dashboard
 	go test -race ./...
 	python3 tests/release-integrity.py
-integration:
+integration: dashboard
 	@test -n "$(TEST_DATABASE_URL)" || (echo 'TEST_DATABASE_URL is required' && exit 1)
 	go test -race -count=1 ./...
 container-test:
@@ -42,5 +42,5 @@ management-api-check:
 docs-check:
 	python3 scripts/check-docs.py --root .
 	python3 tests/check_docs_test.py
-doc-screenshots:
+doc-screenshots: dashboard
 	npm --prefix tests run screenshots

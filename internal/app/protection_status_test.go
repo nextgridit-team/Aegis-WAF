@@ -373,8 +373,19 @@ func TestProtectionCreationCapacityRollback(t *testing.T) {
 	if e := f.a.db.QueryRow(context.Background(), "SELECT policy_id FROM built_in_policies WHERE key=$1", baselinePolicyKey).Scan(&baselineID); e != nil {
 		t.Fatal(e)
 	}
+	var baselineRaw []byte
+	if e := f.a.db.QueryRow(context.Background(), "SELECT spec FROM policies WHERE id=$1", baselineID).Scan(&baselineRaw); e != nil {
+		t.Fatal(e)
+	}
+	var baselineSpec policySpec
+	if e := json.Unmarshal(baselineRaw, &baselineSpec); e != nil {
+		t.Fatal(e)
+	}
+	// 1000 assigned rule instances is the ceiling; each assignment of the
+	// baseline consumes its rule count, so size the loop from that count.
+	attempts := 1000/max(1, policyRuleCount(baselineSpec)) + 10
 	failed := false
-	for n := 0; n < 20 && !failed; n++ {
+	for n := 0; n < attempts && !failed; n++ {
 		before := countRows(t, f.a, "sites")
 		type capacitySite struct {
 			InitialPolicyID int64    `json:"initial_policy_id"`

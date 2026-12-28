@@ -28,7 +28,7 @@ Coraza runs OWASP CRS request signatures in the application. Policies select Obs
 
 Forwarded client-IP headers are accepted only through configured trusted proxies. Address objects carry no implicit trust or bypass: the selected host/policy determines their use. Local-location labels and map filters do not change enforcement. See [policies](policies.md), [managed signatures](managed-signatures.md), [inspection bounds](security-tuning.md) and [client identity](headers-and-cidrs.md).
 
-CRS response inspection is opt-in. Web responses can be withheld for bounded inspection; SSE/streaming profiles inspect overlapping windows after delivery and can terminate future output. WebSocket frames, binary gRPC and unsupported content types are not body-inspected. Bot signals can be spoofed. Local flood budgets are per replica; optional Redis/Dragonfly counters coordinate them across replicas and enforcing controls return 503 on shared-state failure. Selective self-hosted CAPTCHA grants only bounded bot-challenge clearance; it never bypasses the other protection components. Behavioral learning and network-layer DDoS defenses are not implemented. See [bot verification](bot-protection.md).
+CRS response inspection is opt-in. Web responses can be withheld for bounded inspection; SSE/streaming profiles inspect overlapping windows after delivery and can terminate future output. WebSocket frames, binary gRPC and unsupported content types are not body-inspected. Bot signals can be spoofed. Local flood budgets are per replica; optional Redis/Dragonfly counters coordinate them across replicas and enforcing controls return 503 on shared-state failure. Selective self-hosted CAPTCHA grants only bounded bot-challenge clearance; it never bypasses the other protection components. Optional behavioural bot signals (session behaviour, learned endpoint sequences and an own-observation bot reputation, off by default) feed the client risk score; there is no model inference, cross-application profiling or external threat intelligence, and network-layer DDoS defenses are not implemented. See [bot verification](bot-protection.md).
 
 ## Keep evidence collection deliberate
 
@@ -40,7 +40,7 @@ Client IPs and retained facts can be personal data. Redaction is best effort. Ex
 
 MCP is disabled by default. When enabled, named expiring keys have permissions and source-IP object/group restrictions. PostgreSQL stores key hashes and authorizes each MCP HTTP request; database failure denies agent access. Account creation and new MCP-key creation are excluded. An enforcement-capable key can change live protections; Aegis does not impose your agent's approval process.
 
-The endpoint lets you bring an agent and model. Aegis does not run model inference, behavioral learning or a built-in AI investigation workflow. See [agent setup and permission boundaries](agent-access.md).
+The endpoint lets you bring an agent and model. Aegis does not run model inference or a built-in AI investigation workflow. See [agent setup and permission boundaries](agent-access.md).
 
 MCP live-protection changes additionally require a fresh exact-candidate simulation receipt. This enforced check preserves unknown evidence and scoped authority; it is not proof that traffic is legitimate. Management-only Prometheus metrics use sessions or source-restricted read keys. See [simulation](agent-access.md#required-simulation-before-live-protection-changes) and [observability](observability.md).
 

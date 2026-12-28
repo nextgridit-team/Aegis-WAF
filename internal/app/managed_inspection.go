@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -723,6 +724,7 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 		mailHeaders:     mailHeaders,
 		structured:      d.options.structuredText(),
 		graphql:         d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule,
+		graphqlLiterals: d.runtime.HasBlockingRule,
 		body:            inspected,
 		files:           d.runtime.Set.Files,
 		declarations:    requestDeclarationWaivers(d.request),
@@ -759,9 +761,12 @@ func (d *managedInspection) decideThreshold(tx types.Transaction, inspected []by
 // inspectLiterals inspects what the confirmations removed from the
 // threshold on its own: the names of confirmed uploads (issue #252), the
 // literals of OData query options (issue #297) and the string literals of
-// every GraphQL document the confirmation read (issue #863: inspected
-// whatever the threshold decided, with or without a waiver). The weight was
-// not counted, so the data those values carry must still be examined.
+// every GraphQL document the reader read (issue #863: inspected whatever
+// the threshold decided, with or without a waiver, and whatever the
+// graphql_confirmation setting decided about that waiver — the documents
+// are read in both settings, because their escapes are decoded by no
+// other pass). The weight was not counted, so the data those values carry
+// must still be examined.
 func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if len(outcome.uploadNames) > 0 {
 		d.result.UploadNameWaived = []int{uploadNameRule}
@@ -775,7 +780,7 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.xmlDocumentValues); reject {
 		return true, code
 	}
-	if len(outcome.documents) == 0 {
+	if len(outcome.documents) == 0 && !d.runtime.HasBlockingRule {
 		return false, 0
 	}
 	var literals []decodeCandidate
@@ -787,7 +792,23 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 			}
 		}
 	}
+	// The operations field of a multipart GraphQL upload carries the
+	// document inside JSON text (graphql_multipart_operations.go): its
+	// unwrapped literals join the same pass, without confirming anything.
+	// Like every other channel of this pass, it runs only when the set
+	// carries the inbound blocking evaluation the literal engine hangs
+	// from (compileLiteralEngines, decideThreshold), whatever the
+	// graphql_confirmation setting decided about the waiver.
+	if d.runtime.HasBlockingRule {
+		operations, fields := graphqlOperationsCandidates(d.transaction)
+		literals = append(literals, operations...)
+		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
+	}
+	// The documents loop above and the operations-field reader can both
+	// name the same argument: the list is operator-facing, so it keeps one
+	// entry per argument it read.
 	sort.Strings(d.result.GraphQLFields)
+	d.result.GraphQLFields = slices.Compact(d.result.GraphQLFields)
 	return d.inspectCandidates(d.runtime.LiteralWAF, literals)
 }
 
