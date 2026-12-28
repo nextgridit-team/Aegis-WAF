@@ -508,6 +508,105 @@
       "headers": {"Content-Type": "application/x-www-form-urlencoded"},
       "body": "Query=%7B%20f%28text%3A%20%22one%20plain%20value%22%29%20%7B%20g%20%7D%20%7D&Query=%7B%20f%28text%3A%20%22another%20plain%20value%22%29%20%7B%20g%20%7D%20%7D",
       "note": "Two quiet documents with plain harmless text under the same other argument name."
+    },
+    {
+      "id": "atk-quiet-depth-over",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { a { f(text: \"a\\u0027 OR 2=2 -- \") { g } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }"},
+      "note": "Escaped SQLi in a quiet document nested too deep for the reader."
+    },
+    {
+      "id": "atk-quiet-trailing-syntax",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u0027 OR 2=2 -- \") { g } } }"},
+      "note": "Escaped SQLi in a quiet document with a syntax error at the end."
+    },
+    {
+      "id": "atk-quiet-description",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "\"d\" query Q { f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document with a description in front of the operation."
+    },
+    {
+      "id": "atk-quiet-empty-selection",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u0027 OR 2=2 -- \") { g } h {} }"},
+      "note": "Escaped SQLi in a quiet document with an empty selection set."
+    },
+    {
+      "id": "atk-quiet-fragment-variables",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "query { ...F } fragment F($a: Int = 1) on T { f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document with variables on a fragment."
+    },
+    {
+      "id": "atk-quiet-type-definition",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "type A { a: Int } { f(text: \"a\\u0027 OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document with a type definition beside the operation."
+    },
+    {
+      "id": "ben-quoted-code-braces",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"snippet": "const out = { path: \"a\\\\b\", re: /x{2}/ };"},
+      "note": "Source code with braces, quotes and backslashes."
+    },
+    {
+      "id": "ben-windows-quoted-path",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"command": "robocopy \"C:\\Data\\{season}\" \"D:\\Backup\" /MIR"},
+      "note": "A Windows command with quoted paths, backslashes and braces."
+    },
+    {
+      "id": "ben-template-escapes",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"tpl": "{{ header }}\\nHello, \"{{ user.name }}\" \\\\ today"},
+      "note": "A template with braces, quotes and escapes."
+    },
+    {
+      "id": "ben-json-escapes-text",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"data": "{\"k\": \"a \\\"quoted\\\" term\", \"n\": 42}"},
+      "note": "JSON text carried as a string value with escaped quotes."
+    },
+    {
+      "id": "ben-escaped-quotes-sample",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"note": "the parser rewrites a\\u0027b\\u0027c joins in the migration script {v2}"},
+      "note": "A note whose escaped quotes decode to harmless text."
     }
   ]
 }
