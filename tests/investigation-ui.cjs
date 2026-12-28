@@ -273,18 +273,22 @@ const assert = require("node:assert/strict"),
     // The risk tier filter rides the same Apply flow into the URL, the API
     // request and the export link.
     await page.getByLabel("Risk tier", { exact: true }).selectOption("log");
+    const tierRequest = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).searchParams.get("min_risk_tier") === "log",
+    );
     await page.locator("#access-filters button[type=submit]").click();
     await page.waitForFunction(() => location.hash.includes("min_risk_tier=log"));
-    let tierReached = false;
-    for (let i = 0; i < 50 && !tierReached; i++) {
-      tierReached = seenQueries.some((q) => q.includes("min_risk_tier=log"));
-      if (!tierReached) await page.waitForTimeout(100);
-    }
+    await tierRequest;
     assert.ok(
-      tierReached,
+      seenQueries.some((q) => q.includes("min_risk_tier=log")),
       "risk tier filter must reach the API: " + JSON.stringify(seenQueries),
     );
     // The bounded export link carries the active filters.
+    await page.waitForFunction(() => {
+      const link = document.querySelector('a[href*="/access-logs/export"]');
+      return (link?.getAttribute("href") || "").includes("min_risk_tier=");
+    });
     const exportHref = await page
       .getByRole("link", { name: "CSV" })
       .getAttribute("href");

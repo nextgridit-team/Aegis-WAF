@@ -158,6 +158,7 @@ const path = require("node:path");
       .getByRole("button", { name: "Add source", exact: true })
       .click();
     const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button",{name:"Use Aegis starter feed",exact:true}).count(),0);
     await dialog.getByLabel("Name",{exact:true}).fill("Aegis starter rules");
     await dialog.getByLabel("Feed URL",{exact:true}).fill("https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/starter.json");

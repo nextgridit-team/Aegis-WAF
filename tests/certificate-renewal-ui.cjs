@@ -183,14 +183,14 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "Uploaded certificate", exact: true })
       .click();
+    const replacePem = dialog.getByRole("button", {
+      name: "Replace PEM",
+      exact: true,
+    });
+    await replacePem.waitFor();
     assert.equal(await input.count(), 0);
     assert.equal(await save.count(), 0);
-    assert.equal(
-      await dialog
-        .getByRole("button", { name: "Replace PEM", exact: true })
-        .count(),
-      1,
-    );
+    assert.equal(await replacePem.count(), 1);
     assert.deepEqual(errors, []);
     console.log(
       "PASS: per-certificate renewal editing, defaults, validation, active-job behavior, failed-save preservation, cancellation, uploaded-certificate exclusion and responsive layout.",
