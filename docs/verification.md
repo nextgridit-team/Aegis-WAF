@@ -409,3 +409,9 @@ make browser-test
 ```
 
 `make browser-test` builds `aegis-waf:ui-verification` and runs `tests/acme-browser.py`; a prebuilt image can be passed directly with `python3 tests/acme-browser.py <built-image>`.
+
+## Complete browser suite before merge — 2026-12-28
+
+The complete browser suite (`tests/acme-browser.py`) is now a merge-queue check for changes that touch `web/`, `tests/browser.cjs` or `tests/acme-browser.py`. `scripts/browser-scope.py` classifies the changed files from the merge base, with renames counted under both paths, and `.github/workflows/complete-browser-suite.yml` runs that copy from the base commit in the merge queue. Pull requests and changes outside those paths report the `Complete browser suite` job as skipped, which GitHub counts as passed; a failed or cancelled run does not pass, and an unreadable or failed classification runs the suite instead of skipping it. The check is wired but not required yet: after this change lands the owner adds `Complete browser suite` to the merge queue's required checks, and until then a failed or cancelled run does not block a merge. The workflow adds no permission or secret, pins every action, keeps the existing fixture browser suites and nightly browser workflow unchanged, and is a workflow change that needs the second review.
+
+`tests/browser_scope_test.py` passes 27 tests: path-list classification and prefix boundaries, real diffs and renames in throwaway repositories, the workflow's classification step run from the base commit (including a rewritten classifier, a missing base classifier, an unreadable diff and a malformed answer all running the suite), the job condition and pinned actions, and the documentation markers. `go test ./tests -run TestBrowserScopeClassifierSelfTest`, `scripts/changelog.py check` and the documentation checks pass; the script code gate passes.
