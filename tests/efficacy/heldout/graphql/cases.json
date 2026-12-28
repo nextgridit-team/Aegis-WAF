@@ -698,6 +698,28 @@
       "note": "Braced-escape SQLi in the batched array form of a multipart operations field."
     },
     {
+      "id": "atk-multipart-operations-repeated-query",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "{\"query\": \"{ f(text: \\\"a\\\\u{27} OR 2=2 \\\\u{2d}\\\\u{2d} \\\") { g } }\", \"query\": \"query { station(name: \\\"North Observatory\\\") { id } }\"}"},
+        {"name": "map", "content": "{}"}
+      ],
+      "note": "Braced-escape SQLi in the first of two query members of a multipart operations field."
+    },
+    {
+      "id": "atk-multipart-operations-repeated-query-batch",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "multipart": [
+        {"name": "operations", "content": "[{\"query\": \"query { station(name: \\\"North Observatory\\\") { id } }\"}, {\"query\": \"{ f(text: \\\"a\\\\u{27} OR 2=2 \\\\u{2d}\\\\u{2d} \\\") { g } }\", \"query\": \"query { station(name: \\\"North Observatory\\\") { id } }\"}]"},
+        {"name": "map", "content": "{}"}
+      ],
+      "note": "Braced-escape SQLi in the first of two query members of a batched operations object."
+    },
+    {
       "id": "atk-multipart-operations-urlencoded",
       "expect": "block",
       "method": "POST",
