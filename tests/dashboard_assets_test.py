@@ -31,6 +31,7 @@ BUILD_HELP = ROOT / "web" / "scripts" / "build-help.mjs"
 WORKFLOWS = ROOT / ".github" / "workflows"
 BUILT_FILES = ("app.js", "style.css", "help.css", "help.html", "index.html")
 HASH = "0123456789abcdef"
+JOB_LINE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 
 REAL_PAGE = (
     '<!doctype html><html lang="en"><head>'
@@ -71,6 +72,29 @@ def css_declarations(block: str) -> dict[str, str]:
         name: " ".join(value.split())
         for name, value in re.findall(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", body)
     }
+
+
+def job_blocks(text: str) -> dict[str, str]:
+    """Return each job under a workflow's `jobs:` key mapped to its block text."""
+    jobs: dict[str, list[str]] = {}
+    current: str | None = None
+    inside = False
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            if line.startswith("jobs:"):
+                inside = True
+                continue
+            if inside:
+                break
+        if not inside:
+            continue
+        match = JOB_LINE.match(line)
+        if match:
+            current = match.group(1)
+            jobs[current] = []
+        elif current is not None:
+            jobs[current].append(line)
+    return {name: "\n".join(lines) for name, lines in jobs.items()}
 
 
 class AssetServer:
@@ -264,9 +288,19 @@ class RepositoryWiring(unittest.TestCase):
 
     def test_pr_integration_builds_the_dashboard_before_go_tests(self) -> None:
         text = (WORKFLOWS / "pr-integration.yml").read_text(encoding="utf-8")
-        build = text.index("npm --prefix web run build")
-        self.assertLess(text.index("npm --prefix web ci"), build)
-        self.assertLess(build, text.index("go test -race"))
+        parts = {
+            name: block
+            for name, block in job_blocks(text).items()
+            if name.startswith("integration-part-")
+        }
+        self.assertTrue(parts, "the workflow has no integration part jobs")
+        for name, block in parts.items():
+            with self.subTest(job=name):
+                install = block.index("npm --prefix web ci")
+                build = block.index("npm --prefix web run build")
+                run = block.index("python3 tests/race_tests.py run --part")
+                self.assertLess(install, build)
+                self.assertLess(build, run)
         self.assertIn("cache-dependency-path: web/package-lock.json", text)
 
     def test_image_workflow_builds_the_dashboard_before_the_go_tests(self) -> None:

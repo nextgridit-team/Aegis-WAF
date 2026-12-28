@@ -160,9 +160,17 @@ func (q *ruleCatalogueQuery) parseOffset(value string) error {
 
 const ruleCatalogueOfficialExpression = `(f.url='` + communityFeedURL + `' AND EXISTS(SELECT 1 FROM built_in_rule_feeds b WHERE b.key='aegis-community' AND b.feed_id=f.id))`
 
-const ruleCatalogueFullColumns = `c.id,c.feed_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.metadata->>'pack' AS pack,c.metadata->'cves' AS cves,c.metadata->'technology' AS technology,coalesce((c.metadata->>'technology_scoped')::boolean,false) AS technology_scoped,c.updated_at,f.name AS feed_name,c.available,` + ruleCatalogueOfficialExpression + ` AS official`
+// ruleCatalogueRecommendedExpression marks the official feed's curated default
+// selection; a legacy release without one marks every active official rule.
+const ruleCatalogueRecommendedExpression = `(` + ruleCatalogueOfficialExpression + ` AND (coalesce(jsonb_exists(f.selection->'recommended',c.entry_id),false) OR (NOT coalesce(f.selection ? 'recommended',false) AND coalesce(c.metadata->>'deprecated_by','')='')))`
 
-const ruleCatalogueSummaryColumns = `c.id,c.feed_id,c.entry_id,c.revision,c.digest,c.spec->>'name' AS name,c.metadata->>'pack' AS pack,c.metadata->'cves' AS cves,c.metadata->'technology' AS technology,coalesce((c.metadata->>'technology_scoped')::boolean,false) AS technology_scoped,c.updated_at,f.name AS feed_name,c.available,` + ruleCatalogueOfficialExpression + ` AS official`
+// ruleCatalogueRetirementColumns reports rule retirement and the curated
+// recommended default alongside the shared catalogue columns.
+const ruleCatalogueRetirementColumns = `(coalesce(c.metadata->>'deprecated_by','') <> '') AS retired,coalesce(c.metadata->>'deprecated_by','') AS replaced_by,` + ruleCatalogueRecommendedExpression + ` AS recommended`
+
+const ruleCatalogueFullColumns = `c.id,c.feed_id,c.entry_id,c.revision,c.digest,c.spec,c.metadata,c.metadata->>'pack' AS pack,c.metadata->'cves' AS cves,c.metadata->'technology' AS technology,coalesce((c.metadata->>'technology_scoped')::boolean,false) AS technology_scoped,c.updated_at,f.name AS feed_name,c.available,` + ruleCatalogueOfficialExpression + ` AS official,` + ruleCatalogueRetirementColumns
+
+const ruleCatalogueSummaryColumns = `c.id,c.feed_id,c.entry_id,c.revision,c.digest,c.spec->>'name' AS name,c.metadata->>'pack' AS pack,c.metadata->'cves' AS cves,c.metadata->'technology' AS technology,coalesce((c.metadata->>'technology_scoped')::boolean,false) AS technology_scoped,c.updated_at,f.name AS feed_name,c.available,` + ruleCatalogueOfficialExpression + ` AS official,` + ruleCatalogueRetirementColumns
 
 // ruleCatalogueSelect builds the filtered, ordered catalogue read. Every
 // filter value is a bind parameter; an unfiltered call returns the complete
