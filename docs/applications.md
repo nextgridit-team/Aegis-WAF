@@ -31,6 +31,8 @@ Filter and query expressions are a common `sql` example: a saved-view filter, an
 
 A declaration covers only the named field, location and path prefix. No field is declared until you save one, so the default result does not change. Without a declaration these requests stay refused at the default threshold; SQL injection in every other field, placement or path stays blocked, and `sql` sets aside only CRS 942 on the declared field, so script markup or shell commands there still block. The assigned policy honours declarations unless `managed_signatures.declarations` is `off`, and `managed_signatures.declaration_content_types` narrows which content types are honoured. See [application field declarations](management-api/19-application-declarations.md) for the API, validation and the full mapping.
 
+To see what a field of the application usually holds before declaring it, enable `field_learning` (`mode: observe`) for the application and read `GET /api/field-learning?site_id=`. Once an endpoint's field meets the configured sample and distinct-client floors inside the evidence window, `GET /api/field-learning/drafts?site_id=` lists draft declarations with their confidence, evidence and any attack-signature warning. Drafts are proposals only: nothing is applied until you save a declaration.
+
 ## Understand protection
 
 Each application shows one protection state computed by the server from the same policy selection, stacking and client-address rules the gateway uses. The browser displays that result; it does not calculate protection from policy mode labels. The five states are:
