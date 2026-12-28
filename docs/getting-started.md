@@ -74,14 +74,15 @@ For a server or Dockge deployment, use the [HTTPS management instructions](deplo
 
 | Tag | What you get |
 | --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
-| A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. |
+| `stable` | The newest finished release. It changes when a final release is published, not for release candidates. For most people this is the tag to choose. |
+| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. Choose it to follow development. |
+| A version tag, such as `v1.0.0` | Changes only when you choose another version. Choose a version to stay put. |
 | A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
 
-`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. For a version, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
+Choose `stable` for most people, `latest` to follow development, or a version tag to stay put. `compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. To choose another tag, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
 
 ```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
+AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:stable
 ```
 
 Nothing updates itself. Back up the PostgreSQL database and keep the external encryption key with the backup (or back up the whole `/config` folder together with the database when it is mounted): an update can change the database schema, and going back to an older image needs the backup ([backup steps](deployment.md#backups-and-recovery)).
@@ -91,7 +92,7 @@ umask 077
 docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
 ```
 
-To update `latest`, pull and start again in the same directory:
+To update `latest` or `stable`, pull and start again in the same directory:
 
 ```sh
 docker compose pull app
