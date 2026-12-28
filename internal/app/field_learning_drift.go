@@ -178,8 +178,8 @@ func (v fieldDriftView) forField(endpoint *learningEndpointSummary, key string, 
 // declarationCoveringField returns the stored declaration describing one
 // observed field: same location and field name, and a path prefix covering
 // the endpoint's normalized path class. When several prefixes cover it the
-// longest (most specific) wins, and equal lengths keep declaration order, so
-// the choice cannot depend on map iteration.
+// longest normalized prefix (most specific) wins, and equal lengths keep
+// declaration order, so the choice cannot depend on map iteration.
 func declarationCoveringField(declarations []fieldDeclaration, path, location, name string) (fieldDeclaration, bool) {
 	match := matchPath(path)
 	best := -1
@@ -188,11 +188,12 @@ func declarationCoveringField(declarations []fieldDeclaration, path, location, n
 		if declaration.Location != location || declaration.FieldName != name {
 			continue
 		}
-		if !strings.HasPrefix(match, matchPath(declaration.PathPrefix)) {
+		prefix := matchPath(declaration.PathPrefix)
+		if !strings.HasPrefix(match, prefix) {
 			continue
 		}
-		if len(declaration.PathPrefix) > best || (len(declaration.PathPrefix) == best && declarationLess(declaration, found)) {
-			best = len(declaration.PathPrefix)
+		if len(prefix) > best || (len(prefix) == best && declarationLess(declaration, found)) {
+			best = len(prefix)
 			found = declaration
 		}
 	}

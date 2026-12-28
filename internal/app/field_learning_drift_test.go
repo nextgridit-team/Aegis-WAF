@@ -230,6 +230,48 @@ func TestFieldLearningDriftDeclarationCoverage(t *testing.T) {
 	}
 }
 
+// TestFieldLearningDriftCoverageMatchedPrefixLength pins that coverage
+// specificity is measured on each declaration's matched prefix spelling, not
+// its raw stored bytes: two prefixes that normalize to the same path cover a
+// field equally, so the tie keeps declaration order instead of letting the
+// longer raw spelling decide, and the report does not name the wrong
+// declaration or suppress a real mismatch.
+func TestFieldLearningDriftCoverageMatchedPrefixLength(t *testing.T) {
+	t.Parallel()
+	clock := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	thresholds := fieldLearningThresholds{MinSamples: 4, MinClients: 2, WindowSeconds: 3600}
+	search := []learningField{{source: "body", name: "note", value: "status:ok"}}
+	observeSearch := func(store *fieldLearningStore) {
+		for _, client := range []string{"client-a", "client-b"} {
+			observeMany(store, learnVisit(1, "POST", "/notes/x", client).withFields(search, time.Hour), 2)
+		}
+	}
+	// /notes// is one raw byte longer than /notes/ but both normalize to
+	// /notes/. The matching sql declaration wins the tie, so search traffic
+	// reports no mismatch against the rich-text declaration.
+	store := draftTestStore(&clock)
+	observeSearch(store)
+	declarations := driftTestDeclarations(t,
+		fieldDeclaration{PathPrefix: "/notes//", Location: "form", FieldName: "note", ContentType: "rich-text"},
+		fieldDeclaration{PathPrefix: "/notes/", Location: "form", FieldName: "note", ContentType: "sql"},
+	)
+	if drift := store.drift(1, thresholds, declarations, nil); len(drift) != 0 {
+		t.Fatalf("matching sql traffic must not drift against the raw-longer rich-text spelling, got %+v", drift)
+	}
+	// Mirrored: the raw-longer spelling is now the matching sql declaration,
+	// and the real mismatch against the rich-text declaration is still reported.
+	store = draftTestStore(&clock)
+	observeSearch(store)
+	declarations = driftTestDeclarations(t,
+		fieldDeclaration{PathPrefix: "/notes//", Location: "form", FieldName: "note", ContentType: "sql"},
+		fieldDeclaration{PathPrefix: "/notes/", Location: "form", FieldName: "note", ContentType: "rich-text"},
+	)
+	drift := store.drift(1, thresholds, declarations, nil)
+	if len(drift) != 1 || drift[0].Kind != fieldDriftTypeMismatch || drift[0].Declaration.ContentType != "rich-text" {
+		t.Fatalf("expected a mismatch against the /notes/ rich-text declaration, got %+v", drift)
+	}
+}
+
 // driftTestRead is the drift route's response shape for the end-to-end test.
 type driftTestRead struct {
 	SiteID     int64                   `json:"site_id"`
