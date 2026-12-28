@@ -472,6 +472,7 @@ main {
 }
 .heading-actions {
   display: flex;
+  align-items: center;
   gap: var(--space-3);
   flex-shrink: 0;
 }
@@ -1416,6 +1417,9 @@ input[type="checkbox"] {
     justify-content: flex-start;
     gap: var(--space-2);
   }
+  .page-heading .heading-actions {
+    min-height: var(--control-lg);
+  }
   button {
     font-size: var(--text-xs);
   }
@@ -1800,6 +1804,18 @@ input[type="checkbox"] {
 .resource-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-5);max-width:560px;}.resource-metrics strong{overflow-wrap:anywhere;}@media(max-width:500px){.resource-metrics strong{font-size:var(--text-xl);}}
 
 .workspace-tabs{flex-wrap:wrap;column-gap:var(--space-5);row-gap:0;}
+/* Narrow screens: the view tabs keep one row and scroll sideways instead of
+   wrapping, so the current-tab underline stays on the strip's bottom edge. The
+   sidebar's own narrow nav padding does not apply to this tab strip. */
+@media (max-width: 760px) {
+  .workspace-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 0;
+    column-gap: var(--space-4);
+  }
+  .workspace-tabs a { flex: 0 0 auto; white-space: nowrap; }
+}
 
 .signature-filters { display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr); gap:var(--space-3); margin-top:var(--space-4); }
 .signature-filters .field { min-width:0; }

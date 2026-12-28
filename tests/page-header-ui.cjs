@@ -223,6 +223,19 @@ function inspectPage() {
   };
 }
 
+// Narrow-viewport geometry of the view tab strip: where it sits and whether
+// the tabs stay on one row.
+function measureTabStrip() {
+  const strip = document.querySelector("nav.workspace-tabs");
+  if (!strip) return null;
+  const links = [...strip.querySelectorAll("a")];
+  return {
+    top: Math.round(strip.getBoundingClientRect().top),
+    rows: new Set(links.map((a) => Math.round(a.getBoundingClientRect().top)))
+      .size,
+  };
+}
+
 (async () => {
   const server = http.createServer((req, res) => {
     const file = path.join(
@@ -318,6 +331,7 @@ function inspectPage() {
       { route: "alerts/rules", href: "#alerts/rules", label: "Trigger rules", content: "Trigger rules", primary: "Add alert rule" },
       { route: "alerts/destinations", href: "#alerts/destinations", label: "Destinations", content: "Notification destinations", primary: "Add destination" },
     ];
+    const alertStrips = {};
     for (const view of alertTabs) {
       await open(view.route);
       const seen = await page.evaluate(inspectPage);
@@ -346,7 +360,21 @@ function inspectPage() {
         view.primary ? [view.primary] : [],
         `${view.route}: single main action`,
       );
+      // At 390 px the tab strip keeps its place and its tabs stay on one row,
+      // whichever header action the current view has.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(120);
+      const strip = await page.evaluate(measureTabStrip);
+      assert.ok(strip, `${view.route}: has a tab strip`);
+      assert.equal(strip.rows, 1, `${view.route}: tabs stay on one row at 390px`);
+      alertStrips[view.route] = strip.top;
+      await page.setViewportSize({ width: 1440, height: 1000 });
     }
+    assert.equal(
+      new Set(Object.values(alertStrips)).size,
+      1,
+      `Alerts tab strip moves between views at 390px: ${JSON.stringify(alertStrips)}`,
+    );
     // The Alerts tabs are real links: clicking one changes the address and view.
     await open("alerts");
     await page.getByRole("link", { name: /^Trigger rules$/ }).click();
@@ -380,6 +408,13 @@ function inspectPage() {
       for (const absent of view.absent)
         assert.equal(await page.locator(absent).count(), 0, `${view.route}: ${absent} hidden`);
       assert.deepEqual(seen.primaries, ["Edit application"], `${view.route}: one main action`);
+      // At 390 px the four tabs stay on one row instead of wrapping.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(120);
+      const strip = await page.evaluate(measureTabStrip);
+      assert.ok(strip, `${view.route}: has a tab strip`);
+      assert.equal(strip.rows, 1, `${view.route}: four tabs stay on one row at 390px`);
+      await page.setViewportSize({ width: 1440, height: 1000 });
     }
     await open("applications/2");
     await page.getByRole("link", { name: "Protection", exact: true }).click();
