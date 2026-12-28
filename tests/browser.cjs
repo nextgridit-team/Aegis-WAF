@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"skip": "full certificate-to-proxy flow run by tests/acme-browser.py"} */
 /* Uses a dedicated test deployment. `python3 tests/acme-browser.py` provisions
    an isolated deployment and a real ACME test authority for the complete flow. */
 const { chromium } = require("playwright");
@@ -432,6 +433,9 @@ const { execFileSync } = require("node:child_process");
       .locator("#certificate-list tbody tr")
       .filter({ hasText: "Manual TLS" });
     await manual.getByRole("button", { name: "Details", exact: true }).click();
+    await dialog()
+      .getByRole("heading", { name: "Manual TLS", exact: true })
+      .waitFor();
     assert.equal(await dialog().getByRole('button',{name:'Renew now',exact:true}).count(),0,'uploaded certificates must not offer ACME renewal');
     await dialog()
       .getByRole("button", { name: "Replace PEM", exact: true })
@@ -1262,6 +1266,7 @@ const { execFileSync } = require("node:child_process");
     await message("Address entry saved").waitFor();
     await screenshot("address-objects");
     await nav("Agent access").click();
+    await page.getByRole("heading", { name: "Agent access", exact: true }).waitFor();
     assert.equal(await page.getByRole("switch").isChecked(),false);
     const skillDownload=page.waitForEvent("download");
     await page.getByRole("link",{name:"Download agent skill",exact:true}).click();
@@ -1383,6 +1388,7 @@ const { execFileSync } = require("node:child_process");
     await policyEditor().waitFor({state:"detached"});
     await nav("Rule feeds").click();
     await page.getByRole("button", {name:"Use Aegis community feed",exact:true}).click();
+    await dialog().waitFor();
     assert.equal(await dialog().getByRole("button",{name:"Apply selected to policy",exact:true}).count(),0);
     await dialog().getByRole("button",{name:"Close",exact:true}).click();
     await nav("Dashboard").click();
@@ -1549,6 +1555,11 @@ const { execFileSync } = require("node:child_process");
             exact: true,
           })
           .waitFor();
+        await page.waitForFunction(
+          () =>
+            !document.querySelector("#view .loading") &&
+            document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+        );
         assert.equal(
           await page.evaluate(
             () => document.documentElement.scrollWidth > innerWidth,

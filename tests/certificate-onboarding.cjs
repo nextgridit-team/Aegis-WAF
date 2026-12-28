@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "onboarding"} */
 /* API-intercepted UX tests. No external CA registration or DNS changes. */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");

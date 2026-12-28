@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "client-risk-notice"} */
 /* Client-risk zero-weight notice fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/policy-client-risk-notice-ui.cjs */
 const { chromium } = require("playwright");

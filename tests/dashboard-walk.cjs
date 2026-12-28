@@ -1,7 +1,8 @@
+/* aegis-browser-suite: {"skip": "manual task-flow audit tool, not part of the CI browser suites"} */
 /* Dashboard task-flow audit walker (issue #248, stage 1).
  *
- * Manual tool — NOT part of the CI browser suites (browser-suites.yml runs an
- * explicit suite list). Use it to re-record the six operator jobs end to end
+ * Manual tool — NOT part of the CI browser suites (tests/browser_suites.py
+ * runs the self-registering `*-ui.cjs` suites). Use it to re-record the six operator jobs end to end
  * against the built bundle with a stubbed management API:
  *
  *   make dashboard                        (so internal/app/assets is current)
