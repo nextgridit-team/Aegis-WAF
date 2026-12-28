@@ -86,6 +86,13 @@ const path = require("node:path");
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/#ai`);
     await page.getByRole("heading", { name: "Agent access", exact: true }).waitFor();
+    // One primary action per view; the MCP card has its own heading.
+    assert.equal(
+      await page.locator("#view button.primary").count(),
+      1,
+      "one primary action per view",
+    );
+    await page.getByRole("heading", { name: "MCP endpoint", exact: true }).waitFor();
     const table = page.locator(".dashboard-panel table").last();
     await table.waitFor();
     const headers = await table
