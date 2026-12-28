@@ -37,6 +37,14 @@ func respond(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(v)
 }
+
+// respondOperatorError answers with a sentence Aegis wrote for the operator.
+// The additive operator_message field marks it so the dashboard shows the
+// sentence on any status, while a proxy page or an unexpected internal
+// failure (which never carries the field) keeps the general message.
+func respondOperatorError(w http.ResponseWriter, status int, message string) {
+	respond(w, status, map[string]any{"error": message, "operator_message": true})
+}
 func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
 		return refusedAt(415, "Content-Type must be application/json", refusalProblem{Code: codeInvalidValue, Field: "content_type", Hint: "send the request body as application/json"})
@@ -260,7 +268,7 @@ func (a *App) wrap(auth bool, fn endpoint) http.HandlerFunc {
 			}
 			var ae apiError
 			if errors.As(e, &ae) {
-				respond(w, ae.status, map[string]string{"error": ae.message})
+				respondOperatorError(w, ae.status, ae.message)
 			} else {
 				respond(w, 503, map[string]string{"error": "operation failed; database or certificate authority unavailable"})
 			}

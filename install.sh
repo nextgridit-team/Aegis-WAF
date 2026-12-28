@@ -14,9 +14,9 @@ set_defaults() {
     AEGIS_IMAGE_NAME="ghcr.io/nextgridit-team/aegis-waf"
     AEGIS_MIN_FREE_MB=5120
     AEGIS_MIN_RECOMMENDED_MB=2048
-    # The default is the image built from the default branch until a finished
-    # release supports automatic management HTTPS (MANAGEMENT_TLS=auto); after
-    # that it becomes the stable release tag.
+    # The default is the image built from the default branch until the newest
+    # finished release supports automatic management HTTPS (MANAGEMENT_TLS=auto);
+    # after that the script installs the stable release tag by default.
     AEGIS_DEFAULT_VERSION="latest"
     AEGIS_ACTION="install"
     AEGIS_PLATFORM=""
@@ -38,6 +38,9 @@ set_defaults() {
     AEGIS_DIR_ARG=""
     AEGIS_VERSION=""
     AEGIS_FILE_REF=""
+    AEGIS_RELEASE_TAG=""
+    AEGIS_PROBE_REF=""
+    AEGIS_PROBE_STATUS=""
     AEGIS_HTTP_PORT=80
     AEGIS_HTTPS_PORT=443
     AEGIS_MANAGEMENT_PORT=9090
@@ -75,7 +78,7 @@ usage() {
         "Usage: sh install.sh [options]" \
         "" \
         "  --dir <folder>            Install folder (default: ~/aegis-waf)" \
-        "  --version <tag>           Image tag to install (default: latest)" \
+        "  --version <tag>           Image tag to install: latest, stable or a release tag (default: latest)" \
         "  --target <platform>       docker, kubernetes, okd or openshift (default: Docker when available)" \
         "  --yes                     Do not ask before installing into a cluster" \
         "  --http-port <port>        Host port for web traffic, Docker only (default: 80)" \
@@ -793,12 +796,12 @@ check_ports() {
 
 validate_version() {
     case "$AEGIS_VERSION" in
-        latest) ;;
+        latest | stable) ;;
         v[0-9]*) ;;
-        *) usage_error "The version \"$AEGIS_VERSION\" is not an image tag this script can use. Omit --version to install latest, or pass a release tag such as v1.0.0." ;;
+        *) usage_error "The version \"$AEGIS_VERSION\" is not an image tag this script can use. Omit --version to install latest, or pass stable, latest or a release tag such as v1.0.0." ;;
     esac
     case "$AEGIS_VERSION" in
-        *[!A-Za-z0-9._-]*) usage_error "The version \"$AEGIS_VERSION\" contains characters an image tag cannot have. Pass latest or a tag such as v1.0.0." ;;
+        *[!A-Za-z0-9._-]*) usage_error "The version \"$AEGIS_VERSION\" contains characters an image tag cannot have. Pass latest, stable or a tag such as v1.0.0." ;;
     esac
 }
 
@@ -970,31 +973,173 @@ fetch_file() {
     fetch_to_file "$1" "$2" 300
 }
 
-resolve_version() {
-    if [ -z "$AEGIS_VERSION" ]; then
-        AEGIS_VERSION=$AEGIS_DEFAULT_VERSION
+newest_finished_release() {
+    # Prints the newest finished release tag: a final vMAJOR.MINOR.PATCH
+    # release on GitHub that is published, not a draft and not a pre-release.
+    # Prints nothing when there is no finished release. Returns 1 with
+    # AEGIS_DOWNLOAD_REASON recorded when the release list cannot be read.
+    releases_url="https://api.github.com/repos/${AEGIS_REPO}/releases?per_page=100"
+    if ! releases_text=$(fetch_text "$releases_url" 2>/dev/null); then
+        return 1
     fi
-    validate_version
-    if [ "$AEGIS_VERSION" = "latest" ]; then
-        AEGIS_FILE_REF="main"
-    else
-        AEGIS_FILE_REF=$AEGIS_VERSION
+    if ! release_tag_output=$(printf '%s\n' "$releases_text" | awk '
+        BEGIN { payload = "" }
+        { payload = payload $0 "\n" }
+        END {
+            if (payload !~ /^[ \t\r\n]*\[/ || payload !~ /\][ \t\r\n]*$/) exit 2
+            # Drop JSON escapes so release notes cannot imitate a top-level key.
+            gsub(/\\./, "", payload)
+            bmaj = -1; bmin = -1; bpat = -1; best = ""
+            tag = ""; draft = ""; pre = ""
+            pos = 1
+            while (pos <= length(payload)) {
+                rest = substr(payload, pos)
+                if (!match(rest, /"(tag_name|draft|prerelease)"[ \t]*:[ \t]*("[^"]*"|true|false)/)) break
+                token = substr(rest, RSTART, RLENGTH)
+                pos += RSTART + RLENGTH - 1
+                key = token
+                sub(/^"/, "", key)
+                sub(/".*$/, "", key)
+                val = token
+                sub(/^"[^"]*"[ \t]*:[ \t]*/, "", val)
+                gsub(/^"|"$/, "", val)
+                if (key == "tag_name") {
+                    consider()
+                    tag = val; draft = ""; pre = ""
+                } else if (key == "draft") {
+                    draft = val
+                } else if (key == "prerelease") {
+                    pre = val
+                }
+            }
+            consider()
+            if (best != "") print best
+        }
+        function consider() {
+            if (tag == "" || draft != "false" || pre != "false") return
+            if (tag !~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) return
+            split(substr(tag, 2), v, ".")
+            maj = v[1] + 0; min = v[2] + 0; pat = v[3] + 0
+            if (maj > bmaj || (maj == bmaj && (min > bmin || (min == bmin && pat > bpat)))) {
+                bmaj = maj; bmin = min; bpat = pat; best = tag
+            }
+        }
+    '); then
+        AEGIS_DOWNLOAD_REASON="the release list could not be read"
+        download_record_failure
+        return 1
     fi
+    if [ -n "$release_tag_output" ]; then
+        printf '%s\n' "$release_tag_output"
+    fi
+    return 0
+}
+
+probe_version_auto_https() {
+    # Checks whether Git ref $1 documents MANAGEMENT_TLS=auto. Returns 0 when
+    # it does, 1 when it does not and 2 when the document could not be
+    # downloaded (AEGIS_DOWNLOAD_REASON records why).
+    probe_ref=$1
+    if [ "$probe_ref" = "main" ]; then
+        AEGIS_PROBE_REF=$probe_ref
+        AEGIS_PROBE_STATUS=0
+        return 0
+    fi
+    if [ -n "$AEGIS_PROBE_REF" ] && [ "$AEGIS_PROBE_REF" = "$probe_ref" ] && [ -n "$AEGIS_PROBE_STATUS" ]; then
+        return "$AEGIS_PROBE_STATUS"
+    fi
+    download_dir
+    probe_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${probe_ref}/docs/deployment.md"
+    AEGIS_PROBE_REF=$probe_ref
+    if ! probe_text=$(fetch_text "$probe_url" 2>/dev/null); then
+        AEGIS_PROBE_STATUS=2
+        return 2
+    fi
+    case "$probe_text" in
+        *'MANAGEMENT_TLS=auto'*) AEGIS_PROBE_STATUS=0 ;;
+        *) AEGIS_PROBE_STATUS=1 ;;
+    esac
+    return "$AEGIS_PROBE_STATUS"
 }
 
 version_supports_auto_https() {
     if [ "$AEGIS_VERSION" = "latest" ]; then
         return 0
     fi
-    download_dir
-    probe_url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/docs/deployment.md"
-    if ! probe_text=$(fetch_text "$probe_url" 2>/dev/null); then
-        return 1
+    probe_version_auto_https "$AEGIS_FILE_REF"
+}
+
+version_label() {
+    if [ -n "$AEGIS_RELEASE_TAG" ]; then
+        printf '%s (%s)' "$AEGIS_VERSION" "$AEGIS_RELEASE_TAG"
+    else
+        printf '%s' "$AEGIS_VERSION"
     fi
-    case "$probe_text" in
-        *'MANAGEMENT_TLS=auto'*) return 0 ;;
-        *) return 1 ;;
-    esac
+}
+
+resolve_stable_version() {
+    download_dir
+    if ! newest_release=$(newest_finished_release); then
+        probe_reason=""
+        if [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
+            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
+        fi
+        if [ -n "$probe_reason" ]; then
+            die "Could not find the newest finished release: ${probe_reason}."
+        fi
+        die "Could not find the newest finished release. Check your network connection and run this command again."
+    fi
+    if [ -z "$newest_release" ]; then
+        die "There is no finished release yet, so --version stable cannot be installed. Omit --version to install latest."
+    fi
+    AEGIS_VERSION="stable"
+    AEGIS_FILE_REF=$newest_release
+    AEGIS_RELEASE_TAG=$newest_release
+}
+
+resolve_default_version() {
+    AEGIS_VERSION=$AEGIS_DEFAULT_VERSION
+    AEGIS_FILE_REF="main"
+    download_dir
+    if ! newest_release=$(newest_finished_release); then
+        probe_reason=""
+        if [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
+            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
+        fi
+        warn "Could not check for a finished release${probe_reason:+: $probe_reason}; installing latest."
+        return 0
+    fi
+    if [ -z "$newest_release" ]; then
+        return 0
+    fi
+    probe_status=0
+    probe_version_auto_https "$newest_release" || probe_status=$?
+    if [ "$probe_status" = 0 ]; then
+        AEGIS_VERSION="stable"
+        AEGIS_FILE_REF=$newest_release
+        AEGIS_RELEASE_TAG=$newest_release
+    elif [ "$probe_status" = 2 ]; then
+        probe_reason=""
+        if [ -f "$AEGIS_DOWNLOAD_DIR/reason" ]; then
+            probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
+        fi
+        warn "Could not check whether the newest finished release $newest_release supports automatic HTTPS${probe_reason:+: $probe_reason}; installing latest."
+    fi
+    return 0
+}
+
+resolve_version() {
+    if [ -z "$AEGIS_VERSION" ]; then
+        resolve_default_version
+    elif [ "$AEGIS_VERSION" = "stable" ]; then
+        resolve_stable_version
+    fi
+    validate_version
+    if [ "$AEGIS_VERSION" = "latest" ]; then
+        AEGIS_FILE_REF="main"
+    elif [ "$AEGIS_VERSION" != "stable" ]; then
+        AEGIS_FILE_REF=$AEGIS_VERSION
+    fi
 }
 
 decide_publishing() {
@@ -1009,9 +1154,9 @@ decide_publishing() {
             probe_reason=$(cat "$AEGIS_DOWNLOAD_DIR/reason" 2>/dev/null || true)
         fi
         if [ -n "$probe_reason" ]; then
-            die "Could not check whether version $AEGIS_VERSION supports automatic HTTPS for the dashboard: ${probe_reason}. Omit --version to install latest, or add --local-only to keep the dashboard on this computer."
+            die "Could not check whether version $(version_label) supports automatic HTTPS for the dashboard: ${probe_reason}. Omit --version to install latest, or add --local-only to keep the dashboard on this computer."
         fi
-        die "Version $AEGIS_VERSION does not support automatic HTTPS for the dashboard. Omit --version to install latest, pass a newer release tag, or add --local-only to keep the dashboard on this computer."
+        die "Version $(version_label) does not support automatic HTTPS for the dashboard. Omit --version to install latest, pass a newer release tag, or add --local-only to keep the dashboard on this computer."
     fi
     if [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
         AEGIS_PUBLISH_ADDRESS="127.0.0.1"
@@ -1034,7 +1179,7 @@ decide_publishing() {
 print_plan() {
     printf 'Dry run: nothing was downloaded, created or started.\n\n'
     printf '  Folder:    %s\n' "$AEGIS_INSTALL_DIR"
-    printf '  Version:   %s\n' "$AEGIS_VERSION"
+    printf '  Version:   %s\n' "$(version_label)"
     if [ "$AEGIS_AUTO_HTTPS" = 1 ]; then
         printf '  Files:     compose.yaml, compose.management-tls.yaml\n'
     else
@@ -1541,7 +1686,7 @@ print_cluster_plan() {
     printf '  Context:   %s\n' "$AEGIS_CONTEXT"
     printf '  Namespace: %s\n' "$AEGIS_NAMESPACE"
     printf '  Folder:    %s\n' "$AEGIS_INSTALL_DIR"
-    printf '  Version:   %s\n' "$AEGIS_VERSION"
+    printf '  Version:   %s\n' "$(version_label)"
     printf '  Files:     deploy/%s\n' "$deploy_dir"
     printf '  Image:     %s:%s\n' "$AEGIS_IMAGE_NAME" "$AEGIS_VERSION"
     printf '  Keys:      secrets/database_url, secrets/postgres_password, secrets/encryption_key, secrets/bootstrap_secret\n'

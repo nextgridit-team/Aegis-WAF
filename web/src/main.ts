@@ -159,11 +159,15 @@ async function api<T>(
     noteReachability(false);
     throw new GatewayUnavailableError(error);
   }
-  const payload = (data ?? {}) as { error?: string };
+  const payload = (data ?? {}) as {
+    error?: string;
+    operator_message?: boolean;
+  };
   if (!response.ok)
     throw new APIError(
       payload.error || "The request could not be completed.",
       response.status,
+      payload.operator_message === true && Boolean(payload.error),
     );
   return data as T;
 }
@@ -394,7 +398,7 @@ async function handleError(error: unknown) {
     return;
   }
   if (error instanceof UserError || error instanceof APIError) {
-    notice(error.message, true);
+    notice(noticeText(error), true);
     return;
   }
   logFailure("Dashboard action", error);

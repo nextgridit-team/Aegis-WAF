@@ -80,12 +80,25 @@ export function signInDetail(kind: FailureKind): string {
   return signInDetails[kind];
 }
 
+// A message safe to show the operator: a dashboard-authored UserError, an API
+// refusal, or a server sentence Aegis marked as written for the operator. A
+// proxy page or an internal failure returns null so callers use fixed copy.
+function operatorMessage(error: unknown): string | null {
+  if (error instanceof UserError) return error.message;
+  if (
+    error instanceof APIError &&
+    (error.status < 500 || error.operatorMessage)
+  )
+    return error.message;
+  return null;
+}
+
 // The message shown in the notice area for an action or form failure. API
 // error text comes from the management API as an operator sentence; anything
 // else is replaced with fixed copy and logged instead.
 export function noticeText(error: unknown): string {
-  if (error instanceof UserError) return error.message;
-  if (error instanceof APIError) return error.message;
+  const message = operatorMessage(error);
+  if (message !== null) return message;
   if (classifyFailure(error) === "gateway")
     return "The gateway could not be reached. Check that it is running and try again.";
   return "Something went wrong. Please try again.";
@@ -93,8 +106,8 @@ export function noticeText(error: unknown): string {
 
 // Copy for a local control (a form-side status line) after a failed request.
 export function inlineCopy(error: unknown, fallback: string): string {
-  if (error instanceof UserError) return error.message;
-  if (error instanceof APIError && error.status < 500) return error.message;
+  const message = operatorMessage(error);
+  if (message !== null) return message;
   if (classifyFailure(error) === "gateway")
     return "The gateway could not be reached. Try again.";
   return fallback;
