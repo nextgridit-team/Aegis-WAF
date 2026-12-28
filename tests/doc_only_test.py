@@ -464,11 +464,16 @@ class WorkflowWiringTests(unittest.TestCase):
             "community-rules.yml": ("validate",),
             "pr-integration.yml": (
                 "integration",
+                "integration-part-1",
+                "integration-part-2",
+                "integration-part-3",
+                "integration-part-4",
                 "matrix-part-1",
                 "matrix-part-2",
                 "matrix-part-3",
                 "matrices",
             ),
+            "install.yml": ("shellcheck", "self-test", "real-install"),
             "image.yml": ("pr-image",),
         }
         for name, job_ids in jobs.items():
@@ -520,6 +525,7 @@ class WorkflowWiringTests(unittest.TestCase):
             "code-quality.yml",
             "community-rules.yml",
             "pr-integration.yml",
+            "install.yml",
             "image.yml",
             "change-scope.yml",
             "docs-checks.yml",

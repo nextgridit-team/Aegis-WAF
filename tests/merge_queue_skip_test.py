@@ -739,7 +739,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_the_suite_commands_and_other_steps_stay_as_they_were(self) -> None:
         self.assertEqual(
-            step_run(self.build, INTEGRATION_SUITE), "go test -race -count=1 -timeout=45m ./..."
+            step_run(self.build, INTEGRATION_SUITE), "python3 tests/race_tests.py run"
         )
         self.assertEqual(
             step_run(self.build, MATRICES_SUITE), "python3 tests/matrix_tests.py run"
