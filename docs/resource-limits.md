@@ -67,6 +67,7 @@ is in [body inspection controls](body-inspection.md).
 | Header value inspection | 64 values, 16 KiB per value | fixed |
 | Path inspection | 32 segments, 4 KiB per segment | fixed |
 | GraphQL document parsing | 64 KiB, 20,000 tokens, depth 64, 256 literals, 16 documents per request | fixed |
+| GraphQL escaped literals in refused values | the request body limit for one linear read; the literal envelope (sixteen batches) | fixed |
 | SAML XML parsing | 8,192 tokens, depth 32, 256 values | fixed |
 
 ## Rules, policies and compiled engines
