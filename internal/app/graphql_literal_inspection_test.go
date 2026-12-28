@@ -178,6 +178,60 @@ func TestGraphQLLiteralsInspectedInBlockStrings(t *testing.T) {
 	}
 }
 
+// TestGraphQLLiteralsInspectedWithoutConfirmation drives the documents the
+// reader collects with graphql_confirmation off: the setting decides only
+// the grammar-weight waiver, so the string literals are still read and
+// inspected on their own — under a policy compiled with every other
+// literal-channel switch off, and on a shared engine whose per-transaction
+// tuning turns the setting off — while no weight is waived and quiet
+// documents keep passing.
+func TestGraphQLLiteralsInspectedWithoutConfirmation(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	// A policy compiled with every literal-channel switch off: the engine
+	// the literal pass hangs from must still exist.
+	compiled, compiledRuntime, compiledOptions := decodeRuntime(t, "block", func(o *managedSignatureOptions) {
+		o.GraphQLConfirmation = "off"
+		o.UploadNames = "off"
+		o.ODataConfirmation = "off"
+		o.DecodeInspection = "off"
+	})
+	if compiledRuntime.LiteralWAF == nil {
+		t.Fatal("the literal engine must exist with every literal-channel switch off")
+	}
+	// The same engine family with the setting as per-transaction tuning.
+	shared, sharedRuntime, sharedOptions := decodeRuntime(t, "block", nil)
+	sharedOptions.GraphQLConfirmation = "off"
+	for name, test := range map[string]struct {
+		a       *App
+		runtime *managedSignatureRuntime
+		options managedSignatureOptions
+	}{
+		"compiled off": {compiled, compiledRuntime, compiledOptions},
+		"tuned off":    {shared, sharedRuntime, sharedOptions},
+	} {
+		for _, spelling := range []string{"four-digit", "braced"} {
+			document := graphqlLiteralDocument("query", graphqlLiteralEscape("a' OR 2=2 -- ", spelling))
+			result, blocked, status := test.a.inspectManaged(test.runtime, test.options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, map[string]any{"query": document}), nil), ip)
+			graphqlLiteralRefused(t, name+"/"+spelling, graphqlLiteralOutcome{result: result, blocked: blocked, status: status})
+			if len(result.GraphQLWaived) != 0 {
+				t.Errorf("%s/%s: off must waive no weight: %v", name, spelling, result.GraphQLWaived)
+			}
+		}
+		// The grammar a valid document carries still scores with the
+		// setting off, exactly as CRS scores it.
+		result, blocked, _ := test.a.inspectManaged(test.runtime, test.options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, map[string]any{"query": graphqlSample}), nil), ip)
+		if !blocked || len(result.GraphQLWaived) != 0 {
+			t.Errorf("%s: off must leave scoring unchanged: %v %+v", name, blocked, result)
+		}
+		// Quiet documents with harmless literals keep passing.
+		quiet := graphqlLiteralDocument("query", "a plain sentence about a blue denim jacket")
+		result, blocked, status := test.a.inspectManaged(test.runtime, test.options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, map[string]any{"query": quiet}), nil), ip)
+		if blocked {
+			t.Errorf("%s: quiet document refused: status=%d inspection=%s rules=%v decoded=%+v", name, status, result.Inspection, result.RuleIDs, result.Decoded)
+		}
+	}
+}
+
 // TestGraphQLFieldsSortedWithoutLiteralCandidates pins the field list's
 // order: a batch of documents that parse but contribute no literal candidates
 // still reports graphql_fields sorted, the same way a batch with literals
