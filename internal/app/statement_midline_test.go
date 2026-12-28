@@ -116,6 +116,13 @@ var levelOneStatements = []string{
 	"1 grant take ownership on x to y",
 	"foo 1 grant set on parameter work_mem to r",
 	"1 grant truncate on t to u # note",
+	"1 grant all on db.* to u, v",
+	"foo 1 grant all on x to 'u'@'h'",
+	"please 2 grant all on x to y as z",
+	"1 grant view change tracking on table::t to u",
+	"foo 1 grant connect sql to login1",
+	"please 2 grant subscribe query notifications to u",
+	"1 grant alter resources to r",
 }
 
 // incompleteStatements are statements behind a number that are not complete
