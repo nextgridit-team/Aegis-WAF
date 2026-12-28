@@ -56,7 +56,7 @@ declared or undeclared:
 The identity matches the `endpoint` recorded on a violation; the method and the
 observed path are each bounded and cleaned of control bytes and NUL. Requests the
 validator skips (answered at the gateway, bot or trap endpoints, temporary or
-network blocks, or already blocked for another reason) are not counted, so the
+network blocks, WAF bypass, or already blocked for another reason) are not counted, so the
 inventory describes the traffic the contract actually inspected.
 
 `GET /api/sites/{id}/api-contract/endpoints` returns every endpoint the current
