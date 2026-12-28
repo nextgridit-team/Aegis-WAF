@@ -388,7 +388,7 @@ func (a *App) Background(ctx context.Context) {
 		a.dbOK.Store(e == nil)
 		cancel()
 		if e != nil {
-			slog.Warn("database refresh unavailable; retaining last snapshot")
+			slog.Warn("database refresh unavailable; retaining last snapshot", "reason", databaseFailureReason(a.cfg, e))
 		}
 		select {
 		case <-ctx.Done():
