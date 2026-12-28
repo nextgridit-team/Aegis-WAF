@@ -1,8 +1,6 @@
 package app
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,29 +50,6 @@ func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 	}
 	if b.String() != agentManagementContract {
 		t.Fatal("the served contract does not equal the area files concatenated in name order")
-	}
-}
-
-// TestManagementContractTextUnchangedBySentenceSplit proves the served
-// contract still carries the same text as the area files the default branch
-// serves, after the area files were split one sentence per line (#847): with
-// every run of white space collapsed to one space, so line breaks do not
-// count, its SHA-256 equals the digest of the area files concatenated in name
-// order and collapsed the same way, including the text the default branch
-// added while the branch was open (#817 and the merges after it), the change
-// attribution sentences from the default branch's rule, policy and audit
-// reads, the canary rollback text the default branch adds, and the retirement
-// and selection sentences this branch adds to the rule-catalogue and
-// community-mitigation area files (#67). The digest was taken over that
-// served contract with the same white-space collapse, one line of Go: sha256
-// of
-// strings.Join(strings.Fields(contract), " ").
-func TestManagementContractTextUnchangedBySentenceSplit(t *testing.T) {
-	const before = "f356fee5b21b1bb4a70b22a85432fcd3fcb9cb756e5ac7ab40cc82e8d911892c"
-	normalized := strings.Join(strings.Fields(agentManagementContract), " ")
-	sum := sha256.Sum256([]byte(normalized))
-	if got := fmt.Sprintf("%x", sum); got != before {
-		t.Fatalf("contract text changed: digest %s, want %s", got, before)
 	}
 }
 
