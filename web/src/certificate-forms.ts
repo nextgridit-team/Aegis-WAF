@@ -22,7 +22,7 @@ export function makeCertificateForms(c:Context){
 function uploadForm(c?: Certificate) {
   openEditor(
     c ? "Replace certificate" : "Upload a PEM certificate",
-    `<p class="form-intro">Add your certificate chain and matching private key. Keys are encrypted on the server and cannot be downloaded.</p><form id="upload-form">${field("name", "Certificate name", c?.name || "", "text", 'required maxlength="120"')}<label class="field">PEM certificate chain<textarea name="chain_pem" required spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><small>Leaf certificate first, followed by intermediate certificates.</small><label class="field">PEM private key<textarea name="private_key_pem" required spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label>${actions(c ? "Replace certificate" : "Upload certificate")}</form>`,
+    `<p class="form-intro">Add your certificate chain and matching private key. Keys are encrypted on the server and cannot be downloaded.</p><form id="upload-form">${field("name", "Certificate name", c?.name || "", "text", 'required maxlength="120"')}<label class="field">PEM certificate chain<textarea name="chain_pem" class="mono" required spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label><small>Leaf certificate first, followed by intermediate certificates.</small><label class="field">PEM private key<textarea name="private_key_pem" class="mono" required spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label>${actions(c ? "Replace certificate" : "Upload certificate")}</form>`,
   );
   formHandler("upload-form", async (f) => {
     await api(
