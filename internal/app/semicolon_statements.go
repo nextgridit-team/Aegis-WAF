@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/corazawaf/coraza/v3/collection"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/corazawaf/coraza/v3/types"
 )
@@ -35,7 +36,7 @@ var semicolonStatementGap = `(?:[\s\x0b]|--[^\n]*|#[^\n]*|/\*[^*]*\*+(?:[^/*][^*
 var (
 	// semicolonStatementVerb finds a statement verb behind a semicolon. The
 	// statement reader judges the text behind every semicolon it names.
-	semicolonStatementVerb = regexp.MustCompile(`(?i);` + semicolonStatementGap + `(?:alter|backup|create|delete|drop|exec|execute|grant|insert|load|merge|rename|select|shutdown|truncate|union|update|use|waitfor)\b`)
+	semicolonStatementVerb = regexp.MustCompile(`(?i);` + semicolonStatementGap + `(?:alter|backup|begin|commit|create|delete|drop|exec|execute|grant|insert|load|lock|merge|rename|restore|revoke|select|set|shutdown|truncate|union|update|use|waitfor)\b`)
 	// semicolonStatementEncoded finds percent encoding, which the rule decodes
 	// before it matches and the check reads as it was sent.
 	semicolonStatementEncoded = regexp.MustCompile(`(?i)%(?:[0-9a-f]{2}|u)`)
@@ -49,10 +50,24 @@ var (
 // is wrong; update it." keeps its request while a complete statement behind
 // a semicolon keeps the weight of every rule that read it.
 func onlySemicolonSentences(value string) bool {
+	if !semicolonSentenceReading(value) {
+		return false
+	}
+	// The rule decodes a plus sign as a space before it matches, while a
+	// JSON or multipart value keeps the plus it receives. Both readings must
+	// be ordinary text, so a statement only one reading holds keeps its weight.
+	if strings.Contains(value, "+") {
+		return semicolonSentenceReading(strings.ReplaceAll(value, "+", " "))
+	}
+	return true
+}
+
+// semicolonSentenceReading reports whether a value read as sent has a verb
+// behind a semicolon and none of them begins a complete statement.
+func semicolonSentenceReading(value string) bool {
 	if len(value) > statementMaxBytes || !utf8.ValidString(value) {
 		return false
 	}
-	value = strings.ReplaceAll(value, "+", " ") // as the rule does
 	if semicolonStatementEncoded.MatchString(value) {
 		return false // the rule may read text the check cannot see
 	}
@@ -72,7 +87,7 @@ func onlySemicolonSentences(value string) bool {
 // statement rules behind a number (statement_waiver.go).
 func (w *waiverContext) semicolonStatementWaivable(state plugintypes.TransactionState, data types.MatchData) bool {
 	if xmlMatchVariable(data.Variable().Name()) {
-		return onlySemicolonSentences(data.Value())
+		return xmlSemicolonSentences(state, data)
 	}
 	if name := data.Variable().Name(); name != "ARGS" && name != "ARGS_GET" && name != "ARGS_POST" {
 		return true
@@ -90,10 +105,32 @@ func (w *waiverContext) semicolonStatementWaivable(state plugintypes.Transaction
 // confirms it, as for the sentence verbs of 942350.
 func (w *waiverContext) semicolonStatementWaived(state plugintypes.TransactionState, data types.MatchData) bool {
 	if xmlMatchVariable(data.Variable().Name()) {
-		return onlySemicolonSentences(data.Value())
+		return xmlSemicolonSentences(state, data)
 	}
 	if w.structured == nil {
 		w.structured = structuredArguments{}
 	}
 	return w.structured.all(state, data, "semicolons", onlySemicolonSentences)
+}
+
+// xmlSemicolonSentences reports whether the XML content values behind a match
+// are sentences with a verb behind a semicolon. The matched value has already
+// passed through the rule's transformations, so the raw collection values are
+// judged as the application receives them; when they cannot be read the weight
+// counts.
+func xmlSemicolonSentences(state plugintypes.TransactionState, data types.MatchData) bool {
+	keyed, ok := state.Collection(data.Variable()).(collection.Keyed)
+	if !ok {
+		return false
+	}
+	values := keyed.Get(data.Key())
+	if len(values) == 0 {
+		return false
+	}
+	for _, value := range values {
+		if !onlySemicolonSentences(value) {
+			return false
+		}
+	}
+	return onlySemicolonSentences(data.Value())
 }
