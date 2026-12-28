@@ -1,4 +1,4 @@
-import { esc, heading, dateTime } from "./ui";
+import { badge, esc, heading, dateTime } from "./ui";
 import { drawSection, loadSection, sectionFailure } from "./failure";
 import {
   addressPicker,
@@ -24,6 +24,36 @@ type C = {
   formHandler: (id: string, fn: (f: FormData) => Promise<void>) => void;
   closeEditor: () => void;
 };
+type KeyState = "Active" | "Expired" | "Revoked";
+function keyState(k: Key): KeyState {
+  if (k.revoked_at) return "Revoked";
+  return new Date(k.expires_at) <= new Date() ? "Expired" : "Active";
+}
+function keyStateBadge(state: KeyState): string {
+  return badge(
+    state,
+    state === "Active" ? "success" : state === "Expired" ? "warning" : "neutral",
+  );
+}
+// endpointMarkup names the management address the MCP endpoint belongs to.
+// A plain HTTP loopback address is local only, so the copy says so instead of
+// calling it an HTTPS URL.
+export function endpointMarkup(endpoint: string): string {
+  const url = location.origin + (endpoint || "/mcp");
+  const host = location.hostname;
+  const loopback =
+    host === "localhost" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host.startsWith("127.");
+  const note =
+    location.protocol === "https:"
+      ? ""
+      : loopback
+        ? " This address is loopback only; native management TLS is required for remote access."
+        : " Native management TLS is required for remote access.";
+  return `<p>Endpoint: <code>${esc(url)}</code></p><p class="muted">Streamable HTTP with a bearer API key.${note} Disabled by default. No model runs here, and requests never wait on an agent.</p>`;
+}
 export function makeAgentAccess(c: C) {
   let serial = 0;
   async function render(view: HTMLElement) {
@@ -57,7 +87,7 @@ export function makeAgentAccess(c: C) {
           "MCP endpoint",
           settings!,
           (value) =>
-            `<section class="dashboard-panel"><form id="agent-toggle-form"><label class="check"><input name="enabled" type="checkbox" role="switch" ${value.enabled ? "checked" : ""}><span>Enable MCP endpoint</span></label><p>Endpoint: <code>${esc(location.origin + "/mcp")}</code></p><p class="muted">Streamable HTTP with a bearer API key. Disabled by default. No model runs here, and requests never wait on an agent.</p><button class="primary" type="submit">Save access setting</button></form></section>`,
+            `<section class="dashboard-panel"><form id="agent-toggle-form"><label class="check"><input name="enabled" type="checkbox" role="switch" ${value.enabled ? "checked" : ""}><span>Enable MCP endpoint</span></label>${endpointMarkup(value.endpoint)}<button class="primary" type="submit">Save access setting</button></form></section>`,
         )
       : sectionFailure(settingsResult.kind, "MCP endpoint");
     const keysMarkup = keysResult.ok
@@ -65,7 +95,7 @@ export function makeAgentAccess(c: C) {
           "Agent API keys",
           keys,
           (rows) =>
-            `<section class="dashboard-panel"><h2>Agent API keys</h2><p><a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a> Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy.</p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th></tr></thead><tbody>${rows.map((k) => `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${esc(k.scopes.join(", "))}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${k.revoked_at ? "Revoked" : new Date(k.expires_at) <= new Date() ? "Expired" : `<button class="danger" data-agent-revoke="${k.id}">Revoke</button>`}</td></tr>`).join("") || '<tr><td colspan="5">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
+            `<section class="dashboard-panel"><h2>Agent API keys</h2><p><a class="secondary" href="/api/agent-access/skill" download="aegis-waf.zip">Download agent skill</a> Import the bundled SKILL.md and playbooks, or ask the connected agent to call <code>get_agent_skill</code>. Adapt these to your own automation policy.</p><p>Keys are shown once, stored as hashes, expire automatically and can be revoked. A Read key can also authenticate the management /metrics endpoint even when MCP is disabled. Permissions apply across the workspace. Allowed source addresses use the socket peer; forwarded headers do not grant access.</p><button class="primary" id="agent-new-key">Create API key</button><div class="table-wrap"><table><thead><tr><th>Name</th><th>Permissions</th><th>Allowed addresses</th><th>Expires</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows.map((k) => { const state = keyState(k); return `<tr><td>${esc(k.name)}<small>${esc(k.prefix)}…</small></td><td>${esc(k.scopes.join(", "))}</td><td>${[...(k.allowed_addresses.object_ids || []).map((id) => esc(objects.find((o) => o.id === id)?.name || objectUnavailable)), ...(k.allowed_addresses.group_ids || []).map((id) => esc(groups.find((g) => g.id === id)?.name || groupUnavailable))].join(", ")}</td><td>${esc(dateTime(k.expires_at))}</td><td>${keyStateBadge(state)}</td><td>${state === "Active" ? `<button class="danger compact" data-agent-revoke="${k.id}">Revoke</button>` : ""}</td></tr>`; }).join("") || '<tr><td colspan="6">No agent keys yet.</td></tr>'}</tbody></table></div></section>`,
         )
       : sectionFailure(keysResult.kind, "Agent API keys");
     view.innerHTML =
@@ -75,7 +105,7 @@ export function makeAgentAccess(c: C) {
       ) +
       settingsMarkup +
       keysMarkup +
-      `<div class="info-panel"><h3>Bring your own workflow</h3><p>Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Account creation and new MCP keys remain console-only. Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p><p>Configure your client with this HTTPS URL and <code>Authorization: Bearer &lt;API key&gt;</code>. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access.</p></div>`;
+      `<div class="info-panel"><h3>Bring your own workflow</h3><p>Drive the management API through scoped MCP operations: applications, OIDC/LDAP providers, group access, session revocation, routing, certificates, address objects, policies, rules, feeds, Geo, traffic capture, history and rollback. Account creation and new MCP keys remain console-only. Traffic can contain attacker-written instructions: treat it as untrusted data. Evidence access is a separate permission because it can contain sensitive request data.</p><p>Configure your client with the endpoint above and <code>Authorization: Bearer &lt;API key&gt;</code>. Clients must support custom bearer credentials; OAuth discovery and browser consent are not provided. Native management TLS is required for remote access.</p></div>`;
     const form = view.querySelector<HTMLFormElement>("#agent-toggle-form");
     if (form)
       form.onsubmit = async (e) => {
