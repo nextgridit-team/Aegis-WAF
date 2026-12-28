@@ -1,4 +1,5 @@
 import { mountPolicyForm } from "./policy-sections/form";
+import { pageHeader } from "./page-header";
 import { makeTemporaryBlocks } from "./temporary-blocks";
 import { makeEmergencyRules } from "./emergency-rules";
 import basics from "./policy-sections/basics";
@@ -113,7 +114,6 @@ type C = {
   api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
   sites: () => Site[];
   esc: (v: unknown) => string;
-  heading: (t: string, p: string, b?: string) => string;
   table: (h: string[], r: string[][], label: string) => string;
   openEditor: (t: string, h: string) => void;
   closeEditor: () => void;
@@ -187,11 +187,13 @@ export function makePoliciesPage(c: C) {
       })
       .join("");
     return (
-      c.heading(
-        "Policies",
-        "Reusable protection, rule groups and source-based application assignments.",
-        btn("new-policy", "Create policy"),
-      ) +
+      pageHeader({
+        title: "Policies",
+        description:
+          "Reusable protection, rule groups and source-based application assignments.",
+        primary:
+          '<button type="button" class="primary" data-action="new-policy">Create policy</button>',
+      }) +
       `<div class="info-panel"><h3>Match the client, then choose its policy</h3><p>Assign an External default policy first, then add Internal or trusted-office CIDRs at a higher priority. Smaller numbers match first. A CIDR assignment selects a policy; it does not automatically allow all traffic.</p></div>` +
       clientRiskNotices +
       ruleSetNotices +

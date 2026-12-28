@@ -1,4 +1,5 @@
-import { esc, heading, table, badge, dateTime } from "./ui";
+import { esc, table, badge, dateTime } from "./ui";
+import { pageHeader } from "./page-header";
 
 type Change = { field: string; before?: string; after?: string };
 type TestResult = {
@@ -192,10 +193,11 @@ export function makeProposalsPage(c: C) {
   }
 
   function html(proposals: Proposal[], canManage: boolean) {
-    const headingMarkup = heading(
-      "Proposals",
-      "Changes an agent proposed for approval. Nothing applies until a person approves it.",
-    );
+    const headingMarkup = pageHeader({
+      title: "Proposals",
+      description:
+        "Changes an agent proposed for approval. Nothing applies until a person approves it.",
+    });
     if (!proposals.length) {
       return (
         headingMarkup +

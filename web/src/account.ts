@@ -1,5 +1,6 @@
 import qrcode from "qrcode-generator";
-import { esc, heading, field, button, badge, table } from "./ui";
+import { esc, field, button, badge, table } from "./ui";
+import { pageHeader } from "./page-header";
 
 type Me = {
   username: string;
@@ -66,10 +67,11 @@ export function makeAccountPage(c: Context) {
     }
     if (stamp !== serial || !view.isConnected) return;
     view.innerHTML =
-      heading(
-        "Account",
-        "Your sign-in credentials, two-factor authentication and active sessions.",
-      ) +
+      pageHeader({
+        title: "Account",
+        description:
+          "Your sign-in credentials, two-factor authentication and active sessions.",
+      }) +
       passwordMarkup() +
       mfaMarkup(me) +
       sessionsMarkup(sessions) +
@@ -88,11 +90,11 @@ export function makeAccountPage(c: Context) {
     if (me.mfa_enabled) {
       return `<section class="dashboard-panel"><h2>Two-factor authentication</h2><p>A time-based one-time password (TOTP) is required at every sign-in. Disabling requires your current password plus a fresh code or an unused recovery code, and revokes every session.</p><form id="mfa-disable-form">${field("password", "Current password", "", "password", 'required autocomplete="current-password"')}${field("code", "Authenticator code or recovery code", "", "text", 'required maxlength="16" autocomplete="one-time-code" inputmode="numeric"')}<p class="muted">Lost your authenticator? Any unused recovery code works here.</p><div class="form-actions"><button type="submit" class="secondary" data-label="Disable two-factor">Disable two-factor</button></div></form></section>`;
     }
-    return `<section class="dashboard-panel"><h2>Two-factor authentication</h2><p>Require a time-based one-time password from an authenticator app at every sign-in. Enrollment shows a QR code and a manual-entry key once, then single-use recovery codes.</p><div class="form-actions" id="mfa-enroll-actions"><button type="button" class="primary" id="mfa-enroll" data-label="Set up authenticator">Set up authenticator</button></div><div id="mfa-enroll-panel" hidden></div></section>`;
+    return `<section class="dashboard-panel"><h2>Two-factor authentication</h2><p>Require a time-based one-time password from an authenticator app at every sign-in. Enrollment shows a QR code and a manual-entry key once, then single-use recovery codes.</p><div class="form-actions" id="mfa-enroll-actions"><button type="button" class="secondary" id="mfa-enroll" data-label="Set up authenticator">Set up authenticator</button></div><div id="mfa-enroll-panel" hidden></div></section>`;
   }
 
   function enrollPanelMarkup() {
-    return `<div class="mfa-enroll"><p>Scan this QR code with your authenticator app, or enter the key manually.</p><div class="mfa-qr-wrap">${qrSVG(enrollURI)}</div><label class="field" for="mfa-secret">Manual entry key</label><code id="mfa-secret" class="mfa-secret">${esc(enrollSecret)}</code><form id="mfa-confirm-form">${field("code", "Enter the current six-digit code to confirm", "", "text", 'required maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" inputmode="numeric"')}<div class="form-actions"><button type="submit" class="primary" data-label="Confirm enrollment">Confirm enrollment</button></div></form><p class="muted">Confirming revokes every session — you will sign in again with your password and a code.</p></div>`;
+    return `<div class="mfa-enroll"><p>Scan this QR code with your authenticator app, or enter the key manually.</p><div class="mfa-qr-wrap">${qrSVG(enrollURI)}</div><label class="field" for="mfa-secret">Manual entry key</label><code id="mfa-secret" class="mfa-secret">${esc(enrollSecret)}</code><form id="mfa-confirm-form">${field("code", "Enter the current six-digit code to confirm", "", "text", 'required maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" inputmode="numeric"')}<div class="form-actions"><button type="submit" class="secondary" data-label="Confirm enrollment">Confirm enrollment</button></div></form><p class="muted">Confirming revokes every session — you will sign in again with your password and a code.</p></div>`;
   }
 
   function sessionsMarkup(rows: SessionRow[]) {
@@ -123,7 +125,7 @@ export function makeAccountPage(c: Context) {
         a.username === me.username ? "" : roleSelect(a),
       ]),
       "Administrators",
-    )}<form id="administrator-form">${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="off"')}${field("password", "Initial password", "", "password", 'required minlength="14" maxlength="72" autocomplete="new-password"')}<label class="field" for="administrator-role">Role</label><select id="administrator-role" name="role"><option value="read_only">Read-only</option><option value="operator">Operator</option><option value="owner">Owner</option></select><div class="form-actions"><button type="submit" class="primary" data-label="Create administrator">Create administrator</button></div></form></section>`;
+    )}<form id="administrator-form">${field("username", "Username", "", "text", 'required minlength="3" maxlength="64" autocomplete="off"')}${field("password", "Initial password", "", "password", 'required minlength="14" maxlength="72" autocomplete="new-password"')}<label class="field" for="administrator-role">Role</label><select id="administrator-role" name="role"><option value="read_only">Read-only</option><option value="operator">Operator</option><option value="owner">Owner</option></select><div class="form-actions"><button type="submit" class="secondary" data-label="Create administrator">Create administrator</button></div></form></section>`;
   }
 
   function scopeLabel(a: Administrator) {

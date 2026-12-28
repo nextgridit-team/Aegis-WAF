@@ -44,9 +44,9 @@ import {
   actions,
   names,
   authority,
-  heading,
   table,
 } from "./ui";
+import { pageHeader } from "./page-header";
 import { APIError } from "./api-error";
 import { makeCertificateForms } from "./certificate-forms";
 import {
@@ -227,7 +227,8 @@ function currentPage() {
     acme: "authorities",
   };
   const raw = location.hash.slice(1).split("?")[0] || "dashboard";
-  if (/^applications\/\d+$/.test(raw)) return "applications";
+  if (/^applications\/\d+(\/[a-z-]+)?$/.test(raw)) return "applications";
+  if (/^alerts(\/[a-z]+)?$/.test(raw)) return "alerts";
   return (
     aliases[raw] ||
     ([
@@ -350,7 +351,7 @@ async function render() {
       role !== "read_only",
     );
   if (page === "applications") {
-    const match = location.hash.match(/^#applications\/(\d+)$/);
+    const match = location.hash.match(/^#applications\/(\d+)/);
     await applicationsUI.mount(view, match ? Number(match[1]) : undefined);
   }
   if (page === "policies") {
@@ -383,23 +384,23 @@ async function render() {
   }
   if (page === "certificates")
     view.innerHTML =
-      heading(
-        "Certificates",
-        "Secure your domains. Let ACME take care of renewal.",
-        button("upload", `${icon("upload")}Upload PEM`, "secondary") +
-          button("issue", `${icon("plus")}Request certificate`),
-      ) +
+      pageHeader({
+        title: "Certificates",
+        description: "Secure your domains. Let ACME take care of renewal.",
+        secondary: [button("upload", `${icon("upload")}Upload PEM`, "secondary")],
+        primary: button("issue", `${icon("plus")}Request certificate`),
+      }) +
       onboarding() +
       `<section class="inventory"><div class="inventory-heading"><h2>Certificate inventory <span class="count">${state.certs.length}</span></h2><span class="muted">${state.certs.filter((c) => c.origin === "acme").length} automatically managed</span></div><div id="certificate-list">${certificateList()}</div></section><div id="job-list">${jobsList()}</div><div class="page-note">${icon("shield")}ACME certificates renew automatically before they expire. Existing certificates stay active during retries.</div>`;
   if (page === "authorities")
     view.innerHTML =
-      heading(
-        "Certificate authorities",
-        "Accounts used to request and renew your ACME certificates.",
-        button("new-account", `${icon("plus")}Add authority`),
-      ) +
+      pageHeader({
+        title: "Certificate authorities",
+        description: "Accounts used to request and renew your ACME certificates.",
+        primary: button("new-account", `${icon("plus")}Add authority`),
+      }) +
       (!state.accounts.length
-        ? `<section class="empty-state"><div class="empty-icon">${icon("key")}</div><h2>Choose your certificate authority</h2><p>Connect to Let’s Encrypt or a custom ACME server.<br class="desktop-only"> You’ll review its terms before creating an account.</p>${button("new-account", "Set up ACME")}</section>`
+        ? `<section class="empty-state"><div class="empty-icon">${icon("key")}</div><h2>Choose your certificate authority</h2><p>Connect to Let’s Encrypt or a custom ACME server.<br class="desktop-only"> You’ll review its terms before creating an account.</p>${button("new-account", "Set up ACME", "secondary")}</section>`
         : `<div class="authority-list">${state.accounts.map((a) => `<article class="authority-card"><span class="resource-icon">${icon("key")}</span><div><h2>${esc(authority(a))}</h2><p>${esc(a.email)}</p><span class="domain muted">${esc(a.directory)}</span><small>Terms accepted ${esc(date(a.tos_accepted_at))}</small></div>${badge(a.directory.includes("staging") ? "Test certificates" : "Registered", a.directory.includes("staging") ? "warning" : "success")}</article>`).join("")}</div>`) +
       `<div class="info-panel"><h3>Start with staging</h3><p>Use Let’s Encrypt staging to check DNS and HTTP-01 reachability. Switch to production for certificates trusted by browsers.</p></div><section class="section"><div class="section-heading"><div><h2>DNS providers</h2><p>Cloudflare DNS-01 verifies domains without inbound port 80.</p></div>${button("new-dns", "Connect Cloudflare", "secondary")}</div>${
         state.dns.length
@@ -884,7 +885,6 @@ const policyPage = makePoliciesPage({
   api,
   sites: () => state.sites,
   esc,
-  heading,
   table,
   openEditor,
   closeEditor,
@@ -963,7 +963,6 @@ const signatureSetsUI = makeSignatureSetsUI({
   formHandler,
   api,
   esc,
-  heading,
   table,
   refresh,
   notice,
@@ -974,7 +973,6 @@ const feedsUI = makeFeedsUI({
   api,
   sites: () => state.sites,
   esc,
-  heading,
   table,
   openEditor,
   closeEditor,
@@ -985,7 +983,6 @@ const feedsUI = makeFeedsUI({
 const dashboardUI = makeDashboardUI({
   api,
   esc,
-  heading,
   table,
   openEditor,
   closeEditor,

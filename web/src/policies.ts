@@ -1,4 +1,5 @@
 import { ruleTabs } from "./rule-tabs";
+import { pageHeader } from "./page-header";
 import {
   ruleEffectNeedsWarning,
   ruleEffectRemedyFor,
@@ -91,8 +92,6 @@ const badge = (value: string) =>
   `<span class="badge ${value === "block" ? "danger" : value === "observe" ? "info" : value === "enabled" ? "success" : "neutral"}">${esc(value)}</span>`;
 const table = (columns: string[], rows: string[][], label: string) =>
   `<div class="table-wrap" tabindex="0" role="region" aria-label="${label}"><table><thead><tr>${columns.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-const heading = (title: string, text: string, buttons: string) =>
-  `<div class="page-heading"><div><h1>${title}</h1><p>${text}</p></div><div class="heading-actions">${buttons}</div></div>`;
 const empty = (title: string, text: string) =>
   `<section class="empty-state"><h2>${title}</h2><p>${text}</p></section>`;
 const defaults = (): Settings => ({
@@ -143,12 +142,13 @@ export function makePolicyUI(c: Context) {
   async function renderRules() {
     rules = await c.api<Rule[]>("/rules");
     return (
-      heading(
-        "Rules",
-        "Small, application-scoped signatures. Start as a draft, observe, then enforce.",
-        btn("import-rule", "Import JSON", "secondary") +
-          btn("new-rule", "Create rule", "primary"),
-      ) +
+      pageHeader({
+        title: "Rules",
+        description:
+          "Small, application-scoped signatures. Start as a draft, observe, then enforce.",
+        secondary: [btn("import-rule", "Import JSON", "secondary")],
+        primary: btn("new-rule", "Create rule", "primary"),
+      }) +
       ruleTabs() +
       `<div class="info-panel rule-intro"><h3>You control activation</h3><p>New and edited rules are drafts. Observe records matches; Block returns HTTP 403. Active rules expire automatically. JSON proposals use the same validated format as this editor.</p></div>` +
       (rules.length
@@ -178,11 +178,12 @@ export function makePolicyUI(c: Context) {
       c.api<Event[]>("/traffic-events"),
     ]);
     return (
-      heading(
-        "Traffic",
-        "Opt-in, bounded samples for investigating requests and testing rule proposals.",
-        btn("refresh", "Refresh", "secondary"),
-      ) +
+      pageHeader({
+        title: "Traffic",
+        description:
+          "Opt-in, bounded samples for investigating requests and testing rule proposals.",
+        refresh: true,
+      }) +
       `<div class="info-panel rule-intro"><h3>Capture is off by default</h3><p>Choose which fields a site may capture. Credentials, authorization, cookies and sensitive field names cannot be selected. Redaction cannot identify every secret; review your allowlists before enabling capture. Samples remain in your PostgreSQL deployment and its backups; provider connection checks do not submit them.</p></div>` +
       (c.sites().length
         ? table(

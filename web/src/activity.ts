@@ -1,6 +1,7 @@
 import { clientAddress } from "./response-status";
 import { managedSignatureSummary } from "./signature-sets";
-import { button, dateTime, esc, heading, icon, table } from "./ui";
+import { button, dateTime, esc, table } from "./ui";
+import { pageHeader } from "./page-header";
 import type { Access, Audit, Site } from "./types";
 
 /* Activity: investigation history over access logs and the administrative
@@ -319,11 +320,12 @@ export function makeActivityPage(c: Context) {
   // forms from the page.
   function viewMarkup(): string {
     return (
-      heading(
-        "Activity",
-        "Administrative changes and requests to your applications, filtered by the investigation view.",
-        button("refresh", `${icon("refresh")}Refresh`, "secondary"),
-      ) +
+      pageHeader({
+        title: "Activity",
+        description:
+          "Administrative changes and requests to your applications, filtered by the investigation view.",
+        refresh: true,
+      }) +
       `<section class="section"><div class="section-heading"><h2>Administrative audit</h2><span class="muted">Filters</span></div>${filterForm("audit-filters", auditFilters)}</section>` +
       auditMarkup() +
       `<section class="section"><div class="section-heading"><h2>Application requests</h2><span class="muted">Filters</span></div>${filterForm("access-filters", accessFilters)}</section>` +
@@ -411,11 +413,12 @@ export function makeActivityPage(c: Context) {
     const stamp = ++serial;
     const target = currentView;
     target.innerHTML =
-      heading(
-        "Activity",
-        "Administrative changes and requests to your applications.",
-        button("refresh", `${icon("refresh")}Refresh`, "secondary"),
-      ) + '<div class="loading">Loading activity…</div>';
+      pageHeader({
+        title: "Activity",
+        description:
+          "Administrative changes and requests to your applications.",
+        refresh: true,
+      }) + '<div class="loading">Loading activity…</div>';
     try {
       const [audit, access, searches] = await Promise.all([
         c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),

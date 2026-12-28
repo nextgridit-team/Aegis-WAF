@@ -23,6 +23,7 @@
     "test:sidebar-routes": "node sidebar-routes-ui.cjs",
     "test:proposals": "node agent-proposals-ui.cjs",
     "test:spacing": "node dashboard-spacing-ui.cjs",
+    "test:page-header": "node page-header-ui.cjs",
     "screenshots": "node doc-screenshots.cjs",
     "test:local-flow": "node live-page-ui.cjs"
   },

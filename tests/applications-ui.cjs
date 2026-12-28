@@ -515,9 +515,17 @@ const path = require("node:path");
       .selectOption("all");
     await row.getByRole("link", { name: "Open", exact: true }).click();
     await page
+      .getByRole("heading", { name: "Routing & TLS", exact: true })
+      .waitFor();
+    // The application sections are addressed tabs (#468); traffic loads on
+    // its own tab and the assigned policies on the Protection tab.
+    await page.getByRole("link", { name: "Recent traffic", exact: true }).click();
+    await page
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
     assert.equal(trafficScopes.at(-1), "1");
+    await page.getByRole("link", { name: "Protection", exact: true }).click();
+    await page.locator(".application-protection-summary").waitFor();
     const baseline = page
       .locator(".application-policy")
       .filter({ hasText: "Default · all other clients" });
@@ -544,6 +552,7 @@ const path = require("node:path");
       fullPage: true,
       animations: "disabled",
     });
+    await page.getByRole("link", { name: "Recent traffic", exact: true }).click();
     await page
       .getByRole("button", { name: "View details", exact: true })
       .click();
@@ -648,7 +657,7 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "Close dialog", exact: true })
       .click();
-    await go("applications/2");
+    await go("applications/2/traffic");
     await page
       .getByRole("heading", { name: "No requests recorded in this window" })
       .waitFor();
@@ -663,7 +672,7 @@ const path = require("node:path");
     // shown on the application page and saved through a revision-guarded PUT.
     await go("applications/1");
     await page
-      .getByRole("button", { name: "Field declarations", exact: true })
+      .getByRole("link", { name: "Field declarations", exact: true })
       .click();
     const declarationsPanel = page.locator("#application-declarations");
     await declarationsPanel.waitFor();
@@ -711,7 +720,7 @@ const path = require("node:path");
       field_name: "post.content",
       content_type: "rich-text",
     });
-    await go("applications/2");
+    await go("applications/2/declarations");
     assert.match(
       await page.locator("#application-declarations").innerText(),
       /No fields declared/,
@@ -726,22 +735,23 @@ const path = require("node:path");
       await page.locator("#application-list").innerText(),
       /Partly protected/,
     );
-    await go("applications/1");
+    await go("applications/1/protection");
     assert.match(
       await page.locator("#application-protection").innerText(),
       /could not be loaded/,
     );
     failPolicies = false;
     failTraffic = true;
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page.getByRole("heading", { name: "Traffic unavailable" }).waitFor();
+    await go("applications/1/protection");
     assert.match(
       await page.locator("#view").innerText(),
       /Assigned policy details/,
     );
     failTraffic = false;
     delayTraffic = true;
-    await go("applications/1");
+    await go("applications/1/traffic");
     for (let i = 0; !staleRelease && i < 100; i++)
       await page.waitForTimeout(10);
     assert.equal(typeof staleRelease, "function");
@@ -1249,7 +1259,7 @@ const path = require("node:path");
         ),
         `overview overflow ${width}`,
       );
-      await go("applications/1");
+      await go("applications/1/traffic");
       await page
         .getByRole("heading", { name: "Recent traffic", exact: true })
         .waitFor();
@@ -1267,7 +1277,7 @@ const path = require("node:path");
         });
     }
     await page.setViewportSize({ width: 320, height: 950 });
-    await go("applications/6");
+    await go("applications/6/protection");
     await page.locator(".protection-scopes").waitFor();
     assert.equal(await page.locator("#view img").count(), 0);
     assert.equal(await page.locator(".protection-scopes img").count(), 0);
@@ -1284,13 +1294,13 @@ const path = require("node:path");
       "long detail name overflow",
     );
     await page.setViewportSize({ width: 1440, height: 1050 });
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
     assert.equal(
       await page
-        .locator(".application-sections")
+        .locator(".workspace-tabs")
         .evaluate((el) => getComputedStyle(el).flexDirection),
       "row",
     );
@@ -1507,7 +1517,7 @@ const path = require("node:path");
     sites = tabletSites;
     await page.evaluate(() => localStorage.setItem("aegis-theme", "light"));
     await page.setViewportSize({ width: 1440, height: 1050 });
-    await go("applications/1");
+    await go("applications/1/traffic");
     await page
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
@@ -1541,10 +1551,8 @@ const path = require("node:path");
       await page.locator("#application-list").innerText(),
       /Customer portal[\s\S]*Partly protected/,
     );
-    await go("applications/1");
-    await page
-      .getByRole("heading", { name: "Recent traffic", exact: true })
-      .waitFor();
+    await go("applications/1/protection");
+    await page.locator(".application-policy").first().waitFor();
     assert.match(await page.locator("#view").innerText(), /Public baseline/);
     policies[0].spec.network_access = savedNetwork;
     policies[0].spec.managed_signatures.excluded_rule_ids = savedExcluded;

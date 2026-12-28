@@ -5,9 +5,9 @@ import {
   dateTime,
   esc,
   field,
-  heading,
   table,
 } from "./ui";
+import { pageHeader } from "./page-header";
 
 type ProviderSettings = {
   name: string;
@@ -114,11 +114,13 @@ export function makeApplicationAccess(c: Context) {
     const providerName = (id: number) =>
       providers.find((p) => p.id === id)?.settings.name || "No provider";
     view.innerHTML =
-      heading(
-        "Application access",
-        "Require sign-in before a request reaches your application. Choose a provider, assign groups, then verify a sign-in.",
-        action("new", "Add identity provider", "", "primary"),
-      ) +
+      pageHeader({
+        title: "Application access",
+        description:
+          "Require sign-in before a request reaches your application. Choose a provider, assign groups, then verify a sign-in.",
+        primary: action("new", "Add identity provider", "", "primary"),
+        refresh: true,
+      }) +
       `<section class="dashboard-panel"><div class="section-heading"><h2>1. Identity providers</h2></div><p>OIDC connects to your sign-in provider, including its MFA. LDAP verifies passwords over TLS against your directory.</p>${
         providers.length
           ? table(
@@ -140,7 +142,7 @@ export function makeApplicationAccess(c: Context) {
               ]),
               "Identity providers",
             )
-          : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider", "", "primary")}</div>`
+          : `<div class="simple-empty"><h3>Connect your identity provider</h3><p>Start with Authentik, Microsoft Entra ID, Google, OpenLDAP, Active Directory, or a custom OIDC provider.</p>${action("new", "Choose a provider")}</div>`
       }</section>` +
       `<section class="dashboard-panel"><div class="section-heading"><h2>2. Application assignments</h2></div><p>Login requirements apply in every WAF inspection mode. Public applications continue to use their existing protection policies.</p>${
         applications.length
@@ -178,7 +180,7 @@ export function makeApplicationAccess(c: Context) {
             )
           : '<div class="simple-empty"><p>Add an application before assigning access.</p><a href="#applications">Open applications</a></div>'
       }</section>` +
-      `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2>${action("refresh", "Refresh")}</div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
+      `<section class="dashboard-panel"><div class="section-heading"><h2>3. Active sessions</h2></div><p>Group membership is checked at sign-in. Revoke sessions to require a new check before their expiry. Showing the newest 200 active sessions.</p>${
         sessions.length
           ? table(
               ["Identity", "Application", "Provider", "Expires", "Actions"],
@@ -224,10 +226,6 @@ export function makeApplicationAccess(c: Context) {
     if (kind === "application") {
       const s = applications.find((s) => s.site_id === Number(id));
       if (s) accessForm(s);
-      return;
-    }
-    if (kind === "refresh") {
-      await reload();
       return;
     }
     if (

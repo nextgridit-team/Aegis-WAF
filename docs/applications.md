@@ -12,7 +12,7 @@ Search by application name, domain or upstream. Use **Needs attention** to find 
 
 The empty inventory links to certificate issuance and PEM upload. **Add application** opens the existing configuration form, including **Test upstream** and the initial protection policy selector. New applications default to the built-in Observe baseline regardless of which administrator creates them; choose another policy in the selector to change that, or no policy when creating through the API with `initial_policy_id: 0`. Certificate issuance also retains **Connect site**, which fills in the issued certificate and domains.
 
-After saving, open the application by name or choose **Open**. Review its public domains, upstream, certificate, client-IP source and component exemptions. Configure client DNS and listener ports, send a request, then choose **Refresh** to inspect recorded traffic. An empty request window does not establish whether the application is reachable.
+After saving, open the application by name or choose **Open**. The application page has four tabs, each with its own address: **Connection** (routing, TLS and client identity), **Field declarations**, **Protection** and **Recent traffic**. Review its public domains, upstream, certificate, client-IP source and component exemptions. Configure client DNS and listener ports, send a request, then choose **Refresh** in the page header to inspect recorded traffic. An empty request window does not establish whether the application is reachable.
 
 ## Declare field content types
 

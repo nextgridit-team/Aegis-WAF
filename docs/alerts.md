@@ -1,6 +1,6 @@
 # Alerts and notification destinations
 
-Open **Alerts** in the sidebar. The **Inbox** records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts. No destination is enabled automatically; a new installation starts with three cautious trigger rules and alerts without a destination only appear in this inbox — nobody is notified. Aegis runs no AI model or agent.
+Open **Alerts** in the sidebar. The **Inbox** tab records triggered alerts, **Trigger rules** selects when they fire, and **Destinations** configures delivery and shows recent attempts; each tab has its own address (`#alerts`, `#alerts/rules`, `#alerts/destinations`). No destination is enabled automatically; a new installation starts with three cautious trigger rules and alerts without a destination only appear in this inbox — nobody is notified. Aegis runs no AI model or agent.
 
 ![Alert inbox with a recorded WAF block and administrator acknowledgement](screenshots/alerts.png)
 
