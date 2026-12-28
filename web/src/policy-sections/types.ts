@@ -150,6 +150,39 @@ export type RuleSetRollback = {
   to_set_id: string;
   to_version: string;
 };
+export type RuleSetWatchRun = {
+  watch_id: number;
+  status: string;
+  from_set_id: string;
+  from_version: string;
+  to_set_id: string;
+  to_version: string;
+  window_minutes: number;
+  min_compared_requests: number;
+  allowed_result: string;
+  started_at: string;
+  window_end: string;
+  decided_at?: string;
+  decided_by?: string;
+  compared: number;
+  newly_blocked: number;
+  newly_allowed: number;
+  would_change: number;
+  dropped: number;
+  decision_reason?: string;
+};
+export type RuleSetWatch = {
+  enabled: boolean;
+  window_minutes: number;
+  min_compared_requests: number;
+  allowed_result: string;
+  disabled_reason?: string;
+  cost: { per_request_ms: number; engine_memory_mib: number };
+  state: string;
+  comparison?: string;
+  comparison_reason?: string;
+  latest?: RuleSetWatchRun;
+};
 export type Policy = {
   built_in?: boolean;
   built_in_key?: string;
@@ -160,6 +193,7 @@ export type Policy = {
   client_risk_zero_weights_notice?: boolean;
   rule_set_update?: RuleSetUpdate;
   rule_set_rollback?: RuleSetRollback;
+  rule_set_watch?: RuleSetWatch;
 };
 export type Site = {
   id: number;

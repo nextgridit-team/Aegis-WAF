@@ -143,6 +143,16 @@ The request-path canary stage only runs when the selected policy binding carries
 
 The cost scales with candidate count (one hash and one set lookup each) and is bounded by the 256-candidate, 512-byte, 256 KiB-body caps; the per-candidate cost is the same whether or not a canary trips.
 
+## Rule set watch shadow cost (2026-12-27)
+
+Watching a newer rule set beside the active one runs one additional managed-signature inspection per watched request on a clone of the inspected request, and compiles the candidate set's engine on first use (a second resident engine per replica when its configuration does not already exist). Run with `go test ./internal/app -run '^$' -bench '^BenchmarkRuleSetWatchShadow$' -benchmem -count=3` (Linux/amd64, AMD Ryzen 9 7950X3D, Go 1.26, bundled CRS source, GET request with a small query).
+
+| Workload | Cost | Allocated | Allocations |
+| --- | ---: | ---: | ---: |
+| Candidate inspection, request clone and comparison record | 0.90–1.00 ms | 152 KiB | 2,565 |
+
+The three runs measured 899,010–1,004,473 ns/op, 151,455–156,582 B/op and 2,564–2,566 allocs/op. Engine memory per resident second engine is about 25 MiB, from the earlier live deployment measurement above; the replica's `MANAGED_ENGINE_MEMORY` budget and least-recently-used eviction cover the candidate engine, and a watch whose candidate configuration matches an existing engine reuses it. The dashboard states these values next to the setting, and the setting is off by default.
+
 ## Efficacy: attack bypass and false-positive rates (2026-12-20)
 
 `python3 tests/efficacy.py --out <dir>` builds Aegis from the checkout, brings up an isolated Compose project (PostgreSQL plus a logging echo upstream, random localhost ports; the Compose project, containers, networks and volumes are removed on exit — including on failure — while the built image tag persists between runs for faster iteration), applies the bundled baseline policy to a synthetic `example.com` site and verifies an attack canary is blocked before measuring. With `--variations`, the harness also replays generated value variations (recorded held-out attack values in query, form, JSON and Base64 forms, and commands with prefixes, separators and options) and records complete inspection and harmless control values; `tests/compare-protection.py` builds two versions and compares their reports case by case for a Coraza or CRS update ([protection updates](protection-updates.md)). GoTestWAF 0.5.8 (MIT) runs as its own pinned test-time container against that local stack only; it is never part of the product compose files, and the harness has no mode for testing any other target. HTTP 403/413/400 count as blocked. A held-out response that is neither a block status nor a 2xx/3xx allow (a 5xx under load, for example) counts as unresolved, is named per set, and fails the run — it is never counted as a miss or a false-negative-free allow (#330). Raw artifacts: [efficacy-report.json](benchmarks/efficacy-20261220/efficacy-report.json), [efficacy-report.md](benchmarks/efficacy-20261220/efficacy-report.md), [GoTestWAF output](benchmarks/efficacy-20261220/gotestwaf.json).
