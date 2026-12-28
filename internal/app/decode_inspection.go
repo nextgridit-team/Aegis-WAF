@@ -79,7 +79,9 @@ func compileDecodeWAF(configuration coraza.WAFConfig, exclusions string) (coraza
 
 // decodeBase64Text returns the printable text a value decodes to. Values in
 // either Base64 alphabet, padded or not, qualify; a space is read as '+' since
-// unescaped Base64 in a query string loses its plus signs.
+// unescaped Base64 in a query string loses its plus signs. The decoded bytes
+// are read as text: a byte-order mark that names UTF-8 or UTF-16 is
+// transcoded first, the way a text reader reads them.
 func decodeBase64Text(raw string) (string, bool) {
 	s := strings.ReplaceAll(strings.TrimSpace(raw), " ", "+")
 	trimmed := strings.TrimRight(s, "=")
@@ -107,7 +109,11 @@ func decodeBase64Text(raw string) (string, bool) {
 		encoding = base64.RawURLEncoding
 	}
 	out, e := encoding.DecodeString(trimmed)
-	if e != nil || !printableText(out) {
+	if e != nil {
+		return "", false
+	}
+	out = bomText(out)
+	if !printableText(out) {
 		return "", false
 	}
 	return string(out), true
