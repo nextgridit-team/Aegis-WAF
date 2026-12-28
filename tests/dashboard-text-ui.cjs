@@ -184,12 +184,53 @@ const accounts = [
     tos_accepted_at: "2026-12-01T00:00:00Z",
   },
 ];
+/* The policy carries a rule_set_update and an open rule_set_watch run, so the
+   Policies page renders both rule-set notices and the text audit measures their
+   headings, comparison copy, cost line and controls on every run. */
 const policies = [
   {
     id: 7,
     revision: 12,
     spec: policySpec,
     applications: [{ site_id: 1, source_cidrs: [], priority: 10000 }],
+    rule_set_update: {
+      set_id: "crs-fixture",
+      set_name: "OWASP CRS",
+      current_version: "v4.30.0",
+      available_set_id: "owasp-crs-v4.32.0",
+      available_version: "v4.32.0",
+      security_fixes: true,
+      curated: false,
+      needs_review: false,
+      switch_available: true,
+    },
+    rule_set_watch: {
+      enabled: true,
+      window_minutes: 60,
+      min_compared_requests: 20,
+      allowed_result: "clean",
+      cost: { per_request_ms: 0.95, engine_memory_mib: 25 },
+      state: "watching",
+      comparison: "active",
+      latest: {
+        watch_id: 5,
+        status: "watching",
+        from_set_id: "crs-fixture",
+        from_version: "v4.30.0",
+        to_set_id: "owasp-crs-v4.32.0",
+        to_version: "v4.32.0",
+        window_minutes: 60,
+        min_compared_requests: 20,
+        allowed_result: "clean",
+        started_at: "2026-12-22T14:34:00Z",
+        window_end: "2026-12-22T15:34:00Z",
+        compared: 12,
+        newly_blocked: 0,
+        newly_allowed: 0,
+        would_change: 0,
+        dropped: 0,
+      },
+    },
   },
 ];
 const accessRows = [
