@@ -30,6 +30,13 @@ func TestManagedEngineKeyIgnoresTransactionTuning(t *testing.T) {
 	tuned.ScopedExclusions = []signatureException{{PathPrefix: "/api", RuleIDs: []int{942190}}}
 	tuned.AllowedMethods = []string{"GET", "HEAD"}
 	tuned.StreamWindowBytes = 16384
+	// The confirmation switches decide only what the per-transaction waiver
+	// modes collect and waive: the literal engine compiles whenever the set
+	// carries the inbound blocking evaluation, so none of them forks the key.
+	tuned.GraphQLConfirmation = "off"
+	tuned.UploadNames = "off"
+	tuned.ODataConfirmation = "off"
+	tuned.XMLDocumentConfirmation = "off"
 	if managedEngineKey(base) != managedEngineKey(tuned) {
 		t.Fatal("per-transaction tuning must not mint a separate engine")
 	}
@@ -42,18 +49,16 @@ func TestManagedEngineKeyTracksCompileRelevantFields(t *testing.T) {
 	base := managedSignatureOptions{SetID: "crs", Mode: "block", BodyLimit: 1 << 20, ResponseBodyLimit: 2 << 20, ArgumentLimit: 400, ResponseMode: "block", DecodeInspection: "on", GraphQLConfirmation: "on", UploadNames: "off", ODataConfirmation: "off"}
 	reference := managedEngineKey(base)
 	for name, mutate := range map[string]func(*managedSignatureOptions){
-		"signature set":             func(o *managedSignatureOptions) { o.SetID = "curated" },
-		"paranoia level":            func(o *managedSignatureOptions) { o.Paranoia = 2 },
-		"body limit":                func(o *managedSignatureOptions) { o.BodyLimit = 4 << 20 },
-		"response body limit":       func(o *managedSignatureOptions) { o.ResponseBodyLimit = 4 << 20 },
-		"argument limit":            func(o *managedSignatureOptions) { o.ArgumentLimit = 800 },
-		"xml media types":           func(o *managedSignatureOptions) { o.XMLMediaTypes = "off" },
-		"text media types":          func(o *managedSignatureOptions) { o.TextMediaTypes = "off" },
-		"response inspection":       func(o *managedSignatureOptions) { o.ResponseMode = "off" },
-		"decode inspection":         func(o *managedSignatureOptions) { o.DecodeInspection = "off" },
-		"graphql confirmation":      func(o *managedSignatureOptions) { o.GraphQLConfirmation = "off" },
-		"xml document confirmation": func(o *managedSignatureOptions) { o.XMLDocumentConfirmation = "off" },
-		"detection pack":            func(o *managedSignatureOptions) { o.DetectionPack = true },
+		"signature set":       func(o *managedSignatureOptions) { o.SetID = "curated" },
+		"paranoia level":      func(o *managedSignatureOptions) { o.Paranoia = 2 },
+		"body limit":          func(o *managedSignatureOptions) { o.BodyLimit = 4 << 20 },
+		"response body limit": func(o *managedSignatureOptions) { o.ResponseBodyLimit = 4 << 20 },
+		"argument limit":      func(o *managedSignatureOptions) { o.ArgumentLimit = 800 },
+		"xml media types":     func(o *managedSignatureOptions) { o.XMLMediaTypes = "off" },
+		"text media types":    func(o *managedSignatureOptions) { o.TextMediaTypes = "off" },
+		"response inspection": func(o *managedSignatureOptions) { o.ResponseMode = "off" },
+		"decode inspection":   func(o *managedSignatureOptions) { o.DecodeInspection = "off" },
+		"detection pack":      func(o *managedSignatureOptions) { o.DetectionPack = true },
 	} {
 		variant := base
 		mutate(&variant)
@@ -76,9 +81,6 @@ func TestManagedEngineKeyNormalizesZeroValueEnums(t *testing.T) {
 	explicit.DecodeInspection = "on"
 	explicit.XMLMediaTypes = "on"
 	explicit.TextMediaTypes = "on"
-	explicit.GraphQLConfirmation = "on"
-	explicit.UploadNames = "on"
-	explicit.ODataConfirmation = "on"
 	if managedEngineKey(raw) != managedEngineKey(explicit) {
 		t.Fatal("raw zero-value options must hash like their explicit defaults")
 	}

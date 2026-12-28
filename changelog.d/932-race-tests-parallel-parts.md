@@ -1,0 +1,6 @@
+---
+category: Changed
+title: PostgreSQL and race tests run in parallel parts under one required check
+---
+- **The PostgreSQL integration and race checks run in four balanced parts side by side.** The PR integration workflow splits the race-enabled PostgreSQL suite with `tests/race_tests.py`: the measured heaviest tests are pinned to different parts to balance them and every other test is assigned by a stable hash of its name, so a new test lands in one part by itself. A check fails when a test is in no part or in two, a part is empty, or a test name appears in two parts. Each part runs on its own runner with its own PostgreSQL and Redis service, a 12-minute Go timeout and a 20-minute job limit. The `PostgreSQL integration and race checks` check keeps its name as one final job that passes only when every part passed and fails when a part failed, was skipped or was cancelled; documentation-only changes behave as before. The `build-image` job in `image.yml` runs the same four parts in order with the same 12-minute timeout inside a 60-minute limit. No permission is added, no secret is added and no check is removed.
+- **Upgrade note.** No operator action; nothing published, tagged or installed changes.
