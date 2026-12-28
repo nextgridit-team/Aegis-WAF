@@ -8,7 +8,7 @@ Follow [Getting started](../README.md#getting-started) for Docker, Kubernetes or
 
 A new installation also starts with three cautious alert rules — **Unusual blocked requests** (4 blocked requests in 5 minutes, all applications, 15-minute cooldown), **Certificate close to expiry** (following each certificate's renewal schedule) and **Failed certificate renewals** — and no destination. Without a destination, an alert only appears in the dashboard inbox and nobody is notified; add a destination under **Alerts** and select it on the rule to be notified or to wake an agent through the signed automation webhook.
 
-For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management). A browser on your laptop cannot reach the server through the laptop's localhost address.
+For a server or Dockge deployment, use the [HTTPS management instructions](deployment.md#remote-https-management): `MANAGEMENT_TLS=auto` serves the dashboard over HTTPS from the first start with a self-signed certificate until you upload a trusted one. A browser on your laptop cannot reach the server through the laptop's localhost address.
 
 ## Choose an image tag and update
 

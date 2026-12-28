@@ -879,3 +879,18 @@ CREATE TABLE IF NOT EXISTS field_declaration_decisions(
 );
 CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
 INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
+
+-- Version 64: self-signed management certificate for MANAGEMENT_TLS=auto (#912).
+-- One row shared by every replica: the certificate chain plus the sealed
+-- private key, so a first start serves TLS before any operator-uploaded
+-- certificate exists and every replica presents the same certificate.
+CREATE TABLE IF NOT EXISTS management_auto_certificate(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  chain_pem text NOT NULL,
+  key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  not_before timestamptz NOT NULL,
+  not_after timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;

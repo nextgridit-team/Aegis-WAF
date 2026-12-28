@@ -18,7 +18,14 @@ import (
 type Config struct {
 	SnapshotCacheFile   string
 	SnapshotCacheMaxAge time.Duration
-	ManagementTLS       bool
+	// ManagementTLS serves the management listener over HTTPS with a stored
+	// certificate only; MANAGEMENT_TLS=true keeps this behaviour.
+	ManagementTLS bool
+	// ManagementTLSAuto serves the management listener over HTTPS from the
+	// first start, using a stored matching certificate when one exists and a
+	// self-signed certificate stored sealed in PostgreSQL otherwise.
+	// MANAGEMENT_TLS=auto selects it.
+	ManagementTLSAuto bool
 	// ProxyProtocol makes the public HTTP and HTTPS listeners require a PROXY
 	// protocol header on every connection (deployments behind a TCP load
 	// balancer). Off by default: a deployment without such a balancer would
@@ -104,9 +111,15 @@ func LoadConfig() (Config, error) {
 	c.HTTPAddr = env("HTTP_ADDR", ":8080")
 	c.HTTPSAddr = env("HTTPS_ADDR", ":8443")
 	c.ManagementAddr = env("MANAGEMENT_ADDR", ":9090")
-	c.ManagementTLS, e = strconv.ParseBool(env("MANAGEMENT_TLS", "false"))
-	if e != nil {
-		return c, errors.New("MANAGEMENT_TLS must be true or false")
+	// MANAGEMENT_TLS accepts the existing true/false values and auto, which
+	// serves HTTPS with a stored certificate or a self-signed fallback.
+	if strings.EqualFold(strings.TrimSpace(env("MANAGEMENT_TLS", "false")), "auto") {
+		c.ManagementTLSAuto = true
+	} else {
+		c.ManagementTLS, e = strconv.ParseBool(env("MANAGEMENT_TLS", "false"))
+		if e != nil {
+			return c, errors.New("MANAGEMENT_TLS must be true, false or auto")
+		}
 	}
 	c.ProxyProtocol, e = strconv.ParseBool(env("PROXY_PROTOCOL", "false"))
 	if e != nil {
@@ -168,7 +181,7 @@ func LoadConfig() (Config, error) {
 // network unencrypted. Operators should enable MANAGEMENT_TLS or keep the
 // management listener on a loopback bind or behind a TLS-terminating proxy.
 func (c Config) ManagementPlaintextNonLoopback() bool {
-	if c.ManagementTLS {
+	if c.ManagementTLS || c.ManagementTLSAuto {
 		return false
 	}
 	host, _, e := net.SplitHostPort(c.ManagementAddr)

@@ -38,15 +38,9 @@ func main() {
 		if host == "::" {
 			host = "::1"
 		}
-		scheme := "http"
-		if flag := os.Getenv("MANAGEMENT_TLS"); flag != "" {
-			enabled, err := strconv.ParseBool(flag)
-			if err != nil {
-				os.Exit(1)
-			}
-			if enabled {
-				scheme = "https"
-			}
+		scheme, ok := healthcheckScheme(os.Getenv("MANAGEMENT_TLS"))
+		if !ok {
+			os.Exit(1)
 		}
 		client := healthcheckClient(scheme == "https")
 		r, e := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/readyz")
@@ -105,6 +99,27 @@ func resetAdminPassword(args []string) error {
 	fmt.Println("Redemption revokes every session and clears MFA enrollment for that account.")
 	return nil
 }
+
+// healthcheckScheme picks the scheme the container health check uses to reach
+// /readyz from MANAGEMENT_TLS: auto and true both serve HTTPS, false or unset
+// serves HTTP. The second result is false for an unparseable value.
+func healthcheckScheme(flag string) (string, bool) {
+	if flag == "" {
+		return "http", true
+	}
+	if strings.EqualFold(strings.TrimSpace(flag), "auto") {
+		return "https", true
+	}
+	enabled, e := strconv.ParseBool(flag)
+	if e != nil {
+		return "", false
+	}
+	if enabled {
+		return "https", true
+	}
+	return "http", true
+}
+
 func healthcheckClient(insecureTLS bool) *http.Client {
 	// Redirects are refused: /readyz answers directly, and a 3xx must read
 	// as not ready rather than be followed to whatever it points at.
@@ -131,6 +146,13 @@ func run() error {
 		return e
 	}
 	defer a.Close()
+	if cfg.ManagementTLSAuto {
+		prepareCtx, cancelPrepare := context.WithTimeout(ctx, 20*time.Second)
+		if e := a.PrepareManagementAutoTLS(prepareCtx); e != nil {
+			slog.Warn("management TLS self-signed certificate unavailable at startup; management HTTPS fails until the database is reachable", "error", e)
+		}
+		cancelPrepare()
+	}
 	if cfg.ManagementPlaintextNonLoopback() {
 		slog.Warn("management listener serves plaintext HTTP on a non-loopback bind; administrator credentials, session tokens and MCP keys cross the network unencrypted — set MANAGEMENT_TLS=true with a stored certificate, bind MANAGEMENT_ADDR to loopback, or front the listener with a TLS-terminating proxy", "management_addr", cfg.ManagementAddr)
 	}
@@ -149,11 +171,12 @@ func run() error {
 		// protocol only on the public roles, TLS fingerprint capture on HTTPS,
 		// TLS termination above the request framing guard.
 		wrapped, s := app.NewServerListener(l, a, app.ServerListenerConfig{
-			Role:           roles[i],
-			Addr:           addr,
-			ProxyProtocol:  cfg.ProxyProtocol,
-			ManagementTLS:  cfg.ManagementTLS,
-			MaxHeaderBytes: 1 << 20,
+			Role:              roles[i],
+			Addr:              addr,
+			ProxyProtocol:     cfg.ProxyProtocol,
+			ManagementTLS:     cfg.ManagementTLS,
+			ManagementTLSAuto: cfg.ManagementTLSAuto,
+			MaxHeaderBytes:    1 << 20,
 		})
 		listeners = append(listeners, wrapped)
 		servers = append(servers, s)
@@ -178,7 +201,7 @@ func run() error {
 			}
 		}(i, s)
 	}
-	slog.Info("listeners started", "http", cfg.HTTPAddr, "https", cfg.HTTPSAddr, "management", cfg.ManagementAddr, "management_tls", cfg.ManagementTLS)
+	slog.Info("listeners started", "http", cfg.HTTPAddr, "https", cfg.HTTPSAddr, "management", cfg.ManagementAddr, "management_tls", cfg.ManagementTLS, "management_tls_auto", cfg.ManagementTLSAuto)
 	select {
 	case <-ctx.Done():
 	case e = <-errs:

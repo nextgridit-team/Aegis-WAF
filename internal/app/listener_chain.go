@@ -23,13 +23,16 @@ const (
 // ServerListenerConfig selects the production listener layers for one
 // listener. ProxyProtocol applies only to the public roles; the management
 // listener never takes a PROXY protocol header. ManagementTLS enables TLS on
-// the management role only.
+// the management role only; ManagementTLSAuto enables TLS with a stored
+// matching certificate or a self-signed fallback and answers plaintext visits
+// with an HTTPS redirect.
 type ServerListenerConfig struct {
-	Role           ListenerRole
-	Addr           string
-	ProxyProtocol  bool
-	ManagementTLS  bool
-	MaxHeaderBytes int
+	Role              ListenerRole
+	Addr              string
+	ProxyProtocol     bool
+	ManagementTLS     bool
+	ManagementTLSAuto bool
+	MaxHeaderBytes    int
 }
 
 const (
@@ -76,6 +79,9 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 	case cfg.Role == RolePublicHTTPS:
 		base = NewFingerprintListener(base)
 		tlsConfig = a.TLSConfig()
+	case cfg.Role == RoleManagement && cfg.ManagementTLSAuto:
+		base = newManagementPlaintextRedirectListener(base)
+		tlsConfig = a.ManagementAutoTLSConfig()
 	case cfg.Role == RoleManagement && cfg.ManagementTLS:
 		tlsConfig = a.ManagementTLSConfig()
 	}

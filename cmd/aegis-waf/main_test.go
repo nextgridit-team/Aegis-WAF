@@ -32,3 +32,26 @@ func TestHealthcheckClientRefusesRedirects(t *testing.T) {
 		t.Fatal("a redirecting /readyz read as healthy")
 	}
 }
+
+// The container health check follows MANAGEMENT_TLS: auto and true serve
+// HTTPS, false or unset serves HTTP, and an unparseable value fails closed.
+func TestHealthcheckSchemeFollowsManagementTLS(t *testing.T) {
+	cases := []struct {
+		flag   string
+		scheme string
+		ok     bool
+	}{
+		{"", "http", true},
+		{"false", "http", true},
+		{"true", "https", true},
+		{"auto", "https", true},
+		{"AUTO", "https", true},
+		{"sometimes", "", false},
+	}
+	for _, tc := range cases {
+		scheme, ok := healthcheckScheme(tc.flag)
+		if scheme != tc.scheme || ok != tc.ok {
+			t.Fatalf("healthcheckScheme(%q) = %q,%v want %q,%v", tc.flag, scheme, ok, tc.scheme, tc.ok)
+		}
+	}
+}

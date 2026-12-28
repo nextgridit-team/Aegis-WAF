@@ -282,4 +282,14 @@ var resealedTables = []sealedTable{
 		},
 		updateSQL: "UPDATE administrators SET totp_pending_cipher=$1,totp_pending_key_id=$2 WHERE id=$3 AND totp_pending_key_id=$4",
 	},
+	{
+		name: "management_auto_certificate",
+		count: func(ctx context.Context, db *pgxpool.Pool) (map[string]int64, error) {
+			return countByKid(ctx, db, "SELECT key_id,count(*) FROM management_auto_certificate GROUP BY key_id")
+		},
+		list: func(ctx context.Context, db *pgxpool.Pool, q listQuery) ([]reseedTarget, error) {
+			return listSingleRow(ctx, db, q, "SELECT key_id,key_cipher FROM management_auto_certificate WHERE key_id=ANY($1)", managementAutoCertAADSuffix)
+		},
+		updateSQL: "UPDATE management_auto_certificate SET key_cipher=$1,key_id=$2 WHERE id=$3 AND key_id=$4",
+	},
 }

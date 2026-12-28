@@ -183,6 +183,7 @@ type App struct {
 	cfg                           Config
 	db                            *pgxpool.Pool
 	active                        atomic.Pointer[snapshot]
+	autoManagementCert            atomic.Pointer[tls.Certificate]
 	dbOK                          atomic.Bool
 	initialized                   atomic.Bool
 	rotation                      keyRotation
@@ -374,7 +375,9 @@ func (a *App) Background(ctx context.Context) {
 				a.rollbackTriggeredCanaries(c)
 			}
 			if e = a.sweepOverlays(c); e == nil {
-				e = a.refresh(c)
+				if e = a.refreshManagementAutoCertificate(c); e == nil {
+					e = a.refresh(c)
+				}
 			}
 		}
 		a.dbOK.Store(e == nil)

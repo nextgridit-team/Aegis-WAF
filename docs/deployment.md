@@ -125,12 +125,46 @@ The default loopback binding is for a browser on the Docker host. A browser on a
 
 The cookie behavior is not the whole risk. Serving the management listener plaintext on a non-loopback bind puts the administrator password in the setup and login requests, the session cookie value in every subsequent request, and MCP agent bearer keys in every agent call onto the wire in cleartext, where anything on that network path can read them — browsers dropping the Secure cookie stops the session, not the leaks. When `MANAGEMENT_TLS` is disabled and `MANAGEMENT_ADDR` binds beyond loopback (including the container default `:9090`, which listens on every container interface), Aegis logs a startup warning and shows a banner on the dashboard. The warning clears only when the listener itself stops serving plaintext to other machines: bind `MANAGEMENT_ADDR` to a loopback address, or enable native management TLS as below. Publishing the port on a loopback host address (the Compose default `127.0.0.1:9090:9090` mapping) does not change the container-side bind, so it does not clear the banner, and a TLS-terminating proxy protects the traffic while leaving the banner in place — Aegis cannot verify encryption that happens outside the listener.
 
-There are two supported paths:
+There are three supported paths:
 
-1. **An existing HTTPS reverse proxy.** Give management its own DNS hostname and trusted certificate. Route it directly to the separate management listener on port 9090, preserving the browser's Host header, including its port when applicable. Keep the backend private and reachable only by that proxy. The browser must use the HTTPS hostname. Do not publish management paths through Aegis's protected application listeners. This path can provide HTTPS for first-run setup.
-2. **Native management HTTPS.** First complete setup through the local browser or the existing HTTPS management proxy. In Certificates, upload or request a valid certificate covering the management DNS name. A public CA certificate can be obtained using Cloudflare DNS-01 without an existing public application route. Then enable native management TLS as described below.
+1. **HTTPS from the first start (`MANAGEMENT_TLS=auto`).** This works for a new installation with no certificate and no extra script. Create a deployment-local overlay named `compose.management-tls.yaml`:
 
-Native TLS selects a valid certificate from PostgreSQL by management SNI, independently of application hostname assignments. It does not mint an automatic bootstrap/self-signed certificate. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
+```yaml
+services:
+  app:
+    environment:
+      MANAGEMENT_TLS: "auto"
+```
+
+Set a LAN binding in the deployment's `.env`, replacing the example with the Docker host's actual address:
+
+```dotenv
+MANAGEMENT_PUBLISH=192.168.1.10:9090
+```
+
+Start with the overlay:
+
+```sh
+docker compose -f compose.yaml -f compose.management-tls.yaml up -d --wait app
+```
+
+Open `https://192.168.1.10:9090` or `https://<server name>:9090`. On the first start Aegis creates one self-signed certificate and stores its private key encrypted in PostgreSQL with the deployment's encryption key, so every replica serves the same certificate and a restart reuses it. The certificate is valid for `localhost`, the container host name and loopback or interface addresses; a browser that reaches the host through an address the container cannot see still shows the warning and lets you continue. It is renewed automatically inside the last 30 days of its 365-day life. A plain HTTP visit to the same port gets a redirect to `https://` on the same host and port and never serves the sign-in page or accepts a password. The Secure session cookie rule is unchanged, the plaintext-listener banner does not appear in this mode, and the container health check follows the mode.
+
+**Browser warning.** A browser warns once per device that the certificate is not trusted, or that the name does not match the address (`Your connection is not private` or `Potential Security Risk Ahead`). Before accepting, compare the certificate's SHA-256 fingerprint with the one Aegis logs when it issues the certificate:
+
+```sh
+docker compose logs app | grep fingerprint_sha256
+openssl s_client -connect 192.168.1.10:9090 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256
+```
+
+Both print colon-separated hex, also available in the browser's certificate viewer. Proceed only when they match.
+
+**Replacing the self-signed certificate.** Upload or request a certificate covering the management DNS name (an internal CA your devices trust for a LAN-only name, or Cloudflare DNS-01 for a public name without an application route). Aegis uses a matching stored certificate on the next configuration refresh without a restart for connections that send that name; the self-signed certificate remains the fallback for IP-address visits and other names. Upload the certificate under Certificates, then open `https://<management-name>:9090`. To require a stored certificate and never fall back to the self-signed one, use `MANAGEMENT_TLS=true` below. Continue using the overlay and `.env` when updating the deployment.
+
+2. **An existing HTTPS reverse proxy.** Give management its own DNS hostname and trusted certificate. Route it directly to the separate management listener on port 9090, preserving the browser's Host header, including its port when applicable. Keep the backend private and reachable only by that proxy. The browser must use the HTTPS hostname. Do not publish management paths through Aegis's protected application listeners. This path can provide HTTPS for first-run setup.
+3. **Native management HTTPS with a stored certificate only (`MANAGEMENT_TLS=true`).** First complete setup through the local browser or the existing HTTPS management proxy. In Certificates, upload or request a valid certificate covering the management DNS name. A public CA certificate can be obtained using Cloudflare DNS-01 without an existing public application route. Then enable native management TLS as described below.
+
+`MANAGEMENT_TLS=true` selects a valid certificate from PostgreSQL by management SNI, independently of application hostname assignments, and never mints a self-signed certificate. Keep your initial management access available until a matching certificate is stored and the HTTPS listener has been verified.
 
 Create a deployment-local overlay named `compose.management-tls.yaml`:
 
@@ -162,7 +196,7 @@ Agent (MCP) access enforces its own transport rule: `/mcp` requires HTTPS unless
 On the default Compose deployment that rule has a consequence which surprises host-side agents. The management listener is published on `127.0.0.1:9090`, but a client on the Docker host connects through that published port, and inside the app container the peer is the Docker bridge network's gateway address (for example `172.31.0.1`), never `127.0.0.1`. A plaintext `http://127.0.0.1:9090/mcp` therefore returns `403 {"error":"HTTPS is required for agent access"}` on an otherwise default install. That is the transport rule working as designed, not a broken key; the dashboard on the same URL has no such rule. The same applies to any agent that reaches the listener across a Docker network. There are two supported paths:
 
 1. **Give the agent a genuine loopback peer.** Run the agent so its connection to the management listener is loopback from the listener's point of view: attach the agent container to the app container's network namespace (`docker run --network container:<app container from docker compose ps> ...`, with the MCP client pointed at `http://127.0.0.1:9090/mcp`), or run the deployment's app service on the host network with the management listener bound to a loopback address (`network_mode: host` with `MANAGEMENT_ADDR=127.0.0.1:9090`) so a host-side agent's loopback connection reaches the listener directly. The agent key's source object then names the loopback address.
-2. **Enable native management TLS.** The supported route for a host-side agent without changing the deployment's networking: complete setup, store a certificate covering the management name, enable `MANAGEMENT_TLS` with the overlay above, and point the MCP client at `https://<management-host>:9090/mcp`. With native TLS the transport rule passes from any source, including host-side clients through the published port. Terminating TLS in front of a bridge-published listener does not satisfy the rule — an HTTPS proxy forwarding plaintext HTTP to the container still arrives as a plaintext connection from a non-loopback peer and is refused, exactly as a fronting proxy does not clear the plaintext-listener warning above. Terminate TLS on the listener itself.
+2. **Enable native management TLS.** The supported route for a host-side agent without changing the deployment's networking: enable `MANAGEMENT_TLS` (`auto` or `true`) with the overlay above, store a certificate covering the management name for any client that verifies certificates, and point the MCP client at `https://<management-host>:9090/mcp`. With native TLS the transport rule passes from any source, including host-side clients through the published port. Terminating TLS in front of a bridge-published listener does not satisfy the rule — an HTTPS proxy forwarding plaintext HTTP to the container still arrives as a plaintext connection from a non-loopback peer and is refused, exactly as a fronting proxy does not clear the plaintext-listener warning above. Terminate TLS on the listener itself.
 
 Whichever path you use, the agent key's source object must name the address Aegis actually sees ([agent setup](agent-access.md#setup)). On the default Compose deployment with a published management port that is the bridge network's gateway address — find it with `docker network inspect <compose project>_default` (the `Gateway` under `IPAM.Config`; `docker network ls` lists the names); an agent sharing the app container's network namespace appears as the loopback address instead. That gateway address is not guaranteed stable across network recreation — `docker compose down` removes `<project>_default` and a later `up` may draw a different subnet — so re-check it, and update the address object if it changed, after recreating the deployment.
 
@@ -205,7 +239,7 @@ The image runs as UID/GID 10001 by default and supports platform-assigned non-ro
 | `HTTP_ADDR`                                   | `:8080`                                                                                                             |
 | `HTTPS_ADDR`                                  | `:8443`                                                                                                             |
 | `MANAGEMENT_ADDR`                             | `:9090`                                                                                                             |
-| `MANAGEMENT_TLS`                              | `false`; native HTTPS requires a previously stored matching certificate                                             |
+| `MANAGEMENT_TLS`                              | `false`; `true` needs a previously stored matching certificate; `auto` serves HTTPS from the first start with a stored matching certificate or a self-signed fallback stored encrypted in PostgreSQL (see [remote HTTPS management](#remote-https-management)) |
 | `PROXY_PROTOCOL`                              | `false`; when set, the public HTTP and HTTPS listeners require a PROXY protocol v1/v2 header on every connection (see [headers and CIDRs](headers-and-cidrs.md)) |
 | `MANAGED_ENGINE_MEMORY`                       | `4294967296`; memory budget for compiled managed-signature engines, 67108864–68719476736 bytes (see below)          |
 | `RULE_FEED_SOURCE_LIMIT`                      | `2000`; rules a rule-feed source may grow to, 1–2000 (see below)                                                    |
