@@ -269,6 +269,9 @@ const assert = require("node:assert/strict"),
         await page.evaluate(async (next) => {
           document.documentElement.dataset.theme = next;
           await new Promise((resolve) => requestAnimationFrame(resolve));
+          // Let the 150 ms colour transitions finish so the capture shows the
+          // settled theme, not buttons frozen mid-transition.
+          await new Promise((resolve) => setTimeout(resolve, 250));
         }, theme);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > window.innerWidth + 1,
