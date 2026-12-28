@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Helpers that verify a running image serves the built dashboard.
 
-A source copy carries only internal/app/assets/placeholder.html and serves that
-small page until `make dashboard` generates the real dashboard files. A
-release image must never carry or serve the placeholder, so the image checks
+A source copy carries a placeholder page and its stylesheet and serves them
+until `make dashboard` generates the real dashboard files. A release image
+must never carry or serve the placeholder, so the image checks
 call these helpers on the console page, its content-hashed assets and the help
 pages. Each check raises AssertionError naming the reason when the image is not
 serving the generated dashboard.

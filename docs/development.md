@@ -36,11 +36,11 @@ The generated files below are written by `npm run build` from the locked `web/pa
 
 Files that stay in the repository:
 
-- `internal/app/assets/placeholder.html` — the small placeholder page the management console serves until the dashboard is built; the Docker build removes it and the image checks refuse a release image that contains or serves it
+- `internal/app/assets/placeholder.html` and `internal/app/assets/placeholder.css` — the small placeholder page the management console serves until the dashboard is built, styled from the shared design tokens; the Docker build removes both files and the image checks refuse a release image that contains or serves the placeholder
 - `web/index.html`, `web/src/` (including `style.css`, `help.css` and `help-topics.json`), `web/scripts/build-help.mjs`, `web/package.json` and `web/package-lock.json`
 - `docs/glossary.md` — generated from `web/src/help-topics.json` by `node web/scripts/build-help.mjs --docs` and checked with `--check`; it stays committed as documentation
 
-In a fresh copy without Node, `go build`, `go vet` and `go test` work and the console serves the placeholder page. Every workflow that needs the real dashboard files builds them first from the locked packages.
+In a fresh copy without Node, `go build`, `go vet` and `go test` work and the console serves the placeholder page and its stylesheet. Every workflow that needs the real dashboard files builds them first from the locked packages.
 
 Run `BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:applications` for the isolated Applications fixture after `make dashboard`. It serves the built assets and intercepts APIs with synthetic data; it does not contact a deployment. It checks effective component modes, CIDR scopes, routing/TLS states, search/filtering, scoped traffic, request-to-exception drafting and saves, missing data, stale navigation replies, escaping, responsive layouts and themes. Screenshots default to `/tmp/aegis-applications-ui`.
 

@@ -25,10 +25,12 @@ COPY docs/management-api/ docs/management-api/
 COPY rules/community/ rules/community/
 COPY rules/application-presets/ rules/application-presets/
 COPY --from=dashboard /build/internal/app/assets/ internal/app/assets/
-# The placeholder page is for source builds; a release image must serve the
-# generated dashboard only, so refuse to build if it is still present.
-RUN rm -f internal/app/assets/placeholder.html \
+# The placeholder page and its stylesheet are for source builds; a release
+# image must serve the generated dashboard only, so refuse to build if either
+# is still present.
+RUN rm -f internal/app/assets/placeholder.html internal/app/assets/placeholder.css \
     && test ! -e internal/app/assets/placeholder.html \
+    && test ! -e internal/app/assets/placeholder.css \
     && test -s internal/app/assets/app.js \
     && test -s internal/app/assets/index.html
 ARG TARGETOS

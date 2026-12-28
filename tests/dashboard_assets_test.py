@@ -9,6 +9,7 @@ helpers the image checks use and the repository wiring that keeps the
 placeholder out of a release image.
 """
 import http.server
+import re
 import subprocess
 import threading
 import unittest
@@ -19,6 +20,8 @@ import dashboard_assets
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "internal" / "app" / "assets"
 PLACEHOLDER = ASSETS / "placeholder.html"
+PLACEHOLDER_CSS = ASSETS / "placeholder.css"
+STYLE_SOURCE = ROOT / "web" / "src" / "style.css"
 DOCKERFILE = ROOT / "Dockerfile"
 GITIGNORE = ROOT / ".gitignore"
 DOCKERIGNORE = ROOT / ".dockerignore"
@@ -45,6 +48,29 @@ REAL_ASSETS = {
     ).encode(),
     "/help.css": b"main { padding: 1rem; }\n" * 40,
 }
+
+
+def css_block(css: str, marker: str) -> str:
+    """Return the inside of the CSS block opened right after marker."""
+    start = css.index(marker) + len(marker)
+    depth = 1
+    for index in range(start, len(css)):
+        if css[index] == "{":
+            depth += 1
+        elif css[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return css[start:index]
+    raise AssertionError(f"unterminated CSS block after {marker!r}")
+
+
+def css_declarations(block: str) -> dict[str, str]:
+    """Return the --name: value declarations of a CSS block, whitespace collapsed."""
+    body = re.sub(r"/\*.*?\*/", "", block, flags=re.DOTALL)
+    return {
+        name: " ".join(value.split())
+        for name, value in re.findall(r"(--[a-z0-9-]+)\s*:\s*([^;]+);", body)
+    }
 
 
 class AssetServer:
@@ -148,6 +174,34 @@ class RepositoryWiring(unittest.TestCase):
         placeholder = PLACEHOLDER.read_text(encoding="utf-8")
         self.assertIn(dashboard_assets.PLACEHOLDER_MARKER, placeholder)
         self.assertIn("make dashboard", placeholder)
+        self.assertIn('<meta name="color-scheme" content="light dark" />', placeholder)
+        self.assertIn('<link rel="stylesheet" href="placeholder.css" />', placeholder)
+        self.assertNotIn("<style", placeholder)
+        self.assertNotIn("style=", placeholder)
+        self.assertTrue((ASSETS / "placeholder.css").is_file())
+
+    def test_placeholder_stylesheet_uses_the_shared_design_tokens(self) -> None:
+        source = STYLE_SOURCE.read_text(encoding="utf-8")
+        declared = PLACEHOLDER_CSS.read_text(encoding="utf-8")
+        light_source = css_block(source, ":root {")
+        dark_source = css_block(source, ':root[data-theme="dark"] {')
+        light = css_declarations(light_source)
+        dark = css_declarations(dark_source)
+        light_placeholder = css_declarations(css_block(declared, ":root {"))
+        dark_placeholder = css_declarations(css_block(declared, "@media (prefers-color-scheme: dark) {"))
+        self.assertTrue(light_placeholder)
+        self.assertTrue(dark_placeholder)
+        self.assertLessEqual(set(dark_placeholder), set(light_placeholder))
+        for name in light_placeholder:
+            with self.subTest(theme="light", token=name):
+                self.assertIn(name, light, f"{name} is not a shared design token")
+                self.assertEqual(light_placeholder[name], light[name])
+        for name in dark_placeholder:
+            with self.subTest(theme="dark", token=name):
+                self.assertIn(name, dark, f"{name} has no dark value in the shared tokens")
+                self.assertEqual(dark_placeholder[name], dark[name])
+        for name in ("--surface", "--surface-raised", "--surface-sunken", "--text-primary", "--text-secondary", "--line"):
+            self.assertIn(name, dark_placeholder, f"{name} needs a dark theme value")
 
     def test_built_files_are_ignored_by_git_and_docker(self) -> None:
         gitignore = GITIGNORE.read_text(encoding="utf-8").splitlines()
@@ -155,8 +209,9 @@ class RepositoryWiring(unittest.TestCase):
         for name in BUILT_FILES:
             self.assertIn(f"/internal/app/assets/{name}", gitignore)
             self.assertIn(f"internal/app/assets/{name}", dockerignore)
-        self.assertNotIn("/internal/app/assets/placeholder.html", gitignore)
-        self.assertNotIn("internal/app/assets/placeholder.html", dockerignore)
+        for name in ("placeholder.html", "placeholder.css"):
+            self.assertNotIn(f"/internal/app/assets/{name}", gitignore)
+            self.assertNotIn(f"internal/app/assets/{name}", dockerignore)
 
     def test_only_the_placeholder_is_tracked_in_the_assets_directory(self) -> None:
         if not (ROOT / ".git").exists():
@@ -168,7 +223,10 @@ class RepositoryWiring(unittest.TestCase):
         if result.returncode:
             self.skipTest("git index not readable")
         tracked = sorted(line for line in result.stdout.splitlines() if line)
-        self.assertEqual(tracked, ["internal/app/assets/placeholder.html"])
+        self.assertEqual(
+            tracked,
+            ["internal/app/assets/placeholder.css", "internal/app/assets/placeholder.html"],
+        )
 
     def test_docker_build_generates_assets_and_removes_the_placeholder(self) -> None:
         text = DOCKERFILE.read_text(encoding="utf-8")
@@ -184,10 +242,16 @@ class RepositoryWiring(unittest.TestCase):
             "COPY --from=dashboard /build/internal/app/assets/ internal/app/assets/",
             backend_stage,
         )
-        removal = backend_stage.index("rm -f internal/app/assets/placeholder.html")
-        self.assertGreater(removal, backend_stage.index("COPY --from=dashboard"))
-        self.assertLess(removal, backend_stage.index("go build -trimpath"))
-        self.assertIn("test ! -e internal/app/assets/placeholder.html", backend_stage)
+        build = backend_stage.index("go build -trimpath")
+        copy = backend_stage.index("COPY --from=dashboard")
+        removal = backend_stage.index(
+            "RUN rm -f internal/app/assets/placeholder.html internal/app/assets/placeholder.css"
+        )
+        self.assertGreater(removal, copy)
+        self.assertLess(removal, build)
+        for name in ("placeholder.html", "placeholder.css"):
+            with self.subTest(placeholder=name):
+                self.assertIn(f"test ! -e internal/app/assets/{name}", backend_stage[removal:build])
 
     def test_browser_suites_build_the_dashboard_before_using_it(self) -> None:
         text = (WORKFLOWS / "browser-suites.yml").read_text(encoding="utf-8")
@@ -236,6 +300,7 @@ class RepositoryWiring(unittest.TestCase):
             self.assertIn(f"`internal/app/assets/{name}`", section)
         for committed in (
             "`internal/app/assets/placeholder.html`",
+            "`internal/app/assets/placeholder.css`",
             "`web/index.html`",
             "`web/src/`",
             "`web/package.json`",

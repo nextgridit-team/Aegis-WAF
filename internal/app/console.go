@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	consoleHashLength  = 16
-	consolePageCache   = "no-cache"
-	consoleAssetCache  = "public, max-age=31536000, immutable"
-	consoleIndex       = "index.html"
-	consolePlaceholder = "placeholder.html"
+	consoleHashLength     = 16
+	consolePageCache      = "no-cache"
+	consoleAssetCache     = "public, max-age=31536000, immutable"
+	consoleIndex          = "index.html"
+	consolePlaceholder    = "placeholder.html"
+	consolePlaceholderCSS = "placeholder.css"
 )
 
 type consoleAsset struct {
@@ -92,6 +93,7 @@ func newConsoleHandler(fsys fs.FS) (*consoleServer, error) {
 		return nil, fmt.Errorf("console index.html is missing")
 	}
 	delete(files, consolePlaceholder)
+	delete(files, consolePlaceholderCSS)
 	page := index.content
 	hashed := make(map[string]string, 2)
 	for _, name := range []string{"app.js", "style.css"} {

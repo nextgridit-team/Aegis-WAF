@@ -217,6 +217,18 @@ func TestManagementConsoleKeepsSecurityHeaders(t *testing.T) {
 		if !strings.Contains(page.Body.String(), "make dashboard") {
 			t.Fatalf("page has no hashed app.js and is not the placeholder: %s", page.Body.String())
 		}
+		link := regexp.MustCompile(`<link rel="stylesheet" href="([^"]+\.css)"`).FindStringSubmatch(page.Body.String())
+		if len(link) != 2 {
+			t.Fatalf("placeholder page has no same-origin stylesheet: %s", page.Body.String())
+		}
+		stylePath := link[1]
+		if !strings.HasPrefix(stylePath, "/") {
+			stylePath = "/" + stylePath
+		}
+		style := consoleGet(t.Context(), handler, stylePath, nil)
+		if style.Code != http.StatusOK || style.Header().Get("Cache-Control") != consolePageCache || style.Header().Get("Content-Security-Policy") != csp {
+			t.Fatalf("placeholder stylesheet %s status=%d headers=%v", stylePath, style.Code, style.Header())
+		}
 		return
 	}
 	asset := consoleGet(t.Context(), handler, assetPath, nil)
@@ -235,7 +247,11 @@ func TestManagementConsoleKeepsSecurityHeaders(t *testing.T) {
 func TestConsoleServesPlaceholderUntilDashboardIsBuilt(t *testing.T) {
 	t.Parallel()
 	const placeholder = `<!doctype html><html><body><p>Run <code>make dashboard</code> to build the dashboard.</p></body></html>`
-	handler, err := newConsoleHandler(fstest.MapFS{consolePlaceholder: {Data: []byte(placeholder)}})
+	const placeholderStyle = "body { margin: 0; }"
+	handler, err := newConsoleHandler(fstest.MapFS{
+		consolePlaceholder:    {Data: []byte(placeholder)},
+		consolePlaceholderCSS: {Data: []byte(placeholderStyle)},
+	})
 	if err != nil {
 		t.Fatalf("placeholder assets rejected: %v", err)
 	}
@@ -253,6 +269,13 @@ func TestConsoleServesPlaceholderUntilDashboardIsBuilt(t *testing.T) {
 	if conditional.Code != http.StatusNotModified || conditional.Body.Len() != 0 {
 		t.Fatalf("placeholder conditional status=%d body=%q", conditional.Code, conditional.Body.String())
 	}
+	style := consoleGet(t.Context(), handler, "/"+consolePlaceholderCSS, nil)
+	if style.Code != http.StatusOK || style.Header().Get("Cache-Control") != consolePageCache || style.Header().Get("ETag") == "" {
+		t.Fatalf("placeholder style status=%d headers=%v", style.Code, style.Header())
+	}
+	if style.Body.String() != placeholderStyle {
+		t.Fatalf("placeholder style body=%q", style.Body.String())
+	}
 	for _, target := range []string{"/placeholder.html", "/app.js", "/style.css", "/static/0000000000000000/app.js"} {
 		if got := consoleGet(t.Context(), handler, target, nil); got.Code != http.StatusNotFound {
 			t.Errorf("%s: status=%d", target, got.Code)
@@ -263,19 +286,22 @@ func TestConsoleServesPlaceholderUntilDashboardIsBuilt(t *testing.T) {
 func TestConsoleBuiltAssetsWinOverCommittedPlaceholder(t *testing.T) {
 	t.Parallel()
 	handler, err := newConsoleHandler(fstest.MapFS{
-		consoleIndex:       {Data: []byte(consoleTestIndex)},
-		"app.js":           {Data: []byte("console.log('built');\n")},
-		"style.css":        {Data: []byte("body { color: black; }\n")},
-		consolePlaceholder: {Data: []byte("<!doctype html><title>placeholder</title>")},
+		consoleIndex:          {Data: []byte(consoleTestIndex)},
+		"app.js":              {Data: []byte("console.log('built');\n")},
+		"style.css":           {Data: []byte("body { color: black; }\n")},
+		consolePlaceholder:    {Data: []byte("<!doctype html><title>placeholder</title>")},
+		consolePlaceholderCSS: {Data: []byte("body { margin: 0; }")},
 	})
 	if err != nil {
-		t.Fatalf("built assets with the placeholder file rejected: %v", err)
+		t.Fatalf("built assets with the placeholder files rejected: %v", err)
 	}
 	page := consoleGet(t.Context(), handler, "/", nil)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "/static/") || strings.Contains(page.Body.String(), "placeholder") {
 		t.Fatalf("built page status=%d body=%s", page.Code, page.Body.String())
 	}
-	if got := consoleGet(t.Context(), handler, "/placeholder.html", nil); got.Code != http.StatusNotFound {
-		t.Fatalf("placeholder file served beside built assets: status=%d", got.Code)
+	for _, target := range []string{"/placeholder.html", "/" + consolePlaceholderCSS} {
+		if got := consoleGet(t.Context(), handler, target, nil); got.Code != http.StatusNotFound {
+			t.Fatalf("%s served beside built assets: status=%d", target, got.Code)
+		}
 	}
 }
