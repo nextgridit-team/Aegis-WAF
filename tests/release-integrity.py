@@ -840,6 +840,17 @@ class WorkflowBindingTests(unittest.TestCase):
         self.assertNotIn("$GITHUB_SHA", self.release)
         self.assertContains(self.release, '-f sha="$SOURCE_SHA"', "the descriptor branch base")
 
+    def test_release_publishes_the_schema_channel_descriptor_and_package(self):
+        step = find_step(self.release, "Resolve the community feed channel for this release")
+        self.assertIn("scripts/rule-feed-channel.py", step["run"])
+        self.assertIn('--write-output "$GITHUB_OUTPUT"', step["run"])
+        publish = find_step(self.release, "Publish the signed descriptor branch for merge")
+        self.assertEqual(publish["env"].get("DESCRIPTOR"), "${{ steps.feed.outputs.descriptor }}")
+        self.assertEqual(publish["env"].get("PACKAGE"), "${{ steps.feed.outputs.package }}")
+        self.assertIn('contents/$DESCRIPTOR', publish["run"])
+        self.assertIn('contents/$PACKAGE', publish["run"])
+        self.assertIn('release-assets/community-rules.zip', publish["run"])
+
     def test_signatures_are_verified_under_the_tag_identity(self):
         self.assertGreaterEqual(self.release.count("release\\.yml@refs/tags/"), 3, "cosign identity pins the tag ref")
         self.assertContains(self.release, '--certificate-oidc-issuer', "the OIDC issuer pin")
