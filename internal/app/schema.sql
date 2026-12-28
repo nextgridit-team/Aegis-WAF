@@ -833,11 +833,40 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- Version 61: opt-in rule set watching (#717). A policy may opt in to watch a
+-- Version 62: ACME Renewal Information (RFC 9773) and default certificate
+-- alerts (#872). The ARI columns hold the CA's suggested window, the renewal
+-- time chosen inside it, when the answer was last checked and when to ask
+-- again. A missing, unreachable or invalid answer clears the suggestion so
+-- the existing automatic or manual window applies. Existing installations
+-- are offered the two certificate alert rules through the offer table below
+-- and never receive a rule silently.
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_window_start timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_window_end timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_suggested_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_checked_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_next_check_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_failures integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS certificate_rule_offers(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  decision text NOT NULL CHECK(decision IN ('offered','created','dismissed')),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  decided_by text NOT NULL DEFAULT ''
+);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=62) THEN
+    UPDATE certificates SET ari_next_check_at=now() WHERE origin='acme' AND chain_pem<>'';
+  END IF;
+END $$;
+INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
+
+-- Version 63: opt-in rule set watching (#717). A policy may opt in to watch a
 -- newer bundled rule set beside its current one for a bounded window before
 -- the policy switches to it. The setting names the window, the traffic floor
 -- and the result that allows the switch; one watch row records each run and
 -- its grouped comparison counts, and samples keep recent differences.
+-- Numbered 63 because rule provenance (#557) claims 61 and certificate renewal
+-- information (#872) claims 62 on the default branch.
 CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
   policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
   enabled boolean NOT NULL DEFAULT false,
@@ -885,5 +914,4 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
   candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
-INSERT INTO schema_version VALUES (61) ON CONFLICT DO NOTHING;
-
+INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
