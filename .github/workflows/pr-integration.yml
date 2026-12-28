@@ -21,9 +21,10 @@ jobs:
     needs: scope
     if: ${{ always() && needs.scope.outputs.documentation-only != 'true' }}
     runs-on: ubuntu-latest
-    # Measured suite duration is at most 15 minutes. The Go timeout is 25
-    # minutes so a stuck run dumps goroutines before this 30-minute job kill.
-    timeout-minutes: 30
+    # The suite takes 15 to 35 minutes, depending on the runner. The Go timeout
+    # is 45 minutes so a stuck run dumps goroutines before this 55-minute job
+    # kill. #932 splits the suite into parts and lowers both again.
+    timeout-minutes: 55
     env:
       TEST_REDIS_ADDRESS: 127.0.0.1:6379
       TEST_DATABASE_URL: postgres://aegis_ci:ci-test-only@127.0.0.1:5432/aegis_ci?sslmode=disable
@@ -58,7 +59,7 @@ jobs:
           go test -count=1 -run TestAgentManagementContractMatchesAreaFiles ./internal/app/
           go vet ./...
       - name: PostgreSQL integration and race checks
-        run: go test -race -count=1 -timeout=25m ./...
+        run: go test -race -count=1 -timeout=45m ./...
   matrix-part-1:
     name: Matrix tests part 1 without race
     needs: scope
