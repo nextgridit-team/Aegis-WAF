@@ -183,6 +183,13 @@ const baseSuggestions = () => [
     assert.equal(
       await page
         .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Alerts", exact: true })
+        .getAttribute("aria-current"),
+      "true",
+    );
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Alerts pages" })
         .getByRole("link", { name: "Suggestions", exact: true })
         .getAttribute("aria-current"),
       "page",
