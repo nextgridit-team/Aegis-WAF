@@ -10,9 +10,8 @@ One person reads the README and every guide in `docs/` from start to end as one 
 2. Retake the screenshots used by the README and current guides with one command:
 
    ```sh
-   make dashboard
    npm --prefix tests ci
-   make doc-screenshots        # runs tests/doc-screenshots.cjs
+   make doc-screenshots        # builds the dashboard and runs tests/doc-screenshots.cjs
    ```
 
    The command serves the built dashboard bundle with made-up data (`example.com` hostnames, documentation addresses and a synthetic operator), captures the fixed filenames and viewport sizes in `tests/doc-screenshots.cjs` (`SIZES`), and reports unknown API endpoints and browser errors. Set `BROWSER_EXECUTABLE` if needed; `--out <dir>` writes elsewhere for review. Never edit a screenshot by hand or copy an older one forward without checking it still shows the interface. The [screenshot provenance](screenshots/README.md) page lists the current set and the dated evidence captures that are kept on purpose.

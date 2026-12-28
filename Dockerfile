@@ -5,7 +5,12 @@ WORKDIR /build/web
 COPY web/package*.json ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+RUN npm run build \
+    && test -s ../internal/app/assets/app.js \
+    && test -s ../internal/app/assets/style.css \
+    && test -s ../internal/app/assets/help.css \
+    && test -s ../internal/app/assets/help.html \
+    && test -s ../internal/app/assets/index.html
 
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS backend
 ARG GOPROXY=https://proxy.golang.org,direct
@@ -20,6 +25,14 @@ COPY docs/management-api/ docs/management-api/
 COPY rules/community/ rules/community/
 COPY rules/application-presets/ rules/application-presets/
 COPY --from=dashboard /build/internal/app/assets/ internal/app/assets/
+# The placeholder page and its stylesheet are for source builds; a release
+# image must serve the generated dashboard only, so refuse to build if either
+# is still present.
+RUN rm -f internal/app/assets/placeholder.html internal/app/assets/placeholder.css \
+    && test ! -e internal/app/assets/placeholder.html \
+    && test ! -e internal/app/assets/placeholder.css \
+    && test -s internal/app/assets/app.js \
+    && test -s internal/app/assets/index.html
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOHOSTARCH)}" \
