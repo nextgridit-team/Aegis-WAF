@@ -4,7 +4,7 @@ import type { PolicyFormContext, PolicySection } from "./types";
 
 export function markup(c: PolicyFormContext) {
   const { esc, spec } = c;
-  return `<label class="field">Deception traps (JSON)<textarea name="deception" aria-label="Deception traps (JSON)" rows="5">${esc(JSON.stringify(spec.deception || { traps: [] }, null, 2))}</textarea></label><small>Example: {"traps":[{"path_pattern":"/.env"}]}. Decoy routes the gateway answers itself; every hit scores the trap_path client-risk signal. Maximum 32 traps, and a decoy route never forwards upstream.</small>`;
+  return `<label class="field">Deception traps (JSON)<textarea name="deception" class="mono" aria-label="Deception traps (JSON)" rows="5">${esc(JSON.stringify(spec.deception || { traps: [] }, null, 2))}</textarea></label><small>Example: {"traps":[{"path_pattern":"/.env"}]}. Decoy routes the gateway answers itself; every hit scores the trap_path client-risk signal. Maximum 32 traps, and a decoy route never forwards upstream.</small>`;
 }
 
 export function mount(form: HTMLFormElement, c: PolicyFormContext) {
