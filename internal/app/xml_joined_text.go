@@ -33,6 +33,11 @@ import (
 // it. A multipart file part contributes every text run of its document,
 // whatever the raw content holds, because no pass scores the part's content
 // at all.
+//
+// One read contributes at most the policy's argument limit values — the
+// same per-value bound the document confirmation reader follows — so a
+// document with many distinct text runs keeps the values read so far and
+// the request keeps flowing.
 
 // xmlJoinedTextChain names the transformation from a raw request value to
 // its joined element text in the decoded evidence.
@@ -59,15 +64,19 @@ func xmlTextCandidate(data []byte) bool {
 // candidates found so far, the values already walked and whether a bound was
 // hit before a value could be read completely.
 type xmlTextWalk struct {
-	out   []decodeCandidate
-	seen  map[string]bool
-	limit bool
-	chain []string
+	out        []decodeCandidate
+	seen       map[string]bool
+	limit      bool
+	chain      []string
+	valueLimit int
 }
 
-// newXMLTextWalk starts a walk over the plain request values.
-func newXMLTextWalk() *xmlTextWalk {
-	return &xmlTextWalk{seen: map[string]bool{}, chain: []string{xmlJoinedTextChain}}
+// newXMLTextWalk starts a walk over the plain request values. valueLimit is
+// the per-read value bound, the same per-value bound the document
+// confirmation reader follows; a zero value is treated as the tightest
+// bound, never as no bound.
+func newXMLTextWalk(valueLimit int) *xmlTextWalk {
+	return &xmlTextWalk{seen: map[string]bool{}, chain: []string{xmlJoinedTextChain}, valueLimit: max(valueLimit, 1)}
 }
 
 // value walks one request value under the plain joined-text chain: the
@@ -116,13 +125,15 @@ func xmlFilePartValues(read aegisXMLRead) []string {
 // could be read completely: the tight joins of cut text, and the further
 // values extra selects from the same read. The value is transcoded from a
 // byte-order mark or UTF-16 first — the same text a DOM reader parses — and
-// the parse reads the transcoded bytes.
+// the parse reads the transcoded bytes. The read follows the walk's
+// per-read value bound: a document past it keeps the values read so far,
+// and only the depth bound below records an incomplete inspection.
 func (w *xmlTextWalk) document(name, field, value string, chain []string, extra func(aegisXMLRead) []string) {
 	data := utf8Text([]byte(value))
 	if !xmlTextCandidate(data) {
 		return
 	}
-	read, err := readAegisXML(bytes.NewReader(data), aegisXMLLimits{maxDepth: xmlTextMaxDepth})
+	read, err := readAegisXML(bytes.NewReader(data), aegisXMLLimits{maxDepth: xmlTextMaxDepth, valueLimit: w.valueLimit})
 	further := extra(read)
 	if err != nil {
 		if errors.Is(err, errAegisXMLDepth) {
@@ -155,14 +166,16 @@ func (w *xmlTextWalk) document(name, field, value string, chain []string, extra 
 // decode pass itself unwrapped (a Base64 layer produces a value an
 // application can read through a DOM like any other). The reference-spelled
 // element text and attribute values of every value are contributed as well,
-// and a file part's document contributes every text run. limit is true when
-// a bound was hit before the values could be read completely.
-func xmlTextCandidates(tx types.Transaction, r *http.Request, body []byte, decoded []decodeCandidate) (out []decodeCandidate, limit bool) {
+// and a file part's document contributes every text run. Each read
+// contributes at most valueLimit values, the policy's argument limit.
+// limit is true when a bound was hit before the values could be read
+// completely.
+func xmlTextCandidates(tx types.Transaction, r *http.Request, body []byte, decoded []decodeCandidate, valueLimit int) (out []decodeCandidate, limit bool) {
 	state, ok := tx.(plugintypes.TransactionState)
 	if !ok {
 		return nil, true
 	}
-	w := newXMLTextWalk()
+	w := newXMLTextWalk(valueLimit)
 	walkedArgs := xmlArgumentValues(w, state.Variables())
 	xmlCookieValues(w, state.Variables())
 	xmlHeaderValues(w, state.Variables(), walkedArgs)
@@ -170,7 +183,7 @@ func xmlTextCandidates(tx types.Transaction, r *http.Request, body []byte, decod
 	for _, candidate := range decoded {
 		w.derived(candidate)
 	}
-	fileOut, fileLimit := xmlFileTextCandidates(r, body)
+	fileOut, fileLimit := xmlFileTextCandidates(r, body, valueLimit)
 	return append(w.out, fileOut...), w.limit || fileLimit
 }
 
@@ -234,16 +247,17 @@ func xmlPathValues(w *xmlTextWalk, variables plugintypes.TransactionVariables, r
 // xmlFileTextCandidates returns the joined element text of the content of
 // every multipart file part, as decode-engine candidates under the field
 // FILES:<part name>. body is the inspected body prefix, already bounded by
-// the request body limit and the part count the multipart layer enforces, so
-// this walk adds no bound of its own. A part the engine reads as a form field
-// is an argument already and is walked with the arguments. limit is true when
-// a bound was hit before the values could be read completely.
-func xmlFileTextCandidates(r *http.Request, body []byte) (out []decodeCandidate, limit bool) {
+// the request body limit and the part count the multipart layer enforces;
+// each part's read follows the walk's per-read value bound, the policy's
+// argument limit. A part the engine reads as a form field is an argument
+// already and is walked with the arguments. limit is true when a bound was
+// hit before the values could be read completely.
+func xmlFileTextCandidates(r *http.Request, body []byte, valueLimit int) (out []decodeCandidate, limit bool) {
 	reader, ok := xmlMultipartReader(r, body)
 	if !ok {
 		return nil, false
 	}
-	w := newXMLTextWalk()
+	w := newXMLTextWalk(valueLimit)
 	for {
 		part, err := reader.NextRawPart()
 		if err != nil {

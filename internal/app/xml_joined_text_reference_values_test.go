@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -134,7 +135,10 @@ func TestXMLReferenceValuesInspected(t *testing.T) {
 		refused(t, "form field with a second value", r, "ARGS:xml")
 	})
 	t.Run("argument value past the document reader's bound", func(t *testing.T) {
-		big := "<note>" + strings.Repeat("<t>orchard notes for the fruit trade</t>", 1700) +
+		// The padding runs end in a space, so the value's element text stays
+		// split; the payload run is a single run past the size bound.
+		pad := strings.Repeat("orchard notes for the fruit trade ", 470)
+		big := "<note>" + strings.Repeat("<t>"+pad+"</t>", 5) +
 			"<t>" + xmlReferenceEscape(xmlReferencePayload, "decimal") + "</t></note>"
 		if len(big) <= 64<<10 {
 			t.Fatal("padding too short")
@@ -215,4 +219,85 @@ func TestXMLReferenceValuesDecodeSwitch(t *testing.T) {
 	if _, blocked, _ := a.inspectManaged(runtime, options, r, ip); blocked {
 		t.Error("decoded text inspected with decode inspection off")
 	}
+}
+
+// xmlRunDenseDocument builds a document of many distinct harmless text
+// runs, each ending in a space.
+func xmlRunDenseDocument(runs int) string {
+	var b strings.Builder
+	b.WriteString("<note>")
+	for i := 0; i < runs; i++ {
+		b.WriteString("<t>orchard note " + strconv.Itoa(i) + " </t>")
+	}
+	b.WriteString("</note>")
+	return b.String()
+}
+
+// xmlRunDensePayloadDocument returns the run-dense document with one
+// reference-spelled payload run before the rest.
+func xmlRunDensePayloadDocument(runs int) string {
+	return strings.Replace(xmlRunDenseDocument(runs), "<note>",
+		"<note><t>"+xmlReferenceEscape(xmlReferencePayload, "decimal")+"</t>", 1)
+}
+
+// TestXMLReferenceValuesReadBound checks the per-read value bound: a
+// document of many distinct text runs keeps the request flowing — one read
+// contributes at most the policy's argument limit values, the same
+// per-value bound the document confirmation reader follows — while a value
+// inside the bound is still inspected, in Block and in Observe.
+func TestXMLReferenceValuesReadBound(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	for name, test := range map[string]struct {
+		mode    string
+		mutate  func(*managedSignatureOptions)
+		payload bool
+	}{
+		"benign run-dense file part":                                 {mode: "block", mutate: nil, payload: false},
+		"benign run-dense file part with a tightened argument limit": {mode: "block", mutate: func(o *managedSignatureOptions) { o.ArgumentLimit = 100 }, payload: false},
+		"payload inside the bound":                                   {mode: "block", mutate: nil, payload: true},
+		"run-dense file part in observe":                             {mode: "observe", mutate: nil, payload: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, runtime, options := proseRuntime(t, test.mode, test.mutate)
+			document := xmlRunDenseDocument(20000)
+			if test.payload {
+				document = xmlRunDensePayloadDocument(20000)
+			}
+			r := xmlFilePartRequest(`form-data; name="doc"; filename="d.xml"`, "application/xml", document)
+			result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+			if test.payload {
+				if test.mode == "block" {
+					if !blocked || status != http.StatusForbidden || !slices.Contains(result.RuleIDs, 942100) {
+						t.Errorf("value inside the bound not inspected: blocked=%v status=%d rules=%v", blocked, status, result.RuleIDs)
+					}
+				} else if blocked || !slices.Contains(result.RuleIDs, 942100) {
+					t.Errorf("run-dense file part not inspected in observe: blocked=%v rules=%v decoded=%+v", blocked, result.RuleIDs, result.Decoded)
+				}
+				if !decodedFieldHasChain(result.Decoded, "FILES:doc") {
+					t.Errorf("decoded evidence missing: %+v", result.Decoded)
+				}
+				return
+			}
+			if blocked || result.Inspection == "literal_limit" {
+				t.Errorf("run-dense file part refused: blocked=%v status=%d inspection=%s rules=%v",
+					blocked, status, result.Inspection, result.RuleIDs)
+			}
+		})
+	}
+	t.Run("benign run-dense form value", func(t *testing.T) {
+		a, runtime, options := proseRuntime(t, "block", func(o *managedSignatureOptions) { o.ArgumentLimit = 100 })
+		var document strings.Builder
+		document.WriteString("<note>")
+		for i := 0; i < 5000; i++ {
+			document.WriteString("<t>" + xmlReferenceEscape("it's note "+strconv.Itoa(i), "decimal") + " </t>")
+		}
+		document.WriteString("</note>")
+		body := "xml=" + url.QueryEscape(document.String())
+		r := advisoryRequest(http.MethodPost, "/import", "application/x-www-form-urlencoded", body)
+		result, blocked, status := a.inspectManaged(runtime, options, r, ip)
+		if blocked || result.Inspection == "literal_limit" {
+			t.Errorf("run-dense form value refused: blocked=%v status=%d inspection=%s rules=%v",
+				blocked, status, result.Inspection, result.RuleIDs)
+		}
+	})
 }
