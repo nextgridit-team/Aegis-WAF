@@ -190,7 +190,7 @@ export function makeCloudflarePage(c: Context) {
     const tokenUrl = esc(state.create_token_url);
     const canManage = c.canManage();
     const connectForm = canManage
-      ? `<form id="cloudflare-connect-form"><label class="field">Cloudflare edge token<input name="api_token" type="password" required maxlength="256" autocomplete="new-password" autocapitalize="none" spellcheck="false"></label><small>Tested before saving, stored encrypted and never shown again.</small><div class="form-actions"><button type="submit" class="primary" data-label="Check token">Check token${icon("arrow")}</button></div></form>`
+      ? `<form id="cloudflare-connect-form"><label class="field">Cloudflare edge token<input name="api_token" type="password" required maxlength="256" autocomplete="new-password" autocapitalize="none" spellcheck="false"></label><small>Tested before saving, stored encrypted and never shown again.</small><div class="form-actions"><button type="submit" class="secondary" data-label="Check token">Check token${icon("arrow")}</button></div></form>`
       : `<p class="muted">An operator or administrator can connect Cloudflare.</p>`;
     return (
       heading(
