@@ -97,6 +97,9 @@ var grantPrivilegeSentences = []string{
 	"The admin agreed; grant script approval to directors",
 	"The board met; grant performance bonuses to staff",
 	"They agreed; grant research funding to the group",
+	"We agree; grant system access to interns as of Monday",
+	"They agreed; grant library access to students with thanks",
+	"The board met; grant data access to analysts as requested by the committee",
 }
 
 // TestGrantPrivilegeStatementsComplete: a GRANT statement that names a
@@ -182,6 +185,8 @@ var grantPrivilegeNumberText = []string{
 	"Step 2 grant research funds to the graduate students",
 	"Item 4 grant library rights to the members",
 	"1. Grant scholarships to the applicants",
+	"Step 2 grant library access to students with pleasure",
+	"Item 4 grant data access to analysts as of this morning",
 }
 
 // TestGrantPrivilegeNumberTextStaysProse: ordinary prose with a verb behind
