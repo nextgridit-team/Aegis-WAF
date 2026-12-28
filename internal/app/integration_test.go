@@ -405,12 +405,66 @@ type testCA struct {
 	chain                 string
 	replicas              []*App
 	t                     *testing.T
+	// ACME Renewal Information (RFC 9773) fixture controls.
+	ariEnabled  atomic.Bool
+	ariStatus   atomic.Int64
+	ariStart    atomic.Int64
+	ariEnd      atomic.Int64
+	ariRequests atomic.Int64
+	ariReplaced atomic.Bool
+	ariRetry    atomic.Value
+	ariRaw      atomic.Value
+	ariIDs      []string
+	replaces    []string
 }
 
 func newTestCA(t *testing.T, replicas ...*App) *testCA {
 	ca := &testCA{t: t, replicas: replicas}
+	ca.ariRetry.Store("21600")
+	ca.ariRaw.Store("")
 	ca.server = httptest.NewTLSServer(http.HandlerFunc(ca.serve))
 	return ca
+}
+
+// ariWindow returns the suggested renewal window the fixture serves: the
+// configured range, or two hours from now through four hours from now.
+func (ca *testCA) ariWindow() (time.Time, time.Time) {
+	if start := ca.ariStart.Load(); start != 0 {
+		return time.Unix(start, 0).UTC(), time.Unix(ca.ariEnd.Load(), 0).UTC()
+	}
+	now := time.Now()
+	return now.Add(2 * time.Hour), now.Add(4 * time.Hour)
+}
+
+// serveARI answers renewal-info requests. The caller (serve) already holds
+// ca.mu.
+func (ca *testCA) serveARI(w http.ResponseWriter, r *http.Request) {
+	ca.ariRequests.Add(1)
+	ca.ariIDs = append(ca.ariIDs, strings.TrimPrefix(r.URL.Path, "/renewal-info/"))
+	retry, ok := ca.ariRetry.Load().(string)
+	if !ok {
+		retry = "21600"
+	}
+	w.Header().Set("Retry-After", retry)
+	if status := int(ca.ariStatus.Load()); status != 0 && status != http.StatusOK {
+		w.WriteHeader(status)
+		return
+	}
+	raw, ok := ca.ariRaw.Load().(string)
+	if ok && raw != "" {
+		if _, err := io.WriteString(w, raw); err != nil {
+			return
+		}
+		return
+	}
+	start, end := ca.ariWindow()
+	respond(w, 200, map[string]any{"suggestedWindow": map[string]string{"start": start.Format(time.RFC3339), "end": end.Format(time.RFC3339)}})
+}
+
+func (ca *testCA) recordedReplaces() []string {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	return append([]string(nil), ca.replaces...)
 }
 func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 	ca.mu.Lock()
@@ -440,7 +494,11 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/directory":
-		respond(w, 200, map[string]any{"newNonce": base + "/nonce", "newAccount": base + "/account", "newOrder": base + "/new-order", "meta": map[string]string{"termsOfService": base + "/terms"}})
+		directory := map[string]any{"newNonce": base + "/nonce", "newAccount": base + "/account", "newOrder": base + "/new-order", "meta": map[string]string{"termsOfService": base + "/terms"}}
+		if ca.ariEnabled.Load() {
+			directory["renewalInfo"] = base + "/renewal-info"
+		}
+		respond(w, 200, directory)
 	case "/nonce":
 		w.WriteHeader(200)
 	case "/account":
@@ -455,8 +513,14 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 			Identifiers []struct {
 				Value string `json:"value"`
 			} `json:"identifiers"`
+			Replaces string `json:"replaces"`
 		}
 		decodePayload(&body)
+		ca.replaces = append(ca.replaces, body.Replaces)
+		if body.Replaces != "" && ca.ariReplaced.Load() {
+			respond(w, 409, map[string]any{"type": "urn:ietf:params:acme:error:alreadyReplaced", "detail": "already replaced", "status": 409})
+			return
+		}
 		ca.hosts = nil
 		for _, id := range body.Identifiers {
 			ca.hosts = append(ca.hosts, id.Value)
@@ -512,7 +576,7 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		issuerKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		now := time.Now()
-		issuer := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Test CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+		issuer := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Test CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, SubjectKeyId: []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}}
 		rootDER, _ := x509.CreateCertificate(rand.Reader, issuer, issuer, &issuerKey.PublicKey, issuerKey)
 		leaf := &x509.Certificate{SerialNumber: big.NewInt(ca.orders.Load() + 200), DNSNames: csr.DNSNames, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(90 * 24 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, KeyUsage: x509.KeyUsageDigitalSignature}
 		leafDER, e := x509.CreateCertificate(rand.Reader, leaf, issuer, csr.PublicKey, issuerKey)
@@ -531,6 +595,10 @@ func (ca *testCA) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/pem-certificate-chain")
 		io.WriteString(w, ca.chain)
 	default:
+		if ca.ariEnabled.Load() && strings.HasPrefix(r.URL.Path, "/renewal-info/") {
+			ca.serveARI(w, r)
+			return
+		}
 		http.NotFound(w, r)
 	}
 }

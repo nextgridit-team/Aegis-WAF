@@ -201,3 +201,34 @@ func TestManagementReadToolPerformsGetOnly(t *testing.T) {
 		t.Fatalf("refused management_read attempts changed configuration: objects %d->%d version %d->%d", objectsBefore, objectsAfter, versionBefore, versionAfter)
 	}
 }
+
+// TestManagementReadShowsCertificateRenewalPlan proves the MCP read tool
+// returns the planned renewal time and whether it came from the CA, the
+// default window or a manual window.
+func TestManagementReadShowsCertificateRenewalPlan(t *testing.T) {
+	f := newManagementReadFixture(t)
+	ctx := context.Background()
+	var id int64
+	if e := f.a.db.QueryRow(ctx, `INSERT INTO certificates(name,origin,domains,chain_pem,not_before,not_after,renew_before_days,ari_suggested_at) VALUES('MCP plan','acme','{mcp.test}','chain',now()-interval '40 days',now()+interval '50 days',14,now()+interval '5 days') RETURNING id`).Scan(&id); e != nil {
+		t.Fatal(e)
+	}
+	body := f.read.mustCall("management_read", map[string]any{"method": "GET", "path": "/api/certificates"})
+	var records []struct {
+		ID     int64   `json:"id"`
+		Due    *string `json:"renewal_due_at"`
+		Source *string `json:"renewal_source"`
+	}
+	if e := json.Unmarshal([]byte(body), &records); e != nil {
+		t.Fatalf("management_read response is not the certificate list: %v %.200s", e, body)
+	}
+	for _, record := range records {
+		if record.ID != id {
+			continue
+		}
+		if record.Due == nil || record.Source == nil || *record.Source != "ca" {
+			t.Fatalf("MCP certificate renewal plan = %+v, want a CA-sourced renewal time", record)
+		}
+		return
+	}
+	t.Fatal("MCP certificate list omitted the inserted certificate")
+}

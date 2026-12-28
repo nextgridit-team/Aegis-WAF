@@ -1,6 +1,6 @@
 # Deployment and operations
 
-Start with the [README quick start](../README.md#deploy-with-docker-compose). This guide covers the deployment settings that live outside PostgreSQL. Sites, upstreams, certificates and policies are configured through the web interface or management API.
+Start with [Getting started](../README.md#getting-started). For Kubernetes, OKD and OpenShift, continue with [Kubernetes and OKD](kubernetes.md). This guide covers Docker Compose and the deployment settings that live outside PostgreSQL. Sites, upstreams, certificates and policies are configured through the web interface or management API.
 
 ## Requirements and image
 
@@ -95,7 +95,7 @@ The bootstrap script creates four files in `secrets/`: `database_url`, `postgres
 
 The host secret directory has mode 0700; individual mounted files have mode 0444 so a platform-assigned non-root UID can read its container mounts. Keep the host directory private and mount only the secrets each service needs. No persistent application volume is required by the default deployment; PostgreSQL uses the named `postgres` volume.
 
-Open `http://localhost:9090` on the Docker host, read `secrets/bootstrap_secret` locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with one cautious blocked-volume alert rule (4 blocked requests in 5 minutes) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
+Open `http://localhost:9090` on the Docker host, read `secrets/bootstrap_secret` locally and complete browser setup. There are no default credentials. Setup creates only the first administrator across replicas; the code cannot reset an existing administrator. Use a unique 14–72-byte password. A new installation also starts with three cautious alert rules (blocked requests, certificates close to expiry, failed certificate renewals) and no destination; without a destination an alert only appears in the dashboard inbox and nobody is notified. Add a destination under Alerts and select it on the rule to be notified or to wake an agent through a signed automation webhook.
 
 ## Listener mappings
 
