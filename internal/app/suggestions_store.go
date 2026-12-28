@@ -567,15 +567,23 @@ func pruneSuggestionHistory(ctx context.Context, tx pgx.Tx) error {
 
 // suggestionAlertMatches counts the suggestions opened in the window for the
 // suggestion_opened alert trigger and names them in the alert details. The
-// existing alerts inbox and destinations carry them: suggestions add no
-// notification system of their own (#920).
+// count is unbounded so a rule threshold above the detail list's ten names
+// still fires; the details name the first ten. The existing alerts inbox and
+// destinations carry them: suggestions add no notification system of their
+// own (#920).
 func suggestionAlertMatches(ctx context.Context, tx pgx.Tx, start, now time.Time, site int64) (int64, string, error) {
-	rows, e := tx.Query(ctx, "SELECT id,site_id,title FROM suggestions WHERE state='open' AND opened_at>$1 AND opened_at<=$2 AND ($3=0 OR site_id=$3) ORDER BY id LIMIT 200", start, now, site)
+	var count int64
+	if e := tx.QueryRow(ctx, "SELECT count(*) FROM suggestions WHERE state='open' AND opened_at>$1 AND opened_at<=$2 AND ($3=0 OR site_id=$3)", start, now, site).Scan(&count); e != nil {
+		return 0, "", e
+	}
+	if count == 0 {
+		return 0, "", nil
+	}
+	rows, e := tx.Query(ctx, "SELECT id,site_id,title FROM suggestions WHERE state='open' AND opened_at>$1 AND opened_at<=$2 AND ($3=0 OR site_id=$3) ORDER BY id LIMIT 10", start, now, site)
 	if e != nil {
 		return 0, "", e
 	}
 	defer rows.Close()
-	var count int64
 	parts := []string{}
 	for rows.Next() {
 		var id, siteID int64
@@ -583,10 +591,7 @@ func suggestionAlertMatches(ctx context.Context, tx pgx.Tx, start, now time.Time
 		if e = rows.Scan(&id, &siteID, &title); e != nil {
 			return 0, "", e
 		}
-		count++
-		if len(parts) < 10 {
-			parts = append(parts, fmt.Sprintf("%s (#%d, application %d)", title, id, siteID))
-		}
+		parts = append(parts, fmt.Sprintf("%s (#%d, application %d)", title, id, siteID))
 	}
 	return count, strings.Join(parts, "; "), rows.Err()
 }

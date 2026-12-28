@@ -174,6 +174,35 @@ func suggestionAlertCount(t *testing.T, a *App, kind string) int {
 	return n
 }
 
+// A suggestion_opened alert rule with a threshold above the 200-row listing
+// bound still fires: the trigger counts every opened suggestion and names up
+// to ten in the details.
+func TestSuggestionAlertCountBeyondListBoundIntegration(t *testing.T) {
+	t.Parallel()
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	f.api.call("POST", "/api/alert-rules", alertRule{Name: "Many suggestions", Kind: "suggestion_opened", Enabled: true, SiteID: f.siteA, Threshold: 205, WindowMinutes: 5, CooldownMinutes: 15}, 200)
+	if _, e := f.a.db.Exec(ctx, `INSERT INTO suggestions(site_id,type,severity,state,cause,title,summary,action,first_seen,last_seen,opened_at)
+SELECT $1,'block_at_firewall','warning','open','addresses:203.0.113.'||g,'Block these addresses at your firewall','summary','action',now(),now(),now()
+FROM generate_series(1,205) g`, f.siteA); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.a.evaluateAlerts(ctx); e != nil {
+		t.Fatal(e)
+	}
+	var data []byte
+	if e := f.a.db.QueryRow(ctx, "SELECT data FROM alerts WHERE data->>'kind'='suggestion_opened'").Scan(&data); e != nil {
+		t.Fatalf("205 opened suggestions did not reach the alert rule: %v", e)
+	}
+	var event alertEvent
+	if e := json.Unmarshal(data, &event); e != nil {
+		t.Fatal(e)
+	}
+	if event.Count != 205 || strings.Count(event.Details, ", application ") != 10 {
+		t.Fatalf("alert count/details wrong: count=%d details=%q", event.Count, event.Details)
+	}
+}
+
 // Dismiss and done record who decided and why, dismiss prevents the same
 // cause from returning, an open suggestion closes by itself once the cause is
 // gone and reopens when it comes back.

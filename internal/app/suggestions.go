@@ -255,7 +255,7 @@ func (a *App) suggestionRows(ctx context.Context, q suggestionQuery, scope []int
 	if scope != nil {
 		add(" AND g.site_id=ANY($%d)", scope)
 	}
-	query += " ORDER BY CASE g.state WHEN 'open' THEN 0 ELSE 1 END, CASE g.severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, g.last_seen DESC, g.id DESC LIMIT 200"
+	query += fmt.Sprintf(" ORDER BY CASE g.state WHEN 'open' THEN 0 ELSE 1 END, CASE g.severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, g.last_seen DESC, g.id DESC LIMIT %d", suggestionListMax)
 	rows, e := a.db.Query(ctx, query, args...)
 	if e != nil {
 		return nil, e
