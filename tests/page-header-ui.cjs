@@ -149,6 +149,19 @@ const fixtures = {
     policy_snapshot: null,
   },
   "/api/administrators": [{ id: 1, username: "operator", role: "owner", mfa_enabled: false, application_scope: "all" }],
+  "/api/cloudflare": {
+    configured: false,
+    account_id: "",
+    account_name: "",
+    token_status: "",
+    token_expires_on: null,
+    verified_at: null,
+    revision: 0,
+    application_ids: [],
+    applications: [],
+    required_permissions: [],
+    create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+  },
 };
 
 // Every workspace page, including every addressed tab view of Alerts and the
@@ -177,6 +190,7 @@ const ROUTES = [
   "alerts/destinations",
   "system",
   "account",
+  "cloudflare",
   "requests/51",
   "policies/7/edit",
 ];

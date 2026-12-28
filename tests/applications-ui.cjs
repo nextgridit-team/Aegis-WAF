@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "applications"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -477,6 +478,7 @@ const path = require("node:path");
       .waitFor();
     assert.equal(
       await page
+        .getByRole("navigation", { name: "Main navigation" })
         .getByRole("link", { name: "Applications", exact: true })
         .getAttribute("aria-current"),
       "page",

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"skip": "full certificate-to-proxy flow run by tests/acme-browser.py"} */
 /* Uses a dedicated test deployment. `python3 tests/acme-browser.py` provisions
    an isolated deployment and a real ACME test authority for the complete flow. */
 const { chromium } = require("playwright");

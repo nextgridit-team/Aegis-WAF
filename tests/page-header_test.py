@@ -33,6 +33,7 @@ PAGES = [
     "system.ts",
     "feeds.ts",
     "signature-sets.ts",
+    "cloudflare.ts",
 ]
 # Pages that carry the shared Refresh control.
 REFRESH_PAGES = ["applications.ts", "activity.ts", "alerts.ts", "application-access.ts", "policies.ts"]

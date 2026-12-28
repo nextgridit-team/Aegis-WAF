@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "status-colours"} */
 /* Status colours: one meaning on every page, over the production bundle with
    stubbed API fixtures. Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/status-colours-ui.cjs */
 const { chromium } = require("playwright");

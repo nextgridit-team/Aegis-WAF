@@ -969,3 +969,31 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
 INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;
+
+-- Version 68: Cloudflare edge connection (#907, stage 1). One row holds the
+-- sealed API token and the verified Cloudflare account; the selection table
+-- lists the applications that take part and their last-known proxied state.
+-- Deleting the connection cascades to the selection. Numbered 68 because the
+-- opt-in rule set watching migration (#717) claimed 67 on the default branch.
+CREATE TABLE IF NOT EXISTS cloudflare_connections(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  token_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  account_id text NOT NULL,
+  account_name text NOT NULL DEFAULT '',
+  token_status text NOT NULL DEFAULT 'active',
+  token_expires_on timestamptz,
+  verified_at timestamptz NOT NULL DEFAULT now(),
+  revision bigint NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS cloudflare_applications(
+  site_id bigint PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL DEFAULT '',
+  zone_name text NOT NULL DEFAULT '',
+  proxied boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (68) ON CONFLICT DO NOTHING;

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"skip": "documentation screenshot tool run by make doc-screenshots"} */
 /* Documentation screenshot command.
  *
  * Serves the built dashboard bundle (internal/app/assets) against a synthetic

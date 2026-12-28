@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "local-flow"} */
 /* Live page UX fixture.
  *
  * Serves the production dashboard bundle against synthetic management API
