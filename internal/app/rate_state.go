@@ -285,10 +285,9 @@ func (s *sharedRateState) retire() {
 
 // sharedWorkPerClient bounds how many of the work slots one client identity
 // may hold at once. The slots exist to keep the replica's round trips to the
-// shared backend bounded; quartering the pool per client keeps most of it
-// available to everyone else's requests while still granting a single client
-// more in-flight decisions than the connection pool behind the slots can
-// service anyway.
+// shared backend bounded; a quarter of the pool per client keeps most of it
+// available to everyone else's requests while still leaving a single client
+// a substantial share for its own in-flight decisions.
 const sharedWorkPerClient = 16
 
 // acquireWork reserves one of the bounded work slots for client's operation,
