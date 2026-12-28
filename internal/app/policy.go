@@ -30,6 +30,7 @@ type policyGroup struct {
 }
 type policySpec struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
+	Websocket             *websocketSettings       `json:"websocket,omitempty"`
 	Community             *policyCommunity         `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
@@ -65,6 +66,7 @@ type policyGroupInput struct {
 }
 type policySpecInput struct {
 	ConnectionLimits      *connectionLimitSettings `json:"connection_limits,omitempty"`
+	Websocket             *websocketSettings       `json:"websocket,omitempty"`
 	Community             *policyCommunityInput    `json:"community_mitigations,omitempty"`
 	ClientRisk            *clientRiskSettings      `json:"client_risk,omitempty"`
 	FieldLearning         *fieldLearningSettings   `json:"field_learning,omitempty"`
@@ -181,6 +183,10 @@ func policyProtection(base *protectionPolicy, s policySpec, id int64) (*protecti
 	p.BotIntelligence = s.BotIntelligence
 	compiled, e := compileProtection(p)
 	if e == nil {
+		compiled.websocket, e = compileWebsocket(s.Websocket, s.Mode)
+		if e != nil {
+			return nil, e
+		}
 		compiled.connectionLimits, e = normalizeConnectionLimits(s.ConnectionLimits)
 		if e != nil {
 			return nil, e
@@ -373,6 +379,10 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
+	websocket, e := normalizeWebsocket(in.Websocket)
+	if e != nil {
+		return policySpec{}, e
+	}
 	risk, e := normalizeClientRisk(in.ClientRisk)
 	if e != nil {
 		return policySpec{}, e
@@ -393,7 +403,7 @@ func (a *App) normalizePolicy(ctx context.Context, tx pgx.Tx, in policySpecInput
 	if e != nil {
 		return policySpec{}, e
 	}
-	s := policySpec{ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
+	s := policySpec{Websocket: websocket, ConnectionLimits: limits, ClientRisk: risk, FieldLearning: learning, BotIntelligence: intelligence, BotChallenge: challenge, NetworkAccess: network.Settings, ManagedSignatures: managed, EndpointRates: rates, Deception: deception, Name: strings.TrimSpace(in.Name), Description: in.Description, Mode: in.Mode, FloodEnabled: in.FloodEnabled, BotEnabled: in.BotEnabled, BlockEmptyUA: in.BlockEmptyUA, RequestsPerSecond: in.RequestsPerSecond, Burst: in.Burst, SiteRequestsPerSecond: in.SiteRequestsPerSecond, SiteBurst: in.SiteBurst, Groups: []policyGroup{}}
 	if in.DeceptionActions != nil {
 		actions := *in.DeceptionActions
 		s.DeceptionActions = &actions
@@ -651,6 +661,9 @@ func (a *App) savePolicyTx(ctx context.Context, tx pgx.Tx, id int64, input polic
 	if e != nil {
 		return result, e
 	}
+	if !prior.hasPrior {
+		applyNewPolicyWebsocketDefaults(&input.Spec)
+	}
 	if e := narrowRefreshRules(input.RefreshRuleIDs, prior.frozen); e != nil {
 		return result, e
 	}
@@ -705,6 +718,7 @@ func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, inpu
 		return prior, e
 	}
 	prior.spec, prior.raw, prior.hasPrior = stored, raw, true
+	inheritSaveWebsocket(&input.Spec, &stored)
 	inheritSaveCommunityDefaults(&input.Spec, &stored)
 	// The stored side always resolves from the policy's own snapshots; the
 	// incoming side may drop entries from its map through refresh input, so
@@ -714,6 +728,28 @@ func (a *App) loadPolicySavePrior(ctx context.Context, tx pgx.Tx, id int64, inpu
 		prior.frozen = storedPolicyRuleSnapshots(stored)
 	}
 	return prior, nil
+}
+
+// applyNewPolicyWebsocketDefaults starts a newly created policy in Observe
+// with WebSocket control on; existing policies keep today's behavior (#900).
+func applyNewPolicyWebsocketDefaults(spec *policySpecInput) {
+	if spec.Websocket == nil {
+		spec.Websocket = defaultWebsocketSettings()
+	}
+}
+
+// inheritSaveWebsocket keeps an update that omits the WebSocket block from
+// clearing a stored one; send an explicit mode (for example "off") to change
+// or disable it. Existing policies without a block stay without one.
+func inheritSaveWebsocket(input *policySpecInput, prior *policySpec) {
+	if input.Websocket != nil || prior.Websocket == nil {
+		return
+	}
+	v := *prior.Websocket
+	if prior.Websocket.AllowedOrigins != nil {
+		v.AllowedOrigins = append([]string{}, prior.Websocket.AllowedOrigins...)
+	}
+	input.Websocket = &v
 }
 
 // inheritSaveCommunityDefaults keeps a save that omits the community

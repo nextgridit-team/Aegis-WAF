@@ -904,11 +904,18 @@ INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
 INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
 
--- Version 66: Cloudflare edge connection (#907, stage 1). One row holds the
+-- Version 66: per-socket WebSocket close summaries (#900): duration, message
+-- and byte counts and the close reason, with no message content. Numbered 66
+-- because the rule retirement selection migration (#67) claimed 65 on the
+-- default branch.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+
+-- Version 67: Cloudflare edge connection (#907, stage 1). One row holds the
 -- sealed API token and the verified Cloudflare account; the selection table
 -- lists the applications that take part and their last-known proxied state.
--- Deleting the connection cascades to the selection. Numbered 66 because the
--- rule retirement selection migration (#67) claimed 65 on the default branch.
+-- Deleting the connection cascades to the selection. Numbered 67 because the
+-- WebSocket close summary migration (#900) claimed 66 on the default branch.
 CREATE TABLE IF NOT EXISTS cloudflare_connections(
   id boolean PRIMARY KEY DEFAULT true CHECK(id),
   token_cipher bytea NOT NULL,
@@ -930,4 +937,4 @@ CREATE TABLE IF NOT EXISTS cloudflare_applications(
   proxied boolean NOT NULL DEFAULT false,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;

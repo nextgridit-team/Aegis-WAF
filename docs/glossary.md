@@ -56,6 +56,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Allowed HTTP methods](#http-methods)
 - [API starting settings](#api-start)
 - [Connection and stream limits](#connection-limits)
+- [WebSocket protection](#websocket)
 - [Streaming inspection window](#stream-window)
 - [Database log retention](#log-retention)
 - [Application sign-in and groups](#application-access)
@@ -587,6 +588,16 @@ The button chooses Standard sensitivity, common API methods, a 1 MiB request lim
 Concurrent means requests running at the same time, including open streams. These limits cap simultaneous requests and how long they can run or wait without progress.
 
 Budgets belong to the application, selected policy and replica, even when request-rate counters use Redis. Block enforces, Observe records exceedances, Off disables them, and full WAF bypass skips them. A client cap uses the resolved IP and can include multiple users behind one public IP. Existing connections retain their admission settings across reloads. Limits before headers can return 429 or 504; a stream already delivering data can be cut off with its original status. WebSocket frame activity is not used for the idle timer.
+
+[Configuration guide](body-inspection.md)
+
+<a id="websocket"></a>
+
+## WebSocket protection
+
+WebSocket protection controls the upgrade handshake and the client's connection limits. Block refuses or closes a connection that breaks the settings; Observe records what it would do and lets it continue.
+
+Off keeps today's behavior and existing policies stay Off; new policies start in Observe. Allowed origins must be exact http or https origins; an empty list allows only the same origin, and a request without an Origin header passes. Message size counts payload bytes as received on the wire per message, message rate counts client messages per one-second window per socket, and open sockets are capped per client for the application, selected policy and replica. Full WAF bypass skips these controls. Block closes a violating socket with a standard close code; Observe records an exceedance. Each controlled socket logs its duration, message and byte counts and close reason without message content. Frame content is not inspected yet.
 
 [Configuration guide](body-inspection.md)
 

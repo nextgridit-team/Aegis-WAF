@@ -49,6 +49,9 @@ func NewServerListener(base net.Listener, a *App, cfg ServerListenerConfig) (net
 	if maxHeader <= 0 {
 		maxHeader = framingDefaultMaxHeaderBytes
 	}
+	if a != nil && cfg.Role != RoleManagement {
+		base = newConnectionAdmissionListener(base, a.connectionAdmissionLimiter())
+	}
 	if cfg.ProxyProtocol && cfg.Role != RoleManagement {
 		base = NewProxyProtocolListener(base)
 	}
