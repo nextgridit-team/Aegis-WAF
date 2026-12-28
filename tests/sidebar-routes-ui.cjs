@@ -1,8 +1,11 @@
 /* aegis-browser-suite: {"name": "sidebar-routes"} */
 /* Sidebar route fixture: production bundle, stubbed API.
-   Every link in the main navigation must open its own page, mark its sidebar
-   entry as current and set the page title and breadcrumb. An unknown address
-   opens the Dashboard, and the logo links to the Dashboard in both shells.
+   The sidebar is grouped by task from the design document: nine group
+   entries, related pages as tabs inside their group, every current address
+   still opening its page. The header names the current location without the
+   fixed word Workspace, the theme switch is an icon button, the footer drops
+   the old product tagline, the sidebar fits 1440x800, and at phone width one
+   menu button opens a drawer listing every entry.
    Run: BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/sidebar-routes-ui.cjs */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -136,6 +139,49 @@ const fixtures = {
   "/api/protection-settings": [],
 };
 
+// The design document's information-architecture groups.
+const groups = [
+  { label: "Overview", pages: [["dashboard", "Dashboard"]] },
+  { label: "Applications", pages: [["applications", "Applications"]] },
+  {
+    label: "Investigate",
+    pages: [
+      ["traffic", "Traffic"],
+      ["activity", "Activity"],
+    ],
+  },
+  {
+    label: "Policies",
+    pages: [
+      ["policies", "Policies"],
+      ["rules", "Rules"],
+    ],
+  },
+  {
+    label: "Access",
+    pages: [
+      ["address-objects", "Address objects"],
+      ["application-access", "Application access"],
+      ["ai", "Agent access"],
+      ["proposals", "Proposals"],
+    ],
+  },
+  {
+    label: "Certificates",
+    pages: [
+      ["certificates", "Certificates"],
+      ["authorities", "Certificate authorities"],
+    ],
+  },
+  { label: "Alerts", pages: [["alerts", "Alerts"]] },
+  { label: "System", pages: [["system", "System"]] },
+  { label: "Account", pages: [["account", "Account"]] },
+];
+const groupOf = (id) =>
+  groups.find((g) => g.pages.some(([pageId]) => pageId === id));
+const groupCurrentValue = (group, id) =>
+  group.pages[0][0] === id ? "page" : "true";
+
 (async () => {
   const server = http.createServer((req, res) => {
     const file =
@@ -174,66 +220,193 @@ const fixtures = {
       const json = fixtures[pathname] ?? [];
       await route.fulfill({ json });
     });
-    const nav = (label) =>
-      page
-        .getByRole("navigation", { name: "Main navigation" })
-        .getByRole("link", { name: label, exact: true });
+    const mainNav = page.getByRole("navigation", { name: "Main navigation" });
+    const groupLink = (label) =>
+      mainNav.getByRole("link", { name: label, exact: true });
+    const groupTabs = () => page.locator("nav.group-tabs");
+    const stripGap = () =>
+      page.evaluate(() => {
+        const strip = document.querySelector("nav.group-tabs");
+        const view = document.querySelector("#view");
+        const first = [...view.children].find((child) => {
+          const rect = child.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        return {
+          gap: first.getBoundingClientRect().top - strip.getBoundingClientRect().bottom,
+          scale: parseFloat(
+            getComputedStyle(document.documentElement).getPropertyValue("--space-5"),
+          ),
+        };
+      });
+    const locationPage = () =>
+      page.locator(".topbar strong").textContent().then((t) => t.trim());
 
-    // #account opens the Account page with its sidebar entry marked current.
+    // #account opens the Account page with its sidebar group marked current.
     await page.goto(base + "/#account");
     await page.getByRole("heading", { name: "Account", exact: true }).waitFor();
     assert.equal(await page.title(), "Account · Aegis WAF", "title says Account");
     assert.equal(
-      await nav("Account").getAttribute("aria-current"),
+      await groupLink("Account").getAttribute("aria-current"),
       "page",
-      "sidebar marks Account as the current page",
+      "sidebar marks the Account group as the current page",
     );
 
-    // The sidebar is the source of the link list: every link must open its page.
-    const links = await page
-      .locator('nav[aria-label="Main navigation"] a')
+    // The sidebar lists the nine task groups from the design document.
+    const groupLabels = await mainNav
+      .locator(".nav-group-link")
       .evaluateAll((nodes) =>
-        nodes.map((a) => ({
-          href: a.getAttribute("href"),
-          label: (a.textContent || "").trim(),
-        })),
+        nodes.map((a) => (a.textContent || "").trim()),
       );
-    assert.ok(links.length >= 14, "sidebar links were found");
-    assert.ok(
-      links.some((l) => l.href === "#account" && l.label === "Account"),
-      "sidebar lists Account",
+    assert.deepEqual(
+      groupLabels,
+      groups.map((g) => g.label),
+      "sidebar lists the nine task groups in order",
     );
-    for (const { href, label } of links) {
-      assert.ok(href && href.startsWith("#") && label, `link ${href} has a label`);
-      await nav(label).click();
+    assert.equal(
+      await mainNav.locator(":scope > a").count(),
+      0,
+      "the flat list of page links is gone from the sidebar",
+    );
+
+    // Every page opens from its group, with related pages as tabs inside it.
+    for (const group of groups) {
+      const [firstId, firstLabel] = group.pages[0];
+      await groupLink(group.label).click();
       await page
-        .getByRole("heading", { name: label, exact: true })
+        .getByRole("heading", { name: firstLabel, exact: true })
         .waitFor();
-      assert.equal(
-        await page.evaluate(() => location.hash),
-        href,
-        `${href} is followed`,
-      );
-      assert.equal(
-        await nav(label).getAttribute("aria-current"),
-        "page",
-        `${href} marks its sidebar entry current`,
-      );
-      assert.equal(
-        await page.title(),
+      for (const [id, label] of group.pages) {
+        if (id !== firstId) {
+          await groupTabs()
+            .getByRole("link", { name: label, exact: true })
+            .click();
+          await page
+            .getByRole("heading", { name: label, exact: true })
+            .waitFor();
+        }
+        assert.equal(
+          await page.evaluate(() => location.hash),
+          `#${id}`,
+          `#${id} is followed`,
+        );
+        assert.equal(
+          await page.title(),
+          `${label} · Aegis WAF`,
+          `#${id} sets the page title`,
+        );
+        assert.equal(await locationPage(), label, `#${id} names the page in the header`);
+        assert.equal(
+          await groupLink(group.label).getAttribute("aria-current"),
+          groupCurrentValue(group, id),
+          `#${id} marks its sidebar group current`,
+        );
+        if (group.pages.length > 1) {
+          assert.equal(
+            await groupTabs().count(),
+            1,
+            `#${id} sits in one group tab strip`,
+          );
+          assert.equal(
+            await groupTabs().getAttribute("aria-label"),
+            `${group.label} pages`,
+            `#${id} tab strip is labelled by its group`,
+          );
+          const tabs = await groupTabs()
+            .getByRole("link")
+            .evaluateAll((nodes) =>
+              nodes.map((a) => ({ label: a.textContent.trim(), href: a.getAttribute("href") })),
+            );
+          assert.deepEqual(
+            tabs,
+            group.pages.map(([pid, plabel]) => ({ label: plabel, href: `#${pid}` })),
+            `#${id} tab strip lists its related pages`,
+          );
+          assert.equal(
+            await groupTabs()
+              .getByRole("link", { name: label, exact: true })
+              .getAttribute("aria-current"),
+            "page",
+            `#${id} marks its tab current`,
+          );
+          const wideGap = await stripGap();
+          assert.ok(
+            wideGap.scale >= 12 && Math.abs(wideGap.gap - wideGap.scale) <= 1,
+            `#${id} group tabs leave ${wideGap.scale} px above the page content (measured ${wideGap.gap})`,
+          );
+        } else {
+          assert.equal(
+            await groupTabs().count(),
+            0,
+            `#${id} has no tab strip for a single-page group`,
+          );
+        }
+        assert.doesNotMatch(
+          await page.locator("#content").innerText(),
+          /proxy host/i,
+          `#${id} uses application wording`,
+        );
+      }
+    }
+
+    // Every current address still opens the same page, including aliases.
+    const addresses = [
+      ["#overview", "Dashboard"],
+      ["#sites", "Applications"],
+      ["#proxy-hosts", "Applications"],
+      ["#acme", "Certificate authorities"],
+      ["#rule-feeds", "Rules"],
+      ["#signature-sets", "Rules"],
+      ["#live-map", "Live traffic"],
+      ["#dashboard", "Dashboard"],
+      ["#applications", "Applications"],
+      ["#application-access", "Application access"],
+      ["#certificates", "Certificates"],
+      ["#authorities", "Certificate authorities"],
+      ["#address-objects", "Address objects"],
+      ["#rules", "Rules"],
+      ["#policies", "Policies"],
+      ["#ai", "Agent access"],
+      ["#proposals", "Proposals"],
+      ["#traffic", "Traffic"],
+      ["#activity", "Activity"],
+      ["#alerts", "Alerts"],
+      ["#system", "System"],
+      ["#account", "Account"],
+    ];
+    for (const [hash, label] of addresses) {
+      await page.goto(base + "/" + hash);
+      await page.waitForFunction(
+        (expected) => document.title === expected,
         `${label} · Aegis WAF`,
-        `${href} sets the page title`,
       );
+      assert.equal(await locationPage(), label, `${hash} names the page in the header`);
+      const alias = {
+        "#overview": "dashboard",
+        "#sites": "applications",
+        "#proxy-hosts": "applications",
+        "#acme": "authorities",
+        "#rule-feeds": "rules",
+        "#signature-sets": "rules",
+        "#live-map": "dashboard",
+      };
+      const expectedPage = alias[hash] ?? hash.slice(1);
+      const expectedGroup = groupOf(expectedPage);
+      assert.ok(expectedGroup, `${hash} belongs to a task group`);
       assert.equal(
-        (await page.locator(".topbar .breadcrumb + strong").textContent())?.trim(),
-        label,
-        `${href} sets the breadcrumb`,
+        await groupLink(expectedGroup.label).getAttribute("aria-current"),
+        hash === "#live-map" ? "true" : groupCurrentValue(expectedGroup, expectedPage),
+        `${hash} marks its ${expectedGroup.label} group current`,
       );
-      assert.doesNotMatch(
-        await page.locator("#content").innerText(),
-        /proxy host/i,
-        `${href} uses application wording`,
-      );
+      if (expectedGroup.pages.length > 1 && hash !== "#live-map") {
+        assert.equal(
+          await groupTabs()
+            .getByRole("link", { name: label, exact: true })
+            .getAttribute("aria-current"),
+          "page",
+          `${hash} marks its ${label} tab current`,
+        );
+      }
     }
 
     // An unknown address opens the Dashboard, not Certificates.
@@ -241,9 +414,9 @@ const fixtures = {
     await page.reload();
     await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
     assert.equal(
-      await nav("Dashboard").getAttribute("aria-current"),
+      await groupLink("Overview").getAttribute("aria-current"),
       "page",
-      "unknown address marks Dashboard as the current page",
+      "unknown address marks the Overview group as current",
     );
     assert.equal(
       await page.title(),
@@ -257,17 +430,199 @@ const fixtures = {
       "#dashboard",
       "the signed-in logo links to the Dashboard",
     );
-    await nav("Account").click();
+    await groupLink("Account").click();
     await page.getByRole("heading", { name: "Account", exact: true }).waitFor();
     await page.locator("aside.sidebar a.brand").click();
     await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
     assert.equal(
-      await nav("Dashboard").getAttribute("aria-current"),
+      await groupLink("Overview").getAttribute("aria-current"),
       "page",
       "the logo opens the Dashboard",
     );
 
-    // The sign-in shell logo links to the Dashboard too.
+    // The header shows the location without the fixed word Workspace.
+    await groupLink("Investigate").click();
+    await page.getByRole("heading", { name: "Traffic", exact: true }).waitFor();
+    const topbarText = await page.locator(".topbar").innerText();
+    assert.doesNotMatch(topbarText, /workspace/i, "header drops the fixed word Workspace");
+    assert.match(topbarText, /Investigate/, "header names the current group");
+    assert.equal(await locationPage(), "Traffic", "header names the current page");
+
+    // The theme switch is an icon button with a screen-reader label.
+    const themeButton = page.getByRole("button", {
+      name: "Switch color theme",
+      exact: true,
+    });
+    assert.equal(await themeButton.count(), 1, "theme button is found by its label");
+    assert.equal(
+      (await themeButton.innerText()).trim(),
+      "",
+      "theme button shows an icon, not text",
+    );
+    assert.equal(
+      await themeButton.locator("svg").count(),
+      1,
+      "theme button carries an icon",
+    );
+    assert.ok(
+      await themeButton.getAttribute("aria-label"),
+      "theme button has a screen-reader label",
+    );
+    const before = await page.evaluate(() => document.documentElement.dataset.theme);
+    await themeButton.click();
+    const after = await page.evaluate(() => document.documentElement.dataset.theme);
+    assert.notEqual(before, after, "theme button switches the theme");
+
+    // The footer no longer calls the product Certificate management & reverse proxy.
+    const footerText = await page.locator(".workspace-footer").innerText();
+    assert.doesNotMatch(
+      footerText,
+      /certificate management|reverse proxy/i,
+      "footer drops the old product tagline",
+    );
+
+    // The sidebar fits 1440x800 without scrolling or squeezing the user box.
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await page.goto(base + "/#dashboard");
+    await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+    const fit = await page.evaluate(() => {
+      const sidebar = document.querySelector("aside.sidebar").getBoundingClientRect();
+      const footer = document.querySelector(".sidebar-footer").getBoundingClientRect();
+      const links = Array.from(document.querySelectorAll(".nav-group-link")).map((a) =>
+        a.getBoundingClientRect(),
+      );
+      return {
+        innerHeight,
+        sidebar: { top: sidebar.top, bottom: sidebar.bottom, scrollHeight: document.querySelector("aside.sidebar").scrollHeight },
+        footer: { top: footer.top, bottom: footer.bottom },
+        lastLinkBottom: Math.max(...links.map((r) => r.bottom)),
+        links: links.length,
+      };
+    });
+    assert.equal(fit.links, groups.length, "every group link is present at 1440x800");
+    assert.equal(
+      fit.sidebar.scrollHeight <= fit.innerHeight,
+      true,
+      `sidebar fits 800 px without scrolling (scrollHeight ${fit.sidebar.scrollHeight})`,
+    );
+    assert.ok(
+      fit.footer.bottom <= fit.innerHeight,
+      `sidebar user box stays inside 800 px (bottom ${fit.footer.bottom})`,
+    );
+    assert.ok(
+      fit.lastLinkBottom <= fit.footer.top,
+      `last group link does not touch the user box (${fit.lastLinkBottom} <= ${fit.footer.top})`,
+    );
+
+    // At phone width one menu button opens a drawer showing every entry.
+    assert.equal(
+      await page.getByRole("button", { name: "Close menu", exact: true }).count(),
+      0,
+      "the drawer close button stays hidden on the wide layout",
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base + "/#dashboard");
+    await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+    const menuButton = page.getByRole("button", { name: "Open menu", exact: true });
+    assert.equal(await menuButton.isVisible(), true, "menu button is visible at 390");
+    assert.equal(
+      await menuButton.getAttribute("aria-expanded"),
+      "false",
+      "menu starts closed",
+    );
+    assert.equal(
+      await page.locator("aside.sidebar").isVisible(),
+      false,
+      "sidebar drawer stays closed until the menu button is used",
+    );
+    // The drawer has its own labelled close control, reachable by pointer,
+    // and does not repeat the label of a single-page group.
+    await menuButton.click();
+    await page.locator("aside.sidebar").waitFor({ state: "visible" });
+    assert.equal(
+      await menuButton.getAttribute("aria-expanded"),
+      "true",
+      "menu button reports the open drawer",
+    );
+    const closeButton = page.getByRole("button", { name: "Close menu", exact: true });
+    assert.equal(await closeButton.count(), 1, "the open drawer has one close button");
+    assert.equal(await closeButton.isVisible(), true, "the open drawer shows its close button");
+    const closeButtonHit = await closeButton.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit === button || button.contains(hit);
+    });
+    assert.equal(closeButtonHit, true, "the drawer close button is reachable by pointer");
+    const drawerLabels = await mainNav.locator(".nav-group-label").evaluateAll((nodes) =>
+      nodes.filter((n) => n.checkVisibility()).map((n) => (n.textContent || "").trim()),
+    );
+    assert.deepEqual(
+      drawerLabels,
+      groups
+        .filter((group) => !(group.pages.length === 1 && group.pages[0][1] === group.label))
+        .map((group) => group.label),
+      "the phone menu shows a group label only where it adds meaning",
+    );
+    await closeButton.click();
+    await page.locator("aside.sidebar").waitFor({ state: "hidden" });
+    assert.equal(
+      await menuButton.getAttribute("aria-expanded"),
+      "false",
+      "the drawer close button closes the phone menu",
+    );
+    await menuButton.click();
+    await page.locator("aside.sidebar").waitFor({ state: "visible" });
+    const entries = groups.flatMap((group) =>
+      group.pages.map(([id, label]) => ({ group: group.label, id, label })),
+    );
+    assert.ok(entries.length >= 15, "the phone menu lists every entry");
+    const box = page.viewportSize();
+    for (const entry of entries) {
+      const link = mainNav
+        .locator(".nav-page-link")
+        .filter({ hasText: new RegExp(`^${entry.label}$`) });
+      assert.equal(await link.count(), 1, `${entry.label} is listed once in the phone menu`);
+      assert.equal(
+        await link.getAttribute("href"),
+        `#${entry.id}`,
+        `${entry.label} keeps its address`,
+      );
+      assert.equal(await link.isVisible(), true, `${entry.label} is visible in the open menu`);
+      const rect = await link.boundingBox();
+      assert.ok(rect, `${entry.label} has a box in the open menu`);
+      assert.ok(
+        rect.y >= 0 && rect.y + rect.height <= box.height,
+        `${entry.label} sits inside the 390x844 viewport`,
+      );
+    }
+    const drawer = await page.evaluate(() => {
+      const sidebar = document.querySelector("aside.sidebar");
+      return { scrollHeight: sidebar.scrollHeight, innerHeight };
+    });
+    assert.equal(
+      drawer.scrollHeight <= drawer.innerHeight,
+      true,
+      `phone menu shows every entry without scrolling (${drawer.scrollHeight} <= ${drawer.innerHeight})`,
+    );
+    await mainNav.getByRole("link", { name: "Traffic", exact: true }).click();
+    await page.getByRole("heading", { name: "Traffic", exact: true }).waitFor();
+    assert.equal(
+      await page.locator("aside.sidebar").isVisible(),
+      false,
+      "choosing a page closes the phone menu",
+    );
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
+      false,
+      "traffic page does not overflow at 390",
+    );
+    const phoneGap = await stripGap();
+    assert.ok(
+      phoneGap.scale >= 12 && Math.abs(phoneGap.gap - phoneGap.scale) <= 1,
+      `group tabs keep their separation at 390 (measured ${phoneGap.gap})`,
+    );
+
+    // The sign-in shell logo links to the Dashboard and drops the old tagline.
     const signedOut = await browser.newPage({
       viewport: { width: 1440, height: 1000 },
     });
@@ -293,11 +648,16 @@ const fixtures = {
       "the sign-in page uses application wording",
     );
     assert.doesNotMatch(signInText, /proxy host/i);
+    assert.doesNotMatch(
+      signInText,
+      /certificate management|reverse proxy/i,
+      "the sign-in page drops the old product tagline",
+    );
     await signedOut.close();
 
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: every sidebar link opens its page with its heading, current marker, title and breadcrumb; unknown addresses and the logo open the Dashboard.",
+      "PASS: grouped sidebar with group tabs, every address working, header location, icon theme button, footer wording, 1440x800 fit and a phone menu listing every entry.",
     );
   } finally {
     await browser.close();

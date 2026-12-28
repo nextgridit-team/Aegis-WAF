@@ -1,4 +1,5 @@
 import { mountPolicyForm } from "./policy-sections/form";
+import { modeBadge } from "./status";
 import { makeTemporaryBlocks } from "./temporary-blocks";
 import { makeEmergencyRules } from "./emergency-rules";
 import basics from "./policy-sections/basics";
@@ -127,7 +128,7 @@ export function policySummary(
   esc: (v: unknown) => string,
 ) {
   return policies.length
-    ? `<div class="info-panel"><strong>Managed by policies</strong><p>${policies.map((p) => `${esc(p.name)} · ${esc(p.mode)} · ${p.source_cidrs.length ? esc(p.source_cidrs.join(", ")) : "Default / all other clients"}`).join("<br>")}</p><a href="#policies">Manage policies and application assignments</a></div>`
+    ? `<div class="info-panel"><strong>Managed by policies</strong><p>${policies.map((p) => `${esc(p.name)} · ${modeBadge(p.mode)} · ${p.source_cidrs.length ? esc(p.source_cidrs.join(", ")) : "Default / all other clients"}`).join("<br>")}</p><a href="#policies">Manage policies and application assignments</a></div>`
     : "";
 }
 export function makePoliciesPage(c: C) {
@@ -153,7 +154,7 @@ export function makePoliciesPage(c: C) {
           ? bindings
               .map(
                 ({ p, a }) =>
-                  `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${a.source_cidrs.length ? `${esc(a.source_cidrs.join(", "))} · priority ${a.priority}` : "Default for all other clients"} · ${esc(p.spec.mode)} · v${p.revision}</small>`,
+                  `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${a.source_cidrs.length ? `${esc(a.source_cidrs.join(", "))} · priority ${a.priority}` : "Default for all other clients"} · ${modeBadge(p.spec.mode)} · v${p.revision}</small>`,
               )
               .join("<br>")
           : '<span class="muted">Local application settings</span>',
@@ -201,8 +202,8 @@ export function makePoliciesPage(c: C) {
             ["Policy", "Mode", "Groups / rules", "Applications", ""],
             policies.map((p) => [
               `<strong>${esc(p.spec.name)}</strong>${p.built_in ? "<small>Included baseline · editable</small>" : ""}<small>${esc(p.spec.description)}</small><small>Version ${p.revision}</small>`,
-              esc(p.spec.mode),
-              `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${esc(p.spec.managed_signatures.mode)}</small>` : ""}`,
+              modeBadge(p.spec.mode),
+              `${p.spec.community_mitigations?.enabled ? `${p.spec.community_mitigations.rules.length} community mitigations · ` : ""}${p.spec.groups.length} groups · ${p.spec.groups.reduce((n, g) => n + g.rules.length, 0)} rules${p.spec.managed_signatures && p.spec.managed_signatures.mode !== "off" ? `<small>OWASP CRS · ${modeBadge(p.spec.managed_signatures.mode)}</small>` : ""}`,
               `<span>${p.applications.length} assigned</span>`,
               `<div class="row-actions">${btn("edit-policy", "Edit", p.id)}${btn("assign-policy", "Assign applications", p.id)}${btn("policy-history", "History", p.id)}${btn("delete-policy", "Delete", p.id)}</div>`,
             ]),
@@ -400,7 +401,7 @@ export function makePoliciesPage(c: C) {
         ["Version", "Mode", "Saved", ""],
         versions.map((v) => [
           String(v.revision),
-          esc(v.spec.mode),
+          modeBadge(v.spec.mode),
           esc(new Date(v.at).toLocaleString()),
           v.revision === p.revision
             ? "Current"
