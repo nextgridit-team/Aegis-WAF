@@ -170,11 +170,13 @@ bundles; the [rule feed distribution guide](rule-feed-distribution.md) has the
 verification commands and the feed-client trust model. Each final release also
 pushes a `release/vX.Y.Z` branch containing the signed community release
 descriptor and the assembled changelog — `scripts/changelog.py assemble` folds
-every `changelog.d/` fragment into a dated `CHANGELOG.md` section and removes
-the consumed fragments, all on that branch, so merging it lands the release on
-main. A tag with no fragments fails assembly: a final release must carry at
-least one changelog entry. A release candidate gets no such branch and assembles
-no changelog.
+every `changelog.d/` fragment into a dated `CHANGELOG.md` section below the
+retained `Unreleased` pointer and removes the consumed fragments, and the
+workflow publishes the descriptor, changelog and fragment deletions as one
+commit on that branch, so merging it lands the release on main. A tag with no
+fragments fails assembly unless its changelog already carries the dated section
+for that version: a final release must carry at least one changelog entry. A
+release candidate gets no such branch and assembles no changelog.
 
 Publishing uses the repository's GITHUB_TOKEN with packages:write; no registry
 password needs to be stored as a repository secret. GitHub creates new GHCR

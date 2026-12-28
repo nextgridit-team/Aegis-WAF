@@ -235,33 +235,54 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           branch="release/$TAG"
-          # Create the branch at the resolved tag commit and update the
-          # descriptor through the API, so no git credentials are handled on
-          # the runner and the branch cannot drift from the released image.
+          # Create the branch at the resolved tag commit, then advance it with
+          # one commit built through the Git data API: the signed descriptor,
+          # the assembled changelog and every consumed fragment deletion land
+          # together, so no git credentials are handled on the runner, the
+          # branch cannot drift from the released image, and a release with
+          # many fragments does not replay one commit per fragment.
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" >/dev/null 2>&1; then
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" >/dev/null
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$SOURCE_SHA" >/dev/null
-          old_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/rules/community/release.json?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/rules/community/release.json" \
-            -f branch="$branch" \
-            -f message="Add the signed release descriptor for $TAG [skip ci]" \
-            -f content="$(base64 -w0 release-assets/release.json)" \
-            -f sha="$old_sha" >/dev/null
-          # The assembled changelog and the fragments it consumed ride the same
-          # branch, so merging it lands the dated section on main.
-          changelog_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$branch" --jq .sha)"
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md" \
-            -f branch="$branch" \
-            -f message="Assemble the changelog for $TAG [skip ci]" \
-            -f content="$(base64 -w0 CHANGELOG.md)" \
-            -f sha="$changelog_sha" >/dev/null
-          for fragment in $(git diff --name-only --diff-filter=D HEAD -- changelog.d/); do
-            fragment_sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$fragment?ref=$branch" --jq .sha)"
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/$fragment" \
-              -f branch="$branch" \
-              -f message="Consume changelog fragment $(basename "$fragment") for $TAG [skip ci]" \
-              -f sha="$fragment_sha" >/dev/null
-          done
+          request="$(mktemp -d)"
+          trap 'rm -rf "$request"' EXIT
+          base_tree="$(git rev-parse 'HEAD^{tree}')"
+          create_blob() {
+            local file="$1" name="$2"
+            jq -n --rawfile content "$file" \
+              '{content: ($content | @base64), encoding: "base64"}' > "$request/$name.json"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/blobs" \
+              --input "$request/$name.json" --jq .sha
+          }
+          release_blob="$(create_blob release-assets/release.json release)"
+          changelog_blob="$(create_blob CHANGELOG.md changelog)"
+          # Fragments the assembly consumed are deletions relative to HEAD;
+          # an already-assembled commit has none, and still gets its
+          # descriptor commit.
+          deleted_fragments="$(git diff --name-only --diff-filter=D HEAD -- changelog.d/)"
+          printf '%s\n' "$deleted_fragments" > "$request/deleted-fragments"
+          jq -n \
+            --arg base_tree "$base_tree" \
+            --arg release_blob "$release_blob" \
+            --arg changelog_blob "$changelog_blob" \
+            --rawfile deleted "$request/deleted-fragments" \
+            '{
+              base_tree: $base_tree,
+              tree: ([
+                {path: "rules/community/release.json", mode: "100644", type: "blob", sha: $release_blob},
+                {path: "CHANGELOG.md", mode: "100644", type: "blob", sha: $changelog_blob}
+              ] + ($deleted | split("\n") | map(select(length > 0))
+                   | map({path: ., mode: "100644", type: "blob", sha: null})))
+            }' > "$request/tree.json"
+          tree="$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/trees" --input "$request/tree.json" --jq .sha)"
+          jq -n \
+            --arg message "Add the signed release descriptor and assembled changelog for $TAG [skip ci]" \
+            --arg tree "$tree" \
+            --arg parent "$SOURCE_SHA" \
+            '{message: $message, tree: $tree, parents: [$parent]}' > "$request/commit.json"
+          commit="$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/commits" --input "$request/commit.json" --jq .sha)"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" -f sha="$commit" >/dev/null
           echo "Merge \`$branch\` into main so the official community feed serves the signed descriptor and the changelog is assembled: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"

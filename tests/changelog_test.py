@@ -124,13 +124,65 @@ class ChangelogToolTest(unittest.TestCase):
             code = changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22")
         self.assertEqual(code, 0)
         text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## Unreleased", text)
+        self.assertIn("Pointer text that assembly must replace.", text)
         self.assertIn("## v0.2.0 — 2026-12-22", text)
+        self.assertLess(text.index("## Unreleased"), text.index("## v0.2.0 — 2026-12-22"))
+        self.assertLess(text.index("## v0.2.0 — 2026-12-22"), text.index("## v0.1.0 — 2026-12-01"))
+        self.assertEqual(re.findall(r"^## Unreleased$", text, re.MULTILINE), ["## Unreleased"])
         self.assertIn("#### Inert HTML (#231)", text)
         self.assertIn("- **Body.** A", text)
-        self.assertNotIn("Unreleased", text)
-        self.assertNotIn("Pointer text", text)
         self.assertIn("- Old entry stays.", text)
         self.assertEqual(list((self.root / "changelog.d").glob("*.md")), [])
+
+    def test_assemble_keeps_newest_release_above_older_ones(self) -> None:
+        self.fragment("231-inert-html.md", title="First", note="A")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22"), 0)
+        self.fragment("232-second.md", title="Second", note="B")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.3.0", "2026-12-23"), 0)
+        text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertLess(text.index("## Unreleased"), text.index("## v0.3.0 — 2026-12-23"))
+        self.assertLess(text.index("## v0.3.0 — 2026-12-23"), text.index("## v0.2.0 — 2026-12-22"))
+        self.assertLess(text.index("## v0.2.0 — 2026-12-22"), text.index("## v0.1.0 — 2026-12-01"))
+        self.assertEqual(re.findall(r"^## Unreleased$", text, re.MULTILINE), ["## Unreleased"])
+
+    def test_assemble_places_older_release_below_newer_release(self) -> None:
+        self.fragment("231-inert-html.md", title="Newer", note="A")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.4.0", "2026-12-23"), 0)
+        self.fragment("232-older.md", title="Older", note="B")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.3.5", "2026-12-22"), 0)
+        text = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertLess(text.index("## Unreleased"), text.index("## v0.4.0 — 2026-12-23"))
+        self.assertLess(text.index("## v0.4.0 — 2026-12-23"), text.index("## v0.3.5 — 2026-12-22"))
+        self.assertLess(text.index("## v0.3.5 — 2026-12-22"), text.index("## v0.1.0 — 2026-12-01"))
+
+    def test_assemble_second_run_for_same_version_changes_nothing(self) -> None:
+        self.fragment("231-inert-html.md", category="Changed", title="Inert HTML", note="A")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22"), 0)
+        assembled = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-23")
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIn("already assembled", out.getvalue())
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), assembled)
+
+    def test_assemble_already_assembled_accepts_only_its_own_version(self) -> None:
+        self.fragment("231-inert-html.md", category="Changed", title="Inert HTML", note="A")
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(changelog.cmd_assemble(self.root, "v0.2.0", "2026-12-22"), 0)
+        assembled = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = changelog.cmd_assemble(self.root, "v0.3.0", "2026-12-23")
+        self.assertEqual(code, 1)
+        self.assertIn("no fragments", err.getvalue())
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), assembled)
 
     def test_assemble_empty_set_fails_and_changes_nothing(self) -> None:
         out, err = io.StringIO(), io.StringIO()

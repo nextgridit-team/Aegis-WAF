@@ -5,10 +5,10 @@ A fragment is one markdown file named `<issue>-<slug>.md` (or
 `legacy-<slug>.md` for pre-workflow entries) holding YAML-like front matter
 (`category`, `title`) and the entry body verbatim. `check` validates the
 fragment set, `preview` renders the would-be Unreleased section to stdout,
-and `assemble <version>` moves the fragments into a dated CHANGELOG.md
-section in one deterministic order, so the file is assembled, never
-hand-merged. CI fails PRs that edit CHANGELOG.md directly outside a release
-branch.
+and `assemble <version>` adds the fragments as a dated CHANGELOG.md section
+below the retained Unreleased pointer in one deterministic order, so the
+file is assembled, never hand-merged. CI fails PRs that edit CHANGELOG.md
+directly outside a release branch.
 """
 import argparse
 import datetime
@@ -189,21 +189,82 @@ def cmd_preview(root: Path) -> int:
     return 0
 
 
-def replace_unreleased(changelog_text: str, replacement: str, root: Path) -> Result:
-    """Replace the exact `## Unreleased` pointer section of CHANGELOG.md.
+RELEASE_HEADING = re.compile(
+    r"^## v?(?P<major>[0-9]+)\.(?P<minor>[0-9]+)\.(?P<patch>[0-9]+)(?:-rc(?P<rc>[0-9]+))?"
+)
+DATED_HEADING = re.compile(r"^## (?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2}) — ")
 
-    Only the untitled pointer heading matches — a titled
+
+def release_order_key(heading_line: str) -> tuple[tuple[int, int, int, int, int], str]:
+    """Order a release heading newest first: version first, then its date."""
+    line = heading_line.rstrip("\r\n")
+    match = RELEASE_HEADING.match(line)
+    if match:
+        rc = match.group("rc")
+        version = (
+            int(match.group("major")),
+            int(match.group("minor")),
+            int(match.group("patch")),
+            0 if rc is not None else 1,
+            int(rc) if rc else 0,
+        )
+        dated = re.search(r" — ([0-9]{4}-[0-9]{2}-[0-9]{2})$", line)
+        return version, dated.group(1) if dated else ""
+    dated_heading = DATED_HEADING.match(line)
+    if dated_heading:
+        return (0, 0, 0, 0, 0), dated_heading.group("date")
+    return (0, 0, 0, 0, 0), ""
+
+
+def find_heading_start(lines: list[str], heading: str) -> int:
+    """Return the index of an exact heading line, or -1 when absent."""
+    for index, line in enumerate(lines):
+        if line.rstrip("\r\n") == heading:
+            return index
+    return -1
+
+
+def release_insert_index(lines: list[str], end: int,
+                         new_key: tuple[tuple[int, int, int, int, int], str]) -> int:
+    """Return the index before the first older release heading, or the end."""
+    for index in range(end, len(lines)):
+        if lines[index].startswith("## ") and release_order_key(lines[index]) < new_key:
+            return index
+    return len(lines)
+
+
+def join_release_sections(head: str, block: str, tail: str) -> str:
+    """Join a new release section between the retained pointer and older text."""
+    if not head.endswith("\n\n"):
+        head += "\n"
+    if not block.endswith("\n"):
+        block += "\n"
+    if tail and not block.endswith("\n\n"):
+        block += "\n"
+    return head + block + tail
+
+
+def insert_release_section(changelog_text: str, section: str, tag: str, day: str,
+                           root: Path) -> Result:
+    """Insert a dated release section below the exact `## Unreleased` pointer.
+
+    The pointer and its explanation stay in place; the new section goes above
+    older releases so a newer release never lands below an older one. Only
+    the untitled pointer heading matches — a titled
     `## Unreleased — <title> (#N)` section is never an assembly target, so a
     half-migrated file fails the assembly instead of being consumed here.
     """
     lines = changelog_text.splitlines(keepends=True)
-    start = next((i for i, line in enumerate(lines)
-                  if line.rstrip("\r\n") == "## Unreleased"), None)
-    if start is None:
+    start = find_heading_start(lines, "## Unreleased")
+    if start < 0:
         return Result(False, None,
                        f"{root / 'CHANGELOG.md'} has no `## Unreleased` pointer section to assemble into")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return Result(True, "".join(lines[:start]) + replacement + "".join(lines[end:]), None)
+    new_key = release_order_key(f"## {tag} — {day}")
+    insert_at = release_insert_index(lines, end, new_key)
+    head = "".join(lines[:insert_at])
+    block = section if section.endswith("\n") else section + "\n"
+    return Result(True, join_release_sections(head, block, "".join(lines[insert_at:])), None)
 
 
 def resolve_release(version: str, date: str | None) -> Result:
@@ -237,8 +298,77 @@ def consume_fragments(fragments: list[Fragment]) -> Result:
     return Result(True, None, None)
 
 
+def already_assembled(root: Path, tag: str) -> bool:
+    """Whether CHANGELOG.md already carries a dated section for exactly this tag."""
+    try:
+        text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    dated = re.search(rf"^## {re.escape(tag)} — [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$", text, re.MULTILINE)
+    return dated is not None
+
+
+def empty_assembly_result(root: Path, tag: str, version: str) -> int:
+    """Accept an already assembled tag, otherwise refuse an empty fragment set."""
+    if already_assembled(root, tag):
+        print(f"changelog: {tag} is already assembled")
+        return 0
+    print("error: changelog.d/ has no fragments; nothing to assemble for "
+          f"{version}", file=sys.stderr)
+    return 1
+
+
+def assembly_valid(text: str, header: str) -> bool:
+    """Whether assembled text keeps exactly one Unreleased pointer and the dated header."""
+    pointer = re.findall(r"^## Unreleased$", text, re.MULTILINE)
+    return header in text and pointer == ["## Unreleased"]
+
+
+def read_changelog(changelog: Path) -> Result:
+    """Read CHANGELOG.md as UTF-8, returning its text or the OS error."""
+    try:
+        return Result(True, changelog.read_text(encoding="utf-8"), None)
+    except OSError as exc:
+        return Result(False, None, str(exc))
+
+
+def assemble_changelog(root: Path, tag: str, day: str,
+                       fragments: list[Fragment]) -> Result:
+    """Insert, validate and write the assembled changelog for one release."""
+    changelog = root / "CHANGELOG.md"
+    read = read_changelog(changelog)
+    if not read.status:
+        return Result(False, None, f"cannot read {changelog}: {read.error}")
+    assert isinstance(read.output, str)
+    updated = insert_release_section(read.output, render_section(f"{tag} — {day}", fragments),
+                                     tag, day, root)
+    if not updated.status:
+        return updated
+    # JPL-5 pre-write validation: the dated section is present and the
+    # Unreleased pointer remains exactly once, checked on the assembled string
+    # BEFORE anything is written, so a failed assembly never consumes a
+    # fragment or mutates the changelog. Titled `## Unreleased — …` sections
+    # are not matched here (or by insert_release_section); a half-migrated
+    # file fails early instead.
+    header = f"## {tag} — {day}"
+    if not assembly_valid(updated.output, header):
+        return Result(False, None, f"assembled text failed its pre-write check for {changelog}")
+    written = write_assembly(changelog, updated.output)
+    if not written.status:
+        return written
+    # Post-write check on disk, before the fragments are consumed: the dated
+    # section is there and the Unreleased pointer remains exactly once.
+    reread = read_changelog(changelog)
+    if not reread.status:
+        return Result(False, None, f"cannot re-read {changelog}: {reread.error}")
+    if not assembly_valid(reread.output, header):
+        return Result(False, None,
+                      f"post-write check failed for {changelog}; fragments kept")
+    return Result(True, None, None)
+
+
 def cmd_assemble(root: Path, version: str, date: str | None) -> int:
-    """Fold the fragments into a dated CHANGELOG.md section and delete them."""
+    """Add the fragments as a dated CHANGELOG.md section and delete them."""
     release = resolve_release(version, date)
     if not release.status:
         print(f"error: {release.error}", file=sys.stderr)
@@ -250,45 +380,10 @@ def cmd_assemble(root: Path, version: str, date: str | None) -> int:
         return 1
     fragments: list[Fragment] = loaded.output  # type: ignore[assignment]
     if not fragments:
-        print("error: changelog.d/ has no fragments; nothing to assemble for "
-              f"{version}", file=sys.stderr)
-        return 1
-    changelog = root / "CHANGELOG.md"
-    try:
-        text = changelog.read_text(encoding="utf-8")
-    except OSError as exc:
-        print(f"error: cannot read {changelog}: {exc}", file=sys.stderr)
-        return 1
-    updated = replace_unreleased(text, render_section(f"{tag} — {day}", fragments), root)
-    if not updated.status:
-        print(f"error: {updated.error}", file=sys.stderr)
-        return 1
-    # JPL-5 pre-write validation: the dated section is present and the pointer
-    # it replaced is gone, checked on the assembled string BEFORE anything is
-    # written, so a failed assembly never consumes a fragment or mutates the
-    # changelog. Titled `## Unreleased — …` sections are not matched here (or
-    # by replace_unreleased); a half-migrated file fails early instead.
-    replacement = updated.output
-    assert isinstance(replacement, str)  # narrow the Result payload for the checks below
-    header = f"## {tag} — {day}"
-    if header not in replacement or re.search(r"^## Unreleased$", replacement, re.MULTILINE):
-        print(f"error: assembled text failed its pre-write check for {changelog}",
-              file=sys.stderr)
-        return 1
-    written = write_assembly(changelog, replacement)
-    if not written.status:
-        print(f"error: {written.error}", file=sys.stderr)
-        return 1
-    # Post-write check on disk, before the fragments are consumed: the dated
-    # section is there and no Unreleased pointer remains.
-    try:
-        on_disk = changelog.read_text(encoding="utf-8")
-    except OSError as exc:
-        print(f"error: cannot re-read {changelog}: {exc}", file=sys.stderr)
-        return 1
-    if header not in on_disk or re.search(r"^## Unreleased$", on_disk, re.MULTILINE):
-        print(f"error: post-write check failed for {changelog}; fragments kept",
-              file=sys.stderr)
+        return empty_assembly_result(root, tag, version)
+    assembled = assemble_changelog(root, tag, day, fragments)
+    if not assembled.status:
+        print(f"error: {assembled.error}", file=sys.stderr)
         return 1
     consumed = consume_fragments(fragments)
     if not consumed.status:
