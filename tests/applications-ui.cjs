@@ -102,6 +102,18 @@ const path = require("node:path");
           ...structuredClone(base),
           name: "Office policy",
           mode: "block",
+          managed_signatures: {
+            ...structuredClone(managed),
+            excluded_rule_ids: [941100],
+            scoped_exclusions: [
+              {
+                rule_ids: [942100],
+                path_prefix: "/search",
+                parameters: ["q"],
+                client_cidrs: ["10.0.0.0/8"],
+              },
+            ],
+          },
         },
         applications: [
           { site_id: 1, source_cidrs: ["10.0.0.0/8"], priority: 100 },
@@ -541,6 +553,37 @@ const path = require("node:path");
     }
     assert.match(await baseline.innerText(), /bypass all WAF protection/);
     assert.match(await baseline.innerText(), /Shared by 2 applications/);
+    assert.match(
+      await page.locator("#application-protection").innerText(),
+      /Who gets which policy/,
+    );
+    const scopes = page.locator("#application-protection .scope-group");
+    assert.equal(await scopes.count(), 2, "one group per client scope");
+    const defaultScope = scopes.filter({ hasText: "All other clients" });
+    assert.match(
+      await defaultScope.locator(".scope-group-heading").innerText(),
+      /Client scope[\s\S]*All other clients/,
+    );
+    assert.match(
+      await defaultScope.innerText(),
+      /No detection rule exclusions/,
+    );
+    const officeScope = scopes.filter({ hasText: "10.0.0.0/8" });
+    assert.match(
+      await officeScope.locator(".scope-group-heading").innerText(),
+      /Protected/,
+    );
+    assert.match(await officeScope.innerText(), /Office policy/);
+    assert.match(await officeScope.innerText(), /Priority 100 · 10\.0\.0\.0\/8/);
+    const exclusions = await officeScope
+      .locator(".scope-exclusions")
+      .innerText();
+    assert.match(exclusions, /Detection rule exclusions/);
+    assert.match(exclusions, /Every client: #941100/);
+    assert.match(
+      exclusions,
+      /#942100 · path \/search · parameters q · clients 10\.0\.0\.0\/8/,
+    );
     await page.screenshot({
       path: path.join(artifacts, "application-detail.png"),
       fullPage: true,
@@ -793,7 +836,7 @@ const path = require("node:path");
     await page.getByRole("heading", { name: "Traffic unavailable" }).waitFor();
     assert.match(
       await page.locator("#view").innerText(),
-      /Assigned policy details/,
+      /Who gets which policy/,
     );
     failTraffic = false;
     delayTraffic = true;
