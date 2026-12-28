@@ -147,10 +147,91 @@ func expressionSensitiveName(name string) bool {
 // digit runs read as separators, as the plain readings above do not
 // (issue #801).
 func expressionReadingNameSensitive(name string) bool {
-	runs := expressionDigitRunEnds(name)
-	return expressionReadingWord(name, runs) ||
-		expressionReadingOwnerEnding(name, runs) ||
-		expressionReadingHash(name, runs)
+	m := expressionReadingMatcher{name: name, runs: expressionRunEnds(name)}
+	return m.readingWord() || m.readingOwnerEnding() || m.readingHash()
+}
+
+// expressionReadingMatcher reads folded target words in one name. Every read
+// is remembered by target, position and letters read, so no target is read
+// twice from the same place and a name of any shape costs work in proportion
+// to its length (#801).
+type expressionReadingMatcher struct {
+	name  string
+	runs  []int
+	cells map[string][]int32
+}
+
+// reads reports whether the folded target word can be read from the
+// position on: each of its letters is read by a name byte that folds to it,
+// with underscore runs and digit runs that read as separators skipped
+// between the letters, each in one step. A digit that can read as the needed
+// letter may also read as a separator, so both readings are tried. It
+// returns the position after the last letter read.
+func (m *expressionReadingMatcher) reads(p int, target string) (int, bool) {
+	return m.readsFrom(p, 0, target, m.slots(target))
+}
+
+// readsFrom reads target[i:] from the position on, remembering the outcome
+// in the target's slots. A letter that does not read as the needed letter
+// ends the read at once and is not remembered: it cannot be reached again
+// another way.
+func (m *expressionReadingMatcher) readsFrom(p, i int, target string, slots []int32) (int, bool) {
+	if i == len(target) {
+		return p, true
+	}
+	if p >= len(m.name) {
+		return 0, false
+	}
+	b := m.name[p]
+	if !expressionFoldMatches(expressionFoldByte(b), target[i]) &&
+		b != '_' && (b < '0' || b > '9') {
+		return 0, false
+	}
+	cell := &slots[p*(len(target)+1)+i]
+	if *cell != 0 {
+		if *cell < 0 {
+			return 0, false
+		}
+		return int(*cell - 1), true
+	}
+	end, ok := m.readsStep(p, i, target, slots)
+	if ok {
+		*cell = int32(end + 1) //nolint:gosec // G115: end is a position in the name, bounded by its length and by expressionMaxBytes on every caller
+	} else {
+		*cell = -1
+	}
+	return end, ok
+}
+
+// readsStep reads the byte of the name at the position: as the letter it
+// folds to, or, for a separator, by skipping its run in one step.
+func (m *expressionReadingMatcher) readsStep(p, i int, target string, slots []int32) (int, bool) {
+	b := m.name[p]
+	if expressionFoldMatches(expressionFoldByte(b), target[i]) {
+		if end, ok := m.readsFrom(p+1, i+1, target, slots); ok {
+			return end, true
+		}
+	}
+	if b == '_' || b >= '0' && b <= '9' {
+		return m.readsFrom(m.runs[p], i, target, slots)
+	}
+	return 0, false
+}
+
+// slots returns the table that holds the outcomes of reading the target,
+// allocating it on first use. A slot holds 0 while the outcome is unknown,
+// -1 for a failed read and the position after the last letter read plus one
+// for a successful one.
+func (m *expressionReadingMatcher) slots(target string) []int32 {
+	slots, ok := m.cells[target]
+	if !ok {
+		if m.cells == nil {
+			m.cells = map[string][]int32{}
+		}
+		slots = make([]int32, (len(m.name)+1)*(len(target)+1))
+		m.cells[target] = slots
+	}
+	return slots
 }
 
 // expressionFoldByte returns the letter a name byte reads as when characters
@@ -259,12 +340,12 @@ func expressionReadingTargetIndex() map[byte][]expressionReadingTarget {
 	return index
 }
 
-// expressionReadingWord reports whether a listed word, or a listed joined
-// word as the end of a longer word, can be read in the name.
-func expressionReadingWord(name string, runs []int) bool {
-	for t := 0; t < len(name); t++ {
-		for _, target := range expressionReadingTargets[expressionFoldByte(name[t])] {
-			if expressionReadingTargetFound(name, runs, t, target) {
+// readingWord reports whether a listed word, or a listed joined word as the
+// end of a longer word, can be read in the name.
+func (m *expressionReadingMatcher) readingWord() bool {
+	for t := 0; t < len(m.name); t++ {
+		for _, target := range expressionReadingTargets[expressionFoldByte(m.name[t])] {
+			if m.readingTargetFound(t, target) {
 				return true
 			}
 		}
@@ -272,63 +353,37 @@ func expressionReadingWord(name string, runs []int) bool {
 	return false
 }
 
-// expressionReadingTargetFound reports whether the target can be read
-// starting at the position and counts under its rule.
-func expressionReadingTargetFound(name string, runs []int, t int, target expressionReadingTarget) bool {
-	end, ok := expressionReadsTarget(name, runs, t, target.folded)
-	if !ok || !expressionWordEndsAt(name, end) {
+// readingTargetFound reports whether the target can be read starting at the
+// position and counts under its rule.
+func (m *expressionReadingMatcher) readingTargetFound(t int, target expressionReadingTarget) bool {
+	end, ok := m.reads(t, target.folded)
+	if !ok || !expressionWordEndsAt(m.name, end) {
 		return false
 	}
 	switch target.kind {
 	case expressionReadingWhole:
-		return expressionWordStartsAt(name, t)
+		return expressionWordStartsAt(m.name, t)
 	case expressionReadingJoined:
-		return expressionWordPrefix(name, t) >= expressionJoinedMinPrefixBytes
+		return expressionWordPrefix(m.name, t) >= expressionJoinedMinPrefixBytes
 	default:
-		return expressionJoinedLongPrefix(name, t)
+		return expressionJoinedLongPrefix(m.name, t)
 	}
 }
 
-// expressionReadsTarget reports whether the folded target word can be read
-// from the position on: each of its letters is read by a name byte that
-// folds to it, with underscores and digit runs that read as separators
-// skipped between the letters. A digit that can read as the needed letter
-// may also read as a separator, so both readings are tried. It returns the
-// position after the last letter read.
-func expressionReadsTarget(name string, runs []int, p int, target string) (int, bool) {
-	if len(target) == 0 {
-		return p, true
-	}
-	if p >= len(name) {
-		return 0, false
-	}
-	b := name[p]
-	if expressionFoldMatches(expressionFoldByte(b), target[0]) {
-		if end, ok := expressionReadsTarget(name, runs, p+1, target[1:]); ok {
-			return end, true
-		}
-	}
-	if b == '_' {
-		return expressionReadsTarget(name, runs, p+1, target)
-	}
-	if b >= '0' && b <= '9' {
-		return expressionReadsTarget(name, runs, runs[p], target)
-	}
-	return 0, false
-}
-
-// expressionDigitRunEnds returns, for each digit byte of the name, the
-// position after the digit run it belongs to, so a run read as a separator
-// is skipped in one step.
-func expressionDigitRunEnds(name string) []int {
+// expressionRunEnds returns, for each digit and underscore byte of the name,
+// the position after the run of that byte it belongs to, so a run read as a
+// separator is skipped in one step. A run holds one kind of byte only, so a
+// digit run ends in front of a following underscore and the other way round.
+func expressionRunEnds(name string) []int {
 	runs := make([]int, len(name))
 	for i := 0; i < len(name); {
-		if name[i] < '0' || name[i] > '9' {
+		kind := expressionRunKind(name[i])
+		if kind == expressionNoRun {
 			i++
 			continue
 		}
 		end := i + 1
-		for end < len(name) && name[end] >= '0' && name[end] <= '9' {
+		for end < len(name) && expressionRunKind(name[end]) == kind {
 			end++
 		}
 		for j := i; j < end; j++ {
@@ -337,6 +392,27 @@ func expressionDigitRunEnds(name string) []int {
 		i = end
 	}
 	return runs
+}
+
+const (
+	// expressionNoRun marks a byte that belongs to no separator run.
+	expressionNoRun = iota
+	// expressionUnderscoreRun and expressionDigitRun mark the two kinds of
+	// separator run a name byte can belong to.
+	expressionUnderscoreRun
+	expressionDigitRun
+)
+
+// expressionRunKind returns which kind of separator run a byte belongs to.
+func expressionRunKind(b byte) int {
+	switch {
+	case b == '_':
+		return expressionUnderscoreRun
+	case b >= '0' && b <= '9':
+		return expressionDigitRun
+	default:
+		return expressionNoRun
+	}
 }
 
 // expressionSeparatesWord reports whether a byte separates words in a name:
@@ -406,13 +482,13 @@ func expressionReadsPrefix(name string, t int, short string) bool {
 	return true
 }
 
-// expressionReadingOwnerEnding reports whether an owner word, or its plural,
-// directly in front of an ambiguous ending can be read in the name.
-func expressionReadingOwnerEnding(name string, runs []int) bool {
-	for t := 0; t < len(name); t++ {
+// readingOwnerEnding reports whether an owner word, or its plural, directly
+// in front of an ambiguous ending can be read in the name.
+func (m *expressionReadingMatcher) readingOwnerEnding() bool {
+	for t := 0; t < len(m.name); t++ {
 		for _, owner := range expressionFoldedOwnerPrefixes {
-			end, ok := expressionReadsTarget(name, runs, t, owner)
-			if ok && expressionOwnerBeforeAmbiguous(name, runs, end) {
+			end, ok := m.reads(t, owner)
+			if ok && m.readingOwnerBeforeAmbiguous(end) {
 				return true
 			}
 		}
@@ -420,37 +496,37 @@ func expressionReadingOwnerEnding(name string, runs []int) bool {
 	return false
 }
 
-// expressionOwnerBeforeAmbiguous reports whether an ambiguous ending can be
+// readingOwnerBeforeAmbiguous reports whether an ambiguous ending can be
 // read directly behind the position, behind an optional plural s.
-func expressionOwnerBeforeAmbiguous(name string, runs []int, p int) bool {
-	if p >= len(name) {
+func (m *expressionReadingMatcher) readingOwnerBeforeAmbiguous(p int) bool {
+	if p >= len(m.name) {
 		return false
 	}
-	if expressionAmbiguousReadsAt(name, runs, p) {
+	if m.readingAmbiguousAt(p) {
 		return true
 	}
-	return expressionFoldByte(name[p]) == 's' && expressionAmbiguousReadsAt(name, runs, p+1)
+	return expressionFoldByte(m.name[p]) == 's' && m.readingAmbiguousAt(p+1)
 }
 
-// expressionAmbiguousReadsAt reports whether an ambiguous ending can be read
+// readingAmbiguousAt reports whether an ambiguous ending can be read
 // starting at the position; letters may follow it.
-func expressionAmbiguousReadsAt(name string, runs []int, p int) bool {
+func (m *expressionReadingMatcher) readingAmbiguousAt(p int) bool {
 	for _, ending := range expressionFoldedAmbiguousWords {
-		if _, ok := expressionReadsTarget(name, runs, p, ending); ok {
+		if _, ok := m.reads(p, ending); ok {
 			return true
 		}
 	}
 	return false
 }
 
-// expressionReadingHash reports whether a hash-algorithm word can be read in
-// front of a digit run, with the letters in front of it beginning the word
-// or all capitals, as expressionHashName finds in a plain name.
-func expressionReadingHash(name string, runs []int) bool {
-	for t := 0; t < len(name); t++ {
+// readingHash reports whether a hash-algorithm word can be read in front of
+// a digit run, with the letters in front of it beginning the word or all
+// capitals, as expressionHashName finds in a plain name.
+func (m *expressionReadingMatcher) readingHash() bool {
+	for t := 0; t < len(m.name); t++ {
 		for _, word := range expressionFoldedHashWords {
-			end, ok := expressionReadsTarget(name, runs, t, word)
-			if ok && expressionRunFollows(name, end) && expressionHashBeginsAt(name, t) {
+			end, ok := m.reads(t, word)
+			if ok && expressionRunFollows(m.name, end) && expressionHashBeginsAt(m.name, t) {
 				return true
 			}
 		}
