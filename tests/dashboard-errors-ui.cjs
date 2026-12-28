@@ -833,7 +833,8 @@ const rawException =
     await noSectionError();
     faults.clear();
 
-    // 16. Sign-in screen copy follows the failure class.
+    // 16. Sign-in screen copy follows the failure class without the section
+    // wording, and the gateway screen states its sentence once.
     faults.set("/api/setup", {
       mode: "status",
       status: 403,
@@ -841,16 +842,64 @@ const rawException =
     });
     await open("#dashboard");
     await page
-      .getByRole("heading", { name: "Section unavailable", exact: true })
+      .getByRole("heading", { name: "Sign-in unavailable", exact: true })
+      .waitFor();
+    await page
+      .getByText("The gateway refused the sign-in request. Try again.")
       .waitFor();
     assert.equal(
-      await page
-        .getByRole("heading", { name: "Gateway unavailable", exact: true })
-        .count(),
+      await page.getByText(/this section|Other sections keep working/).count(),
       0,
-      "a section refusal on the sign-in screen must not claim the gateway is unreachable",
+      "the sign-in screen must not use section wording",
+    );
+    assert.equal(
+      await page.locator("#message").innerText(),
+      "Forbidden",
+      "the sign-in refusal notice shows the API's own message",
     );
     await assertNoRawText("sign-in refusal");
+    faults.clear();
+    await page
+      .getByRole("button", { name: "Retry connection", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Dashboard", exact: true })
+      .waitFor();
+
+    faults.set("/api/setup", { mode: "shape", body: null });
+    await open("#dashboard");
+    await page
+      .getByRole("heading", { name: "Sign-in unavailable", exact: true })
+      .waitFor();
+    await page
+      .getByText("Something went wrong while loading sign-in. Try again.")
+      .waitFor();
+    await assertNoRawText("sign-in internal fault");
+    faults.clear();
+    await page
+      .getByRole("button", { name: "Retry connection", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Dashboard", exact: true })
+      .waitFor();
+
+    faults.set("/api/setup", { mode: "abort" });
+    await open("#dashboard");
+    await page
+      .getByRole("heading", { name: "Gateway unavailable", exact: true })
+      .waitFor();
+    const gatewayScreen = await page.locator("#content").innerText();
+    assert.equal(
+      gatewayScreen.split("The gateway could not be reached").length - 1,
+      1,
+      "the gateway sign-in screen states the unreachable message once",
+    );
+    assert.equal(
+      await page.locator("#message").innerText(),
+      "",
+      "the gateway sign-in screen does not repeat its sentence in the notice area",
+    );
+    await assertNoRawText("sign-in gateway abort");
     faults.clear();
     await page
       .getByRole("button", { name: "Retry connection", exact: true })

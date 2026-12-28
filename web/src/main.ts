@@ -50,14 +50,14 @@ import {
 import { APIError, GatewayUnavailableError } from "./api-error";
 import {
   classifyFailure,
-  failureDetail,
-  failureTitle,
   gatewayFallbackMarkup,
   isSessionEnded,
   loadingMarkup,
   logFailure,
   noticeText,
   pageFailureMarkup,
+  signInDetail,
+  signInTitle,
   UserError,
 } from "./failure";
 import { makeCertificateForms } from "./certificate-forms";
@@ -1164,14 +1164,8 @@ async function start() {
       reachable = false;
       gatewayDown = true;
     } else logFailure("Sign-in", error);
-    const title =
-      kind === "gateway" ? "Gateway unavailable" : failureTitle(kind);
-    const detail =
-      kind === "gateway"
-        ? "The gateway could not be reached. Check that it is running, then try again."
-        : failureDetail(kind);
-    root.innerHTML = `<main id="content" class="auth-loading"><h1>${title}</h1><div id="message" aria-live="polite"></div><p>${detail}</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
-    notice(noticeText(error), true);
+    root.innerHTML = `<main id="content" class="auth-loading"><h1>${signInTitle(kind)}</h1><div id="message" aria-live="polite"></div><p>${signInDetail(kind)}</p>${button("reconnect", "Retry connection", "secondary")}</main>`;
+    if (kind === "data") notice(noticeText(error), true);
   }
 }
 // The second factor step of administrator sign-in: the password was accepted

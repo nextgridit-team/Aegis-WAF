@@ -57,6 +57,29 @@ export function failureDetail(kind: FailureKind): string {
   return details[kind];
 }
 
+// Copy for the sign-in screen before the workspace loads: there are no
+// sections yet, so the section wording above does not apply.
+const signInTitles: Record<FailureKind, string> = {
+  gateway: "Gateway unavailable",
+  data: "Sign-in unavailable",
+  internal: "Sign-in unavailable",
+};
+
+const signInDetails: Record<FailureKind, string> = {
+  gateway:
+    "The gateway could not be reached. Check that it is running, then try again.",
+  data: "The gateway refused the sign-in request. Try again.",
+  internal: "Something went wrong while loading sign-in. Try again.",
+};
+
+export function signInTitle(kind: FailureKind): string {
+  return signInTitles[kind];
+}
+
+export function signInDetail(kind: FailureKind): string {
+  return signInDetails[kind];
+}
+
 // The message shown in the notice area for an action or form failure. API
 // error text comes from the management API as an operator sentence; anything
 // else is replaced with fixed copy and logged instead.
