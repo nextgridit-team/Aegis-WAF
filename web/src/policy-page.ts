@@ -1,3 +1,4 @@
+import { actorLabel, type AgentKeyName } from "./actor-name";
 import { mountPolicyForm } from "./policy-sections/form";
 import { drawSection, loadArray, sectionFailure, UserError } from "./failure";
 import { modeBadge } from "./status";
@@ -296,17 +297,28 @@ function ruleSetWatchNotice(p: Policy, esc: (v: unknown) => string): string {
 export function makePoliciesPage(c: C) {
   const { api, esc } = c;
   let policies: Policy[] = [];
+  // The policy id whose history the current #policies?history=<id> address asked
+  // for; cleared when the dialog closes so the same link can be followed again.
+  let openedHistory = 0;
   const tempBlocks = makeTemporaryBlocks(c);
   const emergencyRules = makeEmergencyRules(c);
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
     captureRuleSetWatchDrafts();
+    const requestedHistory = Number(
+      new URLSearchParams(location.hash.split("?")[1]).get("history"),
+    );
+    if (!requestedHistory) openedHistory = 0;
     const result = await loadArray("Protection policies", () =>
       api<Policy[]>("/policies"),
     );
     policies = result.ok ? result.value : [];
     if (result.ok) settleRuleSetWatchDrafts(policies);
+    if (requestedHistory && requestedHistory !== openedHistory) {
+      openedHistory = requestedHistory;
+      void history(requestedHistory);
+    }
     const assignments = c.sites().map((site) => {
       const bindings = policies
         .flatMap((p) =>
@@ -584,17 +596,24 @@ export function makePoliciesPage(c: C) {
   async function history(id: number) {
     const p = policies.find((p) => p.id === id);
     if (!p) return;
-    const versions = await api<
-      { revision: number; spec: Spec; at: string; actor: string }[]
-    >(`/policies/${id}/history`);
+    const [versions, keysResult] = await Promise.all([
+      api<{ revision: number; spec: Spec; at: string; actor: string }[]>(
+        `/policies/${id}/history`,
+      ),
+      loadArray<AgentKeyName>("Agent API keys", () =>
+        api<AgentKeyName[]>("/agent-keys"),
+      ),
+    ]);
+    const keys = keysResult.ok ? keysResult.value : [];
     c.openEditor(
       `${p.spec.name} · history`,
       c.table(
-        ["Version", "Mode", "Saved", ""],
+        ["Version", "Mode", "Saved", "Changed by", ""],
         versions.map((v) => [
           String(v.revision),
           modeBadge(v.spec.mode),
           esc(new Date(v.at).toLocaleString()),
+          actorLabel(v.actor, keys),
           v.revision === p.revision
             ? "Current"
             : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`,
@@ -602,6 +621,15 @@ export function makePoliciesPage(c: C) {
         "Policy versions",
       ) +
         `<p class="muted">Restore changes the policy's protection and rule snapshots for its current assignments. It does not restore old assignments.</p>`,
+    );
+    document.getElementById("editor")?.addEventListener(
+      "close",
+      () => {
+        openedHistory = 0;
+        if (location.hash.includes("history="))
+          window.history.replaceState(null, "", "#policies");
+      },
+      { once: true },
     );
   }
   async function reviewRuleSetSwitch(id: number) {

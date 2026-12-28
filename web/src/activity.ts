@@ -1,8 +1,10 @@
+import { actorLabel, type AgentKeyName } from "./actor-name";
 import { clientAddress } from "./response-status";
 import { managedSignatureSummary } from "./signature-sets";
 import { button, dateTime, esc, heading, icon, table } from "./ui";
 import {
   drawSection,
+  loadArray,
   loadSection,
   sectionFailure,
   type FailureKind,
@@ -28,6 +30,7 @@ type SavedSearch = {
   name: string;
   filters: Record<string, string>;
 };
+type PolicyName = { id: number; name: string };
 
 const accessFilters = [
   { key: "site_id", label: "Application", kind: "site" },
@@ -88,6 +91,8 @@ export function makeActivityPage(c: Context) {
     auditCursor = "",
     serial = 0,
     sites: Site[] = [],
+    agentKeys: AgentKeyName[] = [],
+    policyNames: PolicyName[] = [],
     currentView: HTMLElement | null = null,
     auditFailure: FailureKind | null = null,
     accessFailure: FailureKind | null = null,
@@ -175,6 +180,24 @@ export function makeActivityPage(c: Context) {
     }
   }
 
+  // auditResource links an audit row's policy resource to that policy's
+  // history. Rows write the policy either as "policy:<id>" or as the bare
+  // policy id for policy actions; anything else stays plain text.
+  function auditResource(row: Audit): string {
+    const raw = row.resource.trim();
+    const named = /^policy:(\d+)\s*(.*)$/.exec(raw);
+    const bare =
+      !named && row.action.startsWith("policy.") && /^\d+$/.test(raw)
+        ? [raw, ""]
+        : null;
+    if (!named && !bare) return esc(row.resource);
+    const id = Number(named ? named[1] : bare![0]);
+    const detail = (named ? named[2] : bare![1]).trim();
+    const policy = policyNames.find((item) => item.id === id);
+    const label = policy ? esc(policy.name) : `Policy ${id}`;
+    const suffix = detail ? ` · ${esc(detail)}` : "";
+    return `<a href="#policies?history=${id}" title="Open policy history">${label}${suffix} · history</a>`;
+  }
   function auditMarkup(): string {
     if (auditFailure)
       return sectionFailure(auditFailure, "Administrative audit", "section");
@@ -184,9 +207,9 @@ export function makeActivityPage(c: Context) {
             ["Time", "Administrator", "Action", "Resource"],
             auditRows.map((row) => [
               esc(dateTime(row.at)),
-              esc(row.actor),
+              actorLabel(row.actor, agentKeys),
               esc(row.action),
-              esc(row.resource),
+              auditResource(row),
             ]),
             "Administrative audit",
           )
@@ -456,7 +479,13 @@ export function makeActivityPage(c: Context) {
         button("refresh", `${icon("refresh")}Refresh`, "secondary"),
       ) + '<div class="loading">Loading activity…</div>';
     try {
-      const [auditResult, accessResult, searchesResult] = await Promise.all([
+      const [
+        auditResult,
+        accessResult,
+        searchesResult,
+        keysResult,
+        policiesResult,
+      ] = await Promise.all([
         loadSection("Administrative audit", () =>
           c.api<AuditPage>(`/audit?${buildQuery(auditFilters)}`),
         ),
@@ -465,6 +494,12 @@ export function makeActivityPage(c: Context) {
         ),
         loadSection("Saved searches", () =>
           c.api<SavedSearch[]>("/saved-searches"),
+        ),
+        loadArray("Agent API keys", () =>
+          c.api<AgentKeyName[]>("/agent-keys"),
+        ),
+        loadArray("Protection policies", () =>
+          c.api<{ id: number; spec: { name: string } }[]>("/policies"),
         ),
       ]);
       if (stamp !== serial || !target.isConnected) return;
@@ -476,6 +511,13 @@ export function makeActivityPage(c: Context) {
       accessRows = accessResult.ok ? accessResult.value.rows : [];
       accessCursor = accessResult.ok ? accessResult.value.next_cursor : "";
       savedSearches = searchesResult.ok ? searchesResult.value : [];
+      agentKeys = keysResult.ok ? keysResult.value : [];
+      policyNames = policiesResult.ok
+        ? policiesResult.value.map((policy) => ({
+            id: policy.id,
+            name: policy.spec?.name || `Policy ${policy.id}`,
+          }))
+        : [];
       renamingId = 0;
       target.innerHTML = viewMarkup();
       wire();
