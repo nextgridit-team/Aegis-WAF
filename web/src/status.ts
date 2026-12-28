@@ -112,8 +112,7 @@ export const statusTable = {
   flagged: {
     kind: "outcome",
     label: "Flagged · allowed",
-    meaning:
-      "A signal or an observing rule matched; the request was let through.",
+    meaning: "A signal matched; the request was let through.",
     tone: "warning",
     icon: "flag",
   },
@@ -193,6 +192,7 @@ export function statusBadge(key: StatusKey, extraClass = ""): string {
 
 export type OutcomeEvent = {
   blocked?: boolean;
+  observed?: boolean;
   signals?: string[];
   status?: number;
   response_source?: string;
@@ -200,6 +200,11 @@ export type OutcomeEvent = {
   rule_results?: { action?: string; result?: string }[];
 };
 
+// requestOutcome names one recorded request's outcome for every surface.
+// `observed` is the server's would-block classification (liveObservedSQL):
+// a request let in although a policy in Observe would have blocked it. It
+// takes precedence over a matched signal, so the same record shows the same
+// outcome in request lists, the Live log and request details.
 export function requestOutcome(event: OutcomeEvent): StatusKey {
   const decision = event.bot?.decision;
   if (decision === "challenge") return "verification-required";
@@ -210,6 +215,7 @@ export function requestOutcome(event: OutcomeEvent): StatusKey {
       ? "gateway-error"
       : "upstream-error";
   }
+  if (event.observed) return "watched";
   if (
     (event.signals?.length || 0) > 0 ||
     (event.rule_results || []).some(

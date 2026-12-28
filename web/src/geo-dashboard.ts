@@ -27,6 +27,7 @@ export type RegionReport = {
     peer: string;
     client_objects?: string[];
     blocked: boolean;
+    observed?: boolean;
     signals?: string[];
     bot?: { decision?: string } | null;
     response_source?: string;

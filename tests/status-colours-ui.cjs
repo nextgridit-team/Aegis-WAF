@@ -147,6 +147,7 @@ const assert = require("node:assert/strict"),
       rule_results: [],
       protection_exemptions: [],
       blocked: false,
+      observed: false,
       response_source: "upstream",
     };
     const events = [
@@ -171,6 +172,16 @@ const assert = require("node:assert/strict"),
         peer: "203.0.113.26",
         bot: { decision: "passed", score: 80, threshold: 60, reasons: [] },
       },
+      // A request let in although a policy in Observe would have blocked it,
+      // even though a signal also matched: Watched only takes precedence.
+      {
+        ...baseEvent,
+        id: 207,
+        status: 200,
+        peer: "203.0.113.27",
+        observed: true,
+        signals: ["method_would_block"],
+      },
     ];
     const expected = {
       201: { key: "allowed", tone: "success", label: "Allowed" },
@@ -179,6 +190,7 @@ const assert = require("node:assert/strict"),
       204: { key: "upstream-error", tone: "danger", label: "Upstream error" },
       205: { key: "verification-required", tone: "info", label: "Verification required" },
       206: { key: "verification-passed", tone: "info", label: "Verification passed" },
+      207: { key: "watched", tone: "warning", label: "Watched only" },
     };
     const report = {
       at,
@@ -255,30 +267,53 @@ const assert = require("node:assert/strict"),
       else await page.goto(url + "#" + hash);
       await page.locator("#view h1").waitFor();
     };
-    const rowBadge = async (scope, id) => {
-      const button = page.locator(`${scope} button[data-action="request-details"][data-id="${id}"]`).first();
-      await button.waitFor();
-      const badge = button.locator("xpath=ancestor::tr").locator(".status--outcome");
-      await badge.waitFor();
-      return {
-        status: await badge.getAttribute("data-status"),
-        text: (await badge.innerText()).trim(),
-        cls: await badge.getAttribute("class"),
-        color: await badge.evaluate((el) => getComputedStyle(el).color),
-        background: await badge.evaluate((el) => getComputedStyle(el).backgroundColor),
-        radius: await badge.evaluate((el) => getComputedStyle(el).borderRadius),
-        icon: await badge.locator("svg").count(),
-      };
+    const rowBadge = async (scope, id) =>
+      readStatus(() =>
+        page
+          .locator(`${scope} button[data-action="request-details"][data-id="${id}"]`)
+          .first()
+          .locator("xpath=ancestor::tr")
+          .locator(".status--outcome"),
+      );
+    // The shell polls every four seconds and re-renders the table, which can
+    // detach a badge between locating it and reading its computed style; a
+    // detached element reads as empty, so read once and retry when empty.
+    const readStatus = async (resolve) => {
+      let last = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const badge = await resolve();
+        await badge.waitFor();
+        try {
+          last = await badge.evaluate((el) => {
+            const style = getComputedStyle(el);
+            return {
+              connected: el.isConnected,
+              status: el.getAttribute("data-status"),
+              mode: el.getAttribute("data-mode"),
+              text: (el.textContent || "").trim(),
+              cls: el.getAttribute("class") || "",
+              color: style.color,
+              background: style.backgroundColor,
+              radius: style.borderRadius,
+              icon: el.querySelectorAll("svg").length,
+            };
+          });
+        } catch (error) {
+          last = { error: error instanceof Error ? error.message : String(error) };
+        }
+        if (last.connected && last.text && last.color && last.background) {
+          delete last.connected;
+          return last;
+        }
+        await page.waitForTimeout(150);
+      }
+      throw new Error(`status badge read failed: ${JSON.stringify(last)}`);
     };
-    const modeInfo = async (locator) => ({
-      text: (await locator.innerText()).trim(),
-      cls: await locator.getAttribute("class"),
-      mode: await locator.getAttribute("data-mode"),
-      color: await locator.evaluate((el) => getComputedStyle(el).color),
-      background: await locator.evaluate((el) => getComputedStyle(el).backgroundColor),
-      radius: await locator.evaluate((el) => getComputedStyle(el).borderRadius),
-      icon: await locator.locator("svg").count(),
-    });
+    const modeInfo = async (locator) =>
+      readStatus(async () => {
+        await locator.waitFor();
+        return locator;
+      });
     const contrastFindings = () =>
       page.evaluate(() => {
         const parse = (value) => {
@@ -403,6 +438,12 @@ const assert = require("node:assert/strict"),
     assert.equal(policyModes.block.text, "Block");
     assert.equal(policyModes.observe.text, "Observe");
     assert.equal(policyModes.off.text, "Off");
+    const signatureCell = policyTable.locator("tbody tr").first().locator("td").nth(2);
+    assert.match(
+      await signatureCell.innerText(),
+      /OWASP CRS ·\s*Block/,
+      "OWASP CRS label and its mode chip are separated",
+    );
     assert.equal(policyModes.block.radius, appModeInfo.radius, "mode chip radius agrees across pages");
     assert.equal(policyModes.block.color, appModeInfo.color, "mode chip colour agrees across pages");
     assert.equal(policyModes.block.background, appModeInfo.background, "mode chip background agrees across pages");
@@ -437,7 +478,7 @@ const assert = require("node:assert/strict"),
 
     await go("dashboard");
     await page.getByRole("region", { name: "Recent requests", exact: true }).waitFor();
-    for (const id of ["201", "202", "204", "205"]) {
+    for (const id of ["201", "202", "204", "205", "207"]) {
       const exp = expected[id];
       await page.locator(`#view button[data-action="request-details"][data-id="${id}"]`).first().click();
       await dialog.getByRole("heading", { name: `Request #${id}`, exact: true }).waitFor();

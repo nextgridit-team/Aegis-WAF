@@ -1301,12 +1301,16 @@ const { execFileSync } = require("node:child_process");
     await dialog().getByRole("button",{name:"Close",exact:true}).click();
     await nav("Activity").click();
     const logged=(await (await page.request.get(base+"/api/access-logs")).json()).rows;
-    for(const outcome of ["allowed","flagged","blocked"]){
-      const entry=logged.find(event=>outcome==="blocked"?event.blocked:outcome==="flagged"?!event.blocked&&(event.signals.length>0||event.rule_results.some(r=>r.result==="matched"&&r.action==="observe")):!event.blocked&&!event.signals.length&&!event.rule_results.some(r=>r.result==="matched"&&r.action==="observe"));
+    // The documented request outcomes, in the precedence the shared classifier
+    // applies: bot verification, block decision, server error, would-block
+    // (watched), matched signal, then plain allowed.
+    const outcomeOf=(event)=>event.bot?.decision==="challenge"?"Verification required":event.blocked?"Blocked":event.bot?.decision==="passed"?"Verification passed":event.status>=500?(event.response_source==="gateway_error"?"Gateway error":"Upstream error"):event.observed?"Watched only":(event.signals||[]).length>0||(event.rule_results||[]).some(r=>r.result==="matched"&&r.action==="observe")?"Flagged · allowed":"Allowed";
+    for(const outcome of ["Allowed","Flagged · allowed","Watched only","Blocked"]){
+      const entry=logged.find(event=>outcomeOf(event)===outcome);
       assert.ok(entry,"missing "+outcome+" fixture request");
       await page.locator(`button[data-action="request-details"][data-id="${entry.id}"]`).click();
       await dialog().getByRole("heading",{name:"Request #"+entry.id,exact:true}).waitFor();
-      await dialog().getByRole("heading",{name:outcome==="blocked"?"Blocked":outcome==="flagged"?"Flagged · allowed":"Allowed",exact:true}).waitFor();
+      await dialog().getByRole("heading",{name:outcome,exact:true}).waitFor();
       await dialog().getByRole("button",{name:"Close",exact:true}).click();
     }
 

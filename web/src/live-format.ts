@@ -7,7 +7,7 @@ import type {
   LiveAddressCount,
 } from "./live-types";
 import { esc } from "./ui";
-import { statusBadge, type OutcomeEvent, type StatusKey } from "./status";
+import { requestOutcome, statusBadge } from "./status";
 
 export const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
 export const many = (n: number, one: string, other = one + "s") =>
@@ -120,21 +120,22 @@ export function eventSentence(
   return `${who} used ${app}.`;
 }
 
-export function resultMarkup(
-  result: string,
-  event?: OutcomeEvent & { bot_decision?: string },
-): string {
-  let key: StatusKey = "allowed";
-  if (result === "blocked")
-    key = event?.bot_decision === "challenge" ? "verification-required" : "blocked";
-  else if (result === "observed") key = "watched";
-  else if (event?.bot_decision === "passed") key = "verification-passed";
-  else if (typeof event?.status === "number" && event.status >= 500)
-    key =
-      event.response_source === "gateway_error"
-        ? "gateway-error"
-        : "upstream-error";
-  return statusBadge(key, "live-res");
+// resultMarkup draws one Live log outcome with the shared classifier, from
+// the same inputs the request lists pass, so a record shows the same outcome
+// and colour on the Live page as on Dashboard and Applications.
+export function resultMarkup(event: LiveEvent): string {
+  return statusBadge(
+    requestOutcome({
+      blocked: event.blocked,
+      signals: event.signals,
+      observed: event.observed,
+      status: event.status,
+      response_source: event.response_source,
+      bot: event.bot_decision ? { decision: event.bot_decision } : null,
+      rule_results: event.rule_results,
+    }),
+    "live-res",
+  );
 }
 
 export function statusWord(status: string): string {

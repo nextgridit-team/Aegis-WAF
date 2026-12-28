@@ -110,6 +110,7 @@ export type Report = {
     location_reference_ip?: string;
     country: string;
     blocked: boolean;
+    observed?: boolean;
     signals: string[];
     response_source?: string;
     bot?: { decision?: string } | null;

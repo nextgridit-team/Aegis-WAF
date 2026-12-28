@@ -406,7 +406,7 @@ func (a *App) listAccess(w http.ResponseWriter, r *http.Request, _ identity) err
 	if q.hasAfterID {
 		order = "id ASC"
 	}
-	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT * FROM access_logs WHERE " + where + " ORDER BY " + order + " LIMIT $" + itoa(int64(len(args))) + ") t"
+	sql := "SELECT coalesce(jsonb_agg(t),'[]'::jsonb) FROM (SELECT *,(" + liveObservedSQL("access_logs") + ") AS observed FROM access_logs WHERE " + where + " ORDER BY " + order + " LIMIT $" + itoa(int64(len(args))) + ") t"
 	var raw []byte
 	if e := a.db.QueryRow(r.Context(), sql, args...).Scan(&raw); e != nil {
 		return e
