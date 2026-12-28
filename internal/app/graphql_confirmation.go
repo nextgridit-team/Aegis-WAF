@@ -411,13 +411,11 @@ func (p *graphqlParser) stringValue() {
 func (p *graphqlParser) unicodeEscape() (rune, bool) {
 	read := func() (rune, bool) {
 		if strings.HasPrefix(p.src[p.pos:], "{") {
-			end := strings.IndexByte(p.src[p.pos:], '}')
-			if end < 2 || end > 7 {
-				return 0, false
+			r, next, ok := bracedHexEscape(p.src, p.pos)
+			if ok {
+				p.pos = next
 			}
-			v, e := strconv.ParseUint(p.src[p.pos+1:p.pos+end], 16, 32)
-			p.pos += end + 1
-			return rune(v), e == nil && v <= utf8.MaxRune
+			return r, ok
 		}
 		if p.pos+4 > len(p.src) {
 			return 0, false

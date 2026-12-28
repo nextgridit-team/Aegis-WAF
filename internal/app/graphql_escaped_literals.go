@@ -169,17 +169,11 @@ func lenientUnicodeEscape(value string, pos int) (r rune, next int, ok bool) {
 	return r, next, ok
 }
 
-// lenientHexEscape reads one hexadecimal escape body: four digits, or one
-// to six digits in braces, each within the rune range.
+// lenientHexEscape reads one hexadecimal escape body: four digits, or any
+// number of digits in braces, within the rune range.
 func lenientHexEscape(value string, at int) (r rune, next int, ok bool) {
 	if at < len(value) && value[at] == '{' {
-		end := strings.IndexByte(value[at:], '}')
-		if end >= 2 && end <= 7 {
-			if v, e := strconv.ParseUint(value[at+1:at+end], 16, 32); e == nil && v <= utf8.MaxRune {
-				return rune(v), at + end + 1, true
-			}
-		}
-		return 0, 0, false
+		return bracedHexEscape(value, at)
 	}
 	if at+4 > len(value) {
 		return 0, 0, false
@@ -189,4 +183,24 @@ func lenientHexEscape(value string, at int) (r rune, next int, ok bool) {
 		return 0, 0, false
 	}
 	return rune(v), at + 4, true
+}
+
+// bracedHexEscape reads {X...} at value[at]. The grammar sets no number of
+// digits, so leading zeros count for nothing; only the value is limited. The
+// read stops at the first byte that is no digit, which keeps it linear.
+func bracedHexEscape(value string, at int) (r rune, next int, ok bool) {
+	p := at + 1
+	for ; p < len(value); p++ {
+		digit, e := strconv.ParseUint(value[p:p+1], 16, 8)
+		if e != nil {
+			break
+		}
+		if r = r<<4 | rune(digit); r > utf8.MaxRune {
+			return 0, 0, false
+		}
+	}
+	if p == at+1 || p >= len(value) || value[p] != '}' {
+		return 0, 0, false
+	}
+	return r, p + 1, true
 }
