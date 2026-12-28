@@ -178,6 +178,29 @@ func TestGraphQLLiteralsInspectedInBlockStrings(t *testing.T) {
 	}
 }
 
+// TestGraphQLFieldsSortedWithoutLiteralCandidates pins the field list's
+// order: a batch of documents that parse but contribute no literal candidates
+// still reports graphql_fields sorted, the same way a batch with literals
+// does, because the list is operator-facing (result JSON and telemetry).
+func TestGraphQLFieldsSortedWithoutLiteralCandidates(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	batch := make([]any, 0, graphqlMaxDocuments)
+	for range graphqlMaxDocuments {
+		batch = append(batch, map[string]any{"query": `query { station(id: 7) { name } }`})
+	}
+	result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "application/json", graphqlJSON(t, batch), nil), ip)
+	if blocked {
+		t.Fatalf("quiet batch refused: status=%d inspection=%s rules=%v", status, result.Inspection, result.RuleIDs)
+	}
+	if len(result.GraphQLFields) < 2 {
+		t.Fatalf("batch did not read its documents: %v", result.GraphQLFields)
+	}
+	if !slices.IsSorted(result.GraphQLFields) {
+		t.Errorf("graphql_fields not sorted: %v", result.GraphQLFields)
+	}
+}
+
 // TestGraphQLLiteralInspectionAllowsQuietDocuments pins the benign
 // direction: documents that trip no signature keep passing when their
 // literals hold harmless text with apostrophes, code and paths.
