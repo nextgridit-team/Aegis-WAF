@@ -300,8 +300,10 @@ export function makePoliciesPage(c: C) {
   const btn = (action: string, label: string, id?: number) =>
     `<button type="button" class="secondary compact" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${label}</button>`;
   async function render() {
-    captureRuleSetWatchDrafts();
     policies = await api<Policy[]>("/policies");
+    // Capture after the fetch: edits typed while it was in flight are still
+    // in the DOM here, and no await sits between this capture and the swap.
+    captureRuleSetWatchDrafts();
     settleRuleSetWatchDrafts(policies);
     const assignments = c.sites().map((site) => {
       const bindings = policies

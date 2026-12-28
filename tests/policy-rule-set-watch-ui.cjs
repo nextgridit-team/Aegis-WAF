@@ -136,6 +136,9 @@ const assert = require("node:assert/strict"),
       },
     ];
     const saves = [];
+    let holdPolicies = false;
+    let policiesHeld = () => {};
+    let releasePolicies = () => {};
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const p = new URL(request.url()).pathname;
@@ -206,6 +209,15 @@ const assert = require("node:assert/strict"),
             : item,
         );
         json = policies.find((item) => item.id === 1).rule_set_watch;
+      }
+      if (
+        p === "/api/policies" &&
+        request.method() === "GET" &&
+        holdPolicies
+      ) {
+        holdPolicies = false;
+        policiesHeld();
+        await new Promise((resolve) => (releasePolicies = resolve));
       }
       await route.fulfill({ status, json });
     });
@@ -292,6 +304,11 @@ const assert = require("node:assert/strict"),
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "light";
     });
+    // The page re-renders on its 4-second background poll; typed values stay.
+    // Hold the poll's policy response so the edits land while the render is
+    // awaiting it: the page must read the form after the response, not before.
+    holdPolicies = true;
+    await new Promise((resolve) => (policiesHeld = resolve));
     await watchFor(1)
       .getByRole("checkbox", { name: "Watch a newer rule set before switching" })
       .check();
@@ -300,8 +317,28 @@ const assert = require("node:assert/strict"),
     await watchFor(1)
       .locator('select[name="rule-set-watch-result"]')
       .selectOption("exact");
-    // The page re-renders on its 4-second background poll; typed values stay.
-    await page.waitForTimeout(4500);
+    await page.evaluate(() => {
+      const box = document.querySelector('[data-rule-set-watch="1"]');
+      if (box) box.dataset.passMarker = "before";
+    });
+    releasePolicies();
+    await page.waitForFunction(
+      () => {
+        const box = document.querySelector('[data-rule-set-watch="1"]');
+        return (
+          box &&
+          box.dataset.passMarker !== "before" &&
+          box.querySelector('input[name="rule-set-watch-window"]')
+            ?.value === "90" &&
+          box.querySelector('input[name="rule-set-watch-min"]')?.value ===
+            "5" &&
+          box.querySelector('select[name="rule-set-watch-result"]')?.value ===
+            "exact"
+        );
+      },
+      null,
+      { timeout: 10000 },
+    );
     assert.equal(
       await watchFor(1).locator('input[name="rule-set-watch-window"]').inputValue(),
       "90",
@@ -335,7 +372,7 @@ const assert = require("node:assert/strict"),
     await watchFor(1)
       .getByRole("button", { name: "Save watch setting", exact: true })
       .click();
-    await page.getByRole("checkbox", { name: "Watch a newer rule set before switching" }).first().waitFor();
+    await page.getByText("Rule set watch stopped.").waitFor();
     assert.equal(saves.length, 2);
     assert.equal(saves[1].enabled, false);
     assert.equal(saves[1].revision, 2);
