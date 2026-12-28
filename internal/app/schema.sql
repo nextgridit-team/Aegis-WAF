@@ -860,13 +860,34 @@ BEGIN
 END $$;
 INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
 
--- Version 63: opt-in rule set watching (#717). A policy may opt in to watch a
+-- Version 63: field-declaration learning review decisions (#326, stage 3).
+-- One row per proposed declaration an operator or agent accepted, edited or
+-- rejected, recording the proposed declaration, the declaration written (nil
+-- for a rejection), who decided it, why and when. A draft is identified by a
+-- hash of its canonical declaration, so the same proposal keeps its identity
+-- across listings; the row is bounded by the observed field inventory.
+CREATE TABLE IF NOT EXISTS field_declaration_decisions(
+  site_id bigint NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  draft_id text NOT NULL,
+  action text NOT NULL CHECK(action IN ('accepted','edited','rejected')),
+  proposed jsonb NOT NULL,
+  declaration jsonb,
+  actor text NOT NULL,
+  reason text NOT NULL DEFAULT '',
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(site_id, draft_id)
+);
+CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
+INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
+
+-- Version 64: opt-in rule set watching (#717). A policy may opt in to watch a
 -- newer bundled rule set beside its current one for a bounded window before
 -- the policy switches to it. The setting names the window, the traffic floor
 -- and the result that allows the switch; one watch row records each run and
 -- its grouped comparison counts, and samples keep recent differences.
--- Numbered 63 because rule provenance (#557) claims 61 and certificate renewal
--- information (#872) claims 62 on the default branch.
+-- Numbered 64 because rule provenance (#557) claims 61, certificate renewal
+-- information (#872) claims 62 and field-declaration learning review (#326)
+-- claims 63 on the default branch.
 CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
   policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
   enabled boolean NOT NULL DEFAULT false,
@@ -914,4 +935,4 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
   candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
-INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;

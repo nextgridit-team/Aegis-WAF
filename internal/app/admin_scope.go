@@ -102,8 +102,11 @@ var adminObjectSiteRoutes = map[string]string{
 // assignments in the object map above instead.
 var adminBodySiteRoutes = map[string]bool{
 	"POST /api/rules": true, "POST /api/rule-feeds": true, "POST /api/policies": true,
-	"POST /api/temporary-blocks": true,
-	"POST /api/emergency-rules":  true,
+	"POST /api/temporary-blocks":             true,
+	"POST /api/emergency-rules":              true,
+	"POST /api/field-learning/drafts/accept": true,
+	"POST /api/field-learning/drafts/edit":   true,
+	"POST /api/field-learning/drafts/reject": true,
 }
 
 // adminQuerySiteRoutes filter a per-application collection by site_id; with
@@ -113,6 +116,7 @@ var adminQuerySiteRoutes = map[string]bool{
 	"GET /api/access-logs": true, "GET /api/access-logs/export": true,
 	"GET /api/traffic-events": true, "GET /api/dashboard": true, "GET /api/live-traffic": true,
 	"GET /api/temporary-blocks": true, "GET /api/emergency-rules": true,
+	"GET /api/field-learning": true, "GET /api/field-learning/drafts": true, "GET /api/field-learning/decisions": true,
 }
 
 // adminScopedReadRoutes are reads that apply the caller's application scope
@@ -353,6 +357,24 @@ func scopeBodySiteTargets(r *http.Request, pattern string) ([]int64, bool) {
 		return []int64{input.SiteID}, true
 	case "POST /api/emergency-rules":
 		var input emergencyRuleInput
+		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+			return nil, false
+		}
+		return []int64{input.SiteID}, true
+	case "POST /api/field-learning/drafts/accept":
+		var input fieldLearningAcceptInput
+		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+			return nil, false
+		}
+		return []int64{input.SiteID}, true
+	case "POST /api/field-learning/drafts/edit":
+		var input fieldLearningEditInput
+		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
+			return nil, false
+		}
+		return []int64{input.SiteID}, true
+	case "POST /api/field-learning/drafts/reject":
+		var input fieldLearningRejectInput
 		if !scopeDecodeBody(r, &input) || input.SiteID < 1 {
 			return nil, false
 		}

@@ -1,5 +1,49 @@
 # Performance measurements
 
+<a id="readme-results"></a>
+
+## README results
+
+The accuracy and speed pictures in the [README](../README.md#how-well-it-works) show the numbers in this section.
+
+### Accuracy, 2026-12-28
+
+Measured on main at commit `f91dabb` with the bundled baseline policy (CRS paranoia level 1, Block mode) and `python3 tests/efficacy.py`.
+
+| Measure | Goal | Result |
+| --- | --- | --- |
+| Attacks stopped (GoTestWAF attack test cases) | 90% or more | 674 of 675 (99.9%) |
+| Harmless tests stopped (GoTestWAF benign probes) | 5% or less | 7 of 141 (4.96%) |
+| Everyday requests stopped (our own legitimate corpus) | 3% or less, a v1.1 goal | 41 of 1,247 (3.3%), not met |
+
+- GoTestWAF counts test cases, not single requests: a case counts as stopped only when every variant of its payload is stopped.
+- The legitimate corpus is synthetic. It grew from 747 to 1,247 requests since the run below, so part of the change from 5.4% comes from the new requests.
+- These same tests guide the work on detection, so real attacks can do better against Aegis than the numbers suggest. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces what is still missed or stopped by mistake.
+
+### Speed, 2026-10-25
+
+| Workload                    | Requests/sec | Mean latency | p99 latency |
+| --------------------------- | -----------: | -----------: | ----------: |
+| Direct upstream             |       15,450 |     1.025 ms |    3.955 ms |
+| Aegis, no rules             |       13,029 |     1.218 ms |    4.401 ms |
+| Aegis, bundled CRS baseline |       10,808 |     1.471 ms |    3.793 ms |
+
+**Lab reference, 2026-10-25 (dated snapshot, not current performance):** one verification run on an AMD Ryzen 9 7950X3D, Linux/amd64, Go 1.26.10. Each phase used 64,000 small HTTP/1.1 keep-alive GETs and 16 client threads. These measurements predate all-request stdout export, the Coraza v3.9.0 inspection update (2026-12-25) and client-risk scoring. PostgreSQL access logging and gateway instrumentation were on; evidence capture, response inspection and bot/flood controls were off. CRS used Block mode, PL1 and threshold 5, without exclusions. The CRS mean was approximately 0.45 ms above the direct path; its total mean was 1.47 ms. [Raw report](benchmarks/platform-hardening-20261025.json).
+
+All components shared a Docker host. These short tests are a reference for this workload, not production capacity; TLS handshakes, uploads and adversarial traffic need separate measurements. [How these runs work](#platform-hardening-verification-2026-10-25) · [Comparison with other proxies](proxy-comparison.md).
+
+### Earlier accuracy run, 2026-12-25
+
+**Protection accuracy, measured on main** (2026-12-25, commit `fa03188`; bundled baseline policy, CRS paranoia level 1, Block mode; GoTestWAF 0.5.8):
+
+| Metric                                            | v1.0 exit criterion              | Measured                   |
+| ------------------------------------------------- | -------------------------------- | -------------------------- |
+| GoTestWAF attack test cases blocked                | ≥ 90%                            | 672/675 (99.6%)            |
+| GoTestWAF benign probes blocked                   | ≤ 5%                             | 7/141 (4.96%)              |
+| Detector false positives on the legitimate corpus | ≤ 3% (target moved to v1.1)     | 40 of 747 (5.4%) — not met |
+
+GoTestWAF counts test cases, not individual requests: a case counts as blocked only when every encoder and placeholder variant of its payload is blocked. The legitimate corpus is 747 synthetic requests across 69 categories; 40 were blocked in total, including the policy's deliberate method, body-size and argument limits. The 3% false-positive target misses at 5.4% and was moved to v1.1 by owner decision; v1.0 is judged on attacks blocked and publishes both false-positive numbers. With declarations covering the corpus's code, shell, SQL and markdown posting fields, 38 of 747 legitimate requests (5.1%) were blocked on commit `428f67b` (2026-12-25, same baseline policy and 747-request corpus; [#503](https://github.com/nextgridit-team/Aegis-WAF/pull/503)). On the held-out encoded-prose set, 9 of 9 attacks were blocked and 0 of 10 benign look-alikes were blocked. The [accuracy program](https://github.com/nextgridit-team/Aegis-WAF/issues/145) traces each remaining miss to a root cause and ships detection content through the community rule feed — read these numbers as a dated snapshot of active work, not a guarantee. Reproduce with `python3 tests/efficacy.py` from the repository root.
+
 ## Current forwarding and CRS baseline — 2026-10-25
 
 | Workload | Requests/sec | Mean ms | p50 ms | p99 ms |
