@@ -433,7 +433,9 @@ func TestFieldLearningReviewThroughAgentToolkit(t *testing.T) {
 	// The scoped read key sees its own application and is refused outside it.
 	f.scoped.mustCall("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/field-learning/drafts?site_id=%d", f.siteA)})
 	f.scoped.mustCall("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/field-learning/decisions?site_id=%d", f.siteA)})
+	f.scoped.mustCall("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/field-learning/drift?site_id=%d", f.siteA)})
 	f.scoped.mustRefuse("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/field-learning/drafts?site_id=%d", f.siteB)}, "outside this key's application scope")
+	f.scoped.mustRefuse("management_read", map[string]any{"method": "GET", "path": fmt.Sprintf("/api/field-learning/drift?site_id=%d", f.siteB)}, "outside this key's application scope")
 	f.scoped.mustRefuse("management_operation", map[string]any{"method": "POST", "path": "/api/field-learning/drafts/reject", "input": map[string]any{"site_id": f.siteA, "draft_id": byName["note"].ID}}, "additional permission")
 
 	// Reject through management_operation records the agent actor.

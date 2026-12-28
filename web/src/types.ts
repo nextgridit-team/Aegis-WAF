@@ -105,6 +105,7 @@ export type Access = {
   policy_revision?: number;
   signals?: string[];
   protection_exemptions?: string[];
+  observed?: boolean;
   rule_results: { rule_id: number; action: string; result: string }[];
 };
 export type State = {
