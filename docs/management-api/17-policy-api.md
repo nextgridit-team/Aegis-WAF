@@ -4,7 +4,7 @@
   Pass `summary=true` for the compact list: each entry carries `id`, `name`, `mode`, `revision`, `created_by`, `updated_by`, `built_in_key`, `built_in`, `applications`, `client_risk_zero_weights_notice`, the same optional `rule_set_update`/`rule_set_rollback`, and `counts` (`rules`, `exclusions`, `groups`) with no `spec`.
   `created_by` is the actor of the earliest recorded revision and `updated_by` is the actor of the stored `revision` (an administrator name or `agent-key:<id>`).
   `rules` counts stored community mitigation rules plus group rule entries, `exclusions` counts `excluded_rule_ids` plus `scoped_exclusions`, and `groups` counts native policy groups.
-  MCP `list_policies` returns this summary list by default and `{"detail":"full"}` returns the complete list; summary rows omit the rule snapshots that make complete definitions large.
+  MCP `list_policies` returns this summary list by default and `{"detail":"full"}` returns the complete list; policy count is bounded by hardware, not by a product cap, and summary rows omit the rule snapshots that make complete definitions large.
 - `GET /api/policies/{id}` reads one complete policy by id in the same shape as a complete list entry, `{id, revision, spec, created_by, updated_by, client_risk_zero_weights_notice, built_in_key, built_in, applications, rule_set_update?, rule_set_rollback?}`; a missing policy returns 404 and a scoped caller only sees policies assigned to its applications.
   MCP `get_policy` mirrors it by id and is the full policy read for agents; `list_policies` first, then `get_policy` for the policy being changed.
 
@@ -92,7 +92,7 @@ Import an independently verified CA when possible; pinning the shown server cert
   The save applies each inline rule change to the rule library first, with the same validation, evidence, tighten-only ownership and action rules, `rule_revisions` history and `rule.updated` audit as `PUT /api/rules/{id}` (the rule's standalone activation state is cleared as on a rule edit), then resolves the refreshed policy snapshot from the library in the same transaction, so one candidate and one simulation receipt cover promoting a policy-bound rule from observe to block.
   A spec read from `GET /api/policies`, `GET /api/policies/{id}`, MCP `get_policy` or MCP `list_policies` with `{"detail":"full"}` round-trips unchanged — each group's expanded `rules` array is accepted verbatim, `rule_ids` are derived from its `rule_id` entries, and the other entry content is read-only echo; see [workspace rule catalogues](../rule-feeds.md).
   Every save replaces the stored assignment set, bumps the revision by one, records the saved spec as a new history row, re-checks assignment composition (409) and audits `policy.saved`.
-  POST creates a custom policy without a policy-count cap.
+  POST creates a custom policy without a policy-count cap, and configuration import does not enforce one either.
   The response is `{id}`; the stored revision is returned by the listing and history reads.
   Both routes require the MCP `enforce` scope, and MCP calls need the usual exact-candidate simulation receipt.
 - `GET /api/policies/{id}/history`: the 20 newest stored revisions for one policy — `{revision,spec,actor,at}`, newest first.

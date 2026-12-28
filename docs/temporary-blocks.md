@@ -25,7 +25,7 @@ MCP agents use the same routes through `management_operation` or the dedicated `
 
 ## Expiry and audit
 
-The request path stops matching a block at its `expires_at` immediately; no policy edit or refresh is needed to end enforcement. The background configuration sweep records `temporary_block.expired` once per block and removes it from the next snapshot. Creating, cancelling and expiring each produce their own audit event.
+The request path stops matching a block at its `expires_at` immediately; no policy edit or refresh is needed to end enforcement. A denied request records the `temporary_block` signal and counts as the Temporary block kind in the live traffic breakdown. The background configuration sweep records `temporary_block.expired` once per block and removes it from the next snapshot. Creating, cancelling and expiring each produce their own audit event.
 
 ## Management access stays reachable
 
