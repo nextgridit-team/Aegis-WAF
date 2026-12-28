@@ -860,7 +860,10 @@ func (a *App) loadManagedSignatures(ctx context.Context, tx pgx.Tx, next *snapsh
 		}
 		next.policyBindings[site] = bindings
 	}
-	return a.attachCanaryEngines(ctx, tx, next, pack)
+	if e := a.attachCanaryEngines(ctx, tx, next, pack); e != nil {
+		return e
+	}
+	return a.attachRuleSetWatchEngines(ctx, tx, next, pack)
 }
 
 // signatureRuleRefusal refuses one rule id the policy's resolved signature set
