@@ -188,7 +188,17 @@ const assert = require("node:assert/strict"),
     await page.getByLabel("Application", { exact: true }).selectOption("2");
     await page.getByLabel("Decision", { exact: true }).selectOption("true");
     await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname === "/api/access-logs" &&
+        url.searchParams.get("site_id") === "2" &&
+        url.searchParams.get("blocked") === "true" &&
+        url.searchParams.get("client_ip") === "198.51.100.0/24"
+      );
+    });
     await page.locator("#access-filters button[type=submit]").click();
+    await filtered;
     await page.waitForFunction(() => location.hash.includes("client_ip="));
     assert.match(
       decodeURIComponent(page.url()),

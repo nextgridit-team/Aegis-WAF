@@ -48,6 +48,7 @@ import {
   heading,
   table,
 } from "./ui";
+import { createDataStore, type ReadOptions } from "./data-store";
 import { APIError, GatewayUnavailableError } from "./api-error";
 import {
   classifyFailure,
@@ -136,11 +137,15 @@ const roleNames: Record<string, string> = {
 let reachable: boolean | null = null;
 let stateLoaded = false;
 let gatewayDown = false;
+const dataStore = createDataStore();
+// Identity and setup state is never shared between views or kept past its
+// answer: a cached /me would hide a session that ended on the server.
+const uncachedReadPaths = new Set(["/setup", "/login/sso", "/me"]);
 function noteReachability(ok: boolean) {
   reachable = ok;
   updateConnection();
 }
-async function api<T>(
+async function request<T>(
   path: string,
   method = "GET",
   body?: unknown,
@@ -194,17 +199,35 @@ async function api<T>(
     );
   return data as T;
 }
-async function fetchState(): Promise<State> {
+async function api<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  options: ReadOptions = {},
+): Promise<T> {
+  if (method !== "GET") {
+    try {
+      return await request<T>(path, method, body);
+    } finally {
+      // A mutation may change anything the views have read.
+      dataStore.clear();
+    }
+  }
+  if (uncachedReadPaths.has(path)) return request<T>(path);
+  return dataStore.read(path, () => request<T>(path), options);
+}
+async function fetchState(options: ReadOptions = {}): Promise<State> {
+  const read = <T>(path: string) => api<T>(path, "GET", undefined, options);
   const [siteResponse, certs, accounts, jobs, gateway, dns] = await Promise.all(
     [
-      api<
+      read<
         Site[] | { applications: Site[]; protection_totals: ProtectionTotals }
       >("/sites?include_totals=1"),
-      api<Certificate[]>("/certificates"),
-      api<Account[]>("/acme/accounts"),
-      api<Job[]>("/acme/jobs"),
-      api<Gateway>("/status"),
-      api<DNSCredential[]>("/dns/credentials"),
+      read<Certificate[]>("/certificates"),
+      read<Account[]>("/acme/accounts"),
+      read<Job[]>("/acme/jobs"),
+      read<Gateway>("/status"),
+      read<DNSCredential[]>("/dns/credentials"),
     ],
   );
   let sites: Site[];
@@ -221,7 +244,7 @@ async function fetchState(): Promise<State> {
       countProtectionTotals(sites.map((site) => site.protection_status));
   }
   try {
-    addressInventory = await addressUI.load();
+    addressInventory = await addressUI.load(options);
   } catch (error) {
     if (error instanceof APIError && error.status === 401) throw error;
     logFailure("Address inventory", error);
@@ -415,6 +438,7 @@ async function handleError(error: unknown) {
     username = "";
     csrf = "";
     stateLoaded = false;
+    dataStore.clear();
     epoch++;
     await start();
     notice("Your session ended. Sign in to continue.", true);
@@ -666,7 +690,10 @@ async function refresh() {
   const view = document.getElementById("view");
   if (view) view.innerHTML = loadingMarkup(routeLabel(route), 4);
   try {
-    const next = await fetchState();
+    // After an outage the retry must reach the gateway, not a cached answer.
+    const next = await fetchState({
+      fresh: gatewayDown || reachable === false,
+    });
     if (stamp !== epoch || !username) return;
     state = next;
     stateLoaded = true;
@@ -722,11 +749,11 @@ async function poll() {
   const stamp = epoch;
   try {
     if (page === "dashboard") {
-      await dashboardUI.update();
+      await dashboardUI.update({ fresh: true });
       updateConnection();
       return;
     }
-    const next = await fetchState();
+    const next = await fetchState({ fresh: true });
     if (
       stamp !== epoch ||
       !username ||
@@ -1034,6 +1061,8 @@ root.addEventListener("click", async (e) => {
         await start();
         break;
       case "refresh":
+        // An explicit Refresh or Retry asks the gateway again, not the store.
+        dataStore.clear();
         await refresh();
         break;
       case "issue":
