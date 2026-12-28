@@ -25,7 +25,7 @@ import (
 
 func bundledCatalogueRules(t *testing.T) int {
 	t.Helper()
-	raw, e := os.ReadFile("../../rules/community/release.json")
+	raw, e := os.ReadFile("../../rules/community/release-v5.json")
 	if e != nil {
 		t.Fatal(e)
 	}

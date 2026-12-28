@@ -64,7 +64,7 @@ const SIZES = {
 
 const NOW = "2026-12-25T15:00:00Z";
 const COMMUNITY_URL =
-  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release.json";
+  "https://api.github.com/repos/nextgridit-team/Aegis-WAF/contents/rules/community/release-v5.json";
 
 // One timed rule in its warning window and one permanent entry; site ids match the applications below.
 const emergencyRules = [

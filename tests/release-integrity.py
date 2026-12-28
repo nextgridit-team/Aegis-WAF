@@ -19,6 +19,7 @@ touching a real tag, registry or release:
 * the shell of the publishing steps is run with stand-ins for `gh` and
   `docker`, for one candidate and one final tag, and the exact calls checked.
 """
+import base64
 import contextlib
 import importlib.util
 import io
@@ -840,6 +841,17 @@ class WorkflowBindingTests(unittest.TestCase):
         self.assertNotIn("$GITHUB_SHA", self.release)
         self.assertContains(self.release, '-f sha="$SOURCE_SHA"', "the descriptor branch base")
 
+    def test_release_publishes_the_schema_channel_descriptor_and_package(self):
+        step = find_step(self.release, "Resolve the community feed channel for this release")
+        self.assertIn("scripts/rule-feed-channel.py", step["run"])
+        self.assertIn('--write-output "$GITHUB_OUTPUT"', step["run"])
+        publish = find_step(self.release, "Publish the signed descriptor branch for merge")
+        self.assertEqual(publish["env"].get("DESCRIPTOR"), "${{ steps.feed.outputs.descriptor }}")
+        self.assertEqual(publish["env"].get("PACKAGE"), "${{ steps.feed.outputs.package }}")
+        self.assertIn('contents/$DESCRIPTOR', publish["run"])
+        self.assertIn('contents/$PACKAGE', publish["run"])
+        self.assertIn('release-assets/community-rules.zip', publish["run"])
+
     def test_signatures_are_verified_under_the_tag_identity(self):
         self.assertGreaterEqual(self.release.count("release\\.yml@refs/tags/"), 3, "cosign identity pins the tag ref")
         self.assertContains(self.release, '--certificate-oidc-issuer', "the OIDC issuer pin")
@@ -964,6 +976,36 @@ class PublishShellTests(unittest.TestCase):
         calls = self.calls()
         self.assertEqual(len(calls), 1)
         return calls[0]
+
+    def test_descriptor_branch_carries_a_changelog_larger_than_one_argument(self):
+        changelog = "# Changelog\n" + "- An entry with \"quotes\", \\ and ümlauts.\n" * 6000
+        self.assertGreater(len(base64.b64encode(changelog.encode())), 131072, "larger than Linux allows for one argument")
+        (self.root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
+        (self.root / "changelog.d").mkdir()
+        (self.root / "release-assets").mkdir()
+        (self.root / "release-assets/release.json").write_text('{"revision": 67}\n')
+        package = b"PK\x03\x04fixture release package\n" * 4000
+        (self.root / "release-assets/community-rules.zip").write_bytes(package)
+        self.assertGreater(len(base64.b64encode(package)), 131072, "larger than Linux allows for one argument")
+        for command in (["init", "-q"], ["add", "-A"],
+                        ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "released"]):
+            subprocess.run(["git", *command], cwd=self.root, check=True, capture_output=True)
+        self.write_stub("gh", 'case "$*" in *"--input -"*) n=$(( $(cat "$HOME/body_count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$HOME/body_count"; cat > "$HOME/body-$n.json" ;; *"--jq .sha"*) echo abc123 ;; esac\n')
+        step = find_step(RELEASE.read_text(), "Publish the signed descriptor branch for merge")
+        result = self.run_step(step, {
+            "TAG": "v1.0.0", "SOURCE_SHA": REVISION, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SERVER_URL": "https://example.com",
+            "DESCRIPTOR": "rules/community/release-v5.json", "PACKAGE": "rules/community/community-rules-v5.zip",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bodies = [json.loads((self.root / f"body-{n}.json").read_text()) for n in (1, 2, 3)]
+        descriptor, package_body, changelog_body = bodies
+        self.assertEqual(base64.b64decode(descriptor["content"].encode(), validate=True).decode(), '{"revision": 67}\n')
+        self.assertEqual(base64.b64decode(package_body["content"].encode(), validate=True), package)
+        self.assertEqual(sorted(changelog_body), ["branch", "content", "message", "sha"])
+        self.assertEqual((changelog_body["branch"], changelog_body["sha"]), ("release/v1.0.0", "abc123"))
+        self.assertEqual(base64.b64decode(changelog_body["content"].encode(), validate=True).decode(), changelog)
+        written = [call[4] for call in self.calls() if call[:4] == ["gh", "api", "-X", "PUT"]]
+        self.assertEqual(written, [f"repos/owner/repo/contents/{path}" for path in ("rules/community/release-v5.json", "rules/community/community-rules-v5.zip", "CHANGELOG.md")])
 
     def test_candidate_release_is_a_prerelease_and_never_latest(self):
         call = self.release_create("v1.0.0-rc1", "true")
