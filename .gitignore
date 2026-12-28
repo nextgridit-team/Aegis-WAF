@@ -13,3 +13,8 @@ __pycache__/
 /flood-report.json
 /flood-report.md
 /flood-test-progress.log
+/internal/app/assets/app.js
+/internal/app/assets/help.css
+/internal/app/assets/help.html
+/internal/app/assets/index.html
+/internal/app/assets/style.css

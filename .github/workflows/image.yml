@@ -460,6 +460,12 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Check and build dashboard
+        if: ${{ steps.rebuild.outputs.build == 'true' }}
+        run: |
+          npm --prefix web ci
+          npm --prefix web audit --audit-level=high
+          npm --prefix web run build
       - name: Formatting and static checks
         if: ${{ steps.rebuild.outputs.build == 'true' }}
         run: |
@@ -472,12 +478,6 @@ jobs:
       - name: Complete matrix tests without race
         if: ${{ steps.rebuild.outputs.build == 'true' && needs.merge-queue-passed.outputs.matrices != 'passed' }}
         run: python3 tests/matrix_tests.py run
-      - name: Check and build dashboard
-        if: ${{ steps.rebuild.outputs.build == 'true' }}
-        run: |
-          npm --prefix web ci
-          npm --prefix web audit --audit-level=high
-          npm --prefix web run build
       - name: Build and stage the amd64 image by digest
         id: amd64
         if: ${{ steps.rebuild.outputs.build == 'true' }}
