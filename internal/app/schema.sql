@@ -833,7 +833,34 @@ DO $$ BEGIN
   END IF;
 END $$;
 
--- Version 62: field-declaration learning review decisions (#326, stage 3).
+-- Version 62: ACME Renewal Information (RFC 9773) and default certificate
+-- alerts (#872). The ARI columns hold the CA's suggested window, the renewal
+-- time chosen inside it, when the answer was last checked and when to ask
+-- again. A missing, unreachable or invalid answer clears the suggestion so
+-- the existing automatic or manual window applies. Existing installations
+-- are offered the two certificate alert rules through the offer table below
+-- and never receive a rule silently.
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_window_start timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_window_end timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_suggested_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_checked_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_next_check_at timestamptz;
+ALTER TABLE certificates ADD COLUMN IF NOT EXISTS ari_failures integer NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS certificate_rule_offers(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  decision text NOT NULL CHECK(decision IN ('offered','created','dismissed')),
+  decided_at timestamptz NOT NULL DEFAULT now(),
+  decided_by text NOT NULL DEFAULT ''
+);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_version WHERE version=62) THEN
+    UPDATE certificates SET ari_next_check_at=now() WHERE origin='acme' AND chain_pem<>'';
+  END IF;
+END $$;
+INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
+
+-- Version 63: field-declaration learning review decisions (#326, stage 3).
 -- One row per proposed declaration an operator or agent accepted, edited or
 -- rejected, recording the proposed declaration, the declaration written (nil
 -- for a rejection), who decided it, why and when. A draft is identified by a
@@ -851,4 +878,4 @@ CREATE TABLE IF NOT EXISTS field_declaration_decisions(
   PRIMARY KEY(site_id, draft_id)
 );
 CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
-INSERT INTO schema_version VALUES (62) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;

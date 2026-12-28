@@ -101,6 +101,8 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/address-objects` | configuration |
 | `POST /api/ai/provider/test` | configuration |
 | `POST /api/alert-rules` | configuration |
+| `POST /api/alert-setup/certificate-rules` | configuration |
+| `POST /api/alert-setup/certificate-rules/dismiss` | configuration |
 | `POST /api/alert-setup/default-rule` | configuration |
 | `POST /api/alert-setup/default-rule/dismiss` | configuration |
 | `POST /api/alerts/{id}/acknowledge` | configuration |

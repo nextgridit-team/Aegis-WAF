@@ -13,7 +13,7 @@
 [![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8)](go.mod)
 [![Docs](https://img.shields.io/badge/docs-index-167565)](docs/README.md)
 
-Aegis is an open-source, self-hosted application security gateway that drops in between your firewall and the HTTP(S) applications you host. It terminates TLS, forwards requests to your upstreams, and screens each request with OWASP Core Rule Set (CRS) signatures, community mitigations and your own rules before it reaches the application. Certificates, policies and request history are managed from one browser dashboard, and an optional management MCP endpoint lets your own AI agent investigate traffic and operate protections. The supported deployment is two containers — Aegis and PostgreSQL — on your own Docker host, aimed at self-hosters and small teams rather than multi-tenant or CDN-scale deployments.
+Aegis is an open-source, self-hosted application security gateway that drops in between your firewall and the HTTP(S) applications you host. It terminates TLS, forwards requests to your upstreams, and screens each request with OWASP Core Rule Set (CRS) signatures, community mitigations and your own rules before it reaches the application. Certificates, policies and request history are managed from one browser dashboard, and an optional management MCP endpoint lets your own AI agent investigate traffic and operate protections. It runs as two containers — Aegis and PostgreSQL — on your own Docker host, or experimentally on Kubernetes or OKD, and is aimed at self-hosters and small teams rather than multi-tenant or CDN-scale deployments.
 
 Project page: **https://www.nextgridit.com/products/aegis-waf/**. Bugs and feature requests: [Issues](https://github.com/nextgridit-team/Aegis-WAF/issues).
 
@@ -33,100 +33,104 @@ Two properties make that practical:
 
 _Example with made-up numbers. The agent is your own and connects over MCP; Aegis terminates TLS, screens each request and forwards what it allows._
 
-[Get started](#quickstart) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Performance and accuracy](#performance-and-protection-at-a-glance) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Project site](https://www.nextgridit.com/products/aegis-waf/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
+[Get started](#getting-started) · [Is Aegis right for you?](#is-aegis-right-for-you) · [Status](#project-status-and-releases) · [Performance and accuracy](#performance-and-protection-at-a-glance) · [Documentation](docs/README.md) · [Glossary](docs/glossary.md) · [Security](docs/security.md) · [What changed](CHANGELOG.md) · [Project site](https://www.nextgridit.com/products/aegis-waf/) · [Report an issue](https://github.com/nextgridit-team/Aegis-WAF/issues)
 
+<a id="quickstart"></a>
 <a id="deploy-with-docker-compose"></a>
 
-## Quickstart
+## Getting started
 
-Use a Linux/amd64 or 64-bit ARM (`linux/arm64`) Docker host with **Compose v2+**, **Git** and **Python 3**, and ports 80/443 free for the default mappings. The same published image and commands run on 64-bit ARM hosts — Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker — which is experimental until [#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708) has measured it on a Raspberry Pi. The commands below use the `latest` image; [Choose an image tag and update](#choose-an-image-tag-and-update) below explains the choices and how to update. A version tag is the steady choice for production.
+Three steps: create your secrets, start Aegis, open the dashboard. You need **Git**, **Python 3** and one of these:
+
+| Run it on | Best for |
+| --- | --- |
+| [Docker](#docker) | One server or a home lab. The simplest choice. |
+| [Kubernetes](#kubernetes) | A cluster you already run, including k3s. |
+| [OKD or OpenShift](#okd-or-openshift) | An OKD or OpenShift cluster. |
+
+The image runs on Linux/amd64 and 64-bit ARM (`linux/arm64`): Raspberry Pi 4 and 5 with a 64-bit system, and Macs with Apple silicon through Docker. ARM is experimental until [#708](https://github.com/nextgridit-team/Aegis-WAF/issues/708) has measured it.
+
+### 1. Create your secrets
 
 ```sh
 git clone https://github.com/nextgridit-team/Aegis-WAF.git
 cd Aegis-WAF
 python3 scripts/bootstrap-secrets.py
+```
+
+This writes four files to `secrets/`. Keep a copy somewhere safe: without the encryption key, a database backup cannot restore your certificate keys and saved passwords.
+
+### 2. Start Aegis
+
+#### Docker
+
+Needs Docker with Compose v2, and ports 80 and 443 free.
+
+```sh
 docker compose up -d --wait
 ```
 
-Compose pulls the public `ghcr.io/nextgridit-team/aegis-waf:latest` image. No source build or registry login is required. The [checked-in compose.yaml](compose.yaml) defines the complete two-container deployment; the bootstrap script creates its secrets once and refuses to overwrite existing material.
-
-Confirm the management listener before opening the browser:
-
-```sh
-curl -fsS http://127.0.0.1:9090/livez    # {"alive":true}
-curl -fsS http://127.0.0.1:9090/readyz   # {"ready":true}
-```
-
-`livez` proves the process is running. `readyz` reports whether a configuration snapshot has loaded and returns 503 until then. Both are management-listener endpoints.
-
-Open **http://localhost:9090 on the Docker host**, read the generated setup code, then create your administrator in the browser:
-
-```sh
-cat secrets/bootstrap_secret
-```
-
-Choose a unique 14–72-byte password. There are no default credentials; the setup code cannot reset an existing account. Administrators can also sign in through a single OIDC identity provider; a first sign-in provisions the account, and the local password stays available as the recovery path ([security model](docs/security.md)).
-
-| Listener   | Default host mapping    | Purpose                                        |
-| ---------- | ----------------------- | ---------------------------------------------- |
-| HTTP       | `0.0.0.0:80 → 8080`     | Application HTTP and HTTP-01 challenges        |
-| HTTPS      | `0.0.0.0:443 → 8443`    | Protected applications and TLS termination     |
-| Management | `127.0.0.1:9090 → 9090` | Dashboard, management API and health endpoints |
-
-> [!WARNING]
-> Keep administration separate from public application traffic. The management listener is loopback-only by default; reaching it from another machine requires [remote HTTPS management](docs/deployment.md#remote-https-management), because a plain HTTP LAN address cannot retain the required Secure session cookie.
-
-**Evaluating without public ports?** Publish loopback-only alternatives instead of 80/443:
+Ports 80 and 443 already in use? Try it on other ports:
 
 ```sh
 HTTP_PUBLISH=127.0.0.1:18080 HTTPS_PUBLISH=127.0.0.1:18443 docker compose up -d --wait
 ```
 
-Keep those variables for later Compose commands, or store them in `.env`. HTTP-to-HTTPS redirects still target public port 443, so reach the alternative HTTPS port explicitly. [Listener mappings](docs/deployment.md#listener-mappings).
-
-### Choose an image tag and update
-
-| Tag | What you get |
-| --- | --- |
-| `latest` | Every change on main as soon as it is merged and its build has passed. Newest features and fixes, and things can change between two updates. |
-| A version tag, such as `v1.0.0` | Changes only when you choose another version. The choice for production. |
-| A pinned digest | The strictest form of a version: the exact image, fixed until you change it. |
-
-`compose.yaml` uses `latest` when `AEGIS_IMAGE` is not set. For a version, set `AEGIS_IMAGE` in `.env` in the deployment directory (version tags start with `v1.0.0`; check the [releases](https://github.com/nextgridit-team/Aegis-WAF/releases) for what is published):
-
-```dotenv
-AEGIS_IMAGE=ghcr.io/nextgridit-team/aegis-waf:v1.0.0
-```
-
-Nothing updates itself. Before you update, back up the PostgreSQL database and keep the external encryption key with the backup: an update can change the database schema, and going back to an older image needs the backup ([backup steps and the encryption key](docs/deployment.md#backups-and-recovery)).
+#### Kubernetes
 
 ```sh
-umask 077
-docker compose exec -T db pg_dump -U aegis_waf -d aegis_waf -Fc > aegis-waf.dump
+kubectl create namespace aegis-waf
+kubectl -n aegis-waf create secret generic aegis-waf-secrets --from-file=secrets/
+kubectl apply -k deploy/kubernetes
+kubectl -n aegis-waf rollout status deployment/aegis-waf
 ```
 
-To update `latest`, pull and start again in the same directory:
+Then make the dashboard available on your computer, and leave this running:
 
 ```sh
-docker compose pull app
-docker compose up -d --no-deps --wait app
+kubectl -n aegis-waf port-forward deployment/aegis-waf 9090:9090
 ```
 
-To update to a version tag, change `AEGIS_IMAGE` in `.env` to the new version first, read the [release notes](https://github.com/nextgridit-team/Aegis-WAF/releases), then run the same commands. Keep the secret files and the PostgreSQL volume. `docker compose down` removes the containers; adding `-v` also deletes the database volume and its configuration and history.
+#### OKD or OpenShift
 
-**Common first-run snags.** `localhost:9090` means the Docker host's loopback. If ports 80/443 are taken, set `HTTP_PUBLISH`/`HTTPS_PUBLISH`. An upstream of `localhost` points at the Aegis container, not your host.
+```sh
+oc new-project aegis-waf
+oc create secret generic aegis-waf-secrets --from-file=secrets/
+oc apply -k deploy/okd
+oc rollout status deployment/aegis-waf
+```
 
-For custom ports, native management TLS, backups and multiple replicas, see [deployment](docs/deployment.md).
+Then make the dashboard available on your computer, and leave this running:
+
+```sh
+oc port-forward deployment/aegis-waf 9090:9090
+```
+
+The Kubernetes and OKD files are new and experimental. [Public address, updates and storage](docs/kubernetes.md).
+
+### 3. Open the dashboard
+
+Show your setup code:
+
+```sh
+cat secrets/bootstrap_secret
+```
+
+Open **http://localhost:9090** on the same machine, enter the code and create your administrator. There is no default password.
+
+> [!WARNING]
+> Keep the dashboard off the public internet. To open it from another computer, set up [HTTPS for the dashboard](docs/deployment.md#remote-https-management) first; plain HTTP will not keep you signed in.
+
+**Next:** [protect your first application](#protect-your-first-application). Later: [choose a version and update](docs/getting-started.md#choose-an-image-tag-and-update) · [back up](docs/deployment.md#backups-and-recovery) · [change ports](docs/deployment.md#listener-mappings).
 
 ## Protect your first application
 
-1. **Get a certificate.** In **Certificates**, request one using your domains, email and a scoped Cloudflare API token, or upload a PEM certificate and key. DNS-01 does not require inbound port 80. [Certificate setup](docs/certificates.md).
-2. **Connect your application.** Add its exact hostnames, reachable HTTP(S) upstream, endpoint type and certificate in **Applications**. Point client DNS and public traffic at Aegis. Use **Test upstream** to check connectivity before saving; private HTTPS backends support explicit per-host certificate trust. Configure trusted proxies first if another proxy sits in front. [Upstream setup](docs/upstreams.md).
-3. **Assign a policy.** Select the included **Baseline protection** policy for CRS protection, or create a custom policy in **Policies** with Standard sensitivity and Observe mode. The baseline uses Block mode, paranoia level 1, threshold 5 and a 1 MiB body limit, with all shipped community mitigations enabled. It takes effect only when assigned; review application compatibility and use Observe while tuning.
+1. **Add a certificate.** In **Certificates**, request a free one or upload your own. [Certificate setup](docs/certificates.md).
+2. **Add your application.** In **Applications**, enter its hostname and the address where it runs now, then choose **Test upstream**. Don't use `localhost` for that address: it would mean Aegis itself. [Upstream setup](docs/upstreams.md).
+3. **Send traffic through Aegis.** Point the application's DNS name at Aegis.
+4. **Watch, then block.** New applications start in **Observe**: attacks are recorded but still get through. Check for false alarms, then choose **Start blocking**.
 
-With the baseline assigned, an obvious injection probe — `<script>alert(1)</script>` in a query parameter — is answered with the Aegis block page and recorded with its matched rules. Open **Dashboard** or the application's **Recent traffic** to inspect the decision.
-
-Community mitigations are reviewed under **Policies → Edit → Community mitigations**, with enable/disable and all/individual selection; the baseline selects every bundled community mitigation. Review coverage and legitimate application operations before assigning it; these partial mitigations do not replace vendor fixes. [Catalogue workflow](docs/rule-feeds.md).
+Once the application is blocking, an obvious injection probe — `<script>alert(1)</script>` in a query parameter — is answered with the Aegis block page and recorded with its matched rules. Open **Dashboard** or the application's **Recent traffic** to inspect the decision.
 
 Each application then shows one protection state, the first thing you see in **Applications** and on the **Dashboard**:
 
@@ -175,7 +179,7 @@ A small reference installation used under 1 GB of memory across both containers 
 
 ## Is Aegis right for you?
 
-**A good fit** if you already run Docker Compose, terminate TLS at your edge, and can give Aegis a reachable HTTP(S) upstream per application. It is aimed at self-hosters and small teams who want CRS signatures, custom rules, certificate automation and request history in one place.
+**A good fit** if you already run Docker or a Kubernetes cluster, terminate TLS at your edge, and can give Aegis a reachable HTTP(S) upstream per application. It is aimed at self-hosters and small teams who want CRS signatures, custom rules, certificate automation and request history in one place.
 
 **A poor fit** if you need network-layer DDoS absorption, a global CDN or managed WAF service, multi-tenant WAF administration, or WebSocket and binary gRPC body inspection.
 
