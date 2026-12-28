@@ -1303,8 +1303,12 @@ cluster_can_create_project() {
 
 check_cluster_rights() {
     if ! "$AEGIS_CLUSTER_CLI" get namespace "$AEGIS_NAMESPACE" >/dev/null 2>&1; then
-        if [ "$AEGIS_PLATFORM" = "okd" ] && [ "$AEGIS_CLUSTER_CLI" = "oc" ] && cluster_can_create_project; then
-            # oc new-project gives its creator the project's administrator role.
+        if [ "$AEGIS_PLATFORM" = "okd" ] && [ "$AEGIS_CLUSTER_CLI" = "oc" ]; then
+            # oc new-project gives its creator the project's administrator role,
+            # and it requires the projectrequest right, not create namespaces.
+            if ! cluster_can_create_project; then
+                die "Your user cannot create the project $AEGIS_NAMESPACE in cluster $AEGIS_CLUSTER. Ask a cluster administrator to create it or grant your user the right to create projects, then run this command again."
+            fi
             return 0
         fi
         if ! cluster_can_create_namespace; then

@@ -1585,6 +1585,26 @@ class InstallScriptTests(unittest.TestCase):
         self.assertNotIn("kubectl apply", log)
         self.assertNotIn("kubectl create", log)
 
+    def test_cluster_okd_with_oc_requires_project_right(self):
+        target = self.root / "cluster-okd-oc-denied"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "okd",
+            "--yes",
+            include_docker=False,
+            include_oc=True,
+            extra_env={"STUB_CLUSTER_KIND": "openshift", "STUB_DENY_RESOURCE": "projectrequests"},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("cannot create the project aegis-waf", result.stderr)
+        self.assertFalse(target.exists())
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("oc auth can-i create projectrequests", log)
+        self.assertNotIn("auth can-i create namespaces", log)
+        self.assertNotIn("new-project", log)
+        self.assertNotIn("oc create namespace", log)
+        self.assertNotIn("oc apply", log)
+
     def test_cluster_okd_with_kubectl_only_checks_namespace_rights(self):
         with self.subTest(case="refused when namespaces cannot be created"):
             target = self.root / "cluster-okd-kubectl-denied"
