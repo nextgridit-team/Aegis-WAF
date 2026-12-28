@@ -67,6 +67,9 @@ var changesSiteActions = map[string]bool{
 	"temporary_block.created":        true,
 	"temporary_block.cancelled":      true,
 	"temporary_block.expired":        true,
+	"field_declaration.accepted":     true,
+	"field_declaration.edited":       true,
+	"field_declaration.rejected":     true,
 }
 
 // changesResourceID reads a resource that is exactly one object id.

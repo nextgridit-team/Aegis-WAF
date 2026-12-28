@@ -93,17 +93,57 @@ def request(p):
     o+=c(916,A,p['sf'],p['ac'],'Your app','Answers as usual. It never sees the attack.')
     o+=c(916,B,p['ds'],p['da'],'Blocked','Logged with the reason:<br>rule 941100, script attack')
     return o+tx(64,556,1152,22,p['mu'],'Both show up in the live view, for you and for your agent.',400,'center')
+def title(p,t,s=''):
+    o=tx(64,44,1150,44,p['ink'],t,700,tag='h1',lh=1.1,ex='letter-spacing: -0.015em')
+    return o+tx(64,102,1150,24,p['mu'],s) if s else o
+def features(p):
+    o=title(p,'One place to protect everything you host')
+    F=[(SH,'Stops known attacks','Uses the well-known OWASP attack rules, plus any you add yourself.'),
+       ('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18 M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18','Decides who gets in','Allow or refuse by country or address, or ask people to sign in first.'),
+       ('M13 2 4 14h7l-1 8 9-12h-7l1-8Z','Slows floods and bots','Set a limit on requests. Suspicious visitors can get a quick human check.'),
+       ('M6 11h12v9H6z M8 11V8a4 4 0 0 1 8 0v3','Takes care of HTTPS','Gets free certificates and renews them for you.'),
+       ('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6','Shows what happened','A live view of who came, what was stopped, and why.'),
+       ('M3 11 12 4l9 7 M6 9.5V20h12V9.5 M10 20v-6h4v6','Stays yours','Runs on your own machine. No tracking, no paid extras.')]
+    for i,(d,t,s) in enumerate(F):
+        o+=card(64+i%3*392,132+i//3*250,368,226,p['sf'],p['ln'],f'{ic(d,44,p["ac"])}<span style="font-size: 22px; line-height: 1.35; color: {p["mu"]}"><b style="font-size: 28px; line-height: 1.5; color: {p["ink"]}">{t}</b><br>{s}</span>','padding: 22px 24px; display: flex; flex-direction: column; gap: 6px')
+    return o
+def states(p):
+    o=title(p,'Watch first, then block','Every app shows one clear state, so you always know where it stands.')
+    X=[64,489,914]; Y=164; W=302; H=232
+    S=[('Not protected','Requests are not checked for attacks.',p['da'],p['ds'],'M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6l-8-3Z M9.5 9.5l5 5 M14.5 9.5l-5 5'),
+       ('Watching','Attacks are recorded but still get in. Look for false alarms.',p['wa'],p['sf'],'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6'),
+       ('Protected','Attacks are recorded and stopped.',p['ac'],p['so'],SH+' M9 12l2 2 4-4')]
+    for i,l in enumerate(('Start watching','Start blocking')):
+        o+=seg(X[i]+W,Y+H//2,X[i+1]-1,Y+H//2,p['ac'],f'From {S[i][0]} to {S[i+1][0]}')+tx(X[i]+W+8,Y+H//2-66,104,20,p['ink'],l,600,'center',lh=1.2)
+    for x,(t,s,c,b,d) in zip(X,S):
+        o+=card(x,Y,W,H,b,c,f'{ic(d,48,c)}<span style="font-size: 22px; line-height: 1.35; color: {p["mu"]}"><b style="font-size: 30px; line-height: 1.5; color: {p["ink"]}">{t}</b><br>{s}</span>','padding: 20px 22px; display: flex; flex-direction: column; gap: 6px',3)
+    for x,t,s in ((64,'Partly protected','Only some visitors are checked.'),(652,'Off','The app is switched off in Aegis.')):
+        o+=card(x,428,564,64,'transparent',p['ln'],f'<b style="font-size: 22px; white-space: nowrap; color: {p["ink"]}">{t}</b><span style="font-size: 20px; white-space: nowrap; color: {p["mu"]}">{s}</span>','padding: 0 20px; display: flex; align-items: center; gap: 14px')
+    return o
+# Measured results. docs/benchmarks.md ("README results") holds the same numbers: change both together.
+ACCURACY_DATE='December\u00a028,\u00a02026'
+ACCURACY=[('Attacks stopped','Longer is better','674 of 675',99.9,90,'90% or more'),
+          ('Harmless tests stopped','Shorter is better','7 of 141',5.0,5,'5% or less'),
+          ('Everyday requests stopped','Shorter is better','41 of 1,247',3.3,3,'3% or less')]
+SPEED=[('Straight to the app','without Aegis',1.03,'15,450'),('Through Aegis','no attack rules',1.22,'13,029'),('Through Aegis','with attack rules on',1.47,'10,808')]
 def results(p):
-    o=tx(64,44,1150,44,p['ink'],'Measured, including where it falls short',700,tag='h1',lh=1.1,ex='letter-spacing: -0.015em')
-    R=[('99.6%','of attack tests blocked','672 of 675','Goal: 90% or more',99.6,90,p['ac']),('5.0%','of harmless test requests blocked','7 of 141','Goal: 5% or less',4.96*8,5*8,p['ac']),('5.4%','false alarms on everyday requests','40 of 747','Goal: 3% or less. Not met yet',5.4*8,3*8,p['wa']),('0.45 ms','added to each request','1.03 ms without, 1.47 with','Small requests, one PC',None,None,p['ac'])]
-    for i,(v,t,s,g,b,m,c) in enumerate(R):
-        x=64+i*296
-        if b is None: bar=''.join(f'<span style="display: block; height: 8px; margin-bottom: 4px; border-radius: 4px; width: {w}%; background: {k}"></span>' for w,k in((70,p['mu']),(100,c)))
-        else: bar=f'<span style="display: block; position: relative; height: 12px; margin: 4px 0; border-radius: 6px; background: {p["tr"]}"><span style="position: absolute; left: 0; top: 0; height: 12px; border-radius: 6px; width: {b:.1f}%; background: {c}"></span><span style="position: absolute; left: {m}%; top: -6px; width: 4px; height: 24px; margin-left: -2px; background: {p["ink"]}"></span></span>'
-        o+=f'<div style="position: absolute; left: {x}px; top: 122px; width: 264px"><div style="font-size: 58px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; color: {c}">{v}</div><div style="margin-top: 10px; height: 56px; font-size: 21px; font-weight: 600; line-height: 1.3; color: {p["ink"]}">{t}</div><div style="margin: 14px 0; height: 20px">{bar}</div><div style="font-size: 18px; line-height: 1.4; color: {p["mu"]}">{s}<br>{g}</div></div>\n'
-    return o+tx(64,378,1152,18,p['mu'],'Default protection. Accuracy tested December\u00a025,\u00a02026 with GoTestWAF and our own set of everyday requests. Speed tested October\u00a025,\u00a02026.')
+    o=title(p,'What gets stopped, and what gets stopped by mistake','Out of every 100 requests in the test. The line marks our goal.')
+    for i,(t,h,s,g,m,goal) in enumerate(ACCURACY):
+        y=172+i*108; met=g>=m if i==0 else g<=m; c=p['ac'] if met else p['wa']; L=560
+        o+=tx(64,y,350,25,p['ink'],t,600)+tx(64,y+34,350,20,p['mu'],f'{h} · {s}')
+        o+=f'<div style="position: absolute; left: 440px; top: {y+8}px; width: {L}px; height: 36px; border-radius: 8px; background: {p["tr"]}"><span style="position: absolute; left: 0; top: 0; height: 36px; border-radius: 8px; width: {g}%; background: {c}"></span><span style="position: absolute; left: {m}%; top: -8px; width: 4px; height: 52px; margin-left: -2px; background: {p["ink"]}"></span></div>'
+        o+=tx(1030,y-6,190,42,c,f'{g:g}%' if g!=int(g) else f'{g:.1f}%',700,lh=1)+tx(1030,y+40,210,19,p['mu'],f'Goal: {goal}'+('' if met else '<br><b>Not met yet</b>'),lh=1.25)
+    return o+tx(64,498,1152,19,p['mu'],f'Default protection, tested {ACCURACY_DATE} with GoTestWAF and our own set of everyday requests.')
+def speed(p):
+    o=title(p,f'Adds about half a thousandth of a second','Time for one small request. Shorter is better.')
+    for i,(t,s,ms,rps) in enumerate(SPEED):
+        y=172+i*88; c=p['mu'] if i==0 else p['ac']
+        o+=tx(64,y,330,25,p['ink'],t,600)+tx(64,y+32,330,20,p['mu'],s)
+        o+=f'<div style="position: absolute; left: 380px; top: {y+8}px; width: {ms/1.47*500:.0f}px; height: 36px; border-radius: 8px; background: {c}"></div>'
+        o+=tx(380+ms/1.47*500+16,y+10,130,26,p['ink'],f'{ms} ms',700)+tx(1040,y+3,200,24,p['ink'],rps,600)+tx(1040,y+33,200,18,p['mu'],'requests a second')
+    return o+tx(64,446,1152,19,p['mu'],'One test on one PC, October\u00a025,\u00a02026. Your machine and your traffic will give other numbers.')
 OUT = pathlib.Path(__file__).resolve().parent.parent
-GRAPHICS = [('banner', banner, 400), ('agent-loop', agent, 650), ('request-path', request, 620), ('results', results, 450), ('social-preview', social, 640)]
+GRAPHICS = [('banner', banner, 400), ('agent-loop', agent, 650), ('request-path', request, 620), ('features', features, 652), ('states', states, 536), ('results', results, 548), ('speed', speed, 496), ('social-preview', social, 640)]
 HEAD = ('<!doctype html><meta charset="utf-8"><link rel="stylesheet" '
         'href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"><style>body{margin:0}</style>')
 

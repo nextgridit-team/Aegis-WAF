@@ -40,7 +40,7 @@ In a stacked scope the first observing policy's thresholds apply.
 The capture runs inside the managed-signature inspection, so learning records nothing unless managed signatures are enabled for the policy; with them off the mode is accepted but stays idle.
 The route is an administrator-session read.
 
-`GET /api/field-learning/drafts?site_id=1` lists the draft field declarations derived from those shapes (#326, stage 2; MCP scope `read`): `{site_id, thresholds:{min_samples,min_clients,window_seconds}, drafts:[{declaration, confidence, evidence, warning?}]}`.
+`GET /api/field-learning/drafts?site_id=1` lists the pending draft field declarations derived from those shapes (#326, stage 2; MCP scope `read`): `{site_id, thresholds:{min_samples,min_clients,window_seconds}, drafts:[{id, declaration, confidence, evidence, warning?}]}`.
 The listing resolves the option the way a request resolves its policy, in binding priority order: the first binding whose `field_learning` observes supplies the thresholds, and an unfiltered binding serves every client so the walk stops there; when only address-filtered bindings exist and none observes, the application's protection settings supply the option.
 A listing has no client address, so an address-filtered observing binding is an approximation of the per-address selection a request makes.
 Nothing is listed while the resolved option does not observe, even when summaries remain in the store.
@@ -50,4 +50,20 @@ A `query` field drafts location `query`, a body field `form`, and an engine-repo
 `path_prefix` is the endpoint class's static prefix before the first `{id}`, `{uuid}` or `{hash}` placeholder (`/` when the class starts with one).
 `confidence` and `evidence.share` are the share of the window's samples whose shape matches the draft (three decimals), and `evidence` carries the endpoint, shape, `samples`, `matching`, `share`, `clients`, `window_seconds` and the window's per-shape `shapes` counts.
 A draft whose waiver would exempt content matching an attack signature carries a `warning`: any observed `markup` sample in a `rich-text` draft's window (the HTML-tag and script families it waives), whether or not markup is the dominant shape, and observed search-expression syntax on a `sql` draft (the SQL-injection family it waives).
-Drafts are listed only — nothing is stored or applied automatically, and the stage-3 accept/edit/reject surface and stage-4 drift reporting remain later stages of #326.
+Each draft carries a stable `id` for the review actions below, derived from the proposed declaration, so it keeps its id while its evidence changes.
+Decided drafts and drafts whose declaration is already stored on the application are left out of the pending listing; the recorded decisions remain readable below.
+Listing a draft never changes inspection, stores a declaration or applies anything.
+
+`POST /api/field-learning/drafts/accept`, `POST /api/field-learning/drafts/edit` and `POST /api/field-learning/drafts/reject` review one pending draft by its `id` (#326, stage 3; MCP scope `enforce`).
+Each request names `site_id` and `draft_id`, with an optional `reason` of at most 500 plain-text characters that is stored with the decision.
+`accept` takes `declaration` (the draft's proposed declaration, refused with 400 when it differs from the current draft) and `revision` (the application's declaration revision the caller reviewed; a mismatch is 409 with a reload hint).
+It writes that declaration into the application's declarations, bumping the revision and auditing `application_declarations.saved`.
+`edit` takes `declaration` (the edited declaration, normalized and validated by the same rules as a declaration save, and refused with 400 when it equals the draft or is invalid) and `revision`, writes the edited declaration and records both the proposed and the written declaration.
+`reject` takes no declaration or revision, writes nothing to the application's declarations, and records only the rejection.
+Accept and edit refuse a 33rd declaration with the existing 400 limit, and an unknown application, draft or a stopped observer returns 404.
+A draft can be decided once: a second decision on the same `draft_id` returns 409, and a decided draft leaves the pending listing.
+Every decision is stored per application with `draft_id`, `action` (`accepted`, `edited` or `rejected`), the `proposed` declaration, the written `declaration` for accept and edit (absent for reject), `actor`, optional `reason` and `decided_at`; `GET /api/field-learning/decisions?site_id=1` lists them newest first (MCP scope `read`).
+Each decision is audited as `field_declaration.accepted`, `field_declaration.edited` or `field_declaration.rejected` with the actor and the declaration, and is attributed to the application in the change feed.
+The MCP `management_operation` path follows the `PUT /api/application-declarations/{id}` safety rules: accept and edit write declarations and therefore require a `simulate_rule_impact` receipt, while reject changes no live configuration and needs none.
+Nothing relaxes detection on its own: a field's rules are waived only after a declaration is accepted (or an edit is written), and the review surface is the only way learning changes an application's declarations.
+The stage-4 drift reporting remains a later stage of #326.

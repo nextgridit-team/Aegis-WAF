@@ -27,9 +27,12 @@ type fieldLearningThresholds struct {
 }
 
 // fieldDeclarationDraft is one proposed declaration with its confidence and
-// evidence. Confidence is the share of the window's samples whose shape
-// matches the drafted one (0 to 1), the same value as Evidence.Share.
+// evidence. ID is the stable review identifier of the proposed declaration
+// that accept, edit and reject name. Confidence is the share of the window's
+// samples whose shape matches the drafted one (0 to 1), the same value as
+// Evidence.Share.
 type fieldDeclarationDraft struct {
+	ID          string             `json:"id"`
 	Declaration fieldDeclaration   `json:"declaration"`
 	Confidence  float64            `json:"confidence"`
 	Evidence    fieldDraftEvidence `json:"evidence"`
@@ -62,12 +65,13 @@ type fieldLearningDrafts struct {
 // counts, so the same evidence always drafts the same dominant shape.
 var fieldLearningShapeOrder = []string{"numeric", "identifier", "prose", "markup", "search", "mixed"}
 
-// fieldLearningRoutes serves the field-learning reads: the observed shapes
-// and the draft declarations derived from them. Both are administrator-session
-// reads; nothing here applies a draft.
+// fieldLearningRoutes serves the field-learning surface: the observed shapes,
+// the draft declarations derived from them and the stage-3 review routes that
+// accept, edit or reject a draft.
 func fieldLearningRoutes(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/field-learning", a.wrap(true, a.listFieldLearning))
 	m.HandleFunc("GET /api/field-learning/drafts", a.wrap(true, a.listFieldLearningDrafts))
+	fieldLearningReviewRoutes(a, m)
 }
 
 // listFieldLearningDrafts serves GET /api/field-learning/drafts?site_id=. The
@@ -83,7 +87,11 @@ func (a *App) listFieldLearningDrafts(w http.ResponseWriter, r *http.Request, _ 
 	thresholds := fieldLearningThresholdsFor(settings)
 	drafts := []fieldDeclarationDraft{}
 	if settings != nil && settings.Mode == "observe" {
-		drafts = a.learning().drafts(site, thresholds)
+		var e error
+		drafts, e = a.pendingFieldLearningDrafts(r.Context(), site, a.learning().drafts(site, thresholds))
+		if e != nil {
+			return e
+		}
 	}
 	respond(w, 200, fieldLearningDrafts{SiteID: site, Thresholds: thresholds, Drafts: drafts})
 	return nil
@@ -205,6 +213,7 @@ func draftForField(endpoint *learningEndpointSummary, key string, summary learni
 	}
 	share := roundDraftShare(matching, samples)
 	return fieldDeclarationDraft{
+		ID:          draftIdentifier(declaration),
 		Declaration: declaration,
 		Confidence:  share,
 		Evidence: fieldDraftEvidence{
