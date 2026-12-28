@@ -223,6 +223,21 @@ const groupCurrentValue = (group, id) =>
     const groupLink = (label) =>
       mainNav.getByRole("link", { name: label, exact: true });
     const groupTabs = () => page.locator("nav.group-tabs");
+    const stripGap = () =>
+      page.evaluate(() => {
+        const strip = document.querySelector("nav.group-tabs");
+        const view = document.querySelector("#view");
+        const first = [...view.children].find((child) => {
+          const rect = child.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        return {
+          gap: first.getBoundingClientRect().top - strip.getBoundingClientRect().bottom,
+          scale: parseFloat(
+            getComputedStyle(document.documentElement).getPropertyValue("--space-5"),
+          ),
+        };
+      });
     const locationPage = () =>
       page.locator(".topbar strong").textContent().then((t) => t.trim());
 
@@ -312,6 +327,11 @@ const groupCurrentValue = (group, id) =>
               .getAttribute("aria-current"),
             "page",
             `#${id} marks its tab current`,
+          );
+          const wideGap = await stripGap();
+          assert.ok(
+            wideGap.scale >= 12 && Math.abs(wideGap.gap - wideGap.scale) <= 1,
+            `#${id} group tabs leave ${wideGap.scale} px above the page content (measured ${wideGap.gap})`,
           );
         } else {
           assert.equal(
@@ -594,6 +614,11 @@ const groupCurrentValue = (group, id) =>
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
       false,
       "traffic page does not overflow at 390",
+    );
+    const phoneGap = await stripGap();
+    assert.ok(
+      phoneGap.scale >= 12 && Math.abs(phoneGap.gap - phoneGap.scale) <= 1,
+      `group tabs keep their separation at 390 (measured ${phoneGap.gap})`,
     );
 
     // The sign-in shell logo links to the Dashboard and drops the old tagline.
