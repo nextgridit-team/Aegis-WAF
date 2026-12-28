@@ -8,7 +8,7 @@ Policy mode caps custom-rule enforcement: Off skips evaluation, Observe records 
 
 ## Creating and editing a policy
 
-The editor is a page at `#policies/{id}/edit` (new policies at `#policies/new`), so it can be linked and reloaded; **Save policy** and **Cancel** return to the page you came from. A seeded exception draft from request details travels in browser navigation state, not the URL.
+The editor is a page at `#policies/{id}/edit` (new policies at `#policies/new`), so it can be linked and reloaded; **Save policy** and **Cancel** return to the page you came from. The save bar names the number of applications the policy affects beside **Save policy**, counting distinct applications. Saving a changed scoped exception while the policy and managed signatures are in Block mode asks before enforcing it: **Save in Observe mode** records matches without blocking until you switch back to Block, **Save in Block mode** keeps enforcement, and Cancel leaves the policy unchanged. Policy history **Restore** and the rule-set update **Return** action confirm in a styled, labelled dialog with keyboard focus contained and returned to the invoking control. A seeded exception draft from request details travels in browser navigation state, not the URL.
 
 Click the **?** beside a technical setting for a short explanation. **Read detailed explanation** opens the built-in glossary in a new tab and keeps this form open; [the same glossary](glossary.md) is available in the repository docs.
 

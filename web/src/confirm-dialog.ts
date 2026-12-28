@@ -1,0 +1,90 @@
+import { esc, icon } from "./ui";
+
+export type DialogChoice = {
+  value: string;
+  label: string;
+  tone?: "primary" | "secondary" | "danger";
+};
+
+export type DialogOptions = {
+  title: string;
+  body: string;
+  choices: DialogChoice[];
+  cancelLabel?: string;
+  initialFocus?: number;
+};
+
+function dialogMarkup(
+  titleID: string,
+  options: DialogOptions,
+  choices: string,
+): string {
+  return (
+    `<div class="dialog-heading"><div><h2 id="${titleID}">${esc(options.title)}</h2></div><button type="button" class="icon-button" data-confirm-dismiss aria-label="Close dialog">${icon("close")}</button></div>` +
+    `<div class="dialog-body"><div class="confirm-body">${options.body}</div><div class="form-actions"><button type="button" class="secondary" data-confirm-dismiss>${esc(options.cancelLabel || "Cancel")}</button>${choices}</div></div>`
+  );
+}
+
+let dialogSequence = 0;
+
+// chooseDialog opens a styled modal in the top layer, labelled by its title,
+// and resolves to the chosen value or null when dismissed. Focus moves to the
+// initial choice (or Cancel), stays inside the modal, and returns to the
+// control that opened it when the dialog closes.
+export function chooseDialog(options: DialogOptions): Promise<string | null> {
+  const dialog = document.createElement("dialog");
+  dialog.className = "confirm-dialog";
+  const titleID = `confirm-title-${++dialogSequence}`;
+  dialog.setAttribute("aria-labelledby", titleID);
+  const choices = options.choices
+    .map(
+      (choice, index) =>
+        `<button type="button" class="${choice.tone || "secondary"}" data-confirm-choice="${index}">${esc(choice.label)}</button>`,
+    )
+    .join("");
+  dialog.innerHTML = dialogMarkup(titleID, options, choices);
+  const previous =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+      if (previous) {
+        window.setTimeout(() => {
+          if (previous.isConnected) previous.focus({ preventScroll: true });
+        }, 0);
+      }
+    };
+    dialog.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest("button");
+      if (!button || !dialog.contains(button)) return;
+      if (button.hasAttribute("data-confirm-dismiss")) {
+        settle(null);
+        return;
+      }
+      const choice = options.choices[Number(button.dataset.confirmChoice)];
+      if (choice) settle(choice.value);
+    });
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      settle(null);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    const focus =
+      options.initialFocus !== undefined
+        ? dialog.querySelector<HTMLElement>(
+            `[data-confirm-choice="${options.initialFocus}"]`,
+          )
+        : dialog.querySelector<HTMLElement>(
+            "[data-confirm-dismiss]:not(.icon-button)",
+          );
+    focus?.focus();
+  });
+}

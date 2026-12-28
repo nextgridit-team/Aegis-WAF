@@ -43,7 +43,7 @@ const path = require("node:path");
     const original = {
       name: "Exceptions policy",
       description: "",
-      mode: "observe",
+      mode: "block",
       flood_enabled: false,
       bot_enabled: false,
       block_empty_user_agent: false,
@@ -53,7 +53,7 @@ const path = require("node:path");
       site_burst: 200,
       managed_signatures: {
         set_id: "crs-fixture",
-        mode: "observe",
+        mode: "block",
         paranoia_level: 1,
         inbound_threshold: 5,
         outbound_threshold: 5,
@@ -70,11 +70,13 @@ const path = require("node:path");
       groups: [],
     };
     const applications = [{ site_id: 1, source_cidrs: [], priority: 10000 }];
-    const policies = [
+    let policies = [
       { id: 1, revision: 3, spec: structuredClone(original), applications },
     ];
+    const saves = [];
     await page.route("**/api/**", async (route) => {
-      const p = new URL(route.request().url()).pathname;
+      const request = route.request();
+      const p = new URL(request.url()).pathname;
       let json = [],
         status = 200;
       if (p === "/api/setup") json = { setup_required: false };
@@ -110,6 +112,35 @@ const path = require("node:path");
           configurations: [],
         };
       if (p === "/api/policies") json = policies;
+      if (
+        p === "/api/policies/1" &&
+        ["POST", "PUT"].includes(request.method())
+      ) {
+        const body = request.postDataJSON();
+        saves.push(body);
+        const community = body.spec.community_mitigations || {};
+        const spec = {
+          ...body.spec,
+          groups: (body.spec.groups || []).map((g) => ({ ...g, rules: [] })),
+          community_mitigations: {
+            enabled: community.enabled || false,
+            mode: community.mode || "observe",
+            update_mode: community.update_mode || "pinned",
+            technologies: community.technologies || [],
+            rule_ids: community.rule_ids || [],
+            rules: [],
+          },
+        };
+        policies = [
+          {
+            id: 1,
+            revision: policies[0].revision + 1,
+            spec,
+            applications: body.applications,
+          },
+        ];
+        json = { id: 1 };
+      }
       await route.fulfill({ status, json });
     });
     const form = () => page.locator("#policy-form");
@@ -168,9 +199,120 @@ const path = require("node:path");
     assert.equal(await raw.evaluate((e) => e.validity.valid), true);
     assert.equal(await form().locator(".policy-exception-row:disabled").count(), 0);
     await page.screenshot({ path: path.join(artifacts, "exceptions.png") });
+    // Saving a changed scoped exception on a Block policy offers Observe
+    // first: Cancel saves nothing, Block keeps enforcing, and Observe-first
+    // saves the same exception with the policy switched to Observe.
+    assert.equal(
+      await form().locator("[data-save-applications]").textContent(),
+      "Shared by 1 application",
+      "the save action names the affected application count",
+    );
+    await form()
+      .getByRole("button", { name: "Add scoped exception", exact: true })
+      .click();
+    const newRow = form().locator(".policy-exception-row").last();
+    await newRow
+      .getByLabel("Signature rule IDs", { exact: true })
+      .fill("942100");
+    await newRow
+      .getByLabel("Request path prefix", { exact: true })
+      .fill("/strict-check");
+    const savePolicy = page.getByRole("button", {
+      name: "Save policy",
+      exact: true,
+    });
+    const choiceDialog = page.getByRole("dialog", {
+      name: "Save with Observe first?",
+    });
+    await savePolicy.click();
+    await choiceDialog
+      .getByRole("heading", { name: "Save with Observe first?" })
+      .waitFor();
+    const choiceText = await choiceDialog.innerText();
+    assert.match(choiceText, /Exceptions policy/);
+    assert.match(choiceText, /shared by 1 application\b/);
+    assert.equal(
+      await choiceDialog
+        .getByRole("button", { name: "Save in Observe mode", exact: true })
+        .count(),
+      1,
+      "the Observe-first choice is offered",
+    );
+    await choiceDialog
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await choiceDialog.waitFor({ state: "detached" });
+    assert.equal(saves.length, 0, "cancelling the choice saves nothing");
+    assert.equal(await form().count(), 1);
+    await savePolicy.click();
+    await choiceDialog
+      .getByRole("button", { name: "Save in Block mode", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].spec.mode, "block", "Block mode is kept when chosen");
+    assert.deepEqual(saves[0].spec.managed_signatures.scoped_exclusions.at(-1), {
+      rule_ids: [942100],
+      path_prefix: "/strict-check",
+    });
+    // The Observe-first choice is keyboard reachable and switches the mode.
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    await page.locator('[data-action="edit-policy"]').first().click();
+    await form().waitFor();
+    await section("Signature protection");
+    await expand("Signature exceptions");
+    await form()
+      .getByRole("button", { name: "Add scoped exception", exact: true })
+      .click();
+    const secondRow = form().locator(".policy-exception-row").last();
+    await secondRow
+      .getByLabel("Signature rule IDs", { exact: true })
+      .fill("942190");
+    await secondRow
+      .getByLabel("Request path prefix", { exact: true })
+      .fill("/graphql");
+    await savePolicy.click();
+    await choiceDialog
+      .getByRole("heading", { name: "Save with Observe first?" })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.textContent?.trim()),
+      "Save in Observe mode",
+      "the Observe-first choice receives initial focus",
+    );
+    await page.keyboard.press("Enter");
+    await form().waitFor({ state: "detached" });
+    assert.equal(saves.length, 2);
+    assert.equal(
+      saves[1].spec.mode,
+      "observe",
+      "Observe-first saves the policy in Observe mode",
+    );
+    assert.deepEqual(saves[1].spec.managed_signatures.scoped_exclusions.at(-1), {
+      rule_ids: [942190],
+      path_prefix: "/graphql",
+    });
+    // A Block save without a scoped-exception change does not prompt.
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
+    assert.match(
+      await page.locator("tbody tr").first().innerText(),
+      /Observe/,
+      "the policy list reflects the Observe-first save",
+    );
+    await page.locator('[data-action="edit-policy"]').first().click();
+    await form().waitFor();
+    await section("Policy basics");
+    await form()
+      .getByRole("radiogroup", { name: "Policy mode", exact: true })
+      .getByRole("radio", { name: /^Block/ })
+      .click();
+    await savePolicy.click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(saves.length, 3);
+    assert.equal(saves[2].spec.mode, "block");
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: unknown scoped-exclusion keys rejected with the key named; known keys still validate",
+      "PASS: unknown scoped-exclusion keys rejected with the key named; known keys still validate; Block saves offer Observe-first, Cancel saves nothing, Block keeps blocking, and unchanged saves skip the choice",
     );
   } finally {
     await browser.close();
