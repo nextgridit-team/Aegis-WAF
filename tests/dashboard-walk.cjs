@@ -127,6 +127,7 @@ const auditRows = {
 };
 
 const fixtures = {
+  "/api/login/sso": { enabled: false },
   "/api/setup": { setup_required: false },
   "/api/me": { username: "operator", csrf: "fixture" },
   "/api/status": { database_available: true, configuration_version: 41, management_plaintext_non_loopback: false },
@@ -155,6 +156,7 @@ const fixtures = {
   ],
   "/api/policy-capacity": { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
   "/api/policies": [policy],
+  "/api/application-declarations/2": { revision: 1, declarations: [] },
   "/api/policies/7": policy,
   // GET /api/policies/{id}/history returns each revision's full stored spec
   // in its default form; the history dialog reads spec.mode from every entry.

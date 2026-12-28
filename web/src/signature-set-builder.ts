@@ -1,3 +1,4 @@
+import { inlineCopy, logFailure, UserError } from "./failure";
 import {
   mountSignatureBrowser,
   clearSignatureBrowser,
@@ -19,7 +20,7 @@ export async function openSignatureBuilder(
 ) {
   sources = sources.filter((s) => !s.curation);
   if (!sources.length)
-    throw new Error(
+    throw new UserError(
       "Load an original signature set before creating a curated set.",
     );
   const selected = new Set<number>(initial?.selected || []);
@@ -62,11 +63,9 @@ export async function openSignatureBuilder(
         update();
       }
     } catch (error) {
+      logFailure("Signature source", error);
       if (current === generation && form.isConnected)
-        c.notice(
-          error instanceof Error ? error.message : "Could not load source",
-          true,
-        );
+        c.notice(inlineCopy(error, "Could not load source"), true);
     }
   };
   source.addEventListener("change", () => {
@@ -75,7 +74,7 @@ export async function openSignatureBuilder(
   });
   c.formHandler("signature-builder-form", async (f) => {
     if (!ready || selected.size === 0)
-      throw new Error("Select at least one detection rule.");
+      throw new UserError("Select at least one detection rule.");
     await c.api<SignatureSet>("/signature-sets", "POST", {
       name: f.get("name"),
       source_set_id: f.get("source_set_id"),
