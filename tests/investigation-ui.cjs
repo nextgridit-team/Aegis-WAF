@@ -295,9 +295,17 @@ const assert = require("node:assert/strict"),
       /min_risk_tier=/,
       "export link carries the risk tier filter",
     );
-    // Clear resets the view.
+    // Clear resets the view. The hash changes before the clear-triggered
+    // repaint lands, so wait for the fresh unfiltered page's own rows before
+    // typing into the filters: a fill or click against the outgoing form is
+    // discarded when the repaint replaces it.
     await page.locator('[data-activity-action="clear"]').first().click();
     await page.waitForFunction(() => location.hash === "#activity");
+    await page.waitForFunction(
+      () =>
+        document.body.textContent.includes("198.51.100.7") &&
+        !document.body.textContent.includes("192.0.2.7"),
+    );
     // Request details are a routed page: deep-linkable, reload-stable and
     // back navigation returns to the filtered list with focus restored.
     await page.getByLabel("Client IP / CIDR", { exact: true }).fill("198.51.100.0/24");
