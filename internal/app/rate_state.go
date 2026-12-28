@@ -49,24 +49,46 @@ const (
 )
 
 type rateState interface {
-	Take(context.Context, []rateLimit, time.Time) ([]bool, bool, error)
+	Take(context.Context, string, []rateLimit, time.Time) ([]bool, bool, error)
 }
 
 type rateStateKey struct{}
 
-// takeRateState evaluates the limits against the configured backend in
-// group order (see rateLimit) and writes one decision bit per limit into
-// the caller-owned out buffer (len(out) must be at least len(limits)). The
-// local fast path loops over the limiter directly so limits and result
-// bits stay on the caller's stack: a result slice crossing the rateState
-// interface forces a heap allocation on every protected request, so only
-// the shared backend produces one and it is copied back into out here.
-func takeRateState(ctx context.Context, local *floodLimiter, limits []rateLimit, out []bool, now time.Time) (bool, error) {
+// clientWorkKey is the canonical identity every shared-backend operation
+// keys its work-slot accounting on: the site and the resolved client
+// address, independent of which budget or record the operation itself
+// charges. All paths that take a slot (rate decisions and risk updates)
+// share one key per client, so the per-client bound counts every slot the
+// client holds at once, across paths.
+func clientWorkKey(site int64, ip string) string {
+	return strconv.FormatInt(site, 10) + "|" + ip
+}
+
+// rateStateCall carries one request's rate-state evaluation: the client
+// identity the shared backend's work-slot bound keys on, the local limiter
+// charged in memory mode, the limits in group order (see rateLimit) and
+// the caller-owned decision bits.
+type rateStateCall struct {
+	client string
+	local  *floodLimiter
+	limits []rateLimit
+	out    []bool
+}
+
+// takeRateState evaluates the call's limits against the configured backend
+// in group order and writes one decision bit per limit into the caller-owned
+// out buffer (len(out) must be at least len(limits)). The local fast path
+// loops over the limiter directly so limits and result bits stay on the
+// caller's stack: a result slice crossing the rateState interface forces a
+// heap allocation on every protected request, so only the shared backend
+// produces one and it is copied back into out here.
+func takeRateState(ctx context.Context, call rateStateCall, now time.Time) (bool, error) {
+	local, limits, out := call.local, call.limits, call.out
 	if len(out) < len(limits) {
 		return false, errors.New("rate-state destination too small")
 	}
 	if shared, _ := ctx.Value(rateStateKey{}).(*sharedRateState); shared != nil && shared.stored.Settings.Backend == "redis" {
-		decisions, _, err := shared.Take(ctx, limits, now)
+		decisions, _, err := shared.Take(ctx, call.client, limits, now)
 		if err != nil {
 			return false, err
 		}
@@ -187,7 +209,7 @@ func (a *App) compileRateState(stored storedRateState) (*sharedRateState, error)
 		}
 		password = string(plain)
 	}
-	return &sharedRateState{stored: stored, password: password, fingerprint: hash(string(raw)), work: make(chan struct{}, 64)}, nil
+	return &sharedRateState{stored: stored, password: password, fingerprint: hash(string(raw)), work: make(chan struct{}, 64), held: make(map[string]int)}, nil
 }
 func (a *App) loadRateState(ctx context.Context, tx pgx.Tx, next *snapshot) error {
 	stored, e := readRateState(ctx, tx)
@@ -206,6 +228,8 @@ type sharedRateState struct {
 	users                 int
 	retired               bool
 	work                  chan struct{}
+	heldMu                sync.Mutex
+	held                  map[string]int
 	retryAfter            atomic.Int64
 	failures              atomic.Uint64
 }
@@ -258,22 +282,63 @@ func (s *sharedRateState) retire() {
 		s.client = nil
 	}
 }
-func (s *sharedRateState) Take(parent context.Context, limits []rateLimit, _ time.Time) ([]bool, bool, error) {
+
+// sharedWorkPerClient bounds how many of the work slots one client identity
+// may hold at once. The slots exist to keep the replica's round trips to the
+// shared backend bounded; quartering the pool per client keeps most of it
+// available to everyone else's requests while still granting a single client
+// more in-flight decisions than the connection pool behind the slots can
+// service anyway.
+const sharedWorkPerClient = 16
+
+// acquireWork reserves one of the bounded work slots for client's operation,
+// reporting whether a slot was granted; the returned release frees the slot
+// and the client's hold. The global pool is checked first, so a client at its
+// own bound never pins a slot while being refused. The held map is bounded by
+// the slot count: an entry exists only while that client holds slots.
+func (s *sharedRateState) acquireWork(client string) (func(), bool) {
+	select {
+	case s.work <- struct{}{}:
+	default:
+		return nil, false
+	}
+	s.heldMu.Lock()
+	if s.held == nil {
+		s.held = make(map[string]int)
+	}
+	if s.held[client] >= sharedWorkPerClient {
+		s.heldMu.Unlock()
+		<-s.work
+		return nil, false
+	}
+	s.held[client]++
+	s.heldMu.Unlock()
+	return func() {
+		s.heldMu.Lock()
+		s.held[client]--
+		if s.held[client] <= 0 {
+			delete(s.held, client)
+		}
+		s.heldMu.Unlock()
+		<-s.work
+	}, true
+}
+
+func (s *sharedRateState) Take(parent context.Context, client string, limits []rateLimit, _ time.Time) ([]bool, bool, error) {
 	if len(limits) < 1 || len(limits) > 8 {
 		return nil, false, errors.New("invalid rate-state operation")
 	}
 	if time.Now().UnixMilli() < s.retryAfter.Load() {
 		return nil, false, errors.New("shared rate-state unavailable")
 	}
-	select {
-	case s.work <- struct{}{}:
-		defer func() { <-s.work }()
-	default:
+	release, granted := s.acquireWork(client)
+	if !granted {
 		return nil, false, errors.New("shared rate-state busy")
 	}
+	defer release()
 	ctx, cancel := context.WithTimeout(parent, time.Duration(s.stored.Settings.TimeoutMS)*time.Millisecond)
 	defer cancel()
-	client, release := s.acquire()
+	backend, release := s.acquire()
 	defer release()
 	prefix := "aegis:{" + s.stored.Namespace + "}:rates:"
 	keys := []string{prefix + "registry"}
@@ -282,7 +347,7 @@ func (s *sharedRateState) Take(parent context.Context, limits []rateLimit, _ tim
 		keys = append(keys, prefix+hash(fmt.Sprintf("%d:%s", limit.Key.site, limit.Key.ip)))
 		args = append(args, limit.Rate, limit.Burst, limit.Group)
 	}
-	values, e := sharedBucketScript.Run(ctx, client, keys, args...).Int64Slice()
+	values, e := sharedBucketScript.Run(ctx, backend, keys, args...).Int64Slice()
 	if e != nil || len(values) != len(limits) {
 		s.failures.Add(1)
 		s.retryAfter.Store(time.Now().Add(250 * time.Millisecond).UnixMilli())
