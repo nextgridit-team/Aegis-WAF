@@ -22,6 +22,7 @@
     "test:traffic-page": "node traffic-page-ui.cjs",
     "test:sidebar-routes": "node sidebar-routes-ui.cjs",
     "test:proposals": "node agent-proposals-ui.cjs",
+    "test:suggestions": "node suggestions-ui.cjs",
     "test:spacing": "node dashboard-spacing-ui.cjs",
     "screenshots": "node doc-screenshots.cjs",
     "test:local-flow": "node live-page-ui.cjs"

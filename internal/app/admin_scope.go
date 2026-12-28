@@ -86,6 +86,8 @@ var adminObjectSiteRoutes = map[string]string{
 	"DELETE /api/rule-feeds/{id}":                               "SELECT site_id FROM rule_feeds WHERE id=$1",
 	"GET /api/access-logs/{id}":                                 "SELECT site_id FROM access_logs WHERE id=$1",
 	"POST /api/temporary-blocks/{id}/cancel":                    "SELECT site_id FROM temporary_blocks WHERE id=$1",
+	"POST /api/suggestions/{id}/dismiss":                        "SELECT site_id FROM suggestions WHERE id=$1",
+	"POST /api/suggestions/{id}/done":                           "SELECT site_id FROM suggestions WHERE id=$1",
 	"POST /api/emergency-rules/{id}/extend":                     "SELECT site_id FROM emergency_rules WHERE id=$1",
 	"POST /api/emergency-rules/{id}/make-permanent":             "SELECT site_id FROM emergency_rules WHERE id=$1",
 	"POST /api/emergency-rules/{id}/cancel":                     "SELECT site_id FROM emergency_rules WHERE id=$1",
@@ -123,6 +125,7 @@ var adminQuerySiteRoutes = map[string]bool{
 var adminScopedReadRoutes = map[string]bool{
 	"GET /api/live-traffic/summary": true,
 	"GET /api/changes":              true,
+	"GET /api/suggestions":          true,
 }
 
 // parseApplicationScope decodes an administrator's stored application scope.

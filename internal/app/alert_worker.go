@@ -132,6 +132,11 @@ func (a *App) evaluateAlertRule(ctx context.Context) (bool, error) {
 			return false, e
 		}
 		return true, tx.Commit(ctx)
+	case "suggestion_opened":
+		// A suggestion opened in the window: counted when it opens and not
+		// again while it stays open, so the existing alerts carry it without
+		// a second notification system (#920).
+		count, details, err = suggestionAlertMatches(ctx, tx, start, now, rule.SiteID)
 	default:
 		return true, invalid("unsupported alert trigger")
 	}

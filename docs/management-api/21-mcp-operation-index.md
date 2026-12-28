@@ -93,6 +93,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/status` | read |
 | `GET /api/emergency-rules` | read |
 | `GET /api/temporary-blocks` | read |
+| `GET /api/suggestions` | read |
 | `GET /api/traffic-events` | evidence |
 | `GET /api/traffic-settings` | read |
 | `POST /api/acme/certificates` | certificates |
@@ -151,6 +152,8 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `POST /api/sites/{id}/api-contract` | configuration |
 | `POST /api/temporary-blocks` | enforce |
 | `POST /api/temporary-blocks/{id}/cancel` | enforce |
+| `POST /api/suggestions/{id}/dismiss` | configuration |
+| `POST /api/suggestions/{id}/done` | configuration |
 | `POST /api/upstreams/test` | configuration |
 | `PUT /api/address-groups/{id}` | configuration |
 | `PUT /api/address-objects/{id}` | configuration |
