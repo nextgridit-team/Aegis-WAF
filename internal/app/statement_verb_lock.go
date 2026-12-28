@@ -127,22 +127,19 @@ func lockTableModeEnd(tokens []stmtToken, i int) (int, bool) {
 }
 
 func lockShortComplete(tokens []stmtToken, i int) bool {
-	if hasWordAt(tokens, i, "only") {
-		i++
-	}
-	if i >= len(tokens) || !isIdent(tokens[i]) {
-		return false
-	}
-	i++
-	if !hasWordAt(tokens, i, "in") {
-		return false
-	}
-	i, ok := lockTableModeEnd(tokens, i+1)
+	end, ok := lockTableNamesEnd(tokens, i)
 	if !ok {
 		return false
 	}
-	if hasWordAt(tokens, i, "nowait") {
-		i++
+	if !hasWordAt(tokens, end, "in") {
+		return false
 	}
-	return statementEnds(tokens, i, nil, false)
+	end, ok = lockTableModeEnd(tokens, end+1)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, end, "nowait") {
+		end++
+	}
+	return statementEnds(tokens, end, nil, false)
 }
