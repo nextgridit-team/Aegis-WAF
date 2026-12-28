@@ -549,32 +549,48 @@ read_env_value() {
     sed -n "s/^$1=//p" "$AEGIS_INSTALL_DIR/.env" 2>/dev/null | tail -n 1
 }
 
-show_existing() {
+existing_endpoint() {
     if [ ! -f "$AEGIS_INSTALL_DIR/compose.yaml" ] || [ ! -f "$AEGIS_INSTALL_DIR/.env" ]; then
         die "The Aegis installation in $AEGIS_INSTALL_DIR is incomplete: compose.yaml or .env is missing. Restore the folder from a backup, or remove $AEGIS_INSTALL_DIR and run this command again."
     fi
     if ! secrets_complete; then
         die "The Aegis installation in $AEGIS_INSTALL_DIR is incomplete: $AEGIS_INSTALL_DIR/secrets is missing one or more key files. Restore the secrets folder from a backup, or remove $AEGIS_INSTALL_DIR and run this command again."
     fi
-    scheme="http"
+    AEGIS_DASHBOARD_SCHEME="http"
     compose_file=$(read_env_value COMPOSE_FILE)
     case "$compose_file" in
-        *compose.management-tls.yaml*) scheme="https" ;;
+        *compose.management-tls.yaml*) AEGIS_DASHBOARD_SCHEME="https" ;;
     esac
     publish=$(read_env_value MANAGEMENT_PUBLISH)
-    host=${publish%:*}
-    port=${publish##*:}
-    case "$host" in
-        '' | 0.0.0.0) host="localhost" ;;
+    AEGIS_DASHBOARD_HOST=${publish%:*}
+    AEGIS_MANAGEMENT_PORT=${publish##*:}
+    case "$AEGIS_DASHBOARD_HOST" in
+        '' | 0.0.0.0) AEGIS_DASHBOARD_HOST="localhost" ;;
     esac
-    case "$port" in
-        '' | *[!0-9]*) port=9090 ;;
+    case "$AEGIS_MANAGEMENT_PORT" in
+        '' | *[!0-9]*) AEGIS_MANAGEMENT_PORT=9090 ;;
     esac
-    printf 'Aegis is already installed in %s. Nothing was changed.\n\n' "$AEGIS_INSTALL_DIR"
-    printf 'Dashboard: %s://%s:%s/\n\n' "$scheme" "$host" "$port"
+    AEGIS_HEALTH_HOST=$AEGIS_DASHBOARD_HOST
+}
+
+print_existing_commands() {
+    printf 'Dashboard: %s://%s:%s/\n\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
     printf 'To update Aegis:\n  cd %s\n  docker compose pull app\n  docker compose up -d --no-deps --wait app\n\n' "$AEGIS_INSTALL_DIR"
     printf 'To change version, edit AEGIS_IMAGE in %s/.env first (see docs/getting-started.md).\n' "$AEGIS_INSTALL_DIR"
     printf 'To see the setup code again: cat %s/secrets/bootstrap_secret\n' "$AEGIS_INSTALL_DIR"
+}
+
+show_existing() {
+    printf 'Aegis is already installed in %s. Nothing was changed.\n\n' "$AEGIS_INSTALL_DIR"
+    print_existing_commands
+}
+
+docker_app_running() {
+    container_id=$( (cd "$AEGIS_INSTALL_DIR" && docker compose ps -q app 2>/dev/null) | head -n 1 ) || container_id=""
+    if [ -n "$container_id" ]; then
+        return 0
+    fi
+    return 1
 }
 
 classify_ipv4() {
@@ -1408,7 +1424,11 @@ show_start_failure() {
 }
 
 start_and_wait() {
-    up_log="$AEGIS_STAGE/up.log"
+    compose_up_and_wait "$AEGIS_STAGE/up.log"
+}
+
+compose_up_and_wait() {
+    up_log=$1
     if ! ( cd "$AEGIS_INSTALL_DIR" && docker compose up -d --wait --wait-timeout 300 ) >"$up_log" 2>&1; then
         show_start_failure "$up_log"
         exit 1
@@ -1417,6 +1437,11 @@ start_and_wait() {
         show_start_failure "$up_log"
         exit 1
     fi
+}
+
+start_existing() {
+    download_dir
+    compose_up_and_wait "$AEGIS_DOWNLOAD_DIR/up.log"
 }
 
 prepare_stage() {
@@ -1964,7 +1989,19 @@ main() {
             check_disk
             inspect_existing
             if [ "$AEGIS_EXISTING" = 1 ]; then
-                show_existing
+                existing_endpoint
+                if docker_app_running; then
+                    show_existing
+                    return 0
+                fi
+                if [ "$AEGIS_DRY_RUN" = 1 ]; then
+                    printf 'Aegis is installed in %s but is not running. Dry run: would start it with docker compose up -d --wait using the existing settings and keys.\n' "$AEGIS_INSTALL_DIR"
+                    return 0
+                fi
+                printf 'Aegis is installed in %s but is not running. Starting it with the existing settings and keys.\n' "$AEGIS_INSTALL_DIR"
+                start_existing
+                printf '\nAegis is running in %s. The existing settings and keys were not changed.\n\n' "$AEGIS_INSTALL_DIR"
+                print_existing_commands
                 return 0
             fi
             detect_addresses
