@@ -1,0 +1,148 @@
+package app
+
+var (
+	// lockModeWords are the words a table alias in LOCK TABLES cannot be.
+	lockModeWords = wordSet(`local low_priority nowait read write`)
+)
+
+// lockComplete reports whether text that starts with LOCK is a complete
+// LOCK TABLES or LOCK TABLE statement.
+func lockComplete(tokens []stmtToken) bool {
+	if len(tokens) < 3 || tokens[1].kind != stmtWord {
+		return false
+	}
+	if tokens[1].isWord("tables") {
+		return lockTablesComplete(tokens, 2)
+	}
+	if tokens[1].isWord("table") {
+		return lockTableComplete(tokens, 2)
+	}
+	return lockShortComplete(tokens, 1)
+}
+
+func lockTablesComplete(tokens []stmtToken, i int) bool {
+	for {
+		end, ok := lockTableEntryEnd(tokens, i)
+		if !ok {
+			return false
+		}
+		i = end
+		if hasWordAt(tokens, i, "nowait") {
+			return statementEnds(tokens, i+1, nil, false)
+		}
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			i++
+			continue
+		}
+		return statementEnds(tokens, i, nil, false)
+	}
+}
+
+func lockTableEntryEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return 0, false
+	}
+	i = lockAliasEnd(tokens, i+1)
+	return lockModeEnd(tokens, i)
+}
+
+func lockAliasEnd(tokens []stmtToken, i int) int {
+	if hasWordAt(tokens, i, "as") && i+1 < len(tokens) && isIdent(tokens[i+1]) {
+		return i + 2
+	}
+	if i < len(tokens) && isIdent(tokens[i]) && !lockModeWords[tokens[i].lower] {
+		return i + 1
+	}
+	return i
+}
+
+func lockModeEnd(tokens []stmtToken, i int) (int, bool) {
+	if hasWordAt(tokens, i, "low_priority") {
+		if !hasWordAt(tokens, i+1, "write") {
+			return 0, false
+		}
+		return i + 2, true
+	}
+	if hasWordAt(tokens, i, "read") {
+		if hasWordAt(tokens, i+1, "local") {
+			return i + 2, true
+		}
+		return i + 1, true
+	}
+	if hasWordAt(tokens, i, "write") {
+		return i + 1, true
+	}
+	return 0, false
+}
+
+func lockTableComplete(tokens []stmtToken, i int) bool {
+	end, ok := lockTableNamesEnd(tokens, i)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, end, "in") {
+		end, ok = lockTableModeEnd(tokens, end+1)
+		if !ok {
+			return false
+		}
+	}
+	if hasWordAt(tokens, end, "nowait") {
+		end++
+	}
+	return statementEnds(tokens, end, nil, false)
+}
+
+func lockTableNamesEnd(tokens []stmtToken, i int) (int, bool) {
+	start := i
+	for {
+		if hasWordAt(tokens, i, "only") {
+			i++
+		}
+		if i >= len(tokens) || !isIdent(tokens[i]) {
+			return 0, false
+		}
+		i++
+		if i < len(tokens) && isPunct(tokens[i], "*") {
+			i++
+		}
+		if i < len(tokens) && isPunct(tokens[i], ",") {
+			i++
+			continue
+		}
+		return i, i > start
+	}
+}
+
+func lockTableModeEnd(tokens []stmtToken, i int) (int, bool) {
+	if i >= len(tokens) || tokens[i].kind != stmtWord {
+		return 0, false
+	}
+	for i < len(tokens) && tokens[i].kind == stmtWord {
+		if tokens[i].lower == "mode" {
+			return i + 1, true
+		}
+		i++
+	}
+	return 0, false
+}
+
+func lockShortComplete(tokens []stmtToken, i int) bool {
+	if hasWordAt(tokens, i, "only") {
+		i++
+	}
+	if i >= len(tokens) || !isIdent(tokens[i]) {
+		return false
+	}
+	i++
+	if !hasWordAt(tokens, i, "in") {
+		return false
+	}
+	i, ok := lockTableModeEnd(tokens, i+1)
+	if !ok {
+		return false
+	}
+	if hasWordAt(tokens, i, "nowait") {
+		i++
+	}
+	return statementEnds(tokens, i, nil, false)
+}

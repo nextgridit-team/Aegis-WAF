@@ -56,7 +56,7 @@ func agentScopeFor(pattern string) string {
 	if method == "GET" {
 		return "read"
 	}
-	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || strings.HasPrefix(path, "/api/application-declarations") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
+	if strings.HasPrefix(path, "/api/application-access") || strings.HasPrefix(path, "/api/application-sessions") || strings.HasPrefix(path, "/api/application-declarations") || strings.HasPrefix(path, "/api/field-learning/drafts/") || (strings.HasPrefix(path, "/api/identity-providers/") && (method == "PUT" || method == "DELETE")) {
 		return "enforce"
 	}
 	if strings.HasPrefix(path, "/api/certificates") || strings.HasPrefix(path, "/api/acme/") || strings.HasPrefix(path, "/api/dns/") {
@@ -108,6 +108,7 @@ func agentOperations() []agentOperation {
 		"GET /api/client-risk/{id}",
 		"GET /api/endpoint-costs",
 		"GET /api/emergency-rules",
+		"GET /api/field-learning/decisions",
 		"GET /api/field-learning/drafts",
 		"GET /api/acme/accounts",
 		"GET /api/acme/directory",
@@ -169,6 +170,9 @@ func agentOperations() []agentOperation {
 		"POST /api/emergency-rules/{id}/extend",
 		"POST /api/emergency-rules/{id}/make-permanent",
 		"POST /api/emergency-rules/{id}/cancel",
+		"POST /api/field-learning/drafts/accept",
+		"POST /api/field-learning/drafts/edit",
+		"POST /api/field-learning/drafts/reject",
 		"POST /api/geolocation/sync",
 		"POST /api/geolocation/update",
 		"POST /api/policies",
