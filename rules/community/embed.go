@@ -5,5 +5,5 @@ import "embed"
 
 // Files contains the shipped manifest and individual rules, not executable code.
 //
-//go:embed release.json community-rules.zip manifest.json
+//go:embed release-v5.json community-rules-v5.zip manifest.json
 var Files embed.FS

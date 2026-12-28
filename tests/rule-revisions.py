@@ -18,7 +18,7 @@ class RuleRevisionTests(unittest.TestCase):
         shutil.copy(ROOT / 'LICENSE', self.root / 'LICENSE')
         shutil.copytree(ROOT / 'third_party_licenses', self.root / 'third_party_licenses')
         (self.root / 'scripts').mkdir()
-        for name in ('build-rule-feed.py', 'check-rule-revisions.py'):
+        for name in ('build-rule-feed.py', 'check-rule-revisions.py', 'rule-feed-channel.py'):
             shutil.copy(ROOT / 'scripts' / name, self.root / 'scripts' / name)
         self.git('init', '-q')
         self.git('-c', 'user.name=Rule test', '-c', 'user.email=rule-test@example.invalid', 'add', '.')
@@ -38,6 +38,23 @@ class RuleRevisionTests(unittest.TestCase):
         self.rule.write_text(json.dumps(data, indent=2) + '\n')
     def generate(self):
         subprocess.run(['python3', 'scripts/build-rule-feed.py'], cwd=self.root, check=True, capture_output=True, timeout=120)
+    def signature(self):
+        return {
+            'algorithm': 'cosign-keyless-v1',
+            'certificate': '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n',
+            'value': 'AAAA',
+            'integrated_time_ms': 1700000000000,
+        }
+    def channel(self, name):
+        return self.root / 'rules/community' / name
+    def write_json(self, path, document):
+        path.write_text(json.dumps(document, indent=2) + '\n')
+    def commit(self, message):
+        self.git('-c', 'user.name=Rule test', '-c', 'user.email=rule-test@example.invalid', 'add', '.')
+        self.git('-c', 'user.name=Rule test', '-c', 'user.email=rule-test@example.invalid', 'commit', '-qm', message)
+    def check_text(self):
+        result = subprocess.run(['python3', 'scripts/check-rule-revisions.py', '--base-ref', 'HEAD'], cwd=self.root, capture_output=True, text=True, timeout=120)
+        return result.returncode, result.stdout + result.stderr
     def test_unchanged_passes(self):
         self.assertEqual(self.check(), 0)
     def test_same_revision_change_fails(self):
@@ -173,10 +190,77 @@ class RuleRevisionTests(unittest.TestCase):
         self.assertIn('retired', text)
     def test_package_carries_the_signed_selection_document(self):
         self.generate()
-        with zipfile.ZipFile(self.root / 'rules/community/community-rules.zip') as archive:
+        with zipfile.ZipFile(self.root / 'rules/community/community-rules-v5.zip') as archive:
             packaged = json.loads(archive.read('selection.json'))
         self.assertEqual(packaged, self.selection())
-        release = json.loads((self.root / 'rules/community/release.json').read_text())
+        release = json.loads((self.root / 'rules/community/release-v5.json').read_text())
         self.assertEqual(release['selection'], packaged)
+    def test_signed_old_channel_change_passes(self):
+        document = json.loads(self.channel('release.json').read_text())
+        document['revision'] += 1
+        document['signature'] = self.signature()
+        self.write_json(self.channel('release.json'), document)
+        code, text = self.check_text()
+        self.assertEqual(code, 0, text)
+    def test_unsigned_old_channel_change_fails(self):
+        document = json.loads(self.channel('release.json').read_text())
+        document['revision'] += 1
+        self.write_json(self.channel('release.json'), document)
+        code, text = self.check_text()
+        self.assertNotEqual(code, 0)
+        self.assertIn('unsigned', text)
+    def test_old_channel_schema_change_fails(self):
+        document = json.loads(self.channel('release.json').read_text())
+        document['schema_version'] = 5
+        document['signature'] = self.signature()
+        self.write_json(self.channel('release.json'), document)
+        code, text = self.check_text()
+        self.assertNotEqual(code, 0)
+        self.assertIn('schema', text)
+    def test_new_channel_schema_change_fails(self):
+        document = json.loads(self.channel('release-v5.json').read_text())
+        document['schema_version'] = 4
+        self.write_json(self.channel('release-v5.json'), document)
+        code, text = self.check_text()
+        self.assertNotEqual(code, 0)
+        self.assertIn('schema', text)
+    def test_old_channel_package_change_fails(self):
+        package = self.channel('community-rules.zip')
+        package.write_bytes(package.read_bytes() + b'\n')
+        code, text = self.check_text()
+        self.assertNotEqual(code, 0)
+        self.assertIn('package', text)
+    def test_signed_new_channel_cannot_lose_signature_for_same_package(self):
+        document = json.loads(self.channel('release-v5.json').read_text())
+        document['signature'] = self.signature()
+        self.write_json(self.channel('release-v5.json'), document)
+        self.commit('Signed new channel')
+        del document['signature']
+        self.write_json(self.channel('release-v5.json'), document)
+        code, text = self.check_text()
+        self.assertNotEqual(code, 0)
+        self.assertIn('signature', text)
+    def test_rebuild_leaves_both_channels_unchanged(self):
+        names = ('release.json', 'community-rules.zip', 'release-v5.json', 'community-rules-v5.zip')
+        before = {name: self.channel(name).read_bytes() for name in names}
+        self.generate()
+        self.assertEqual(before, {name: self.channel(name).read_bytes() for name in names})
+    def test_rule_rebuild_leaves_published_old_channel_unchanged(self):
+        old_before = {name: self.channel(name).read_bytes() for name in ('release.json', 'community-rules.zip')}
+        new_before = self.channel('release-v5.json').read_bytes()
+        self.update(revision=self.next_revision, description='Updated applicability')
+        self.generate()
+        self.assertEqual(old_before, {name: self.channel(name).read_bytes() for name in ('release.json', 'community-rules.zip')})
+        self.assertNotEqual(new_before, self.channel('release-v5.json').read_bytes())
+    def test_channel_resolver_selects_by_schema(self):
+        output = self.root / 'output.txt'
+        result = subprocess.run(['python3', 'scripts/rule-feed-channel.py', '--write-output', str(output)], cwd=self.root, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('descriptor=rules/community/release-v5.json\npackage=rules/community/community-rules-v5.zip\nschema=5\n', output.read_text())
+        self.channel('release-v5.json').unlink()
+        output.unlink()
+        result = subprocess.run(['python3', 'scripts/rule-feed-channel.py', '--write-output', str(output)], cwd=self.root, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('descriptor=rules/community/release.json\npackage=rules/community/community-rules.zip\nschema=4\n', output.read_text())
 
 if __name__ == '__main__': unittest.main()

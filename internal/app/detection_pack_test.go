@@ -19,7 +19,7 @@ import (
 // pack namespace a feed's row would use.
 func bundledDetectionPack(t testing.TB) (detectionPack, int) {
 	t.Helper()
-	raw, e := os.ReadFile("../../rules/community/release.json")
+	raw, e := os.ReadFile("../../rules/community/release-v5.json")
 	if e != nil {
 		t.Fatal(e)
 	}
