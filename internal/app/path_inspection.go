@@ -108,7 +108,7 @@ func normalizePathInspectionOptions(o *managedSignatureOptions) error {
 		o.PathInspection = "on"
 	}
 	if o.PathInspection != "on" && o.PathInspection != "off" {
-		return invalid("path inspection must be on or off")
+		return refused("path inspection must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "path_inspection", Received: o.PathInspection, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }

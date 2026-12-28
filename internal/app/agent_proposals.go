@@ -396,7 +396,7 @@ func (a *App) getProposal(w http.ResponseWriter, r *http.Request, i identity, mu
 func proposalSimulationJSON(s simulationSummary) ([]byte, error) {
 	stored := s
 	stored.ID = ""
-	stored.Expires = time.Time{}
+	stored.Expires = nil
 	return json.Marshal(stored)
 }
 

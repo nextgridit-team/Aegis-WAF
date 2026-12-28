@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // get_changes' input schema and its translation into the query string of
@@ -39,12 +40,13 @@ func changesQueryFromInput(input json.RawMessage) (string, error) {
 	}
 	var fields map[string]any
 	if e := json.Unmarshal(input, &fields); e != nil {
-		return "", e
+		return "", refused("input must be a filter object", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "pass the filters as one JSON object"})
 	}
+	allowedList := sortedSetKeys(changesInputKeys)
 	values := url.Values{}
 	for key, value := range fields {
 		if !changesInputKeys[key] {
-			return "", fmt.Errorf("unknown filter %q", key)
+			return "", refused(fmt.Sprintf("unknown filter %q", key), refusalProblem{Code: codeUnknownField, Field: "input." + key, Allowed: allowedList, Hint: "remove the unknown filter; accepted filters: " + strings.Join(allowedList, ", ")})
 		}
 		text, e := changesInputText(key, value)
 		if e != nil {
@@ -65,10 +67,10 @@ func changesInputText(key string, value any) (string, error) {
 		return typed, nil
 	case float64:
 		if typed != float64(int64(typed)) {
-			return "", fmt.Errorf("filter %q must be a whole number", key)
+			return "", refused(fmt.Sprintf("filter %q must be a whole number", key), refusalProblem{Code: codeInvalidType, Field: "input." + key, Hint: "provide a whole number"})
 		}
 		return strconv.FormatInt(int64(typed), 10), nil
 	default:
-		return "", fmt.Errorf("filter %q must be a string or number", key)
+		return "", refused(fmt.Sprintf("filter %q must be a string or number", key), refusalProblem{Code: codeInvalidType, Field: "input." + key, Hint: "provide a string or number"})
 	}
 }

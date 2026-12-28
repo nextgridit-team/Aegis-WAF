@@ -67,7 +67,7 @@ func rejectUnknownEndpointRateKeys(body []byte) error {
 			sort.Strings(keys)
 			for _, key := range keys {
 				if !endpointRateKeys[key] {
-					return invalid(fmt.Sprintf("endpoint rate override %d has unknown key %q; allowed keys are path_pattern, match, requests_per_second, burst and scope", n+1, key))
+					return refused(fmt.Sprintf("endpoint rate override %d has unknown key %q; allowed keys are path_pattern, match, requests_per_second, burst and scope", n+1, key), refusalProblem{Code: codeUnknownField, Field: fmt.Sprintf("spec.endpoint_rates[%d].%s", n, key), Allowed: []string{"path_pattern", "match", "requests_per_second", "burst", "scope"}, Hint: "remove the unknown endpoint rate key"})
 				}
 			}
 		}
@@ -79,28 +79,28 @@ func rejectUnknownEndpointRateKeys(body []byte) error {
 // match prefix, scope per-client.
 func normalizeEndpointRates(rules []endpointRateRuleInput) ([]endpointRateRule, error) {
 	if len(rules) > maxEndpointRateRules {
-		return nil, invalid("at most 32 endpoint rate overrides")
+		return nil, refused("at most 32 endpoint rate overrides", refusalProblem{Code: codeTooMany, Field: "spec.endpoint_rates", Received: len(rules), Limit: maxLimit(maxEndpointRateRules, "overrides"), Hint: "keep at most 32 endpoint rate overrides"})
 	}
 	out := make([]endpointRateRule, 0, len(rules))
 	for n := range rules {
 		rule := rules[n]
 		if rule.PathPattern == "" || len(rule.PathPattern) > 1024 || !strings.HasPrefix(rule.PathPattern, "/") {
-			return nil, invalid("endpoint rate path patterns must start with / and fit 1024 bytes")
+			return nil, refused("endpoint rate path patterns must start with / and fit 1024 bytes", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.endpoint_rates[%d].path_pattern", n), Received: rule.PathPattern, Limit: maxLimit(1024, "bytes"), Hint: "start the pattern with / and fit 1024 bytes"})
 		}
 		if rule.Match == "" {
 			rule.Match = "prefix"
 		}
 		if rule.Match != "prefix" && rule.Match != "exact" {
-			return nil, invalid("endpoint rate match must be prefix or exact")
+			return nil, refused("endpoint rate match must be prefix or exact", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.endpoint_rates[%d].match", n), Received: rule.Match, Allowed: []string{"prefix", "exact"}, Hint: "set match to prefix or exact"})
 		}
 		if rule.Scope == "" {
 			rule.Scope = "per-client"
 		}
 		if rule.Scope != "per-client" && rule.Scope != "site-wide" {
-			return nil, invalid("endpoint rate scope must be per-client or site-wide")
+			return nil, refused("endpoint rate scope must be per-client or site-wide", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.endpoint_rates[%d].scope", n), Received: rule.Scope, Allowed: []string{"per-client", "site-wide"}, Hint: "set scope to per-client or site-wide"})
 		}
 		if rule.RequestsPerSecond < 1 || rule.RequestsPerSecond > 100000 || rule.Burst < rule.RequestsPerSecond || rule.Burst > 1000000 {
-			return nil, invalid("endpoint rate overrides require positive limits and bursts at least as large as the requests per second limit")
+			return nil, refused("endpoint rate overrides require positive limits and bursts at least as large as the requests per second limit", refusalProblem{Code: codeOutOfRange, Field: fmt.Sprintf("spec.endpoint_rates[%d].requests_per_second", n), Received: rule.RequestsPerSecond, Limit: rangeLimit(1, 100000), Hint: "use requests_per_second 1–100000 and burst at least that and at most 1000000"})
 		}
 		out = append(out, endpointRateRule{PathPattern: rule.PathPattern, Match: rule.Match, RequestsPerSecond: rule.RequestsPerSecond, Burst: rule.Burst, Scope: rule.Scope})
 	}
@@ -112,27 +112,27 @@ func normalizeEndpointRates(rules []endpointRateRuleInput) ([]endpointRateRule, 
 // stored spec fails the refresh instead of enforcement.
 func compileEndpointRates(rules []endpointRateRule) ([]compiledEndpointRate, error) {
 	if len(rules) > maxEndpointRateRules {
-		return nil, invalid("at most 32 endpoint rate overrides")
+		return nil, refused("at most 32 endpoint rate overrides", refusalProblem{Code: codeTooMany, Field: "spec.endpoint_rates", Received: len(rules), Limit: maxLimit(maxEndpointRateRules, "overrides"), Hint: "keep at most 32 endpoint rate overrides"})
 	}
 	out := make([]compiledEndpointRate, 0, len(rules))
 	for n, rule := range rules {
 		if rule.PathPattern == "" || len(rule.PathPattern) > 1024 || !strings.HasPrefix(rule.PathPattern, "/") {
-			return nil, invalid("endpoint rate path patterns must start with / and fit 1024 bytes")
+			return nil, refused("endpoint rate path patterns must start with / and fit 1024 bytes", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.endpoint_rates[%d].path_pattern", n), Received: rule.PathPattern, Limit: maxLimit(1024, "bytes"), Hint: "start the pattern with / and fit 1024 bytes"})
 		}
 		if rule.Match == "" {
 			rule.Match = "prefix"
 		}
 		if rule.Match != "prefix" && rule.Match != "exact" {
-			return nil, invalid("endpoint rate match must be prefix or exact")
+			return nil, refused("endpoint rate match must be prefix or exact", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.endpoint_rates[%d].match", n), Received: rule.Match, Allowed: []string{"prefix", "exact"}, Hint: "set match to prefix or exact"})
 		}
 		if rule.Scope == "" {
 			rule.Scope = "per-client"
 		}
 		if rule.Scope != "per-client" && rule.Scope != "site-wide" {
-			return nil, invalid("endpoint rate scope must be per-client or site-wide")
+			return nil, refused("endpoint rate scope must be per-client or site-wide", refusalProblem{Code: codeInvalidValue, Field: fmt.Sprintf("spec.endpoint_rates[%d].scope", n), Received: rule.Scope, Allowed: []string{"per-client", "site-wide"}, Hint: "set scope to per-client or site-wide"})
 		}
 		if rule.RequestsPerSecond < 1 || rule.RequestsPerSecond > 100000 || rule.Burst < rule.RequestsPerSecond || rule.Burst > 1000000 {
-			return nil, invalid("endpoint rate overrides require positive limits and bursts at least as large as the requests per second limit")
+			return nil, refused("endpoint rate overrides require positive limits and bursts at least as large as the requests per second limit", refusalProblem{Code: codeOutOfRange, Field: fmt.Sprintf("spec.endpoint_rates[%d].requests_per_second", n), Received: rule.RequestsPerSecond, Limit: rangeLimit(1, 100000), Hint: "use requests_per_second 1–100000 and burst at least that and at most 1000000"})
 		}
 		out = append(out, compiledEndpointRate{Pattern: matchPath(rule.PathPattern), Exact: rule.Match == "exact", Rate: rule.RequestsPerSecond, Burst: rule.Burst, SiteWide: rule.Scope == "site-wide", Index: n})
 	}
@@ -169,17 +169,17 @@ func (p *protectionPolicy) matchEndpoint(path string) (compiledEndpointRate, boo
 // database rebuild) instead of reaching enforcement with widened budgets.
 func validateCachedEndpointRates(rules []compiledEndpointRate) ([]compiledEndpointRate, error) {
 	if len(rules) > maxEndpointRateRules {
-		return nil, invalid("at most 32 endpoint rate overrides")
+		return nil, refused("at most 32 endpoint rate overrides", refusalProblem{Code: codeTooMany, Field: "spec.endpoint_rates", Received: len(rules), Limit: maxLimit(maxEndpointRateRules, "overrides"), Hint: "keep at most 32 endpoint rate overrides"})
 	}
 	for n, rule := range rules {
 		if rule.Pattern == "" || len(rule.Pattern) > 1024 || !strings.HasPrefix(rule.Pattern, "/") {
-			return nil, invalid("cached endpoint rate pattern is invalid")
+			return nil, refused("cached endpoint rate pattern is invalid", refusalProblem{Code: codePrecondition, Field: "spec.endpoint_rates", Hint: "re-save the policy endpoint rate overrides"})
 		}
 		if rule.Rate < 1 || rule.Rate > 100000 || rule.Burst < rule.Rate || rule.Burst > 1000000 {
-			return nil, invalid("cached endpoint rate budget is invalid")
+			return nil, refused("cached endpoint rate budget is invalid", refusalProblem{Code: codePrecondition, Field: "spec.endpoint_rates", Hint: "re-save the policy endpoint rate overrides"})
 		}
 		if rule.Index != n {
-			return nil, invalid("cached endpoint rate order is invalid")
+			return nil, refused("cached endpoint rate order is invalid", refusalProblem{Code: codePrecondition, Field: "spec.endpoint_rates", Hint: "re-save the policy endpoint rate overrides"})
 		}
 		// Patterns compiled before path normalization was added (#63) are
 		// rewritten on restore so a stored cache cannot enforce the old
