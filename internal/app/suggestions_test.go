@@ -405,3 +405,21 @@ func TestPatchSuggestionSpecKeepsOtherFields(t *testing.T) {
 		t.Fatalf("patch lost or changed fields: %s", patched)
 	}
 }
+
+// Two applications built from the same exclusion base keep their own
+// prefixes: one application's proxies or allowlist never leak into another's.
+func TestSuggestionExclusionsDoNotShareStorage(t *testing.T) {
+	t.Parallel()
+	base := suggestionExclusions{}.addValues([]string{"203.0.113.7", "203.0.113.8", "203.0.113.9"})
+	first := base.addPrefixes([]netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")})
+	second := base.addPrefixes([]netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")})
+	if !first.contains(netip.MustParseAddr("198.51.100.20")) || first.contains(netip.MustParseAddr("192.0.2.5")) {
+		t.Fatalf("first application's exclusions were overwritten: %v", first.prefixes)
+	}
+	if !second.contains(netip.MustParseAddr("192.0.2.5")) || second.contains(netip.MustParseAddr("198.51.100.20")) {
+		t.Fatalf("second application's exclusions are wrong: %v", second.prefixes)
+	}
+	if len(base.prefixes) != 3 || !base.contains(netip.MustParseAddr("203.0.113.8")) {
+		t.Fatalf("base exclusions changed: %v", base.prefixes)
+	}
+}

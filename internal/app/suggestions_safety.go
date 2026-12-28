@@ -92,18 +92,23 @@ func (x suggestionExclusions) contains(addr netip.Addr) bool {
 // addValues adds address or CIDR values to the exclusion set. Values that do
 // not parse are ignored: stored selections were validated when saved.
 func (x suggestionExclusions) addValues(values []string) suggestionExclusions {
+	added := make([]netip.Prefix, 0, len(values))
 	for _, value := range values {
 		if prefix, ok := parseSuggestionPrefix(value); ok {
-			x.prefixes = append(x.prefixes, prefix)
+			added = append(added, prefix)
 		}
 	}
-	return x
+	return x.addPrefixes(added)
 }
 
-// addPrefixes adds compiled prefixes to the exclusion set.
+// addPrefixes returns a new exclusion set with the prefixes added. The set is
+// copied so two applications built from the same base never share storage:
+// one application's proxies or allowlist must not leak into another's.
 func (x suggestionExclusions) addPrefixes(prefixes []netip.Prefix) suggestionExclusions {
-	x.prefixes = append(x.prefixes, prefixes...)
-	return x
+	combined := make([]netip.Prefix, 0, len(x.prefixes)+len(prefixes))
+	combined = append(combined, x.prefixes...)
+	combined = append(combined, prefixes...)
+	return suggestionExclusions{prefixes: combined}
 }
 
 // parseSuggestionPrefix reads one stored address or CIDR as a prefix. A bare
