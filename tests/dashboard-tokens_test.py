@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STYLE = ROOT / "web" / "src" / "style.css"
 HELP_STYLE = ROOT / "web" / "src" / "help.css"
 UI = ROOT / "web" / "src" / "ui.ts"
-MAIN = ROOT / "web" / "src" / "main.ts"
+NAVIGATION = ROOT / "web" / "src" / "navigation.ts"
 ASSETS = ROOT / "internal" / "app" / "assets"
 
 TEXT_TOKENS = [
@@ -303,28 +303,30 @@ class FontDeclarationTest(unittest.TestCase):
 
 class NavigationIconTest(unittest.TestCase):
     def setUp(self) -> None:
-        main_ts = MAIN.read_text(encoding="utf-8")
-        nav_block = re.search(r"const nav = \[(.*?)\];", main_ts, re.S)
-        self.assertIsNotNone(nav_block)
-        self.nav = re.findall(r'\["([a-z-]+)", "([a-z]+)", "([^"]+)"\]', nav_block.group(1))
+        navigation_ts = NAVIGATION.read_text(encoding="utf-8")
+        self.pages = re.findall(
+            r'\{ id: "([a-z-]+)", label: "[^"]+", icon: "([a-z]+)" \}', navigation_ts
+        )
         ui_ts = UI.read_text(encoding="utf-8")
         block = ui_ts.split("export const icons: Record<string, string> = {")[1].split("};")[0]
         self.icons = dict(re.findall(r'([a-z]+):\s*"([^"]*)"', block, re.S))
 
     def test_every_destination_has_its_own_icon(self) -> None:
-        self.assertGreaterEqual(len(self.nav), 14)
-        names = [icon for _, icon, _ in self.nav]
+        self.assertGreaterEqual(len(self.pages), 14)
+        ids = [page_id for page_id, _ in self.pages]
+        self.assertEqual(sorted(ids), sorted(set(ids)), ids)
+        names = [icon for _, icon in self.pages]
         self.assertEqual(sorted(names), sorted(set(names)), names)
         missing = [icon for icon in names if not self.icons.get(icon)]
         self.assertEqual(missing, [])
 
-    def test_authorities_link_uses_a_distinct_icon(self) -> None:
-        main_ts = MAIN.read_text(encoding="utf-8")
-        anchor = re.search(r'<a href="#authorities"[^>]*>\$\{icon\("([a-z]+)"\)', main_ts)
-        self.assertIsNotNone(anchor)
-        authority_icon = anchor.group(1)
+    def test_authorities_keeps_a_distinct_icon(self) -> None:
+        pages = dict(self.pages)
+        authority_icon = pages.get("authorities")
+        self.assertIsNotNone(authority_icon)
         self.assertIn(authority_icon, self.icons)
-        self.assertNotIn(authority_icon, [icon for _, icon, _ in self.nav])
+        others = [icon for page_id, icon in self.pages if page_id != "authorities"]
+        self.assertNotIn(authority_icon, others)
 
 
 if __name__ == "__main__":
