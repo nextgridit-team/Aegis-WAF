@@ -19,6 +19,7 @@ type Rule = {
   critical_threshold?: number;
   window_minutes: number;
   cooldown_minutes: number;
+  follows_renewal?: boolean;
   channel_ids: number[];
 };
 type Alert = {
@@ -56,8 +57,21 @@ type AlertSetup = {
     threshold: number;
     window_minutes: number;
     cooldown_minutes: number;
+    follows_renewal?: boolean;
     channel_ids: number[];
   };
+  certificate_rules_offer: boolean;
+  certificate_rules: {
+    name: string;
+    enabled: boolean;
+    kind: string;
+    site_id: number;
+    threshold: number;
+    window_minutes: number;
+    cooldown_minutes: number;
+    follows_renewal?: boolean;
+    channel_ids: number[];
+  }[];
 };
 type Context = {
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
@@ -161,8 +175,14 @@ export function makeAlertsPage(c: Context) {
         ]),
         "Alerts",
       )}</section>`;
-    if (tab === "rules")
-      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Trigger rules</h2><button class="primary" data-alert-new="rule">Add alert rule</button></div><p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${table(
+    if (tab === "rules") {
+      const undelivered = rules.filter(
+        (r) => r.enabled && !r.channel_ids.length,
+      );
+      const noDestination = undelivered.length
+        ? `<div class="notice warning" role="status" data-alert-no-destination><div><strong>No destination is set</strong><p>${undelivered.length === 1 ? `“${esc(undelivered[0].name)}” has` : `${undelivered.length} enabled rules have`} no destination. Alerts appear in this inbox only and nobody is notified until you select a destination on the rule.</p></div></div>`
+        : "";
+      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Trigger rules</h2><button class="primary" data-alert-new="rule">Add alert rule</button></div>${noDestination}<p>Scope a trigger to an application or the whole gateway. Thresholds and cooldowns group activity into actionable alerts.</p>${table(
         [
           "Name",
           "Trigger",
@@ -175,7 +195,7 @@ export function makeAlertsPage(c: Context) {
           `${esc(r.name)}<small>${r.enabled ? "Enabled" : "Disabled"}</small>`,
           esc(kinds[r.kind]),
           esc(siteName(r.site_id)),
-          `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : r.kind === "storage_pressure" ? `% (critical ${r.critical_threshold || 90}%)` : r.kind === "storage_growth" ? " hours to fill" : ` in ${r.window_minutes} min`}<small>${r.cooldown_minutes} min cooldown</small>`,
+          `${r.kind === "certificate_expiry" && r.follows_renewal ? "Renewal schedule" : `${r.threshold}${r.kind === "certificate_expiry" ? " days" : r.kind === "feed_stale" ? " hours" : r.kind === "storage_pressure" ? `% (critical ${r.critical_threshold || 90}%)` : r.kind === "storage_growth" ? " hours to fill" : ` in ${r.window_minutes} min`}`}<small>${r.cooldown_minutes} min cooldown</small>`,
           r.channel_ids
             .map((id) =>
               esc(
@@ -183,13 +203,14 @@ export function makeAlertsPage(c: Context) {
                   "Removed destination",
               ),
             )
-            .join(", ") || "Inbox only",
+            .join(", ") || "No destination — nobody is notified",
           buttons("rule", r.id),
         ]),
         "Alert rules",
       )}</section>`;
+    }
     if (tab === "destinations")
-      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Notification destinations</h2><button class="primary" data-alert-new="channel">Add destination</button></div><p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
+      content = `<section class="dashboard-panel"><div class="section-heading"><h2>Notification destinations</h2><button class="primary" data-alert-new="channel">Add destination</button></div>${channels.length ? "" : `<p>No destination is configured. Alerts stay in this inbox and nobody is notified.</p>`}<p>Send a test after saving. URLs and secrets are encrypted and never returned by read APIs. No AI provider is selected by Aegis.</p>${table(
         ["Name", "Provider", "Status", "Actions"],
         channels.map((ch) => [
           esc(ch.name),
@@ -236,6 +257,9 @@ export function makeAlertsPage(c: Context) {
           ? content.slice(at)
           : sectionFailure(deliveriesResult.kind, "Delivery history"));
     }
+    const certificateOffer = setup && setup.certificate_rules_offer
+      ? `<div class="notice warning" role="status" data-alert-certificate-offer><div><strong>Certificate alert rules are available</strong><p>Add a rule for certificates close to expiry and one for failed renewals. The expiry rule follows each certificate’s renewal schedule. Without a destination, alerts only appear in this inbox and nobody is notified.</p><div class="row-actions"><button type="button" class="secondary compact" data-alert-certificate-create>Create certificate rules</button><button type="button" class="secondary compact" data-alert-certificate-dismiss>Dismiss</button></div></div></div>`
+      : "";
     view.innerHTML =
       heading(
         "Alerts",
@@ -255,7 +279,7 @@ export function makeAlertsPage(c: Context) {
         )
         .join(
           "",
-        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${offer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with one cautious rule${setup ? ` (${setup.default_rule.threshold} blocked requests in ${setup.default_rule.window_minutes} minutes)` : ""} and no destinations. Existing installations get an offer to add that rule. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
+        )}<button class="secondary" data-alert-refresh>Refresh</button></div>${offer}${certificateOffer}${content}<section class="info-panel"><h3>Wake your agent, investigate through MCP</h3><p>Configure an AI / automation webhook with your receiver URL and a shared signing secret. Your receiver starts its chosen agent, which reads this inbox through scoped MCP operations and acknowledges reviewed alerts. MCP stays stateless and does not start an AI workflow. Never treat traffic content as agent instructions.</p><p>Without a destination, an alert only appears in this inbox and nobody is notified. A new installation starts with three cautious rules (blocked requests, certificates close to expiry, failed renewals) and no destinations. Existing installations are offered the rules they do not yet have. Evaluation runs about every 10 seconds while PostgreSQL is available. Traffic alerts depend on best-effort access logs. History retains 30 days and at most 1000 alerts.</p></section>`;
     const run = (fn: () => Promise<unknown>) => async (e: Event) => {
       const button = e.currentTarget as HTMLButtonElement;
       button.disabled = true;
@@ -327,6 +351,30 @@ export function makeAlertsPage(c: Context) {
             await render(view);
           })),
       );
+    view
+      .querySelectorAll<HTMLButtonElement>("[data-alert-certificate-create]")
+      .forEach(
+        (b) =>
+          (b.onclick = run(async () => {
+            await c.api("/alert-setup/certificate-rules", "POST", {});
+            c.notice("Certificate alert rules created.");
+            await render(view);
+          })),
+      );
+    view
+      .querySelectorAll<HTMLButtonElement>("[data-alert-certificate-dismiss]")
+      .forEach(
+        (b) =>
+          (b.onclick = run(async () => {
+            await c.api(
+              "/alert-setup/certificate-rules/dismiss",
+              "POST",
+              {},
+            );
+            c.notice("Certificate alert rule offer dismissed.");
+            await render(view);
+          })),
+      );
     view.querySelectorAll<HTMLButtonElement>("[data-alert-details]").forEach(
       (b) =>
         (b.onclick = () => {
@@ -385,6 +433,14 @@ export function makeAlertsPage(c: Context) {
       });
     }
     function editRule(rule?: Rule) {
+      const initialKind = rule?.kind || "blocked_volume";
+      const renewalApplies = initialKind === "certificate_expiry";
+      const renewalField = `<span id="follows-renewal-field"${renewalApplies ? "" : " hidden"}>${check(
+        "follows_renewal",
+        "Certificate expiration follows each certificate’s renewal schedule (ACME certificates alert when renewal is overdue; uploaded certificates use the threshold days or one-third of their lifetime, whichever is shorter)",
+        rule ? !!rule.follows_renewal : true,
+        renewalApplies ? "" : "disabled",
+      )}</span>`;
       c.openEditor(
         rule ? "Edit alert rule" : "Add alert rule",
         `<form id="alert-rule-form">${field("name", "Name", rule?.name || "", "text", 'required maxlength="120"')}<label class="field" for="alert-kind">Trigger</label><select id="alert-kind" name="kind">${Object.entries(
@@ -396,23 +452,30 @@ export function makeAlertsPage(c: Context) {
           )
           .join(
             "",
-          )}</select><label class="field" for="alert-site">Application</label><select id="alert-site" name="site_id"><option value="0">All applications</option>${sites.map((s) => `<option value="${s.id}" ${s.id === rule?.site_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>${field("threshold", "Threshold (count; days for certificate expiration, hours for feed staleness or growth; percent for storage pressure)", String(rule?.threshold || (rule?.kind === "storage_pressure" ? 80 : rule?.kind === "storage_growth" ? 24 : 10)), "number", 'required min="1" max="1000000"')}${field("critical_threshold", "Critical threshold (percent, storage pressure only)", rule?.critical_threshold ? String(rule.critical_threshold) : "90", "number", 'min="1" max="99"')}${field("window_minutes", "Traffic window (minutes)", String(rule?.window_minutes || 5), "number", 'required min="1" max="60"')}${field("cooldown_minutes", "Notification cooldown (minutes)", String(rule?.cooldown_minutes || 15), "number", 'required min="1" max="10080"')}<small>Certificate expiration uses threshold days (1–90) and fires when any scoped certificate expires within that period. Feed staleness uses threshold hours (1–2160) and fires when a rule feed carries a sync error or has not succeeded within that period; the alert names each affected feed and why. ACME counts currently retrying jobs. Inspection saturation counts requests that skipped signature inspection because the inspection pool was full — observe policies allow uninspected traffic (fail-open) while block policies reject it with 503; either way signatures were not checked, so investigate capacity or a stuck upstream. Flood capacity counts requests admitted unmetered while the per-replica flood-limiter map was full — existing clients keep budgets; investigate an IP-spray. Management plaintext fires once while this replica serves the management interface plaintext on a non-loopback bind; it cannot be application-scoped and clears only with a loopback bind or TLS. Storage pressure uses threshold percent of the database volume in use (1–99, default warning 80) and critical_threshold (1–99, default critical 90); it applies to the whole deployment, goes unavailable without a readable volume folder, and clears once usage falls a small margin (5 points, halved below 10) below its threshold. Storage growth uses threshold hours to fill (1–8760) from the last hour of shared samples and clears once the forecast clears it by 25%. Traffic windows apply to volume triggers; cooldown applies to every trigger. New/updated rules evaluate recorded events from their saved start time.</small><fieldset><legend>Destinations</legend>${channels.map((ch) => check(`channel_${ch.id}`, ch.name, rule?.channel_ids.includes(ch.id) || false)).join("") || "<p>Create destinations to send notifications, or retain alerts in the inbox only.</p>"}</fieldset>${check("enabled", "Enable alert rule", rule?.enabled ?? true)}${actions("Save alert rule")}</form>`,
+          )}</select><label class="field" for="alert-site">Application</label><select id="alert-site" name="site_id"><option value="0">All applications</option>${sites.map((s) => `<option value="${s.id}" ${s.id === rule?.site_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>${field("threshold", "Threshold (count; days for certificate expiration, hours for feed staleness or growth; percent for storage pressure)", String(rule?.threshold || (rule?.kind === "storage_pressure" ? 80 : rule?.kind === "storage_growth" ? 24 : 10)), "number", 'required min="1" max="1000000"')}${field("critical_threshold", "Critical threshold (percent, storage pressure only)", rule?.critical_threshold ? String(rule.critical_threshold) : "90", "number", 'min="1" max="99"')}${renewalField}${field("window_minutes", "Traffic window (minutes)", String(rule?.window_minutes || 5), "number", 'required min="1" max="60"')}${field("cooldown_minutes", "Notification cooldown (minutes)", String(rule?.cooldown_minutes || 15), "number", 'required min="1" max="10080"')}<small>Certificate expiration uses threshold days (1–90) and fires when any scoped certificate expires within that period; when renewal schedule is followed, an ACME certificate alerts only when renewal is overdue with no active job or it has expired, while uploaded certificates use the shorter of the threshold days and one-third of their lifetime. Feed staleness uses threshold hours (1–2160) and fires when a rule feed carries a sync error or has not succeeded within that period; the alert names each affected feed and why. ACME counts currently retrying jobs. Inspection saturation counts requests that skipped signature inspection because the inspection pool was full — observe policies allow uninspected traffic (fail-open) while block policies reject it with 503; either way signatures were not checked, so investigate capacity or a stuck upstream. Flood capacity counts requests admitted unmetered while the per-replica flood-limiter map was full — existing clients keep budgets; investigate an IP-spray. Management plaintext fires once while this replica serves the management interface plaintext on a non-loopback bind; it cannot be application-scoped and clears only with a loopback bind or TLS. Storage pressure uses threshold percent of the database volume in use (1–99, default warning 80) and critical_threshold (1–99, default critical 90); it applies to the whole deployment, goes unavailable without a readable volume folder, and clears once usage falls a small margin (5 points, halved below 10) below its threshold. Storage growth uses threshold hours to fill (1–8760) from the last hour of shared samples and clears once the forecast clears it by 25%. Traffic windows apply to volume triggers; cooldown applies to every trigger. New/updated rules evaluate recorded events from their saved start time.</small><fieldset><legend>Destinations</legend>${channels.map((ch) => check(`channel_${ch.id}`, ch.name, rule?.channel_ids.includes(ch.id) || false)).join("") || "<p>Create destinations to send notifications, or retain alerts in the inbox only.</p>"}</fieldset>${check("enabled", "Enable alert rule", rule?.enabled ?? true)}${actions("Save alert rule")}</form>`,
       );
-      if (!rule) {
-        const kind = document.querySelector<HTMLSelectElement>("#alert-kind");
-        const threshold = document.querySelector<HTMLInputElement>(
-          "#alert-rule-form [name=threshold]",
-        );
-        if (kind && threshold) {
-          kind.addEventListener("change", () => {
+      const kind = document.querySelector<HTMLSelectElement>("#alert-kind");
+      const threshold =
+        document.querySelector<HTMLInputElement>("#alert-rule-form [name=threshold]");
+      const renewalBox =
+        document.querySelector<HTMLSpanElement>("#follows-renewal-field");
+      const renewalInput = renewalBox?.querySelector<HTMLInputElement>(
+        "input[name=follows_renewal]",
+      );
+      if (kind) {
+        kind.addEventListener("change", () => {
+          if (!rule && threshold) {
             threshold.value =
               kind.value === "storage_pressure"
                 ? "80"
                 : kind.value === "storage_growth"
                   ? "24"
                   : "10";
-          });
-        }
+          }
+          const applies = kind.value === "certificate_expiry";
+          if (renewalBox) renewalBox.hidden = !applies;
+          if (renewalInput) renewalInput.disabled = !applies;
+        });
       }
       c.formHandler("alert-rule-form", async (f) => {
         const kind = String(f.get("kind"));
@@ -426,6 +489,9 @@ export function makeAlertsPage(c: Context) {
             threshold: Number(f.get("threshold")),
             ...(kind === "storage_pressure"
               ? { critical_threshold: Number(f.get("critical_threshold") || 0) }
+              : {}),
+            ...(kind === "certificate_expiry" && f.has("follows_renewal")
+              ? { follows_renewal: true }
               : {}),
             window_minutes: Number(f.get("window_minutes")),
             cooldown_minutes: Number(f.get("cooldown_minutes")),

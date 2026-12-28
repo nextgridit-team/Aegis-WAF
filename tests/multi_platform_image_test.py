@@ -285,7 +285,7 @@ class ArmDocumentationTests(unittest.TestCase):
             self.assertIn(marker, text, f"{where} is missing {marker!r}")
 
     def test_readme_quickstart_names_arm_platforms_as_experimental(self):
-        quickstart = README.read_text(encoding="utf-8").split("## Quickstart", 1)[1].split("## Protect", 1)[0]
+        quickstart = README.read_text(encoding="utf-8").split("## Getting started", 1)[1].split("## Protect", 1)[0]
         self.assert_arm_note(quickstart, "README quickstart")
 
     def test_installation_guide_names_arm_platforms_as_experimental(self):

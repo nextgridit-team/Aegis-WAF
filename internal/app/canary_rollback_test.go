@@ -512,8 +512,9 @@ func canaryBlockedRequest(replica *App, path string) bool {
 }
 
 // TestCanaryRollbackTriggerThresholds pins the pure trigger comparison: the
-// multiple, zero baselines, tiny samples, choosing the larger excess between
-// the two triggers and bounding the routes named in the detail.
+// multiple, a rate exactly at the multiple, zero baselines, tiny samples,
+// choosing the larger excess between the two triggers and bounding the routes
+// named in the detail.
 func TestCanaryRollbackTriggerThresholds(t *testing.T) {
 	t.Parallel()
 	baseline := []canaryBaselineRoute{{SiteID: 1, Route: "/search", Requests: 20, Status403: 1}}
@@ -524,6 +525,15 @@ func TestCanaryRollbackTriggerThresholds(t *testing.T) {
 	}
 	if _, _, tripped = canaryRollbackTrigger(baseline, current, 10); tripped {
 		t.Fatal("a rate under the multiple tripped the trigger")
+	}
+	// Exactly at the multiple does not act; one step past it does (#884).
+	atLimit := map[canaryRouteKey]canaryRouteCounts{{SiteID: 1, Route: "/search"}: {Requests: 20, Status403: 4}}
+	if _, _, tripped = canaryRollbackTrigger(baseline, atLimit, 4); tripped {
+		t.Fatal("a rate exactly at the multiple tripped the trigger")
+	}
+	pastLimit := map[canaryRouteKey]canaryRouteCounts{{SiteID: 1, Route: "/search"}: {Requests: 20, Status403: 5}}
+	if _, _, tripped = canaryRollbackTrigger(baseline, pastLimit, 4); !tripped {
+		t.Fatal("a rate past the multiple did not trip the trigger")
 	}
 	zero := []canaryBaselineRoute{{SiteID: 1, Route: "/search", Requests: 20}}
 	if trigger, _, tripped = canaryRollbackTrigger(zero, current, 3); !tripped || trigger != canaryTrigger403 {

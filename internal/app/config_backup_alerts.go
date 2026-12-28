@@ -24,6 +24,9 @@ func (s *importScope) importAlertRules() error {
 		if e := recordAlertRuleOfferDecision(s.ctx, s.tx, alertRuleOfferCreated, "config-import"); e != nil {
 			return e
 		}
+		if e := recordCertificateRuleOfferDecision(s.ctx, s.tx, alertRuleOfferCreated, "config-import"); e != nil {
+			return e
+		}
 	}
 	return nil
 }
@@ -34,6 +37,7 @@ func (s *importScope) importAlertRule(item exportAlertRule) error {
 	rule := alertRule{
 		Name: item.Name, Enabled: item.Enabled, Kind: item.Kind,
 		Threshold: item.Threshold, CriticalThreshold: item.CriticalThreshold, WindowMinutes: item.WindowMinutes, CooldownMinutes: item.CooldownMinutes,
+		FollowsRenewal: item.FollowsRenewal,
 	}
 	if item.Site != "" {
 		site, ok := s.sites[item.Site]
