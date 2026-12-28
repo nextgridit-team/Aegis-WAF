@@ -473,7 +473,7 @@ class WorkflowWiringTests(unittest.TestCase):
                 "matrix-part-3",
                 "matrices",
             ),
-            "install.yml": ("shellcheck", "self-test", "real-install"),
+            "install.yml": ("shellcheck", "self-test", "real-install", "kubernetes-install"),
             "image.yml": ("pr-image",),
         }
         for name, job_ids in jobs.items():

@@ -8,6 +8,8 @@ Policy mode caps custom-rule enforcement: Off skips evaluation, Observe records 
 
 ## Creating and editing a policy
 
+The editor is a page at `#policies/{id}/edit` (new policies at `#policies/new`), so it can be linked and reloaded; **Save policy** and **Cancel** return to the page you came from. A seeded exception draft from request details travels in browser navigation state, not the URL.
+
 Click the **?** beside a technical setting for a short explanation. **Read detailed explanation** opens the built-in glossary in a new tab and keeps this form open; [the same glossary](glossary.md) is available in the repository docs.
 
 The editor has six sections, with navigation on the left on desktop and a scrollable section bar on smaller screens:
@@ -82,6 +84,7 @@ Composition happens **at compile time**: the snapshot build merges the stacked p
 | Application presets | **Union** — preset selections stack like exclusions |
 | Streaming window | Smallest non-zero member value |
 | Flood budgets, bot thresholds and risk budgets, connection limits | Most restrictive (minimum) among members enabling the control |
+| WebSocket control | Stricter mode wins, any refusing member refuses, origins intersect and limits take the minimum among members enabling it |
 | Client risk mode | The tier ladder enforces only when a Block-mode member enforces it; a member in Observe or Off mode contributes its scoring settings like every enabling member but never raises the scope to enforcing |
 | Bot, flood and empty-UA switches | Any member enabling the control enables it |
 | Network block lists and block-selected countries | Union — block if any member blocks; block-selected countries union across the members enforcing Geo, since a member whose Geo is off contributes no countries |

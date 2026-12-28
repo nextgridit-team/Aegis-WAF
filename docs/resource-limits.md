@@ -103,6 +103,7 @@ is in [body inspection controls](body-inspection.md).
 | Per-client request rate / burst | policy default 20/s, burst 60 (site defaults 1,000/s, burst 2,000); range 1–100,000/s, burst up to 1,000,000 | policy or application protection settings (UI: Bot & flood protection) |
 | Application-wide request rate / burst | 1,000/s, burst 2,000; range 1–1,000,000/s, burst up to 2,000,000 | same |
 | Concurrent upstream requests (connection limits) | disabled by default; when enabled 100 per application / 10 per client (1–10,000, per client no more than the application cap) | policy `connection_limits` |
+| WebSocket control | off for existing policies, observe for new policies; 64 KiB message, 100 messages/s per socket, 10 open sockets per client (1–10,000) | policy `websocket` (UI: WebSocket protection) |
 | Maximum upstream request duration / idle time | 900 s (1–86,400) / 60 s (1–3,600) | policy `connection_limits` |
 | Trusted proxies, flood exemptions, bot exemptions | 32 / 128 / 128 CIDR entries | application protection settings |
 | Forwarded `X-Forwarded-For` parts parsed | 32 | fixed |
@@ -161,6 +162,13 @@ goroutines, file descriptors, concurrent legitimate-client latency and whether
 the request failed closed or reached the upstream. The short mode is suitable
 for CI; the default long mode waits long enough to observe the 60 s read and
 90 s idle timeouts and the 100,000-entry state caps.
+
+`tests/flood-test.py` extends that harness with floods against two applications
+while normal visitors use both, recording visitor success and wait times,
+memory, CPU, open connections, database growth, lost log entries, recovery
+time and dashboard/API/MCP availability; see
+[Flood test and capacity](flood-results.md) for the measured results and goals
+in plain words.
 
 ```sh
 # Short run (about three minutes); needs Docker, Node and Python 3.

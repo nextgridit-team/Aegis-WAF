@@ -43,6 +43,7 @@ type spooledAccessEvent struct {
 	Managed             json.RawMessage  `json:"managed_signatures"`
 	Network             json.RawMessage  `json:"network_access"`
 	Bot                 json.RawMessage  `json:"bot"`
+	Websocket           json.RawMessage  `json:"websocket"`
 	Violations          json.RawMessage  `json:"api_contract_violations"`
 	ContractMethod      string           `json:"contract_method,omitempty"`
 	ContractPath        string           `json:"contract_path,omitempty"`
@@ -88,6 +89,9 @@ func spoolEvent(e accessEvent) (spooledAccessEvent, error) {
 	if out.Bot, err = json.Marshal(e.bot); err != nil {
 		return out, fmt.Errorf("marshal bot results: %w", err)
 	}
+	if out.Websocket, err = json.Marshal(e.websocket); err != nil {
+		return out, fmt.Errorf("marshal websocket summary: %w", err)
+	}
 	if out.Violations, err = json.Marshal(e.violations); err != nil {
 		return out, fmt.Errorf("marshal contract violations: %w", err)
 	}
@@ -130,6 +134,11 @@ func spoolAccessEvent(e spooledAccessEvent) (accessEvent, error) {
 	if len(e.Bot) > 0 {
 		if err = json.Unmarshal(e.Bot, &out.bot); err != nil {
 			return out, fmt.Errorf("unmarshal bot results: %w", err)
+		}
+	}
+	if len(e.Websocket) > 0 {
+		if err = json.Unmarshal(e.Websocket, &out.websocket); err != nil {
+			return out, fmt.Errorf("unmarshal websocket summary: %w", err)
 		}
 	}
 	if len(e.Violations) > 0 {
