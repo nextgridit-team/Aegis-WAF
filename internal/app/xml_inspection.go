@@ -65,8 +65,8 @@ func mayUseXInclude(data []byte) bool {
 	return bytes.Contains(data, []byte(xincludeNamespace)) || bytes.Contains(data, []byte("&#"))
 }
 
-// utf8Text strips a UTF-8 byte-order mark and transcodes UTF-16 (with a
-// BOM, or markup with NUL high bytes) and UTF-32 behind its mark, so such a
+// utf8Text strips a UTF-8 byte-order mark and transcodes UTF-16 and UTF-32
+// — behind a byte-order mark, or markup with NUL high bytes — so such a
 // document is inspected as text.
 func utf8Text(data []byte) []byte {
 	if bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}) {
@@ -81,11 +81,18 @@ func utf8Text(data []byte) []byte {
 		return utf32Text(data[4:], bigUnit)
 	}
 	little, big := false, false
+	// A UTF-32 little-endian document without a mark reads as UTF-16
+	// markup to the narrower no-mark heuristic, so the UTF-32 spellings
+	// are tested first.
 	switch {
 	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}):
 		little, data = true, data[2:]
 	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
 		big, data = true, data[2:]
+	case utf32MarkupWithoutMark(data, littleUnit):
+		return utf32Text(data, littleUnit)
+	case utf32MarkupWithoutMark(data, bigUnit):
+		return utf32Text(data, bigUnit)
 	case utf16MarkupWithoutMark(data, littleUnit):
 		little = true
 	case utf16MarkupWithoutMark(data, bigUnit):
@@ -174,6 +181,35 @@ func xmlPrologSpace(b byte) bool {
 		return true
 	}
 	return false
+}
+
+// utf32MarkupWithoutMark reports whether data spells UTF-32 markup with no
+// byte-order mark: after a run of leading white space written as a
+// white-space byte beside its three NUL counterparts — the XML prolog
+// allows white space before the root element — the markup starts with '<'
+// beside its three NUL counterparts. order names the byte order to test.
+func utf32MarkupWithoutMark(data []byte, order unitOrder) bool {
+	i := 0
+	for ; i+4 <= len(data); i += 4 {
+		text, restZero := utf32UnitText(data[i:i+4], order)
+		if !restZero || !xmlPrologSpace(text) {
+			break
+		}
+	}
+	if i+4 > len(data) {
+		return false
+	}
+	text, restZero := utf32UnitText(data[i:i+4], order)
+	return restZero && text == '<'
+}
+
+// utf32UnitText returns the text byte of one four-byte UTF-32 unit and
+// reports whether its other three bytes are zero.
+func utf32UnitText(unit []byte, order unitOrder) (text byte, restZero bool) {
+	if order == littleUnit {
+		return unit[0], unit[1] == 0 && unit[2] == 0 && unit[3] == 0
+	}
+	return unit[3], unit[0] == 0 && unit[1] == 0 && unit[2] == 0
 }
 
 // bomText strips a UTF-8 byte-order mark and transcodes UTF-16 and UTF-32

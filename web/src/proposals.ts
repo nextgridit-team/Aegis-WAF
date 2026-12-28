@@ -1,4 +1,5 @@
 import { esc, heading, table, badge, dateTime } from "./ui";
+import { drawSection, loadSection, sectionFailure } from "./failure";
 
 type Change = { field: string; before?: string; after?: string };
 type TestResult = {
@@ -219,10 +220,23 @@ export function makeProposalsPage(c: C) {
 
   async function render(view: HTMLElement) {
     const stamp = ++serial;
-    const proposals = await c.api<Proposal[]>("/agent-proposals");
+    const result = await loadSection("Proposals", () =>
+      c.api<Proposal[]>("/agent-proposals"),
+    );
     if (stamp !== serial || !view.isConnected) return;
-    view.innerHTML = html(proposals, c.canManage());
-    bind(view, proposals);
+    const proposals = result.ok ? result.value : [];
+    view.innerHTML = result.ok
+      ? drawSection(
+          "Proposals",
+          proposals,
+          (rows) => html(rows, c.canManage()),
+          "section",
+        )
+      : heading(
+          "Proposals",
+          "Changes an agent proposed for approval. Nothing applies until a person approves it.",
+        ) + sectionFailure(result.kind, "Proposals", "section");
+    if (result.ok) bind(view, proposals);
   }
 
   function bind(view: HTMLElement, proposals: Proposal[]) {
@@ -256,9 +270,7 @@ export function makeProposalsPage(c: C) {
 
   async function approve(view: HTMLElement, id: number, fingerprint?: string) {
     try {
-      const body = fingerprint
-        ? { confirmed_fingerprint: fingerprint }
-        : {};
+      const body = fingerprint ? { confirmed_fingerprint: fingerprint } : {};
       const result = await c.api<ApprovalResult>(
         `/agent-proposals/${id}/approve`,
         "POST",
@@ -281,7 +293,9 @@ export function makeProposalsPage(c: C) {
             "The simulation result differs. Review it and approve again to apply.",
         );
       } else {
-        c.notice(result.message || "The proposal was not applied. Review it again.");
+        c.notice(
+          result.message || "The proposal was not applied. Review it again.",
+        );
       }
       await render(view);
     } catch (e) {
