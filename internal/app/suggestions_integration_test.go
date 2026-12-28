@@ -297,6 +297,48 @@ func TestSuggestionMCPReadOnlyIntegration(t *testing.T) {
 	}
 }
 
+// A stacked scope composes its policies: an application with an observing
+// policy and a blocking one that enables HTTP flood protection already
+// enforces it, so the suggestion asks for something in front instead of
+// preparing a change. With one observing policy, the prepared change names
+// that policy.
+func TestSuggestionStackedPoliciesIntegration(t *testing.T) {
+	t.Parallel()
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	policy := func(name, mode string, flood bool, site, priority int64, sources ...string) int64 {
+		return mustID(t, f.api.call("POST", "/api/policies", policyInput{
+			Spec:         policySpecInput{Name: name, Mode: mode, FloodEnabled: flood, RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}},
+			Applications: []policyAssignment{{SiteID: site, Priority: int(priority), SourceCIDRs: sources}},
+		}, 200))
+	}
+	policy("Portfolio baseline", "observe", false, f.siteA, 10)
+	policy("Portfolio blocking", "block", true, f.siteA, 20)
+	// A source-scoped policy is stacked in its own scope, so it is not the
+	// broadest one a prepared change edits.
+	policy("Portfolio test range", "observe", false, f.siteA, 1, "203.0.113.0/24")
+	observeB := policy("Shop baseline", "observe", false, f.siteB, 10)
+	for n := 1; n <= 25; n++ {
+		suggestionBlockRows(t, f.a, f.siteA, fmt.Sprintf("203.0.113.%d", n), 4)
+		suggestionBlockRows(t, f.a, f.siteB, fmt.Sprintf("198.51.100.%d", n), 4)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	aRows := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteA))
+	if len(aRows) != 1 || aRows[0].Type != suggestionTypePutInFront || !strings.Contains(aRows[0].Action, "HTTP flood blocking is already enforced") {
+		t.Fatalf("stacked enforcement did not produce put_in_front: %+v", aRows)
+	}
+	bRows := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d", f.siteB))
+	if len(bRows) != 1 || bRows[0].Type != suggestionTypeTightenLimit || !strings.Contains(bRows[0].Action, `policy "Shop baseline"`) {
+		t.Fatalf("loose policy did not produce a prepared change: %+v", bRows)
+	}
+	var details suggestionTightenDetails
+	if e := json.Unmarshal(bRows[0].Details, &details); e != nil || details.PolicyID != observeB || details.Kind != "http_flood" {
+		t.Fatalf("prepared change named the wrong policy: %v %s", e, bRows[0].Details)
+	}
+}
+
 // A site whose protection settings trust Cloudflare with the Cloudflare client
 // header records a direct request with the cloudflare_bypass signal and gets
 // the bypass suggestion from it; a request through Cloudflare does not.

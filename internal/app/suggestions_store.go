@@ -368,45 +368,111 @@ func suggestionProtectionConfigs(ctx context.Context, tx pgx.Tx, catalog address
 // suggestionPolicyConfigs adds each application's broadest assigned policy
 // (the one a prepared limit change edits) and adds every bound policy's
 // allowlisted addresses to the application's exclusions.
+//
+// Rows are ordered so the first one per application is the lead of its
+// broadest scope: a policy assigned without source address limits first, then
+// the stacking order (priority, id). The remaining rows contribute enforcement
+// flags, because a stacked scope composes them.
 func suggestionPolicyConfigs(ctx context.Context, tx pgx.Tx, catalog addressCatalog, configs map[int64]*suggestionSiteConfig) error {
-	rows, e := tx.Query(ctx, `SELECT a.site_id,p.id,p.revision,p.spec,
- coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb)
-FROM policy_assignments a JOIN policies p ON p.id=a.policy_id
-ORDER BY a.site_id,a.priority DESC,p.id`)
+	composed, e := loadSuggestionPolicyAssignments(ctx, tx, catalog, configs)
 	if e != nil {
 		return e
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var site int64
-		var facts suggestionPolicyFacts
-		var spec, applications []byte
-		if e = rows.Scan(&site, &facts.ID, &facts.Revision, &spec, &applications); e != nil {
-			return e
+	for site, cfg := range configs {
+		flags := composed[site]
+		if flags == nil || cfg.policy == nil {
+			continue
 		}
-		cfg, ok := configs[site]
+		cfg.policy.FloodEnforced = flags.blockMode && flags.floodOn
+		cfg.policy.ConnectionEnforced = flags.connectionOn
+	}
+	return nil
+}
+
+// suggestionPolicyRow is one policy assignment row of a site's stack.
+type suggestionPolicyRow struct {
+	site                       int64
+	blockMode, floodOn, connOn bool
+	facts                      suggestionPolicyFacts
+	spec, applications         []byte
+}
+
+// loadSuggestionPolicyAssignments reads every policy assignment and returns
+// what each application's assigned policies enforce together.
+func loadSuggestionPolicyAssignments(ctx context.Context, tx pgx.Tx, catalog addressCatalog, configs map[int64]*suggestionSiteConfig) (map[int64]*suggestionPolicyEnforcement, error) {
+	rows, e := tx.Query(ctx, `SELECT a.site_id,p.id,p.revision,p.spec,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('site_id',b.site_id,'source_cidrs',b.source_cidrs,'priority',b.priority) ORDER BY b.priority,b.site_id) FROM policy_assignments b WHERE b.policy_id=p.id),'[]'::jsonb),
+ coalesce((p.spec->>'mode'='block'),false),
+ coalesce((p.spec->>'flood_enabled')::bool,false),
+ coalesce((p.spec->>'mode'='block' AND (p.spec->'connection_limits'->>'enabled')::bool),false)
+FROM policy_assignments a JOIN policies p ON p.id=a.policy_id
+ORDER BY a.site_id,(coalesce(cardinality(a.source_cidrs),0)=0) DESC,a.priority,p.id`)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	composed := map[int64]*suggestionPolicyEnforcement{}
+	for rows.Next() {
+		row, e := scanSuggestionPolicyRow(rows)
+		if e != nil {
+			return nil, e
+		}
+		cfg, ok := configs[row.site]
 		if !ok {
 			continue
 		}
-		var parsed policySpec
-		if e = json.Unmarshal(spec, &parsed); e != nil {
-			return e
+		if e = applySuggestionPolicyRow(cfg, catalog, row); e != nil {
+			return nil, e
 		}
-		network, e := catalog.network(parsed.NetworkAccess)
-		if e != nil {
-			return e
+		flags := composed[row.site]
+		if flags == nil {
+			flags = &suggestionPolicyEnforcement{}
+			composed[row.site] = flags
 		}
-		cfg.exclusions = cfg.exclusions.addValues(network.AllowCIDRs)
-		if cfg.policy == nil {
-			facts.Spec, facts.Applications = spec, applications
-			facts.Name, facts.Mode, facts.FloodEnabled = parsed.Name, parsed.Mode, parsed.FloodEnabled
-			facts.RequestsPerSecond, facts.Burst = parsed.RequestsPerSecond, parsed.Burst
-			facts.SiteRequestsPerSecond, facts.SiteBurst = parsed.SiteRequestsPerSecond, parsed.SiteBurst
-			facts.ConnectionLimits = parsed.ConnectionLimits
-			cfg.policy = &facts
-		}
+		flags.blockMode = flags.blockMode || row.blockMode
+		flags.floodOn = flags.floodOn || row.floodOn
+		flags.connectionOn = flags.connectionOn || row.connOn
 	}
-	return rows.Err()
+	return composed, rows.Err()
+}
+
+// scanSuggestionPolicyRow reads one assignment row.
+func scanSuggestionPolicyRow(rows pgx.Rows) (suggestionPolicyRow, error) {
+	var row suggestionPolicyRow
+	e := rows.Scan(&row.site, &row.facts.ID, &row.facts.Revision, &row.spec, &row.applications, &row.blockMode, &row.floodOn, &row.connOn)
+	return row, e
+}
+
+// applySuggestionPolicyRow adds one policy's allowlisted addresses to the
+// application's exclusions and keeps the first row as the policy a prepared
+// change edits.
+func applySuggestionPolicyRow(cfg *suggestionSiteConfig, catalog addressCatalog, row suggestionPolicyRow) error {
+	var parsed policySpec
+	if e := json.Unmarshal(row.spec, &parsed); e != nil {
+		return e
+	}
+	network, e := catalog.network(parsed.NetworkAccess)
+	if e != nil {
+		return e
+	}
+	cfg.exclusions = cfg.exclusions.addValues(network.AllowCIDRs)
+	if cfg.policy != nil {
+		return nil
+	}
+	facts := row.facts
+	facts.Spec, facts.Applications = row.spec, row.applications
+	facts.Name, facts.Mode, facts.FloodEnabled = parsed.Name, parsed.Mode, parsed.FloodEnabled
+	facts.RequestsPerSecond, facts.Burst = parsed.RequestsPerSecond, parsed.Burst
+	facts.SiteRequestsPerSecond, facts.SiteBurst = parsed.SiteRequestsPerSecond, parsed.SiteBurst
+	facts.ConnectionLimits = parsed.ConnectionLimits
+	cfg.policy = &facts
+	return nil
+}
+
+// suggestionPolicyEnforcement is what the policies assigned to one application
+// enforce together.
+type suggestionPolicyEnforcement struct {
+	blockMode, floodOn, connectionOn bool
 }
 
 // buildSuggestionSiteFacts turns loaded config, counts and examples into one

@@ -52,13 +52,17 @@ type suggestionRequestExample struct {
 }
 
 // suggestionPolicyFacts is the application's broadest assigned policy: the
-// one a prepared limit change edits.
+// one a prepared limit change edits. FloodEnforced and ConnectionEnforced
+// summarise what every policy assigned to the application enforces together,
+// because a stacked scope composes them.
 type suggestionPolicyFacts struct {
 	ID                    int64
 	Name                  string
 	Revision              int64
 	Mode                  string
 	FloodEnabled          bool
+	FloodEnforced         bool
+	ConnectionEnforced    bool
 	RequestsPerSecond     int
 	Burst                 int
 	SiteRequestsPerSecond int
@@ -228,16 +232,18 @@ func suggestionSpray(site suggestionSiteFacts) bool {
 	return site.Blocked >= suggestionSprayBlocked && int64(len(site.Peers)) >= suggestionSprayHeavyPeers
 }
 
-// policyFloodEnforced reports whether the policy enforces HTTP flood blocking.
+// policyFloodEnforced reports whether the assigned policies enforce HTTP flood
+// blocking. FloodEnforced summarises every policy assigned to the application;
+// the mode and flag check covers a single policy on its own.
 func policyFloodEnforced(p *suggestionPolicyFacts) bool {
-	return p.Mode == "block" && p.FloodEnabled
+	return p.FloodEnforced || (p.Mode == "block" && p.FloodEnabled)
 }
 
-// policyConnectionEnforced reports whether the policy enforces its connection
-// limits (the policy mode decides whether an enabled limit refuses or only
-// records overage).
+// policyConnectionEnforced reports whether the assigned policies enforce their
+// connection limits (the policy mode decides whether an enabled limit refuses
+// or only records overage).
 func policyConnectionEnforced(p *suggestionPolicyFacts) bool {
-	return p.Mode == "block" && p.ConnectionLimits != nil && p.ConnectionLimits.Enabled
+	return p.ConnectionEnforced || (p.Mode == "block" && p.ConnectionLimits != nil && p.ConnectionLimits.Enabled)
 }
 
 // suggestionEvidenceFor builds the evidence block from the numbers and the
