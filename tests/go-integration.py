@@ -36,7 +36,10 @@ try:
         time.sleep(0.5)
     else:
         raise RuntimeError('PostgreSQL did not start')
-    run('docker', 'run', '--rm', '--network', name, '-v', f'{root}:/src:ro', '-w', '/src', '-e', 'TEST_DATABASE_URL=postgres://aegis_waf@db:5432/testdb?sslmode=disable', *(['-e', 'TEST_REDIS_ADDRESS=rates:6379', '-e', 'TEST_REDIS_PASSWORD=' + rate_password] if rate_image else []), 'golang:1.26-alpine', 'sh', '-c', 'apk add --no-cache gcc musl-dev >/dev/null && go test -race -count=1 -timeout=25m ./... && go test -count=1 -timeout=15m ./internal/app -run ' + shlex.quote(matrix_pattern) + ' && go vet ./...', timeout=45 * 60)
+    # The race suite takes 15 to 35 minutes on a slow runner, so the Go timeout
+    # is 45 minutes. The 75-minute outer limit leaves room for the matrix run,
+    # vet and the toolchain install after a stuck run dumps its goroutines.
+    run('docker', 'run', '--rm', '--network', name, '-v', f'{root}:/src:ro', '-w', '/src', '-e', 'TEST_DATABASE_URL=postgres://aegis_waf@db:5432/testdb?sslmode=disable', *(['-e', 'TEST_REDIS_ADDRESS=rates:6379', '-e', 'TEST_REDIS_PASSWORD=' + rate_password] if rate_image else []), 'golang:1.26-alpine', 'sh', '-c', 'apk add --no-cache gcc musl-dev >/dev/null && go test -race -count=1 -timeout=45m ./... && go test -count=1 -timeout=15m ./internal/app -run ' + shlex.quote(matrix_pattern) + ' && go vet ./...', timeout=75 * 60)
 finally:
     if rate_image:
         subprocess.run(['docker', 'rm', '-f', rate_name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
