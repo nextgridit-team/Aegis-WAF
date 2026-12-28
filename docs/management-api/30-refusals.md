@@ -51,6 +51,6 @@ The management API's refusal body is additive: existing clients that read only `
 | `candidate_invalid` | A simulated candidate was refused by its handler without a more specific code; the sentence carries the handler's detail. |
 | `busy` | The simulation or endpoint is at capacity; retry after the hint's wait. |
 
-Every refusal in the simulate path, the MCP argument layer, policy save and edit, the OpenAPI contract import, and the guarded-mutation save handlers (rules, applications, address objects and groups, application access, declarations, temporary blocks, emergency rules, protection settings and rate state) carries one of these codes and the field path it applies to.
+Every refusal in the simulate path, the MCP argument layer, policy save and edit, the OpenAPI contract import, and the guarded-mutation save handlers (rules, rule feeds, applications, address objects and groups, application access, declarations, temporary blocks, emergency rules, protection settings and rate state) carries one of these codes and the field path it applies to.
 The refusal codes are independent of HTTP status: a stale revision answers 409 with `conflict`, a missing receipt answers 428 with `receipt_required`, and an out-of-range field answers 400 with `out_of_range`.
 See [the simulation gate](09-mcp-simulation-gate.md) for `receipt_withheld`, which reports why a simulation issued no receipt.

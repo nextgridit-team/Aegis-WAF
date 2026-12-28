@@ -33,14 +33,14 @@ type feedCandidate struct {
 // ports, redirects, private targets or proxy-environment bypasses of these checks.
 func feedURL(raw string) (*url.URL, error) {
 	if len(raw) > 2048 {
-		return nil, invalid("feed URL is too long")
+		return nil, refused("feed URL is too long", refusalProblem{Code: codeTooLarge, Field: "url", Received: len(raw), Limit: maxLimit(2048, "bytes"), Hint: "use a feed URL of at most 2048 bytes"})
 	}
 	u, e := url.Parse(raw)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || (u.Port() != "" && u.Port() != "443") {
-		return nil, invalid("provide a public HTTPS URL without credentials, query parameters or a nonstandard port")
+		return nil, refused("provide a public HTTPS URL without credentials, query parameters or a nonstandard port", refusalProblem{Code: codeInvalidValue, Field: "url", Hint: "use an https URL with a public host and no credentials, query string, fragment or nonstandard port"})
 	}
 	if ip, e := netip.ParseAddr(u.Hostname()); e == nil && !feedPublicIP(ip) {
-		return nil, invalid("feed URL must use a public address")
+		return nil, refused("feed URL must use a public address", refusalProblem{Code: codeInvalidValue, Field: "url", Received: u.Hostname(), Hint: "use a feed URL whose host is a public address"})
 	}
 	return u, nil
 }

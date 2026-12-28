@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -79,13 +80,52 @@ func validateAgentAddresses(ctx context.Context, tx pgx.Tx) error {
 		}
 		values, e := catalog.expand(s, "allowed_addresses")
 		if e != nil {
-			return apiError{409, "address entry is used by an active agent key; update or revoke the key first"}
+			problem := refusalProblem{Code: codeConflict, Field: "allowed_addresses", Hint: "update or revoke the active agent key that selects this address entry, or keep the address entry"}
+			if missing := missingAgentAddressIDs(catalog, s); len(missing) > 0 {
+				problem.Received = missing
+			} else {
+				problem.Received = len(s.ObjectIDs) + len(s.GroupIDs)
+			}
+			return refusedAt(409, "address entry is used by an active agent key; update or revoke the key first", problem)
 		}
 		if len(values) == 0 || len(values) > 128 {
-			return invalid("agent keys require 1–128 expanded addresses")
+			return refused("agent keys require 1–128 expanded addresses", refusalProblem{Code: codeInvalidValue, Field: "allowed_addresses", Received: len(values), Limit: rangeLimit(1, 128), Hint: "select address objects or groups that expand to 1–128 entries in each active agent key"})
 		}
 	}
 	return rows.Err()
+}
+
+// missingAgentAddressIDs names the address objects and groups an active agent
+// key selects that the catalog no longer holds, so a refused address change can
+// point at the entries the key depends on.
+func missingAgentAddressIDs(catalog addressCatalog, s addressSelection) []int64 {
+	seen := map[int64]bool{}
+	missing := []int64{}
+	add := func(id int64) {
+		if !seen[id] {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	for _, id := range s.ObjectIDs {
+		if _, ok := catalog.objects[id]; !ok {
+			add(id)
+		}
+	}
+	for _, id := range s.GroupIDs {
+		members, ok := catalog.groups[id]
+		if !ok {
+			add(id)
+			continue
+		}
+		for _, member := range members {
+			if _, ok := catalog.objects[member]; !ok {
+				add(member)
+			}
+		}
+	}
+	sort.Slice(missing, func(i, j int) bool { return missing[i] < missing[j] })
+	return missing
 }
 func agentAPI(a *App, m *http.ServeMux) {
 	m.HandleFunc("GET /api/agent-access/skill", a.wrap(true, a.downloadAgentSkill))
