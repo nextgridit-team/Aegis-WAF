@@ -15,6 +15,7 @@ import (
 
 type managementReadFixture struct {
 	a      *App
+	api    testAPI
 	read   boundaryClient
 	full   boundaryClient
 	scoped boundaryClient
@@ -64,6 +65,7 @@ func newManagementReadFixture(t *testing.T) managementReadFixture {
 	_, scopedSecret := managementReadKey(t, api, base, map[string]any{"name": "Read tool scoped", "scopes": []string{"read"}, "application_scope": []int64{siteA}})
 	return managementReadFixture{
 		a:      a,
+		api:    api,
 		read:   boundaryKeySession(t, srv, readSecret),
 		full:   boundaryKeySession(t, srv, fullSecret),
 		scoped: boundaryKeySession(t, srv, scopedSecret),

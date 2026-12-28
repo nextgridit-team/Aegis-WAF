@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFieldLearningModeValidation(t *testing.T) {
@@ -72,7 +73,7 @@ func TestFieldLearningObserverClientsAndShapes(t *testing.T) {
 	store := newFieldLearningStore()
 	fields := []learningField{{source: "query", name: "q", value: "status:ok"}}
 	for i := 0; i < 10; i++ {
-		store.observe(1, "GET", "/search", "client-a", fields)
+		store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-a", fields: fields, window: time.Hour})
 	}
 	snapshot := store.snapshot(1)
 	if len(snapshot.Endpoints) != 1 {
@@ -88,7 +89,7 @@ func TestFieldLearningObserverClientsAndShapes(t *testing.T) {
 	if summary.MinLen != len("status:ok") || summary.MaxLen != len("status:ok") {
 		t.Errorf("length range = %d..%d", summary.MinLen, summary.MaxLen)
 	}
-	store.observe(1, "GET", "/search", "client-b", fields)
+	store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-b", fields: fields, window: time.Hour})
 	if summary := store.snapshot(1).Endpoints[0].Fields["query:q"]; summary.Clients != 2 {
 		t.Errorf("clients = %d after a second client, want 2", summary.Clients)
 	}
@@ -99,7 +100,7 @@ func TestFieldLearningCapsHold(t *testing.T) {
 	store := newFieldLearningStore()
 	// A high-cardinality path flood: far more endpoints than the cap.
 	for i := 0; i < fieldLearningMaxEndpoints+50; i++ {
-		store.observe(1, "GET", fmt.Sprintf("/flood/%d", i), "client", []learningField{{source: "query", name: "x", value: "1"}})
+		store.observe(learningObservation{site: 1, method: "GET", path: fmt.Sprintf("/flood/%d", i), client: "client", fields: []learningField{{source: "query", name: "x", value: "1"}}, window: time.Hour})
 	}
 	snapshot := store.snapshot(1)
 	if len(snapshot.Endpoints) > fieldLearningMaxEndpoints {
@@ -110,7 +111,7 @@ func TestFieldLearningCapsHold(t *testing.T) {
 	for i := 0; i < fieldLearningMaxFields+50; i++ {
 		base = append(base, learningField{source: "query", name: fmt.Sprintf("f%d", i), value: "1"})
 	}
-	store.observe(2, "GET", "/params", "client", base)
+	store.observe(learningObservation{site: 2, method: "GET", path: "/params", client: "client", fields: base, window: time.Hour})
 	snapshot = store.snapshot(2)
 	if len(snapshot.Endpoints) != 1 {
 		t.Fatalf("endpoints = %d, want 1", len(snapshot.Endpoints))
@@ -124,7 +125,7 @@ func TestFieldLearningSiteCapEvicts(t *testing.T) {
 	t.Parallel()
 	store := newFieldLearningStore()
 	for i := 0; i < fieldLearningMaxSites+10; i++ {
-		store.observe(int64(i), "GET", "/p", "client", []learningField{{source: "query", name: "x", value: "1"}})
+		store.observe(learningObservation{site: int64(i), method: "GET", path: "/p", client: "client", fields: []learningField{{source: "query", name: "x", value: "1"}}, window: time.Hour})
 	}
 	if len(store.sites) > fieldLearningMaxSites {
 		t.Errorf("sites = %d, cap is %d", len(store.sites), fieldLearningMaxSites)
@@ -134,14 +135,14 @@ func TestFieldLearningSiteCapEvicts(t *testing.T) {
 func TestFieldLearningEmptyValueSkipped(t *testing.T) {
 	t.Parallel()
 	store := newFieldLearningStore()
-	store.observe(1, "GET", "/search", "client-a", []learningField{{source: "query", name: "q", value: ""}})
+	store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-a", fields: []learningField{{source: "query", name: "q", value: ""}}, window: time.Hour})
 	if stored := store.snapshot(1); len(stored.Endpoints) != 0 {
 		t.Fatalf("an empty value must teach nothing, got %+v", stored)
 	}
-	store.observe(1, "GET", "/search", "client-a", []learningField{
+	store.observe(learningObservation{site: 1, method: "GET", path: "/search", client: "client-a", window: time.Hour, fields: []learningField{
 		{source: "query", name: "q", value: ""},
 		{source: "query", name: "page", value: "2"},
-	})
+	}})
 	snapshot := store.snapshot(1)
 	if len(snapshot.Endpoints) != 1 || len(snapshot.Endpoints[0].Fields) != 1 {
 		t.Fatalf("only the non-empty field must be recorded, got %+v", snapshot.Endpoints)
@@ -436,6 +437,6 @@ func BenchmarkFieldLearningObserve(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		store.observe(1, "GET", "/bench", "client", fields)
+		store.observe(learningObservation{site: 1, method: "GET", path: "/bench", client: "client", fields: fields, window: time.Hour})
 	}
 }
