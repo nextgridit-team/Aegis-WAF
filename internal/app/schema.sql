@@ -903,7 +903,14 @@ INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
 ALTER TABLE rule_feeds ADD COLUMN IF NOT EXISTS selection jsonb NOT NULL DEFAULT '{}';
 INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
 
--- Version 66: suggestions that say when an attack is better stopped outside
+-- Version 66: per-socket WebSocket close summaries (#900): duration, message
+-- and byte counts and the close reason, with no message content. Numbered 66
+-- because the rule retirement selection migration (#67) claimed 65 on the
+-- default branch.
+ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
+INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+
+-- Version 67: suggestions that say when an attack is better stopped outside
 -- Aegis (#920). One row per (type, application, cause): the background
 -- evaluator refreshes a row while its cause is present, closes it when the
 -- cause disappears and never reopens a cause an operator dismissed. first_seen
@@ -935,5 +942,5 @@ CREATE TABLE IF NOT EXISTS suggestions(
 CREATE UNIQUE INDEX IF NOT EXISTS suggestions_cause ON suggestions(type, site_id, cause);
 CREATE INDEX IF NOT EXISTS suggestions_state_updated ON suggestions(state, updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS suggestions_opened ON suggestions(opened_at DESC);
-INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;
 

@@ -111,8 +111,8 @@ func (s *importScope) locateImportedPolicy(item exportPolicy, spec policySpec) (
 }
 
 // storeImportedPolicy creates or updates the policy row and links built-in
-// keys. Like savePolicy, a create is capped and an update never moves the
-// stored revision backwards.
+// keys. Like savePolicy, a create has no policy-count cap and an update never
+// moves the stored revision backwards.
 func (s *importScope) storeImportedPolicy(item exportPolicy, raw json.RawMessage, id int64, action string) (int64, error) {
 	if action != "create" {
 		var revision int64
@@ -127,13 +127,6 @@ func (s *importScope) storeImportedPolicy(item exportPolicy, raw json.RawMessage
 			return 0, e
 		}
 		return id, nil
-	}
-	var count int
-	if e := s.tx.QueryRow(s.ctx, "SELECT count(*) FROM policies p WHERE NOT EXISTS(SELECT 1 FROM built_in_policies b WHERE b.policy_id=p.id)").Scan(&count); e != nil {
-		return 0, e
-	}
-	if count >= 50 {
-		return 0, apiError{409, "at most 50 custom policies are supported"}
 	}
 	if e := s.tx.QueryRow(s.ctx, "INSERT INTO policies(spec,revision) VALUES($1,$2) RETURNING id", raw, item.Revision).Scan(&id); e != nil {
 		return 0, e

@@ -726,3 +726,100 @@ func TestPolicyStackComposesEnforcingMemberUnknownCountry(t *testing.T) {
 		t.Fatal("a US client must stay admitted by the block-selected deny lists, got", code)
 	}
 }
+
+func websocketStackMember(settings websocketSettings, allow bool) scopeMember {
+	settings.Allow = &allow
+	return scopeMember{Spec: policySpec{Websocket: &settings}}
+}
+
+// WebSocket control blocks compose across a stacked scope: the stricter mode
+// wins, any member refusing upgrades refuses them, allowed origins intersect
+// (an empty list is same-origin only, the strictest outcome), each numeric
+// limit takes the smallest value and an off member contributes nothing.
+func TestPolicyStackComposesWebsocketControl(t *testing.T) {
+	stacked := composeWebsocket([]scopeMember{
+		websocketStackMember(websocketSettings{Mode: "observe", AllowedOrigins: []string{"https://app.example.com", "https://shared.example.com"}, MaxMessageBytes: 4096, MaxMessagesPerSecond: 50, MaxOpenPerClient: 8}, true),
+		websocketStackMember(websocketSettings{Mode: "block", AllowedOrigins: []string{"https://other.example.com", "https://shared.example.com"}, MaxMessageBytes: 2048, MaxMessagesPerSecond: 80, MaxOpenPerClient: 4}, true),
+	})
+	if stacked == nil || stacked.Mode != "block" || !stacked.allows() {
+		t.Fatalf("stacked websocket = %+v", stacked)
+	}
+	if strings.Join(stacked.AllowedOrigins, ",") != "https://shared.example.com" {
+		t.Fatalf("stacked websocket origins must intersect, got %v", stacked.AllowedOrigins)
+	}
+	if stacked.MaxMessageBytes != 2048 || stacked.MaxMessagesPerSecond != 50 || stacked.MaxOpenPerClient != 4 {
+		t.Fatalf("stacked websocket limits must take the smallest value, got %+v", stacked)
+	}
+
+	refused := composeWebsocket([]scopeMember{
+		websocketStackMember(websocketSettings{Mode: "block", AllowedOrigins: []string{"https://app.example.com"}, MaxMessageBytes: 4096, MaxMessagesPerSecond: 50, MaxOpenPerClient: 8}, true),
+		websocketStackMember(websocketSettings{Mode: "observe", MaxMessageBytes: 4096, MaxMessagesPerSecond: 50, MaxOpenPerClient: 8}, false),
+	})
+	if refused == nil || refused.allows() {
+		t.Fatalf("a member refusing upgrades must refuse the stack, got %+v", refused)
+	}
+	if len(refused.AllowedOrigins) != 0 {
+		t.Fatalf("a member with no allowed origins must intersect the stack to same-origin only, got %v", refused.AllowedOrigins)
+	}
+
+	ignored := composeWebsocket([]scopeMember{
+		websocketStackMember(websocketSettings{Mode: "off", AllowedOrigins: []string{"https://off.example.com"}, MaxMessageBytes: 1024, MaxMessagesPerSecond: 1, MaxOpenPerClient: 1}, false),
+		websocketStackMember(websocketSettings{Mode: "block", AllowedOrigins: []string{"https://app.example.com"}, MaxMessageBytes: 4096, MaxMessagesPerSecond: 50, MaxOpenPerClient: 8}, true),
+	})
+	if ignored == nil || ignored.Mode != "block" || !ignored.allows() || strings.Join(ignored.AllowedOrigins, ",") != "https://app.example.com" || ignored.MaxMessageBytes != 4096 || ignored.MaxMessagesPerSecond != 50 || ignored.MaxOpenPerClient != 8 {
+		t.Fatalf("a member with websocket off must contribute nothing to the stack, got %+v", ignored)
+	}
+
+	allOff := composeWebsocket([]scopeMember{
+		websocketStackMember(websocketSettings{Mode: "off", MaxMessageBytes: 1024, MaxMessagesPerSecond: 1, MaxOpenPerClient: 1}, false),
+		websocketStackMember(websocketSettings{Mode: "off", MaxMessageBytes: 4096, MaxMessagesPerSecond: 50, MaxOpenPerClient: 8}, true),
+	})
+	if allOff == nil || allOff.Mode != "off" || allOff.allows() || allOff.MaxMessageBytes != 1024 {
+		t.Fatalf("with every member off the lead's block must carry, got %+v", allOff)
+	}
+
+	absent := composeWebsocket([]scopeMember{
+		{Spec: policySpec{Name: "No websocket"}},
+		websocketStackMember(websocketSettings{Mode: "off"}, true),
+	})
+	if absent != nil {
+		t.Fatalf("with no configured block the lead's absent value must carry, got %+v", absent)
+	}
+}
+
+// The composed WebSocket block reaches the live binding: an API stack with one
+// observing member, one blocking member and one member refusing upgrades saves
+// and enforces the composed mode, refusal, origin intersection and limits.
+func TestPolicyStackAppliesWebsocketControl(t *testing.T) {
+	t.Parallel()
+	a, api, site := compositionFixture(t)
+	observe := compositionPolicy("WS observe", "block", nil, site, []string{"10.0.0.0/8"}, 10)
+	observe.Spec.Websocket = &websocketSettings{Mode: "observe", AllowedOrigins: []string{"https://app.example.com", "https://shared.example.com"}, MaxMessageBytes: 4096, MaxMessagesPerSecond: 50, MaxOpenPerClient: 8}
+	enforce := compositionPolicy("WS block", "block", nil, site, []string{"10.0.0.0/8"}, 20)
+	enforce.Spec.Websocket = &websocketSettings{Mode: "block", AllowedOrigins: []string{"https://other.example.com", "https://shared.example.com"}, MaxMessageBytes: 2048, MaxMessagesPerSecond: 80, MaxOpenPerClient: 4}
+	refuse := compositionPolicy("WS refuse", "observe", nil, site, []string{"10.0.0.0/8"}, 30)
+	refuse.Spec.Websocket = &websocketSettings{Mode: "observe", AllowedOrigins: []string{"https://shared.example.com"}, MaxMessageBytes: 4096, MaxMessagesPerSecond: 50, MaxOpenPerClient: 8}
+	websocketAllow := false
+	refuse.Spec.Websocket.Allow = &websocketAllow
+	mustID(t, api.call("POST", "/api/policies", compositionPolicy("Fallback", "off", nil, site, nil, 10000), 200))
+	mustID(t, api.call("POST", "/api/policies", observe, 200))
+	mustID(t, api.call("POST", "/api/policies", enforce, 200))
+	mustID(t, api.call("POST", "/api/policies", refuse, 200))
+	if e := a.refresh(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	binding := selectPolicy(a.active.Load().policyBindings[site], netip.MustParseAddr("10.9.9.9"), true)
+	if binding == nil || binding.Protection == nil || binding.Protection.websocket == nil {
+		t.Fatal("missing composed websocket binding")
+	}
+	composed := *binding.Protection.websocket
+	if composed.Mode != "block" || composed.Allow {
+		t.Fatalf("stacked websocket must block and refuse upgrades, got %+v", composed)
+	}
+	if strings.Join(composed.AllowedOrigins, ",") != "https://shared.example.com" {
+		t.Fatalf("stacked websocket origins must intersect, got %v", composed.AllowedOrigins)
+	}
+	if composed.MaxMessageBytes != 2048 || composed.MaxMessagesPerSecond != 50 || composed.MaxOpenPerClient != 4 {
+		t.Fatalf("stacked websocket limits wrong: %+v", composed)
+	}
+}
