@@ -41,9 +41,11 @@ func TestFloodCapacityAdmitsNewClients(t *testing.T) {
 	}
 	// The site-total ('*') key never obtained a bucket either: while the map
 	// is pinned, the aggregate application budget is unmetered too, and the
-	// same request reports it (the 100k map is shared per replica across all
+	// request above reports it (the 100k map is shared per replica across all
 	// sites — a site whose '*' key has no bucket loses aggregate enforcement
-	// until idle eviction frees space).
+	// until idle eviction frees space). A request its own budget refuses
+	// draws nothing from the site-total bucket, so the capacity signal rides
+	// only on requests the client's own budgets admit.
 	violation := httptest.NewRequest("GET", "http://spray.test/", nil)
 	violationSignals, violationBlocked, violationStatus := a.protectResolved(policy, 1, violation, netip.MustParseAddr("198.18.0.1"), now, true)
 	if !violationBlocked || violationStatus != http.StatusTooManyRequests {
@@ -52,8 +54,8 @@ func TestFloodCapacityAdmitsNewClients(t *testing.T) {
 	if !slices.Contains(violationSignals, "client_rate") {
 		t.Fatal("rate violation not signalled:", violationSignals)
 	}
-	if !slices.Contains(violationSignals, "flood_capacity_exceeded") {
-		t.Fatal("site-total capacity not signalled alongside the violation:", violationSignals)
+	if slices.Contains(violationSignals, "flood_capacity_exceeded") {
+		t.Fatal("capacity event signalled for a request its own budget refused:", violationSignals)
 	}
 }
 

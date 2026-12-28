@@ -49,6 +49,10 @@ func newTemporaryFixture(t *testing.T) temporaryFixture {
 	t.Helper()
 	cfg := testDB(t)
 	a := newTestReplica(t, cfg)
+	// The full parallel suite loads the database harder than a single run, so
+	// the temporary-block fixture leaves room above the product's ten-second
+	// simulation limit, as the refusal, proposal and tighten fixtures do.
+	a.simulationTimeout = 30 * time.Second
 	server := httptest.NewServer(a.Management())
 	t.Cleanup(server.Close)
 	jar, e := cookiejar.New(nil)
@@ -260,6 +264,21 @@ func temporaryToolText(t *testing.T, result *mcp.CallToolResult) string {
 	return content.Text
 }
 
+// temporaryToolError renders a tool result for a failure message. The SDK
+// prints Content elements as pointers under %+v, which hides the reason a
+// refused call gave, so the test spells the returned text out.
+func temporaryToolError(result *mcp.CallToolResult) string {
+	if result == nil {
+		return "<nil result>"
+	}
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			return text.Text
+		}
+	}
+	return fmt.Sprintf("%+v", result)
+}
+
 func TestTemporaryBlockMCPEnforceFlowSimulatesAndApplies(t *testing.T) {
 	t.Parallel()
 	f := newTemporaryFixture(t)
@@ -292,7 +311,7 @@ func TestTemporaryBlockMCPEnforceFlowSimulatesAndApplies(t *testing.T) {
 		},
 	}})
 	if e != nil || simulation.IsError {
-		t.Fatalf("simulation rejected: %v %+v", e, simulation)
+		t.Fatalf("simulation rejected: %v %s", e, temporaryToolError(simulation))
 	}
 	var summary simulationSummary
 	if e := json.Unmarshal([]byte(temporaryToolText(t, simulation)), &summary); e != nil {
@@ -303,7 +322,7 @@ func TestTemporaryBlockMCPEnforceFlowSimulatesAndApplies(t *testing.T) {
 	}
 	result, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "block_temporary", Arguments: map[string]any{"input": input, "simulation_id": summary.ID}})
 	if e != nil || result.IsError {
-		t.Fatalf("apply failed: %v %+v", e, result)
+		t.Fatalf("apply failed: %v %s", e, temporaryToolError(result))
 	}
 	var blockID int64
 	if e := f.a.db.QueryRow(ctx, "SELECT id FROM temporary_blocks ORDER BY id DESC LIMIT 1").Scan(&blockID); e != nil {
@@ -322,7 +341,7 @@ func TestTemporaryBlockMCPEnforceFlowSimulatesAndApplies(t *testing.T) {
 		"test_payloads": []any{map[string]any{"host": "bound.test", "path": "/products", "client_ip": "203.0.113.50", "headers": map[string]string{"User-Agent": "Mozilla/5.0", "Accept": "text/html"}, "expected": "allow"}},
 	}})
 	if e != nil || cancelSim.IsError {
-		t.Fatalf("cancel simulation rejected: %v %+v", e, cancelSim)
+		t.Fatalf("cancel simulation rejected: %v %s", e, temporaryToolError(cancelSim))
 	}
 	var cancelSummary simulationSummary
 	if e := json.Unmarshal([]byte(temporaryToolText(t, cancelSim)), &cancelSummary); e != nil || cancelSummary.ID == "" || !cancelSummary.Eligible {
@@ -330,7 +349,7 @@ func TestTemporaryBlockMCPEnforceFlowSimulatesAndApplies(t *testing.T) {
 	}
 	result, e = session.CallTool(ctx, &mcp.CallToolParams{Name: "cancel_temporary_block", Arguments: map[string]any{"id": blockID, "simulation_id": cancelSummary.ID}})
 	if e != nil || result.IsError {
-		t.Fatalf("cancel failed: %v %+v", e, result)
+		t.Fatalf("cancel failed: %v %s", e, temporaryToolError(result))
 	}
 	if e := f.a.refresh(ctx); e != nil {
 		t.Fatal(e)
