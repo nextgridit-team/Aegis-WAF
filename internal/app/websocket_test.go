@@ -479,3 +479,47 @@ func TestWebsocketObserveLimitsRecordWithoutClosing(t *testing.T) {
 		t.Fatalf("observe signals wrong: ws=%+v signals=%v", event.websocket, event.signals)
 	}
 }
+
+func countSignal(signals []string, name string) int {
+	count := 0
+	for _, signal := range signals {
+		if signal == name {
+			count++
+		}
+	}
+	return count
+}
+
+// Observe-mode handshake signals are recorded once on the access row: the
+// refusal and over-cap paths record on the session, and finishWebsocket folds
+// them into the request rather than the row carrying each twice.
+func TestWebsocketObserveHandshakeSignalsRecordedOnce(t *testing.T) {
+	refusing := &compiledWebsocket{Mode: "observe", Allow: false, AllowedOrigins: nil, MaxMessageBytes: 65536, MaxMessagesPerSecond: 100, MaxOpenPerClient: 10}
+	app, base := websocketTestApp(t, refusing, websocketEchoUpstream(nil))
+	conn, _, status := openWebsocket(t, base, "http://ws.test")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("observe refusal should allow upgrade: %d", status)
+	}
+	closeTestConn(t, conn)
+	event := waitAccessLog(t, app)
+	if got := countSignal(event.signals, "websocket_refused_would_block"); got != 1 {
+		t.Fatalf("observe refusal recorded %d times, want once: %v", got, event.signals)
+	}
+
+	limited := &compiledWebsocket{Mode: "observe", Allow: true, AllowedOrigins: nil, MaxMessageBytes: 65536, MaxMessagesPerSecond: 100, MaxOpenPerClient: 1}
+	app2, base2 := websocketTestApp(t, limited, websocketEchoUpstream(nil))
+	held, _, heldStatus := openWebsocket(t, base2, "http://ws.test")
+	if heldStatus != http.StatusSwitchingProtocols {
+		t.Fatalf("first upgrade = %d", heldStatus)
+	}
+	defer closeTestConn(t, held)
+	second, _, secondStatus := openWebsocket(t, base2, "http://ws.test")
+	if secondStatus != http.StatusSwitchingProtocols {
+		t.Fatalf("observe over-cap upgrade should allow: %d", secondStatus)
+	}
+	closeTestConn(t, second)
+	event = waitAccessLog(t, app2)
+	if got := countSignal(event.signals, "websocket_limit_exceeded"); got != 1 {
+		t.Fatalf("observe over-cap recorded %d times, want once: %v", got, event.signals)
+	}
+}

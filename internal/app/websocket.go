@@ -470,7 +470,6 @@ func (f *requestFlow) websocketRefuse(session *websocketSession, blockSignal, ob
 		return true
 	}
 	session.signal(observeSignal)
-	f.signals = append(f.signals, observeSignal)
 	return false
 }
 
@@ -488,7 +487,6 @@ func (f *requestFlow) websocketAcquire(session *websocketSession) {
 	}
 	if over {
 		session.signal("websocket_limit_exceeded")
-		f.signals = append(f.signals, "websocket_limit_exceeded")
 	}
 	f.websocketRelease = release
 }
