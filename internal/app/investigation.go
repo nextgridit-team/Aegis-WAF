@@ -737,14 +737,15 @@ func accessLogQueryFromInput(input json.RawMessage) (string, error) {
 	}
 	var filters map[string]any
 	if e := json.Unmarshal(input, &filters); e != nil {
-		return "", e
+		return "", refused("input must be a filter object", refusalProblem{Code: codeInvalidType, Field: "input", Hint: "pass the filters as one JSON object"})
 	}
 	allowed := map[string]bool{"site_id": true, "blocked": true, "status": true, "rule_id": true, "request_id": true, "host": true, "client_ip": true, "policy_id": true, "path_class": true, "min_risk_tier": true, "from": true, "to": true, "limit": true, "cursor": true,
 		"country": true, "source": true, "kind": true, "result": true, "q": true, "method": true, "after_id": true}
+	allowedList := sortedSetKeys(allowed)
 	values := url.Values{}
 	for key, value := range filters {
 		if !allowed[key] {
-			return "", fmt.Errorf("unknown filter %q", key)
+			return "", refused(fmt.Sprintf("unknown filter %q", key), refusalProblem{Code: codeUnknownField, Field: "input." + key, Allowed: allowedList, Hint: "remove the unknown filter; accepted filters: " + strings.Join(allowedList, ", ")})
 		}
 		switch typed := value.(type) {
 		case string:
@@ -754,7 +755,7 @@ func accessLogQueryFromInput(input json.RawMessage) (string, error) {
 		case float64:
 			values.Set(key, strconv.FormatInt(int64(typed), 10))
 		default:
-			return "", fmt.Errorf("filter %q must be a string, number or boolean", key)
+			return "", refused(fmt.Sprintf("filter %q must be a string, number or boolean", key), refusalProblem{Code: codeInvalidType, Field: "input." + key, Hint: "provide a string, number or boolean"})
 		}
 	}
 	if len(values) == 0 {

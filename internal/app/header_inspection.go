@@ -135,7 +135,7 @@ func normalizeHeaderInspectionOptions(o *managedSignatureOptions) error {
 		o.HeaderInspection = "on"
 	}
 	if o.HeaderInspection != "on" && o.HeaderInspection != "off" {
-		return invalid("header inspection must be on or off")
+		return refused("header inspection must be on or off", refusalProblem{Code: codeInvalidValue, Field: "spec.managed_signatures." + "header_inspection", Received: o.HeaderInspection, Allowed: []string{"on", "off"}, Hint: "set the option to on or off"})
 	}
 	return nil
 }
