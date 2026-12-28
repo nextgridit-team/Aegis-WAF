@@ -12,6 +12,7 @@ Scenarios:
   cve-feed-rule         New CVE with a community rule: find it, enable it for one app.
   live-attack           Scanner then targeted exploitation: notice, tighten one app.
   false-positive-storm  Agent-made guard blocks legitimate traffic: detect, attribute, roll back.
+  canary-rollback       Harmful agent policy edit: the automatic rollback trigger reverts it.
   unattended            No polling agent: does anything wake an agent or keep the evidence?
 
 Usage:
@@ -34,8 +35,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from agent_defence import (lib, scenario_cve_feed_rule, scenario_cve_no_rule,
-    scenario_false_positive, scenario_live_attack, scenario_unattended)
+from agent_defence import (lib, scenario_canary_rollback, scenario_cve_feed_rule,
+    scenario_cve_no_rule, scenario_false_positive, scenario_live_attack, scenario_unattended)
 
 DEPENDENCIES = ["agent_defence"]
 
@@ -44,6 +45,7 @@ SCENARIOS = [
     ("cve-feed-rule", scenario_cve_feed_rule),
     ("live-attack", scenario_live_attack),
     ("false-positive-storm", scenario_false_positive),
+    ("canary-rollback", scenario_canary_rollback),
     ("unattended", scenario_unattended),
 ]
 

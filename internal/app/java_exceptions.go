@@ -42,8 +42,10 @@ import (
 //     java.lang.String.length()'";
 //   - inside the fixed module and loader explanation the JVM writes at the end
 //     of a ClassCastException message, naming only the two cast classes, with
-//     a listed module name, module version or plain or array-type loader class
-//     name refused.
+//     a module name, module version or loader class name that holds a listed
+//     name that contains a dot refused, also inside a longer identifier, and
+//     a whole loader class name that is one of the JDK's own class loaders
+//     accepted.
 //
 // An exception suffix explains nothing by itself: a listed class name with
 // Exception, Error or Throwable appended keeps its weight everywhere, except
@@ -329,6 +331,20 @@ func (names javaClassIndex) contains(lower string) bool {
 	for i := 0; i+javaClassKey <= len(lower); i++ {
 		for _, name := range names.byKey[lower[i:i+javaClassKey]] {
 			if strings.HasPrefix(lower[i:], name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// containsClassName reports whether a lower-case text holds a listed name
+// that contains a dot, also inside a longer identifier. Single-word entries
+// of the list are covered by the whole-name rules alone.
+func (names javaClassIndex) containsClassName(lower string) bool {
+	for i := 0; i+javaClassKey <= len(lower); i++ {
+		for _, name := range names.byKey[lower[i:i+javaClassKey]] {
+			if strings.ContainsRune(name, '.') && strings.HasPrefix(lower[i:], name) {
 				return true
 			}
 		}
