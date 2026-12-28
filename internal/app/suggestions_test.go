@@ -246,6 +246,35 @@ func TestSuggestionConnectionLimitFamily(t *testing.T) {
 	}
 }
 
+// Connection-limit traffic with no blocked rows still names a real "since"
+// time: the bounds come from the evidence window the aggregate query saw, and
+// a missing window falls back to the evaluation instant minus the window
+// instead of the zero time.
+func TestSuggestionWindowBoundsFromMonitorTraffic(t *testing.T) {
+	t.Parallel()
+	at := suggestionTestTime()
+	spec := json.RawMessage(`{"name":"Baseline","mode":"observe","flood_enabled":true,"connection_limits":{"enabled":true,"max_concurrent":100}}`)
+	p := &suggestionPolicyFacts{ID: 9, Name: "Baseline", Revision: 3, Mode: "observe", FloodEnabled: true, Spec: spec, Applications: json.RawMessage(`[]`), ConnectionLimits: &connectionLimitSettings{Enabled: true, MaxConcurrent: 100}}
+	first := at.Add(-12 * time.Minute)
+	last := at.Add(-2 * time.Minute)
+	site := suggestionSiteFacts{SiteID: 2, SiteName: "Portal", ConnectionLimitExceeded: 24, Policy: p, WindowFirst: first, WindowLast: last}
+	got := suggestionCandidates(suggestionEvaluation{At: at, Ports: []int{443}, Sites: []suggestionSiteFacts{site}})
+	if len(got) != 1 || got[0].Type != suggestionTypeTightenLimit || got[0].Cause != "connection_limits" {
+		t.Fatalf("connection-limit traffic did not produce tighten_limit: %+v", got)
+	}
+	if !got[0].FirstSeen.Equal(first) || !got[0].LastSeen.Equal(last) {
+		t.Fatalf("bounds = %v..%v, want %v..%v", got[0].FirstSeen, got[0].LastSeen, first, last)
+	}
+	if strings.Contains(got[0].Summary, "0001-01-01") || !strings.Contains(got[0].Summary, "since "+suggestionTime(first)) {
+		t.Fatalf("summary does not name the earliest evidence instant: %q", got[0].Summary)
+	}
+	site.WindowFirst, site.WindowLast = time.Time{}, time.Time{}
+	got = suggestionCandidates(suggestionEvaluation{At: at, Ports: []int{443}, Sites: []suggestionSiteFacts{site}})
+	if len(got) != 1 || !got[0].FirstSeen.Equal(at.Add(-suggestionWindowMinutes*time.Minute)) || !got[0].LastSeen.Equal(at) || strings.Contains(got[0].Summary, "0001-01-01") {
+		t.Fatalf("missing window did not fall back to the evaluation window: %+v", got[0])
+	}
+}
+
 // An application behind Cloudflare that is visited directly gets the bypass
 // suggestion naming Cloudflare's published ranges to allow; a few direct
 // visits stay quiet.

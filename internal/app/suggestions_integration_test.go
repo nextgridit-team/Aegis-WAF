@@ -297,6 +297,42 @@ func TestSuggestionMCPReadOnlyIntegration(t *testing.T) {
 	}
 }
 
+// Connection-limit signals in observe mode with no blocked rows produce a
+// tighten_limit suggestion whose since time and bounds are the real evidence
+// window, never the zero time.
+func TestSuggestionMonitorWindowIntegration(t *testing.T) {
+	t.Parallel()
+	f := newSuggestionFixture(t)
+	ctx := context.Background()
+	f.api.call("POST", "/api/policies", policyInput{
+		Spec:         policySpecInput{Name: "Observe limits", Mode: "observe", FloodEnabled: true, RequestsPerSecond: 20, Burst: 60, SiteRequestsPerSecond: 1000, SiteBurst: 2000, Groups: []policyGroupInput{}, ConnectionLimits: &connectionLimitSettings{Enabled: true, MaxConcurrent: 100}},
+		Applications: []policyAssignment{{SiteID: f.siteA, Priority: 10}},
+	}, 200)
+	if _, e := f.a.db.Exec(ctx, `INSERT INTO access_logs(at,site_id,method,status,duration_ms,peer,blocked,host,path_class,signals)
+SELECT now()-(2+((g-1)%9))*interval '1 minute', $1, 'GET', 200, 3, '203.0.113.7', false, 'portal.test', '/', '["connection_limit_exceeded"]'::jsonb
+FROM generate_series(1,$2::int) g`, f.siteA, suggestionConnectionLimit+2); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.a.evaluateSuggestions(ctx); e != nil {
+		t.Fatal(e)
+	}
+	rows := suggestionList(t, f.api, fmt.Sprintf("?site_id=%d&type=%s", f.siteA, suggestionTypeTightenLimit))
+	if len(rows) != 1 {
+		t.Fatalf("connection-limit traffic did not produce one tighten_limit: %+v", rows)
+	}
+	row := rows[0]
+	var details suggestionTightenDetails
+	if e := json.Unmarshal(row.Details, &details); e != nil || details.Kind != "connection_limits" {
+		t.Fatalf("prepared change is not a connection-limit change: %v %s", e, row.Details)
+	}
+	if row.FirstSeen.IsZero() || row.LastSeen.Before(row.FirstSeen) || time.Since(row.FirstSeen) > suggestionWindowMinutes*time.Minute+time.Minute {
+		t.Fatalf("stored bounds are not a real window: first=%v last=%v", row.FirstSeen, row.LastSeen)
+	}
+	if strings.Contains(row.Summary, "0001-01-01") || !strings.Contains(row.Summary, "since "+suggestionTime(row.FirstSeen)) {
+		t.Fatalf("summary does not name the earliest evidence instant: %q (first_seen %v)", row.Summary, row.FirstSeen)
+	}
+}
+
 // A stacked scope composes its policies: an application with an observing
 // policy and a blocking one that enables HTTP flood protection already
 // enforces it, so the suggestion asks for something in front instead of

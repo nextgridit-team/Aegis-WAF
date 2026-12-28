@@ -24,6 +24,8 @@ type suggestionSiteAggregate struct {
 	connectionLimit int64
 	floodCapacity   int64
 	directVisits    int64
+	firstAt         time.Time
+	lastAt          time.Time
 }
 
 // suggestionPeerRow is one blocked source address at or above the listing
@@ -206,14 +208,15 @@ func configuredSuggestionPorts(httpsAddr, httpAddr string) []int {
 // rules use.
 func suggestionAggregateRows(ctx context.Context, tx pgx.Tx, since time.Time) ([]suggestionSiteAggregate, error) {
 	rows, e := tx.Query(ctx, `SELECT site_id,
- count(*) FILTER (WHERE blocked),
- count(DISTINCT peer) FILTER (WHERE blocked),
- count(*) FILTER (WHERE signals ?| ARRAY['connection_limit_exceeded']),
- count(*) FILTER (WHERE signals ?| ARRAY['flood_capacity_exceeded']),
- count(*) FILTER (WHERE signals ?| ARRAY['cloudflare_bypass'])
-FROM access_logs
-WHERE at>$1 AND site_id>0 AND (blocked OR signals ?| ARRAY['connection_limit_exceeded','flood_capacity_exceeded','cloudflare_bypass'])
-GROUP BY site_id ORDER BY site_id`, since)
+	count(*) FILTER (WHERE blocked),
+	count(DISTINCT peer) FILTER (WHERE blocked),
+	count(*) FILTER (WHERE signals ?| ARRAY['connection_limit_exceeded']),
+	count(*) FILTER (WHERE signals ?| ARRAY['flood_capacity_exceeded']),
+	count(*) FILTER (WHERE signals ?| ARRAY['cloudflare_bypass']),
+	min(at),max(at)
+	FROM access_logs
+	WHERE at>$1 AND site_id>0 AND (blocked OR signals ?| ARRAY['connection_limit_exceeded','flood_capacity_exceeded','cloudflare_bypass'])
+	GROUP BY site_id ORDER BY site_id`, since)
 	if e != nil {
 		return nil, e
 	}
@@ -221,7 +224,7 @@ GROUP BY site_id ORDER BY site_id`, since)
 	out := []suggestionSiteAggregate{}
 	for rows.Next() {
 		var item suggestionSiteAggregate
-		if e = rows.Scan(&item.siteID, &item.blocked, &item.blockedPeers, &item.connectionLimit, &item.floodCapacity, &item.directVisits); e != nil {
+		if e = rows.Scan(&item.siteID, &item.blocked, &item.blockedPeers, &item.connectionLimit, &item.floodCapacity, &item.directVisits, &item.firstAt, &item.lastAt); e != nil {
 			return nil, e
 		}
 		out = append(out, item)
@@ -484,6 +487,7 @@ func buildSuggestionSiteFacts(in suggestionFactInput) suggestionSiteFacts {
 		Blocked: in.agg.blocked, BlockedPeers: in.agg.blockedPeers,
 		ConnectionLimitExceeded: in.agg.connectionLimit, FloodCapacityExceeded: in.agg.floodCapacity,
 		DirectVisits: in.agg.directVisits, Policy: in.cfg.policy, TopBlockKind: in.topBlock,
+		WindowFirst: in.agg.firstAt, WindowLast: in.agg.lastAt,
 		ProtectionMode: in.cfg.protection.Mode, ProtectionRequestsPerSecond: in.cfg.protection.RequestsPerSecond,
 		ProtectionBurst: in.cfg.protection.Burst, ProtectionSiteRequestsPerSec: in.cfg.protection.SiteRequestsPerSecond,
 		ProtectionSiteBurst: in.cfg.protection.SiteBurst, ProtectionSettings: in.cfg.protectionRaw,

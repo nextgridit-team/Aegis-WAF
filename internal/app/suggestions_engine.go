@@ -83,6 +83,8 @@ type suggestionSiteFacts struct {
 	ConnectionLimitExceeded      int64
 	FloodCapacityExceeded        int64
 	DirectVisits                 int64
+	WindowFirst                  time.Time
+	WindowLast                   time.Time
 	TopBlockKind                 string
 	HeavyPeers                   int64 // eligible addresses at or above the listing threshold, before the listing cap
 	Peers                        []suggestionPeerFacts
@@ -208,13 +210,13 @@ func suggestionCandidates(ev suggestionEvaluation) []suggestionCandidate {
 func siteSuggestionCandidates(site suggestionSiteFacts, at time.Time, ports []int) []suggestionCandidate {
 	out := []suggestionCandidate{}
 	if suggestionSpray(site) {
-		out = append(out, suggestionFloodCandidate(site, ports))
+		out = append(out, suggestionFloodCandidate(site, ports, at))
 	} else {
 		if len(site.Peers) > 0 {
 			out = append(out, suggestionAddressCandidate(site, at, ports))
 		}
 		if site.ConnectionLimitExceeded >= suggestionConnectionLimit {
-			out = append(out, suggestionConnectionCandidate(site))
+			out = append(out, suggestionConnectionCandidate(site, at))
 		}
 	}
 	if site.BehindCloudflare && site.DirectVisits >= suggestionDirectVisits {
@@ -349,38 +351,38 @@ func suggestionAddressTexts(site suggestionSiteFacts, c suggestionAddressTextCou
 // suggestionFloodCandidate picks between tightening a limit in Aegis and
 // putting something in front of it: a setting here that would solve the
 // flood comes first.
-func suggestionFloodCandidate(site suggestionSiteFacts, ports []int) suggestionCandidate {
+func suggestionFloodCandidate(site suggestionSiteFacts, ports []int, at time.Time) suggestionCandidate {
 	if site.Policy != nil {
 		if policyFloodEnforced(site.Policy) {
-			return suggestionPutInFront(site, "http_flood", ports)
+			return suggestionPutInFront(site, "http_flood", ports, at)
 		}
-		return suggestionFloodTighten(site)
+		return suggestionFloodTighten(site, at)
 	}
 	if site.ProtectionMode == "block" {
-		return suggestionPutInFront(site, "http_flood", ports)
+		return suggestionPutInFront(site, "http_flood", ports, at)
 	}
-	return suggestionProtectionFloodTighten(site)
+	return suggestionProtectionFloodTighten(site, at)
 }
 
 // suggestionConnectionCandidate picks between enforcing the policy's
 // connection limits and putting something in front when they already are.
-func suggestionConnectionCandidate(site suggestionSiteFacts) suggestionCandidate {
+func suggestionConnectionCandidate(site suggestionSiteFacts, at time.Time) suggestionCandidate {
 	if site.Policy != nil && !policyConnectionEnforced(site.Policy) {
-		return suggestionConnectionTighten(site)
+		return suggestionConnectionTighten(site, at)
 	}
-	return suggestionPutInFront(site, "connection_limits", nil)
+	return suggestionPutInFront(site, "connection_limits", nil, at)
 }
 
 // suggestionPutInFront names the traffic that is too much for Aegis to keep
 // refusing one address at a time.
-func suggestionPutInFront(site suggestionSiteFacts, cause string, ports []int) suggestionCandidate {
+func suggestionPutInFront(site suggestionSiteFacts, cause string, ports []int, at time.Time) suggestionCandidate {
+	first, last := suggestionWindowBounds(site, at)
 	details := suggestionPutInFrontDetails{
 		BlockedRequests: site.Blocked, Addresses: site.BlockedPeers,
 		ConnectionLimitRequests: site.ConnectionLimitExceeded,
 		Ports:                   ports, WindowMinutes: suggestionWindowMinutes, Activity: suggestionActivityLink(site.SiteID, ""),
 	}
-	summary, action := suggestionPutInFrontTexts(site, cause)
-	first, last := suggestionWindowBounds(site)
+	summary, action := suggestionPutInFrontTexts(site, cause, first)
 	return suggestionCandidate{
 		SiteID: site.SiteID, Type: suggestionTypePutInFront, Severity: suggestionSeverityCritical,
 		Cause: cause, Title: "Put something in front of Aegis", Summary: summary, Action: action,
@@ -391,8 +393,7 @@ func suggestionPutInFront(site suggestionSiteFacts, cause string, ports []int) s
 
 // suggestionPutInFrontTexts returns the summary and action for a flood or a
 // reached connection limit that Aegis already enforces.
-func suggestionPutInFrontTexts(site suggestionSiteFacts, cause string) (summary, action string) {
-	first, _ := suggestionWindowBounds(site)
+func suggestionPutInFrontTexts(site suggestionSiteFacts, cause string, first time.Time) (summary, action string) {
 	if cause == "connection_limits" {
 		return fmt.Sprintf("Aegis refused %d requests for %s at its connection limit since %s; the limit is already enforced.", site.ConnectionLimitExceeded, site.SiteName, suggestionTime(first)),
 			fmt.Sprintf("Put a reverse proxy or content delivery service in front of %s, or ask your hosting provider or internet provider for filtering. Aegis keeps refusing the traffic meanwhile.", site.SiteName)
@@ -403,7 +404,7 @@ func suggestionPutInFrontTexts(site suggestionSiteFacts, cause string) (summary,
 
 // suggestionFloodTighten prepares a policy change that turns on HTTP flood
 // blocking with the policy's own rates (or the defaults when they are unset).
-func suggestionFloodTighten(site suggestionSiteFacts) suggestionCandidate {
+func suggestionFloodTighten(site suggestionSiteFacts, at time.Time) suggestionCandidate {
 	p := site.Policy
 	rps, burst, siteRPS, siteBurst := p.RequestsPerSecond, p.Burst, p.SiteRequestsPerSecond, p.SiteBurst
 	if rps < 1 {
@@ -425,12 +426,12 @@ func suggestionFloodTighten(site suggestionSiteFacts) suggestionCandidate {
 		}
 	}
 	patch := map[string]any{"flood_enabled": true, "mode": "block", "requests_per_second": rps, "burst": burst, "site_requests_per_second": siteRPS, "site_burst": siteBurst}
-	return suggestionTightenCandidate(site, "http_flood", patch, fmt.Sprintf("it turns HTTP flood blocking on in block mode with %d requests per second and a burst of %d per client.", rps, burst))
+	return suggestionTightenCandidate(site, at, "http_flood", patch, fmt.Sprintf("it turns HTTP flood blocking on in block mode with %d requests per second and a burst of %d per client.", rps, burst))
 }
 
 // suggestionConnectionTighten prepares a policy change that enables and
 // enforces the policy's connection limits.
-func suggestionConnectionTighten(site suggestionSiteFacts) suggestionCandidate {
+func suggestionConnectionTighten(site suggestionSiteFacts, at time.Time) suggestionCandidate {
 	p := site.Policy
 	limits := map[string]any{"enabled": true, "max_concurrent": 100, "max_per_client": 10, "max_duration_seconds": 900, "idle_timeout_seconds": 60}
 	if p.ConnectionLimits != nil {
@@ -451,16 +452,16 @@ func suggestionConnectionTighten(site suggestionSiteFacts) suggestionCandidate {
 	if p.Mode != "block" {
 		patch["mode"] = "block"
 	}
-	return suggestionTightenCandidate(site, "connection_limits", patch, fmt.Sprintf("it enforces the policy's connection limits in block mode with %d concurrent requests (%d per client), a duration limit of %d seconds and an idle limit of %d seconds.", limits["max_concurrent"], limits["max_per_client"], limits["max_duration_seconds"], limits["idle_timeout_seconds"]))
+	return suggestionTightenCandidate(site, at, "connection_limits", patch, fmt.Sprintf("it enforces the policy's connection limits in block mode with %d concurrent requests (%d per client), a duration limit of %d seconds and an idle limit of %d seconds.", limits["max_concurrent"], limits["max_per_client"], limits["max_duration_seconds"], limits["idle_timeout_seconds"]))
 }
 
 // suggestionProtectionFloodTighten prepares a change to the application's
 // protection settings for an application with no assigned policy.
-func suggestionProtectionFloodTighten(site suggestionSiteFacts) suggestionCandidate {
+func suggestionProtectionFloodTighten(site suggestionSiteFacts, at time.Time) suggestionCandidate {
 	settings := defaultProtection()
 	if len(site.ProtectionSettings) > 0 {
 		if e := json.Unmarshal(site.ProtectionSettings, &settings); e != nil {
-			return suggestionPutInFront(site, "http_flood", nil)
+			return suggestionPutInFront(site, "http_flood", nil, at)
 		}
 	}
 	if site.ProtectionRequestsPerSecond > 0 {
@@ -478,9 +479,9 @@ func suggestionProtectionFloodTighten(site suggestionSiteFacts) suggestionCandid
 	settings.Mode = "block"
 	raw, e := json.Marshal(settings)
 	if e != nil {
-		return suggestionPutInFront(site, "http_flood", nil)
+		return suggestionPutInFront(site, "http_flood", nil, at)
 	}
-	first, last := suggestionWindowBounds(site)
+	first, last := suggestionWindowBounds(site, at)
 	details := suggestionTightenDetails{
 		Kind:         "http_flood",
 		Change:       suggestionChange{Method: "PUT", Path: fmt.Sprintf("/api/protection-settings/%d", site.SiteID), Input: raw},
@@ -500,11 +501,11 @@ func suggestionProtectionFloodTighten(site suggestionSiteFacts) suggestionCandid
 
 // suggestionTightenCandidate prepares one policy change (the stored spec with
 // the patched fields) and the sentence that says what it does.
-func suggestionTightenCandidate(site suggestionSiteFacts, cause string, patch map[string]any, effect string) suggestionCandidate {
+func suggestionTightenCandidate(site suggestionSiteFacts, at time.Time, cause string, patch map[string]any, effect string) suggestionCandidate {
 	p := site.Policy
 	spec, e := patchSuggestionSpec(p.Spec, patch)
 	if e != nil {
-		return suggestionPutInFront(site, cause, nil)
+		return suggestionPutInFront(site, cause, nil, at)
 	}
 	applications := p.Applications
 	if len(applications) == 0 {
@@ -512,9 +513,9 @@ func suggestionTightenCandidate(site suggestionSiteFacts, cause string, patch ma
 	}
 	input, e := json.Marshal(map[string]any{"revision": p.Revision, "spec": spec, "applications": applications})
 	if e != nil {
-		return suggestionPutInFront(site, cause, nil)
+		return suggestionPutInFront(site, cause, nil, at)
 	}
-	first, last := suggestionWindowBounds(site)
+	first, last := suggestionWindowBounds(site, at)
 	details := suggestionTightenDetails{
 		Kind: cause, PolicyID: p.ID, PolicyName: p.Name, PolicyRevision: p.Revision,
 		Change:       suggestionChange{Method: "PUT", Path: fmt.Sprintf("/api/policies/%d", p.ID), Input: input},
@@ -596,18 +597,15 @@ func suggestionBypassCandidate(site suggestionSiteFacts, at time.Time) suggestio
 }
 
 // suggestionWindowBounds returns the evidence window's first and last instant
-// for one application, used when no single example carries it.
-func suggestionWindowBounds(site suggestionSiteFacts) (first, last time.Time) {
-	if site.BlockedExample != nil {
-		return site.BlockedExample.At, site.BlockedExample.At
+// for one application: the earliest and latest evidence instant the aggregate
+// query saw, falling back to the evaluation window when the facts carry none.
+func suggestionWindowBounds(site suggestionSiteFacts, at time.Time) (first, last time.Time) {
+	first, last = site.WindowFirst, site.WindowLast
+	if first.IsZero() {
+		first = at.Add(-suggestionWindowMinutes * time.Minute)
 	}
-	for _, peer := range site.Peers {
-		if first.IsZero() || peer.FirstSeen.Before(first) {
-			first = peer.FirstSeen
-		}
-		if peer.LastSeen.After(last) {
-			last = peer.LastSeen
-		}
+	if last.IsZero() {
+		last = at
 	}
 	return first, last
 }
