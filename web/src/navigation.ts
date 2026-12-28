@@ -96,11 +96,15 @@ export const navGroups: NavGroup[] = [
 const nestedPages: Record<string, string> = {
   "rule-feeds": "rules",
   "signature-sets": "rules",
+  requests: "activity",
+  "policy-editor": "policies",
 };
 const extraLabels: Record<string, string> = {
   "rule-feeds": "Rules",
   "signature-sets": "Rules",
   "live-map": "Live traffic",
+  requests: "Request details",
+  "policy-editor": "Policy editor",
 };
 
 export function activePage(page: string): string {
@@ -108,11 +112,12 @@ export function activePage(page: string): string {
 }
 
 export function pageLabel(page: string): string {
+  if (extraLabels[page]) return extraLabels[page];
   const active = activePage(page);
   for (const group of navGroups)
     for (const entry of group.pages)
       if (entry.id === active) return entry.label;
-  return extraLabels[page] ?? "Dashboard";
+  return "Dashboard";
 }
 
 export function currentGroup(page: string): NavGroup {

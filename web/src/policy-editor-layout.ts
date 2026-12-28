@@ -93,55 +93,59 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
   observer.observe(form.querySelector("#policy-assignments")!, {
     childList: true,
   });
-  const dialog = form.closest("dialog")!;
+  const dialog = form.closest("dialog");
   const scrollLife = new AbortController();
   let frame = 0;
-  dialog.addEventListener(
-    "scroll",
-    () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        if (!form.isConnected) {
-          scrollLife.abort();
-          return;
+  const onScroll = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!form.isConnected) {
+        scrollLife.abort();
+        return;
+      }
+      let current = sections[0].id;
+      const top = dialog ? dialog.getBoundingClientRect().top : 0;
+      const atBottom = dialog
+        ? dialog.scrollTop + dialog.clientHeight >= dialog.scrollHeight - 4
+        : window.scrollY + window.innerHeight >=
+          document.documentElement.scrollHeight - 4;
+      if (atBottom) current = sections[sections.length - 1].id;
+      else
+        for (const section of sections) {
+          if (
+            body
+              .querySelector<HTMLElement>(`#policy-section-${section.id}`)!
+              .getBoundingClientRect().top <=
+            top + 160
+          )
+            current = section.id;
         }
-        let current = sections[0].id;
-        const atBottom =
-          dialog.scrollTop + dialog.clientHeight >= dialog.scrollHeight - 4;
-        if (atBottom) current = sections[sections.length - 1].id;
-        else
-          for (const section of sections) {
-            if (
-              body
-                .querySelector<HTMLElement>(`#policy-section-${section.id}`)!
-                .getBoundingClientRect().top <=
-              dialog.getBoundingClientRect().top + 160
-            )
-              current = section.id;
-          }
-        nav
-          .querySelectorAll<HTMLButtonElement>("button")
-          .forEach((button) =>
-            button.setAttribute(
-              "aria-current",
-              String(button.dataset.policyJump === current),
-            ),
-          );
-      });
-    },
-    { passive: true, signal: scrollLife.signal },
-  );
-  dialog.addEventListener(
-    "close",
-    () => {
-      scrollLife.abort();
-      if (frame) cancelAnimationFrame(frame);
-    },
-    { once: true },
-  );
-
-  dialog.addEventListener("close", () => observer.disconnect(), { once: true });
+      nav.querySelectorAll<HTMLButtonElement>("button").forEach((button) =>
+        button.setAttribute(
+          "aria-current",
+          String(button.dataset.policyJump === current),
+        ),
+      );
+    });
+  };
+  if (dialog) dialog.addEventListener("scroll", onScroll, { passive: true, signal: scrollLife.signal });
+  else window.addEventListener("scroll", onScroll, { passive: true, signal: scrollLife.signal });
+  const stop = () => {
+    observer.disconnect();
+    scrollLife.abort();
+    if (frame) cancelAnimationFrame(frame);
+  };
+  if (dialog) dialog.addEventListener("close", stop, { once: true });
+  else {
+    const removal = new MutationObserver(() => {
+      if (!form.isConnected) {
+        removal.disconnect();
+        stop();
+      }
+    });
+    removal.observe(document.body, { childList: true, subtree: true });
+  }
   // Reveal collapsed settings before the browser focuses an invalid control.
   form.addEventListener(
     "invalid",
