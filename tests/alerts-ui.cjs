@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "alerts"} */
 const { chromium } = require("playwright");
 const alertRuleLabels = require("./alert-rule-labels.cjs");
 const assert = require("node:assert/strict"),

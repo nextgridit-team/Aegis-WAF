@@ -1,6 +1,6 @@
 # Development and verification
 
-Run commands from the repository root. Requirements: Go 1.26+, Node 22+ to build the dashboard and run the browser tests, and PostgreSQL 18 for integration tests. Focused certificate-form tests run with `npm --prefix tests run test:onboarding` and `npm --prefix tests run test:renewal` after installing browser dependencies and running `make dashboard`; they intercept API calls and never contact a public CA or DNS provider. The renewal fixture covers saved/default windows, validation, error preservation, active jobs, uploaded certificates, and responsive layouts. Set `BROWSER_EXECUTABLE` to use an installed Chromium-compatible browser.
+Run commands from the repository root. Requirements: Go 1.26+, Node 22+ to build the dashboard and run the browser tests, and PostgreSQL 18 for integration tests. Focused certificate-form tests run with `python3 tests/browser_suites.py run onboarding renewal` after installing browser dependencies and running `make dashboard`; they intercept API calls and never contact a public CA or DNS provider. The renewal fixture covers saved/default windows, validation, error preservation, active jobs, uploaded certificates, and responsive layouts. Set `BROWSER_EXECUTABLE` to use an installed Chromium-compatible browser.
 
 ```sh
 make dashboard
@@ -42,7 +42,7 @@ Files that stay in the repository:
 
 In a fresh copy without Node, `go build`, `go vet` and `go test` work and the console serves the placeholder page and its stylesheet. Every workflow that needs the real dashboard files builds them first from the locked packages.
 
-Run `BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:applications` for the isolated Applications fixture after `make dashboard`. It serves the built assets and intercepts APIs with synthetic data; it does not contact a deployment. It checks effective component modes, CIDR scopes, routing/TLS states, search/filtering, scoped traffic, request-to-exception drafting and saves, missing data, stale navigation replies, escaping, responsive layouts and themes. Screenshots default to `/tmp/aegis-applications-ui`.
+Run `BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run applications` for the isolated Applications fixture after `make dashboard`. It serves the built assets and intercepts APIs with synthetic data; it does not contact a deployment. It checks effective component modes, CIDR scopes, routing/TLS states, search/filtering, scoped traffic, request-to-exception drafting and saves, missing data, stale navigation replies, escaping, responsive layouts and themes. Screenshots default to `/tmp/aegis-applications-ui`.
 
 Verify the built image and its runtime constraints with Docker, Compose, Python 3, and OpenSSL:
 
@@ -91,7 +91,7 @@ The browser/Pebble flow also checks System settings, authenticated metrics, Web/
 
 ## Live page fixture
 
-Run `BROWSER_EXECUTABLE=/path/to/chromium node tests/live-page-ui.cjs` (or `npm --prefix tests run test:local-flow`, the script name the workflow calls) after `make dashboard` and installing the test dependencies. It serves the built bundle against synthetic management API summary and event-tail responses and does not contact a real Aegis deployment. It checks status, figures, map, applications, trend, ranked lists and the request log at 1440, 1024, 820 and 390 px in light and dark themes; Simple and Analyst; incident, chip, map-pin, application and log filters; the search field and Escape; the time range; pause with its waiting count; Wall view; an open log row surviving updates; escaped names, paths and addresses; formula-safe CSV copy; reduced motion; and edge scenarios with 0, 1, 12 and 60 applications, 0, 1 and 100 countries, only LAN, only unknown locations, no location database and an unknown gateway location. Screenshots default to `/tmp/aegis-live-page-ux`; set `BROWSER_ARTIFACT_DIR` to override. The full browser/Pebble fixture separately verifies the live feed, map and log integration against a running replica.
+Run `BROWSER_EXECUTABLE=/path/to/chromium node tests/live-page-ui.cjs` (or `python3 tests/browser_suites.py run local-flow`, the suite name the workflow calls) after `make dashboard` and installing the test dependencies. It serves the built bundle against synthetic management API summary and event-tail responses and does not contact a real Aegis deployment. It checks status, figures, map, applications, trend, ranked lists and the request log at 1440, 1024, 820 and 390 px in light and dark themes; Simple and Analyst; incident, chip, map-pin, application and log filters; the search field and Escape; the time range; pause with its waiting count; Wall view; an open log row surviving updates; escaped names, paths and addresses; formula-safe CSV copy; reduced motion; and edge scenarios with 0, 1, 12 and 60 applications, 0, 1 and 100 countries, only LAN, only unknown locations, no location database and an unknown gateway location. Screenshots default to `/tmp/aegis-live-page-ux`; set `BROWSER_ARTIFACT_DIR` to override. The full browser/Pebble fixture separately verifies the live feed, map and log integration against a running replica.
 
 ## Community catalogue validation
 
@@ -121,8 +121,10 @@ After editing the catalogue:
 make dashboard
 node web/scripts/build-help.mjs --docs
 node web/scripts/build-help.mjs --check
-BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:help
-BROWSER_EXECUTABLE=/path/to/chromium npm --prefix tests run test:policies
+BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run help
+BROWSER_EXECUTABLE=/path/to/chromium python3 tests/browser_suites.py run policies
 ```
+
+To add a browser suite, create one new `tests/<name>-ui.cjs` file (or a `tests/<name>-ui/` folder with a `suite.cjs` entry); the workflow and the local complete run find it in sorted order without editing a shared list. State any requirement such as its own port or fixture in the suite's `aegis-browser-suite` header, and run the complete local set with `python3 tests/browser_suites.py run`.
 
 The checker validates unique topics/captions, the presence of each linked repository guide, and matching generated Markdown/HTML. Browser tests cover keyboard focus, Escape, modal boundaries, checkbox safety, no API writes from help, unchanged form values, asynchronous form rendering, local links, dark mode, zoom and narrow layouts.

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "rule-set-update"} */
 /* Policy rule set update fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/policy-rule-set-update-ui.cjs */
 const { chromium } = require("playwright");

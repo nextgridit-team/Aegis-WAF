@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "proposals"} */
 /* Agent change proposals console fixture (issue #616): production bundle,
  * stubbed management API. Checks text-only agent input, readable difference,
  * simulation result, Approve with re-simulation confirmation, Reject and

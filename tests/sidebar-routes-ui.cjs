@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "sidebar-routes"} */
 /* Sidebar route fixture: production bundle, stubbed API.
    Every link in the main navigation must open its own page, mark its sidebar
    entry as current and set the page title and breadcrumb. An unknown address
