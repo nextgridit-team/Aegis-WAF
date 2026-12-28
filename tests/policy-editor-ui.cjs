@@ -396,6 +396,35 @@ const path = require("node:path");
       .locator("#view")
       .getByRole("heading", { name: "Edit policy", exact: true })
       .waitFor();
+    assert.equal(
+      await page.title(),
+      "Edit policy · Aegis WAF",
+      "routed policy editor sets the page title",
+    );
+    assert.equal(
+      await page
+        .locator(".topbar strong")
+        .textContent()
+        .then((text) => text.trim()),
+      "Policy editor",
+      "header names the routed policy editor location",
+    );
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Policies", exact: true })
+        .getAttribute("aria-current"),
+      "page",
+      "policy editor keeps the Policies group current in the sidebar",
+    );
+    assert.equal(
+      await page
+        .locator("nav.group-tabs")
+        .getByRole("link", { name: "Policies", exact: true })
+        .getAttribute("aria-current"),
+      "page",
+      "policy editor marks the Policies tab current",
+    );
     await page.waitForFunction(() => {
       const active = document.activeElement;
       return active?.tagName === "H1" && active.textContent === "Edit policy";

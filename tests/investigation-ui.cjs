@@ -326,6 +326,35 @@ const assert = require("node:assert/strict"),
       .getByRole("heading", { name: "Blocked", exact: true })
       .waitFor();
     assert.equal(
+      await page.title(),
+      "Request #11 · Aegis WAF",
+      "routed request details set the page title",
+    );
+    assert.equal(
+      await page
+        .locator(".topbar strong")
+        .textContent()
+        .then((text) => text.trim()),
+      "Request details",
+      "header names the routed request details location",
+    );
+    assert.equal(
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: "Investigate", exact: true })
+        .getAttribute("aria-current"),
+      "true",
+      "request details keeps its Investigate group current in the sidebar",
+    );
+    assert.equal(
+      await page
+        .locator("nav.group-tabs")
+        .getByRole("link", { name: "Activity", exact: true })
+        .getAttribute("aria-current"),
+      "page",
+      "request details marks the Activity tab current",
+    );
+    assert.equal(
       await page.locator("dialog[open]").count(),
       0,
       "request details render in the document flow, not a modal",

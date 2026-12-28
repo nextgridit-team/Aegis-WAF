@@ -1,3 +1,4 @@
+import { modeBadge } from "./status";
 type Section = {
   id: string;
   title: string;
@@ -70,12 +71,8 @@ export function mountPolicyLayout(form: HTMLFormElement, sections: Section[]) {
   const update = () => {
     const current = mode();
     summary.dataset.mode = current;
-    summary.querySelector<HTMLElement>("[data-preview-mode]")!.textContent =
-      current === "off"
-        ? "Off · policy protection paused"
-        : current === "observe"
-          ? "Observe · evaluate and allow"
-          : "Block · honor configured actions";
+    summary.querySelector<HTMLElement>("[data-preview-mode]")!.innerHTML =
+      `${modeBadge(current)}<span>${current === "off" ? "policy protection paused" : current === "observe" ? "evaluate and allow" : "honor configured actions"}</span>`;
     const signature = (
       form.elements.namedItem("signature_mode") as HTMLSelectElement
     ).value;

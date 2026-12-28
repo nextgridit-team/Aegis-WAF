@@ -53,10 +53,34 @@ const { execFileSync } = require("node:child_process");
   const dialog = () => page.getByRole("dialog");
   const policyEditor = () => page.locator("#policy-form");
   const requestDetails = () => page.locator("#view");
-  const nav = (label) => (label === "Rule feeds" || label === "Signature sets") ? { click: async () => { await nav("Rules").click(); await page.getByRole("navigation", {name: "Rule workspace"}).getByRole("link", {name: label, exact:true}).click(); } } :
-    page
-      .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("link", { name: label, exact: true });
+  const mainNav = () => page.getByRole("navigation", { name: "Main navigation" });
+  const groupTabs = () => page.locator("nav.group-tabs");
+  const navTab = (group, label) => ({
+    click: async () => {
+      await mainNav().getByRole("link", { name: group, exact: true }).click();
+      await groupTabs().getByRole("link", { name: label, exact: true }).click();
+    },
+  });
+  const nav = (label) => {
+    if (label === "Rule feeds" || label === "Signature sets")
+      return { click: async () => { await nav("Rules").click(); await page.getByRole("navigation", {name: "Rule workspace"}).getByRole("link", {name: label, exact:true}).click(); } };
+    const primaryGroups = {
+      Dashboard: "Overview",
+      Traffic: "Investigate",
+      "Address objects": "Access",
+    };
+    if (primaryGroups[label])
+      return mainNav().getByRole("link", { name: primaryGroups[label], exact: true });
+    const tabGroups = {
+      Activity: "Investigate",
+      Rules: "Policies",
+      "Agent access": "Access",
+      "Certificate authorities": "Certificates",
+      Proposals: "Access",
+    };
+    if (tabGroups[label]) return navTab(tabGroups[label], label);
+    return mainNav().getByRole("link", { name: label, exact: true });
+  };
   const certificate = (host, name) => {
     const chain = path.join(tmp, name + ".pem"),
       key = path.join(tmp, name + ".key");
@@ -1306,13 +1330,17 @@ const { execFileSync } = require("node:child_process");
     await page.waitForFunction(()=>location.hash.startsWith("#dashboard"));
     await nav("Activity").click();
     const logged=(await (await page.request.get(base+"/api/access-logs")).json()).rows;
-    for(const outcome of ["allowed","flagged","blocked"]){
-      const entry=logged.find(event=>outcome==="blocked"?event.blocked:outcome==="flagged"?!event.blocked&&(event.signals.length>0||event.rule_results.some(r=>r.result==="matched"&&r.action==="observe")):!event.blocked&&!event.signals.length&&!event.rule_results.some(r=>r.result==="matched"&&r.action==="observe"));
+    // The documented request outcomes, in the precedence the shared classifier
+    // applies: bot verification, block decision, server error, would-block
+    // (watched), matched signal, then plain allowed.
+    const outcomeOf=(event)=>event.bot?.decision==="challenge"?"Verification required":event.blocked?"Blocked":event.bot?.decision==="passed"?"Verification passed":event.status>=500?(event.response_source==="gateway_error"?"Gateway error":"Upstream error"):event.observed?"Watched only":(event.signals||[]).length>0||(event.rule_results||[]).some(r=>r.result==="matched"&&r.action==="observe")?"Flagged · allowed":"Allowed";
+    for(const outcome of ["Allowed","Flagged · allowed","Watched only","Blocked"]){
+      const entry=logged.find(event=>outcomeOf(event)===outcome);
       assert.ok(entry,"missing "+outcome+" fixture request");
       await page.locator(`button[data-action="request-details"][data-id="${entry.id}"]`).click();
       await page.waitForFunction((id)=>location.hash==="#requests/"+id,entry.id);
       await requestDetails().getByRole("heading",{name:"Request #"+entry.id,exact:true}).waitFor();
-      await requestDetails().getByRole("heading",{name:outcome==="blocked"?"Blocked":outcome==="flagged"?"Flagged · allowed":"Allowed",exact:true}).waitFor();
+      await requestDetails().getByRole("heading",{name:outcome,exact:true}).waitFor();
       await requestDetails().getByRole("button",{name:"Back",exact:true}).click();
       await page.waitForFunction(()=>location.hash.startsWith("#activity"));
     }
