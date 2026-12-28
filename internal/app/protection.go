@@ -51,6 +51,7 @@ type ProtectionSettings struct {
 type protectionPolicy struct {
 	connectionLimits *connectionLimitSettings
 	connectionMode   string
+	websocket        *compiledWebsocket
 	network          *networkAccessPolicy
 	budgetScope      int64
 	botFingerprint   string
