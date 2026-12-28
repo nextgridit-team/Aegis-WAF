@@ -44,15 +44,27 @@ type aegisXMLLimits struct {
 }
 
 // aegisXMLRead is what one read extracted: the attribute values and element
-// content in the order found, the joined element text (below), and whether
-// values past the limit were dropped. Attribute and content values are what
-// rules inspect one by one, so a body cut at the value limit keeps the prefix.
+// content in the order found, the joined element text (below), the element
+// text runs and attribute values whose raw spelling holds an XML reference
+// (below), and whether values past the limit were dropped. Attribute and
+// content values are what rules inspect one by one, so a body cut at the
+// value limit keeps the prefix.
 type aegisXMLRead struct {
 	attrs     []string
 	content   []string
 	joined    []string
+	escaped   []string
 	truncated bool
 }
+
+// Reference-spelled values. The decoder resolves a character or named
+// reference into the text a DOM reader sees, so a value produced from a
+// token whose raw bytes hold an ampersand is not a spelling the raw input
+// carries: the pass that scores the raw value cannot see it. The reader
+// keeps those runs and attribute values beside the joined text. The check
+// is conservative: a bare ampersand the lenient decoder keeps as text
+// counts too, and a CDATA section does not decode references at all — both
+// contribute a value the raw spelling already carries.
 
 // Joined element text. An application that reads a document through a DOM
 // concatenates, for each element, every descendant text run (comments and
@@ -90,7 +102,7 @@ type aegisXMLJoinedText struct {
 // body limit — returns an error with no values.
 func readAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error) {
 	var raw bytes.Buffer
-	read, err := decodeAegisXML(io.TeeReader(reader, &raw), limits)
+	read, err := decodeAegisXML(io.TeeReader(reader, &raw), limits, &raw)
 	if read.truncated {
 		return read, err
 	}
@@ -107,7 +119,7 @@ func readAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error)
 	normalized, err := decodeAegisXML(&normalizeAegisXMLSpace{r: &raw}, aegisXMLLimits{
 		maxDepth:       limits.maxDepth,
 		cutByBodyLimit: limits.cutByBodyLimit,
-	})
+	}, nil)
 	if err != nil {
 		return aegisXMLRead{}, err
 	}
@@ -136,13 +148,15 @@ func mergeAegisXMLNormalized(read aegisXMLRead, normalized []string, limit int) 
 	return read
 }
 
-// decodeAegisXML tokenizes one document and extracts its values.
-func decodeAegisXML(reader io.Reader, limits aegisXMLLimits) (aegisXMLRead, error) {
-	d := &aegisXMLDecoder{limits: limits}
+// decodeAegisXML tokenizes one document and extracts its values. raw, when
+// not nil, receives the bytes the decoder reads so the values the raw
+// spelling spells with an XML reference can be told apart.
+func decodeAegisXML(reader io.Reader, limits aegisXMLLimits, raw *bytes.Buffer) (aegisXMLRead, error) {
+	d := &aegisXMLDecoder{limits: limits, raw: raw}
 	if err := d.run(reader); err != nil {
 		return aegisXMLRead{}, err
 	}
-	out := aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, truncated: d.truncated}
+	out := aegisXMLRead{attrs: d.attrs, content: d.content, joined: d.joined, escaped: d.escaped, truncated: d.truncated}
 	if d.truncated {
 		return out, d.subsetErr
 	}
@@ -172,6 +186,7 @@ type aegisXMLDecoder struct {
 	attrs       []string
 	content     []string
 	joined      []string
+	escaped     []string
 	joinStack   []*aegisXMLJoinedText
 	joinText    bytes.Buffer
 	joinBytes   int
@@ -184,6 +199,9 @@ type aegisXMLDecoder struct {
 	textOutside bool
 	subsetErr   error
 	guard       *aegisXMLStartTagGuard
+	raw         *bytes.Buffer
+	tokStart    int64
+	tokEnd      int64
 }
 
 func (d *aegisXMLDecoder) run(reader io.Reader) error {
@@ -202,7 +220,9 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 		if d.truncated {
 			return nil
 		}
+		d.tokStart = dec.InputOffset()
 		token, err := d.nextToken(dec)
+		d.tokEnd = dec.InputOffset()
 		if d.truncated {
 			return nil
 		}
@@ -218,6 +238,19 @@ func (d *aegisXMLDecoder) run(reader io.Reader) error {
 	}
 	d.flushText()
 	return nil
+}
+
+// tokenReference reports whether the raw bytes of the token just read hold
+// an ampersand: the decoder resolves a character or named reference there,
+// so the values it produced from this token are spellings the raw input
+// does not carry. The decoder reads one byte past a token only to find its
+// end, so the offsets bound the token's own bytes; a start-tag guard that
+// replaced a byte marks the read truncated before it matters.
+func (d *aegisXMLDecoder) tokenReference() bool {
+	if d.raw == nil || d.tokStart < 0 || d.tokEnd < d.tokStart || d.tokEnd > int64(d.raw.Len()) {
+		return false
+	}
+	return bytes.IndexByte(d.raw.Bytes()[d.tokStart:d.tokEnd], '&') >= 0
 }
 
 // nextToken reads one token from the decoder, telling the start-tag guard how
@@ -276,6 +309,7 @@ func (d *aegisXMLDecoder) startElement(tok xml.StartElement) error {
 	if d.limits.maxDepth > 0 && d.depth > d.limits.maxDepth {
 		return errAegisXMLDepth
 	}
+	reference := d.tokenReference()
 	for _, attr := range tok.Attr {
 		// Namespace declarations are bindings, not attribute values: the
 		// XPath data model excludes them from the attribute axis (issue #165).
@@ -286,6 +320,9 @@ func (d *aegisXMLDecoder) startElement(tok xml.StartElement) error {
 			break
 		}
 		d.attrs = append(d.attrs, attr.Value)
+		if reference && attr.Value != "" {
+			d.escaped = append(d.escaped, attr.Value)
+		}
 	}
 	return nil
 }
@@ -321,8 +358,12 @@ func (d *aegisXMLDecoder) charData(tok xml.CharData) {
 	d.tokens++
 	trimmed := strings.TrimSpace(string(tok))
 	if trimmed != "" {
+		reference := d.tokenReference()
 		if d.room() {
 			d.content = append(d.content, trimmed)
+			if reference {
+				d.escaped = append(d.escaped, trimmed)
+			}
 		}
 		if d.depth <= 0 && trimmed != "\ufeff" {
 			d.textOutside = true
