@@ -39,6 +39,12 @@ type alertRule struct {
 	WindowMinutes     int     `json:"window_minutes"`
 	CooldownMinutes   int     `json:"cooldown_minutes"`
 	ChannelIDs        []int64 `json:"channel_ids"`
+	// FollowsRenewal makes a certificate_expiry rule follow each certificate's
+	// renewal schedule instead of a fixed horizon for ACME certificates: it
+	// fires when renewal is overdue with no active job, or the certificate has
+	// expired. Uploaded certificates use threshold days or one-third of their
+	// lifetime, whichever is shorter.
+	FollowsRenewal bool `json:"follows_renewal,omitempty"`
 }
 type alertEvent struct {
 	ID             int64      `json:"id"`
@@ -256,6 +262,9 @@ func normalizeAlertRule(in *alertRule) error {
 	if err := normalizeAlertKind(in); err != nil {
 		return err
 	}
+	if in.FollowsRenewal && in.Kind != "certificate_expiry" {
+		return invalid("follows_renewal applies only to certificate_expiry")
+	}
 	seen := map[int64]bool{}
 	for _, id := range in.ChannelIDs {
 		if id <= 0 || seen[id] {
@@ -467,6 +476,9 @@ func (a *App) saveAlertRule(w http.ResponseWriter, r *http.Request, who identity
 			}
 		}
 		if e := recordAlertRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
+			return e
+		}
+		if e := recordCertificateRuleOfferDecision(r.Context(), tx, alertRuleOfferCreated, who.Username); e != nil {
 			return e
 		}
 		return audit(r.Context(), tx, who.Username, "alert_rule.saved", itoa(id))

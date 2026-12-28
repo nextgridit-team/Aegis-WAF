@@ -252,6 +252,10 @@ func TestAlertCertificateAndFailureTriggers(t *testing.T) {
 		}
 	}
 	// Ascending cursor pages must not skip backlog when more than 200 arrive.
+	var existing int
+	if err := a.db.QueryRow(ctx, "SELECT count(*) FROM alerts").Scan(&existing); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.db.Exec(ctx, `INSERT INTO alerts(data) SELECT '{"title":"cursor"}'::jsonb FROM generate_series(1,205)`); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +266,7 @@ func TestAlertCertificateAndFailureTriggers(t *testing.T) {
 	}
 	cursor := first[len(first)-1].ID
 	json.Unmarshal(api.call("GET", "/api/alerts?after_id="+itoa(cursor), nil, 200), &second)
-	if len(second) != 8 || second[0].ID <= cursor {
+	if len(second) != existing+205-200 || second[0].ID <= cursor {
 		t.Fatal("cursor lost backlog", len(second))
 	}
 }

@@ -51,14 +51,15 @@ func TestCertificateRenewalSettings(t *testing.T) {
 			Days    *int       `json:"renew_before_days"`
 			Expires time.Time  `json:"not_after"`
 			Due     *time.Time `json:"renewal_due_at"`
+			Source  *string    `json:"renewal_source"`
 		}
 		if err := json.Unmarshal(api.call("GET", "/api/certificates", nil, 200), &records); err != nil {
 			t.Fatal(err)
 		}
 		found := false
 		for _, record := range records {
-			if record.ID == uploaded && record.Due != nil {
-				t.Fatal("uploaded certificate has an automatic renewal date")
+			if record.ID == uploaded && (record.Due != nil || record.Source != nil) {
+				t.Fatal("uploaded certificate has an automatic renewal date or source")
 			}
 			if record.ID != id {
 				continue
@@ -77,6 +78,13 @@ func TestCertificateRenewalSettings(t *testing.T) {
 			}
 			if record.Due == nil || record.Expires.Sub(*record.Due) != time.Duration(window)*24*time.Hour {
 				t.Fatal("incorrect renewal start time", record)
+			}
+			wantSource := "default"
+			if value != nil {
+				wantSource = "manual"
+			}
+			if record.Source == nil || *record.Source != wantSource {
+				t.Fatalf("renewal source = %v, want %q", record.Source, wantSource)
 			}
 		}
 		if !found {
@@ -143,4 +151,75 @@ func TestCertificateRenewalSchedule(t *testing.T) {
 	if err := a.db.QueryRow(ctx, "SELECT renew_before_days FROM certificates WHERE name='custom early'").Scan(&kept); err != nil || kept != 45 {
 		t.Fatal("migration changed custom window", kept, err)
 	}
+}
+
+// TestCertificateRenewalPlanPrefersEarliestSource covers the planned renewal
+// time and source reported by GET /api/certificates: the default window, a CA
+// ARI suggestion that comes earlier or later, and the manual window, with the
+// earlier of the CA and manual times winning.
+func TestCertificateRenewalPlanPrefersEarliestSource(t *testing.T) {
+	t.Parallel()
+	a, _, api, _, _ := captchaFixture(t)
+	ctx := context.Background()
+	var id int64
+	if err := a.db.QueryRow(ctx, `INSERT INTO certificates(name,origin,domains,chain_pem,not_before,not_after) VALUES('ARI plan','acme','{plan.test}','chain',now()-interval '40 days',now()+interval '50 days') RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	read := func() (time.Time, string) {
+		t.Helper()
+		var records []struct {
+			ID     int64      `json:"id"`
+			Due    *time.Time `json:"renewal_due_at"`
+			Source *string    `json:"renewal_source"`
+		}
+		if err := json.Unmarshal(api.call("GET", "/api/certificates", nil, 200), &records); err != nil {
+			t.Fatal(err)
+		}
+		for _, record := range records {
+			if record.ID != id {
+				continue
+			}
+			if record.Due == nil || record.Source == nil {
+				t.Fatalf("planned renewal or source missing: %+v", record)
+			}
+			return *record.Due, *record.Source
+		}
+		t.Fatal("certificate missing from inventory")
+		return time.Time{}, ""
+	}
+	setARI := func(at time.Time) {
+		t.Helper()
+		if _, err := a.db.Exec(ctx, "UPDATE certificates SET ari_suggested_at=$2 WHERE id=$1", id, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertPlan := func(due time.Time, source, wantSource string, wantWait time.Duration) {
+		t.Helper()
+		if source != wantSource {
+			t.Fatalf("renewal source = %q, want %q", source, wantSource)
+		}
+		if wait := time.Until(due); wait < wantWait-2*time.Hour || wait > wantWait+2*time.Hour {
+			t.Fatalf("planned renewal in %s, want about %s", wait, wantWait)
+		}
+	}
+	// Default: 90-day lifetime with a 30-day window starts 20 days from now.
+	due, source := read()
+	assertPlan(due, source, "default", 20*24*time.Hour)
+	// An earlier CA suggestion wins.
+	early := time.Now().UTC().Add(5 * 24 * time.Hour)
+	setARI(early)
+	due, source = read()
+	assertPlan(due, source, "ca", 5*24*time.Hour)
+	// A manual 14-day window starts 36 days from now, later than the suggestion.
+	api.call("PUT", fmt.Sprintf("/api/certificates/%d/renewal", id), map[string]any{"renew_before_days": 14}, 200)
+	due, source = read()
+	assertPlan(due, source, "ca", 5*24*time.Hour)
+	// A later CA suggestion loses to the manual window.
+	setARI(time.Now().UTC().Add(40 * 24 * time.Hour))
+	due, source = read()
+	assertPlan(due, source, "manual", 36*24*time.Hour)
+	// Back to the default window, which still beats a later suggestion.
+	api.call("PUT", fmt.Sprintf("/api/certificates/%d/renewal", id), map[string]any{"renew_before_days": nil}, 200)
+	due, source = read()
+	assertPlan(due, source, "default", 20*24*time.Hour)
 }
