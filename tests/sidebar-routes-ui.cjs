@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "sidebar-routes"} */
 /* Sidebar route fixture: production bundle, stubbed API.
    The sidebar is grouped by task from the design document: nine group
    entries, related pages as tabs inside their group, every current address

@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "saved-searches"} */
 /* Saved-search fixture: production bundle, stubbed API.
    Run BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/saved-searches-ui.cjs */
 const { chromium } = require("playwright");

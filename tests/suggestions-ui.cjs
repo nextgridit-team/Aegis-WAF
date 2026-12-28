@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "suggestions"} */
 /* Suggestions console fixture: production bundle, stubbed management API.
    Checks the open suggestion cards with copy-ready details, the prepared
    change, untrusted request text rendered as text, Mark done and Dismiss with

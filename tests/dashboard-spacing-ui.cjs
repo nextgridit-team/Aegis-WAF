@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "spacing"} */
 /* Dashboard spacing suite (issue #464): production bundle, stubbed management API.
 
    Renders every page at 1440 and 390 px in light and dark and asserts the shared
