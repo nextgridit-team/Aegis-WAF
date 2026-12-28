@@ -15,9 +15,10 @@ const formatSpecifierRunRule = 600201
 // formatSpecifierRunAttacks are values that hold a directly-adjacent run of
 // two or more printf-style conversion specifiers, in the spellings the rule
 // reads: runs of read conversions, a write conversion behind them, widths,
-// precisions, flags, positional indexes and length modifiers, and a run
-// that reaches the rule percent-encoded and decodes to the spelling as
-// written.
+// precisions, flags, positional indexes and length modifiers, argument-
+// supplied widths and precisions, the locale flags and conversion and
+// length characters of the wider C-family printf grammars, and a run that
+// reaches the rule percent-encoded and decodes to the spelling as written.
 var formatSpecifierRunAttacks = []string{
 	"note: %n%n%n overflow",
 	"%x%x%x%x%x%x%n",
@@ -29,6 +30,21 @@ var formatSpecifierRunAttacks = []string{
 	"count: %d%d items",
 	"%ld%ld",
 	"%253a%25n",
+	"%'d%'d%n",
+	"%*d%*d%n",
+	"%.*d%.*d%n",
+	"%*2$d%*3$s",
+	"%m%m",
+	"% d% d%n",
+	"%Id%Id%n",
+	"%F%F%F",
+	"%b%b%b",
+	"%B%B%B",
+	"%qd%qd%n",
+	"%ws%ws%n",
+	"%1$5d%2$5d",
+	"%1$.3d%2$.2d",
+	"%I64d%I64d%n",
 }
 
 // formatSpecifierRunOrdinaryText is ordinary text with single percent signs
@@ -52,6 +68,15 @@ var formatSpecifierRunOrdinaryText = []string{
 	"logger.info(\"%s has %d items\", name, count)",
 	"https%3A%2F%2Fexample.com%2Fpath",
 	"a%20b%20c",
+	// Ordinary text whose letters sit directly behind a percent sign in
+	// the shapes the wider C-family grammars read as a specifier: each keeps
+	// a single specifier separated from the next, so no adjacent run forms.
+	"Battery fell 98% within an hour.",
+	"Growth was 20% qoq this year.",
+	"Usage hit 95% I/O and 88% idle.",
+	"Roughly 5% below and 10% above target.",
+	"margin: 20% q/q and 30% y/y",
+	"10% d'énergie en plus",
 }
 
 // formatSpecifierRunNestedEncodedText is URL text one percent-encoding
@@ -189,6 +214,19 @@ func TestFormatSpecifierRunsSingleSpecifiersStayUncovered(t *testing.T) {
 			if request.name == "cookie encoded" {
 				continue
 			}
+			result, _ := inspectAdvisory(t, a, runtime, options, request.r)
+			if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
+				t.Errorf("%q, %s: rule matched: %v", value, request.name, result.RuleIDs)
+			}
+		}
+	}
+	// A conversion or length character of the wider C-family grammars keeps
+	// the same limit when digits lead the specifier: those bytes are
+	// percent-escape text with a letter behind it, so the member carries no
+	// weight in any placement, including the one that hands the value over
+	// with the outer layer still closed.
+	for _, value := range []string{"%3b%3b", "%3b%n", "%20b%20b", "%20B%20B", "%05b%05b", "%40m%40m", "%22qu%22qu", "%2B%2B"} {
+		for _, request := range formatSpecifierRunRequests(t, value) {
 			result, _ := inspectAdvisory(t, a, runtime, options, request.r)
 			if slices.Contains(result.RuleIDs, formatSpecifierRunRule) {
 				t.Errorf("%q, %s: rule matched: %v", value, request.name, result.RuleIDs)
