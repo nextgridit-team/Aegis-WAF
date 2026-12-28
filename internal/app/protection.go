@@ -549,7 +549,7 @@ func (a *App) saveProtection(w http.ResponseWriter, r *http.Request, i identity)
 			return e
 		}
 		if !exists {
-			return apiError{404, "application not found"}
+			return refusedAt(404, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 		}
 		if _, e := tx.Exec(r.Context(), "INSERT INTO protection_settings(site_id,settings) VALUES($1,$2) ON CONFLICT(site_id) DO UPDATE SET settings=excluded.settings", id, raw); e != nil {
 			return e

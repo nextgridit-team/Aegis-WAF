@@ -69,7 +69,7 @@ func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 // same white-space collapse, one line of Go: sha256 of
 // strings.Join(strings.Fields(contract), " ").
 func TestManagementContractTextUnchangedBySentenceSplit(t *testing.T) {
-	const before = "45c5d0d2285495ebddeb046bdf538a8c225123b97805ae852d07da4c6c7e3ed9"
+	const before = "7918f2041987ad2a5dfb139771cb841563ebe28fbaad01d22e8acd23cc120b81"
 	normalized := strings.Join(strings.Fields(agentManagementContract), " ")
 	sum := sha256.Sum256([]byte(normalized))
 	if got := fmt.Sprintf("%x", sum); got != before {

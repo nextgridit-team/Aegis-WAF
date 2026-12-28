@@ -443,7 +443,7 @@ func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) err
 	}
 	body.Name = strings.TrimSpace(body.Name)
 	if len(body.Name) < 1 || len(body.Name) > 120 {
-		return invalid("provide a feed name of 1–120 bytes")
+		return refused("provide a feed name of 1–120 bytes", refusalProblem{Code: codeInvalidValue, Field: "name", Limit: rangeLimit(1, 120), Hint: "give the feed a name of 1–120 bytes"})
 	}
 	if _, e := feedURL(body.URL); e != nil {
 		return e
@@ -455,7 +455,7 @@ func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) err
 			return e
 		}
 		if total >= 20 {
-			return apiError{409, "at most 20 rule feeds are supported"}
+			return refusedAt(409, "at most 20 rule feeds are supported", refusalProblem{Code: codeTooMany, Limit: maxLimit(20, "rule feeds"), Hint: "delete a rule feed before adding another"})
 		}
 		if body.SiteID == 0 {
 			var exists bool
@@ -463,19 +463,19 @@ func (a *App) createFeed(w http.ResponseWriter, r *http.Request, i identity) err
 				return e
 			}
 			if exists {
-				return apiError{409, "this workspace source is already configured"}
+				return refusedAt(409, "this workspace source is already configured", refusalProblem{Code: codeConflict, Field: "url", Received: body.URL, Hint: "use the existing feed or a different URL"})
 			}
 		}
 
 		var exists bool
 		if body.SiteID < 0 {
-			return invalid("invalid application scope")
+			return refused("invalid application scope", refusalProblem{Code: codeInvalidValue, Field: "site_id", Received: body.SiteID, Hint: "use 0 for the workspace or an existing application id"})
 		}
 		if e := tx.QueryRow(r.Context(), "SELECT $1::bigint=0 OR EXISTS(SELECT 1 FROM sites WHERE id=$1)", body.SiteID).Scan(&exists); e != nil {
 			return e
 		}
 		if !exists {
-			return invalid("choose an existing application")
+			return refused("choose an existing application", refusalProblem{Code: codeNotFound, Field: "site_id", Received: body.SiteID, Hint: "list applications and use an existing site_id"})
 		}
 		if e := tx.QueryRow(r.Context(), "INSERT INTO rule_feeds(name,url,site_id) VALUES($1,$2,nullif($3::bigint,0)) RETURNING id", body.Name, body.URL, body.SiteID).Scan(&id); e != nil {
 			return e
@@ -506,13 +506,13 @@ func (a *App) importFeed(w http.ResponseWriter, r *http.Request, i identity) err
 		var site int64
 		e := tx.QueryRow(ctx, "SELECT coalesce(site_id,0) FROM rule_feeds WHERE id=$1 FOR UPDATE", id).Scan(&site)
 		if errors.Is(e, pgx.ErrNoRows) {
-			return apiError{404, "feed not found"}
+			return refusedAt(404, "feed not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list rule feeds and use a current feed id"})
 		}
 		if e != nil {
 			return e
 		}
 		if site == 0 {
-			return invalid("workspace catalogue rules are selected directly in policy groups")
+			return refused("workspace catalogue rules are selected directly in policy groups", refusalProblem{Code: codeInvalidValue, Field: "id", Received: id, Hint: "select workspace catalogue rules in policy groups instead of importing them as drafts"})
 		}
 		rows, e := tx.Query(ctx, "SELECT entry_id,spec FROM rule_feed_items WHERE feed_id=$1 AND available AND spec IS DISTINCT FROM imported_spec ORDER BY entry_id", id)
 		if e != nil {

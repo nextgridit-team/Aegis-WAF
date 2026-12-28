@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -236,7 +237,7 @@ func readApplicationDeclarations(ctx context.Context, q rowQuerier, id int64) (a
 	var raw []byte
 	e := q.QueryRow(ctx, "SELECT a.declarations,coalesce(a.revision,0) FROM sites s LEFT JOIN application_declarations a ON a.site_id=s.id WHERE s.id=$1", id).Scan(&raw, &out.Revision)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return out, apiError{404, "application not found"}
+		return out, refusedAt(404, "application not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 	}
 	if e != nil {
 		return out, e
@@ -278,7 +279,7 @@ func (a *App) saveApplicationDeclarations(w http.ResponseWriter, r *http.Request
 			return err
 		}
 		if old.Revision != input.Revision {
-			return apiError{409, "field declarations changed; reload before saving"}
+			return refusedAt(409, "field declarations changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: input.Revision, Hint: fmt.Sprintf("field declarations are at revision %d; reload them and retry with that revision", old.Revision)})
 		}
 		raw, err := json.Marshal(declarations)
 		if err != nil {

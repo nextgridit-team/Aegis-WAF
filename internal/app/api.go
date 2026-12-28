@@ -39,16 +39,16 @@ func respond(w http.ResponseWriter, status int, v any) {
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) error {
 	if strings.Split(r.Header.Get("Content-Type"), ";")[0] != "application/json" {
-		return apiError{415, "Content-Type must be application/json"}
+		return refusedAt(415, "Content-Type must be application/json", refusalProblem{Code: codeInvalidValue, Field: "content_type", Hint: "send the request body as application/json"})
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
-		return invalid("invalid JSON request: " + decodeFailure(e))
+		return refused("invalid JSON request: "+decodeFailure(e), decodeProblem(e))
 	}
 	if e := d.Decode(new(any)); e != io.EOF {
-		return invalid("provide one JSON object")
+		return refused("provide one JSON object", refusalProblem{Code: codeInvalidValue, Field: "body", Hint: "send one JSON object"})
 	}
 	return nil
 }
@@ -594,7 +594,7 @@ func (a *App) listJobs(w http.ResponseWriter, r *http.Request, _ identity) error
 func resourceID(r *http.Request) (int64, error) {
 	id, e := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if e != nil || id < 1 {
-		return 0, invalid("invalid resource id")
+		return 0, refused("invalid resource id", refusalProblem{Code: codeInvalidValue, Field: "id", Hint: "use a positive integer id in the path"})
 	}
 	return id, nil
 }
@@ -635,7 +635,7 @@ func resolveInitialPolicyID(ctx context.Context, tx pgx.Tx, requested *int64) (i
 	var id *int64
 	e := tx.QueryRow(ctx, "SELECT policy_id FROM built_in_policies WHERE key=$1", baselineObservePolicyKey).Scan(&id)
 	if errors.Is(e, pgx.ErrNoRows) || (e == nil && id == nil) {
-		return 0, apiError{409, "the baseline Observe policy is unavailable; choose an initial policy or create the application without a policy"}
+		return 0, refusedAt(409, "the baseline Observe policy is unavailable; choose an initial policy or create the application without a policy", refusalProblem{Code: codeConflict, Field: "initial_policy_id", Hint: "choose an existing initial_policy_id or send 0 to create the application without a policy"})
 	}
 	if e != nil {
 		return 0, e
@@ -650,7 +650,7 @@ func assignInitialPolicy(ctx context.Context, tx pgx.Tx, siteID, policyID int64,
 	var raw []byte
 	e := tx.QueryRow(ctx, "SELECT revision,spec FROM policies WHERE id=$1 FOR UPDATE", policyID).Scan(&revision, &raw)
 	if errors.Is(e, pgx.ErrNoRows) {
-		return invalid("selected initial policy no longer exists")
+		return refused("selected initial policy no longer exists", refusalProblem{Code: codeNotFound, Field: "initial_policy_id", Received: policyID, Hint: "list policies and choose a current policy id"})
 	}
 	if e != nil {
 		return e
@@ -678,7 +678,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 	}
 	s := input.Site
 	if s.RecoveryPending || len(s.RecoveryDependencies) > 0 {
-		return invalid("recovery state is read-only; restore the missing dependencies or use the site recovery waiver route")
+		return refused("recovery state is read-only; restore the missing dependencies or use the site recovery waiver route", refusalProblem{Code: codeConflict, Field: "recovery_pending", Received: s.RecoveryPending, Hint: "omit recovery fields and restore dependencies or use the site recovery waiver route"})
 	}
 	if input.UpstreamTLS != nil {
 		s.UpstreamTLS = *input.UpstreamTLS
@@ -696,35 +696,39 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 		s.Technologies = []string{}
 	}
 	if input.InitialPolicyID != nil && (*input.InitialPolicyID < 0 || (r.Method != "POST" && *input.InitialPolicyID != 0)) {
-		return invalid("initial policy is only supported when creating an application")
+		return refused("initial policy is only supported when creating an application", refusalProblem{Code: codeInvalidValue, Field: "initial_policy_id", Received: *input.InitialPolicyID, Hint: "set initial_policy_id only when creating an application with POST /api/sites"})
 	}
 	if s.Headers != nil {
 		normalized, e := normalizeHeaders(*s.Headers)
 		if e != nil {
-			return e
+			return prefixedRefusal(e, "headers")
 		}
 		s.Headers = &normalized
 	}
 	if s.Protection != nil {
 		compiled, e := compileProtection(*s.Protection)
 		if e != nil {
-			return e
+			return prefixedRefusal(e, "protection")
 		}
 		s.Protection = &compiled.ProtectionSettings
 	}
 	if len(strings.TrimSpace(s.Name)) == 0 || len(s.Name) > 120 {
-		return invalid("site name must be 1–120 characters")
+		problem := refusalProblem{Code: codeMissingField, Field: "name", Hint: "give the application a name of 1–120 bytes"}
+		if len(s.Name) > 120 {
+			problem = refusalProblem{Code: codeTooLarge, Field: "name", Received: len(s.Name), Limit: maxLimit(120, "bytes"), Hint: "shorten the name to at most 120 bytes"}
+		}
+		return refused("site name must be 1–120 characters", problem)
 	}
 	var e error
 	s.Hostnames, e = domains(s.Hostnames)
 	if e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	if e = validateUpstream(s.Upstream); e != nil {
-		return invalid(e.Error())
+		return e
 	}
 	if s.RedirectHTTPS && s.CertificateID == nil {
-		return invalid("attach a valid certificate before enabling HTTPS redirect")
+		return refused("attach a valid certificate before enabling HTTPS redirect", refusalProblem{Code: codeMissingField, Field: "certificate_id", Hint: "attach a valid certificate or disable redirect_https"})
 	}
 	if r.Method == "PUT" {
 		s.ID, e = resourceID(r)
@@ -739,7 +743,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			var raw []byte
 			e := tx.QueryRow(r.Context(), "SELECT upstream_tls FROM sites WHERE id=$1", s.ID).Scan(&raw)
 			if errors.Is(e, pgx.ErrNoRows) {
-				return apiError{404, "site not found"}
+				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
 			if e != nil {
 				return e
@@ -753,7 +757,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			// an explicit empty list clears them.
 			e := tx.QueryRow(r.Context(), "SELECT technologies FROM sites WHERE id=$1", s.ID).Scan(&s.Technologies)
 			if errors.Is(e, pgx.ErrNoRows) {
-				return apiError{404, "site not found"}
+				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
 			if e != nil {
 				return e
@@ -769,7 +773,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 					return e
 				}
 				if pending {
-					return apiError{409, "application is recovery pending: missing " + recoverySummary(deps) + "; restore each missing dependency or waive it before enabling"}
+					return refusedAt(409, "application is recovery pending: missing "+recoverySummary(deps)+"; restore each missing dependency or waive it before enabling", refusalProblem{Code: codeConflict, Field: "enabled", Received: s.Enabled, Hint: "restore each missing dependency or waive it before enabling the application"})
 				}
 			}
 		}
@@ -787,7 +791,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 					}
 				}
 				if !found {
-					return invalid("update application access before removing its public hostname")
+					return refused("update application access before removing its public hostname", refusalProblem{Code: codeConflict, Field: "hostnames", Hint: "update application access to a new public_origin or keep the current hostname"})
 				}
 			}
 		}
@@ -795,17 +799,17 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 			var chain string
 			e := tx.QueryRow(r.Context(), "SELECT chain_pem FROM certificates WHERE id=$1", *s.CertificateID).Scan(&chain)
 			if errors.Is(e, pgx.ErrNoRows) {
-				return invalid("certificate not found")
+				return refused("certificate not found", refusalProblem{Code: codeNotFound, Field: "certificate_id", Received: *s.CertificateID, Hint: "list certificates and attach an existing certificate id"})
 			}
 			if e != nil {
 				return e
 			}
 			b, _ := pemLeaf(chain)
 			if b == nil || time.Now().Before(b.NotBefore) || !time.Now().Before(b.NotAfter) {
-				return invalid("attach a currently valid certificate")
+				return refused("attach a currently valid certificate", refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *s.CertificateID, Hint: "attach a certificate that is currently within its validity period"})
 			}
 			if e = covers(b, s.Hostnames); e != nil {
-				return invalid(e.Error())
+				return refused(e.Error(), refusalProblem{Code: codeInvalidValue, Field: "certificate_id", Received: *s.CertificateID, Hint: "choose a certificate whose DNS names cover every hostname, or update hostnames"})
 			}
 		}
 		for _, h := range s.Hostnames {
@@ -814,7 +818,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 				return e
 			}
 			if exists {
-				return apiError{409, "hostname is already assigned to another site"}
+				return refusedAt(409, "hostname is already assigned to another site", refusalProblem{Code: codeConflict, Field: "hostnames", Received: h, Hint: "remove the hostname from the other application first"})
 			}
 		}
 		if s.ID == 0 {
@@ -827,7 +831,7 @@ func (a *App) saveSite(w http.ResponseWriter, r *http.Request, i identity) error
 				return e
 			}
 			if tag.RowsAffected() == 0 {
-				return apiError{404, "site not found"}
+				return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: s.ID, Hint: "list applications to find a current application id"})
 			}
 		}
 		if _, e := tx.Exec(r.Context(), "DELETE FROM site_hosts WHERE site_id=$1", s.ID); e != nil {
@@ -897,7 +901,7 @@ func (a *App) deleteSite(w http.ResponseWriter, r *http.Request, i identity) err
 			return e
 		}
 		if tag.RowsAffected() == 0 {
-			return apiError{404, "site not found"}
+			return refusedAt(404, "site not found", refusalProblem{Code: codeNotFound, Field: "id", Received: id, Hint: "list applications to find a current application id"})
 		}
 		return audit(r.Context(), tx, i.Username, "site.deleted", strconv.FormatInt(id, 10))
 	})

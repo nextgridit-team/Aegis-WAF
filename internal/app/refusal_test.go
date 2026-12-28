@@ -445,3 +445,52 @@ func TestSimulationWithheldReceiptAndCoverageFields(t *testing.T) {
 		t.Fatalf("warning kept with tests sent: %v", testedSummary.Warnings)
 	}
 }
+
+// saveRefusalCase is one invalid management save the refusal contract test
+// sends: the method, path and body, the expected status, and the stable code
+// and field path the answer must carry.
+type saveRefusalCase struct {
+	Method string
+	Path   string
+	Body   any
+	Status int
+	Code   string
+	Field  string
+}
+
+func TestGuardedSaveHandlersCarryStableRefusalCodes(t *testing.T) {
+	_, api, _, site := refusalFixture(t)
+	protected := defaultProtection()
+	protected.Mode = "bogus"
+	var rate map[string]any
+	if e := json.Unmarshal(api.call("GET", "/api/rate-state", nil, 200), &rate); e != nil {
+		t.Fatal(e)
+	}
+	validRule := map[string]any{"schema_version": 1, "name": "Rule", "scope": map[string]any{"site_id": site}, "all": []any{map[string]any{"field": "path", "op": "prefix", "value": "/"}}, "action": "observe", "ttl_seconds": 60}
+	badRule := map[string]any{"schema_version": 1, "name": "Rule", "scope": map[string]any{"site_id": site}, "all": []any{}, "action": "observe", "ttl_seconds": 60}
+	cases := []saveRefusalCase{
+		{"PUT", fmt.Sprintf("/api/protection-settings/%d", site), protected, 400, codeInvalidValue, "mode"},
+		{"POST", "/api/sites", map[string]any{"name": "", "hostnames": []string{"save.test"}, "upstream": "http://127.0.0.1:9"}, 400, codeMissingField, "name"},
+		{"POST", "/api/sites", map[string]any{"name": "Save app", "hostnames": []string{"bad_host"}, "upstream": "http://127.0.0.1:9"}, 400, codeInvalidValue, "hostnames[0]"},
+		{"POST", "/api/sites", map[string]any{"name": "Save app", "hostnames": []string{"save.test"}, "upstream": "ftp://127.0.0.1:9"}, 400, codeInvalidValue, "upstream"},
+		{"POST", "/api/address-objects", map[string]string{"name": "Bad", "value": "not-an-ip"}, 400, codeInvalidValue, "value"},
+		{"PUT", fmt.Sprintf("/api/application-access/%d", site), map[string]any{"session_minutes": 1, "revision": 0}, 400, codeOutOfRange, "session_minutes"},
+		{"PUT", fmt.Sprintf("/api/application-declarations/%d", site), map[string]any{"revision": 99, "declarations": []any{}}, 409, codeConflict, "revision"},
+		{"PUT", fmt.Sprintf("/api/application-declarations/%d", site), map[string]any{"revision": 0, "declarations": []any{map[string]any{"path_prefix": "/x", "location": "bogus"}}}, 400, codeInvalidValue, "declarations.location"},
+		{"POST", "/api/temporary-blocks", map[string]any{"site_id": site, "ttl_seconds": 10, "reason": "test block"}, 400, codeOutOfRange, "ttl_seconds"},
+		{"POST", "/api/emergency-rules", map[string]any{"site_id": site, "rule_id": 0, "ttl_seconds": 600, "reason": "test rule"}, 400, codeMissingField, "rule_id"},
+		{"PUT", "/api/rules/999999", validRule, 404, codeNotFound, "id"},
+		{"PUT", "/api/rules/999999", badRule, 400, codeInvalidValue, "all"},
+		{"PUT", "/api/rate-state", map[string]any{"backend": "bogus", "revision": rate["revision"]}, 400, codeInvalidValue, "backend"},
+		{"POST", fmt.Sprintf("/api/sites/%d/api-contract", site), map[string]any{"document": map[string]any{}}, 400, codeInvalidValue, "document"},
+	}
+	for _, c := range cases {
+		got := decodeRefusalBody(t, string(api.call(c.Method, c.Path, c.Body, c.Status)))
+		if got.Code != c.Code || got.Field != c.Field {
+			t.Fatalf("%s %s refusal = %+v want code=%s field=%s", c.Method, c.Path, got, c.Code, c.Field)
+		}
+		if got.Hint == "" || got.Error == "" {
+			t.Fatalf("%s %s refusal missing hint or sentence: %+v", c.Method, c.Path, got)
+		}
+	}
+}

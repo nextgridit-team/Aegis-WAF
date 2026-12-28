@@ -360,3 +360,33 @@ func unknownFieldProblems(fields []string, allowed []string, inputProperties []s
 	}
 	return problems
 }
+
+// prefixedRefusal renames a refusal's field path when a shared normalizer
+// validates a nested object of the request (for example a site's protection
+// settings under "protection"); other errors pass through unchanged.
+func prefixedRefusal(e error, prefix string) error {
+	var re *refusalError
+	if !errors.As(e, &re) {
+		return e
+	}
+	out := *re
+	if out.refusal.Field != "" {
+		out.refusal.Field = prefix + "." + out.refusal.Field
+	}
+	if len(re.refusal.Problems) > 0 {
+		out.refusal.Problems = make([]refusalProblem, len(re.refusal.Problems))
+		for i, p := range re.refusal.Problems {
+			if p.Field != "" {
+				p.Field = prefix + "." + p.Field
+			}
+			out.refusal.Problems[i] = p
+		}
+	}
+	return &out
+}
+
+// contractDocumentRefusal reports one OpenAPI document parse refusal; the
+// document is the whole request payload, so the field path is "document".
+func contractDocumentRefusal(message string) error {
+	return refused(message, refusalProblem{Code: codeInvalidValue, Field: "document", Hint: "correct the OpenAPI document: " + message})
+}

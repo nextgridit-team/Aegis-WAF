@@ -77,7 +77,7 @@ func validateAgentAddresses(ctx context.Context, tx pgx.Tx) error {
 		if e = json.Unmarshal(raw, &s); e != nil {
 			return e
 		}
-		values, e := catalog.expand(s)
+		values, e := catalog.expand(s, "allowed_addresses")
 		if e != nil {
 			return apiError{409, "address entry is used by an active agent key; update or revoke the key first"}
 		}
@@ -295,7 +295,7 @@ func (a *App) authenticateAgent(r *http.Request, requireEnabled ...bool) (agentP
 	if e != nil {
 		return p, e
 	}
-	values, e := catalog.expand(selection)
+	values, e := catalog.expand(selection, "allowed_addresses")
 	if e != nil {
 		return p, e
 	}

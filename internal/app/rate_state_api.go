@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -22,17 +23,17 @@ func (a *App) candidateRateState(current storedRateState, input rateStateInput) 
 		return current, e
 	}
 	if len(input.Password) > 4096 {
-		return current, invalid("rate-state password too long")
+		return current, refused("rate-state password too long", refusalProblem{Code: codeTooLarge, Field: "password", Received: len(input.Password), Limit: maxLimit(4096, "bytes"), Hint: "use a password of at most 4096 bytes"})
 	}
 	if input.ClearPassword && input.Password != "" {
-		return current, invalid("provide a password or clear it")
+		return current, refused("provide a password or clear it", refusalProblem{Code: codeInvalidValue, Field: "password", Hint: "send a password or set clear_password, not both"})
 	}
 	if input.Revision != current.Revision {
-		return current, apiError{409, "rate state changed; reload before saving"}
+		return current, refusedAt(409, "rate state changed; reload before saving", refusalProblem{Code: codeConflict, Field: "revision", Received: input.Revision, Hint: fmt.Sprintf("rate state is at revision %d; reload it and retry with that revision", current.Revision)})
 	}
 	changed := settings.Address != current.Settings.Address || settings.Username != current.Settings.Username || settings.TLS != current.Settings.TLS
 	if changed && len(current.Cipher) > 0 && input.Password == "" && !input.ClearPassword {
-		return current, invalid("supply or explicitly clear credentials when changing the backend address, username or TLS")
+		return current, refused("supply or explicitly clear credentials when changing the backend address, username or TLS", refusalProblem{Code: codeMissingField, Field: "password", Hint: "supply the password again or set clear_password when changing the backend address, username or TLS"})
 	}
 	current.Settings = settings
 	if input.ClearPassword {
