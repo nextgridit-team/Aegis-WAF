@@ -85,13 +85,18 @@ always run in full.
 
 ## Complete browser suite before merge
 
-The complete browser suite (`tests/acme-browser.py`) is a required check that runs once, in the merge
-queue, on the merged result. A change requires it when it touches any file under `web/`, or
-`tests/browser.cjs`, or `tests/acme-browser.py`; `scripts/browser-scope.py` holds the rule and the
-merge-queue workflow runs its copy from the base commit. Other changes and pull requests report the
-`Complete browser suite` job as skipped, which GitHub counts as passed. A failed or cancelled run
-does not pass, and an unreadable file list or classification failure runs the suite instead of
-skipping it. The nightly browser workflow stays scheduled and on demand.
+The complete browser suite (`tests/acme-browser.py`) runs once, in the merge queue, on the merged
+result. A change runs it when it touches any file under `web/`, or `tests/browser.cjs`, or
+`tests/acme-browser.py`; `scripts/browser-scope.py` holds the rule and the merge-queue workflow runs
+its copy from the base commit. Other changes and pull requests report the `Complete browser suite`
+job as skipped, which GitHub counts as passed. A failed or cancelled run does not pass, and an
+unreadable file list or classification failure runs the suite instead of skipping it. The nightly
+browser workflow stays scheduled and on demand.
+
+The check is wired but is not a required check yet: the owner adds `Complete browser suite` to the
+merge queue's required checks after this change lands. The workflow must land first, because a
+required check that never reports blocks the queue; until the ruleset lists it, a failed or
+cancelled run does not block a merge.
 
 ## Tests the merge queue already passed
 

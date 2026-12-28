@@ -33,6 +33,7 @@ NIGHTLY = WORKFLOWS / "nightly-browser.yml"
 FIXTURE_SUITES = WORKFLOWS / "browser-suites.yml"
 VERIFICATION = _ROOT / "docs" / "verification.md"
 AGENT_WORKFLOW = _ROOT / "docs" / "agent-workflow.md"
+CHANGELOG_FRAGMENT = _ROOT / "changelog.d" / "970-complete-browser-suite-before-merge.md"
 PINNED = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 JOB_LINE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 
@@ -396,6 +397,14 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertIn(marker, workflow_doc)
         verification = VERIFICATION.read_text(encoding="utf-8")
         self.assertIn("Complete browser suite before merge", verification)
+        # The check is wired, not required by the ruleset yet; the docs and the
+        # fragment must say so and name the owner action that makes it required.
+        self.assertIn("not a required check yet", workflow_doc)
+        self.assertIn("owner adds `Complete browser suite`", workflow_doc)
+        fragment = CHANGELOG_FRAGMENT.read_text(encoding="utf-8")
+        self.assertNotIn("adds a required `Complete browser suite` check", fragment)
+        self.assertIn("wired but not required yet", fragment)
+        self.assertIn("owner adds `Complete browser suite`", fragment)
 
 
 class ClassificationStepTests(unittest.TestCase):
