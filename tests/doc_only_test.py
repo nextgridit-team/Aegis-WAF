@@ -464,6 +464,10 @@ class WorkflowWiringTests(unittest.TestCase):
             "community-rules.yml": ("validate",),
             "pr-integration.yml": (
                 "integration",
+                "integration-part-1",
+                "integration-part-2",
+                "integration-part-3",
+                "integration-part-4",
                 "matrix-part-1",
                 "matrix-part-2",
                 "matrix-part-3",

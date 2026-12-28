@@ -316,10 +316,10 @@ jobs:
     needs: [main-security-regressions, main-community-rules, main-browser-suites, merge-queue-passed]
     if: inputs.release_tag != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # The suite takes 15 to 35 minutes, depending on the runner; the 45-minute
-    # Go timeout leaves time for the goroutine dump, dashboard, image checks and
-    # registry upload. #932 lowers both again.
-    timeout-minutes: 75
+    # The race suite runs as four parts of at most 12 minutes each, followed
+    # by the dashboard build, image checks and registry upload, inside this
+    # 60-minute limit.
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -468,7 +468,7 @@ jobs:
           go vet ./...
       - name: PostgreSQL integration and race checks
         if: ${{ steps.rebuild.outputs.build == 'true' && needs.merge-queue-passed.outputs.integration != 'passed' }}
-        run: go test -race -count=1 -timeout=45m ./...
+        run: python3 tests/race_tests.py run
       - name: Complete matrix tests without race
         if: ${{ steps.rebuild.outputs.build == 'true' && needs.merge-queue-passed.outputs.matrices != 'passed' }}
         run: python3 tests/matrix_tests.py run
