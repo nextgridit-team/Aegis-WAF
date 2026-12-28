@@ -136,9 +136,9 @@ const assert = require("node:assert/strict"),
       },
     ];
     const saves = [];
-    let holdPolicies = false;
-    let policiesHeld = () => {};
-    let releasePolicies = () => {};
+    let holdPath = null;
+    let requestHeld = () => {};
+    let releaseHeld = () => {};
     await page.route("**/api/**", async (route) => {
       const request = route.request();
       const p = new URL(request.url()).pathname;
@@ -210,14 +210,10 @@ const assert = require("node:assert/strict"),
         );
         json = policies.find((item) => item.id === 1).rule_set_watch;
       }
-      if (
-        p === "/api/policies" &&
-        request.method() === "GET" &&
-        holdPolicies
-      ) {
-        holdPolicies = false;
-        policiesHeld();
-        await new Promise((resolve) => (releasePolicies = resolve));
+      if (holdPath && p === holdPath && request.method() === "GET") {
+        holdPath = null;
+        requestHeld();
+        await new Promise((resolve) => (releaseHeld = resolve));
       }
       await route.fulfill({ status, json });
     });
@@ -304,41 +300,65 @@ const assert = require("node:assert/strict"),
     await page.evaluate(() => {
       document.documentElement.dataset.theme = "light";
     });
-    // The page re-renders on its 4-second background poll; typed values stay.
-    // Hold the poll's policy response so the edits land while the render is
-    // awaiting it: the page must read the form after the response, not before.
-    holdPolicies = true;
-    await new Promise((resolve) => (policiesHeld = resolve));
-    await watchFor(1)
-      .getByRole("checkbox", { name: "Watch a newer rule set before switching" })
-      .check();
-    await watchFor(1).locator('input[name="rule-set-watch-window"]').fill("90");
-    await watchFor(1).locator('input[name="rule-set-watch-min"]').fill("5");
-    await watchFor(1)
-      .locator('select[name="rule-set-watch-result"]')
-      .selectOption("exact");
-    await page.evaluate(() => {
-      const box = document.querySelector('[data-rule-set-watch="1"]');
-      if (box) box.dataset.passMarker = "before";
-    });
-    releasePolicies();
-    await page.waitForFunction(
-      () => {
+    // The page re-renders on each background poll; typed values stay. Hold a
+    // poll response so the edits land while the render is awaiting it: the
+    // page must read the form after every response, not before. Hold the
+    // policy list first, then a section response beside it.
+    const editWhileHeld = async (heldPath, edits, want) => {
+      holdPath = heldPath;
+      await new Promise((resolve) => (requestHeld = resolve));
+      await edits();
+      await page.evaluate(() => {
         const box = document.querySelector('[data-rule-set-watch="1"]');
-        return (
-          box &&
-          box.dataset.passMarker !== "before" &&
-          box.querySelector('input[name="rule-set-watch-window"]')
-            ?.value === "90" &&
-          box.querySelector('input[name="rule-set-watch-min"]')?.value ===
-            "5" &&
-          box.querySelector('select[name="rule-set-watch-result"]')?.value ===
-            "exact"
-        );
-      },
-      null,
-      { timeout: 10000 },
+        if (box) box.dataset.passMarker = "before";
+      });
+      releaseHeld();
+      await page.waitForFunction(
+        (expected) => {
+          const box = document.querySelector('[data-rule-set-watch="1"]');
+          return (
+            box &&
+            box.dataset.passMarker !== "before" &&
+            box.querySelector('input[name="rule-set-watch-window"]')?.value ===
+              expected.window &&
+            box.querySelector('input[name="rule-set-watch-min"]')?.value ===
+              expected.min &&
+            box.querySelector('select[name="rule-set-watch-result"]')?.value ===
+              expected.result
+          );
+        },
+        want,
+        { timeout: 10000 },
+      );
+    };
+    const fillDraft = async (window, min, result) => {
+      await watchFor(1)
+        .getByRole("checkbox", { name: "Watch a newer rule set before switching" })
+        .check();
+      await watchFor(1)
+        .locator('input[name="rule-set-watch-window"]')
+        .fill(window);
+      await watchFor(1).locator('input[name="rule-set-watch-min"]').fill(min);
+      await watchFor(1)
+        .locator('select[name="rule-set-watch-result"]')
+        .selectOption(result);
+    };
+    await editWhileHeld(
+      "/api/policies",
+      () => fillDraft("90", "5", "exact"),
+      { window: "90", min: "5", result: "exact" },
     );
+    await editWhileHeld(
+      "/api/temporary-blocks",
+      () =>
+        watchFor(1)
+          .locator('input[name="rule-set-watch-window"]')
+          .fill("120"),
+      { window: "120", min: "5", result: "exact" },
+    );
+    await watchFor(1)
+      .locator('input[name="rule-set-watch-window"]')
+      .fill("90");
     assert.equal(
       await watchFor(1).locator('input[name="rule-set-watch-window"]').inputValue(),
       "90",
