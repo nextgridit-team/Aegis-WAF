@@ -154,7 +154,7 @@ const fixtures = {
     { id: 101, official: true, revision: 1, spec: { name: "Official guard" } },
     { id: 102, official: false, revision: 1, spec: { name: "Custom guard" } },
   ],
-  "/api/policy-capacity": { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
+  "/api/policy-capacity": { memory_budget: 536870912, estimated_bytes: 314572800, distinct: 1, engines: 1, evictions: 2, recompiles: 1, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
   "/api/policies": [policy],
   "/api/application-declarations/2": { revision: 1, declarations: [] },
   "/api/policies/7": policy,
@@ -378,8 +378,12 @@ const consoleErrors = [];
     await goto("dashboard", "mobile");
     await shot("18-dashboard-mobile");
     await page.setViewportSize({ width: 1440, height: 1000 });
+    // The fixture changes outside the app: reload after the hash move so the
+    // page starts with an empty shared read store and reads the empty list.
     fixtures["/api/sites"] = [];
     await goto("applications", "empty");
+    await page.reload();
+    await page.waitForTimeout(800);
     await shot("19-applications-empty");
 
     fs.writeFileSync(path.join(OUT, "focus-order.json"), JSON.stringify(focusSeq, null, 1));

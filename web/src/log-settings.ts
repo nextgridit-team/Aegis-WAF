@@ -1,3 +1,4 @@
+import type { ReadOptions } from "./data-store";
 import { esc } from "./ui";
 export type LogSettings = {
   retention_hours: number;
@@ -65,7 +66,12 @@ export function bindLogSettings(
   view: HTMLElement,
   s: LogSettings,
   c: {
-    api: <T>(p: string, m?: string, b?: unknown) => Promise<T>;
+    api: <T>(
+      p: string,
+      m?: string,
+      b?: unknown,
+      options?: ReadOptions,
+    ) => Promise<T>;
     formHandler: (
       id: string,
       submit: (data: FormData) => Promise<void>,
@@ -119,7 +125,9 @@ export function bindLogSettings(
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
-      const next = await c.api<LogSettings>("/log-settings");
+      const next = await c.api<LogSettings>("/log-settings", "GET", undefined, {
+        fresh: true,
+      });
       if (view.isConnected)
         view.querySelector<HTMLElement>("#log-retention-status")!.innerHTML =
           logStatusMarkup(next);
