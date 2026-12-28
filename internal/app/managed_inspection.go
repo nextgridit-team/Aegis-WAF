@@ -775,7 +775,7 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.xmlDocumentValues); reject {
 		return true, code
 	}
-	if len(outcome.documents) == 0 {
+	if len(outcome.documents) == 0 && d.options.GraphQLConfirmation != "on" {
 		return false, 0
 	}
 	var literals []decodeCandidate
@@ -786,6 +786,17 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 				literals = append(literals, decodeCandidate{name: key, field: "ARGS:" + key, chain: []string{"graphql_string"}, value: literal})
 			}
 		}
+	}
+	// The operations field of a multipart GraphQL upload carries the
+	// document inside JSON text (graphql_multipart_operations.go): its
+	// unwrapped literals join the same pass, without confirming anything.
+	if d.options.GraphQLConfirmation == "on" {
+		operations, fields := graphqlOperationsCandidates(d.transaction)
+		literals = append(literals, operations...)
+		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
+	}
+	if len(literals) == 0 {
+		return false, 0
 	}
 	sort.Strings(d.result.GraphQLFields)
 	return d.inspectCandidates(d.runtime.LiteralWAF, literals)
