@@ -116,16 +116,36 @@ func graphqlArguments(tx types.Transaction) (documents, confirmed map[string]*gr
 // what is confirmed, never what is inspected: a value written with an
 // escape is decoded only by the document's own grammar, so it is read here,
 // while without one the text stands in the value as it is and the main pass
-// reads it there. A value that does not parse is left to ordinary scoring.
+// reads it there. A value that does not parse is read by the lexer alone.
 func escapedDocument(key, value string) *graphqlDocument {
-	if !strings.Contains(value, `\`) || !strings.Contains(value, "{") {
+	if !escapedValue(value) {
 		return nil
 	}
 	literals, ok := parseGraphQL(value)
-	if !ok {
+	if ok {
+		return &graphqlDocument{key: key, literals: literals}
+	}
+	literals = escapedLiterals(value)
+	if len(literals) == 0 {
 		return nil
 	}
 	return &graphqlDocument{key: key, literals: literals}
+}
+
+// escapedValue reports whether a value holds a backslash and a brace: the
+// shortest test for a value that may hide text behind an escape, since an
+// executable document always carries a brace.
+func escapedValue(value string) bool {
+	return strings.Contains(value, `\`) && strings.Contains(value, "{")
+}
+
+// escapedValueLiterals reads the escaped literals of a value the document
+// parser refused, when it holds a backslash and a brace.
+func escapedValueLiterals(value string) []string {
+	if !escapedValue(value) {
+		return nil
+	}
+	return escapedLiterals(value)
 }
 
 // collectEscapedDocument adds the document an escaped value under a name
@@ -145,16 +165,23 @@ func collectEscapedDocument(documents map[string]*graphqlDocument, key, value st
 // graphqlArgumentDocuments reads one argument name's values: the document
 // holding the literals of each value that parsed, whether every value parsed
 // under a name the collection holds literally (a confirmed document), and
-// whether any value parsed at all.
+// whether any value was read for inspection at all — a value the parser
+// refuses still has the literals it wrote with an escape read by the lexer
+// alone, so a value is never left unread because it is invalid or large.
 func graphqlArgumentDocuments(keyed collection.Keyed, key string) (document *graphqlDocument, valid, parsed bool) {
 	document = &graphqlDocument{key: key}
 	literal := keyed.Get(key)
 	matches := keyed.FindString(key)
 	valid = len(literal) > 0 && len(literal) == len(matches)
 	for _, matchValue := range matches {
-		literals, ok := parseGraphQL(matchValue.Value())
+		value := matchValue.Value()
+		literals, ok := parseGraphQL(value)
 		if !ok {
 			valid = false
+			if escaped := escapedValueLiterals(value); len(escaped) > 0 {
+				parsed = true
+				document.literals = append(document.literals, escaped...)
+			}
 			continue
 		}
 		parsed = true
