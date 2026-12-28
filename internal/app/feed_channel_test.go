@@ -88,9 +88,30 @@ func TestV1ChannelServesSignedSchema4AtOldAddress(t *testing.T) {
 
 func TestV1ChannelRejectsUnsignedDescriptor(t *testing.T) {
 	descriptor, archive, _ := v1ChannelFixture(t)
-	_, _, _, _, _, e := channelTransport(descriptor, archive).fetchCatalogue(context.Background(), communityV1FeedURL, "")
+	var document map[string]any
+	if e := json.Unmarshal(descriptor, &document); e != nil {
+		t.Fatal(e)
+	}
+	delete(document, "signature")
+	unsigned, e := json.Marshal(document)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, _, _, _, e = channelTransport(unsigned, archive).fetchCatalogue(context.Background(), communityV1FeedURL, "")
 	if e == nil || !strings.Contains(e.Error(), "signature") {
 		t.Fatal("old official address accepted an unsigned descriptor", e)
+	}
+}
+
+// The stored channel must verify with the built-in trust root, as v1.0 installations read it.
+func TestV1ChannelStoredDescriptorIsSigned(t *testing.T) {
+	descriptor, archive, manifest := v1ChannelFixture(t)
+	got, items, _, _, _, e := channelTransport(descriptor, archive).fetchCatalogue(context.Background(), communityV1FeedURL, "")
+	if e != nil {
+		t.Fatal("the stored v1.0 channel is not accepted", e)
+	}
+	if got.SchemaVersion != 4 || len(items) != manifest.Package.RuleCount {
+		t.Fatal("the stored v1.0 channel returned the wrong release", got.SchemaVersion, len(items))
 	}
 }
 
