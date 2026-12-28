@@ -35,6 +35,7 @@ const assert = require("node:assert/strict"),
       }),
       errors = [],
       created = [],
+      edits = [],
       offer = { open: true, created: 0, dismissed: 0 },
       certificateOffer = { open: false, created: 0, dismissed: 0 },
       defaultRule = {
@@ -61,6 +62,31 @@ const assert = require("node:assert/strict"),
           window_minutes: 5,
           cooldown_minutes: 15,
           channel_ids: [4],
+        },
+        {
+          id: 6,
+          revision: 2,
+          name: "Fixed certificate days",
+          enabled: true,
+          kind: "certificate_expiry",
+          site_id: 0,
+          threshold: 14,
+          window_minutes: 5,
+          cooldown_minutes: 60,
+          channel_ids: [],
+        },
+        {
+          id: 7,
+          revision: 1,
+          name: "Scheduled certificate expiry",
+          enabled: true,
+          kind: "certificate_expiry",
+          site_id: 0,
+          threshold: 14,
+          window_minutes: 5,
+          cooldown_minutes: 60,
+          follows_renewal: true,
+          channel_ids: [],
         },
       ],
       inbox = [
@@ -147,6 +173,14 @@ const assert = require("node:assert/strict"),
           json = { id: 2 };
         } else json = rules;
       }
+      if (p.startsWith("/api/alert-rules/") && req.method() === "PUT") {
+        const id = Number(p.split("/").pop());
+        const body = req.postDataJSON();
+        edits.push({ id, body });
+        const index = rules.findIndex((r) => r.id === id);
+        if (index >= 0) rules[index] = { ...rules[index], ...body };
+        json = { ...body };
+      }
       if (p === "/api/alerts") json = inbox;
       if (p === "/api/alert-setup")
         json = {
@@ -223,6 +257,58 @@ const assert = require("node:assert/strict"),
       .filter({ hasText: "Unusual blocked requests" })
       .getByText("No destination — nobody is notified")
       .waitFor();
+    // The renewal-schedule option belongs to certificate rules only and an
+    // untouched save of a fixed-day rule leaves it out of the request body.
+    const ruleDialog = page.getByRole("dialog");
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Fixture blocks" })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    assert.equal(
+      await ruleDialog.locator('input[name="follows_renewal"]').isVisible(),
+      false,
+    );
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].id, 1);
+    assert.equal("follows_renewal" in edits[0].body, false);
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Fixed certificate days" })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    const renewalBox = ruleDialog.locator('input[name="follows_renewal"]');
+    assert.equal(await renewalBox.isVisible(), true);
+    assert.equal(await renewalBox.isChecked(), false);
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(edits.length, 2);
+    assert.equal(edits[1].id, 6);
+    assert.equal(edits[1].body.kind, "certificate_expiry");
+    assert.equal(edits[1].body.threshold, 14);
+    assert.equal("follows_renewal" in edits[1].body, false);
+    await page
+      .locator("tbody tr")
+      .filter({ hasText: "Scheduled certificate expiry" })
+      .getByRole("button", { name: "Edit", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    assert.equal(await renewalBox.isChecked(), true);
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(edits.length, 3);
+    assert.equal(edits[2].id, 7);
+    assert.equal(edits[2].body.follows_renewal, true);
     await page
       .getByRole("button", { name: "Add alert rule", exact: true })
       .click();
@@ -382,6 +468,31 @@ const assert = require("node:assert/strict"),
       .click();
     await certBanner.waitFor({ state: "detached" });
     assert.equal(certificateOffer.created, 1);
+    // A new certificate rule shows the renewal-schedule option and opts into
+    // following the renewal schedule by default.
+    await page.getByRole("button", { name: "Trigger rules", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Add alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor();
+    assert.equal(
+      await ruleDialog.locator('input[name="follows_renewal"]').isVisible(),
+      false,
+    );
+    await ruleDialog
+      .getByLabel("Trigger", { exact: true })
+      .selectOption("certificate_expiry");
+    const newRenewalBox = ruleDialog.locator('input[name="follows_renewal"]');
+    assert.equal(await newRenewalBox.isVisible(), true);
+    assert.equal(await newRenewalBox.isChecked(), true);
+    await ruleDialog.getByLabel("Name", { exact: true }).fill("Certificate watch");
+    await ruleDialog
+      .getByRole("button", { name: "Save alert rule", exact: true })
+      .click();
+    await ruleDialog.waitFor({ state: "detached" });
+    assert.equal(created.length, 4);
+    assert.equal(created[3].kind, "certificate_expiry");
+    assert.equal(created[3].follows_renewal, true);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 1000 });
       assert.ok(

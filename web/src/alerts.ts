@@ -379,6 +379,14 @@ export function makeAlertsPage(c: Context) {
       });
     }
     function editRule(rule?: Rule) {
+      const initialKind = rule?.kind || "blocked_volume";
+      const renewalApplies = initialKind === "certificate_expiry";
+      const renewalField = `<span id="follows-renewal-field"${renewalApplies ? "" : " hidden"}>${check(
+        "follows_renewal",
+        "Certificate expiration follows each certificate’s renewal schedule (ACME certificates alert when renewal is overdue; uploaded certificates use the threshold days or one-third of their lifetime, whichever is shorter)",
+        rule ? !!rule.follows_renewal : true,
+        renewalApplies ? "" : "disabled",
+      )}</span>`;
       c.openEditor(
         rule ? "Edit alert rule" : "Add alert rule",
         `<form id="alert-rule-form">${field("name", "Name", rule?.name || "", "text", 'required maxlength="120"')}<label class="field" for="alert-kind">Trigger</label><select id="alert-kind" name="kind">${Object.entries(
@@ -390,22 +398,30 @@ export function makeAlertsPage(c: Context) {
           )
           .join(
             "",
-          )}</select><label class="field" for="alert-site">Application</label><select id="alert-site" name="site_id"><option value="0">All applications</option>${sites.map((s) => `<option value="${s.id}" ${s.id === rule?.site_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>${field("threshold", "Threshold (count; days for certificate expiration, hours for feed staleness or growth; percent for storage pressure)", String(rule?.threshold || (rule?.kind === "storage_pressure" ? 80 : rule?.kind === "storage_growth" ? 24 : 10)), "number", 'required min="1" max="1000000"')}${field("critical_threshold", "Critical threshold (percent, storage pressure only)", rule?.critical_threshold ? String(rule.critical_threshold) : "90", "number", 'min="1" max="99"')}${check("follows_renewal", "Certificate expiration follows each certificate’s renewal schedule (ACME certificates alert when renewal is overdue; uploaded certificates use the threshold days or one-third of their lifetime, whichever is shorter)", rule?.follows_renewal ?? true)}${field("window_minutes", "Traffic window (minutes)", String(rule?.window_minutes || 5), "number", 'required min="1" max="60"')}${field("cooldown_minutes", "Notification cooldown (minutes)", String(rule?.cooldown_minutes || 15), "number", 'required min="1" max="10080"')}<small>Certificate expiration uses threshold days (1–90) and fires when any scoped certificate expires within that period; when renewal schedule is followed, an ACME certificate alerts only when renewal is overdue with no active job or it has expired, while uploaded certificates use the shorter of the threshold days and one-third of their lifetime. Feed staleness uses threshold hours (1–2160) and fires when a rule feed carries a sync error or has not succeeded within that period; the alert names each affected feed and why. ACME counts currently retrying jobs. Inspection saturation counts requests that skipped signature inspection because the inspection pool was full — observe policies allow uninspected traffic (fail-open) while block policies reject it with 503; either way signatures were not checked, so investigate capacity or a stuck upstream. Flood capacity counts requests admitted unmetered while the per-replica flood-limiter map was full — existing clients keep budgets; investigate an IP-spray. Management plaintext fires once while this replica serves the management interface plaintext on a non-loopback bind; it cannot be application-scoped and clears only with a loopback bind or TLS. Storage pressure uses threshold percent of the database volume in use (1–99, default warning 80) and critical_threshold (1–99, default critical 90); it applies to the whole deployment, goes unavailable without a readable volume folder, and clears once usage falls a small margin (5 points, halved below 10) below its threshold. Storage growth uses threshold hours to fill (1–8760) from the last hour of shared samples and clears once the forecast clears it by 25%. Traffic windows apply to volume triggers; cooldown applies to every trigger. New/updated rules evaluate recorded events from their saved start time.</small><fieldset><legend>Destinations</legend>${channels.map((ch) => check(`channel_${ch.id}`, ch.name, rule?.channel_ids.includes(ch.id) || false)).join("") || "<p>Create destinations to send notifications, or retain alerts in the inbox only.</p>"}</fieldset>${check("enabled", "Enable alert rule", rule?.enabled ?? true)}${actions("Save alert rule")}</form>`,
+          )}</select><label class="field" for="alert-site">Application</label><select id="alert-site" name="site_id"><option value="0">All applications</option>${sites.map((s) => `<option value="${s.id}" ${s.id === rule?.site_id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>${field("threshold", "Threshold (count; days for certificate expiration, hours for feed staleness or growth; percent for storage pressure)", String(rule?.threshold || (rule?.kind === "storage_pressure" ? 80 : rule?.kind === "storage_growth" ? 24 : 10)), "number", 'required min="1" max="1000000"')}${field("critical_threshold", "Critical threshold (percent, storage pressure only)", rule?.critical_threshold ? String(rule.critical_threshold) : "90", "number", 'min="1" max="99"')}${renewalField}${field("window_minutes", "Traffic window (minutes)", String(rule?.window_minutes || 5), "number", 'required min="1" max="60"')}${field("cooldown_minutes", "Notification cooldown (minutes)", String(rule?.cooldown_minutes || 15), "number", 'required min="1" max="10080"')}<small>Certificate expiration uses threshold days (1–90) and fires when any scoped certificate expires within that period; when renewal schedule is followed, an ACME certificate alerts only when renewal is overdue with no active job or it has expired, while uploaded certificates use the shorter of the threshold days and one-third of their lifetime. Feed staleness uses threshold hours (1–2160) and fires when a rule feed carries a sync error or has not succeeded within that period; the alert names each affected feed and why. ACME counts currently retrying jobs. Inspection saturation counts requests that skipped signature inspection because the inspection pool was full — observe policies allow uninspected traffic (fail-open) while block policies reject it with 503; either way signatures were not checked, so investigate capacity or a stuck upstream. Flood capacity counts requests admitted unmetered while the per-replica flood-limiter map was full — existing clients keep budgets; investigate an IP-spray. Management plaintext fires once while this replica serves the management interface plaintext on a non-loopback bind; it cannot be application-scoped and clears only with a loopback bind or TLS. Storage pressure uses threshold percent of the database volume in use (1–99, default warning 80) and critical_threshold (1–99, default critical 90); it applies to the whole deployment, goes unavailable without a readable volume folder, and clears once usage falls a small margin (5 points, halved below 10) below its threshold. Storage growth uses threshold hours to fill (1–8760) from the last hour of shared samples and clears once the forecast clears it by 25%. Traffic windows apply to volume triggers; cooldown applies to every trigger. New/updated rules evaluate recorded events from their saved start time.</small><fieldset><legend>Destinations</legend>${channels.map((ch) => check(`channel_${ch.id}`, ch.name, rule?.channel_ids.includes(ch.id) || false)).join("") || "<p>Create destinations to send notifications, or retain alerts in the inbox only.</p>"}</fieldset>${check("enabled", "Enable alert rule", rule?.enabled ?? true)}${actions("Save alert rule")}</form>`,
       );
-      if (!rule) {
-        const kind = document.querySelector<HTMLSelectElement>("#alert-kind");
-        const threshold =
-          document.querySelector<HTMLInputElement>("#alert-rule-form [name=threshold]");
-        if (kind && threshold) {
-          kind.addEventListener("change", () => {
+      const kind = document.querySelector<HTMLSelectElement>("#alert-kind");
+      const threshold =
+        document.querySelector<HTMLInputElement>("#alert-rule-form [name=threshold]");
+      const renewalBox =
+        document.querySelector<HTMLSpanElement>("#follows-renewal-field");
+      const renewalInput = renewalBox?.querySelector<HTMLInputElement>(
+        "input[name=follows_renewal]",
+      );
+      if (kind) {
+        kind.addEventListener("change", () => {
+          if (!rule && threshold) {
             threshold.value =
               kind.value === "storage_pressure"
                 ? "80"
                 : kind.value === "storage_growth"
                   ? "24"
                   : "10";
-          });
-        }
+          }
+          const applies = kind.value === "certificate_expiry";
+          if (renewalBox) renewalBox.hidden = !applies;
+          if (renewalInput) renewalInput.disabled = !applies;
+        });
       }
       c.formHandler("alert-rule-form", async (f) => {
         const kind = String(f.get("kind"));
