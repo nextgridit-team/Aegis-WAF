@@ -950,9 +950,8 @@ class PublishShellTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         return calls[0]
 
-    def test_descriptor_branch_carries_a_changelog_larger_than_one_argument(self):
-        changelog = "# Changelog\n" + "- An entry with \"quotes\", \\ and ümlauts.\n" * 6000
-        self.assertGreater(len(base64.b64encode(changelog.encode())), 131072, "larger than Linux allows for one argument")
+    def publish_descriptor(self, changelog, broken=""):
+        """Run the descriptor step in a small repository, the way GitHub runs it; 'broken' names a command that fails."""
         (self.root / "CHANGELOG.md").write_text(changelog, encoding="utf-8")
         (self.root / "changelog.d").mkdir()
         (self.root / "release-assets").mkdir()
@@ -960,18 +959,34 @@ class PublishShellTests(unittest.TestCase):
         for command in (["init", "-q"], ["add", "-A"],
                         ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "released"]):
             subprocess.run(["git", *command], cwd=self.root, check=True, capture_output=True)
-        self.write_stub("gh", 'case "$*" in *"--input -"*) cat > "$HOME/body.json" ;; *"--jq .sha"*) echo abc123 ;; esac\n')
+        self.write_stub("gh", 'case "$*" in *"--input "*) cp "${@: -1}" "$HOME/body.json" ;; *"--jq .sha"*) echo abc123 ;; esac\n')
+        if broken:
+            self.write_stub(broken, 'case "$*" in *release.json*) /usr/bin/base64 "$@"; exit ;; esac\nexit 1\n')
         step = find_step(RELEASE.read_text(), "Publish the signed descriptor branch for merge")
-        result = self.run_step(step, {
+        # GitHub runs a block without a shell setting with "bash -e": there a pipe hides a failure.
+        return self.run_step({**step, "run": "set -e\n" + step["run"]}, {
             "TAG": "v1.0.0", "SOURCE_SHA": REVISION, "GITHUB_REPOSITORY": "owner/repo", "GITHUB_SERVER_URL": "https://example.com",
         })
+
+    def test_descriptor_branch_carries_a_changelog_larger_than_one_argument(self):
+        changelog = "# Changelog\n" + "- An entry with \"quotes\", \\ and ümlauts.\n" * 6000
+        self.assertGreater(len(base64.b64encode(changelog.encode())), 131072, "larger than Linux allows for one argument")
+        result = self.publish_descriptor(changelog)
         self.assertEqual(result.returncode, 0, result.stderr)
         body = json.loads((self.root / "body.json").read_text())
-        self.assertEqual(sorted(body), ["branch", "content", "message", "sha"])
-        self.assertEqual((body["branch"], body["sha"]), ("release/v1.0.0", "abc123"))
-        self.assertEqual(base64.b64decode(body["content"], validate=True).decode(), changelog)
+        self.assertEqual(base64.b64decode(body.pop("content"), validate=True).decode(), changelog)
+        self.assertEqual(body, {"branch": "release/v1.0.0", "sha": "abc123",
+                                "message": "Assemble the changelog for v1.0.0 [skip ci]"})
         written = [call[4] for call in self.calls() if call[:4] == ["gh", "api", "-X", "PUT"]]
         self.assertEqual(written, [f"repos/owner/repo/contents/{path}" for path in ("rules/community/release.json", "CHANGELOG.md")])
+
+    def test_descriptor_branch_sends_no_changelog_when_encoding_fails(self):
+        for broken in ("base64", "jq"):
+            with self.subTest(broken=broken):
+                self.setUp()
+                result = self.publish_descriptor("# Changelog\n", broken)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.root / "body.json").exists(), "nothing may be sent")
 
     def test_candidate_release_is_a_prerelease_and_never_latest(self):
         call = self.release_create("v1.0.0-rc1", "true")
