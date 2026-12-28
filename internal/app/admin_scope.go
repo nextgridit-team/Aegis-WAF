@@ -116,7 +116,7 @@ var adminQuerySiteRoutes = map[string]bool{
 	"GET /api/access-logs": true, "GET /api/access-logs/export": true,
 	"GET /api/traffic-events": true, "GET /api/dashboard": true, "GET /api/live-traffic": true,
 	"GET /api/temporary-blocks": true, "GET /api/emergency-rules": true,
-	"GET /api/field-learning": true, "GET /api/field-learning/drafts": true, "GET /api/field-learning/decisions": true,
+	"GET /api/field-learning": true, "GET /api/field-learning/drafts": true, "GET /api/field-learning/decisions": true, "GET /api/field-learning/drift": true,
 }
 
 // adminScopedReadRoutes are reads that apply the caller's application scope
