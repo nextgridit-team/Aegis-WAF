@@ -500,6 +500,12 @@ const assert = require("node:assert/strict"),
     await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
     const rulesTable = page.getByRole("region", { name: "Rules", exact: true });
     const ruleModes = rulesTable.locator("tbody tr td:nth-child(3) .status--mode");
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(
+          '[role="region"][aria-label="Rules"] tbody tr td:nth-child(3) .status--mode',
+        ).length === 2,
+    );
     assert.equal(await ruleModes.count(), 2, "rule Observe and Block statuses use the shared mode component");
     const ruleModeByKey = {};
     for (let index = 0; index < 2; index++) {

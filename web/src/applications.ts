@@ -15,6 +15,14 @@ import type { Report } from "./dashboard";
 import { defaultProtection } from "./dashboard";
 import { APIError } from "./api-error";
 import {
+  classifyFailure,
+  failureDetail,
+  loadArray,
+  logFailure,
+  type FailureKind,
+  UserError,
+} from "./failure";
+import {
   emptyProtectionTotals,
   protectionFixButtons,
   protectionLabels,
@@ -172,11 +180,12 @@ export function makeApplications(c: Context) {
   async function mount(view: HTMLElement, id?: number) {
     const state = c.state();
     let policies: Policy[] | null = null;
-    try {
-      policies = await c.api<Policy[]>("/policies");
-    } catch (error) {
-      if (error instanceof APIError && error.status === 401) throw error;
-    }
+    let policiesFailure: FailureKind | null = null;
+    const policiesResult = await loadArray("Assigned policy details", () =>
+      c.api<Policy[]>("/policies"),
+    );
+    if (policiesResult.ok) policies = policiesResult.value;
+    else policiesFailure = policiesResult.kind;
     if (!view.isConnected) return;
     const policyFor = (b: PolicySummary) =>
       policies?.find((p) => p.id === b.id && p.revision === b.revision);
@@ -251,8 +260,8 @@ export function makeApplications(c: Context) {
         view.innerHTML = `${link("#applications", "All applications")}<section class="empty-state"><h1>Application unavailable</h1><p>It may have been removed. Return to the application list to continue.</p></section>`;
         return;
       }
-      let declarations: FieldDeclaration[] = [],
-        declarationsUnavailable = false;
+      let declarations: FieldDeclaration[] = [];
+      let declarationsFailure: FailureKind | null = null;
       try {
         const current = await c.api<{
           revision: number;
@@ -261,7 +270,8 @@ export function makeApplications(c: Context) {
         declarations = current.declarations || [];
       } catch (error) {
         if (error instanceof APIError && error.status === 401) throw error;
-        declarationsUnavailable = true;
+        declarationsFailure = classifyFailure(error);
+        logFailure("Field declarations", error);
       }
       if (!view.isConnected) return;
       const tls = certificateStatus(site, certFor(site)),
@@ -295,8 +305,8 @@ export function makeApplications(c: Context) {
         <div class="application-detail-grid"><section class="application-panel" id="application-routing" tabindex="-1"><div class="section-heading"><h2>Routing &amp; TLS</h2>${button("edit-site", "Edit routing", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Public domains</dt><dd>${site.hostnames.map(esc).join("<br>")}</dd></div><div><dt>Upstream</dt><dd class="domain">${esc(site.upstream)}</dd></div><div><dt>Certificate</dt><dd>${esc(certFor(site)?.name || "None assigned")}<small>${esc(tls.note)}</small></dd></div><div><dt>Application access</dt><dd>${site.access_required ? "Sign-in required" : "Public"}<small>${link(`#application-access?site_id=${site.id}`, "Configure access")}</small></dd></div><div><dt>HTTP behavior</dt><dd>${site.redirect_https ? "Redirect to HTTPS" : "HTTP allowed"}</dd></div></dl><p class="muted">Routing enabled describes saved configuration. Use Test upstream in Edit routing to check connectivity; it does not verify public DNS.</p></section>
         <section class="application-panel"><div class="section-heading"><h2>Client identity &amp; exemptions</h2>${button("edit-site", "Review settings", "secondary compact", site.id)}</div><dl class="application-facts"><div><dt>Client IP source</dt><dd>${local.trusted_proxies?.length || selectionCount(local.trusted_addresses) ? esc(local.client_ip_header || "x-forwarded-for") : "Direct connection peer"}</dd></div><div><dt>Trusted proxies</dt><dd>${local.trusted_proxies?.map(esc).join(", ") || "No inline ranges"}<small>${selectionCount(local.trusted_addresses)} address selections</small></dd></div><div><dt>Bot / flood exemptions</dt><dd>${exemptionCount ? `${exemptionCount} ranges / address selections` : "None configured"}</dd></div></dl><p class="muted">Exempt clients can bypass individual components. CIDR policy selection requires a reliable client identity.</p></section></div>
         <section class="application-panel" id="application-declarations" tabindex="-1"><div class="section-heading"><h2>Field declarations</h2>${button("edit-declarations", "Edit declarations", "secondary compact", site.id)}</div>${
-          declarationsUnavailable
-            ? '<div class="simple-empty">Declarations could not be loaded. Refresh to try again.</div>'
+          declarationsFailure
+            ? `<div class="simple-empty" data-section-state="error" data-failure-kind="${declarationsFailure}" role="alert">Declarations could not be loaded. ${failureDetail(declarationsFailure)} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
             : declarations.length
               ? table(
                   ["Path prefix", "Location", "Field", "Content type"],
@@ -313,7 +323,7 @@ export function makeApplications(c: Context) {
         <section class="application-panel" id="application-protection" tabindex="-1"><div class="section-heading"><div><h2>Assigned policy details</h2><p class="muted">Effective component modes from saved policies. Smaller priorities match first; assignments sharing a scope stack and compose; Observe caps blocking.</p></div>${link("#policies", "Manage assignments")}</div>
         ${
           policies === null
-            ? '<div class="simple-empty">Protection could not be loaded. Refresh to try again.</div>'
+            ? `<div class="simple-empty" data-section-state="error" data-failure-kind="${policiesFailure ?? "internal"}" role="alert">Protection could not be loaded. ${failureDetail(policiesFailure ?? "internal")} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div>`
             : assigned.length
               ? assigned
                   .map((b) => {
@@ -392,11 +402,13 @@ export function makeApplications(c: Context) {
           }`;
       } catch (error) {
         if (error instanceof APIError && error.status === 401) throw error;
+        const trafficFailure = classifyFailure(error);
+        logFailure("Recent traffic", error);
         if (activity.isConnected)
           activity.textContent =
             "Recorded traffic is unavailable. Refresh to try again.";
         if (target.isConnected)
-          target.innerHTML = `<h2>Traffic unavailable</h2><p>Request data could not be loaded. Your saved settings are shown above.</p>${button("refresh", "Retry", "secondary")}`;
+          target.innerHTML = `<div data-section-state="error" data-failure-kind="${trafficFailure}" role="alert"><h2>Traffic unavailable</h2><p>Request data could not be loaded. ${failureDetail(trafficFailure)} Your saved settings are shown above.</p>${button("refresh", "Retry", "secondary")}</div>`;
       } finally {
         target.removeAttribute("aria-busy");
       }
@@ -422,14 +434,14 @@ export function makeApplications(c: Context) {
     const select = view.querySelector<HTMLSelectElement>(
       "#application-filter",
     )!;
-    const protectionSelect = view.querySelector<HTMLSelectElement>(
-      "#protection-filter",
-    )!;
+    const protectionSelect =
+      view.querySelector<HTMLSelectElement>("#protection-filter")!;
     const initialProtection = new URLSearchParams(
       location.hash.split("?")[1] || "",
     ).get("protection");
     protectionFilter =
-      initialProtection && (protectionStates as string[]).includes(initialProtection)
+      initialProtection &&
+      (protectionStates as string[]).includes(initialProtection)
         ? initialProtection
         : "all";
     select.value = filter;
@@ -477,13 +489,7 @@ export function makeApplications(c: Context) {
         });
       view.querySelector("#application-list")!.innerHTML = shown.length
         ? table(
-            [
-              "Application",
-              "Routing & TLS",
-              "Protection",
-              "Attention",
-              "",
-            ],
+            ["Application", "Routing & TLS", "Protection", "Attention", ""],
             shown.map((s) => {
               const tls = certificateStatus(s, certFor(s)),
                 attention = issues(s);
@@ -531,7 +537,7 @@ export function makeApplications(c: Context) {
       try {
         parsed = JSON.parse(String(f.get("declarations") || "[]"));
       } catch {
-        throw new Error("Declarations must be valid JSON.");
+        throw new UserError("Declarations must be valid JSON.");
       }
       await c.api(`/application-declarations/${site.id}`, "PUT", {
         declarations: parsed,
@@ -554,7 +560,8 @@ export function makeApplications(c: Context) {
     );
     c.formHandler("recovery-form", async (f) => {
       const kinds = f.getAll("kind").map(String);
-      if (!kinds.length) throw new Error("Select at least one item to waive.");
+      if (!kinds.length)
+        throw new UserError("Select at least one item to waive.");
       await c.api(`/sites/${site.id}/recovery/waive`, "POST", {
         reason: String(f.get("reason") || ""),
         kinds,

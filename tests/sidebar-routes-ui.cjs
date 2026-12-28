@@ -295,6 +295,11 @@ const groupCurrentValue = (group, id) =>
       await page
         .getByRole("heading", { name: firstLabel, exact: true })
         .waitFor();
+      await page.waitForFunction(
+        () =>
+          !document.querySelector("#view .loading") &&
+          document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+      );
       for (const [id, label] of group.pages) {
         if (id !== firstId) {
           await groupTabs()
@@ -303,6 +308,11 @@ const groupCurrentValue = (group, id) =>
           await page
             .getByRole("heading", { name: label, exact: true })
             .waitFor();
+          await page.waitForFunction(
+            () =>
+              !document.querySelector("#view .loading") &&
+              document.querySelector("#dashboard-data")?.getAttribute("aria-busy") !== "true",
+          );
         }
         assert.equal(
           await page.evaluate(() => location.hash),
