@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -775,7 +776,7 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 	if reject, code := d.inspectCandidates(d.runtime.LiteralWAF, outcome.xmlDocumentValues); reject {
 		return true, code
 	}
-	if len(outcome.documents) == 0 {
+	if len(outcome.documents) == 0 && d.options.GraphQLConfirmation != "on" {
 		return false, 0
 	}
 	var literals []decodeCandidate
@@ -787,7 +788,22 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 			}
 		}
 	}
+	// The operations field of a multipart GraphQL upload carries the
+	// document inside JSON text (graphql_multipart_operations.go): its
+	// unwrapped literals join the same pass, without confirming anything.
+	// Like every other channel of this pass, it runs only when the set
+	// carries the inbound blocking evaluation the literal engine hangs
+	// from (compileLiteralEngines, decideThreshold).
+	if d.options.GraphQLConfirmation == "on" && d.runtime.HasBlockingRule {
+		operations, fields := graphqlOperationsCandidates(d.transaction)
+		literals = append(literals, operations...)
+		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
+	}
+	// The documents loop above and the operations-field reader can both
+	// name the same argument: the list is operator-facing, so it keeps one
+	// entry per argument it read.
 	sort.Strings(d.result.GraphQLFields)
+	d.result.GraphQLFields = slices.Compact(d.result.GraphQLFields)
 	return d.inspectCandidates(d.runtime.LiteralWAF, literals)
 }
 
