@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -136,6 +137,76 @@ func TestGraphQLOperationsFieldVariablesInspected(t *testing.T) {
 	}
 }
 
+// TestGraphQLOperationsFieldRepeatedMembersInspected drives the operations
+// field with objects that write a member name more than once: the literals
+// of every query member's document are inspected, whatever position the
+// member sits in, in every placement the field can arrive in.
+func TestGraphQLOperationsFieldRepeatedMembersInspected(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	// The quiet payload's escaped raw text trips no rule on its own, so the
+	// refusal can only come from the literal pass.
+	quiet, err := json.Marshal(graphqlLiteralDocument("query", graphqlLiteralEscape("a' OR 2=2 -- ", "braced")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := json.Marshal(`query { station(name: "North Observatory") { id } }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]string{
+		"payload before an ordinary member":   `{"query": ` + string(quiet) + `, "query": ` + string(ordinary) + `}`,
+		"payload between ordinary members":    `{"query": ` + string(ordinary) + `, "query": ` + string(quiet) + `, "query": ` + string(ordinary) + `}`,
+		"payload before an unparsable member": `{"query": ` + string(quiet) + `, "query": "not a document"}`,
+		"batched object with repeated member": `[{"query": ` + string(ordinary) + `}, {"query": ` + string(quiet) + `, "query": ` + string(ordinary) + `}]`,
+	} {
+		body := graphqlOperationsBody(
+			[2]string{"operations", value},
+			[2]string{"map", "{}"},
+		)
+		for _, placement := range []struct {
+			name, method, target, contentType, body string
+		}{
+			{"multipart", "POST", "/gql", "multipart/form-data; boundary=b886", body},
+			{"urlencoded form", "POST", "/gql", "application/x-www-form-urlencoded", "operations=" + url.QueryEscape(value) + "&map=%7B%7D"},
+			{"query string", "GET", "/gql?operations=" + url.QueryEscape(value), "", ""},
+		} {
+			result, blocked, status := a.inspectManaged(runtime, options, decodeRequest(placement.method, placement.target, placement.contentType, placement.body, nil), ip)
+			graphqlOperationsRefused(t, name+"/"+placement.name, graphqlOperationsOutcome{result: result, blocked: blocked, status: status})
+		}
+	}
+}
+
+// TestGraphQLOperationsFieldRepeatedVariablesInspected drives the text
+// values of variables members an operations object writes more than once,
+// and of variables objects that repeat a member name: in Observe, where
+// nothing short-circuits, the literal pass's own evidence shows every one
+// of the values was inspected.
+func TestGraphQLOperationsFieldRepeatedVariablesInspected(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	observe, observeRuntime, observeOptions := decodeRuntime(t, "observe", nil)
+	document := `query Search($term: String!) { search(term: $term) { id } }`
+	for name, value := range map[string]string{
+		"repeated variables member":      `{"query": "` + document + `", "variables": {"term": "a' OR 2=2 -- "}, "variables": {}}`,
+		"repeated name inside variables": `{"query": "` + document + `", "variables": {"term": "plain value", "term": "a' OR 2=2 -- "}}`,
+	} {
+		body := graphqlOperationsBody(
+			[2]string{"operations", value},
+			[2]string{"map", "{}"},
+		)
+		result, blocked, _ := observe.inspectManaged(observeRuntime, observeOptions, decodeRequest("POST", "/gql", "multipart/form-data; boundary=b886", body, nil), ip)
+		if blocked {
+			t.Errorf("%s: observe refused a request it should record: %+v", name, result)
+		}
+		if !slices.ContainsFunc(result.Decoded, func(d decodedField) bool { return d.Chain[0] == "graphql_operations" }) {
+			t.Errorf("%s: variables text value left uninspected: %+v", name, result.Decoded)
+		}
+		if !slices.Contains(result.GraphQLFields, "ARGS:operations") {
+			t.Errorf("%s: operations field not named in graphql_fields: %v", name, result.GraphQLFields)
+		}
+	}
+}
+
 // TestGraphQLOperationsFieldLiteralInspectionAllowsOrdinaryUploads pins the
 // benign direction: ordinary multipart GraphQL uploads — a file mutation with
 // its map, a search with variables, a benign string literal in the query
@@ -166,6 +237,16 @@ func TestGraphQLOperationsFieldLiteralInspectionAllowsOrdinaryUploads(t *testing
 		},
 		"apostrophe in variables": {
 			graphqlJSON(t, map[string]any{"query": document0(), "variables": map[string]any{"term": "it's the user's own display name"}}),
+			[][2]string{{"map", "{}"}},
+			true,
+		},
+		"repeated query members": {
+			`{"query": "query { station(name: \"North Observatory\") { id } }", "query": "query { station(name: \"South Station\") { id } }"}`,
+			[][2]string{{"map", "{}"}},
+			true,
+		},
+		"repeated variables members": {
+			`{"query": "query Search($term: String!) { search(term: $term) { id } }", "variables": {"term": "Gardener and amateur astronomer in the north."}, "variables": {}}`,
 			[][2]string{{"map", "{}"}},
 			true,
 		},
