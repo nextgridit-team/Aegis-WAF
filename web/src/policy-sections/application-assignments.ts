@@ -1,4 +1,5 @@
 import { groups } from "./groups";
+import { UserError } from "../failure";
 import type {
   Assignment,
   PolicyFormContext,
@@ -69,7 +70,7 @@ export function mount(
           .value.split(/[\s,]+/)
           .filter(Boolean);
         if (specific && !cidrs.length)
-          throw new Error(
+          throw new UserError(
             "Enter at least one IP or CIDR for a scoped assignment.",
           );
         return {

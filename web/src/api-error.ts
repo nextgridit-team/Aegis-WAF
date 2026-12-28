@@ -4,5 +4,17 @@ export class APIError extends Error {
     public status: number,
   ) {
     super(message);
+    this.name = "APIError";
+  }
+}
+
+// A request that never produced an HTTP answer from the gateway: a network
+// failure, a timeout or an unreachable server. The original error is kept as
+// the cause for console logging and never shown to the operator.
+export class GatewayUnavailableError extends Error {
+  constructor(cause: unknown) {
+    super("The gateway could not be reached.");
+    this.name = "GatewayUnavailableError";
+    this.cause = cause;
   }
 }

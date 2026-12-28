@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestGraphQLBracedEscapesReadAtAnyDigitCount drives braced escapes written
@@ -51,39 +50,37 @@ func TestGraphQLBracedEscapesReadAtAnyDigitCount(t *testing.T) {
 
 // TestGraphQLBracedEscapeReadIsBounded pins the work bound of the braced
 // escape read: the scan stops at the first byte that is no digit, so a
-// value of unclosed escapes is read in one pass over its bytes. The guard
-// is that work bound, not a clock figure: this size reads in well under a
-// tenth of a second when the pass is linear, while a read that searched the
-// rest of the value for a closing brace at every escape would need orders
-// of magnitude longer than the deadline.
+// value of unclosed escapes is read in one pass over its bytes. The proof
+// counts the bytes the read examines instead of comparing elapsed time, so
+// a busy computer cannot inflate it: each unclosed escape is refused from
+// its first byte, while a read that searched the rest of the value for a
+// closing brace at every escape would examine the rest of the value once
+// per escape.
 func TestGraphQLBracedEscapeReadIsBounded(t *testing.T) {
-	value := `{ f(text: "` + strings.Repeat(`\u{`, 1400*1024) + `") }`
-	done := make(chan []string, 1)
-	start := time.Now()
-	go func() { done <- escapedLiterals(value) }()
-	select {
-	case literals := <-done:
-		if len(literals) != 1 {
-			t.Fatalf("an unterminated string holds one literal: %d", len(literals))
-		}
-		if elapsed := time.Since(start); elapsed > 2*time.Second {
-			t.Errorf("reading %d bytes of unclosed braced escapes took %v; the read must be one pass over the bytes", len(value), elapsed)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatalf("reading %d bytes of unclosed braced escapes did not finish; the read must be one pass over the bytes", len(value))
+	const escapes = 2_000
+	value := `{ f(text: "` + strings.Repeat(`\u{`, escapes) + `") }`
+	scan := &escapeScan{}
+	if literals := escapedLiterals(value, scan); len(literals) != 1 {
+		t.Fatalf("an unterminated string holds one literal: %d", len(literals))
+	}
+	if scan.bracedBytes < escapes {
+		t.Fatalf("reading %d unclosed escapes examined %d bytes; each escape must be examined", escapes, scan.bracedBytes)
+	}
+	if scan.bracedBytes > 2*escapes {
+		t.Fatalf("reading %d unclosed escapes examined %d bytes; the read must stop at the first non-digit", escapes, scan.bracedBytes)
 	}
 	// A closed escape with more digits than a code point holds decodes to
 	// its value, and shapes the grammar refuses are refused.
-	if r, _, ok := bracedHexEscape(`{`+strings.Repeat("0", 18)+`27}`, 0); !ok || r != 0x27 {
+	if r, _, ok := bracedHexEscape(`{`+strings.Repeat("0", 18)+`27}`, 0, nil); !ok || r != 0x27 {
 		t.Errorf("a twenty-digit braced escape of value 0x27 must decode: r=%#x ok=%v", r, ok)
 	}
-	if _, _, ok := bracedHexEscape(`{110000}`, 0); ok {
+	if _, _, ok := bracedHexEscape(`{110000}`, 0, nil); ok {
 		t.Error("a braced escape past the rune range must be refused")
 	}
-	if _, _, ok := bracedHexEscape(`{`, 0); ok {
+	if _, _, ok := bracedHexEscape(`{`, 0, nil); ok {
 		t.Error("an unclosed braced escape must be refused")
 	}
-	if _, _, ok := bracedHexEscape(`{g`, 0); ok {
+	if _, _, ok := bracedHexEscape(`{g`, 0, nil); ok {
 		t.Error("a braced escape with no digit must be refused")
 	}
 }
