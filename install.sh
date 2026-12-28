@@ -20,6 +20,21 @@ set_defaults() {
     AEGIS_DEFAULT_VERSION="latest"
     AEGIS_ACTION="install"
     AEGIS_PLATFORM=""
+    AEGIS_TARGET=""
+    AEGIS_ASSUME_YES=0
+    AEGIS_NAMESPACE="aegis-waf"
+    AEGIS_PORTS_SET=0
+    AEGIS_CLUSTER_CLI=""
+    AEGIS_CLUSTER_LABEL=""
+    AEGIS_CLUSTER_KIND=""
+    AEGIS_CONTEXT=""
+    AEGIS_CLUSTER=""
+    AEGIS_CLUSTER_EXISTING=0
+    AEGIS_CLUSTER_SECRET_EXISTS=0
+    AEGIS_LOCAL_KEYS=0
+    AEGIS_HINT_KIND=""
+    AEGIS_HINT_CONTEXT=""
+    AEGIS_HINT_OPTION=""
     AEGIS_DIR_ARG=""
     AEGIS_VERSION=""
     AEGIS_FILE_REF=""
@@ -51,23 +66,28 @@ set_defaults() {
 
 usage() {
     printf '%s\n' \
-        "Install Aegis WAF with Docker, create its keys and start it." \
+        "Install Aegis WAF with Docker or into a Kubernetes, OKD or OpenShift cluster, create its keys and start it." \
         "" \
         "Usage: sh install.sh [options]" \
         "" \
         "  --dir <folder>            Install folder (default: ~/aegis-waf)" \
         "  --version <tag>           Image tag to install (default: latest)" \
-        "  --http-port <port>        Host port for web traffic (default: 80)" \
-        "  --https-port <port>       Host port for secure web traffic (default: 443)" \
-        "  --management-port <port>  Host port for the dashboard (default: 9090)" \
-        "  --local-only              Keep the dashboard on this computer (default: on the local network)" \
+        "  --target <platform>       docker, kubernetes, okd or openshift (default: Docker when available)" \
+        "  --yes                     Do not ask before installing into a cluster" \
+        "  --http-port <port>        Host port for web traffic, Docker only (default: 80)" \
+        "  --https-port <port>       Host port for secure web traffic, Docker only (default: 443)" \
+        "  --management-port <port>  Host port for the dashboard, Docker only (default: 9090)" \
+        "  --local-only              Keep the docker dashboard on this computer (default: on the local network)" \
         "  --dry-run                 Show what would happen and change nothing" \
         "  -h, --help                Show this help" \
         "" \
-        "It downloads compose.yaml for one build into the folder, creates the keys in" \
-        "secrets/ and starts Aegis. It does not install Docker and never uses sudo." \
-        "The dashboard is served over HTTPS on a private network address, or on localhost" \
-        "when there is no private address; it is never published on a public address."
+        "With Docker it downloads compose.yaml for one build into the folder, creates the" \
+        "keys in secrets/ and starts Aegis. It does not install Docker and never uses sudo." \
+        "The docker dashboard is served over HTTPS on a private network address, or on" \
+        "localhost when there is no private address; it is never published on a public address." \
+        "With --target kubernetes, --target okd or --target openshift it installs the" \
+        "deploy/kubernetes or deploy/okd files into the current cluster context, creates the" \
+        "keys in the folder and in a cluster Secret, and keeps the dashboard private for port-forward."
 }
 
 usage_error() {
@@ -95,6 +115,15 @@ validate_port() {
     fi
 }
 
+validate_target() {
+    case "$1" in
+        docker | kubernetes | okd | openshift) ;;
+        *)
+            usage_error "The target \"$1\" is not one Aegis supports. Use docker, kubernetes, okd or openshift."
+            ;;
+    esac
+}
+
 parse_args() {
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -116,37 +145,58 @@ parse_args() {
                 AEGIS_VERSION=${1#*=}
                 shift
                 ;;
+            --target)
+                [ "$#" -ge 2 ] || usage_error "--target needs a platform: docker, kubernetes, okd or openshift."
+                validate_target "$2"
+                AEGIS_TARGET=$2
+                shift 2
+                ;;
+            --target=*)
+                validate_target "${1#*=}"
+                AEGIS_TARGET=${1#*=}
+                shift
+                ;;
+            --yes)
+                AEGIS_ASSUME_YES=1
+                shift
+                ;;
             --http-port)
                 [ "$#" -ge 2 ] || usage_error "--http-port needs a port number."
                 validate_port "--http-port" "$2"
                 AEGIS_HTTP_PORT=$2
+                AEGIS_PORTS_SET=1
                 shift 2
                 ;;
             --http-port=*)
                 validate_port "--http-port" "${1#*=}"
                 AEGIS_HTTP_PORT=${1#*=}
+                AEGIS_PORTS_SET=1
                 shift
                 ;;
             --https-port)
                 [ "$#" -ge 2 ] || usage_error "--https-port needs a port number."
                 validate_port "--https-port" "$2"
                 AEGIS_HTTPS_PORT=$2
+                AEGIS_PORTS_SET=1
                 shift 2
                 ;;
             --https-port=*)
                 validate_port "--https-port" "${1#*=}"
                 AEGIS_HTTPS_PORT=${1#*=}
+                AEGIS_PORTS_SET=1
                 shift
                 ;;
             --management-port)
                 [ "$#" -ge 2 ] || usage_error "--management-port needs a port number."
                 validate_port "--management-port" "$2"
                 AEGIS_MANAGEMENT_PORT=$2
+                AEGIS_PORTS_SET=1
                 shift 2
                 ;;
             --management-port=*)
                 validate_port "--management-port" "${1#*=}"
                 AEGIS_MANAGEMENT_PORT=${1#*=}
+                AEGIS_PORTS_SET=1
                 shift
                 ;;
             --local-only)
@@ -239,15 +289,64 @@ detect_platform() {
     fi
 }
 
+detect_reachable_cluster() {
+    AEGIS_HINT_KIND=""
+    AEGIS_HINT_CONTEXT=""
+    AEGIS_HINT_OPTION=""
+    for candidate in kubectl oc; do
+        if ! command -v "$candidate" >/dev/null 2>&1; then
+            continue
+        fi
+        versions=$("$candidate" api-versions 2>/dev/null) || versions=""
+        if [ -z "$versions" ]; then
+            continue
+        fi
+        context=$("$candidate" config current-context 2>/dev/null) || context=""
+        if [ -z "$context" ]; then
+            context="current"
+        fi
+        case "$versions" in
+            *project.openshift.io/* | *route.openshift.io/* | *security.openshift.io/*)
+                AEGIS_HINT_KIND="OKD or OpenShift"
+                AEGIS_HINT_OPTION="--target okd or --target openshift"
+                ;;
+            *)
+                AEGIS_HINT_KIND="Kubernetes"
+                AEGIS_HINT_OPTION="--target kubernetes"
+                ;;
+        esac
+        AEGIS_HINT_CONTEXT=$context
+        return 0
+    done
+    return 1
+}
+
 select_platform() {
     case "$AEGIS_OS" in
-        Linux | Darwin)
-            # Docker is the standard on every platform where it is available.
-            # Clusters (issue #929) add their platform only with an option.
-            AEGIS_PLATFORM="docker"
-            ;;
+        Linux | Darwin) ;;
         *)
             die "Aegis runs on Linux and macOS, and this computer reports ${AEGIS_OS:-an unknown system}. On Windows, run this command inside WSL, or use a Linux or macOS computer."
+            ;;
+    esac
+    case "$AEGIS_TARGET" in
+        docker)
+            AEGIS_PLATFORM="docker"
+            ;;
+        kubernetes)
+            AEGIS_PLATFORM="kubernetes"
+            ;;
+        okd | openshift)
+            AEGIS_PLATFORM="okd"
+            ;;
+        "")
+            if command -v docker >/dev/null 2>&1; then
+                AEGIS_PLATFORM="docker"
+                return 0
+            fi
+            if detect_reachable_cluster; then
+                die "Docker is not installed. You can install Docker from https://docs.docker.com/get-started/get-docker/ and run this command again, or install Aegis into the reachable ${AEGIS_HINT_KIND} cluster in context \"${AEGIS_HINT_CONTEXT}\" by running this command again with ${AEGIS_HINT_OPTION}."
+            fi
+            AEGIS_PLATFORM="docker"
             ;;
     esac
 }
@@ -256,6 +355,9 @@ check_platform() {
     case "$AEGIS_PLATFORM" in
         docker)
             check_docker_platform
+            ;;
+        kubernetes | okd)
+            # Cluster checks run after the tools and install folder are resolved.
             ;;
         *)
             die "No checks are implemented for the ${AEGIS_PLATFORM:-unknown} platform."
@@ -770,6 +872,7 @@ print_plan() {
     printf '\nIt would then run: docker compose up -d --wait\n'
     printf 'Dashboard: %s://%s:%s/\n' "$AEGIS_DASHBOARD_SCHEME" "$AEGIS_DASHBOARD_HOST" "$AEGIS_MANAGEMENT_PORT"
     print_reach_notice
+    printf 'To install into a Kubernetes, OKD or OpenShift cluster instead, run this command again with --target kubernetes, --target okd or --target openshift.\n'
 }
 
 print_reach_notice() {
@@ -1033,6 +1136,450 @@ install_docker_platform() {
     start_and_wait
 }
 
+check_cluster_options() {
+    if [ "$AEGIS_PORTS_SET" = 1 ] || [ "$AEGIS_LOCAL_ONLY" = 1 ]; then
+        usage_error "The port options and --local-only apply to Docker. Remove them for a cluster install; the cluster dashboard is always private through port-forward."
+    fi
+}
+
+cluster_select_cli() {
+    case "$AEGIS_PLATFORM" in
+        kubernetes)
+            AEGIS_CLUSTER_LABEL="Kubernetes"
+            AEGIS_CLUSTER_CLI="kubectl"
+            if ! command -v kubectl >/dev/null 2>&1; then
+                die "kubectl is not installed, and Kubernetes needs it to install Aegis. Install kubectl and run this command again."
+            fi
+            ;;
+        okd)
+            AEGIS_CLUSTER_LABEL="OKD or OpenShift"
+            if command -v oc >/dev/null 2>&1; then
+                AEGIS_CLUSTER_CLI="oc"
+            elif command -v kubectl >/dev/null 2>&1; then
+                AEGIS_CLUSTER_CLI="kubectl"
+            else
+                die "Neither oc nor kubectl is installed, and OKD or OpenShift needs one of them to install Aegis. Install oc and run this command again."
+            fi
+            ;;
+    esac
+}
+
+cluster_connect() {
+    AEGIS_CONTEXT=$("$AEGIS_CLUSTER_CLI" config current-context 2>/dev/null) || AEGIS_CONTEXT=""
+    if [ -z "$AEGIS_CONTEXT" ]; then
+        die "No current cluster context is configured. Select one with '$AEGIS_CLUSTER_CLI config use-context <name>' and run this command again."
+    fi
+    AEGIS_CLUSTER=$("$AEGIS_CLUSTER_CLI" config view --minify -o jsonpath='{.contexts[0].context.cluster}' 2>/dev/null) || AEGIS_CLUSTER=""
+    if [ -z "$AEGIS_CLUSTER" ]; then
+        AEGIS_CLUSTER=$AEGIS_CONTEXT
+    fi
+    cluster_versions=$("$AEGIS_CLUSTER_CLI" api-versions 2>/dev/null) || cluster_versions=""
+    if [ -z "$cluster_versions" ]; then
+        die "Cannot reach the cluster in context \"$AEGIS_CONTEXT\" with $AEGIS_CLUSTER_CLI. Check that the cluster is running and you are signed in, then run this command again."
+    fi
+    case "$cluster_versions" in
+        *project.openshift.io/* | *route.openshift.io/* | *security.openshift.io/*)
+            AEGIS_CLUSTER_KIND="okd"
+            ;;
+        *)
+            AEGIS_CLUSTER_KIND="kubernetes"
+            ;;
+    esac
+    case "$AEGIS_PLATFORM:$AEGIS_CLUSTER_KIND" in
+        kubernetes:okd)
+            die "The cluster in context \"$AEGIS_CONTEXT\" is OKD or OpenShift, not plain Kubernetes. Run this command again with --target okd or --target openshift."
+            ;;
+        okd:kubernetes)
+            die "The cluster in context \"$AEGIS_CONTEXT\" is Kubernetes, not OKD or OpenShift. Run this command again with --target kubernetes."
+            ;;
+    esac
+}
+
+print_cluster_target() {
+    printf 'Target:     %s\n' "$AEGIS_CLUSTER_LABEL"
+    printf 'Cluster:    %s\n' "$AEGIS_CLUSTER"
+    printf 'Context:    %s\n' "$AEGIS_CONTEXT"
+    printf 'Namespace:  %s\n' "$AEGIS_NAMESPACE"
+}
+
+inspect_cluster_existing() {
+    AEGIS_CLUSTER_EXISTING=0
+    if "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" get deployment aegis-waf >/dev/null 2>&1; then
+        AEGIS_CLUSTER_EXISTING=1
+    fi
+}
+
+inspect_cluster_secret() {
+    AEGIS_CLUSTER_SECRET_EXISTS=0
+    if "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" get secret aegis-waf-secrets >/dev/null 2>&1; then
+        AEGIS_CLUSTER_SECRET_EXISTS=1
+    fi
+}
+
+cluster_secret_matches_local() {
+    for name in postgres_password database_url encryption_key bootstrap_secret; do
+        stored=$("$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" get secret aegis-waf-secrets -o jsonpath="{.data.${name}}" 2>/dev/null) || stored=""
+        local_encoded=$(base64 < "$AEGIS_INSTALL_DIR/secrets/$name" | tr -d '\n') || local_encoded=""
+        if [ -z "$stored" ] || [ "$stored" != "$local_encoded" ]; then
+            stored=""
+            local_encoded=""
+            return 1
+        fi
+        stored=""
+        local_encoded=""
+    done
+    return 0
+}
+
+check_cluster_secret_matches() {
+    if [ "$AEGIS_CLUSTER_SECRET_EXISTS" = 0 ]; then
+        return 0
+    fi
+    if [ "$AEGIS_LOCAL_KEYS" = 0 ]; then
+        die "The cluster already has the key secret aegis-waf-secrets in namespace $AEGIS_NAMESPACE, but no copy of its keys is in $AEGIS_INSTALL_DIR/secrets. Restore the secrets folder from a backup, or choose the folder that holds it with --dir, then run this command again. Nothing was changed."
+    fi
+    if ! cluster_secret_matches_local; then
+        die "The key secret aegis-waf-secrets in namespace $AEGIS_NAMESPACE does not match the keys in $AEGIS_INSTALL_DIR/secrets. Nothing was changed. Restore the matching secrets folder from a backup, or choose the folder that holds it with --dir, then run this command again."
+    fi
+}
+
+cluster_deploy_subdir() {
+    if [ "$AEGIS_PLATFORM" = "okd" ]; then
+        printf 'okd\n'
+    else
+        printf 'kubernetes\n'
+    fi
+}
+
+show_cluster_existing() {
+    deploy_dir=$(cluster_deploy_subdir)
+    printf 'Aegis is already installed in namespace %s of cluster %s. Nothing was changed.\n\n' "$AEGIS_NAMESPACE" "$AEGIS_CLUSTER"
+    printf 'Open the dashboard on this computer and leave this command running:\n  %s -n %s port-forward deployment/aegis-waf 9090:9090\n\n' "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE"
+    printf 'Then open http://localhost:9090/ on this computer.\n\n'
+    printf 'To update Aegis:\n  cd %s\n  %s apply -k deploy/%s\n  %s -n %s rollout status deployment/aegis-waf\n\n' "$AEGIS_INSTALL_DIR" "$AEGIS_CLUSTER_CLI" "$deploy_dir" "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE"
+    printf 'To see the setup code again: cat %s/secrets/bootstrap_secret\n' "$AEGIS_INSTALL_DIR"
+}
+
+inspect_cluster_local() {
+    AEGIS_LOCAL_KEYS=0
+    if [ ! -d "$AEGIS_INSTALL_DIR" ]; then
+        return 0
+    fi
+    if [ -z "$(ls -A "$AEGIS_INSTALL_DIR" 2>/dev/null)" ]; then
+        return 0
+    fi
+    if [ ! -d "$AEGIS_INSTALL_DIR/secrets" ]; then
+        die "The folder $AEGIS_INSTALL_DIR already contains files and does not look like an Aegis installation. Choose an empty folder with --dir."
+    fi
+    if ! secrets_complete; then
+        die "The Aegis keys in $AEGIS_INSTALL_DIR/secrets are incomplete: one or more key files are missing. Restore the secrets folder from a backup, or choose an empty folder with --dir."
+    fi
+    for entry in "$AEGIS_INSTALL_DIR"/*; do
+        case "$(basename "$entry")" in
+            secrets | deploy) ;;
+            *)
+                die "The folder $AEGIS_INSTALL_DIR already contains files and does not look like an Aegis installation. Choose an empty folder with --dir."
+                ;;
+        esac
+    done
+    AEGIS_LOCAL_KEYS=1
+}
+
+cluster_can_create_namespace() {
+    answer=$("$AEGIS_CLUSTER_CLI" auth can-i create namespaces 2>/dev/null) || answer=""
+    case "$answer" in
+        yes | Yes | YES) return 0 ;;
+    esac
+    return 1
+}
+
+cluster_can_create_project() {
+    answer=$("$AEGIS_CLUSTER_CLI" auth can-i create projectrequests 2>/dev/null) || answer=""
+    case "$answer" in
+        yes | Yes | YES) return 0 ;;
+    esac
+    return 1
+}
+
+check_cluster_rights() {
+    if ! "$AEGIS_CLUSTER_CLI" get namespace "$AEGIS_NAMESPACE" >/dev/null 2>&1; then
+        if [ "$AEGIS_PLATFORM" = "okd" ] && [ "$AEGIS_CLUSTER_CLI" = "oc" ]; then
+            # oc new-project gives its creator the project's administrator role,
+            # and it requires the projectrequest right, not create namespaces.
+            if ! cluster_can_create_project; then
+                die "Your user cannot create the project $AEGIS_NAMESPACE in cluster $AEGIS_CLUSTER. Ask a cluster administrator to create it or grant your user the right to create projects, then run this command again."
+            fi
+            return 0
+        fi
+        if ! cluster_can_create_namespace; then
+            die "Your user cannot create the namespace $AEGIS_NAMESPACE in cluster $AEGIS_CLUSTER. Ask a cluster administrator to create it or grant the right, then run this command again."
+        fi
+    fi
+    for resource in deployments.apps statefulsets.apps services secrets networkpolicies.networking.k8s.io; do
+        answer=$("$AEGIS_CLUSTER_CLI" auth can-i create "$resource" --namespace "$AEGIS_NAMESPACE" 2>/dev/null) || answer=""
+        case "$answer" in
+            yes | Yes | YES) ;;
+            *)
+                die "Your user cannot create $resource in namespace $AEGIS_NAMESPACE. Ask a cluster administrator for permission, then run this command again."
+                ;;
+        esac
+    done
+}
+
+check_storage_class() {
+    if ! classes=$("$AEGIS_CLUSTER_CLI" get storageclass -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{" "}{.metadata.annotations.storageclass\.beta\.kubernetes\.io/is-default-class}{"\n"}{end}' 2>/dev/null); then
+        die "Could not list the storage classes of cluster $AEGIS_CLUSTER, so the installer cannot check that a default storage class exists for the PostgreSQL volume. Ask a cluster administrator to confirm a default storage class exists or grant your user the right to list storage classes, then run this command again."
+    fi
+    if ! printf '%s\n' "$classes" | awk '$2 == "true" || $3 == "true" { found = 1 } END { exit !found }'; then
+        die "Cluster $AEGIS_CLUSTER has no default storage class, so the PostgreSQL volume cannot be created. Set a default storage class and run this command again."
+    fi
+}
+
+confirm_cluster_install() {
+    if [ "$AEGIS_ASSUME_YES" = 1 ]; then
+        printf 'Installing into namespace %s of cluster %s.\n' "$AEGIS_NAMESPACE" "$AEGIS_CLUSTER"
+        return 0
+    fi
+    if [ "$AEGIS_TTY" != 1 ]; then
+        die "There is no terminal to confirm the cluster install. Check the cluster name, context and namespace above, then run this command again with --yes."
+    fi
+    printf 'Install Aegis into namespace %s of cluster %s? [y/N] ' "$AEGIS_NAMESPACE" "$AEGIS_CLUSTER"
+    answer=""
+    if ! IFS= read -r answer < /dev/tty; then
+        answer=""
+    fi
+    case "$answer" in
+        y | Y | yes | YES) return 0 ;;
+        *) die "Nothing was installed." ;;
+    esac
+}
+
+print_cluster_plan() {
+    deploy_dir=$(cluster_deploy_subdir)
+    printf 'Dry run: nothing was downloaded, created or started.\n\n'
+    printf '  Target:    %s\n' "$AEGIS_CLUSTER_LABEL"
+    printf '  Cluster:   %s\n' "$AEGIS_CLUSTER"
+    printf '  Context:   %s\n' "$AEGIS_CONTEXT"
+    printf '  Namespace: %s\n' "$AEGIS_NAMESPACE"
+    printf '  Folder:    %s\n' "$AEGIS_INSTALL_DIR"
+    printf '  Version:   %s\n' "$AEGIS_VERSION"
+    printf '  Files:     deploy/%s\n' "$deploy_dir"
+    printf '  Image:     %s:%s\n' "$AEGIS_IMAGE_NAME" "$AEGIS_VERSION"
+    printf '  Keys:      secrets/database_url, secrets/postgres_password, secrets/encryption_key, secrets/bootstrap_secret\n'
+    printf '\nIt would then create the namespace and keys, run %s apply -k deploy/%s and wait for Aegis to become ready.\n' "$AEGIS_CLUSTER_CLI" "$deploy_dir"
+    printf 'Dashboard: http://localhost:9090/ (private, through port-forward)\n'
+}
+
+download_cluster_file() {
+    relative_path=$1
+    destination="$AEGIS_STAGE/$relative_path"
+    if ! mkdir -p "$(dirname "$destination")"; then
+        die "Could not create the folder for $relative_path in $AEGIS_STAGE. Check the free disk space and permissions, then run this command again."
+    fi
+    url="https://raw.githubusercontent.com/${AEGIS_REPO}/${AEGIS_FILE_REF}/${relative_path}"
+    if ! fetch_file "$url" "$destination"; then
+        die "Downloading ${url} failed. Check your network connection and run this command again."
+    fi
+    if [ ! -s "$destination" ]; then
+        die "The downloaded $relative_path is empty. Check your network connection and run this command again."
+    fi
+    if ! chmod 644 "$destination"; then
+        die "Could not set the permissions on $destination. Check the ownership of $AEGIS_INSTALL_DIR, then run this command again."
+    fi
+}
+
+validate_cluster_files() {
+    manifest_dir="$AEGIS_STAGE/deploy/kubernetes"
+    if ! grep -q '^kind: Kustomization' "$manifest_dir/kustomization.yaml" \
+        || ! grep -q "$AEGIS_IMAGE_NAME" "$manifest_dir/kustomization.yaml" \
+        || ! grep -q 'newTag:' "$manifest_dir/kustomization.yaml" \
+        || ! grep -q '^  - app.yaml' "$manifest_dir/kustomization.yaml" \
+        || ! grep -q '^  - database.yaml' "$manifest_dir/kustomization.yaml" \
+        || ! grep -q '^kind: Deployment' "$manifest_dir/app.yaml" \
+        || ! grep -q 'name: aegis-waf' "$manifest_dir/app.yaml" \
+        || ! grep -q "$AEGIS_IMAGE_NAME" "$manifest_dir/app.yaml" \
+        || ! grep -q '^kind: StatefulSet' "$manifest_dir/database.yaml" \
+        || ! grep -q 'image: postgres:' "$manifest_dir/database.yaml" \
+        || ! grep -q '^kind: NetworkPolicy' "$manifest_dir/network-policy.yaml"; then
+        die "The downloaded Kubernetes files are incomplete or are not an Aegis release. Check your network connection and run this command again."
+    fi
+    if [ "$AEGIS_PLATFORM" = "okd" ]; then
+        if ! grep -q '^kind: Kustomization' "$AEGIS_STAGE/deploy/okd/kustomization.yaml" \
+            || ! grep -q '\.\./kubernetes' "$AEGIS_STAGE/deploy/okd/kustomization.yaml" \
+            || ! grep -q 'runAsUser' "$AEGIS_STAGE/deploy/okd/kustomization.yaml"; then
+            die "The downloaded OKD files are incomplete or are not an Aegis release. Check your network connection and run this command again."
+        fi
+    fi
+}
+
+apply_cluster_version_tag() {
+    kustomization="$AEGIS_STAGE/deploy/kubernetes/kustomization.yaml"
+    if ! sed "s/^\([[:space:]]*newTag:\).*/\1 ${AEGIS_VERSION}/" "$kustomization" > "$kustomization.tmp"; then
+        die "Could not set the image tag in $kustomization. Check the free disk space and permissions, then run this command again."
+    fi
+    if ! mv "$kustomization.tmp" "$kustomization"; then
+        die "Could not set the image tag in $kustomization. Check the free disk space and permissions, then run this command again."
+    fi
+    if ! grep -qF "newTag: ${AEGIS_VERSION}" "$kustomization"; then
+        die "Could not set the image tag in $kustomization to ${AEGIS_VERSION}. Check the downloaded file and run this command again."
+    fi
+}
+
+download_cluster_files() {
+    download_cluster_file deploy/kubernetes/kustomization.yaml
+    download_cluster_file deploy/kubernetes/app.yaml
+    download_cluster_file deploy/kubernetes/database.yaml
+    download_cluster_file deploy/kubernetes/network-policy.yaml
+    if [ "$AEGIS_PLATFORM" = "okd" ]; then
+        download_cluster_file deploy/okd/kustomization.yaml
+    fi
+    validate_cluster_files
+    apply_cluster_version_tag
+}
+
+move_cluster_into_place() {
+    if [ "$AEGIS_LOCAL_KEYS" = 0 ]; then
+        if ! mv "$AEGIS_STAGE/secrets" "$AEGIS_INSTALL_DIR/secrets"; then
+            die "Could not move the keys into $AEGIS_INSTALL_DIR. Check the folder's permissions and free space, then run this command again."
+        fi
+    fi
+    if [ -e "$AEGIS_INSTALL_DIR/deploy" ]; then
+        if ! rm -rf "${AEGIS_INSTALL_DIR:?}/deploy"; then
+            die "Could not replace $AEGIS_INSTALL_DIR/deploy. Check the folder's permissions, then run this command again."
+        fi
+    fi
+    if ! mv "$AEGIS_STAGE/deploy" "$AEGIS_INSTALL_DIR/deploy"; then
+        die "Could not move the deployment files into $AEGIS_INSTALL_DIR. Check the folder's permissions and free space, then run this command again."
+    fi
+}
+
+create_cluster_namespace() {
+    if "$AEGIS_CLUSTER_CLI" get namespace "$AEGIS_NAMESPACE" >/dev/null 2>&1; then
+        return 0
+    fi
+    if [ "$AEGIS_PLATFORM" = "okd" ] && [ "$AEGIS_CLUSTER_CLI" = "oc" ]; then
+        if ! "$AEGIS_CLUSTER_CLI" new-project "$AEGIS_NAMESPACE" >/dev/null; then
+            die "Could not create the project $AEGIS_NAMESPACE. Check your rights and run this command again."
+        fi
+        return 0
+    fi
+    if ! "$AEGIS_CLUSTER_CLI" create namespace "$AEGIS_NAMESPACE" >/dev/null; then
+        die "Could not create the namespace $AEGIS_NAMESPACE. Check your rights and run this command again."
+    fi
+}
+
+ensure_cluster_secret() {
+    if "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" get secret aegis-waf-secrets >/dev/null 2>&1; then
+        printf 'The key secret aegis-waf-secrets already exists in namespace %s; its keys are kept unchanged.\n' "$AEGIS_NAMESPACE"
+        return 0
+    fi
+    if ! "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" create secret generic aegis-waf-secrets \
+        --from-file="postgres_password=$AEGIS_INSTALL_DIR/secrets/postgres_password" \
+        --from-file="database_url=$AEGIS_INSTALL_DIR/secrets/database_url" \
+        --from-file="encryption_key=$AEGIS_INSTALL_DIR/secrets/encryption_key" \
+        --from-file="bootstrap_secret=$AEGIS_INSTALL_DIR/secrets/bootstrap_secret" >/dev/null; then
+        die "Could not create the key secret aegis-waf-secrets in namespace $AEGIS_NAMESPACE. Check your rights and run this command again."
+    fi
+}
+
+apply_cluster_files() {
+    deploy_path="$AEGIS_INSTALL_DIR/deploy/$(cluster_deploy_subdir)"
+    apply_log="$AEGIS_STAGE/apply.log"
+    if ! "$AEGIS_CLUSTER_CLI" apply -k "$deploy_path" > "$apply_log" 2>&1; then
+        printf 'Could not install the Aegis files into cluster %s.\n\n' "$AEGIS_CLUSTER" >&2
+        if [ -s "$apply_log" ]; then
+            tail -n 15 "$apply_log" >&2 || true
+        fi
+        die "The installation into cluster $AEGIS_CLUSTER did not finish."
+    fi
+}
+
+show_cluster_start_failure() {
+    printf 'Aegis did not start or did not become ready in namespace %s.\n\n' "$AEGIS_NAMESPACE" >&2
+    pods=$("$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" get pods 2>&1) || pods=""
+    if [ -n "$pods" ]; then
+        printf '%s\n' "$pods" >&2
+    fi
+    app_log=$("$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" logs deployment/aegis-waf --tail=25 2>&1) || app_log=""
+    if [ -n "$app_log" ]; then
+        printf '\nThe last lines of the Aegis log:\n%s\n' "$app_log" >&2
+    fi
+    deploy_dir=$(cluster_deploy_subdir)
+    printf '\nTry again in %s with:\n  %s apply -k deploy/%s\n  %s -n %s rollout status deployment/aegis-waf\n' "$AEGIS_INSTALL_DIR" "$AEGIS_CLUSTER_CLI" "$deploy_dir" "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE" >&2
+}
+
+wait_cluster_ready() {
+    if ! "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" rollout status statefulset/aegis-waf-db --timeout=300s >/dev/null 2>&1; then
+        show_cluster_start_failure
+        return 1
+    fi
+    if ! "$AEGIS_CLUSTER_CLI" --namespace "$AEGIS_NAMESPACE" rollout status deployment/aegis-waf --timeout=300s >/dev/null 2>&1; then
+        show_cluster_start_failure
+        return 1
+    fi
+    return 0
+}
+
+install_cluster_platform() {
+    prepare_stage
+    download_cluster_files
+    if [ "$AEGIS_LOCAL_KEYS" = 0 ]; then
+        create_secrets
+    fi
+    move_cluster_into_place
+    create_cluster_namespace
+    ensure_cluster_secret
+    apply_cluster_files
+    if ! wait_cluster_ready; then
+        exit 1
+    fi
+}
+
+print_cluster_finish() {
+    setup_code=""
+    if [ -s "$AEGIS_INSTALL_DIR/secrets/bootstrap_secret" ]; then
+        setup_code=$(cat "$AEGIS_INSTALL_DIR/secrets/bootstrap_secret")
+    fi
+    printf '\nAegis is running in namespace %s of cluster %s.\n\n' "$AEGIS_NAMESPACE" "$AEGIS_CLUSTER"
+    printf 'Dashboard:  http://localhost:9090/ (private; open it with port-forward)\n'
+    printf 'Port-forward:\n  %s -n %s port-forward deployment/aegis-waf 9090:9090\n\n' "$AEGIS_CLUSTER_CLI" "$AEGIS_NAMESPACE"
+    if [ -n "$setup_code" ]; then
+        printf 'Setup code: %s\n\n' "$setup_code"
+    fi
+    printf 'Leave the port-forward command running, open http://localhost:9090/ on this computer, enter the setup code and create your administrator account.\n'
+    printf 'The dashboard stays private inside the cluster; the script did not create a public address for it.\n'
+    printf 'Keep a copy of %s/secrets somewhere safe: it is needed to restore a backup.\n' "$AEGIS_INSTALL_DIR"
+    if [ "$AEGIS_PLATFORM" = "okd" ]; then
+        printf 'OKD and OpenShift installation is experimental until it has been run on a real OKD or OpenShift cluster.\n'
+    fi
+    setup_code=""
+}
+
+run_cluster_install() {
+    check_cluster_options
+    cluster_select_cli
+    cluster_connect
+    print_cluster_target
+    inspect_cluster_existing
+    if [ "$AEGIS_CLUSTER_EXISTING" = 1 ]; then
+        show_cluster_existing
+        return 0
+    fi
+    inspect_cluster_local
+    inspect_cluster_secret
+    check_cluster_secret_matches
+    check_cluster_rights
+    check_storage_class
+    resolve_version
+    if [ "$AEGIS_DRY_RUN" = 1 ]; then
+        print_cluster_plan
+        return 0
+    fi
+    confirm_cluster_install
+    install_cluster_platform
+    print_cluster_finish
+}
+
 is_headless() {
     if [ "$AEGIS_OS" != "Linux" ]; then
         return 1
@@ -1068,6 +1615,7 @@ print_finish() {
     if [ "$AEGIS_HTTP_PORT" != "80" ] || [ "$AEGIS_HTTPS_PORT" != "443" ]; then
         printf '\nAegis listens for web traffic on HTTP port %s and HTTPS port %s; real applications need ports 80 and 443.\n' "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT"
     fi
+    printf 'To install into a Kubernetes, OKD or OpenShift cluster instead, run this command again with --target kubernetes, --target okd or --target openshift.\n'
     setup_code=""
 }
 
@@ -1087,22 +1635,29 @@ main() {
     check_platform
     check_tools
     resolve_install_dir
-    check_disk
-    inspect_existing
-    if [ "$AEGIS_EXISTING" = 1 ]; then
-        show_existing
-        return 0
-    fi
-    detect_addresses
-    check_ports
-    resolve_version
-    decide_publishing
-    if [ "$AEGIS_DRY_RUN" = 1 ]; then
-        print_plan
-        return 0
-    fi
-    install_platform
-    print_finish
+    case "$AEGIS_PLATFORM" in
+        docker)
+            check_disk
+            inspect_existing
+            if [ "$AEGIS_EXISTING" = 1 ]; then
+                show_existing
+                return 0
+            fi
+            detect_addresses
+            check_ports
+            resolve_version
+            decide_publishing
+            if [ "$AEGIS_DRY_RUN" = 1 ]; then
+                print_plan
+                return 0
+            fi
+            install_platform
+            print_finish
+            ;;
+        kubernetes | okd)
+            run_cluster_install
+            ;;
+    esac
 }
 
 main "$@"

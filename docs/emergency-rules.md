@@ -23,7 +23,7 @@ The management API serves the same checks and permissions:
 - `POST /api/emergency-rules/{id}/make-permanent` with `{}` removes the expiry and audits `emergency_rule.made_permanent`.
 - `POST /api/emergency-rules/{id}/cancel` with `{}` stops it early and audits `emergency_rule.cancelled`.
 
-MCP agents use the same routes through `management_operation` after an exact-candidate `simulate_rule_impact` receipt, which proves the block and allow outcomes with synthetic test payloads including on a baseline-protected application.
+MCP agents use the same routes through `management_operation` after an exact-candidate `simulate_rule_impact` receipt, which proves the block and allow outcomes with synthetic test payloads including on a baseline-protected application. A matched entry appears as the `emergency_rule` layer in request explanations and simulation results.
 
 ## Warning before expiry
 

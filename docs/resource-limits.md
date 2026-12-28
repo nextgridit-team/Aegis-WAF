@@ -163,6 +163,13 @@ the request failed closed or reached the upstream. The short mode is suitable
 for CI; the default long mode waits long enough to observe the 60 s read and
 90 s idle timeouts and the 100,000-entry state caps.
 
+`tests/flood-test.py` extends that harness with floods against two applications
+while normal visitors use both, recording visitor success and wait times,
+memory, CPU, open connections, database growth, lost log entries, recovery
+time and dashboard/API/MCP availability; see
+[Flood test and capacity](flood-results.md) for the measured results and goals
+in plain words.
+
 ```sh
 # Short run (about three minutes); needs Docker, Node and Python 3.
 python3 tests/resource-exhaustion.py --short --out /tmp/exhaustion-short

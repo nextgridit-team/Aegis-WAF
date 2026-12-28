@@ -480,8 +480,10 @@ const assert = require("node:assert/strict"),
       .filter({ hasText: "Block policy" })
       .getByRole("button", { name: "Edit", exact: true })
       .click();
-    const dialog = page.locator("#editor");
-    const previewMode = dialog.locator(".policy-live-summary [data-preview-mode] .status--mode");
+    await page.waitForFunction(() => /^#policies\/\d+\/edit$/.test(location.hash));
+    const editor = page.locator("#view");
+    await editor.getByRole("heading", { name: "Edit policy", exact: true }).waitFor();
+    const previewMode = editor.locator(".policy-live-summary [data-preview-mode] .status--mode");
     await previewMode.waitFor();
     const editorBlock = await modeInfo(previewMode);
     assert.equal(editorBlock.mode, "block");
@@ -489,16 +491,17 @@ const assert = require("node:assert/strict"),
     assert.equal(editorBlock.cls, policyModes.block.cls, "editor mode chip uses the same classes");
     assert.equal(editorBlock.color, policyModes.block.color, "editor mode chip colour agrees with Policies");
     assert.equal(editorBlock.background, policyModes.block.background, "editor mode chip background agrees with Policies");
-    await dialog.locator('select[name="mode"]').selectOption("observe", { force: true });
+    await editor.locator('select[name="mode"]').selectOption("observe", { force: true });
     await page.waitForFunction(
-      () => document.querySelector("#editor .policy-live-summary [data-preview-mode] .status--mode")?.getAttribute("data-mode") === "observe",
+      () => document.querySelector("#view .policy-live-summary [data-preview-mode] .status--mode")?.getAttribute("data-mode") === "observe",
     );
     const editorObserve = await modeInfo(previewMode);
     assert.equal(editorObserve.text, "Observe");
     assert.equal(editorObserve.color, policyModes.observe.color, "editor observe colour agrees with Policies");
     assert.equal(editorObserve.background, policyModes.observe.background, "editor observe background agrees with Policies");
-    await dialog.locator("[data-action='cancel']").first().click();
-    await dialog.waitFor({ state: "hidden" });
+    await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForFunction(() => location.hash === "#policies");
+    await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
 
     await go("rules");
     await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
@@ -535,24 +538,26 @@ const assert = require("node:assert/strict"),
     for (const id of ["201", "202", "204", "205", "207"]) {
       const exp = expected[id];
       await page.locator(`#view button[data-action="request-details"][data-id="${id}"]`).first().click();
-      await dialog.getByRole("heading", { name: `Request #${id}`, exact: true }).waitFor();
-      const heading = dialog.getByRole("heading", { name: exp.label, exact: true });
+      await page.waitForFunction((expected) => location.hash === `#requests/${expected}`, id);
+      const detail = page.locator("#view");
+      await detail.getByRole("heading", { name: `Request #${id}`, exact: true }).waitFor();
+      const heading = detail.getByRole("heading", { name: exp.label, exact: true });
       await heading.waitFor();
-      const badge = dialog.locator(".request-decision h3 .status--outcome");
+      const badge = detail.locator(".request-decision h3 .status--outcome");
       assert.equal(await badge.getAttribute("data-status"), exp.key, `request ${id} detail heading outcome`);
       assert.equal((await badge.innerText()).trim(), exp.label, `request ${id} detail heading text`);
       assert.match(await badge.getAttribute("class"), new RegExp(`status--${exp.tone}`), `request ${id} detail heading tone`);
-      const panel = dialog.locator(".request-decision");
+      const panel = detail.locator(".request-decision");
       assert.match(await panel.getAttribute("class"), new RegExp(`request-decision--${exp.tone}`), `request ${id} panel tone`);
-      assert.equal(await dialog.locator(".info-panel.request-decision").count(), 0, "decision panel is not the green info panel");
+      assert.equal(await detail.locator(".info-panel.request-decision").count(), 0, "decision panel is not the green info panel");
       assert.equal(
         await badge.evaluate((el) => getComputedStyle(el).color),
         dashboardBadges[id].color,
         `request ${id} heading colour matches the list outcome`,
       );
       if (id === "202") await checkContrast("request detail", "dark");
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      await dialog.waitFor({ state: "hidden" });
+      await detail.getByRole("button", { name: "Back", exact: true }).click();
+      await page.waitForFunction(() => location.hash === "#dashboard");
     }
 
     await page.setViewportSize({ width: 390, height: 844 });

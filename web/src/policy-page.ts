@@ -119,12 +119,52 @@ type C = {
   esc: (v: unknown) => string;
   table: (h: string[], r: string[][], label: string) => string;
   openEditor: (t: string, h: string) => void;
-  closeEditor: () => void;
+  closeEditor: () => void | Promise<void>;
+  navigate: (hash: string, state?: unknown) => void;
   formHandler: (id: string, f: (d: FormData) => Promise<void>) => void;
   refresh: () => Promise<void>;
   notice: (m: string, e?: boolean) => void;
   canManage: () => boolean;
 };
+export type PolicyEditorState = {
+  assignmentFocus: boolean;
+  exceptionDraft?: ExceptionDraft;
+  signaturePreset?: SignatureSet;
+};
+function readEditorState(raw: unknown): PolicyEditorState {
+  if (!raw || typeof raw !== "object")
+    return { assignmentFocus: false };
+  const value = raw as Record<string, unknown>;
+  const draft = value.exceptionDraft as Record<string, unknown> | undefined;
+  const exceptionDraft =
+    draft &&
+    typeof draft.ruleID === "number" &&
+    Number.isFinite(draft.ruleID) &&
+    typeof draft.requestID === "number" &&
+    Number.isFinite(draft.requestID) &&
+    typeof draft.setID === "string"
+      ? {
+          ruleID: draft.ruleID,
+          requestID: draft.requestID,
+          setID: draft.setID,
+        }
+      : undefined;
+  const preset = value.signaturePreset as Record<string, unknown> | undefined;
+  const signaturePreset =
+    preset &&
+    typeof preset.id === "string" &&
+    typeof preset.name === "string" &&
+    typeof preset.version === "string" &&
+    typeof preset.digest === "string" &&
+    typeof preset.rule_count === "number"
+      ? (preset as unknown as SignatureSet)
+      : undefined;
+  return {
+    assignmentFocus: value.assignmentFocus === true,
+    exceptionDraft,
+    signaturePreset,
+  };
+}
 export function policySummary(
   policies: PolicySummary[],
   esc: (v: unknown) => string,
@@ -219,22 +259,36 @@ export function makePoliciesPage(c: C) {
       (await emergencyRules.renderSection())
     );
   }
-  async function editor(
+  function exceptionDraftError(p: Policy | undefined, draft: ExceptionDraft) {
+    if (!p)
+      return "This policy is no longer available. Refresh the application to review its assignments.";
+    const managed = {
+      ...defaultManagedSignatures(),
+      ...p.spec.managed_signatures,
+    };
+    if (storedSetID(managed.set_id) !== storedSetID(draft.setID))
+      return "The policy now uses a different signature set. Review its current rules before adding an exception.";
+    if ((managed.scoped_exclusions?.length || 0) >= 32)
+      return "This policy already has 32 scoped exceptions. Review existing exceptions before adding another.";
+    return "";
+  }
+  async function renderEditor(
+    view: HTMLElement,
     id?: number,
-    assignmentFocus = false,
-    signaturePreset?: SignatureSet,
-    exceptionDraft?: ExceptionDraft,
+    rawState: unknown = {},
   ) {
-    const dialog = document.getElementById(
-      "editor",
-    ) as HTMLDialogElement | null;
-    const wasOpen = dialog?.open,
-      content = dialog?.firstElementChild;
+    const { assignmentFocus, signaturePreset, exceptionDraft } =
+      readEditorState(rawState);
+    policies = await api<Policy[]>("/policies");
     const p = policies.find((p) => p.id === id);
     if (id !== undefined && !p)
       throw new Error(
         "This policy is no longer available. Refresh the application to review its assignments.",
       );
+    if (exceptionDraft) {
+      const problem = exceptionDraftError(p, exceptionDraft);
+      if (problem) throw new Error(problem);
+    }
     const [
       localRules,
       sets,
@@ -255,11 +309,7 @@ export function makePoliciesPage(c: C) {
         () => [] as ApplicationPresetView[],
       ),
     ]);
-    if (
-      !dialog?.isConnected ||
-      (wasOpen && (!dialog.open || dialog.firstElementChild !== content))
-    )
-      return;
+    if (!view.isConnected) return;
     const rules = localRules;
     const spec: Spec = structuredClone(
       p?.spec || {
@@ -303,24 +353,22 @@ export function makePoliciesPage(c: C) {
         }
       : savedManaged;
     if (exceptionDraft) {
-      if (storedSetID(managed.set_id) !== storedSetID(exceptionDraft.setID))
-        throw new Error(
-          "The policy now uses a different signature set. Review its current rules before adding an exception.",
-        );
-      if ((managed.scoped_exclusions?.length || 0) >= 32)
-        throw new Error(
-          "This policy already has 32 scoped exceptions. Review existing exceptions before adding another.",
-        );
       managed.scoped_exclusions = [
         ...(managed.scoped_exclusions || []),
         { rule_ids: [exceptionDraft.ruleID] },
       ];
     }
-    c.openEditor(
-      p ? "Edit policy" : "Create policy",
-      '<form id="policy-form"></form>',
-    );
-    const form = document.getElementById("policy-form") as HTMLFormElement;
+    view.innerHTML =
+      pageHeader({
+        title: p ? "Edit policy" : "Create policy",
+        description: p
+          ? `${p.spec.name} · version ${p.revision}`
+          : "New protection policy",
+      }) +
+      '<div id="route-message" aria-live="polite"></div>' +
+      '<form id="policy-form"></form>';
+    const form = document.getElementById("policy-form") as HTMLFormElement | null;
+    if (!form) return;
     const context: PolicyFormContext = {
       api,
       esc,
@@ -388,8 +436,7 @@ export function makePoliciesPage(c: C) {
         spec: nextSpec,
         applications: request.applications,
       });
-      c.closeEditor();
-      await c.refresh();
+      await c.closeEditor();
       c.notice("Policy saved. Assigned applications update automatically.");
     });
   }
@@ -471,13 +518,13 @@ export function makePoliciesPage(c: C) {
     const p = policies.find((p) => p.id === id);
     switch (action) {
       case "new-policy":
-        await editor();
+        c.navigate("policies/new");
         return true;
       case "edit-policy":
         await openCurrentPolicy(id);
         return true;
       case "assign-policy":
-        await editor(id, true);
+        await openPolicy(id, { assignmentFocus: true });
         return true;
       case "policy-history":
         await history(id);
@@ -568,7 +615,7 @@ export function makePoliciesPage(c: C) {
   async function applySignatureSet(set: SignatureSet) {
     policies = await api<Policy[]>("/policies");
     if (!policies.length) {
-      await editor(undefined, false, set);
+      c.navigate("policies/new", { signaturePreset: set });
       return;
     }
     c.openEditor(
@@ -576,22 +623,36 @@ export function makePoliciesPage(c: C) {
       `<p>Choose where to configure ${esc(set.name)} ${esc(set.version)}. The next form preserves existing application assignments and rule groups. Nothing changes until you save it.</p><form id="signature-policy-form"><label class="field">Policy<select name="policy" aria-label="Policy"><option value="">Create a new policy</option>${policies.map((policy) => `<option value="${policy.id}">${esc(policy.spec.name)}</option>`).join("")}</select></label><div class="form-actions"><button type="button" class="secondary" data-action="cancel">Cancel</button><button type="submit" class="primary" data-label="Configure policy">Configure policy</button></div></form>`,
     );
     c.formHandler("signature-policy-form", async (data) => {
-      await editor(Number(data.get("policy")) || undefined, false, set);
+      const id = Number(data.get("policy")) || undefined;
+      await c.closeEditor();
+      c.navigate(
+        id === undefined ? "policies/new" : `policies/${id}/edit`,
+        { signaturePreset: set },
+      );
     });
   }
-  async function openCurrentPolicy(id: number, draft?: ExceptionDraft) {
-    const dialog = document.getElementById(
-      "editor",
-    ) as HTMLDialogElement | null;
-    const wasOpen = dialog?.open,
-      content = dialog?.firstElementChild;
+  async function openPolicy(
+    id: number | undefined,
+    state: Record<string, unknown> = {},
+  ) {
     policies = await api<Policy[]>("/policies");
-    if (
-      !dialog?.isConnected ||
-      (wasOpen && (!dialog.open || dialog.firstElementChild !== content))
-    )
-      return;
-    await editor(id, false, undefined, draft);
+    const p = id === undefined ? undefined : policies.find((p) => p.id === id);
+    if (id !== undefined && !p)
+      throw new Error(
+        "This policy is no longer available. Refresh the application to review its assignments.",
+      );
+    const draft = state.exceptionDraft as ExceptionDraft | undefined;
+    if (draft) {
+      const problem = exceptionDraftError(p, draft);
+      if (problem) throw new Error(problem);
+    }
+    c.navigate(
+      id === undefined ? "policies/new" : `policies/${id}/edit`,
+      state,
+    );
   }
-  return { render, handle, applySignatureSet, openCurrentPolicy };
+  async function openCurrentPolicy(id: number, draft?: ExceptionDraft) {
+    await openPolicy(id, draft ? { exceptionDraft: draft } : {});
+  }
+  return { render, renderEditor, handle, applySignatureSet, openCurrentPolicy };
 }

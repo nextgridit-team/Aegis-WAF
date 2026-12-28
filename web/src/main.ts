@@ -22,6 +22,7 @@ import {
   type AddressInventory,
 } from "./address-objects";
 import { makeRequestDetails } from "./request-details";
+import { parseRoute, routeLabel, routeTitle, type AppRoute } from "./routes";
 import { makeSignatureSetsUI } from "./signature-sets";
 import type {
   Site,
@@ -77,7 +78,6 @@ import {
   closeSidebarMenu,
   groupTabsMarkup,
   locationMarkup,
-  pageLabel,
   sidebarMarkup,
   toggleSidebarMenu,
 } from "./navigation";
@@ -104,10 +104,15 @@ let csrf = "",
   username = "",
   role = "",
   page = "dashboard",
+  route: AppRoute = parseRoute(location.hash),
   epoch = 0,
   polling = false,
   lastSignature = "",
-  returnFocus: HTMLElement | null = null;
+  returnFocus: HTMLElement | null = null,
+  lastRoutedKey = "",
+  navTimer = 0,
+  lastClick: { el: HTMLElement; at: number } | null = null,
+  refreshWaiters: (() => void)[] = [];
 const newestJob = (id: number) =>
   state.jobs.find((j) => j.certificate_id === id);
 const roleNames: Record<string, string> = {
@@ -178,6 +183,7 @@ async function fetchState(): Promise<State> {
 function notice(message: string, error: boolean | "warning" = false) {
   const area =
     document.querySelector<HTMLDivElement>("#editor[open] #form-message") ||
+    document.querySelector<HTMLDivElement>("#view #route-message") ||
     document.querySelector<HTMLDivElement>("#message");
   if (area) {
     const isError = error === true;
@@ -186,6 +192,175 @@ function notice(message: string, error: boolean | "warning" = false) {
     const mark = isError ? icon("activity") : isWarning ? "" : icon("check");
     area.innerHTML = `<div class="notice ${cls}" role="${isError ? "alert" : "status"}">${mark}<span>${esc(message)}</span></div>`;
   }
+}
+function historyState(): Record<string, unknown> {
+  return history.state && typeof history.state === "object"
+    ? (history.state as Record<string, unknown>)
+    : {};
+}
+function focusSelector(el: HTMLElement | null): string | null {
+  if (!el || !el.isConnected) return null;
+  if (el.dataset.requestRule)
+    return `[data-request-rule="${CSS.escape(el.dataset.requestRule)}"]`;
+  if (el.hasAttribute("data-request-policy")) return "[data-request-policy]";
+  if (el.dataset.action) {
+    let selector = `[data-action="${CSS.escape(el.dataset.action)}"]`;
+    if (el.dataset.id) selector += `[data-id="${CSS.escape(el.dataset.id)}"]`;
+    if (el.dataset.version)
+      selector += `[data-version="${CSS.escape(el.dataset.version)}"]`;
+    return selector;
+  }
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  return null;
+}
+function restoreFocus(selector: string) {
+  let attempts = 0;
+  const attempt = () => {
+    let candidates: HTMLElement[] = [];
+    try {
+      candidates = Array.from(document.querySelectorAll<HTMLElement>(selector));
+    } catch {
+      return;
+    }
+    const target = candidates.find(
+      (el) => el.isConnected && el.getClientRects().length > 0,
+    );
+    if (target) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    attempts++;
+    if (attempts < 20 && document.activeElement === document.body)
+      window.setTimeout(attempt, 100);
+  };
+  attempt();
+}
+// replaceView installs new view markup without dropping focus from a control
+// that survives the repaint (same action and id). A background poll repaint
+// can land after route focus restoration; removing the focused element moves
+// focus to the body, and the return-focus state is already consumed by then.
+function replaceView(view: HTMLElement, html: string) {
+  const active = document.activeElement;
+  const selector =
+    active instanceof HTMLElement && view.contains(active)
+      ? focusSelector(active)
+      : null;
+  view.innerHTML = html;
+  if (!selector) return;
+  let target: HTMLElement | undefined;
+  try {
+    target = Array.from(view.querySelectorAll<HTMLElement>(selector)).find(
+      (el) => el.getClientRects().length > 0,
+    );
+  } catch {
+    return;
+  }
+  target?.focus({ preventScroll: true });
+}
+function waitForRefresh(): Promise<void> {
+  return new Promise((resolve) => refreshWaiters.push(resolve));
+}
+function boundedRefreshWait(): Promise<void> {
+  return Promise.race([
+    waitForRefresh(),
+    new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
+  ]);
+}
+function onLocationChange() {
+  if (!username) return;
+  clearTimeout(navTimer);
+  navTimer = window.setTimeout(() => {
+    if (username) void refresh();
+  }, 0);
+}
+function navigate(hash: string, state?: unknown) {
+  const target = hash.startsWith("#") ? hash : `#${hash}`;
+  if (location.hash === target) {
+    void refresh();
+    return;
+  }
+  const clicked =
+    lastClick && Date.now() - lastClick.at < 1500 ? lastClick.el : null;
+  const trigger =
+    clicked && clicked.isConnected
+      ? clicked
+      : (document.activeElement as HTMLElement | null);
+  const selector = focusSelector(trigger);
+  if (selector)
+    history.replaceState({ ...historyState(), aegisReturnFocus: selector }, "");
+  const extra =
+    state && typeof state === "object"
+      ? (state as Record<string, unknown>)
+      : {};
+  history.pushState(
+    { ...extra, aegisFrom: location.hash || "#dashboard" },
+    "",
+    target,
+  );
+  void refresh();
+}
+function replaceRoute(hash: string, state?: unknown) {
+  const target = hash.startsWith("#") ? hash : `#${hash}`;
+  const extra =
+    state && typeof state === "object"
+      ? (state as Record<string, unknown>)
+      : {};
+  history.replaceState(extra, "", target);
+  void refresh();
+}
+async function leaveRouted(fallback: string): Promise<void> {
+  if (route.page !== "policy-editor" && route.page !== "requests") return;
+  const state = historyState();
+  const current = location.hash;
+  if (typeof state.aegisFrom === "string" && state.aegisFrom) {
+    const done = boundedRefreshWait();
+    history.back();
+    await done;
+    if (
+      location.hash === current &&
+      (route.page === "policy-editor" || route.page === "requests")
+    ) {
+      const next = boundedRefreshWait();
+      replaceRoute(fallback);
+      await next;
+    }
+    return;
+  }
+  const done = boundedRefreshWait();
+  replaceRoute(fallback);
+  await done;
+}
+function back(fallback = "activity") {
+  void leaveRouted(fallback);
+}
+function applyRouteFocus() {
+  const state = historyState();
+  const selector = state.aegisReturnFocus;
+  if (typeof selector === "string") {
+    const next = { ...state };
+    delete next.aegisReturnFocus;
+    history.replaceState(next, "");
+    restoreFocus(selector);
+    lastRoutedKey = route.raw;
+    return;
+  }
+  if (route.page === "requests" || route.page === "policy-editor") {
+    if (lastRoutedKey !== route.raw) {
+      const view = document.getElementById("view");
+      const active = document.activeElement;
+      if (
+        view &&
+        (!active || active === document.body || !view.contains(active))
+      ) {
+        const heading = view.querySelector<HTMLElement>("h1");
+        if (heading) {
+          if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+          heading.focus();
+        }
+      }
+    }
+  }
+  lastRoutedKey = route.raw;
 }
 async function handleError(error: unknown) {
   if (error instanceof APIError && error.status === 401) {
@@ -226,42 +401,6 @@ function formHandler(id: string, submit: (data: FormData) => Promise<void>) {
       submitButton.textContent = submitButton.dataset.label || "Save";
     }
   });
-}
-function currentPage() {
-  const aliases: Record<string, string> = {
-    overview: "dashboard",
-    sites: "applications",
-    "proxy-hosts": "applications",
-    acme: "authorities",
-  };
-  const raw = location.hash.slice(1).split("?")[0] || "dashboard";
-  if (/^applications\/\d+(\/[a-z-]+)?$/.test(raw)) return "applications";
-  if (/^alerts(\/[a-z]+)?$/.test(raw)) return "alerts";
-  return (
-    aliases[raw] ||
-    ([
-      "alerts",
-      "system",
-      "address-objects",
-      "policies",
-      "ai",
-      "proposals",
-      "rule-feeds",
-      "signature-sets",
-      "live-map",
-      "dashboard",
-      "certificates",
-      "applications",
-      "application-access",
-      "authorities",
-      "activity",
-      "rules",
-      "traffic",
-      "account",
-    ].includes(raw)
-      ? raw
-      : "dashboard")
-  );
 }
 function shell() {
   root.innerHTML = `<div class="app-shell"><aside class="sidebar" id="sidebar"><div class="sidebar-head"><a class="brand" href="#dashboard">${icon("shield")}<span>Aegis<span class="brand-suffix">WAF</span></span></a><button type="button" class="icon-button drawer-close" data-action="close-menu" aria-label="Close menu" title="Close menu">${icon("close")}</button></div>${sidebarMarkup(page, state.certs.length)}<div class="sidebar-footer"><div class="avatar">${esc(username.slice(0, 1).toUpperCase())}</div><div><strong>${esc(username)}</strong><small>${esc(roleNames[role] ?? "Administrator")}</small></div><button class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button></div></aside><button type="button" class="sidebar-scrim" data-action="close-menu" aria-hidden="true" tabindex="-1"></button><div class="workspace"><header class="topbar"><div class="topbar-lead"><button type="button" class="icon-button menu-button" data-action="toggle-menu" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu" title="Open menu">${icon("menu")}</button>${locationMarkup(page)}</div><div class="header-tools"><a class="header-help" href="/help.html" target="_blank" rel="noopener noreferrer">Help &amp; glossary</a>${themeControl()}<div id="connection" class="connection"><span></span>Gateway connected</div></div></header><main id="content"><div id="message" aria-live="polite"></div>${groupTabsMarkup(page)}<div id="view" class="page-stack"><div class="loading">Loading workspace…</div></div></main><footer class="workspace-footer"><span>Aegis WAF · Self-hosted application gateway</span></footer></div></div><dialog id="editor" aria-labelledby="editor-title"></dialog>`;
@@ -333,7 +472,40 @@ async function render() {
   const view = document.getElementById("view");
   if (!view) return;
   view.classList.toggle("applications-view", page === "applications");
-  document.title = `${pageLabel(page)} · Aegis WAF`;
+  view.classList.toggle("policy-editor-view", page === "policy-editor");
+  view.classList.toggle("request-view", page === "requests");
+  document.title = `${routeTitle(route)} · Aegis WAF`;
+  if (page === "requests") {
+    const stamp = epoch;
+    try {
+      await requestDetails(view, route.requestID!);
+    } catch (error) {
+      if (stamp !== epoch) return;
+      if (error instanceof APIError && error.status === 401) throw error;
+      view.innerHTML = pageHeader({
+        title: "Request unavailable",
+        description: "This request could not be loaded.",
+        secondary: ['<a class="text-button" href="#activity">Back to activity</a>'],
+      });
+      await handleError(error);
+    }
+  }
+  if (page === "policy-editor") {
+    const stamp = epoch;
+    view.innerHTML = '<div class="loading">Loading policy editor…</div>';
+    try {
+      await policyPage.renderEditor(view, route.policyID ?? undefined, history.state);
+    } catch (error) {
+      if (stamp !== epoch) return;
+      if (error instanceof APIError && error.status === 401) throw error;
+      view.innerHTML = pageHeader({
+        title: "Policy unavailable",
+        description: "This policy could not be loaded.",
+        secondary: ['<a class="text-button" href="#policies">Back to policies</a>'],
+      });
+      await handleError(error);
+    }
+  }
   if (page === "dashboard")
     await dashboardUI.mount(
       view,
@@ -344,13 +516,12 @@ async function render() {
       role !== "read_only",
     );
   if (page === "applications") {
-    const match = location.hash.match(/^#applications\/(\d+)/);
-    await applicationsUI.mount(view, match ? Number(match[1]) : undefined);
+    await applicationsUI.mount(view, route.applicationID);
   }
   if (page === "policies") {
     const stamp = epoch;
     const html = await policyPage.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page !== "live-map") livePageUI.stop();
   if (page === "live-map") await livePageUI.mount(view);
@@ -363,17 +534,17 @@ async function render() {
   if (page === "address-objects") {
     const stamp = epoch;
     const html = await addressUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "signature-sets") {
     const stamp = epoch;
     const html = await signatureSetsUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "rule-feeds") {
     const stamp = epoch;
     const html = await feedsUI.render();
-    if (stamp === epoch) view.innerHTML = html;
+    if (stamp === epoch) replaceView(view, html);
   }
   if (page === "certificates")
     view.innerHTML =
@@ -417,7 +588,7 @@ async function render() {
         ? await policyUI.renderRules()
         : await policyUI.renderTraffic();
     if (stamp !== epoch) return;
-    view.innerHTML = html;
+    replaceView(view, html);
   }
   updateConnection();
 }
@@ -431,7 +602,8 @@ function updateConnection(degraded = false) {
   el.innerHTML = `<span></span>${degraded ? "Connection interrupted" : state.gateway.database_available ? "Gateway connected" : "Database unavailable"}`;
 }
 async function refresh() {
-  page = currentPage();
+  route = parseRoute(location.hash);
+  page = route.page;
   const stamp = ++epoch;
   shell();
   try {
@@ -440,12 +612,20 @@ async function refresh() {
     state = next;
     lastSignature = JSON.stringify(next);
     await render();
+    if (stamp !== epoch) return;
+    applyRouteFocus();
   } catch (error) {
     if (stamp !== epoch) return;
     const view = document.getElementById("view");
     if (view)
       view.innerHTML = `<div class="empty-state"><h2>Workspace unavailable</h2><p>Check the gateway’s database connection and try again.</p>${button("refresh", "Try again", "secondary")}</div>`;
     await handleError(error);
+  } finally {
+    if (stamp === epoch) {
+      const waiters = refreshWaiters;
+      refreshWaiters = [];
+      waiters.forEach((resolve) => resolve());
+    }
   }
 }
 async function poll() {
@@ -460,7 +640,9 @@ async function poll() {
     page === "live-map" ||
     page === "ai" ||
     page === "system" ||
-    page === "alerts"
+    page === "alerts" ||
+    page === "requests" ||
+    page === "policy-editor"
   )
     return;
   polling = true;
@@ -516,8 +698,17 @@ function openEditor(title: string, html: string, step = 0) {
   if (!dialog.open) dialog.showModal();
   dialog.querySelector<HTMLElement>("input,select,textarea")?.focus();
 }
-function closeEditor() {
-  (document.getElementById("editor") as HTMLDialogElement | null)?.close();
+async function closeEditor() {
+  const dialog = document.getElementById("editor") as HTMLDialogElement | null;
+  if (dialog?.open) {
+    dialog.close();
+    return;
+  }
+  if (route.page === "policy-editor") {
+    await leaveRouted("policies");
+    return;
+  }
+  if (route.page === "requests") await leaveRouted("activity");
 }
 function siteProtectionMarkup(p: Protection, policies: PolicySummary[] = []) {
   const mode = (name: string, label: string, value: string) =>
@@ -690,6 +881,14 @@ async function protectionFix(
   );
   formHandler("protection-fix-form", apply);
 }
+root.addEventListener(
+  "click",
+  (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>("button,a");
+    if (el) lastClick = { el, at: Date.now() };
+  },
+  true,
+);
 root.addEventListener("click", async (e) => {
   if ((e.target as HTMLElement).closest("a")) closeSidebarMenu();
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>(
@@ -709,7 +908,7 @@ root.addEventListener("click", async (e) => {
         location.hash = "live-map";
         break;
       case "request-details":
-        await requestDetails(id);
+        navigate(`requests/${id}`);
         break;
       case "protection":
         await dashboardUI.protectionForm();
@@ -743,7 +942,7 @@ root.addEventListener("click", async (e) => {
         }
         break;
       case "cancel":
-        closeEditor();
+        void closeEditor();
         break;
       case "logout":
         await api("/logout", "POST", {});
@@ -888,6 +1087,7 @@ const policyPage = makePoliciesPage({
   table,
   openEditor,
   closeEditor,
+  navigate,
   formHandler,
   refresh,
   notice,
@@ -908,8 +1108,8 @@ const requestDetails = makeRequestDetails({
   api,
   esc,
   table,
-  openEditor,
   openPolicy: policyPage.openCurrentPolicy,
+  back,
   handleError,
 });
 const alertsPage = makeAlertsPage({
@@ -990,9 +1190,8 @@ const dashboardUI = makeDashboardUI({
   notice,
   handleError,
 });
-window.addEventListener("hashchange", () => {
-  if (username) void refresh();
-});
+window.addEventListener("hashchange", onLocationChange);
+window.addEventListener("popstate", onLocationChange);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeSidebarMenu();
 });
