@@ -4,7 +4,7 @@
  * explicit suite list). Use it to re-record the six operator jobs end to end
  * against the built bundle with a stubbed management API:
  *
- *   npm --prefix tests run build:assets   (or make) so internal/app/assets is current
+ *   make dashboard                        (so internal/app/assets is current)
  *   cd tests && NODE_PATH=$PWD/node_modules \
  *     BROWSER_EXECUTABLE=/opt/brave-bin/brave \
  *     WALK_OUT=/tmp/aegis-dashboard-walk node dashboard-walk.cjs

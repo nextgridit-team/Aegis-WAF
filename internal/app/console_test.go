@@ -41,8 +41,8 @@ func consoleDigest(content string) (string, string) {
 	return digest[:consoleHashLength], `"` + digest + `"`
 }
 
-func consoleGet(handler http.Handler, target string, headers map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+func consoleGet(ctx context.Context, handler http.Handler, target string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
@@ -61,7 +61,7 @@ func TestConsolePageAndAssetCaching(t *testing.T) {
 	appPath := "/static/" + appHash + "/app.js"
 	stylePath := "/static/" + styleHash + "/style.css"
 
-	page := consoleGet(handler, "/", nil)
+	page := consoleGet(t.Context(), handler, "/", nil)
 	if page.Code != http.StatusOK || page.Header().Get("Cache-Control") != "no-cache" || page.Header().Get("ETag") == "" || page.Header().Get("Last-Modified") != "" {
 		t.Fatalf("page status=%d headers=%v", page.Code, page.Header())
 	}
@@ -69,13 +69,13 @@ func TestConsolePageAndAssetCaching(t *testing.T) {
 		t.Fatalf("page does not use content-hash asset paths: %s", page.Body.String())
 	}
 	pageETag := page.Header().Get("ETag")
-	if got := consoleGet(handler, "/", map[string]string{"If-None-Match": pageETag}); got.Code != http.StatusNotModified || got.Body.Len() != 0 {
+	if got := consoleGet(t.Context(), handler, "/", map[string]string{"If-None-Match": pageETag}); got.Code != http.StatusNotModified || got.Body.Len() != 0 {
 		t.Fatalf("page conditional status=%d body=%q", got.Code, got.Body.String())
 	}
-	if got := consoleGet(handler, "/", map[string]string{"If-None-Match": `"other"`}); got.Code != http.StatusOK {
+	if got := consoleGet(t.Context(), handler, "/", map[string]string{"If-None-Match": `"other"`}); got.Code != http.StatusOK {
 		t.Fatalf("page with stale validator status=%d", got.Code)
 	}
-	if index := consoleGet(handler, "/index.html", nil); index.Code != http.StatusOK || index.Body.String() != page.Body.String() {
+	if index := consoleGet(t.Context(), handler, "/index.html", nil); index.Code != http.StatusOK || index.Body.String() != page.Body.String() {
 		t.Fatalf("/index.html status=%d body=%q", index.Code, index.Body.String())
 	}
 
@@ -87,7 +87,7 @@ func TestConsolePageAndAssetCaching(t *testing.T) {
 		"plain help.html": {"/help.html", "<html></html>", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := consoleGet(handler, tc.path, nil)
+			got := consoleGet(t.Context(), handler, tc.path, nil)
 			if got.Code != http.StatusOK || got.Body.String() != tc.content {
 				t.Fatalf("status=%d body=%q", got.Code, got.Body.String())
 			}
@@ -97,7 +97,7 @@ func TestConsolePageAndAssetCaching(t *testing.T) {
 			if tc.etag != "" && got.Header().Get("ETag") != tc.etag {
 				t.Fatalf("etag=%q want %q", got.Header().Get("ETag"), tc.etag)
 			}
-			conditional := consoleGet(handler, tc.path, map[string]string{"If-None-Match": got.Header().Get("ETag")})
+			conditional := consoleGet(t.Context(), handler, tc.path, map[string]string{"If-None-Match": got.Header().Get("ETag")})
 			if conditional.Code != http.StatusNotModified || conditional.Body.Len() != 0 {
 				t.Fatalf("conditional status=%d body=%q", conditional.Code, conditional.Body.String())
 			}
@@ -111,14 +111,14 @@ func TestConsolePageAndAssetCaching(t *testing.T) {
 		"style.css": {stylePath, styleCSS, styleETag},
 	} {
 		t.Run("hashed "+name, func(t *testing.T) {
-			got := consoleGet(handler, tc.path, nil)
+			got := consoleGet(t.Context(), handler, tc.path, nil)
 			if got.Code != http.StatusOK || got.Body.String() != tc.content {
 				t.Fatalf("status=%d body=%q", got.Code, got.Body.String())
 			}
 			if got.Header().Get("Cache-Control") != consoleAssetCache || got.Header().Get("ETag") != tc.etag || got.Header().Get("Last-Modified") != "" {
 				t.Fatalf("headers=%v", got.Header())
 			}
-			conditional := consoleGet(handler, tc.path, map[string]string{"If-None-Match": tc.etag})
+			conditional := consoleGet(t.Context(), handler, tc.path, map[string]string{"If-None-Match": tc.etag})
 			if conditional.Code != http.StatusNotModified || conditional.Body.Len() != 0 {
 				t.Fatalf("conditional status=%d body=%q", conditional.Code, conditional.Body.String())
 			}
@@ -126,7 +126,7 @@ func TestConsolePageAndAssetCaching(t *testing.T) {
 	}
 
 	for _, target := range []string{"/static/0000000000000000/app.js", "/static/" + appHash + "/style.css", "/static/" + appHash + "/index.html", "/missing", "/static/" + appHash + "/../app.js"} {
-		if got := consoleGet(handler, target, nil); got.Code != http.StatusNotFound {
+		if got := consoleGet(t.Context(), handler, target, nil); got.Code != http.StatusNotFound {
 			t.Errorf("%s: status=%d", target, got.Code)
 		}
 	}
@@ -136,7 +136,7 @@ func TestConsoleContentHashAddressChanges(t *testing.T) {
 	t.Parallel()
 	pageURLs := regexp.MustCompile(`/static/[0-9a-f]+/(?:app\.js|style\.css)`)
 	addresses := func(handler *consoleServer) (string, string, string) {
-		page := consoleGet(handler, "/", nil)
+		page := consoleGet(t.Context(), handler, "/", nil)
 		if page.Code != http.StatusOK {
 			t.Fatalf("page status=%d", page.Code)
 		}
@@ -193,7 +193,7 @@ func TestManagementConsoleKeepsSecurityHeaders(t *testing.T) {
 	t.Parallel()
 	const csp = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 	handler := (&App{}).Management()
-	page := consoleGet(handler, "/", nil)
+	page := consoleGet(t.Context(), handler, "/", nil)
 	if page.Code != http.StatusOK || page.Header().Get("Cache-Control") != "no-cache" || page.Header().Get("ETag") == "" {
 		t.Fatalf("page status=%d headers=%v", page.Code, page.Header())
 	}
@@ -208,22 +208,74 @@ func TestManagementConsoleKeepsSecurityHeaders(t *testing.T) {
 		}
 	}
 	assetPath := regexp.MustCompile(`/static/[0-9a-f]+/app\.js`).FindString(page.Body.String())
-	if assetPath == "" {
-		t.Fatalf("page has no hashed app.js: %s", page.Body.String())
+	notModified := consoleGet(t.Context(), handler, "/", map[string]string{"If-None-Match": page.Header().Get("ETag")})
+	if notModified.Code != http.StatusNotModified || notModified.Header().Get("Content-Security-Policy") != csp {
+		t.Fatalf("304 status=%d headers=%v", notModified.Code, notModified.Header())
 	}
-	asset := consoleGet(handler, assetPath, nil)
+	if assetPath == "" {
+		// A source copy without the generated dashboard serves the placeholder page.
+		if !strings.Contains(page.Body.String(), "make dashboard") {
+			t.Fatalf("page has no hashed app.js and is not the placeholder: %s", page.Body.String())
+		}
+		return
+	}
+	asset := consoleGet(t.Context(), handler, assetPath, nil)
 	if asset.Code != http.StatusOK || asset.Header().Get("Cache-Control") != consoleAssetCache || asset.Header().Get("ETag") == "" {
 		t.Fatalf("asset status=%d headers=%v", asset.Code, asset.Header())
 	}
 	if asset.Header().Get("Content-Security-Policy") != csp || asset.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("asset lost security headers: %v", asset.Header())
 	}
-	plain := consoleGet(handler, "/app.js", nil)
+	plain := consoleGet(t.Context(), handler, "/app.js", nil)
 	if plain.Code != http.StatusOK || plain.Header().Get("Cache-Control") != "no-cache" || plain.Header().Get("ETag") != asset.Header().Get("ETag") {
 		t.Fatalf("plain asset status=%d headers=%v", plain.Code, plain.Header())
 	}
-	notModified := consoleGet(handler, "/", map[string]string{"If-None-Match": page.Header().Get("ETag")})
-	if notModified.Code != http.StatusNotModified || notModified.Header().Get("Content-Security-Policy") != csp {
-		t.Fatalf("304 status=%d headers=%v", notModified.Code, notModified.Header())
+}
+
+func TestConsoleServesPlaceholderUntilDashboardIsBuilt(t *testing.T) {
+	t.Parallel()
+	const placeholder = `<!doctype html><html><body><p>Run <code>make dashboard</code> to build the dashboard.</p></body></html>`
+	handler, err := newConsoleHandler(fstest.MapFS{consolePlaceholder: {Data: []byte(placeholder)}})
+	if err != nil {
+		t.Fatalf("placeholder assets rejected: %v", err)
+	}
+	for _, target := range []string{"/", "/index.html"} {
+		page := consoleGet(t.Context(), handler, target, nil)
+		if page.Code != http.StatusOK || page.Header().Get("Cache-Control") != consolePageCache || page.Header().Get("ETag") == "" {
+			t.Fatalf("%s: status=%d headers=%v", target, page.Code, page.Header())
+		}
+		if page.Body.String() != placeholder {
+			t.Fatalf("%s body=%q", target, page.Body.String())
+		}
+	}
+	page := consoleGet(t.Context(), handler, "/", nil)
+	conditional := consoleGet(t.Context(), handler, "/", map[string]string{"If-None-Match": page.Header().Get("ETag")})
+	if conditional.Code != http.StatusNotModified || conditional.Body.Len() != 0 {
+		t.Fatalf("placeholder conditional status=%d body=%q", conditional.Code, conditional.Body.String())
+	}
+	for _, target := range []string{"/placeholder.html", "/app.js", "/style.css", "/static/0000000000000000/app.js"} {
+		if got := consoleGet(t.Context(), handler, target, nil); got.Code != http.StatusNotFound {
+			t.Errorf("%s: status=%d", target, got.Code)
+		}
+	}
+}
+
+func TestConsoleBuiltAssetsWinOverCommittedPlaceholder(t *testing.T) {
+	t.Parallel()
+	handler, err := newConsoleHandler(fstest.MapFS{
+		consoleIndex:       {Data: []byte(consoleTestIndex)},
+		"app.js":           {Data: []byte("console.log('built');\n")},
+		"style.css":        {Data: []byte("body { color: black; }\n")},
+		consolePlaceholder: {Data: []byte("<!doctype html><title>placeholder</title>")},
+	})
+	if err != nil {
+		t.Fatalf("built assets with the placeholder file rejected: %v", err)
+	}
+	page := consoleGet(t.Context(), handler, "/", nil)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "/static/") || strings.Contains(page.Body.String(), "placeholder") {
+		t.Fatalf("built page status=%d body=%s", page.Code, page.Body.String())
+	}
+	if got := consoleGet(t.Context(), handler, "/placeholder.html", nil); got.Code != http.StatusNotFound {
+		t.Fatalf("placeholder file served beside built assets: status=%d", got.Code)
 	}
 }

@@ -52,6 +52,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the dashboard from the locked packages
+        run: |
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web run build
       - name: Formatting and static checks
         run: |
           test -z "$(gofmt -l cmd internal skills rules/community)"

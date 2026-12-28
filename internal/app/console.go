@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	consoleHashLength = 16
-	consolePageCache  = "no-cache"
-	consoleAssetCache = "public, max-age=31536000, immutable"
+	consoleHashLength  = 16
+	consolePageCache   = "no-cache"
+	consoleAssetCache  = "public, max-age=31536000, immutable"
+	consoleIndex       = "index.html"
+	consolePlaceholder = "placeholder.html"
 )
 
 type consoleAsset struct {
@@ -37,8 +39,10 @@ var (
 )
 
 // embeddedConsole serves the embedded dashboard files with content hashes and
-// cache headers. Build failures are reported once and answer 500 rather than
-// falling back to an unversioned asset server.
+// cache headers. A source build without the generated dashboard serves the
+// committed placeholder page that explains how to build it. Build failures are
+// reported once and answer 500 rather than falling back to an unversioned asset
+// server.
 func embeddedConsole() http.Handler {
 	consoleOnce.Do(func() {
 		sub, err := fs.Sub(assets, "assets")
@@ -80,10 +84,14 @@ func newConsoleHandler(fsys fs.FS) (*consoleServer, error) {
 		}
 		files[entry.Name()] = newConsoleAsset(content)
 	}
-	index, ok := files["index.html"]
+	index, ok := files[consoleIndex]
 	if !ok {
+		if placeholder, ok := unbuiltConsole(files); ok {
+			return placeholder, nil
+		}
 		return nil, fmt.Errorf("console index.html is missing")
 	}
+	delete(files, consolePlaceholder)
 	page := index.content
 	hashed := make(map[string]string, 2)
 	for _, name := range []string{"app.js", "style.css"} {
@@ -105,6 +113,18 @@ func newConsoleAsset(content []byte) consoleAsset {
 	sum := sha256.Sum256(content)
 	digest := hex.EncodeToString(sum[:])
 	return consoleAsset{content: content, etag: `"` + digest + `"`, hash: digest[:consoleHashLength]}
+}
+
+// unbuiltConsole builds the handler for a source tree that was never built:
+// the committed placeholder page answers the console page and no other file
+// is served.
+func unbuiltConsole(files map[string]consoleAsset) (*consoleServer, bool) {
+	placeholder, ok := files[consolePlaceholder]
+	if !ok {
+		return nil, false
+	}
+	delete(files, consolePlaceholder)
+	return &consoleServer{files: files, page: newConsoleAsset(placeholder.content), hashed: map[string]string{}}, true
 }
 
 func consoleAssetPath(name, hash string) string {
