@@ -141,7 +141,7 @@ export function makeAgentAccess(c: C) {
           );
           c.openEditor(
             "Save your API key",
-            `<p>This key is shown once. Store it in your agent’s secret store.</p><label class="field">API key<input readonly type="password" id="agent-generated-key" value="${esc(result.api_key)}" autocomplete="off"></label><button type="button" id="agent-reveal-key" class="secondary">Show key</button> <button type="button" class="primary" data-action="cancel">Done</button>`,
+            `<p>This key is shown once. Store it in your agent’s secret store.</p><label class="field">API key<input readonly type="password" id="agent-generated-key" value="${esc(result.api_key)}" autocomplete="off"></label><div class="row-actions"><button type="button" id="agent-reveal-key" class="secondary">Show key</button><button type="button" class="primary" data-action="cancel">Done</button></div>`,
           );
           document.querySelector<HTMLButtonElement>(
             "#agent-reveal-key",
