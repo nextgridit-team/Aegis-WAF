@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -798,7 +799,11 @@ func (d *managedInspection) inspectLiterals(outcome waiverOutcome) (bool, int) {
 		literals = append(literals, operations...)
 		d.result.GraphQLFields = append(d.result.GraphQLFields, fields...)
 	}
+	// The documents loop above and the operations-field reader can both
+	// name the same argument: the list is operator-facing, so it keeps one
+	// entry per argument it read.
 	sort.Strings(d.result.GraphQLFields)
+	d.result.GraphQLFields = slices.Compact(d.result.GraphQLFields)
 	return d.inspectCandidates(d.runtime.LiteralWAF, literals)
 }
 

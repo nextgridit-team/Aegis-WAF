@@ -255,6 +255,39 @@ func TestGraphQLOperationsFieldFollowsConfirmationOption(t *testing.T) {
 	}
 }
 
+// TestGraphQLOperationsFieldNamedOnce pins the field list's shape: an
+// operations value the literal pass reads through more than one channel still
+// names its argument once in graphql_fields, which counts and displays the
+// list (result JSON and telemetry). Values without such text name it once on
+// every head, so the two cases together show the count never grows with the
+// reading channel.
+func TestGraphQLOperationsFieldNamedOnce(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.4")
+	a, runtime, options := decodeRuntime(t, "block", nil)
+	for name, operations := range map[string]string{
+		"escaped text in the query member": graphqlJSON(t, map[string]any{"query": `query { station(name: "North Observatory") { id } }`}),
+		"plain file upload":                graphqlJSON(t, map[string]any{"query": "mutation ($file: Upload!) { singleUpload(file: $file) { id name } }", "variables": map[string]any{"file": nil}}),
+	} {
+		body := graphqlOperationsBody(
+			[2]string{"operations", operations},
+			[2]string{"map", "{}"},
+		)
+		result, blocked, status := a.inspectManaged(runtime, options, decodeRequest("POST", "/gql", "multipart/form-data; boundary=b886", body, nil), ip)
+		if blocked {
+			t.Fatalf("%s: benign upload refused: status=%d inspection=%s rules=%v", name, status, result.Inspection, result.RuleIDs)
+		}
+		count := 0
+		for _, field := range result.GraphQLFields {
+			if field == "ARGS:operations" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s: graphql_fields names the operations field %d times: %v", name, count, result.GraphQLFields)
+		}
+	}
+}
+
 // TestGraphQLOperationsFieldFollowsSetGate pins the set gate: the reader runs
 // on the same runtime every other channel of the literal pass hangs from, so
 // a set without the inbound blocking evaluation leaves the field to the raw
