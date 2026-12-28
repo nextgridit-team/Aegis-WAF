@@ -101,7 +101,7 @@ function components(policy: Policy) {
     {
       label: "CIDR blocking",
       mode: cidrs ? s.mode : "off",
-      note: `${cidrs} ranges / address selections`,
+      note: `${cidrs} range${cidrs === 1 ? "" : "s"} / address selection${cidrs === 1 ? "" : "s"}`,
     },
     {
       label: "Geo blocking",
@@ -187,7 +187,7 @@ function policyCard(
       (part) =>
         `<div><span>${part.label}</span>${modeBadge(part.mode)}<small>${esc(part.note)}</small></div>`,
     )
-    .join("")}</div>${allowCount ? `<p class="application-policy-note">${allowCount} allow ranges / address selections bypass ${network?.allow_scope === "all" ? "all WAF protection" : "Geo checks"} when this policy is active.</p>` : ""}${
+    .join("")}</div>${allowCount ? `<p class="application-policy-note">${allowCount} allow range${allowCount === 1 ? "" : "s"} / address selection${allowCount === 1 ? "" : "s"} bypass${allowCount === 1 ? "es" : ""} ${network?.allow_scope === "all" ? "all WAF protection" : "Geo checks"} when this policy is active.</p>` : ""}${
     stacked > 1
       ? `<p class="application-policy-note">Stacked: composes with ${stacked - 1} other polic${stacked === 2 ? "y" : "ies"} in this client scope — most protective settings win, exclusions union.</p>`
       : ""
@@ -200,7 +200,7 @@ export function policyScopePanel(
   failure: FailureKind | null,
 ): string {
   const link = `<a class="application-link" href="#policies">Manage assignments${icon("arrow")}</a>`;
-  const head = `<div class="section-heading"><div><h2>Who gets which policy</h2><p class="muted">Smallest priority matches first; policies sharing a client scope stack and compose; Observe caps blocking.</p></div>${link}</div>`;
+  const head = `<div class="section-heading"><div><h2>Who gets which policy</h2><p class="muted">Smallest priority matches first; policies sharing a client scope stack and compose.</p></div>${link}</div>`;
   if (policies === null)
     return `<section class="application-panel" id="application-protection" tabindex="-1">${head}<div class="simple-empty" data-section-state="error" data-failure-kind="${failure ?? "internal"}" role="alert">Protection could not be loaded. ${failureDetail(failure ?? "internal")} <button type="button" class="secondary compact" data-action="refresh">Retry</button></div></section>`;
   const local = site.protection || defaultLocal();

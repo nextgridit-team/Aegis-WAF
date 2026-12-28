@@ -607,19 +607,16 @@ export function makePoliciesPage(c: C) {
     const keys = keysResult.ok ? keysResult.value : [];
     c.openEditor(
       `${p.spec.name} · history`,
-      c.table(
-        ["Version", "Mode", "Saved", "Changed by", ""],
-        versions.map((v) => [
-          String(v.revision),
-          modeBadge(v.spec.mode),
-          esc(new Date(v.at).toLocaleString()),
-          actorLabel(v.actor, keys),
-          v.revision === p.revision
-            ? "Current"
-            : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`,
-        ]),
-        "Policy versions",
-      ) +
+      `<div class="table-wrap" tabindex="0" role="region" aria-label="Policy versions"><table class="policy-history-table"><thead><tr><th scope="col">Version</th><th scope="col">Saved</th><th scope="col">Changed by</th><th scope="col"></th></tr></thead><tbody>${versions
+        .map(
+          (v) =>
+            `<tr><td><strong>${esc(v.revision)}</strong> ${modeBadge(v.spec.mode)}</td><td>${esc(new Date(v.at).toLocaleString())}</td><td>${actorLabel(v.actor, keys)}</td><td>${
+              v.revision === p.revision
+                ? "Current"
+                : `<button class="secondary compact" data-action="rollback-policy" data-id="${id}" data-version="${v.revision}">Restore</button>`
+            }</td></tr>`,
+        )
+        .join("")}</tbody></table></div>` +
         `<p class="muted">Restore changes the policy's protection and rule snapshots for its current assignments. It does not restore old assignments.</p>`,
     );
     document.getElementById("editor")?.addEventListener(

@@ -551,7 +551,7 @@ const path = require("node:path");
         label,
       );
     }
-    assert.match(await baseline.innerText(), /bypass all WAF protection/);
+    assert.match(await baseline.innerText(), /bypass(?:es)? all WAF protection/);
     assert.match(await baseline.innerText(), /Shared by 2 applications/);
     assert.match(
       await page.locator("#application-protection").innerText(),
@@ -584,6 +584,10 @@ const path = require("node:path");
       exclusions,
       /#942100 · path \/search · parameters q · clients 10\.0\.0\.0\/8/,
     );
+    const panelText = await page.locator("#application-protection").innerText();
+    assert.doesNotMatch(panelText, /1 ranges|1 allow ranges/);
+    assert.match(panelText, /1 range \/ address selection/);
+    assert.match(panelText, /1 allow range \/ address selection bypasses all WAF protection/);
     await page.screenshot({
       path: path.join(artifacts, "application-detail.png"),
       fullPage: true,
