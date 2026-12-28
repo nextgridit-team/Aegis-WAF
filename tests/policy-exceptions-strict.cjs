@@ -310,9 +310,53 @@ const path = require("node:path");
     await form().waitFor({ state: "detached" });
     assert.equal(saves.length, 3);
     assert.equal(saves[2].spec.mode, "block");
+    // Removing the last scoped exception on a Block/Block policy still asks
+    // before blocking resumes, and an unchanged empty list does not prompt.
+    await page
+      .getByRole("heading", { name: "Policies", exact: true })
+      .waitFor();
+    await page.locator('[data-action="edit-policy"]').first().click();
+    await form().waitFor();
+    await section("Signature protection");
+    await expand("Signature exceptions");
+    for (let remaining = 3; remaining > 0; remaining--)
+      await form()
+        .getByRole("button", { name: "Remove exception 1", exact: true })
+        .click();
+    assert.equal(
+      await form().locator("[name=signature_scoped_exclusions]").inputValue(),
+      "[]",
+      "removing every row leaves an empty scoped exception list",
+    );
+    await savePolicy.click();
+    await choiceDialog
+      .getByRole("heading", { name: "Save with Observe first?" })
+      .waitFor();
+    await choiceDialog
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await choiceDialog.waitFor({ state: "detached" });
+    assert.equal(saves.length, 3, "cancelling the removal saves nothing");
+    await savePolicy.click();
+    await choiceDialog
+      .getByRole("button", { name: "Save in Block mode", exact: true })
+      .click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(saves.length, 4);
+    assert.equal(saves[3].spec.mode, "block");
+    assert.deepEqual(saves[3].spec.managed_signatures.scoped_exclusions, []);
+    await page
+      .getByRole("heading", { name: "Policies", exact: true })
+      .waitFor();
+    await page.locator('[data-action="edit-policy"]').first().click();
+    await form().waitFor();
+    await savePolicy.click();
+    await form().waitFor({ state: "detached" });
+    assert.equal(saves.length, 5);
+    assert.deepEqual(saves[4].spec.managed_signatures.scoped_exclusions, []);
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: unknown scoped-exclusion keys rejected with the key named; known keys still validate; Block saves offer Observe-first, Cancel saves nothing, Block keeps blocking, and unchanged saves skip the choice",
+      "PASS: unknown scoped-exclusion keys rejected with the key named; known keys still validate; Block saves offer Observe-first for added and removed exceptions, Cancel saves nothing, Block keeps blocking, and unchanged saves skip the choice",
     );
   } finally {
     await browser.close();

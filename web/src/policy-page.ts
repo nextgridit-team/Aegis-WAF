@@ -430,7 +430,6 @@ export function makePoliciesPage(c: C) {
       if (
         policyMode === "block" &&
         managedSignatures.mode === "block" &&
-        scopedExceptions.length > 0 &&
         scopedExceptionFingerprint(scopedExceptions) !==
           scopedExceptionFingerprint(p?.spec.managed_signatures?.scoped_exclusions)
       ) {
