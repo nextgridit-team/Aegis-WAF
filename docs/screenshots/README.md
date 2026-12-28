@@ -17,9 +17,8 @@ The README shows the [top of the live page](live-page/live-page-top-1440-light.p
 Every screenshot linked from `README.md` and the current guides is taken by one command, which serves the built dashboard bundle with made-up data (reserved `example.com` hostnames, documentation addresses and a synthetic operator account):
 
 ```sh
-make dashboard
 npm --prefix tests ci
-make doc-screenshots          # or: npm --prefix tests run screenshots
+make doc-screenshots          # builds the dashboard; or: make dashboard then npm --prefix tests run screenshots
 ```
 
 `tests/doc-screenshots.cjs` declares each fixed filename and viewport size in its `SIZES` table, writes the files under `docs/screenshots/`, and prints any unknown API endpoint or browser error. Set `BROWSER_EXECUTABLE` to choose a browser; pass `--out <dir>` to write elsewhere for review. Do not edit a screenshot after capture. The current set covers the README hero and guide illustrations, the protection-state captures, the policy editor and signature views, and the Live page in Simple, Analyst and on a phone. Dated evidence captures from earlier acceptance and audit runs (the `redesign-audit/` directory, the extra `protection-status/` variants and the dated acceptance images below) stay in place and are linked from this page as history.

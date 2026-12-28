@@ -16,9 +16,9 @@ import (
 //
 // Windows ignores case, so a capital letter alone proves nothing. Two lists of
 // words are replaced by a neutral one before the rule's own pattern is run
-// again: words that are no program at all, and programs that do nothing
-// harmful without an option, a path, a file name or an expression, on lines
-// that hold none of these. Whatever else the pattern finds still counts.
+// again: words that are no program at all, and words that name no command that,
+// with plain words behind it, can read or write a file or start one (#856).
+// Whatever else the pattern finds still counts.
 
 var (
 	// windowsName begins a line and is not the name of a program: a command
@@ -27,8 +27,11 @@ var (
 	windowsName = regexp.MustCompile(`(^|[\r\n])([ \t]*)(?:(?:Desk|GPT|Microsoft|Offline|San)\b|(?:Fl|Ft|II|Sp)\.)([^\r\n]*)`)
 	// windowsNameRest is how a line goes on after such a name.
 	windowsNameRest = regexp.MustCompile(`^(?:[ \t]*$|[,.:!?)]+(?:\s|$)|['’]s\b|-[\p{L}\d]|[ \t]+[–—-][ \t]|[ \t]+["'(]?[\p{L}\d])`)
-	// windowsProgram begins a line and is a program or an alias.
-	windowsProgram = regexp.MustCompile(`(^|[\r\n])([ \t]*)(?:Excel|Expand|Explorer|FC|GM|Mount|Print|Remote|Replace|Te|Tracker|Update|UPDATE)\b([^\r\n]*)`)
+	// windowsProgram begins a line and is set aside only when the word names
+	// no command that, with plain words behind it, can read or write a file or
+	// start a program (#856): a read-only PowerShell alias, or no program at
+	// all. A program word that can act on a file keeps its weight.
+	windowsProgram = regexp.MustCompile(`(^|[\r\n])([ 	]*)(?:GM|Remote|Te|Tracker|Update|UPDATE)\b([^\r\n]*)`)
 	// windowsClause is the same program behind a semicolon, where PowerShell
 	// begins a command and a sentence goes on in lower case (issue #445).
 	windowsClause = regexp.MustCompile(`(;)([ \t]*)(?i:update)\b([^\r\n;]*)`)
