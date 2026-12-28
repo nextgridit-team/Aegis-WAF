@@ -53,6 +53,7 @@ Payloads and limits are documented in the sections above and the linked guides; 
 | `GET /api/dashboard/regions` | read |
 | `GET /api/dns/credentials` | read |
 | `GET /api/endpoint-costs` | read |
+| `GET /api/field-learning/drafts` | read |
 | `GET /api/geolocation/local` | read |
 | `GET /api/geolocation/status` | read |
 | `GET /api/identity-providers/{id}` | read |
