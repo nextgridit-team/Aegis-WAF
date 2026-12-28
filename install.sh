@@ -169,6 +169,19 @@ parse_args() {
     if [ -n "$AEGIS_VERSION" ]; then
         validate_version
     fi
+    validate_port_choices
+}
+
+validate_port_choices() {
+    if [ "$AEGIS_HTTP_PORT" = "$AEGIS_HTTPS_PORT" ]; then
+        usage_error "Port $AEGIS_HTTP_PORT is chosen for both --http-port and --https-port. Choose a different port for each."
+    fi
+    if [ "$AEGIS_HTTP_PORT" = "$AEGIS_MANAGEMENT_PORT" ]; then
+        usage_error "Port $AEGIS_HTTP_PORT is chosen for both --http-port and --management-port. Choose a different port for each."
+    fi
+    if [ "$AEGIS_HTTPS_PORT" = "$AEGIS_MANAGEMENT_PORT" ]; then
+        usage_error "Port $AEGIS_HTTPS_PORT is chosen for both --https-port and --management-port. Choose a different port for each."
+    fi
 }
 
 cleanup() {
@@ -578,9 +591,11 @@ port_owner() {
 
 next_free_port() {
     candidate=$1
+    skip_a=${2:-}
+    skip_b=${3:-}
     tries=0
     while [ "$tries" -lt 100 ]; do
-        if ! port_in_use "$candidate"; then
+        if [ "$candidate" != "$skip_a" ] && [ "$candidate" != "$skip_b" ] && ! port_in_use "$candidate"; then
             printf '%s\n' "$candidate"
             return 0
         fi
@@ -621,15 +636,15 @@ check_ports() {
     printf 'Aegis needs ports 80 and 443 to protect real web applications; other ports work for trying it out.\n'
     alt_http=$AEGIS_HTTP_PORT
     if port_in_use "$AEGIS_HTTP_PORT"; then
-        alt_http=$(next_free_port 18080) || alt_http=""
+        alt_http=$(next_free_port 18080 "$AEGIS_HTTPS_PORT" "$AEGIS_MANAGEMENT_PORT") || alt_http=""
     fi
     alt_https=$AEGIS_HTTPS_PORT
     if port_in_use "$AEGIS_HTTPS_PORT"; then
-        alt_https=$(next_free_port 18443) || alt_https=""
+        alt_https=$(next_free_port 18443 "$AEGIS_HTTP_PORT" "$AEGIS_MANAGEMENT_PORT") || alt_https=""
     fi
     alt_mgmt=$AEGIS_MANAGEMENT_PORT
     if port_in_use "$AEGIS_MANAGEMENT_PORT"; then
-        alt_mgmt=$(next_free_port 19090) || alt_mgmt=""
+        alt_mgmt=$(next_free_port 19090 "$AEGIS_HTTP_PORT" "$AEGIS_HTTPS_PORT") || alt_mgmt=""
     fi
     if [ -z "$alt_http" ] || [ -z "$alt_https" ] || [ -z "$alt_mgmt" ]; then
         die "Could not find free replacement ports near 18080, 18443 and 19090. Free the busy ports or choose other ports with --http-port, --https-port and --management-port."
@@ -673,7 +688,8 @@ fetch_text() {
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL --proto '=https' --connect-timeout 10 --max-time 30 "$1"
     else
-        wget -q -O - -T 30 -t 1 "$1"
+        # BusyBox wget has no -t/--tries option.
+        wget -q -O - -T 30 "$1"
     fi
 }
 
@@ -681,7 +697,8 @@ fetch_file() {
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL --proto '=https' --connect-timeout 10 --max-time 300 -o "$2" "$1"
     else
-        wget -q -O "$2" -T 30 -t 1 "$1"
+        # BusyBox wget has no -t/--tries option.
+        wget -q -O "$2" -T 30 "$1"
     fi
 }
 
@@ -882,7 +899,7 @@ download_compose() {
     if [ ! -s "$AEGIS_STAGE/compose.yaml" ] \
         || ! grep -q '^services:' "$AEGIS_STAGE/compose.yaml" \
         || ! grep -q "$AEGIS_IMAGE_NAME" "$AEGIS_STAGE/compose.yaml" \
-        || ! grep -q 'postgres:18-alpine' "$AEGIS_STAGE/compose.yaml" \
+        || ! grep -q 'image: postgres:' "$AEGIS_STAGE/compose.yaml" \
         || ! grep -q '^volumes:' "$AEGIS_STAGE/compose.yaml"; then
         die "The downloaded compose.yaml is incomplete or is not an Aegis release file. Check your network connection and run this command again."
     fi
@@ -917,17 +934,35 @@ http_ok() {
         fi
         return $?
     fi
-    if [ "$AEGIS_DASHBOARD_SCHEME" = "https" ]; then
-        wget -q --no-check-certificate -O /dev/null -T 5 "$1" >/dev/null 2>&1
-        return $?
-    fi
+    # Plain HTTP only: BusyBox wget cannot skip certificate verification, so
+    # the HTTPS readiness check uses the container health state instead.
     wget -q -O /dev/null -T 5 "$1" >/dev/null 2>&1
+}
+
+container_healthy() {
+    container_id=$( (cd "$AEGIS_INSTALL_DIR" && docker compose ps -q app 2>/dev/null) | head -n 1 ) || container_id=""
+    if [ -z "$container_id" ]; then
+        return 1
+    fi
+    health=$(docker inspect --format '{{.State.Health.Status}}' "$container_id" 2>/dev/null) || return 1
+    if [ "$health" != "healthy" ]; then
+        return 1
+    fi
+    return 0
+}
+
+readiness_ok() {
+    if [ "$AEGIS_DASHBOARD_SCHEME" = "https" ] && ! command -v curl >/dev/null 2>&1; then
+        container_healthy
+        return
+    fi
+    http_ok "${AEGIS_DASHBOARD_SCHEME}://${AEGIS_HEALTH_HOST}:${AEGIS_MANAGEMENT_PORT}/readyz"
 }
 
 wait_ready() {
     tries=0
     while [ "$tries" -lt 30 ]; do
-        if http_ok "${AEGIS_DASHBOARD_SCHEME}://${AEGIS_HEALTH_HOST}:${AEGIS_MANAGEMENT_PORT}/readyz"; then
+        if readiness_ok; then
             return 0
         fi
         tries=$((tries + 1))

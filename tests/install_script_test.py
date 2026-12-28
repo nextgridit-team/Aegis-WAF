@@ -48,7 +48,6 @@ REAL_TOOLS = (
     "rm",
     "rmdir",
     "sed",
-    "sleep",
     "tail",
     "tr",
 )
@@ -71,6 +70,11 @@ case "${1:-}" in
         if [ "${STUB_COMPOSE:-ok}" = "ok" ]; then echo "Docker Compose version v2.29.0"; exit 0; fi
         exit 1
         ;;
+      ps)
+        if [ "${STUB_HEALTH:-healthy}" = "missing" ]; then exit 0; fi
+        echo "stub-app-container"
+        exit 0
+        ;;
       up)
         if [ "${STUB_UP:-ok}" = "fail" ]; then
           echo "Error response from daemon: pull access denied for aegis-waf" >&2
@@ -91,8 +95,60 @@ case "${1:-}" in
     if [ "${2:-}" = "inspect" ] && [ -n "${STUB_VOLUME:-}" ] && [ "${3:-}" = "$STUB_VOLUME" ]; then exit 0; fi
     exit 1
     ;;
+  inspect)
+    case "${STUB_HEALTH:-healthy}" in
+      missing) exit 1 ;;
+      unhealthy) echo "unhealthy" ;;
+      *) echo "healthy" ;;
+    esac
+    exit 0
+    ;;
   *) exit 0 ;;
 esac
+"""
+
+WGET_STUB = """
+if [ -n "${STUB_LOG:-}" ]; then printf 'wget %s\\n' "$*" >> "$STUB_LOG"; fi
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -q) shift ;;
+    -O) out=$2; shift 2 ;;
+    -T) shift 2 ;;
+    -*) echo "wget: unrecognized option: $1" >&2; exit 1 ;;
+    *) url=$1; shift ;;
+  esac
+done
+case "$url" in
+  *docs/deployment.md*)
+    if [ "${STUB_DOCS:-auto}" = "old" ]; then
+      text='MANAGEMENT_TLS true for stored certificates.'
+    else
+      text='Set MANAGEMENT_TLS=auto for HTTPS with the self-signed fallback.'
+    fi
+    if [ -n "$out" ] && [ "$out" != "-" ]; then
+      printf '%s\\n' "$text" > "$out"
+    else
+      printf '%s\\n' "$text"
+    fi
+    exit 0
+    ;;
+  *readyz*)
+    if [ "${STUB_READY:-ok}" = "ok" ]; then exit 0; fi
+    exit 1
+    ;;
+  *compose.yaml*)
+    cp "$STUB_COMPOSE_SOURCE" "$out"
+    exit 0
+    ;;
+  *) exit 1 ;;
+esac
+"""
+
+SLEEP_STUB = """
+if [ "${STUB_SLEEP_ZERO:-}" = "1" ]; then exit 0; fi
+exec @SLEEP@ "$@"
 """
 
 CURL_STUB = """
@@ -279,14 +335,16 @@ class InstallScriptTests(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
-    def make_bin(self, include_docker=True, include_ip=True, include_ifconfig=False):
+    def make_bin(self, include_docker=True, include_ip=True, include_ifconfig=False, omit=()):
         bin_dir = Path(tempfile.mkdtemp(dir=self.root, prefix="bin-"))
         for name in REAL_TOOLS:
             os.symlink(find_real(name), bin_dir / name)
         self.write_stub(bin_dir, "cat", CAT_STUB.replace("@CAT@", find_real("cat")))
+        self.write_stub(bin_dir, "sleep", SLEEP_STUB.replace("@SLEEP@", find_real("sleep")))
         stubs = (
             ("docker", DOCKER_STUB),
             ("curl", CURL_STUB),
+            ("wget", WGET_STUB),
             ("ss", SS_STUB),
             ("lsof", LSOF_STUB),
             ("uname", UNAME_STUB),
@@ -294,6 +352,8 @@ class InstallScriptTests(unittest.TestCase):
         )
         for name, body in stubs:
             if name == "docker" and not include_docker:
+                continue
+            if name in omit:
                 continue
             self.write_stub(bin_dir, name, body)
         if include_ip:
@@ -316,8 +376,8 @@ class InstallScriptTests(unittest.TestCase):
             env.update(extra)
         return env
 
-    def run_script(self, *args, extra_env=None, include_docker=True, include_ip=True, include_ifconfig=False, timeout=60):
-        env = self.base_env(self.make_bin(include_docker, include_ip, include_ifconfig), extra_env)
+    def run_script(self, *args, extra_env=None, include_docker=True, include_ip=True, include_ifconfig=False, omit=(), timeout=60):
+        env = self.base_env(self.make_bin(include_docker, include_ip, include_ifconfig, omit), extra_env)
         return subprocess.run(
             ["/bin/sh", str(SCRIPT), *args],
             env=env,
@@ -881,6 +941,131 @@ class InstallScriptTests(unittest.TestCase):
         self.assertTrue((target / "compose.yaml").is_file())
         self.assertTrue((target / "secrets" / "bootstrap_secret").is_file())
         self.assertEqual([p for p in target.rglob(".aegis-staging.*")], [])
+
+    def test_duplicate_ports_are_refused(self):
+        cases = (
+            (("--http-port", "18085", "--https-port", "18085"), "18085", "--http-port and --https-port"),
+            (("--http-port=18086", "--management-port=18086"), "18086", "--http-port and --management-port"),
+            (("--https-port", "18447", "--management-port", "18447"), "18447", "--https-port and --management-port"),
+        )
+        for index, (args, port, pair) in enumerate(cases):
+            with self.subTest(args=args):
+                target = self.root / f"dup-{index}"
+                result = self.run_script("--dir", str(target), *args, include_docker=False)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(f"Port {port} is chosen for both {pair}", result.stderr)
+                self.assertFalse(target.exists())
+
+    def test_busy_port_replacement_skips_other_chosen_ports(self):
+        with self.subTest(case="HTTP replacement skips the dashboard port"):
+            result = self.run_script(
+                "--dir", str(self.root / "install-busy-skip-http"),
+                "--dry-run",
+                "--management-port", "18080",
+                extra_env={"STUB_BUSY_PORTS": "80"},
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(
+                "Dry run: would offer HTTP port 18081, HTTPS port 443 and dashboard port 18080",
+                result.stdout,
+            )
+        with self.subTest(case="HTTPS replacement skips the HTTP port"):
+            result = self.run_script(
+                "--dir", str(self.root / "install-busy-skip-https"),
+                "--dry-run",
+                "--http-port", "18443",
+                extra_env={"STUB_BUSY_PORTS": "443"},
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(
+                "Dry run: would offer HTTP port 18443, HTTPS port 18444 and dashboard port 9090",
+                result.stdout,
+            )
+
+    def test_wget_only_host_installs_and_checks_container_health(self):
+        target = self.root / "install-wget"
+        result = self.run_script(
+            "--dir", str(target),
+            "--management-port", "19107",
+            omit=("curl",),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((target / "compose.yaml").is_file())
+        env = self.read_env(target)
+        self.assertEqual(env["COMPOSE_FILE"], "compose.yaml:compose.management-tls.yaml")
+        values = self.check_secret_bundle(target)
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("wget ", log)
+        self.assertIn("/main/compose.yaml", log)
+        self.assertNotIn(" -t ", log)
+        self.assertNotIn("--no-check-certificate", log)
+        self.assertNotIn("/readyz", log)
+        self.assertIn("docker compose ps -q app", log)
+        self.assertIn("docker inspect --format", log)
+        env_log = self.env_log.read_text(encoding="utf-8")
+        for value in values.values():
+            self.assertNotIn(value, log)
+            self.assertNotIn(value, env_log)
+
+    def test_wget_only_host_reports_an_unhealthy_container(self):
+        target = self.root / "install-wget-unhealthy"
+        result = self.run_script(
+            "--dir", str(target),
+            "--management-port", "19108",
+            extra_env={"STUB_HEALTH": "unhealthy", "STUB_SLEEP_ZERO": "1"},
+            omit=("curl",),
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Aegis did not start or did not become healthy.", result.stderr)
+        log = self.log.read_text(encoding="utf-8")
+        self.assertNotIn("/readyz", log)
+        self.assertIn("docker inspect --format", log)
+
+    def test_wget_only_host_checks_http_readiness(self):
+        target = self.root / "install-wget-http"
+        result = self.run_script(
+            "--dir", str(target),
+            "--version", "v1.0.0-rc7",
+            "--local-only",
+            "--management-port", "19109",
+            extra_env={"STUB_DOCS": "old"},
+            omit=("curl",),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        log = self.log.read_text(encoding="utf-8")
+        self.assertIn("http://127.0.0.1:19109/readyz", log)
+        self.assertNotIn("--no-check-certificate", log)
+
+    def test_compose_validation_accepts_a_newer_postgres_image(self):
+        fixture = self.root / "compose-postgres-newer.yaml"
+        fixture.write_text(
+            (ROOT / "compose.yaml").read_text(encoding="utf-8").replace("postgres:18-alpine", "postgres:19-alpine"),
+            encoding="utf-8",
+        )
+        target = self.root / "install-pg-newer"
+        result = self.run_script(
+            "--dir", str(target),
+            "--management-port", "19110",
+            extra_env={"STUB_COMPOSE_SOURCE": str(fixture)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("postgres:19-alpine", (target / "compose.yaml").read_text(encoding="utf-8"))
+
+    def test_compose_validation_refuses_a_file_without_postgres(self):
+        fixture = self.root / "compose-no-postgres.yaml"
+        fixture.write_text(
+            (ROOT / "compose.yaml").read_text(encoding="utf-8").replace("postgres:18-alpine", "redis:7-alpine"),
+            encoding="utf-8",
+        )
+        target = self.root / "install-no-pg"
+        result = self.run_script(
+            "--dir", str(target),
+            "--management-port", "19111",
+            extra_env={"STUB_COMPOSE_SOURCE": str(fixture)},
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("incomplete or is not an Aegis release file", result.stderr)
+        self.assertFalse(target.exists())
 
 
 if __name__ == "__main__":
