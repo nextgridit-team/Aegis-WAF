@@ -127,6 +127,7 @@ const auditRows = {
 };
 
 const fixtures = {
+  "/api/login/sso": { enabled: false },
   "/api/setup": { setup_required: false },
   "/api/me": { username: "operator", csrf: "fixture" },
   "/api/status": { database_available: true, configuration_version: 41, management_plaintext_non_loopback: false },
@@ -155,11 +156,12 @@ const fixtures = {
   ],
   "/api/policy-capacity": { limit: 8, memory_budget: 4 * 1073741824, estimated_bytes: 44040192, engines: 1, evictions: 0, recompiles: 0, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 102, remaining: 1898, per_source_limit: 2000, sources: 1 }, configurations: [] },
   "/api/policies": [policy],
+  "/api/application-declarations/2": { revision: 1, declarations: [] },
   "/api/policies/7": policy,
   "/api/policies/7/history": [
-    { revision: 12, at: "2026-12-22T14:58:10Z", actor: "agent-key:3", spec: policySpec, summary: "Activate rule 44" },
-    { revision: 11, at: "2026-12-22T13:12:00Z", actor: "operator", spec: policySpec, summary: "Tune exception for /search" },
-    { revision: 10, at: "2026-12-21T09:00:00Z", actor: "operator", spec: policySpec, summary: "Initial baseline" },
+    { revision: 12, at: "2026-12-22T14:58:10Z", actor: "agent-key:3", summary: "Activate rule 44", spec: policySpec },
+    { revision: 11, at: "2026-12-22T13:12:00Z", actor: "operator", summary: "Tune exception for /search", spec: policySpec },
+    { revision: 10, at: "2026-12-21T09:00:00Z", actor: "operator", summary: "Initial baseline", spec: policySpec },
   ],
   "/api/emergency-rules": [
     { id: 1, site_id: 2, rule_id: 44, rule_name: "Virtual patch for CVE-2023-42793", rule_action: "block", reason: "Virtual patch while the CVE is unpatched", created_by: "agent-key:3", created_at: "2026-12-22T14:40:00Z", expires_at: "2026-12-22T15:10:00Z", permanent: false, status: "active", remaining_seconds: 300, warning: true },
