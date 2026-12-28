@@ -90,7 +90,7 @@ func TestLoadConfigSeparateDatabaseSettings(t *testing.T) {
 
 func TestLoadConfigDatabaseFormErrors(t *testing.T) {
 	clearStartupEnv(t)
-	t.Setenv("DATABASE_URL", "postgres://u:***@db.example.com:5432/aegis?sslmode=disable")
+	t.Setenv("DATABASE_URL", "postgres://u:TopSecretPassword@db.example.com:5432/aegis?sslmode=disable")
 	t.Setenv("DATABASE_HOST", "db.example.com")
 	t.Setenv("ENCRYPTION_KEY", base64Key(t, 1))
 	t.Setenv("BOOTSTRAP_SECRET", strings.Repeat("s", 40))
@@ -131,6 +131,22 @@ func TestLoadConfigDatabaseFormErrors(t *testing.T) {
 	t.Setenv("DATABASE_PASSWORD_FILE", "")
 	if _, e = loadConfig(""); e == nil || !strings.Contains(e.Error(), "DATABASE_PASSWORD") {
 		t.Fatalf("missing password accepted: %v", e)
+	}
+}
+
+func TestSnapshotCacheRefusesConfigSecretPaths(t *testing.T) {
+	clearStartupEnv(t)
+	dir := t.TempDir()
+	t.Setenv("DATABASE_URL", "postgres://u:***@db.example.com:5432/aegis?sslmode=disable")
+	for _, fileName := range []string{configEncryptionKeyFile, configBootstrapSecretFile} {
+		t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(dir, fileName))
+		if _, e := loadConfig(dir); e == nil || !strings.Contains(e.Error(), "snapshot cache must not overwrite") {
+			t.Fatalf("cache at %s accepted: %v", fileName, e)
+		}
+	}
+	t.Setenv("SNAPSHOT_CACHE_FILE", filepath.Join(dir, "snapshot.bin"))
+	if _, e := loadConfig(dir); e != nil {
+		t.Fatalf("cache beside secrets refused: %v", e)
 	}
 }
 
@@ -186,13 +202,14 @@ func TestLoadConfigPendingAndLegacyMissingSecret(t *testing.T) {
 }
 
 func TestDatabaseProblemMessagesHidePassword(t *testing.T) {
-	cfg := Config{DatabaseURL: "postgres://aegis_waf:***@db.example.com:5432/aegis_waf?sslmode=disable"}
+	cfg := Config{DatabaseURL: "postgres://aegis_waf:SuperSecretPassword@db.example.com:5432/aegis_waf?sslmode=disable"}
 	for _, tc := range []struct {
 		name string
 		err  error
 		want []string
 	}{
 		{"wrong password", &pgconn.PgError{Code: "28P01", Message: "password authentication failed"}, []string{"refused the password", "aegis_waf"}},
+		{"missing role", &pgconn.PgError{Code: "28000", Message: `role "aegis_waf" does not exist`}, []string{"rejected the login", "aegis_waf", "DATABASE_USER"}},
 		{"missing database", &pgconn.PgError{Code: "3D000", Message: `database "aegis_waf" does not exist`}, []string{"does not exist", "aegis_waf"}},
 		{"unreachable", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, []string{"Cannot reach the PostgreSQL server", "db.example.com:5432"}},
 		{"unknown", errors.New("something broke"), []string{"Cannot connect to PostgreSQL"}},

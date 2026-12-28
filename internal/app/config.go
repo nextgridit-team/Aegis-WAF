@@ -237,10 +237,11 @@ func loadPathSettings(c *Config) error {
 	if c.SnapshotCacheFile == "" {
 		return nil
 	}
-	return checkCacheFileCollisions(c.SnapshotCacheFile)
+	return checkCacheFileCollisions(c.SnapshotCacheFile, c.ConfigDir)
 }
 
-func checkCacheFileCollisions(cacheFile string) error {
+func checkCacheFileCollisions(cacheFile, configDir string) error {
+	cleanCache := filepath.Clean(cacheFile)
 	for _, name := range []string{"DATABASE_URL_FILE", "DATABASE_PASSWORD_FILE", "ENCRYPTION_KEY_FILE", "ENCRYPTION_KEY_PREVIOUS_FILE", "BOOTSTRAP_SECRET_FILE"} {
 		source := os.Getenv(name)
 		if source == "" {
@@ -250,7 +251,19 @@ func checkCacheFileCollisions(cacheFile string) error {
 		if e != nil {
 			return fmt.Errorf("resolve %s: %w", name, e)
 		}
-		if filepath.Clean(absolute) == filepath.Clean(cacheFile) {
+		if filepath.Clean(absolute) == cleanCache {
+			return errors.New("snapshot cache must not overwrite bootstrap secret files")
+		}
+	}
+	if configDir == "" {
+		return nil
+	}
+	for _, fileName := range []string{configEncryptionKeyFile, configBootstrapSecretFile} {
+		absolute, e := filepath.Abs(filepath.Join(configDir, fileName))
+		if e != nil {
+			return fmt.Errorf("resolve %s: %w", fileName, e)
+		}
+		if filepath.Clean(absolute) == cleanCache {
 			return errors.New("snapshot cache must not overwrite bootstrap secret files")
 		}
 	}

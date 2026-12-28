@@ -158,8 +158,10 @@ func databaseErrorMessage(cfg Config, err error) string {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
-		case "28P01", "28000":
+		case "28P01":
 			return fmt.Sprintf("PostgreSQL refused the password for user %q. Check DATABASE_PASSWORD or DATABASE_PASSWORD_FILE.", user)
+		case "28000":
+			return fmt.Sprintf("PostgreSQL rejected the login for user %q. Check DATABASE_USER and DATABASE_PASSWORD or DATABASE_PASSWORD_FILE.", user)
 		case "3D000":
 			return fmt.Sprintf("PostgreSQL database %q does not exist. Create it or check DATABASE_NAME.", name)
 		}
