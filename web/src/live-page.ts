@@ -2,6 +2,7 @@
 // ranked lists and the request log, with one filter for everything. Every
 // figure, status, label and advice comes from the shared summary; the bounded
 // event tail feeds the log and the moving dots.
+import type { ReadOptions } from "./data-store";
 import type { Site } from "./types";
 import type { LiveSummary, LiveFeed, LiveEvent } from "./live-types";
 import {
@@ -41,7 +42,12 @@ import { setText } from "./live-dom";
 import { esc } from "./ui";
 
 type C = {
-  api: <T>(p: string) => Promise<T>;
+  api: <T>(
+    p: string,
+    m?: string,
+    b?: unknown,
+    options?: ReadOptions,
+  ) => Promise<T>;
   sites: () => Site[];
   handleError: (e: unknown) => Promise<void>;
 };
@@ -136,6 +142,10 @@ function initialState(): State {
 }
 
 export function makeLivePage(c: C) {
+  // Every live read must reach the gateway; a cached feed would freeze the
+  // page, and live filter variants are not kept in the store.
+  const readLive = <T>(path: string): Promise<T> =>
+    c.api<T>(path, "GET", undefined, { fresh: true, remember: false });
   let active = false;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -381,11 +391,18 @@ export function makeLivePage(c: C) {
       let retryMs = 1000;
       try {
         const [windowBody, minuteBody, feed] = await Promise.all([
-          c.api<LiveSummary>("/live-traffic/summary?" + rangeQuery.toString()),
+          readLive<LiveSummary>(
+            "/live-traffic/summary?" + rangeQuery.toString(),
+          ),
           state.range === 1
             ? Promise.resolve(null)
-            : c.api<LiveSummary>("/live-traffic/summary?" + minuteQuery.toString()),
-          c.api<LiveFeed>("/live-traffic" + (feedQuery.toString() ? "?" + feedQuery.toString() : "")),
+            : readLive<LiveSummary>(
+                "/live-traffic/summary?" + minuteQuery.toString(),
+              ),
+          readLive<LiveFeed>(
+            "/live-traffic" +
+              (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
+          ),
         ]);
         if (!active || stamp !== generation || !root.isConnected) return;
         const minute = minuteBody || windowBody;
@@ -446,8 +463,9 @@ export function makeLivePage(c: C) {
       );
       const stamp = ++generation;
       try {
-        const feed = await c.api<LiveFeed>(
-          "/live-traffic" + (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
+        const feed = await readLive<LiveFeed>(
+          "/live-traffic" +
+            (feedQuery.toString() ? "?" + feedQuery.toString() : ""),
         );
         if (!active || stamp !== generation || !state.paused) return;
         const events = feed.events || [];

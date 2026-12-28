@@ -449,8 +449,10 @@ const assert = require("node:assert/strict"),
       .click();
     await storageDetail.waitFor({ state: "detached" });
     // Existing installations are offered the certificate alert rules once.
+    // The fixture changes outside the app: reload for a fresh read store.
     certificateOffer.open = true;
-    await page.getByRole("button", { name: /^Inbox ·/ }).click();
+    await page.reload();
+    await page.getByRole("heading", { name: "Alerts", exact: true }).waitFor();
     const certBanner = page.locator("[data-alert-certificate-offer]");
     await certBanner
       .getByText("Certificate alert rules are available")
