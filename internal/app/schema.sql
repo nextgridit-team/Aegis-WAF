@@ -880,14 +880,29 @@ CREATE TABLE IF NOT EXISTS field_declaration_decisions(
 CREATE INDEX IF NOT EXISTS field_declaration_decisions_site ON field_declaration_decisions(site_id, decided_at DESC);
 INSERT INTO schema_version VALUES (63) ON CONFLICT DO NOTHING;
 
--- Version 64: opt-in rule set watching (#717). A policy may opt in to watch a
+-- Version 64: self-signed management TLS certificate for MANAGEMENT_TLS=auto
+-- (#912). One row holds the public chain and the sealed private key so the
+-- certificate survives restarts, is shared by replicas and is renewed before
+-- it expires.
+CREATE TABLE IF NOT EXISTS management_auto_certificate(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  chain_pem text NOT NULL,
+  key_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  not_before timestamptz NOT NULL,
+  not_after timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+
+-- Version 65: opt-in rule set watching (#717). A policy may opt in to watch a
 -- newer bundled rule set beside its current one for a bounded window before
 -- the policy switches to it. The setting names the window, the traffic floor
 -- and the result that allows the switch; one watch row records each run and
 -- its grouped comparison counts, and samples keep recent differences.
--- Numbered 64 because rule provenance (#557) claims 61, certificate renewal
--- information (#872) claims 62 and field-declaration learning review (#326)
--- claims 63 on the default branch.
+-- Numbered 65 because rule provenance (#557) claims 61, certificate renewal
+-- information (#872) claims 62, field-declaration learning review (#326)
+-- claims 63 and the automatic management TLS certificate (#912) claims 64.
 CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
   policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
   enabled boolean NOT NULL DEFAULT false,
@@ -935,4 +950,4 @@ CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
   candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
-INSERT INTO schema_version VALUES (64) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;

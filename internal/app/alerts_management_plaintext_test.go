@@ -90,7 +90,7 @@ func TestManagementPlaintextAlert(t *testing.T) {
 		t.Fatalf("plaintext alert lost the cause and bind address: %s", match.Details)
 	}
 	// Native TLS clears it even on a non-loopback bind.
-	a.cfg.ManagementTLS = true
+	a.cfg.ManagementTLS = ManagementTLSStored
 	a.db.Exec(ctx, "UPDATE alert_rules SET next_eval=now() WHERE id=$1", rule)
 	if err := a.evaluateAlerts(ctx); err != nil {
 		t.Fatal(err)
