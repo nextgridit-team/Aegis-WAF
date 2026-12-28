@@ -88,7 +88,10 @@ const path = require("node:path");
         assert.equal(req.method(), "PUT");
         if (fail) {
           status = 503;
-          json = { error: "Database temporarily unavailable" };
+          json = {
+            error: "Database temporarily unavailable",
+            operator_message: true,
+          };
         } else {
           acme.renew_before_days = req.postDataJSON().renew_before_days;
           acme.renewal_source =
