@@ -8,6 +8,7 @@
     "test:feeds": "node feed-ui.cjs",
     "test:policies": "node policy-editor-ui.cjs",
     "test:capacity": "node policy-capacity-ui.cjs",
+    "test:rule-set-watch": "node policy-rule-set-watch-ui.cjs",
     "test:help": "node context-help-ui.cjs",
     "test:upstreams": "node upstream-ui.cjs",
     "test:logging": "node log-retention-ui.cjs",
