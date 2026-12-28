@@ -123,7 +123,7 @@ export function renderLog(root: HTMLElement, events: LiveEvent[], options: LogOp
               .join("")}</dl><button type="button" class="live-btn" data-filter-ip="${quoteAttr(event.peer)}">Only this address</button><button type="button" class="live-btn" data-filter-app="${event.site_id}">Only this app</button><button type="button" class="live-btn" data-copy-row="${event.id}">Copy details</button><button type="button" class="live-btn" data-action="request-details" data-id="${event.id}">View request details</button></td></tr>`
           : "";
       if (options.analyst) {
-        return `<tr class="live-e" data-id="${event.id}">${time}<td data-label="Result">${resultMarkup(result)}</td><td data-label="App">${esc(event.site_name || "No matching application")}</td><td data-label="Client"><code>${esc(event.peer)}</code>${
+        return `<tr class="live-e" data-id="${event.id}">${time}<td data-label="Result">${resultMarkup(event)}</td><td data-label="App">${esc(event.site_name || "No matching application")}</td><td data-label="Client"><code>${esc(event.peer)}</code>${
           event.client_objects?.length
             ? `<br><small>${esc(event.client_objects.join(", "))}</small>`
             : ""
@@ -133,7 +133,7 @@ export function renderLog(root: HTMLElement, events: LiveEvent[], options: LogOp
             : '<small>None</small>'
         }</td><td data-label=""><button type="button" class="live-btn live-btn-sm" data-action="request-details" data-id="${event.id}">Details</button></td></tr>${detail}`;
       }
-      return `<tr class="live-e" data-id="${event.id}">${time}<td>${esc(eventSentence(event, options.names))}</td><td>${resultMarkup(result)}</td></tr>${detail}`;
+      return `<tr class="live-e" data-id="${event.id}">${time}<td>${esc(eventSentence(event, options.names))}</td><td>${resultMarkup(event)}</td></tr>${detail}`;
     })
     .join("");
   swapHtml(

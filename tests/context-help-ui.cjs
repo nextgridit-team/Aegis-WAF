@@ -310,6 +310,10 @@ const topics = require("../web/src/help-topics.json");
     showSite = true;
     await page
       .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Investigate", exact: true })
+      .click();
+    await page
+      .locator("nav.group-tabs")
       .getByRole("link", { name: "Traffic", exact: true })
       .click();
     await page
@@ -332,6 +336,10 @@ const topics = require("../web/src/help-topics.json");
     await popup.getByRole("button", { name: "Close", exact: true }).click();
     await page
       .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Access", exact: true })
+      .click();
+    await page
+      .locator("nav.group-tabs")
       .getByRole("link", { name: "Agent access", exact: true })
       .click();
     await page
