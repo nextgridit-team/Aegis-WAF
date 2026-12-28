@@ -1,3 +1,4 @@
+import { drawSection, loadSection, sectionFailure, UserError } from "./failure";
 export type TemporaryBlock = {
   id: number;
   site_id: number;
@@ -48,7 +49,12 @@ export function makeTemporaryBlocks(c: C) {
   const siteName = (id: number) =>
     c.sites().find((s) => s.id === id)?.name || `Site #${id}`;
   async function renderSection() {
-    const blocks = await api<TemporaryBlock[]>("/temporary-blocks");
+    const result = await loadSection("Temporary blocks", () =>
+      api<TemporaryBlock[]>("/temporary-blocks"),
+    );
+    if (!result.ok)
+      return sectionFailure(result.kind, "Temporary blocks", "section");
+    const blocks = result.value;
     const canManage = c.canManage() && c.sites().length > 0;
     const createButton = canManage
       ? '<div class="heading-actions"><button type="button" class="secondary compact" data-action="new-temporary-block">Create block</button></div>'
@@ -69,15 +75,28 @@ export function makeTemporaryBlocks(c: C) {
           : "",
       ];
     });
-    return `<section class="section"><div class="section-heading"><div><h2>Temporary blocks</h2><p>Short-lived blocks that apply over any assigned policy without changing it. They never affect management access.</p></div>${createButton}</div>${
-      blocks.length
-        ? c.table(
-            ["Application", "Condition", "Creator", "Reason", "Remaining", ""],
-            rows,
-            "Temporary blocks",
-          )
-        : '<p class="muted">No temporary blocks. Create one to block a source or path for up to 24 hours.</p>'
-    }</section>`;
+    return drawSection(
+      "Temporary blocks",
+      blocks,
+      () =>
+        `<section class="section"><div class="section-heading"><div><h2>Temporary blocks</h2><p>Short-lived blocks that apply over any assigned policy without changing it. They never affect management access.</p></div>${createButton}</div>${
+          blocks.length
+            ? c.table(
+                [
+                  "Application",
+                  "Condition",
+                  "Creator",
+                  "Reason",
+                  "Remaining",
+                  "",
+                ],
+                rows,
+                "Temporary blocks",
+              )
+            : '<p class="muted">No temporary blocks. Create one to block a source or path for up to 24 hours.</p>'
+        }</section>`,
+      "section",
+    );
   }
   function openCreate() {
     const options = c
@@ -97,7 +116,9 @@ export function makeTemporaryBlocks(c: C) {
         .filter(Boolean);
       const pathPrefix = String(f.get("path_prefix") || "").trim();
       if (!cidrs.length && !pathPrefix)
-        throw new Error("Provide at least one source CIDR or a path prefix.");
+        throw new UserError(
+          "Provide at least one source CIDR or a path prefix.",
+        );
       await api("/temporary-blocks", "POST", {
         site_id: Number(f.get("site_id")),
         source_cidrs: cidrs,
