@@ -790,19 +790,22 @@ function auditSubtree(rootSelector) {
         auditedAuthorityDomains++;
       }
       if (href === "#policies") {
+        /* The policy editor is a routed page (#policies/<id>/edit), rendered
+           inside #view rather than in the shared dialog. */
         await page.locator('[data-action="edit-policy"]').first().click();
-        await page.locator("#editor[open] #policy-form").waitFor();
+        await page.waitForFunction(() => /^#policies\/\d+\/edit$/.test(location.hash));
+        await page.locator("#view #policy-form").waitFor();
         await page.waitForTimeout(30);
-        const dialog = await page.evaluate(auditSubtree, "#editor");
-        auditedText += dialog.textCount;
-        auditedControls += dialog.controlCount;
-        auditedPlaceholders += dialog.placeholderCount;
-        auditedMonospace += dialog.monospaceCount;
-        auditedMonoRequired += dialog.monoRequiredCount;
-        for (const size of dialog.sizes) renderedSizes.add(size);
-        assert.deepEqual(dialog.violations, [], `policy editor controls on ${where}`);
+        const editor = await page.evaluate(auditSubtree, "#view");
+        auditedText += editor.textCount;
+        auditedControls += editor.controlCount;
+        auditedPlaceholders += editor.placeholderCount;
+        auditedMonospace += editor.monospaceCount;
+        auditedMonoRequired += editor.monoRequiredCount;
+        for (const size of editor.sizes) renderedSizes.add(size);
+        assert.deepEqual(editor.violations, [], `policy editor controls on ${where}`);
         const description = await page.evaluate(() => {
-          const area = document.querySelector('#editor textarea[name="description"]');
+          const area = document.querySelector('#view textarea[name="description"]');
           if (!area) return null;
           const style = getComputedStyle(area);
           return { family: style.fontFamily, size: parseFloat(style.fontSize), weight: Number(style.fontWeight) };
@@ -811,8 +814,8 @@ function auditSubtree(rootSelector) {
         assert.doesNotMatch(description.family, /monospace|ui-monospace|menlo|consolas|courier/i, `description is not monospace at ${where}`);
         assert.ok(description.size >= 14, `description size is ${description.size}px at ${where}`);
         assert.equal(description.weight, 400, `description weight is ${description.weight} at ${where}`);
-        await page.keyboard.press("Escape");
-        await page.waitForFunction(() => !document.querySelector("#editor")?.hasAttribute("open"));
+        await page.locator('#policy-form button[data-action="cancel"]').click();
+        await page.waitForFunction(() => location.hash === "#policies" && !document.querySelector("#view #policy-form"));
       }
     };
 
