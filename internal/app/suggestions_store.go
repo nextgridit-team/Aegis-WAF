@@ -73,7 +73,7 @@ func (a *App) SuggestionWorker(ctx context.Context) {
 	for ctx.Err() == nil {
 		work, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if e := a.evaluateSuggestions(work); e != nil && ctx.Err() == nil {
-			slog.Warn("suggestion evaluation unavailable; forwarding unaffected")
+			slog.WarnContext(ctx, "suggestion evaluation unavailable; forwarding unaffected", "error", e)
 		}
 		cancel()
 		select {

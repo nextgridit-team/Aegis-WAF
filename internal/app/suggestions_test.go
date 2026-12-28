@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func suggestionTestTime() time.Time {
@@ -482,5 +484,26 @@ func TestSuggestionExclusionsDoNotShareStorage(t *testing.T) {
 	}
 	if len(base.prefixes) != 3 || !base.contains(netip.MustParseAddr("203.0.113.8")) {
 		t.Fatalf("base exclusions changed: %v", base.prefixes)
+	}
+}
+
+// A persistently failing evaluation logs the error so the cause can be
+// diagnosed, rather than a bare line that only says it failed.
+func TestSuggestionWorkerLogsEvaluationError(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	pool, e := pgxpool.New(ctx, "postgres://aegis_waf@127.0.0.1:1/testdb?sslmode=disable&connect_timeout=1")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pool.Close()
+	a := &App{db: pool}
+	a.initialized.Store(true)
+	var lines logTestBuffer
+	defer swapDefaultLogger(&lines)()
+	a.SuggestionWorker(ctx)
+	out := lines.String()
+	if !strings.Contains(out, "suggestion evaluation unavailable; forwarding unaffected") || !strings.Contains(out, `"error":`) {
+		t.Fatalf("worker failure log dropped the error: %q", out)
 	}
 }
