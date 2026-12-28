@@ -7,7 +7,10 @@
    when monospace is used outside addresses, IDs, paths and code, or when a
    text area whose label or name marks CIDR or JSON content is not monospace.
    The audit covers the whole document, including the shared footer and
-   authority cards, not only the page container.
+   authority cards, not only the page container. Each view waits for its
+   heading and the content its own data renders (the pageShows table), and
+   fails by name when a sidebar page has no entry there or reads an API route
+   with no fixture in the fixtures table.
    Run: BROWSER_EXECUTABLE=/opt/brave-bin/brave node tests/dashboard-text-ui.cjs */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -412,6 +415,27 @@ const liveFeed = {
   events: liveEvents,
 };
 
+/* Cloudflare edge page: an unconnected installation, as the management API
+   reports it, with the four permissions the page lists. */
+const cloudflareView = {
+  configured: false,
+  account_id: "",
+  account_name: "",
+  token_status: "",
+  token_expires_on: null,
+  verified_at: null,
+  revision: 0,
+  application_ids: [],
+  applications: [],
+  required_permissions: [
+    { key: "zone_read", name: "Zone → Zone → Read", purpose: "Find the Cloudflare zones that hold your applications." },
+    { key: "dns_read", name: "Zone → DNS → Read", purpose: "Tell whether an application hostname is proxied by Cloudflare." },
+    { key: "zone_waf_edit", name: "Zone → Zone WAF → Edit", purpose: "Write the block rule Aegis creates in each zone." },
+    { key: "filter_lists_edit", name: "Account → Account Filter Lists → Edit", purpose: "Create and maintain the Aegis blocklist." },
+  ],
+  create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+};
+
 const fixtures = {
   "/api/setup": { setup_required: false },
   "/api/login/sso": { enabled: false },
@@ -425,6 +449,7 @@ const fixtures = {
   },
   "/api/sites": sites,
   "/api/certificates": certs,
+  "/api/cloudflare": cloudflareView,
   "/api/acme/accounts": accounts,
   "/api/acme/jobs": [],
   "/api/dns/credentials": [],
@@ -460,6 +485,9 @@ const fixtures = {
   "/api/application-sessions": [],
   "/api/application-presets": [],
   "/api/policies": policies,
+  "/api/temporary-blocks": [],
+  "/api/emergency-rules": [],
+  "/api/agent-proposals": [],
   "/api/rules": [],
   "/api/rule-catalog": [],
   "/api/rule-feeds": [],
@@ -516,6 +544,33 @@ const fixtures = {
   "/api/administrators": [],
   "/api/dashboard": report,
   "/api/protection-settings": [],
+};
+
+/* Every view the walk audits, keyed by hash route: the heading the page
+   renders and content that appears only once its own data has arrived (a
+   value from the fixtures above). The walk waits for both, so it measures a
+   rendered page instead of pausing, and a sidebar page missing from this
+   table fails the walk by name. */
+const pageShows = {
+  "#dashboard": { heading: "Dashboard", content: "Traffic over time" },
+  "#applications": { heading: "Applications", content: "portal.example.com" },
+  "#cloudflare": { heading: "Cloudflare", content: "Zone → DNS → Read" },
+  "#traffic": { heading: "Traffic", content: "Recent evidence" },
+  "#activity": { heading: "Activity", content: "policy.saved" },
+  "#policies": { heading: "Policies", content: "External traffic baseline" },
+  "#rules": { heading: "Rules", content: "No rules yet" },
+  "#address-objects": { heading: "Address objects", content: "Office VPN" },
+  "#application-access": { heading: "Application access", content: "1. Identity providers" },
+  "#ai": { heading: "Agent access", content: "Agent API keys" },
+  "#proposals": { heading: "Proposals", content: "No change proposals yet." },
+  "#certificates": { heading: "Certificates", content: "Portal certificate" },
+  "#authorities": { heading: "Certificate authorities", content: "ops@example.com" },
+  "#alerts": { heading: "Alerts", content: "Alert inbox" },
+  "#system": { heading: "System", content: "Logs & retention" },
+  "#account": { heading: "Account", content: "Two-factor authentication" },
+  "#rule-feeds": { heading: "Rules", content: "No rule sources yet" },
+  "#signature-sets": { heading: "Rules", content: "OWASP CRS" },
+  "#live-map": { heading: "Aegis live", content: "More blocked requests than usual" },
 };
 
 /* Audit one subtree of the rendered page. Returns the number of text and
@@ -708,9 +763,11 @@ function auditSubtree(rootSelector) {
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
     const errors = [];
+    const missingApi = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.route("**/api/**", async (route) => {
       const { pathname } = new URL(route.request().url());
+      if (!(pathname in fixtures)) missingApi.push(pathname);
       await route.fulfill({ json: fixtures[pathname] ?? [] });
     });
 
@@ -723,27 +780,44 @@ function auditSubtree(rootSelector) {
     let auditedFooter = 0;
     let auditedAuthorityDomains = 0;
     const renderedSizes = new Set();
-    const extraViews = [
-      { href: "#rule-feeds", label: "Rules" },
-      { href: "#signature-sets", label: "Rules" },
-      { href: "#live-map", label: "Aegis live" },
-    ];
+    /* Nested pages that render inside another page's workspace, so they have
+       no page link of their own in the sidebar. */
+    const extraViews = ["#rule-feeds", "#signature-sets", "#live-map"];
 
-    /* Navigate to one hash route, wait for its heading to render, then audit
-       the whole document against the text and control rules. */
-    const auditView = async (href, label, where) => {
+    const assertFixturesKnown = (href, where) => {
+      assert.deepEqual(
+        [...new Set(missingApi)].sort(),
+        [],
+        `page ${href} reads API routes that have no fixture (${where}); add them to fixtures`,
+      );
+    };
+
+    /* Navigate to one hash route and wait for what the page really shows: its
+       heading and the content its own data renders. Both waits fail with the
+       page named, so a new page or a lost fixture costs one entry instead of
+       a review round. */
+    const auditView = async (href, where) => {
+      const shown = pageShows[href];
+      assert.ok(shown, `the walk knows page ${href}: add its heading and content to pageShows`);
+      missingApi.length = 0;
       await page.evaluate((target) => {
         location.hash = target;
       }, href);
-      await page.getByRole("heading", { name: label, exact: true }).waitFor();
+      await page
+        .getByRole("heading", { name: shown.heading, exact: true })
+        .waitFor({ timeout: 15000 })
+        .catch(() => assert.fail(`page ${href} renders its heading "${shown.heading}" at ${where}`));
       await page.waitForFunction(() => !document.querySelector("#view .loading"));
+      await page
+        .locator("#view")
+        .filter({ hasText: shown.content })
+        .waitFor({ timeout: 15000 })
+        .catch(() => assert.fail(`page ${href} renders its content "${shown.content}" at ${where}`));
+      assertFixturesKnown(href, where);
       if (href === "#live-map") {
         await page.locator("#live-vh").filter({ hasText: /.+/ }).waitFor();
         await page.locator("#live-map-summary").filter({ hasText: /.+/ }).waitFor();
         await page.locator("#live-tbody tr.live-e").first().waitFor();
-      }
-      await page.waitForTimeout(30);
-      if (href === "#live-map") {
         const live = await page.evaluate(() => ({
           connected: document.querySelector("#live-conn")?.hidden === true,
           rows: document.querySelectorAll("#live-tbody tr.live-e").length,
@@ -794,8 +868,7 @@ function auditSubtree(rootSelector) {
            inside #view rather than in the shared dialog. */
         await page.locator('[data-action="edit-policy"]').first().click();
         await page.waitForFunction(() => /^#policies\/\d+\/edit$/.test(location.hash));
-        await page.locator("#view #policy-form").waitFor();
-        await page.waitForTimeout(30);
+        await page.locator("#view #policy-form #policy-section-basics").waitFor({ timeout: 15000 });
         const editor = await page.evaluate(auditSubtree, "#view");
         auditedText += editor.textCount;
         auditedControls += editor.controlCount;
@@ -817,39 +890,47 @@ function auditSubtree(rootSelector) {
         await page.locator('#policy-form button[data-action="cancel"]').click();
         await page.waitForFunction(() => location.hash === "#policies" && !document.querySelector("#view #policy-form"));
       }
+      /* Checked again after the view's own steps: a page can read an API route
+         after its first content renders. */
+      assertFixturesKnown(href, where);
     };
 
     for (const theme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: theme });
       await page.goto(base + "/#dashboard");
-      await page.getByRole("heading", { name: "Dashboard", exact: true }).waitFor();
+      await page.getByRole("heading", { name: pageShows["#dashboard"].heading, exact: true }).waitFor();
+      await page.locator("#view").filter({ hasText: pageShows["#dashboard"].content }).waitFor({ timeout: 15000 });
       assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme, `theme is ${theme}`);
       /* Page links only: a group link points at its first page, whose own
          page link is walked too, and its label ("Overview") is the group
          name rather than the page heading ("Dashboard"). */
       const links = await page
-        .locator("nav[aria-label=\"Main navigation\"] a.nav-page-link")
+        .locator('nav[aria-label="Main navigation"] a.nav-page-link')
         .evaluateAll((nodes) =>
           nodes.map((a) => ({
             href: a.getAttribute("href"),
             label: (a.textContent || "").trim(),
           })),
         );
-      assert.ok(links.length >= 15, `page links were found (${links.length})`);
+      assert.ok(links.length >= 16, `page links were found (${links.length})`);
       for (const viewport of [
         { width: 1440, height: 900 },
         { width: 390, height: 844 },
       ]) {
         await page.setViewportSize(viewport);
         for (const { href, label } of links) {
-          await auditView(href, label, `${theme} ${viewport.width}px ${href}`);
+          assert.ok(
+            pageShows[href],
+            `the walk knows the sidebar page ${label} (${href}): add its heading, content and API fixtures to pageShows and fixtures`,
+          );
+          await auditView(href, `${theme} ${viewport.width}px ${href}`);
         }
-        for (const { href, label } of extraViews) {
-          await auditView(href, label, `${theme} ${viewport.width}px ${href}`);
+        for (const href of extraViews) {
+          await auditView(href, `${theme} ${viewport.width}px ${href}`);
         }
       }
     }
-    assert.ok(auditedPages >= 72, `every page was walked in both themes and viewports (${auditedPages})`);
+    assert.ok(auditedPages >= 76, `every page was walked in both themes and viewports (${auditedPages})`);
     assert.ok(auditedControls > 0, "form controls were audited");
     assert.ok(auditedPlaceholders > 0, "placeholders were audited");
     assert.ok(auditedMonospace > 0, "monospace text was present and allowed only in its places");
