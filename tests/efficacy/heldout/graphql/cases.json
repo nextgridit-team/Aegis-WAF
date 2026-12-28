@@ -607,6 +607,58 @@
       "headers": {"Content-Type": "application/json"},
       "body_json": {"note": "the parser rewrites a\\u0027b\\u0027c joins in the migration script {v2}"},
       "note": "A note whose escaped quotes decode to harmless text."
+    },
+    {
+      "id": "atk-quiet-braced-seven-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u{0000027} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document, the braced escape written with seven digits."
+    },
+    {
+      "id": "atk-quiet-braced-eight-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u{00000027} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document, the braced escape written with eight digits."
+    },
+    {
+      "id": "atk-quiet-braced-twenty-json",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"query": "{ f(text: \"a\\u{00000000000000000027} OR 2=2 -- \") { g } }"},
+      "note": "Escaped SQLi in a quiet document, the braced escape written with twenty digits."
+    },
+    {
+      "id": "atk-quiet-braced-seven-get",
+      "expect": "block",
+      "method": "GET",
+      "path": "/graphql?query=%7B%20f%28text%3A%20%22a%5Cu%7B0000027%7D%20OR%202%3D2%20--%20%22%29%20%7B%20g%20%7D%20%7D",
+      "note": "Escaped SQLi in a quiet document over GET, the braced escape written with seven digits."
+    },
+    {
+      "id": "atk-quiet-braced-seven-refused",
+      "expect": "block",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"document": "{ f(text: \"a\\u{0000027} OR 2=2 -- \") { g } } }"},
+      "note": "Escaped SQLi in a quiet document with a syntax error at the end, under another argument name, the braced escape written with seven digits."
+    },
+    {
+      "id": "ben-braced-seven-digits",
+      "expect": "allow",
+      "method": "POST",
+      "path": "/graphql",
+      "headers": {"Content-Type": "application/json"},
+      "body_json": {"Query": "{ f(text: \"it\\u{0000027}s a \\\"quoted\\\" term\") { g } }"},
+      "note": "Apostrophes and quotes written with a seven-digit braced escape in a quiet document under another argument name."
     }
   ]
 }
