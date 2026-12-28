@@ -1353,6 +1353,67 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertNotIn("kubectl create namespace", log)
                 self.assertNotIn(" create secret generic", log)
 
+    def test_docker_not_running_with_a_cluster_explains_both_ways(self):
+        for mode, first_words in (
+            ("not-running", "Docker is not running"),
+            ("permission", "Your user cannot use Docker"),
+        ):
+            with self.subTest(mode=mode):
+                target = self.root / f"install-docker-stopped-{mode}"
+                result = self.run_script(
+                    "--dir", str(target),
+                    include_kubectl=True,
+                    extra_env={
+                        "STUB_DOCKER_MODE": mode,
+                        "STUB_CLUSTER_KIND": "kubernetes",
+                    },
+                )
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(first_words, result.stderr)
+                if mode == "not-running":
+                    self.assertIn("Start Docker", result.stderr)
+                self.assertIn("Kubernetes", result.stderr)
+                self.assertIn("test-context", result.stderr)
+                self.assertIn("--target kubernetes", result.stderr)
+                self.assertFalse(target.exists())
+                log = self.log.read_text(encoding="utf-8")
+                self.assertNotIn("kubectl apply", log)
+                self.assertNotIn("kubectl create namespace", log)
+                self.assertNotIn(" create secret generic", log)
+
+    def test_kubernetes_target_accepts_oc_when_kubectl_is_missing(self):
+        target = self.root / "cluster-oc-only"
+        result = self.run_script(
+            "--dir", str(target),
+            "--target", "kubernetes",
+            "--yes",
+            include_docker=False,
+            include_oc=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Target:     Kubernetes", result.stdout)
+        self.check_secret_bundle(target)
+        log = self.log.read_text(encoding="utf-8")
+        for expected in (
+            "oc config current-context",
+            "oc api-versions",
+            "oc create namespace aegis-waf",
+            "oc --namespace aegis-waf create secret generic aegis-waf-secrets --from-file=",
+            "oc apply -k ",
+        ):
+            self.assertIn(expected, log)
+        self.assertNotIn("new-project", log)
+        with self.subTest(case="neither kubectl nor oc"):
+            stopped = self.root / "cluster-no-cli"
+            result = self.run_script(
+                "--dir", str(stopped),
+                "--target", "kubernetes",
+                include_docker=False,
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("Neither kubectl nor oc is installed", result.stderr)
+            self.assertFalse(stopped.exists())
+
     def test_cluster_install_kubernetes_with_yes(self):
         target = self.root / "cluster-install"
         result = self.run_script(
