@@ -3,10 +3,8 @@ package app
 import (
 	"net/netip"
 	"net/url"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestGraphQLBracedEscapesReadAtAnyDigitCount drives braced escapes written
@@ -52,53 +50,37 @@ func TestGraphQLBracedEscapesReadAtAnyDigitCount(t *testing.T) {
 
 // TestGraphQLBracedEscapeReadIsBounded pins the work bound of the braced
 // escape read: the scan stops at the first byte that is no digit, so a
-// value of unclosed escapes is read in one pass over its bytes. The proof is
-// a ratio of two sizes rather than a clock figure, so it holds at any machine
-// speed: a one-pass read takes about ten times longer for ten times the
-// escapes, while a read that searched the rest of the value for a closing
-// brace at every escape would take about a hundred times. The bound sits
-// between the two. The collector's backlog from earlier tests is collected
-// first, each size gets one untimed warm read, and the two sizes are then
-// read in alternation with the fastest of seven kept for each, so a busy
-// stretch of the machine slows both sizes alike and cannot inflate one
-// measurement against the other.
+// value of unclosed escapes is read in one pass over its bytes. The proof
+// counts the bytes the read examines instead of comparing elapsed time, so
+// a busy computer cannot inflate it: each unclosed escape is refused from
+// its first byte, while a read that searched the rest of the value for a
+// closing brace at every escape would examine the rest of the value once
+// per escape.
 func TestGraphQLBracedEscapeReadIsBounded(t *testing.T) {
-	// Marking the backlog an earlier test left would follow the bytes the
-	// reads below allocate, so collect before anything is timed.
-	runtime.GC()
-	smallCount, largeCount := 10_000, 100_000
-	smallValue := `{ f(text: "` + strings.Repeat(`\u{`, smallCount) + `") }`
-	largeValue := `{ f(text: "` + strings.Repeat(`\u{`, largeCount) + `") }`
-	_ = escapedLiterals(smallValue) // untimed: warm both values' pages
-	_ = escapedLiterals(largeValue)
-	small, large := time.Hour, time.Hour
-	for range 7 {
-		start := time.Now()
-		if n := len(escapedLiterals(smallValue)); n != 1 {
-			t.Fatalf("an unterminated string holds one literal: %d", n)
-		}
-		small = min(small, time.Since(start))
-		start = time.Now()
-		if n := len(escapedLiterals(largeValue)); n != 1 {
-			t.Fatalf("an unterminated string holds one literal: %d", n)
-		}
-		large = min(large, time.Since(start))
+	const escapes = 2_000
+	value := `{ f(text: "` + strings.Repeat(`\u{`, escapes) + `") }`
+	scan := &escapeScan{}
+	if literals := escapedLiterals(value, scan); len(literals) != 1 {
+		t.Fatalf("an unterminated string holds one literal: %d", len(literals))
 	}
-	if large > 40*small {
-		t.Fatalf("10x the escapes (%d against %d) took %v against %v; the read must be one pass over the bytes", largeCount, smallCount, large, small)
+	if scan.bracedBytes < escapes {
+		t.Fatalf("reading %d unclosed escapes examined %d bytes; each escape must be examined", escapes, scan.bracedBytes)
+	}
+	if scan.bracedBytes > 2*escapes {
+		t.Fatalf("reading %d unclosed escapes examined %d bytes; the read must stop at the first non-digit", escapes, scan.bracedBytes)
 	}
 	// A closed escape with more digits than a code point holds decodes to
 	// its value, and shapes the grammar refuses are refused.
-	if r, _, ok := bracedHexEscape(`{`+strings.Repeat("0", 18)+`27}`, 0); !ok || r != 0x27 {
+	if r, _, ok := bracedHexEscape(`{`+strings.Repeat("0", 18)+`27}`, 0, nil); !ok || r != 0x27 {
 		t.Errorf("a twenty-digit braced escape of value 0x27 must decode: r=%#x ok=%v", r, ok)
 	}
-	if _, _, ok := bracedHexEscape(`{110000}`, 0); ok {
+	if _, _, ok := bracedHexEscape(`{110000}`, 0, nil); ok {
 		t.Error("a braced escape past the rune range must be refused")
 	}
-	if _, _, ok := bracedHexEscape(`{`, 0); ok {
+	if _, _, ok := bracedHexEscape(`{`, 0, nil); ok {
 		t.Error("an unclosed braced escape must be refused")
 	}
-	if _, _, ok := bracedHexEscape(`{g`, 0); ok {
+	if _, _, ok := bracedHexEscape(`{g`, 0, nil); ok {
 		t.Error("a braced escape with no digit must be refused")
 	}
 }

@@ -125,7 +125,7 @@ func escapedDocument(key, value string) *graphqlDocument {
 	if ok {
 		return &graphqlDocument{key: key, literals: literals}
 	}
-	literals = escapedLiterals(value)
+	literals = escapedLiterals(value, nil)
 	if len(literals) == 0 {
 		return nil
 	}
@@ -145,7 +145,7 @@ func escapedValueLiterals(value string) []string {
 	if !escapedValue(value) {
 		return nil
 	}
-	return escapedLiterals(value)
+	return escapedLiterals(value, nil)
 }
 
 // collectEscapedDocument adds the document an escaped value under a name
@@ -411,7 +411,7 @@ func (p *graphqlParser) stringValue() {
 func (p *graphqlParser) unicodeEscape() (rune, bool) {
 	read := func() (rune, bool) {
 		if strings.HasPrefix(p.src[p.pos:], "{") {
-			r, next, ok := bracedHexEscape(p.src, p.pos)
+			r, next, ok := bracedHexEscape(p.src, p.pos, nil)
 			if ok {
 				p.pos = next
 			}
