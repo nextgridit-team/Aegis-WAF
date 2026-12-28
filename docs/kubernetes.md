@@ -1,8 +1,8 @@
 # Kubernetes and OKD
 
-Install with the steps in [Getting started](../README.md#getting-started). This page covers what comes after: the public address, updates, backups and settings. On OKD and OpenShift, use `oc` in place of `kubectl`.
+Install with the same one-line command as Docker, adding `--target kubernetes`, `--target okd` or `--target openshift` ([cluster installation](getting-started.md#install-into-a-cluster)), or with the manual steps in [Getting started](../README.md#getting-started). This page covers what comes after: the public address, updates, backups and settings. On OKD and OpenShift, use `oc` in place of `kubectl`.
 
-**Status: experimental.** The files in [`deploy/kubernetes`](../deploy/kubernetes) and [`deploy/okd`](../deploy/okd) were tested on a one-node Kubernetes 1.37 cluster with the `restricted` pod security level. The OKD variant was tested there with OKD-style assigned user IDs, not yet on a real OKD or OpenShift cluster. Please [report](https://github.com/nextgridit-team/Aegis-WAF/issues) what you find.
+**Status: experimental.** The files in [`deploy/kubernetes`](../deploy/kubernetes) and [`deploy/okd`](../deploy/okd) were tested on a one-node Kubernetes 1.37 cluster with the `restricted` pod security level. The OKD variant and its installer detection are tested with OKD-style assigned user IDs, not yet on a real OKD or OpenShift cluster. Please [report](https://github.com/nextgridit-team/Aegis-WAF/issues) what you find.
 
 ## What gets installed
 
