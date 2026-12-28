@@ -56,18 +56,19 @@ func TestAgentManagementContractMatchesAreaFiles(t *testing.T) {
 }
 
 // TestManagementContractTextUnchangedBySentenceSplit proves the served
-// contract still carries the same text as the area files the default branch
-// serves, after the area files were split one sentence per line (#847): with
-// every run of white space collapsed to one space, so line breaks do not
-// count, its SHA-256 equals the digest of the area files concatenated in
-// name order and collapsed the same way, including the text the default
-// branch added while the branch was open (#817, the canary rollback text and
-// the merges after it), the rule set watch text this branch adds, and the
-// change attribution sentences this branch adds to the rule, policy and audit
-// reads. The digest was taken over that served contract with the same
-// white-space collapse, one line of Go: sha256 of strings.Join(strings.Fields(contract), " ").
+// contract still carries the same text as the area files, after the area files
+// were split one sentence per line (#847): with every run of white space
+// collapsed to one space, so line breaks do not count, its SHA-256 equals the
+// digest of the area files concatenated in name order and collapsed the same
+// way, including the canary rollback text and the change attribution
+// sentences the default branch adds to the rule, policy and audit reads, the
+// graphql literal-inspection sentences it adds (#863), the rule set watch
+// text this branch adds (#717), as well as the text the default branch added
+// while the branch was open (#817 and the merges after it). The digest was
+// taken over that served contract with the same white-space collapse, one
+// line of Go: sha256 of strings.Join(strings.Fields(contract), " ").
 func TestManagementContractTextUnchangedBySentenceSplit(t *testing.T) {
-	const before = "aaec9c09894dac977c69bdc2fc56bfbc8a99cab1ef8104995e9eddd85142422f"
+	const before = "963eda4366d6d05d1abe81ab52d14d37691757eae55191d03610bbbf55b9cca2"
 	normalized := strings.Join(strings.Fields(agentManagementContract), " ")
 	sum := sha256.Sum256([]byte(normalized))
 	if got := fmt.Sprintf("%x", sum); got != before {

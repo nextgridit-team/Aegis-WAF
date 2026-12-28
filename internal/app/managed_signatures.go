@@ -160,10 +160,10 @@ type managedSignatureResult struct {
 	// the argument is a Boolean search that cannot be valid SQL (issue
 	// #232); they stay in RuleIDs.
 	SearchWaived []int `json:"search_waived_rule_ids,omitempty"`
-	// GraphQLFields names the arguments confirmed as valid GraphQL documents
-	// and GraphQLWaived the regex rules whose weight on them was not counted;
-	// their string literals were inspected separately (Decoded, chain
-	// graphql_string).
+	// GraphQLFields names the arguments read as GraphQL documents — every
+	// value that parsed had its string literals inspected separately
+	// (Decoded, chain graphql_string) — and GraphQLWaived the regex rules
+	// whose weight on the confirmed documents was not counted.
 	GraphQLFields []string `json:"graphql_fields,omitempty"`
 	GraphQLWaived []int    `json:"graphql_waived_rule_ids,omitempty"`
 	// RichTextWaived lists the rules whose weight on a declared rich-text
