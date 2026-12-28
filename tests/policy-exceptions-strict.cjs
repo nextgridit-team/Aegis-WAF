@@ -231,6 +231,11 @@ const path = require("node:path");
     const choiceText = await choiceDialog.innerText();
     assert.match(choiceText, /Exceptions policy/);
     assert.match(choiceText, /shared by 1 application\b/);
+    assert.match(
+      choiceText,
+      /The scoped-exception change takes effect as soon as you save\./,
+      "the dialog copy stays neutral for additions and removals",
+    );
     assert.equal(
       await choiceDialog
         .getByRole("button", { name: "Save in Observe mode", exact: true })

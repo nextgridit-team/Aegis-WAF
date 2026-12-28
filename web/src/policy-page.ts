@@ -570,7 +570,7 @@ export function makePoliciesPage(c: C) {
         ).toLowerCase();
         const choice = await chooseDialog({
           title: "Save with Observe first?",
-          body: `<p><strong>${esc(p?.spec.name || String(nextSpec.name || "This policy"))}</strong> is in Block mode and ${affected}. The changed scoped exception takes effect as soon as you save.</p><p>Save in Observe mode to record matches without blocking, then switch to Block when the exception is verified.</p>`,
+          body: `<p><strong>${esc(p?.spec.name || String(nextSpec.name || "This policy"))}</strong> is in Block mode and ${affected}. The scoped-exception change takes effect as soon as you save.</p><p>Save in Observe mode to record matches without blocking, then switch to Block once the change is verified.</p>`,
           choices: [
             { value: "block", label: "Save in Block mode" },
             {
@@ -630,7 +630,7 @@ export function makePoliciesPage(c: C) {
       await c.closeEditor();
       c.notice(
         observeFirst
-          ? "Policy saved in Observe mode. Switch to Block when the exception is verified."
+          ? "Policy saved in Observe mode. Switch to Block once the change is verified."
           : "Policy saved. Assigned applications update automatically.",
       );
     });
