@@ -536,14 +536,7 @@ export function makeDashboardUI(d: Deps) {
                sites.find((s) => s.id === event.site_id)?.name ||
                  `Application ${event.site_id}`,
              ),
-             clientAddress(event.peer, event.client_objects) +
-               (localLocationNote(event)
-                 ? `<small>${esc(localLocationNote(event))}</small>`
-                 : "") +
-               (event.policy_name
-                 ? `<small>${esc(event.policy_name)} · v${event.policy_revision}</small>`
-                 : "") +
-               managedSignatureSummary(event.managed_signatures, esc),
+             `<span class="recent-client">${clientAddress(event.peer, event.client_objects)}${localLocationNote(event) ? `<small>${esc(localLocationNote(event))}</small>` : ""}${event.policy_name ? `<small>${esc(event.policy_name)} · v${event.policy_revision}</small>` : ""}${managedSignatureSummary(event.managed_signatures, esc)}</span>`,
              String(event.status),
              outcomeBadge(event) +
                (event.protection_exemptions?.length
