@@ -62,6 +62,19 @@ const fixtures = {
   "/api/acme/accounts": [],
   "/api/acme/jobs": [],
   "/api/dns/credentials": [],
+  "/api/cloudflare": {
+    configured: false,
+    account_id: "",
+    account_name: "",
+    token_status: "",
+    token_expires_on: null,
+    verified_at: null,
+    revision: 0,
+    application_ids: [],
+    applications: [],
+    required_permissions: [],
+    create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+  },
   "/api/address-objects": [],
   "/api/address-groups": [],
   "/api/geolocation/local": { public_ip: "", country: "", region: "" },
@@ -142,7 +155,13 @@ const fixtures = {
 // The design document's information-architecture groups.
 const groups = [
   { label: "Overview", pages: [["dashboard", "Dashboard"]] },
-  { label: "Applications", pages: [["applications", "Applications"]] },
+  {
+    label: "Applications",
+    pages: [
+      ["applications", "Applications"],
+      ["cloudflare", "Cloudflare"],
+    ],
+  },
   {
     label: "Investigate",
     pages: [
@@ -360,6 +379,7 @@ const groupCurrentValue = (group, id) =>
       ["#live-map", "Live traffic"],
       ["#dashboard", "Dashboard"],
       ["#applications", "Applications"],
+      ["#cloudflare", "Cloudflare"],
       ["#application-access", "Application access"],
       ["#certificates", "Certificates"],
       ["#authorities", "Certificate authorities"],

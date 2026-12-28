@@ -478,6 +478,7 @@ const path = require("node:path");
       .waitFor();
     assert.equal(
       await page
+        .getByRole("navigation", { name: "Main navigation" })
         .getByRole("link", { name: "Applications", exact: true })
         .getAttribute("aria-current"),
       "page",
