@@ -99,6 +99,14 @@ type Config struct {
 	// today because the field has no operator surface; if it ever gains one,
 	// config validation should reject them instead.
 	BcryptCost int
+
+	// MaxOpenConnections bounds open connections across both public listeners
+	// (HTTP and HTTPS) on this replica. MaxConnectionsPerAddress bounds them
+	// per transport peer address, except addresses configured as trusted
+	// proxies. Zero values derive the documented defaults from the container
+	// memory limit and the open-file limit.
+	MaxOpenConnections       int
+	MaxConnectionsPerAddress int
 }
 
 func secret(name string) (string, error) {
@@ -199,6 +207,7 @@ func loadEncryptionKey(c *Config) error {
 func loadRuntimeSettings(c *Config) error {
 	for _, load := range []func(*Config) error{
 		loadListenerSettings,
+		loadConnectionLimitSettings,
 		loadEngineBudget,
 		loadCatalogueBudget,
 		loadAccessSpoolSettings,
@@ -224,6 +233,16 @@ func loadListenerSettings(c *Config) error {
 	if e != nil {
 		return errors.New("PROXY_PROTOCOL must be true or false")
 	}
+	return nil
+}
+
+func loadConnectionLimitSettings(c *Config) error {
+	total, perAddress, e := parseConnectionLimitEnv()
+	if e != nil {
+		return e
+	}
+	c.MaxOpenConnections = total
+	c.MaxConnectionsPerAddress = perAddress
 	return nil
 }
 
