@@ -192,6 +192,21 @@ const assert = require("node:assert/strict"),
       206: { key: "verification-passed", tone: "info", label: "Verification passed" },
       207: { key: "watched", tone: "warning", label: "Watched only" },
     };
+    const ruleSpec = (name, action) => ({
+      schema_version: 1,
+      name,
+      scope: { site_id: 1 },
+      all: [{ field: "path", op: "equals", value: "/.env" }],
+      action,
+      ttl_seconds: 3600,
+    });
+    const rules = [
+      { id: 11, site_id: 1, spec: ruleSpec("Observe rule", "observe"), enabled: true, expires_at: at, revision: 1, status: "observe" },
+      { id: 12, site_id: 1, spec: ruleSpec("Block rule", "block"), enabled: true, expires_at: at, revision: 1, status: "block" },
+      { id: 13, site_id: 1, spec: ruleSpec("Draft rule", "observe"), enabled: false, expires_at: null, revision: 1, status: "draft" },
+      { id: 14, site_id: 1, spec: ruleSpec("Expired rule", "block"), enabled: true, expires_at: at, revision: 1, status: "expired" },
+      { id: 15, site_id: 1, spec: ruleSpec("Disabled rule", "observe"), enabled: false, expires_at: at, revision: 1, status: "disabled" },
+    ];
     const report = {
       at,
       minutes: 15,
@@ -231,6 +246,7 @@ const assert = require("node:assert/strict"),
           ),
         }));
       if (p === "/api/policies") json = policies;
+      if (p === "/api/rules") json = rules;
       if (p === "/api/policy-capacity")
         json = { limit: 8, distinct: 1, remaining: 7, community_rules: { limit: 2000, stored: 0, remaining: 2000, per_source_limit: 2000, sources: 0 }, configurations: [] };
       if (p === "/api/protection-settings") json = sites.map((s) => ({ site_id: s.id, settings: local }));
@@ -476,6 +492,36 @@ const assert = require("node:assert/strict"),
     await dialog.locator("[data-action='cancel']").first().click();
     await dialog.waitFor({ state: "hidden" });
 
+    await go("rules");
+    await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
+    const rulesTable = page.getByRole("region", { name: "Rules", exact: true });
+    const ruleModes = rulesTable.locator("tbody tr td:nth-child(3) .status--mode");
+    assert.equal(await ruleModes.count(), 2, "rule Observe and Block statuses use the shared mode component");
+    const ruleModeByKey = {};
+    for (let index = 0; index < 2; index++) {
+      const info = await modeInfo(ruleModes.nth(index));
+      ruleModeByKey[info.mode] = info;
+    }
+    assert.equal(ruleModeByKey.observe.text, "Observe");
+    assert.equal(ruleModeByKey.block.text, "Block");
+    for (const key of ["observe", "block"]) {
+      assert.equal(ruleModeByKey[key].cls, policyModes[key].cls, `rules ${key} chip uses the same classes as Policies`);
+      assert.equal(ruleModeByKey[key].color, policyModes[key].color, `rules ${key} chip colour agrees with Policies`);
+      assert.equal(ruleModeByKey[key].background, policyModes[key].background, `rules ${key} chip background agrees with Policies`);
+      assert.equal(ruleModeByKey[key].radius, policyModes[key].radius, `rules ${key} chip radius agrees with Policies`);
+    }
+    for (const [name, label] of [
+      ["Draft rule", "draft"],
+      ["Expired rule", "expired"],
+      ["Disabled rule", "disabled"],
+    ]) {
+      const badge = rulesTable.locator("tbody tr").filter({ hasText: name }).locator("td").nth(2).locator(".badge").first();
+      assert.equal((await badge.innerText()).trim(), label, `${name} keeps its status word`);
+      assert.equal(await badge.getAttribute("class"), "badge neutral", `${name} is a neutral badge without a mode tone`);
+    }
+    await checkContrast("rules", "light");
+    await checkContrast("rules", "dark");
+
     await go("dashboard");
     await page.getByRole("region", { name: "Recent requests", exact: true }).waitFor();
     for (const id of ["201", "202", "204", "205", "207"]) {
@@ -514,6 +560,10 @@ const assert = require("node:assert/strict"),
     await page.getByRole("heading", { name: "Policies", exact: true }).waitFor();
     await checkContrast("policies", "light");
     await checkContrast("policies", "dark");
+    await go("rules");
+    await page.getByRole("heading", { name: "Rules", exact: true }).waitFor();
+    await checkContrast("rules", "light");
+    await checkContrast("rules", "dark");
     assert.deepEqual(errors, []);
     console.log("status colours: PASS");
   } finally {
