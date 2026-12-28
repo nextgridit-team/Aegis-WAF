@@ -208,7 +208,7 @@ func (a *App) metricsHandler() http.Handler {
 		if _, e := a.authenticateAgent(r, false); e != nil {
 			var api apiError
 			if errors.As(e, &api) {
-				respond(w, api.status, map[string]string{"error": api.message})
+				respondOperatorError(w, api.status, api.message)
 			} else {
 				respond(w, 503, map[string]string{"error": "metrics authorization unavailable"})
 			}
