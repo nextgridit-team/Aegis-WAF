@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "help"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict"),
   http = require("node:http"),
@@ -91,9 +92,14 @@ const topics = require("../web/src/help-topics.json");
     await page
       .getByRole("button", { name: "Create policy", exact: true })
       .click();
-    const editor = page.locator("#editor"),
+    const view = page.locator("#view"),
       form = page.locator("#policy-form");
     await form.waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/new",
+      "policy editor opens as a route",
+    );
     const initial = await form.evaluate((f) => [...new FormData(f)]);
     const button = form.locator("[data-help-topic=policy]").first();
     await button.focus();
@@ -110,7 +116,7 @@ const topics = require("../web/src/help-topics.json");
     await page.screenshot({ path: path.join(dir, "policy-callout.png") });
     // Escape dismisses help, retains unsaved form and returns keyboard focus.
     await page.keyboard.press("Escape");
-    assert.equal(await editor.evaluate((e) => e.open), true);
+    assert.equal(await form.count(), 1);
     assert.equal(
       await button.evaluate((e) => e === document.activeElement),
       true,
@@ -184,7 +190,7 @@ const topics = require("../web/src/help-topics.json");
         true,
       );
       assert.equal(
-        await editor.evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
+        await view.evaluate((e) => e.scrollWidth <= e.clientWidth + 1),
         true,
       );
       assert.equal(
@@ -237,15 +243,20 @@ const topics = require("../web/src/help-topics.json");
     );
     // Async form rebuilds receive exactly one trigger per caption.
     await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForFunction(() => location.hash === "#policies");
     await page
       .getByRole("button", { name: "Create policy", exact: true })
       .click();
+    await form.waitFor();
+    await page.waitForFunction(() => location.hash === "#policies/new");
     await page
-      .getByRole("dialog", { name: "Create policy", exact: true })
+      .locator("#view")
+      .getByRole("heading", { name: "Create policy", exact: true })
       .waitFor();
     assert.equal(await form.locator("[data-help-topic=policy]").count(), 1); // one section heading.
     await form.locator("[data-help-topic=policy]").first().click();
-    await page.locator('#editor [aria-label="Close dialog"]').click();
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForFunction(() => location.hash === "#policies");
     assert.equal(
       await popup.evaluate((e) => e.matches(":popover-open")),
       false,

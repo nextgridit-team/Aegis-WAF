@@ -69,6 +69,7 @@ This file and the embedded glossary are generated from [the help catalogue](../w
 - [Configuration backup and recovery](#bundle-restore)
 - [Live traffic page](#live-page)
 - [Agent change proposals](#change-proposals)
+- [Cloudflare edge connection](#cloudflare-edge)
 
 <a id="policy"></a>
 
@@ -719,3 +720,13 @@ An agent can propose a change for a person to approve in the console. Nothing ap
 A key holding the propose permission runs the same offline simulation as simulate_rule_impact and stages the exact operation, its reason, the simulation result and an expiry. The console shows what differs from the present configuration. Approval simulates the change again against the present configuration and applies it only when the result matches or the person confirms the new result. The approving administrator's role and application scope must allow the change itself. Credential-bearing operations cannot be proposed.
 
 [Configuration guide](agent-access.md)
+
+<a id="cloudflare-edge"></a>
+
+## Cloudflare edge connection
+
+Connect a Cloudflare API token so Aegis can later enforce its own blocks at Cloudflare's edge. Aegis tests the token, stores it encrypted and lets you choose proxied applications.
+
+Create a separate token with Zone Read, DNS Read, Zone WAF Edit and Account Filter Lists Edit, scoped to the zones Aegis protects. Aegis creates nothing at Cloudflare in this step: it reads zones, DNS records and permissions only, and Disconnect removes only the stored token and selection. Applications that are not proxied by Cloudflare are marked and cannot be chosen because blocks there would have no effect. A certificate DNS token is never reused.
+
+[Configuration guide](cloudflare-edge.md)

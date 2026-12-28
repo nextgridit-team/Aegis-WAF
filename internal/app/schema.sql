@@ -910,3 +910,90 @@ INSERT INTO schema_version VALUES (65) ON CONFLICT DO NOTHING;
 -- default branch.
 ALTER TABLE access_logs ADD COLUMN IF NOT EXISTS websocket jsonb NOT NULL DEFAULT '{}'::jsonb;
 INSERT INTO schema_version VALUES (66) ON CONFLICT DO NOTHING;
+
+-- Version 67: opt-in rule set watching (#717). A policy may opt in to watch a
+-- newer bundled rule set beside its current one for a bounded window before
+-- the policy switches to it. The setting names the window, the traffic floor
+-- and the result that allows the switch; one watch row records each run and
+-- its grouped comparison counts, and samples keep recent differences.
+-- Numbered 67 because rule provenance (#557) claims 61, certificate renewal
+-- information (#872) claims 62, field-declaration learning review (#326)
+-- claims 63, the automatic management TLS certificate (#912) claims 64,
+-- rule retirement metadata with curated default selection (#67) claims 65 and
+-- per-socket WebSocket close summaries (#900) claims 66.
+CREATE TABLE IF NOT EXISTS policy_rule_set_watch_settings(
+  policy_id bigint PRIMARY KEY REFERENCES policies ON DELETE CASCADE,
+  enabled boolean NOT NULL DEFAULT false,
+  window_minutes int NOT NULL DEFAULT 60,
+  min_compared_requests int NOT NULL DEFAULT 20,
+  allowed_result text NOT NULL DEFAULT 'clean',
+  disabled_reason text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  updated_by text NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS policy_rule_set_watches(
+  id bigserial PRIMARY KEY,
+  policy_id bigint NOT NULL REFERENCES policies ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'watching' CHECK (status IN ('watching','switched','kept','cancelled')),
+  from_set_id text NOT NULL,
+  from_version text NOT NULL,
+  to_set_id text NOT NULL,
+  to_version text NOT NULL,
+  window_minutes int NOT NULL,
+  min_compared_requests int NOT NULL,
+  allowed_result text NOT NULL,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  window_end timestamptz NOT NULL,
+  decided_at timestamptz,
+  decided_by text NOT NULL DEFAULT '',
+  decision_reason text NOT NULL DEFAULT '',
+  compared bigint NOT NULL DEFAULT 0,
+  newly_blocked bigint NOT NULL DEFAULT 0,
+  newly_allowed bigint NOT NULL DEFAULT 0,
+  would_change bigint NOT NULL DEFAULT 0,
+  dropped bigint NOT NULL DEFAULT 0,
+  actor text NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS policy_rule_set_watches_open ON policy_rule_set_watches(policy_id) WHERE status='watching';
+CREATE INDEX IF NOT EXISTS policy_rule_set_watches_due ON policy_rule_set_watches(window_end) WHERE status='watching';
+CREATE TABLE IF NOT EXISTS policy_rule_set_watch_samples(
+  id bigserial PRIMARY KEY,
+  watch_id bigint NOT NULL REFERENCES policy_rule_set_watches ON DELETE CASCADE,
+  at timestamptz NOT NULL DEFAULT now(),
+  method text NOT NULL,
+  path text NOT NULL,
+  current_blocked boolean NOT NULL,
+  candidate_blocked boolean NOT NULL,
+  current_rule_ids bigint[] NOT NULL DEFAULT '{}',
+  candidate_rule_ids bigint[] NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS policy_rule_set_watch_samples_watch ON policy_rule_set_watch_samples(watch_id, at DESC);
+INSERT INTO schema_version VALUES (67) ON CONFLICT DO NOTHING;
+
+-- Version 68: Cloudflare edge connection (#907, stage 1). One row holds the
+-- sealed API token and the verified Cloudflare account; the selection table
+-- lists the applications that take part and their last-known proxied state.
+-- Deleting the connection cascades to the selection. Numbered 68 because the
+-- opt-in rule set watching migration (#717) claimed 67 on the default branch.
+CREATE TABLE IF NOT EXISTS cloudflare_connections(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  token_cipher bytea NOT NULL,
+  key_id text NOT NULL,
+  account_id text NOT NULL,
+  account_name text NOT NULL DEFAULT '',
+  token_status text NOT NULL DEFAULT 'active',
+  token_expires_on timestamptz,
+  verified_at timestamptz NOT NULL DEFAULT now(),
+  revision bigint NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS cloudflare_applications(
+  site_id bigint PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE,
+  connection_id boolean NOT NULL DEFAULT true REFERENCES cloudflare_connections(id) ON DELETE CASCADE,
+  zone_id text NOT NULL DEFAULT '',
+  zone_name text NOT NULL DEFAULT '',
+  proxied boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO schema_version VALUES (68) ON CONFLICT DO NOTHING;

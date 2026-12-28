@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "applications"} */
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -477,6 +478,7 @@ const path = require("node:path");
       .waitFor();
     assert.equal(
       await page
+        .getByRole("navigation", { name: "Main navigation" })
         .getByRole("link", { name: "Applications", exact: true })
         .getAttribute("aria-current"),
       "page",
@@ -547,8 +549,18 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "View details", exact: true })
       .click();
+    await page.waitForFunction(() => location.hash === "#requests/51");
     await page
-      .getByRole("dialog")
+      .locator("#view")
+      .getByRole("heading", { name: "Request #51", exact: true })
+      .waitFor();
+    assert.equal(
+      await page.locator("dialog[open]").count(),
+      0,
+      "request details open as a routed page, not a dialog",
+    );
+    await page
+      .locator("#view")
       .getByRole("button", { name: "Draft exception", exact: true })
       .waitFor();
     assert.equal(
@@ -561,7 +573,13 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "Draft exception", exact: true })
       .click();
+    await page.waitForFunction(() => location.hash === "#policies/1/edit");
     await page.locator("#policy-form").waitFor();
+    assert.equal(
+      await page.locator("dialog[open]").count(),
+      0,
+      "the policy editor opens as a routed page, not a dialog",
+    );
     assert.match(
       await page.locator("#policy-form").innerText(),
       /Unsaved exception.*request #51/,
@@ -581,7 +599,25 @@ const path = require("node:path");
       "unscoped drafts must not be saveable",
     );
     assert.equal(writes.length, 0);
-    await exception.getByLabel("Request path prefix").fill("/search");
+    // The draft travels in history state, so a reload of the seeded URL keeps it.
+    await page.reload();
+    await page.locator("#policy-form").waitFor();
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#policies/1/edit",
+      "the seeded editor address survives reload",
+    );
+    assert.match(
+      await page.locator("#policy-form").innerText(),
+      /Unsaved exception.*request #51/,
+      "reload keeps the seeded exception draft",
+    );
+    const reloadedException = page.locator(".policy-exception-row").last();
+    assert.equal(
+      await reloadedException.getByLabel("Signature rule IDs").inputValue(),
+      "942100",
+    );
+    await reloadedException.getByLabel("Request path prefix").fill("/search");
     await page.screenshot({
       path: path.join(artifacts, "request-exception-draft.png"),
       fullPage: true,
@@ -591,6 +627,11 @@ const path = require("node:path");
       .getByRole("button", { name: "Save policy", exact: true })
       .click();
     await page.locator("#policy-form").waitFor({ state: "detached" });
+    await page.waitForFunction(() => location.hash === "#requests/51");
+    await page
+      .locator("#view")
+      .getByRole("heading", { name: "Request #51", exact: true })
+      .waitFor();
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0].body.spec.managed_signatures.scoped_exclusions, [
       { rule_ids: [942100], path_prefix: "/search" },
@@ -602,9 +643,18 @@ const path = require("node:path");
     );
     assert.equal(writes[0].body.revision, 3);
     assert.equal(writes[0].body.applications.length, 2);
+    await page.locator("#view [data-request-back]").click();
+    await page.waitForFunction(() => location.hash === "#applications/1");
     await page
       .getByRole("heading", { name: "Recent traffic", exact: true })
       .waitFor();
+    await page.waitForFunction(
+      () =>
+        document.activeElement?.dataset.action === "request-details" &&
+        document.activeElement?.dataset.id === "51",
+      null,
+      { timeout: 5000 },
+    );
     await page.getByRole("link", { name: "Open traffic dashboard" }).click();
     await page.locator("#dashboard-data .metric-grid").waitFor();
     assert.equal(
@@ -625,29 +675,35 @@ const path = require("node:path");
     await page
       .getByRole("button", { name: "View details", exact: true })
       .click();
+    await page.waitForFunction(() => location.hash === "#requests/51");
     await page
+      .locator("#view")
       .getByRole("button", { name: "Draft exception", exact: true })
       .click();
     await page
-      .locator("#form-message")
+      .locator("#view #route-message")
       .filter({ hasText: "different signature set" })
       .waitFor();
     assert.equal(await page.locator("#policy-form").count(), 0);
+    assert.equal(
+      await page.evaluate(() => location.hash),
+      "#requests/51",
+      "a refused draft stays on the request page",
+    );
     policies[0].spec.managed_signatures.set_id = "crs-fixture";
     const removed = policies.shift();
     await page
       .getByRole("button", { name: "Review current policy", exact: true })
       .click();
     await page
-      .locator("#form-message")
+      .locator("#view #route-message")
       .filter({ hasText: "no longer available" })
       .waitFor();
     assert.equal(await page.locator("#policy-form").count(), 0);
     assert.equal(writes.length, 1);
     policies.unshift(removed);
-    await page
-      .getByRole("button", { name: "Close dialog", exact: true })
-      .click();
+    await page.locator("#view [data-request-back]").click();
+    await page.waitForFunction(() => location.hash === "#applications/1");
     await go("applications/2");
     await page
       .getByRole("heading", { name: "No requests recorded in this window" })

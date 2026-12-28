@@ -1,3 +1,4 @@
+/* aegis-browser-suite: {"name": "spacing"} */
 /* Dashboard spacing suite (issue #464): production bundle, stubbed management API.
 
    Renders every page at 1440 and 390 px in light and dark and asserts the shared
@@ -117,6 +118,19 @@ const fixtures = {
   "/api/status": { database_available: true, configuration_version: 41, management_plaintext_non_loopback: false },
   "/api/sites": sites,
   "/api/certificates": [], "/api/acme/accounts": [], "/api/acme/jobs": [], "/api/dns/credentials": [],
+  "/api/cloudflare": {
+    configured: false,
+    account_id: "",
+    account_name: "",
+    token_status: "",
+    token_expires_on: null,
+    verified_at: null,
+    revision: 0,
+    application_ids: [],
+    applications: [],
+    required_permissions: [],
+    create_token_url: "https://dash.cloudflare.com/profile/api-tokens",
+  },
   "/api/address-objects": [
     { id: 1, name: "Office VPN", value: "192.0.2.0/24" },
     { id: 2, name: "Remote team", value: "203.0.113.0/24" },
@@ -215,6 +229,7 @@ const ROUTES = [
   "alerts",
   "ai",
   "policies",
+  "cloudflare",
   "address-objects",
   "application-access",
   "activity",
@@ -400,11 +415,12 @@ function measureDashboard() {
   return problems;
 }
 
-// Dialog geometry: request details blocks and dialog button spacing.
-function measureDialog() {
+// Routed request-details geometry: detail blocks and their button spacing.
+function measureRequestDetails() {
   const problems = [];
-  const root = document.querySelector("#editor .dialog-body");
-  if (!root) return [{ what: "dialog did not open" }];
+  const root = document.getElementById("view");
+  if (!root || !root.querySelector(".request-detail"))
+    return [{ what: "request page did not open" }];
   const visible = (el) => {
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
@@ -516,22 +532,19 @@ function measureDialog() {
               failures.push(`${route} ${viewport.width}px ${theme}: ${p.what}`);
           }
         }
-        // Request details dialog keeps its blocks apart.
-        await page.evaluate(() => {
-          const dialog = document.getElementById("editor");
-          if (dialog && dialog.open) dialog.close();
-        });
+        // Routed request details keep their blocks apart.
         await page.goto(base + "/#dashboard");
         await page.waitForTimeout(800);
         try {
           const detailsButton = page.locator('[data-action="request-details"]').first();
           await detailsButton.waitFor({ state: "visible", timeout: 10000 });
           await detailsButton.click({ timeout: 10000 });
-          await page.locator(".request-detail").waitFor({ timeout: 10000 });
+          await page.locator("#view .request-detail").waitFor({ timeout: 10000 });
           await page.waitForTimeout(300);
-          for (const p of await page.evaluate(measureDialog))
+          for (const p of await page.evaluate(measureRequestDetails))
             failures.push(`request-details ${viewport.width}px ${theme}: ${p.what}`);
-          await page.keyboard.press("Escape");
+          await page.locator("#view [data-request-back]").click({ timeout: 10000 });
+          await page.waitForFunction(() => location.hash === "#dashboard", null, { timeout: 10000 });
         } catch (e) {
           failures.push(`request-details ${viewport.width}px ${theme}: could not open (${e.message.split("\n")[0]})`);
         }
